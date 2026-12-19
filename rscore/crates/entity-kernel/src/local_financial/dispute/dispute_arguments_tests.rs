@@ -300,6 +300,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
             cross_jurisdiction: None,
         }],
         pending_swap_fills: BTreeMap::from([("offer-zero".into(), (50.into(), 100.into()))]),
+        post_pending: None,
         ..dispute_view()
     };
     let encoded_body = ethabi::encode(&[Token::Tuple(vec![
@@ -318,7 +319,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
         ])]),
     ])]);
     let body = crate::j_batch::decode_proof_body(&encoded_body).unwrap();
-    let result = started_exit_swap_arguments(&body, &view, [0x44; 20]).unwrap();
+    let result = started_exit_swap_arguments(&body, &view, [0x44; 20], false).unwrap();
     assert!(result.is_empty());
 
     // Positive control: flags = 4 (giveIsBase, ownerIsLeft = false) decodes as Uint(8)
@@ -339,6 +340,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
     positive_body.transformers[0].encoded_batch = positive_batch;
     let mut positive_view = view;
     positive_view.swap_offers[0].quantized_give = 100.into();
-    let matched = started_exit_swap_arguments(&positive_body, &positive_view, [0x44; 20]).unwrap();
+    let matched =
+        started_exit_swap_arguments(&positive_body, &positive_view, [0x44; 20], false).unwrap();
     assert!(!matched.is_empty());
 }

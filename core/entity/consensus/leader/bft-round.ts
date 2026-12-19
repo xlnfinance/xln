@@ -691,7 +691,10 @@ const syncBoardSeat = (
   const { entityId, proposal, state } = workingReplica;
   const seat = normalizeEntityRef(signerId);
   const local = normalizeEntityRef(workingReplica.signerId);
-  if (seat === local || !state.config.validators.some(validator => normalizeEntityRef(validator) === seat)) {
+  const handoverConfig = getPendingBoardHandoverConfig(state, workingReplica.mempool);
+  const knownSeat = state.config.validators.some(validator => normalizeEntityRef(validator) === seat)
+    || Boolean(handoverConfig?.validators.some(validator => normalizeEntityRef(validator) === seat));
+  if (seat === local || !knownSeat) {
     return noopEntityConsensusInput(context, 'BOARD_SYNC_SEAT_UNKNOWN');
   }
   const send = (payload: Omit<EntityOutput, 'entityId' | 'signerId'>): void => {

@@ -17,7 +17,7 @@ export async function submitLoanRequest(page: Page, termLabel: string, rate: str
   await page.getByTestId('lend-amount').fill('1');
   await page.getByTestId('lend-rate').fill(rate);
   const receive = page.getByTestId('receive-spectrum');
-  // Fresh hub accounts open with the 10,000-token default credit line (ea03272dd),
+  // Fresh hub accounts open with the 50,000-USD multi-asset default credit line,
   // so a 1 USDC loan only opens ReceiveCapacity when a caller lowered credit first.
   if (await receive.isVisible()) {
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');

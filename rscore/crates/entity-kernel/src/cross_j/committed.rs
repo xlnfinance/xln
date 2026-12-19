@@ -11,7 +11,9 @@ use xln_rscore_protocol::CanonicalValue;
 
 use crate::scheduler::{ScheduledHook, ScheduledHookKind, cancel_hook, schedule_hook};
 use crate::swapbook::SameJOutputDelta;
-use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind};
+use crate::{
+    EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
+};
 
 use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
@@ -648,6 +650,9 @@ pub(super) fn apply_execution_progress(
 /// Returns `None` for a duplicate or already-terminal route.
 pub(super) fn apply_source_hub_fill_progress(
     state: &mut EntityStateSlice,
+    account_views: Option<
+        &std::collections::BTreeMap<String, crate::local_financial::LocalAccountFinancialView>,
+    >,
     data: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<Option<CrossJurisdictionApplyResult>, EntityKernelError> {
@@ -771,6 +776,37 @@ pub(super) fn apply_source_hub_fill_progress(
     let owner = route_book_owner(&route);
     if owner.is_empty() || owner == local {
         result.orderbook_deltas = close_local_book(state, &route, "fill_closed")?;
+    }
+    let source_user = nested_text(&route, "source", "entityId").map(normalized);
+    let source_view = source_user
+        .as_deref()
+        .and_then(|user| account_views.and_then(|views| views.get(user)));
+    if let Some(view) = source_view
+        && !view.active
+    {
+        if view
+            .dispute
+            .as_ref()
+            .is_some_and(|dispute| dispute.status == "disputed" && dispute.active_dispute.is_some())
+            && ratio > 0
+            && field(&route, "sourcePull").is_some()
+            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "pendingSourceRegistryReveal").is_none()
+        {
+            result
+                .outputs
+                .push(LocalEntityOutput::non_mutating_wake(local));
+        }
+        let tail = source_user
+            .as_deref()
+            .map(|user| &user[user.len().saturating_sub(4)..])
+            .unwrap_or("");
+        result.events.push(EntityFrameEvent::Status {
+            message: format!(
+                "🌉 Cross-j clear {order_id} deferred: source Account {tail} is not active"
+            ),
+        });
+        return Ok(Some(result));
     }
     result.outputs.push(routed(
         &local,

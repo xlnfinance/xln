@@ -5,6 +5,7 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { getCreditRequestCap } from '../../../../account/config/defaults';
+import { readAccountCreditorPolicy } from '../../../../account/credit-policy';
 import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { deriveDelta } from '../../../../account/utils';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
@@ -97,6 +98,8 @@ export function applyCommittedCreditRequestFollowup(
     }
   }
   if (current >= target) return;
+  const hardCap = readAccountCreditorPolicy(state, counterpartyId)?.tokenHardLimits?.[tx.data.tokenId];
+  if (hardCap !== undefined && target > hardCap && target > current) return;
   accountTxs.push({
     accountId: counterpartyId,
     tx: { type: 'set_credit_limit', data: { tokenId: tx.data.tokenId, amount: target } },

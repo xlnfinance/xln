@@ -15,6 +15,7 @@ type EntityTxFieldKind =
   | 'bigint'
   | 'boolean'
   | 'integer'
+  | 'nullableBigint'
   | 'record'
   | 'string'
   | 'stringArray'
@@ -43,6 +44,9 @@ const validateField = (
       return;
     case 'integer':
       requireBoundaryInteger(value, code);
+      return;
+    case 'nullableBigint':
+      if (value !== null) requireChainAmount(value, code);
       return;
     case 'record':
       requireBoundaryRecord(value, code);

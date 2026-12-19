@@ -8,7 +8,11 @@ import {
   type HubDirectoryEntry,
 } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
-import { hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import {
+  DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
+} from '@xln/core/account/credit-policy/types';
+import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { buildVerifiedHubOpeningTxs, fetchRelayObservedQuoteBooks } from '../../runtime/financial/hub-opening';
 import { useEffect, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
@@ -22,7 +26,7 @@ import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runt
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../../runtime/adapter';
 import { resolveSiteBase } from '../../runtime/http';
-import { accountOpenedOrPending } from '../../runtime/hosted';
+import { accountOpenedOrPending, relayUrlFor } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
 
@@ -129,23 +133,50 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         throw new Error('Counterparty profile changed. Check its role and network before opening.');
       }
       const disputeConfig = accountDisputeConfig(pair);
+      const observedQuotes = verifiedHub && env
+        ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), targetId)
+        : undefined;
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
         toast('An account with this counterparty is already open or being opened.');
         onClose();
         return;
       }
-      await sendEntityTxs(wallet.entityId, wallet.signerId, [
-        {
-          type: 'openAccount',
-          data: {
-            targetEntityId: targetId,
-            creditAmount,
-            tokenId: selectedTokenId,
+      if (verifiedHub) {
+        const useDefaults = typedCredit === null;
+        const customUsdMinor = useDefaults || !hasTokenUsdRate(selectedTokenId)
+          ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR
+          : (() => {
+              const unitUsd = (creditAmount * getTokenUsdMicros(selectedTokenId)) / (10n ** BigInt(meta.decimals));
+              return unitUsd > DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR ? unitUsd : DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR;
+            })();
+        await sendEntityTxs(
+          wallet.entityId,
+          wallet.signerId,
+          buildVerifiedHubOpeningTxs({
+            hubEntityId: targetId,
+            primaryTokenId: selectedTokenId,
+            primaryCreditAmount: creditAmount,
+            extendMultiAssetDefaults: useDefaults,
             disputeConfig,
-            ...(rebalancePolicy ? { rebalancePolicy } : {}),
+            rebalancePolicy,
+            usdCreditLimitMinor: customUsdMinor,
+            ...(observedQuotes ? { observedQuotes } : {}),
+          }),
+        );
+      } else {
+        await sendEntityTxs(wallet.entityId, wallet.signerId, [
+          {
+            type: 'openAccount',
+            data: {
+              targetEntityId: targetId,
+              creditAmount,
+              tokenId: selectedTokenId,
+              disputeConfig,
+              ...(rebalancePolicy ? { rebalancePolicy } : {}),
+            },
           },
-        },
-      ]);
+        ]);
+      }
       toast('Account proposed');
       onClose();
     });

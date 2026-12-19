@@ -8,6 +8,7 @@ import {
   requireString,
 } from '../../../../protocol/boundary-validation';
 import { computeRuntimeRecoveryBundleHash, validateRuntimeRecoveryBundle } from './index';
+import { selectRecoveryCandidate } from './restore';
 import type { RuntimeRecording, RuntimeRecoveryBundleV1 } from './types';
 
 type UnsignedRecordingManifest = Omit<RuntimeRecording, 'manifestHash'>;
@@ -44,7 +45,16 @@ const validateRecordingBundles = (
 };
 
 export const buildRuntimeRecording = (bundles: RuntimeRecoveryBundleV1[], createdAt = Date.now()): RuntimeRecording => {
-  const validated = validateRecordingBundles(bundles);
+  const validatedBundles = bundles.map(validateRuntimeRecoveryBundle);
+  const snapshotsCount = validatedBundles.filter(bundle => (bundle.kind ?? 'snapshot') === 'snapshot').length;
+  const tailsCount = validatedBundles.filter(bundle => bundle.kind === 'journal_tail').length;
+  const canonicalBundles = snapshotsCount > 1 || tailsCount > 1
+    ? (() => {
+        const selected = selectRecoveryCandidate(validatedBundles);
+        return selected.tail ? [selected.snapshot, selected.tail] : [selected.snapshot];
+      })()
+    : validatedBundles;
+  const validated = validateRecordingBundles(canonicalBundles);
   const unsigned: UnsignedRecordingManifest = {
     format: 'xln-runtime-recording',
     version: 1,

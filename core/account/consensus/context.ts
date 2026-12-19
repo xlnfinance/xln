@@ -90,4 +90,10 @@ export type AccountConsensusContext = Readonly<{
     sourceEntityId: string,
     certifiedBoardHash?: string,
   ): Promise<string | undefined>;
+  /** Local creditor USD/token ceiling gate; never enters bilateral Account roots. */
+  validateLocalCreditorRisk?: (
+    before: AccountReplica,
+    after: AccountReplica,
+  ) => string | undefined;
+  resolveMaxRebalanceFeeBps?: (counterpartyId: string) => number;
 }>;

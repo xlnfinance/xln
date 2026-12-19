@@ -1,5 +1,5 @@
 import type { EntityReplica } from '../../../../entity/types';
-import { ORDERBOOK_PRICE_SCALE, getBookSideLevels, type BookState } from '../../../../books/swap';
+import { ORDERBOOK_PRICE_SCALE, getBookOrder, getBookSideLevels, type BookState } from '../../../../books/swap';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 export { normalizeMarketEntityId, normalizeMarketPairId } from './identifiers';
 
@@ -11,6 +11,8 @@ export type MarketSideLevel = {
   ownerIds?: string[];
   orderIds?: string[];
   sourceHubEntityIds?: string[];
+  // Only orders with a known resting time can price new credit.
+  quotes?: Array<{ orderId: string; ownerId: string; qtyLots: string; placedAt: number }>;
 };
 
 export type MarketPairCatalogPayload = {
@@ -57,12 +59,22 @@ const extractMarketSideLevels = (
   book: BookState,
   side: 0 | 1,
   depth: number,
+  placement?: Readonly<Record<string, number>>,
 ): MarketSideLevel[] => {
   const capDepth = Math.max(1, Math.min(depth, RPC_MARKET_MAX_DEPTH));
   const levels = getBookSideLevels(book, side, capDepth);
   let running = 0n;
   return levels.map((level) => {
     running += level.qtyLots;
+    const quotes: NonNullable<MarketSideLevel['quotes']> = [];
+    for (const orderId of level.orderIds) {
+      const placedAt = placement?.[orderId];
+      if (!placedAt || !Number.isSafeInteger(placedAt) || placedAt < 1) continue;
+      const order = getBookOrder(book, orderId);
+      if (!order || order.qtyLots <= 0n) continue;
+      quotes.push({ orderId, ownerId: order.ownerId, qtyLots: order.qtyLots.toString(), placedAt });
+      if (quotes.length === 64) break;
+    }
     return {
       price: level.priceTicks.toString(),
       size: level.qtyLots.toString(),
@@ -70,6 +82,7 @@ const extractMarketSideLevels = (
       orderCount: level.orderIds.length,
       ownerIds: level.ownerIds,
       orderIds: level.orderIds,
+      ...(quotes.length ? { quotes } : {}),
     };
   });
 };
@@ -89,8 +102,9 @@ export const buildMarketSnapshotForReplica = (
 ): MarketSnapshotPayload => {
   const books = replica?.state?.orderbookExt?.books;
   const book = books?.get(pairId) ?? null;
-  const bids = book ? extractMarketSideLevels(book, 0, depth) : [];
-  const asks = book ? extractMarketSideLevels(book, 1, depth) : [];
+  const placement = replica?.state.orderQuotePlacedAt?.[pairId];
+  const bids = book ? extractMarketSideLevels(book, 0, depth, placement) : [];
+  const asks = book ? extractMarketSideLevels(book, 1, depth, placement) : [];
   const bestBid = bids[0];
   const bestAsk = asks[0];
   const bestBidTicks = bestBid ? BigInt(bestBid.price) : null;

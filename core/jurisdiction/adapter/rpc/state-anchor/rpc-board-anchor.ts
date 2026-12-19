@@ -4,6 +4,7 @@ import { raisePrefixedError } from '../../../../support/boundary-guards';
 import type { JurisdictionConfig } from '../../../../entity/types';
 import {
   EMPTY_CERTIFIED_BOARD_ROOT,
+  collectReachableCertifiedBoardNodes,
   getCertifiedBoardStackKey,
   putCertifiedBoardRecord,
 } from '../../../machine/board-registry';
@@ -142,7 +143,14 @@ export const readCertifiedBoardAnchor = async (input: {
       root = put.root;
     }
   });
-  return { blockNumber, stateRoot, nextNumber, root, records, newNodes };
+  return {
+    blockNumber,
+    stateRoot,
+    nextNumber,
+    root,
+    records,
+    newNodes: collectReachableCertifiedBoardNodes(newNodes, [root]),
+  };
 };
 
 /**

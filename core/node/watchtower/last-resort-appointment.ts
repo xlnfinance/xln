@@ -230,10 +230,22 @@ const buildLastResortPayload = async (
     const threshold = config?.threshold ?? 1n;
     const isMultiSignerBoard = validators.length > 1;
     if (!isMultiSignerBoard) {
+      const singleValidator = validators[0];
+      const normalizedShares = new Map<string, bigint>();
+      for (const [key, value] of Object.entries(config?.shares ?? {})) {
+        normalizedShares.set(key.trim().toLowerCase(), value);
+      }
+      const weight = singleValidator
+        ? (normalizedShares.get(singleValidator.trim().toLowerCase()) ?? threshold)
+        : threshold;
       return buildSingleSignerHanko(
         entity.entityId,
         ownerAuthorizationHash,
         deriveRuntimeSignerPrivateKey(context.seed, entity.signerDerivationIndex),
+        {
+          weight,
+          threshold,
+        },
       );
     }
     const indices = [...new Set([entity.signerDerivationIndex, ...(entity.additionalSignerDerivationIndices ?? [])])];
@@ -329,10 +341,14 @@ const buildAccountLastResortAppointment = async (
   if (lowerId(finalProofbody.watchSeed) !== claim.watchSeed) {
     throw new Error(`WATCHTOWER_PROOF_BODY_WATCH_SEED_MISMATCH:${entity.entityId}:${claim.counterpartyId}`);
   }
-  // Towers are deliberately eligible only in the final 20% of this exact
-  // account's signed seconds window. This is an owner-signed appointment policy,
-  // not consensus configuration; changing it cannot retune L1.
-  const lastResortWindowSeconds = Math.max(1, Math.ceil(totalResponseSeconds * 0.2));
+  // Towers are eligible in the final 20% of the account's signed seconds window,
+  // with a 30s floor (matching the default sweep cadence) clamped to totalResponseSeconds
+  // so short windows (<150s) are never narrower than a single sweep interval.
+  const MIN_LAST_RESORT_WINDOW_SECONDS = 30;
+  const lastResortWindowSeconds = Math.min(
+    totalResponseSeconds,
+    Math.max(MIN_LAST_RESORT_WINDOW_SECONDS, Math.ceil(totalResponseSeconds * 0.2)),
+  );
   const lastResortPayload = await buildLastResortPayload(
     context,
     entity,

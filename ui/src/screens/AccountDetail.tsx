@@ -1,3 +1,4 @@
+import { CreditPolicy, CreditUsage } from '../components/rcpan/CreditPolicy';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { TermChangeNotice } from '../components/TermChangeNotice';
@@ -44,7 +45,9 @@ export function AccountDetail() {
 	const disputePhase = account?.dispute ?? 'none';
 	const paymentsFrozen = disputePhase !== 'none';
 
-	const [extending, setExtending] = useState(false);
+	const [extending, setExtending] = useState<false | 'limits' | 'token'>(false);
+	const snapshot = account?.doc.creditorPolicy;
+	const policy = snapshot?.entityId === wallet.entityId && snapshot.counterpartyId === account?.counterpartyId ? snapshot : null;
 	const [creditTokenId, setCreditTokenId] = useState<number | null>(null);
 	const [manageTokenId, setManageTokenId] = useState<number | undefined>(undefined);
 	const [managePreview, setManagePreview] = useState<AccountManagePreview | null>(null);
@@ -59,7 +62,7 @@ export function AccountDetail() {
 			return 0n;
 		}
 	}, [creditText, meta.decimals]);
-	const activePreview: AccountManagePreview | null = extending && meta.verified === true && creditText.trim()
+	const activePreview: AccountManagePreview | null = extending === 'token' && meta.verified === true && creditText.trim()
 		? { tokenId: activeCreditTokenId, kind: 'extend-credit', amount: parsedExtendCredit }
 		: managePreview;
 
@@ -135,9 +138,10 @@ export function AccountDetail() {
 					<Icon name="pay" size={18} />
 					Pay
 				</button>
-				<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => { setManaging(false); setCreditTokenId(selectedTokenId); setExtending(true); }} data-testid="account-extend-credit">
-					<Icon name="plus" size={18} />
-					Extend credit
+				<button type="button" className="btn" disabled={paymentsFrozen || !policy}
+					onClick={() => { setManaging(false); setExtending('limits'); }} data-testid="account-credit-limit">
+					<Icon name="settings" size={18} />
+					Credit limit
 				</button>
 				{account?.isHub ? (
 					<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => navigate(`/swap?hub=${counterpartyId.toLowerCase()}`)}>
@@ -204,8 +208,9 @@ export function AccountDetail() {
 					onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
 						if (action === 'extend-credit') {
 							setManaging(false);
+							setCreditText('');
 							setCreditTokenId(actionTokenId);
-							setExtending(true);
+							setExtending('token');
 							return;
 						}
 						setExtending(false);
@@ -216,7 +221,10 @@ export function AccountDetail() {
 			)}
 			</div>
 			<div className="aside">
-				{extending && account ? (
+				{extending === 'limits' && account && policy && (
+					<CreditPolicy policy={policy} account={account} wallet={wallet} close={() => setExtending(false)} />
+				)}
+				{extending === 'token' && account ? (
 					<section role="dialog" aria-label="Extend credit" className="card inspector-card fade-in" data-testid="extend-credit-inspector">
 						<div className="inspector-head">
 							<h3 className="caps" style={{ margin: 0 }}>Extend credit</h3>
@@ -270,6 +278,8 @@ export function AccountDetail() {
 				) : null}
 				<div className="card">
 					<h3 className="caps">What is at stake</h3>
+					{policy && <CreditUsage policy={policy} />}
+					{!policy && <p className="note" role="alert">Credit limits unavailable</p>}
 					{account ? (
 						(() => {
 							const safety = accountSafety(account);
@@ -303,6 +313,10 @@ export function AccountDetail() {
 							);
 						})()
 					) : null}
+					<button type="button" className="btn quiet sm" disabled={paymentsFrozen} onClick={() => { setManaging(false); setCreditText(''); setCreditTokenId(selectedTokenId); setExtending('token'); }} data-testid="account-extend-credit">
+						<Icon name="plus" size={18} />
+						Extend credit
+					</button>
 				</div>
 			</div>
 			</div>

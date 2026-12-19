@@ -573,6 +573,8 @@ export type StorageFrameSaveOptions = {
   getRuntimeWalDb: (env: RuntimeReplica) => RuntimeDbLike;
   rotateEpochDb?: (env: RuntimeReplica, snapshotHeight: number, timestamp: number) => Promise<boolean | void>;
   stopStaleWriterOnHeadAhead?: boolean;
+  /** Exact materialization override used by recovery import to preserve recorded epoch boundaries. */
+  forceMaterialize?: boolean;
   onPersistenceBoundary?: StoragePersistenceBoundaryHook;
   onPersistenceProgress?: StoragePersistenceProgressHook;
   /**
@@ -845,10 +847,13 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
   const checkpointEligible =
     !checkpointRequest.materializationRequested ||
     areStorageCheckpointReplicasQuiescent(options.env);
-  const snapshotDue = checkpointRequest.snapshotRequested && checkpointEligible;
+  const shouldMaterialize = options.forceMaterialize !== undefined
+    ? options.forceMaterialize
+    : checkpointRequest.materializationRequested && checkpointEligible;
+  const snapshotDue =
+    options.forceMaterialize === false ? false : checkpointRequest.snapshotRequested && checkpointEligible;
   const snapshotRequiredByBytes =
-    checkpointRequest.snapshotRequiredByBytesRequested && checkpointEligible;
-  const shouldMaterialize = checkpointRequest.materializationRequested && checkpointEligible;
+    options.forceMaterialize === false ? false : checkpointRequest.snapshotRequiredByBytesRequested && checkpointEligible;
 
   const planningStartedAt = options.getPerfMs();
   const planningMarks: Record<string, number> = {};

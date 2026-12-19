@@ -130,41 +130,60 @@ const bigintMagnitudeBytes = (magnitude: bigint): Uint8Array => {
   return bytes;
 };
 
+const MAX_RLP_DEPTH = 128;
+
+const assertPlainObject = (value: object): void => {
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new Error(`ACCOUNT_STATE_RLP_UNSUPPORTED_OBJECT:${Object.prototype.toString.call(value)}`);
+  }
+};
+
 const nodeSortKey = (node: RlpNode): Uint8Array => encodeRlpNode(node);
 
-const canonicalRlpNode = (value: unknown): RlpNode => {
+const canonicalRlpNode = (value: unknown, seen: Set<object> = new Set(), depth = 0): RlpNode => {
+  if (depth > MAX_RLP_DEPTH) throw new Error(`ACCOUNT_STATE_RLP_DEPTH_EXCEEDED:${depth}`);
   if (value === null || ['boolean', 'number', 'bigint', 'string'].includes(typeof value)) {
     return scalarNode(value as null | boolean | number | bigint | string);
   }
-  if (Array.isArray(value)) return [textNode('array'), ...value.map(canonicalRlpNode)];
-  if (value instanceof Map) {
-    const entries = Array.from(value.entries()).map(([key, entry]) => {
-      const keyNode = canonicalRlpNode(key);
-      return {
-        node: [keyNode, canonicalRlpNode(entry)] satisfies RlpNode[],
-        sortKey: nodeSortKey(keyNode),
-      };
-    });
-    entries.sort((left, right) => compareBytes(left.sortKey, right.sortKey));
-    assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
-    return [textNode('map'), ...entries.map(entry => entry.node)];
+  if (typeof value !== 'object' || value === null) {
+    throw new Error(`ACCOUNT_STATE_RLP_UNSUPPORTED:${typeof value}`);
   }
-  if (value instanceof Set) {
-    const entries = Array.from(value.values()).map((entry) => {
-      const node = canonicalRlpNode(entry);
-      return { node, sortKey: nodeSortKey(node) };
-    }).sort((left, right) => compareBytes(left.sortKey, right.sortKey));
-    assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
-    return [textNode('set'), ...entries.map(entry => entry.node)];
-  }
-  if (typeof value === 'object' && value !== null) {
+  if (seen.has(value)) throw new Error('ACCOUNT_STATE_RLP_CYCLE');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return [textNode('array'), ...value.map(entry => canonicalRlpNode(entry, seen, depth + 1))];
+    }
+    if (value instanceof Map) {
+      const entries = Array.from(value.entries()).map(([key, entry]) => {
+        const keyNode = canonicalRlpNode(key, seen, depth + 1);
+        return {
+          node: [keyNode, canonicalRlpNode(entry, seen, depth + 1)] satisfies RlpNode[],
+          sortKey: nodeSortKey(keyNode),
+        };
+      });
+      entries.sort((left, right) => compareBytes(left.sortKey, right.sortKey));
+      assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
+      return [textNode('map'), ...entries.map(entry => entry.node)];
+    }
+    if (value instanceof Set) {
+      const entries = Array.from(value.values()).map((entry) => {
+        const node = canonicalRlpNode(entry, seen, depth + 1);
+        return { node, sortKey: nodeSortKey(node) };
+      }).sort((left, right) => compareBytes(left.sortKey, right.sortKey));
+      assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
+      return [textNode('set'), ...entries.map(entry => entry.node)];
+    }
+    assertPlainObject(value);
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, entry]) => entry !== undefined)
       .sort(([left], [right]) => compareStableText(left, right))
-      .map(([key, entry]) => [textNode(key), canonicalRlpNode(entry)] satisfies RlpNode[]);
+      .map(([key, entry]) => [textNode(key), canonicalRlpNode(entry, seen, depth + 1)] satisfies RlpNode[]);
     return [textNode('object'), ...entries];
+  } finally {
+    seen.delete(value);
   }
-  throw new Error(`ACCOUNT_STATE_RLP_UNSUPPORTED:${typeof value}`);
 };
 
 export const encodeAccountStateValueOracle = (value: unknown): Uint8Array =>
@@ -264,18 +283,21 @@ const RLP_BYTE_1 = Uint8Array.of(1);
 
 // Writers are reused: Map keys and Set members encode on a nested writer.
 const writerPool: RlpWriter[] = [];
-const encodeStandalone = (value: unknown): Uint8Array => {
+const encodeStandaloneWithSeen = (value: unknown, seen: Set<object>, depth: number): Uint8Array => {
   const writer = writerPool.pop() ?? new RlpWriter();
   writer.len = 0;
   try {
-    writeAccountStateValue(writer, value);
+    writeAccountStateValue(writer, value, seen, depth);
     return writer.take();
   } finally {
     writerPool.push(writer);
   }
 };
 
-const writeAccountStateValue = (w: RlpWriter, value: unknown): void => {
+const encodeStandalone = (value: unknown): Uint8Array => encodeStandaloneWithSeen(value, new Set(), 0);
+
+const writeAccountStateValue = (w: RlpWriter, value: unknown, seen: Set<object> = new Set(), depth = 0): void => {
+  if (depth > MAX_RLP_DEPTH) throw new Error(`ACCOUNT_STATE_RLP_DEPTH_EXCEEDED:${depth}`);
   if (value === null) { w.list(() => w.bytes(TYPE_TAGS.null)); return; }
   switch (typeof value) {
     case 'boolean':
@@ -304,43 +326,54 @@ const writeAccountStateValue = (w: RlpWriter, value: unknown): void => {
     default:
       throw new Error(`ACCOUNT_STATE_RLP_UNSUPPORTED:${typeof value}`);
   }
-  if (Array.isArray(value)) {
+  if (seen.has(value)) throw new Error('ACCOUNT_STATE_RLP_CYCLE');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      w.list(() => {
+        w.bytes(TYPE_TAGS.array);
+        for (const entry of value) writeAccountStateValue(w, entry, seen, depth + 1);
+      });
+      return;
+    }
+    if (value instanceof Map) {
+      const entries = Array.from(value.entries(), ([key, entry]) => ({
+        encodedKey: encodeStandaloneWithSeen(key, seen, depth + 1),
+        entry,
+      }))
+        .sort((left, right) => compareBytes(left.encodedKey, right.encodedKey));
+      assertNoDuplicateSortKeys(entries, entry => entry.encodedKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
+      w.list(() => {
+        w.bytes(TYPE_TAGS.map);
+        for (const { encodedKey, entry } of entries) {
+          w.list(() => { w.bytes(encodedKey); writeAccountStateValue(w, entry, seen, depth + 1); });
+        }
+      });
+      return;
+    }
+    if (value instanceof Set) {
+      const entries = Array.from(value.values(), entry => encodeStandaloneWithSeen(entry, seen, depth + 1))
+        .sort(compareBytes);
+      assertNoDuplicateSortKeys(entries, entry => entry, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
+      w.list(() => {
+        w.bytes(TYPE_TAGS.set);
+        for (const entry of entries) w.bytes(entry);
+      });
+      return;
+    }
+    assertPlainObject(value);
+    const keys = Object.keys(value as Record<string, unknown>).sort(compareStableText);
     w.list(() => {
-      w.bytes(TYPE_TAGS.array);
-      for (const entry of value) writeAccountStateValue(w, entry);
-    });
-    return;
-  }
-  if (value instanceof Map) {
-    const entries = Array.from(value.entries(), ([key, entry]) => ({ encodedKey: encodeStandalone(key), entry }))
-      .sort((left, right) => compareBytes(left.encodedKey, right.encodedKey));
-    assertNoDuplicateSortKeys(entries, entry => entry.encodedKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
-    w.list(() => {
-      w.bytes(TYPE_TAGS.map);
-      for (const { encodedKey, entry } of entries) {
-        w.list(() => { w.bytes(encodedKey); writeAccountStateValue(w, entry); });
+      w.bytes(TYPE_TAGS.object);
+      for (const key of keys) {
+        const entry = (value as Record<string, unknown>)[key];
+        if (entry === undefined) continue;
+        w.list(() => { w.bytes(encodeText(key)); writeAccountStateValue(w, entry, seen, depth + 1); });
       }
     });
-    return;
+  } finally {
+    seen.delete(value);
   }
-  if (value instanceof Set) {
-    const entries = Array.from(value.values(), encodeStandalone).sort(compareBytes);
-    assertNoDuplicateSortKeys(entries, entry => entry, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
-    w.list(() => {
-      w.bytes(TYPE_TAGS.set);
-      for (const entry of entries) w.bytes(entry);
-    });
-    return;
-  }
-  const keys = Object.keys(value as Record<string, unknown>).sort(compareStableText);
-  w.list(() => {
-    w.bytes(TYPE_TAGS.object);
-    for (const key of keys) {
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry === undefined) continue;
-      w.list(() => { w.bytes(encodeText(key)); writeAccountStateValue(w, entry); });
-    }
-  });
 };
 
 export const encodeAccountStateValue = (value: unknown): Uint8Array => {

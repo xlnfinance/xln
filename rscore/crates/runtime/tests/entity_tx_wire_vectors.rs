@@ -124,6 +124,11 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
                 // Only an internal protocol proposal can carry the signed
                 // anchor. Public Runtime inputs remain forbidden.
                 "j_anchor" => detail == "RUNTIME_ENTITY_TX_EXECUTION_UNSUPPORTED:j_anchor",
+                // Local creditor USD policy is TypeScript-only until native
+                // Rust enforces both creditor ceilings and maxRebalanceFeeBps.
+                "setAccountCreditPolicy" => {
+                    detail == "RUNTIME_ENTITY_TX_EXECUTION_UNSUPPORTED:setAccountCreditPolicy"
+                }
                 // This vector deliberately places an ordinary action inside
                 // EntityCommand; collective actions must first be proposed.
                 // The shared vector carries a canonical placeholder signature
@@ -149,7 +154,7 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
         assert_eq!(encoded, bytes, "{name}: Rust changed TypeScript bytes");
     }
 
-    assert_eq!(covered.len(), 67, "shared EntityTx vector cardinality");
+    assert_eq!(covered.len(), 68, "shared EntityTx vector cardinality");
     assert_eq!(
         covered,
         ENTITY_TX_TYPES.into_iter().map(str::to_string).collect(),

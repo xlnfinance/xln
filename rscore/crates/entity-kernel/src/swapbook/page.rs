@@ -509,7 +509,9 @@ impl BookPricePageTree {
         price_ticks: &BigInt,
     ) -> Result<bool, EntityKernelError> {
         Ok(self.tail(price_ticks)?.is_some_and(|(sequence, page)| {
-            sequence == u16::MAX && page.next_slot == BOOK_PRICE_PAGE_CAPACITY
+            sequence == u16::MAX
+                && page.next_slot == BOOK_PRICE_PAGE_CAPACITY
+                && page.live_count == BOOK_PRICE_PAGE_CAPACITY
         }))
     }
 
@@ -517,8 +519,40 @@ impl BookPricePageTree {
         &mut self,
         price_ticks: &BigInt,
         entry: BookPricePageEntry,
-    ) -> Result<BookPricePageLocation, EntityKernelError> {
+    ) -> Result<(BookPricePageLocation, Vec<(String, usize)>), EntityKernelError> {
         let tail = self.tail(price_ticks)?;
+        if let Some((sequence, ref old_page)) = tail
+            && old_page.next_slot == BOOK_PRICE_PAGE_CAPACITY
+            && old_page.live_count < BOOK_PRICE_PAGE_CAPACITY
+        {
+            let mut page = BookPricePage::empty();
+            let mut relocated = Vec::new();
+            let mut cursor = 0usize;
+            for old_slot in old_page.head_slot..old_page.next_slot {
+                let Some(live) = old_page.slots[old_slot].clone() else {
+                    continue;
+                };
+                if cursor != old_slot {
+                    relocated.push((live.order_id.clone(), cursor));
+                }
+                page.slots[cursor] = Some(live);
+                cursor += 1;
+            }
+            page.head_slot = 0;
+            page.next_slot = cursor + 1;
+            page.live_count = cursor + 1;
+            page.total_qty_lots = &old_page.total_qty_lots + &entry.qty_lots;
+            page.slots[cursor] = Some(entry);
+            let key = page_key(price_ticks, sequence)?;
+            self.pending.insert(key, Some(page));
+            return Ok((
+                BookPricePageLocation {
+                    sequence,
+                    slot: cursor,
+                },
+                relocated,
+            ));
+        }
         let sequence = match &tail {
             Some((sequence, page)) if page.next_slot < BOOK_PRICE_PAGE_CAPACITY => *sequence,
             Some((sequence, _)) => {
@@ -547,7 +581,7 @@ impl BookPricePageTree {
         page.slots[slot] = Some(entry);
         let key = page_key(price_ticks, sequence)?;
         self.pending.insert(key, Some(page));
-        Ok(BookPricePageLocation { sequence, slot })
+        Ok((BookPricePageLocation { sequence, slot }, Vec::new()))
     }
 
     pub(crate) fn remove(

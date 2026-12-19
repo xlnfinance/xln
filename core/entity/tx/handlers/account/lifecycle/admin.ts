@@ -20,6 +20,13 @@ import { getEntityAccountForWrite } from '../../../../state/persistent-account-m
 import { applyEntityAccountEnvelopeUpdate } from '../../../../account-envelope-update';
 import { rejectFailure } from '../../../../../protocol/errors/failure-taxonomy';
 import { DEFAULT_TERM_NOTICE_SECONDS, validTermNoticeSeconds } from '../../../../../account/config/term-notice';
+import {
+  DEFAULT_MAX_REBALANCE_FEE_BPS,
+  normalizeAccountCreditPolicyRecord,
+  normalizeObservedQuoteBooks,
+  readAccountCreditorPolicy,
+  resolveAccountMaxRebalanceFeeBps,
+} from '../../../../../account/credit-policy';
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
 
@@ -193,6 +200,19 @@ export const handleExtendCreditEntityTx = (
     return { newState: entityState, outputs: [] };
   }
 
+  const account = newState.accounts.get(counterpartyEntityId);
+  const delta = account?.state.deltas.get(tokenId);
+  const creditorIsLeft = account ? account.state.leftEntity.toLowerCase() === entityState.entityId.toLowerCase() : false;
+  const currentLimit = delta ? (creditorIsLeft ? delta.rightCreditLimit : delta.leftCreditLimit) : 0n;
+  const policy = readAccountCreditorPolicy(entityState, counterpartyEntityId);
+  const hardCap = policy?.tokenHardLimits?.[tokenId];
+  if (hardCap !== undefined && amount > hardCap && amount > currentLimit) {
+    throw rejectFailure(
+      'ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED',
+      `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:limitRequested=${amount}:limit=${hardCap}`,
+    );
+  }
+
   const accountTx: AccountTx = {
     type: 'set_credit_limit',
     data: { tokenId, amount },
@@ -249,6 +269,82 @@ export const handleSetHubConfigEntityTx = (
   };
 };
 
+export const handleSetAccountCreditPolicyEntityTx = (
+  entityState: EntityState,
+  entityTx: EntityTxOf<'setAccountCreditPolicy'>,
+  mutableFrameState = false,
+): AccountAdminResult => {
+  const counterpartyId = String(entityTx.data.counterpartyEntityId ?? '').trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(counterpartyId) || counterpartyId === entityState.entityId.toLowerCase()) {
+    throw rejectFailure(
+      'ACCOUNT_CREDIT_POLICY_COUNTERPARTY_INVALID',
+      `ACCOUNT_CREDIT_POLICY_COUNTERPARTY_INVALID:${counterpartyId || 'missing'}`,
+    );
+  }
+  if (!entityState.accounts.has(counterpartyId)) {
+    throw rejectFailure(
+      'ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING',
+      `ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING:${counterpartyId}`,
+    );
+  }
+  const {
+    usdCreditLimitMinor,
+    tokenHardLimits,
+    maxQuoteAgeMs,
+    maxRebalanceFeeBps,
+    observedQuotes,
+  } = entityTx.data;
+  const previousPolicy = readAccountCreditorPolicy(entityState, counterpartyId);
+  const resolvedFeeBps = maxRebalanceFeeBps !== undefined
+    ? maxRebalanceFeeBps
+    : previousPolicy?.maxRebalanceFeeBps;
+  const record = normalizeAccountCreditPolicyRecord(
+    {
+      usdCreditLimitMinor,
+      ...(tokenHardLimits !== undefined ? { tokenHardLimits } : {}),
+      ...(maxQuoteAgeMs !== undefined ? { maxQuoteAgeMs } : {}),
+      ...(resolvedFeeBps !== undefined ? { maxRebalanceFeeBps: resolvedFeeBps } : {}),
+    },
+    entityState.timestamp,
+  );
+  const normalizedQuotes = observedQuotes !== undefined
+    ? normalizeObservedQuoteBooks(observedQuotes)
+    : undefined;
+  const newState = prepareEntityTxState(entityState, mutableFrameState);
+  newState.accountCreditPolicies = {
+    ...(newState.accountCreditPolicies ?? {}),
+    [counterpartyId]: record,
+  };
+  if (normalizedQuotes) {
+    newState.observedQuoteBooks = {
+      ...(newState.observedQuoteBooks ?? {}),
+      ...normalizedQuotes,
+    };
+  }
+  addMessage(
+    newState,
+    `Credit policy updated for ${counterpartyId.slice(-4)}: usdLimit=${record.usdCreditLimitMinor ?? 'none'}`,
+  );
+  const account = getEntityAccountForWrite(newState.accounts, counterpartyId);
+  const effectiveFeeBps = record.maxRebalanceFeeBps ?? DEFAULT_MAX_REBALANCE_FEE_BPS;
+  const rebalanceTxs = account && !newState.hubRebalanceConfig && effectiveFeeBps > 0
+    ? checkAutoRebalance(
+        account,
+        newState.entityId,
+        counterpartyId,
+        Math.max(account.currentFrame.timestamp, newState.timestamp),
+        effectiveFeeBps,
+      )
+    : [];
+  return {
+    newState,
+    outputs: rebalanceTxs.length > 0 ? processingTrigger(newState) : [],
+    ...(rebalanceTxs.length > 0
+      ? { accountTxs: rebalanceTxs.map(tx => ({ accountId: counterpartyId, tx })) }
+      : {}),
+  };
+};
+
 export const handleSetRebalancePolicyEntityTx = (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -285,6 +381,7 @@ export const handleSetRebalancePolicyEntityTx = (
         newState.entityId,
         counterpartyEntityId,
         Math.max(account.currentFrame.timestamp, newState.timestamp),
+        resolveAccountMaxRebalanceFeeBps(newState, counterpartyEntityId),
       );
 
   return {

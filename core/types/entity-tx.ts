@@ -7,6 +7,7 @@ import type { LendingTermId } from './finance/lending';
 import type { ProposalAction } from '../entity/types';
 import type { PaymentDeliveryMode } from './finance/payment';
 import type { ProfileEntityKind, ProfileEntitySector } from '../entity/profile';
+import type { ObservedMarketQuoteBookRecord } from '../account/credit-policy/types';
 
 type ProfileUpdateTx = {
   name?: string;
@@ -662,6 +663,18 @@ type EntityTxPayload =
         rebalanceLiquidityFeeBps?: bigint;  // Rebalance liquidity fee in bps (volume-based)
         rebalanceGasFee?: bigint;           // Flat gas recovery component
         rebalanceTimeoutMs?: number;        // Auto-refund timeout for unfulfilled prepaid requests
+      };
+    }
+  | {
+      // Entity-local bilateral creditor USD credit ceiling and optional per-token hard caps.
+      type: 'setAccountCreditPolicy';
+      data: {
+        counterpartyEntityId: string;
+        usdCreditLimitMinor: bigint | null;
+        tokenHardLimits?: Record<number, bigint>;
+        maxQuoteAgeMs?: number;
+        maxRebalanceFeeBps?: number;
+        observedQuotes?: Record<string, ObservedMarketQuoteBookRecord>;
       };
     }
   | {

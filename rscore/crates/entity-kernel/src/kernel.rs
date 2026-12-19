@@ -1092,9 +1092,15 @@ pub(crate) fn apply_entity_transitions(
     let mut account_creates = Vec::new();
     let manual =
         broadcast::validate_order(local_txs.iter().map(|row| broadcast::is_manual(&row.tx)))?;
+    // Each signed `EntityCommand` / `LocalBatch` enters as one
+    // `ResidentEntityOperation::Local(local_txs)`. Mirror TS `applyAtomicCommandTxs`
+    // (`command.txs.length > 1` -> `atomicCommand = true`) so multi-leg commands
+    // reject and roll back atomically on capacity shortfall while a standalone
+    // 1-leg `directPayment` preserves `PaymentFailed`.
+    let initial_atomic = local_txs.len() > 1;
     let mut local_txs = local_txs
         .into_iter()
-        .map(|row| (row, manual, false))
+        .map(|row| (row, manual, initial_atomic))
         .collect::<std::collections::VecDeque<_>>();
     let mut views = FrameAccountViews::new(local_account_views);
     while let Some((admitted, owns_broadcast, atomic_command)) = local_txs.pop_front() {

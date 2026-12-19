@@ -824,16 +824,27 @@ pub(super) fn validate_restored_state(state: &OrderbookState) -> Result<(), Enti
 }
 
 fn band_bounds(anchor: &BigInt) -> (BigInt, BigInt) {
-    let offset = anchor * BigInt::from(3_000_u32) / BigInt::from(10_000_u32);
-    (anchor - &offset, anchor + offset)
+    let raw_offset = anchor * BigInt::from(3_000_u32) / BigInt::from(10_000_u32);
+    let offset = if raw_offset == BigInt::from(0) {
+        BigInt::from(1)
+    } else {
+        raw_offset
+    };
+    let min_allowed = if *anchor > offset {
+        anchor - &offset
+    } else {
+        BigInt::from(1)
+    };
+    (min_allowed, anchor + offset)
 }
 
 fn band_anchor(book: &BookState, policy: &PairPolicy, has_explicit_policy: bool) -> Option<BigInt> {
     match (book.best_bid(), book.best_ask()) {
         (Some(bid), Some(ask)) => Some((bid + ask) / BigInt::from(2)),
+        (_, _) if has_explicit_policy => Some(policy.mid_price_ticks.clone()),
         (Some(bid), None) => Some(bid.clone()),
         (None, Some(ask)) => Some(ask.clone()),
-        (None, None) => has_explicit_policy.then(|| policy.mid_price_ticks.clone()),
+        (None, None) => None,
     }
 }
 

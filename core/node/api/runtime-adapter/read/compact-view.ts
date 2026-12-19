@@ -9,6 +9,7 @@ import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../storage/t
 import { compareAscii } from '../../../../support/collections/sorted-map-index';
 import { copyAccountStateDomain } from '../../../../protocol/state/account-input-clone';
 import { accountLendingRisk, type LendingRisk } from '../../../../account/validation/lending-risk';
+import type { AccountCreditorEvaluation } from '../../../../account/credit-policy';
 import { accountLendingBalances } from './lending-balances';
 import {
   emptyPageMeta,
@@ -76,6 +77,8 @@ type RuntimeAdapterAccountDoc = Omit<StorageAccountDoc, 'state' | 'pendingWithdr
   lendingRisk: LendingRisk;
   /** Signed lending claim value by token, from the left party's perspective. */
   lendingBalances: ReadonlyMap<number, bigint>;
+  /** Local bilateral creditor USD ceiling evaluation (current committed state only). */
+  creditorPolicy?: AccountCreditorEvaluation;
   /** Bodies stay redacted; zero here means the live Account queue is actually empty. */
   mempoolCount: number;
   activeDispute?: RuntimeAdapterActiveDispute;
@@ -177,6 +180,7 @@ const compactActiveDisputeForView = (
 
 export const compactAccountDocForView = (
   doc: StorageAccountDoc,
+  creditorPolicy?: AccountCreditorEvaluation,
 ): RuntimeAdapterAccountDoc => {
   // Settlement workspaces may contain large transient proof material. They are
   // consensus data, but aggregate inspection endpoints must expose the compact
@@ -229,6 +233,7 @@ export const compactAccountDocForView = (
   };
 
   if (doc.publicPinned === true) compact.publicPinned = true;
+  if (creditorPolicy !== undefined) compact.creditorPolicy = creditorPolicy;
   if (doc.activeDispute) compact.activeDispute = compactActiveDisputeForView(doc.activeDispute);
   if (doc.disputePrepare) {
     const { startedAt, readyAfter, reason } = doc.disputePrepare;
@@ -552,7 +557,7 @@ export const compactViewPageForRemote = (entityId: string, view: {
   core: RuntimeAdapterEntityCoreDoc;
   accounts: RuntimeAdapterAccountPage;
   books: RuntimeAdapterBookPage;
-}, bookOptions: BookViewOptions = {}): {
+}, bookOptions: BookViewOptions = {}, creditorPolicyForAccount?: (counterpartyId: string) => AccountCreditorEvaluation | undefined): {
   core: RuntimeAdapterEntityCoreView;
   accounts: RuntimeAdapterAccountViewPage;
   books: RuntimeAdapterPortableBookPage;
@@ -560,7 +565,10 @@ export const compactViewPageForRemote = (entityId: string, view: {
   core: compactEntityCoreForRemote(view.core),
   accounts: {
     ...view.accounts,
-    items: view.accounts.items.map((account) => compactAccountDocForView(account)),
+    items: view.accounts.items.map((account) => compactAccountDocForView(
+      account,
+      creditorPolicyForAccount?.(accountCounterpartyIdForView(entityId, account)),
+    )),
     summary: accountPageSummaryForView(entityId, view.accounts),
   },
   books: {

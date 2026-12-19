@@ -67,6 +67,9 @@ const ENTITY_OPTIONAL = [
   'orderbookReferrals',
   'orderbookPairDimensions',
   'lending',
+  'accountCreditPolicies',
+  'orderQuotePlacedAt',
+  'observedQuoteBooks',
 ] as const;
 
 const HUB_REBALANCE_CONFIG_REQUIRED = [
@@ -400,6 +403,9 @@ export const validateStorageEntityCoreDocValue = (value: unknown): StorageEntity
   requireStorageMap(paybook['entries'], `${code}_PAYBOOK_ENTRIES`);
   requireStorageBigInt(paybook['feesEarned'], `${code}_PAYBOOK_FEES`);
   validateStorageHubRebalanceConfig(doc['hubRebalanceConfig'], `${code}_HUB_REBALANCE_CONFIG`);
+  validateStorageAccountCreditPolicies(doc['accountCreditPolicies'], `${code}_ACCOUNT_CREDIT_POLICIES`);
+  validateStorageOrderQuotePlacedAt(doc['orderQuotePlacedAt'], `${code}_ORDER_QUOTE_PLACED_AT`);
+  validateStorageObservedQuoteBooks(doc['observedQuoteBooks'], `${code}_OBSERVED_QUOTE_BOOKS`);
   validateStorageOrderbookHubProfile(
     doc['orderbookHubProfile'],
     String(doc['entityId']),
@@ -419,6 +425,92 @@ export const validateStorageEntityCoreDocValue = (value: unknown): StorageEntity
   } = doc;
   validateEntityState({ ...sharedCore, accounts: new Map() }, code);
   return doc as StorageEntityCoreDoc;
+};
+
+const validateStorageAccountCreditPolicies = (value: unknown, code: string): void => {
+  if (value === undefined) return;
+  const policies = requireBoundaryRecord(value, code);
+  for (const [counterpartyId, rawPolicy] of Object.entries(policies)) {
+    if (!/^0x[0-9a-f]{64}$/.test(counterpartyId)) throw new Error(`${code}_COUNTERPARTY_ID`);
+    const policy = requireBoundaryRecord(rawPolicy, `${code}_ENTRY`);
+    requireExactBoundaryKeys(
+      policy,
+      ['usdCreditLimitMinor', 'updatedAt'],
+      ['tokenHardLimits', 'maxQuoteAgeMs', 'maxRebalanceFeeBps'],
+      `${code}_FIELDS`,
+    );
+    const usdLimit = policy['usdCreditLimitMinor'];
+    if (usdLimit !== null && (typeof usdLimit !== 'string' || !/^(?:0|[1-9]\d*)$/.test(usdLimit))) {
+      throw new Error(`${code}_USD_LIMIT`);
+    }
+    requireBoundaryInteger(policy['updatedAt'], `${code}_UPDATED_AT`);
+    if (policy['maxQuoteAgeMs'] !== undefined) {
+      const age = requireBoundaryInteger(policy['maxQuoteAgeMs'], `${code}_MAX_QUOTE_AGE_MS`);
+      if (age <= 0) throw new Error(`${code}_MAX_QUOTE_AGE_MS`);
+    }
+    if (policy['maxRebalanceFeeBps'] !== undefined) {
+      const bps = requireBoundaryInteger(policy['maxRebalanceFeeBps'], `${code}_MAX_REBALANCE_FEE_BPS`);
+      if (bps < 0 || bps > 10_000) throw new Error(`${code}_MAX_REBALANCE_FEE_BPS`);
+    }
+    if (policy['tokenHardLimits'] !== undefined) {
+      const caps = requireBoundaryRecord(policy['tokenHardLimits'], `${code}_TOKEN_HARD_LIMITS`);
+      for (const [tokenKey, rawCap] of Object.entries(caps)) {
+        if (!/^[1-9]\d*$/.test(tokenKey)) throw new Error(`${code}_TOKEN_ID`);
+        if (typeof rawCap !== 'string' || !/^(?:0|[1-9]\d*)$/.test(rawCap)) {
+          throw new Error(`${code}_TOKEN_CAP`);
+        }
+      }
+    }
+  }
+};
+
+const validateStorageOrderQuotePlacedAt = (value: unknown, code: string): void => {
+  if (value === undefined) return;
+  const pairs = requireBoundaryRecord(value, code);
+  for (const [pairId, rawOrders] of Object.entries(pairs)) {
+    requireStorageString(pairId, `${code}_PAIR_ID`);
+    const orders = requireBoundaryRecord(rawOrders, `${code}_ORDERS`);
+    for (const [orderId, timestamp] of Object.entries(orders)) {
+      requireStorageString(orderId, `${code}_ORDER_ID`);
+      const ts = requireBoundaryInteger(timestamp, `${code}_TIMESTAMP`);
+      if (ts <= 0) throw new Error(`${code}_TIMESTAMP`);
+    }
+  }
+};
+
+const validateStorageObservedQuoteOrders = (value: unknown, code: string): void => {
+  if (!Array.isArray(value) || value.length > 64) throw new Error(`${code}_LIST`);
+  for (const rawOrder of value) {
+    const order = requireBoundaryRecord(rawOrder, `${code}_ENTRY`);
+    requireExactBoundaryKeys(order, ['orderId', 'ownerId', 'priceTicks', 'qtyLots', 'placedAt'], [], `${code}_FIELDS`);
+    requireStorageString(order['orderId'], `${code}_ORDER_ID`);
+    requireStorageString(order['ownerId'], `${code}_OWNER_ID`);
+    for (const field of ['priceTicks', 'qtyLots'] as const) {
+      const raw = order[field];
+      if (typeof raw !== 'string' || !/^(?:0|[1-9]\d*)$/.test(raw) || BigInt(raw) <= 0n) {
+        throw new Error(`${code}_${field.toUpperCase()}`);
+      }
+    }
+    const ts = requireBoundaryInteger(order['placedAt'], `${code}_PLACED_AT`);
+    if (ts <= 0) throw new Error(`${code}_PLACED_AT`);
+  }
+};
+
+const validateStorageObservedQuoteBooks = (value: unknown, code: string): void => {
+  if (value === undefined) return;
+  const books = requireBoundaryRecord(value, code);
+  for (const [pairId, rawBook] of Object.entries(books)) {
+    requireStorageString(pairId, `${code}_PAIR_ID`);
+    const book = requireBoundaryRecord(rawBook, `${code}_ENTRY`);
+    requireExactBoundaryKeys(book, ['pairId', 'baseTokenDecimals', 'quoteTokenDecimals', 'bids', 'asks'], [], `${code}_FIELDS`);
+    if (book['pairId'] !== pairId) throw new Error(`${code}_PAIR_ID_MISMATCH`);
+    for (const field of ['baseTokenDecimals', 'quoteTokenDecimals'] as const) {
+      const decimals = requireBoundaryInteger(book[field], `${code}_${field.toUpperCase()}`);
+      if (decimals < 0 || decimals > 255) throw new Error(`${code}_${field.toUpperCase()}`);
+    }
+    validateStorageObservedQuoteOrders(book['bids'], `${code}_BIDS`);
+    validateStorageObservedQuoteOrders(book['asks'], `${code}_ASKS`);
+  }
 };
 
 const validateSettlementContinuations = (value: unknown, code: string): void => {

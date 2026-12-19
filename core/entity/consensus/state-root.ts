@@ -86,6 +86,9 @@ export const ENTITY_STATE_ROOT_FIELDS = [
 
 export const ENTITY_STATE_ROOT_EXCLUDED_FIELDS = [
   'prevFrameHash',
+  'accountCreditPolicies',
+  'orderQuotePlacedAt',
+  'observedQuoteBooks',
 ] as const satisfies readonly (keyof EntityState)[];
 
 type CoveredEntityState = Covered<EntityState, AssertNever<Exclude<

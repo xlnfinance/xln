@@ -57,7 +57,7 @@ pub fn approved_draw(
     }
     if number(a, "chainId")? != view.lending.chain_id
         || text(a, "depositoryAddress")? != view.lending.depository_address
-        || number(a, "jNonce")? != view.lending.j_nonce
+        || (number(a, "jNonce")? >> 40) != (view.lending.j_nonce >> 40)
     {
         return Ok(Err("approval belongs to another Account epoch"));
     }
@@ -71,10 +71,16 @@ pub fn approved_draw(
     }
     let mut reserved = num_bigint::BigInt::from(0);
     for (_, v) in &book.loans {
-        if text(v, "borrowerEntityId")? == borrower_entity_id
-            && number(v, "tokenId")? == u64::from(token_id)
-            && text(v, "termId")? == term_id.wire_name()
-            && !matches!(text(v, "status")?, "repaid" | "disputed")
+        let status = text(v, "status")?;
+        if text(v, "borrowerEntityId")? != borrower_entity_id
+            || matches!(status, "repaid" | "disputed")
+        {
+            continue;
+        }
+        if status == "defaulted" || number(v, "dueAt")? <= now {
+            return Ok(Err("borrower has defaulted or overdue loan"));
+        }
+        if number(v, "tokenId")? == u64::from(token_id) && text(v, "termId")? == term_id.wire_name()
         {
             reserved += big(v, "principalAmount")?;
         }

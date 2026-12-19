@@ -4,6 +4,7 @@ import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-sub
 import { projectNotifications } from './read/notification-feed';
 import { readLendingEvidence } from './read/lending-evidence';
 import { readReserveObserver, readReservePage } from './read/reserve-observer';
+import { evaluateAccountCreditorPolicy } from '../../../account/credit-policy';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { readRuntimeEntityMetricStats } from '../../../runtime/observability/entity-metrics';
@@ -409,6 +410,67 @@ const projectSolvencySummary = (
   };
 };
 
+const readEntityAccountCreditPolicy = (
+  ctx: RuntimeAdapterResolveContext,
+  entityId: string,
+  query?: RuntimeAdapterReadQuery,
+) => {
+  if (readAtHeight(query) !== null) {
+    throw new RuntimeAdapterError('E_BAD_QUERY', 'historical account credit policy reads are unavailable');
+  }
+  const accountId = readEntityIdParam(query?.accountId, 'E_BAD_QUERY', 'accountId');
+  if (!accountId) throw new RuntimeAdapterError('E_BAD_QUERY', 'accountId is required');
+  const replica = findReplica(ctx.env, entityId);
+  if (!replica) throw new RuntimeAdapterError('E_NOT_FOUND', `entity not found: ${toEntityId(entityId)}`);
+  return evaluateAccountCreditorPolicy(replica.state, accountId);
+};
+
+const readEntityAccountSubpath = async (
+  ctx: RuntimeAdapterResolveContext,
+  entityId: string,
+  parts: string[],
+  query?: RuntimeAdapterReadQuery,
+): Promise<unknown> => {
+  const counterpartyId = readEntityIdParam(parts[3], 'E_BAD_PATH', 'account id');
+  if (!counterpartyId) throw new RuntimeAdapterError('E_BAD_PATH', 'account id is required');
+  if (parts.length === 5 && parts[4] === 'frames') {
+    if (readAtHeight(query) !== null) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'historical frame reads are not available through a live adapter');
+    }
+    if (!ctx.readAccountFrameHistory) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'account frame reads are unavailable for this adapter');
+    }
+    return ctx.readAccountFrameHistory(entityId, counterpartyId, readBoundedLimit(query?.limit, 25));
+  }
+  if (parts.length === 5 && parts[4] === 'swap-history') {
+    if (readAtHeight(query) !== null) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'historical swap-history reads are not available through a live adapter');
+    }
+    if (!ctx.readAccountSwapHistoryPage) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'account swap-history reads are unavailable for this adapter');
+    }
+    const cursor = decodeSwapHistoryCursor(query?.cursor);
+    const page = await ctx.readAccountSwapHistoryPage(entityId, counterpartyId, {
+      limit: readBoundedLimit(query?.limit, 25),
+      ...(cursor ? { cursor } : {}),
+    });
+    return { ...page, nextCursor: encodeSwapHistoryCursor(page.nextCursor) };
+  }
+  const height = readAtHeight(query);
+  if (height !== null && height !== envHeight(ctx.env)) {
+    if (!ctx.loadEntityAccountDoc) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'historical account reads are unavailable for this adapter');
+    }
+    const loaded = await ctx.loadEntityAccountDoc(entityId, counterpartyId, height);
+    if (!loaded) throw new RuntimeAdapterError('E_NOT_FOUND', `account not found at height ${height}: ${toEntityId(entityId)}/${counterpartyId}`);
+    return compactAccountDocForView(loaded);
+  }
+  const { state } = await resolveEntityState(ctx, entityId, query);
+  const account = state.accounts.get(counterpartyId);
+  if (!account) throw new RuntimeAdapterError('E_NOT_FOUND', `account not found: ${toEntityId(entityId)}/${counterpartyId}`);
+  return compactAccountDocForView(account, evaluateAccountCreditorPolicy(state, counterpartyId));
+};
+
 const resolveScopedRuntimeAdapterRead = async <T>(
   ctx: RuntimeAdapterResolveContext,
   parts: string[],
@@ -442,6 +504,10 @@ const resolveScopedRuntimeAdapterRead = async <T>(
 
     if (parts.length === 3 && parts[2] === 'reserve-observer') return readReserveObserver(ctx, entityId, query) as T;
 
+    if (parts.length === 3 && parts[2] === 'account-credit-policy') {
+      return readEntityAccountCreditPolicy(ctx, entityId, query) as T;
+    }
+
     if (parts.length === 3 && (parts[2] === 'accounts' || parts[2] === 'books' || parts[2] === 'book-docs')) {
       const height = readAtHeight(query);
       const targetHeight = height ?? envHeight(ctx.env);
@@ -454,7 +520,11 @@ const resolveScopedRuntimeAdapterRead = async <T>(
           const replica = findReplica(ctx.env, entityId);
           if (!replica) throw new RuntimeAdapterError('E_NOT_FOUND', `entity not found: ${toEntityId(entityId)}`);
           const account = replica.state.accounts.get(accountId);
-          const page = singleAccountViewPage(accountId, account ? compactAccountDocForView(account) : null, limit);
+          const page = singleAccountViewPage(
+            accountId,
+            account ? compactAccountDocForView(account, evaluateAccountCreditorPolicy(replica.state, accountId)) : null,
+            limit,
+          );
           return { ...page, summary: accountPageSummaryForView(entityId, page) } as T;
         }
         if (!ctx.loadEntityAccountDoc) {
@@ -466,64 +536,18 @@ const resolveScopedRuntimeAdapterRead = async <T>(
       }
       const isCurrentHeight = height === null || targetHeight === envHeight(ctx.env);
       const stored = await loadViewPageForHeight(ctx, entityId, targetHeight, isCurrentHeight, query);
-      const compactStored = compactViewPageForRemote(entityId, stored, readBookViewOptions(query));
+      const liveReplica = isCurrentHeight ? findReplica(ctx.env, entityId) : undefined;
+      const compactStored = compactViewPageForRemote(
+        entityId,
+        stored,
+        readBookViewOptions(query),
+        liveReplica ? (counterparty) => evaluateAccountCreditorPolicy(liveReplica.state, counterparty) : undefined,
+      );
       return (parts[2] === 'accounts' ? compactStored.accounts : compactStored.books) as T;
     }
 
-    if (parts.length === 5 && parts[2] === 'account' && parts[4] === 'frames') {
-      // A dispute is argued from the frames both parties signed. The aggregate
-      // Entity view carries only the current one, so this is a point read.
-      const counterpartyId = readEntityIdParam(parts[3], 'E_BAD_PATH', 'account id');
-      if (!counterpartyId) throw new RuntimeAdapterError('E_BAD_PATH', 'account id is required');
-      if (readAtHeight(query) !== null) {
-        throw new RuntimeAdapterError('E_BAD_QUERY', 'historical frame reads are not available through a live adapter');
-      }
-      if (!ctx.readAccountFrameHistory) {
-        throw new RuntimeAdapterError('E_BAD_QUERY', 'account frame reads are unavailable for this adapter');
-      }
-      return (await ctx.readAccountFrameHistory(
-        entityId,
-        counterpartyId,
-        readBoundedLimit(query?.limit, 25),
-      )) as T;
-    }
-
-    if (parts.length === 5 && parts[2] === 'account' && parts[4] === 'swap-history') {
-      const counterpartyId = readEntityIdParam(parts[3], 'E_BAD_PATH', 'account id');
-      if (!counterpartyId) throw new RuntimeAdapterError('E_BAD_PATH', 'account id is required');
-      if (readAtHeight(query) !== null) {
-        throw new RuntimeAdapterError('E_BAD_QUERY', 'historical swap-history reads are not available through a live adapter');
-      }
-      if (!ctx.readAccountSwapHistoryPage) {
-        throw new RuntimeAdapterError('E_BAD_QUERY', 'account swap-history reads are unavailable for this adapter');
-      }
-      const cursor = decodeSwapHistoryCursor(query?.cursor);
-      const page = await ctx.readAccountSwapHistoryPage(entityId, counterpartyId, {
-        limit: readBoundedLimit(query?.limit, 25),
-        ...(cursor ? { cursor } : {}),
-      });
-      return {
-        ...page,
-        nextCursor: encodeSwapHistoryCursor(page.nextCursor),
-      } as T;
-    }
-
-    if (parts.length === 4 && parts[2] === 'account') {
-      const counterpartyId = readEntityIdParam(parts[3], 'E_BAD_PATH', 'account id');
-      if (!counterpartyId) throw new RuntimeAdapterError('E_BAD_PATH', 'account id is required');
-      const height = readAtHeight(query);
-      if (height !== null && height !== envHeight(ctx.env)) {
-        if (!ctx.loadEntityAccountDoc) {
-          throw new RuntimeAdapterError('E_BAD_QUERY', 'historical account reads are unavailable for this adapter');
-        }
-        const loaded = await ctx.loadEntityAccountDoc(entityId, counterpartyId, height);
-        if (!loaded) throw new RuntimeAdapterError('E_NOT_FOUND', `account not found at height ${height}: ${toEntityId(entityId)}/${counterpartyId}`);
-        return compactAccountDocForView(loaded) as T;
-      }
-      const { state } = await resolveEntityState(ctx, entityId, query);
-      const account = state.accounts.get(counterpartyId);
-      if (!account) throw new RuntimeAdapterError('E_NOT_FOUND', `account not found: ${toEntityId(entityId)}/${counterpartyId}`);
-      return compactAccountDocForView(account) as T;
+    if (parts[2] === 'account' && (parts.length === 4 || (parts.length === 5 && (parts[4] === 'frames' || parts[4] === 'swap-history')))) {
+      return (await readEntityAccountSubpath(ctx, entityId, parts, query)) as T;
     }
 
     // An unknown sub-path falls through to E_BAD_PATH; resolving the entity

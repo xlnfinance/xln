@@ -16,6 +16,7 @@ import {
 } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import { proofBodyRevealDeadline } from '../tx/handlers/dispute/start-admission';
+import { hasRefusedSentBatchOps } from '../tx/dispute-finalize-guards';
 import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
@@ -120,6 +121,9 @@ const tryHandleQueuedDisputeFinalization = (
       sentHasFinalize || (account.activeDispute.finalizeQueued ?? false),
     );
     context.accountChanges.add(accountId);
+    if (hasRefusedSentBatchOps(replica.state, replica.state.jBatchState)) {
+      plan.shouldBroadcastQueuedDisputeFinalizations = true;
+    }
     retryDisputeDeadline(replica, hook, 1000);
     crontabLog.debug('dispute.deferred_sent_batch', {
       account: shortId(accountId),

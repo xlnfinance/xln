@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import * as bip39 from 'bip39';
 import { deriveSignerAddressSync } from '../../../../account/crypto';
 import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
@@ -34,10 +35,15 @@ const toOwnedArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
   return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
 };
 
+const normalizeRecoverySeed = (runtimeSeed: string): string => {
+  const candidate = runtimeSeed.normalize('NFKD').trim().toLowerCase().replace(/\s+/g, ' ');
+  return bip39.validateMnemonic(candidate) ? candidate : runtimeSeed;
+};
+
 const deriveAesKeyBytes = (runtimeId: string, runtimeSeed: string): Uint8Array =>
   ethers.getBytes(
     ethers.keccak256(
-      ethers.toUtf8Bytes(`${RECOVERY_AES_KEY_DOMAIN}|${String(runtimeId).toLowerCase()}|${runtimeSeed}`),
+      ethers.toUtf8Bytes(`${RECOVERY_AES_KEY_DOMAIN}|${String(runtimeId).toLowerCase()}|${normalizeRecoverySeed(runtimeSeed)}`),
     ),
   );
 
@@ -70,15 +76,19 @@ const gunzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES) {
-      await reader.cancel();
-      throw new Error(`RECOVERY_BUNDLE_DECOMPRESSED_TOO_LARGE:${total}:${MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES}`);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES) {
+        await reader.cancel();
+        throw new Error(`RECOVERY_BUNDLE_DECOMPRESSED_TOO_LARGE:${total}:${MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES}`);
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const out = new Uint8Array(total);
   let offset = 0;
@@ -168,7 +178,7 @@ export const decryptTowerPayloadWithWatchSeed = async (
 
 export const deriveRuntimeRecoveryLookupKey = (runtimeId: string, runtimeSeed: string): string =>
   ethers.keccak256(
-    ethers.toUtf8Bytes(`${RECOVERY_LOOKUP_DOMAIN}|${String(runtimeId).toLowerCase()}|${runtimeSeed}`),
+    ethers.toUtf8Bytes(`${RECOVERY_LOOKUP_DOMAIN}|${String(runtimeId).toLowerCase()}|${normalizeRecoverySeed(runtimeSeed)}`),
   );
 
 export const deriveRuntimeRecoveryActionLookupKey = (
@@ -178,7 +188,7 @@ export const deriveRuntimeRecoveryActionLookupKey = (
   counterentity: string,
 ): string => ethers.keccak256(
   ethers.toUtf8Bytes(
-    `${RECOVERY_ACTION_LOOKUP_DOMAIN}|${String(runtimeId).toLowerCase()}|${String(entityId).toLowerCase()}|${String(counterentity).toLowerCase()}|${runtimeSeed}`,
+    `${RECOVERY_ACTION_LOOKUP_DOMAIN}|${String(runtimeId).toLowerCase()}|${String(entityId).toLowerCase()}|${String(counterentity).toLowerCase()}|${normalizeRecoverySeed(runtimeSeed)}`,
   ),
 );
 
@@ -288,6 +298,9 @@ export const decryptRuntimeRecoveryBundle = async (
   if (ivBytes.byteLength !== AES_GCM_IV_BYTES) {
     throw new Error(`RECOVERY_BUNDLE_IV_LENGTH_INVALID:${ivBytes.byteLength}`);
   }
+  if (encrypted.compression !== undefined && encrypted.compression !== 'gzip') {
+    throw new Error(`RECOVERY_BUNDLE_COMPRESSION_UNSUPPORTED:${String(encrypted.compression)}`);
+  }
   const key = await importAesKey(trustedRuntimeId, runtimeSeed);
   const encryptedPlaintext = new Uint8Array(
     await crypto.subtle.decrypt(
@@ -305,9 +318,36 @@ export const decryptRuntimeRecoveryBundle = async (
   if (bundleHash !== encrypted.bundleHash) {
     throw new Error(`RECOVERY_BUNDLE_HASH_MISMATCH: expected=${encrypted.bundleHash} actual=${bundleHash}`);
   }
-  const lookupKey = options?.expectedLookupKey ?? deriveRuntimeRecoveryLookupKey(validated.runtimeId, runtimeSeed);
-  if (lookupKey !== encrypted.lookupKey) {
-    throw new Error(`RECOVERY_LOOKUP_KEY_MISMATCH: expected=${encrypted.lookupKey} actual=${lookupKey}`);
+  if ((encrypted.kind ?? 'snapshot') !== (validated.kind ?? 'snapshot')) {
+    throw new Error(`RECOVERY_BUNDLE_ENVELOPE_KIND_MISMATCH: expected=${validated.kind ?? 'snapshot'} actual=${encrypted.kind ?? 'snapshot'}`);
+  }
+  if (encrypted.height !== validated.runtimeHeight) {
+    throw new Error(`RECOVERY_BUNDLE_ENVELOPE_HEIGHT_MISMATCH: expected=${validated.runtimeHeight} actual=${encrypted.height}`);
+  }
+  if (encrypted.createdAt !== validated.createdAt) {
+    throw new Error(`RECOVERY_BUNDLE_ENVELOPE_CREATED_AT_MISMATCH: expected=${validated.createdAt} actual=${encrypted.createdAt}`);
+  }
+  if (encrypted.baseRuntimeHeight !== validated.baseRuntimeHeight) {
+    throw new Error(
+      `RECOVERY_BUNDLE_ENVELOPE_BASE_HEIGHT_MISMATCH: expected=${String(validated.baseRuntimeHeight)} actual=${String(encrypted.baseRuntimeHeight)}`,
+    );
+  }
+  if ((encrypted.baseCheckpointHash ?? undefined) !== (validated.baseCheckpointHash ?? undefined)) {
+    throw new Error('RECOVERY_BUNDLE_ENVELOPE_BASE_CHECKPOINT_MISMATCH');
+  }
+  let expectedLookupKey: string;
+  if (options?.expectedLookupKey !== undefined) {
+    const normalizedExpected = String(options.expectedLookupKey).trim().toLowerCase();
+    if (!normalizedExpected) {
+      throw new Error('RECOVERY_LOOKUP_KEY_EXPECTED_INVALID');
+    }
+    expectedLookupKey = normalizedExpected;
+  } else {
+    expectedLookupKey = deriveRuntimeRecoveryLookupKey(validated.runtimeId, runtimeSeed).toLowerCase();
+  }
+  const actualLookupKey = String(encrypted.lookupKey || '').trim().toLowerCase();
+  if (expectedLookupKey !== actualLookupKey) {
+    throw new Error(`RECOVERY_LOOKUP_KEY_MISMATCH: expected=${expectedLookupKey} actual=${encrypted.lookupKey}`);
   }
   return validated;
 };

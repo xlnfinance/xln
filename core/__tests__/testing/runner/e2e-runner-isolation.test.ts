@@ -178,6 +178,8 @@ describe('isolated E2E runner resources', () => {
     const viteConfig = readFileSync('frontend/vite.config.ts', 'utf8');
 
     expect(runner).toContain('XLN_RUNTIME_BUNDLE_OUT: artifacts.runtimeBundlePath');
+    expect(runner).toContain('XLN_UI_RUNTIME_BUNDLE_DIR: dirname(buildArtifacts.runtimeBundlePath)');
+    expect(runner.match(/\.\.\.reactArtifacts,/g)).toHaveLength(2); // React build and preview share the isolated bundle.
     expect(runner).toContain('XLN_SVELTE_BUILD_DIR: relative(frontendRoot, artifacts.frontendBuildDir)');
     expect(runner).toContain('XLN_RDB_ROOT: shardPaths.rdbRoot');
     expect(runner).toContain('XLN_JDB_ROOT: shardPaths.jdbRoot');

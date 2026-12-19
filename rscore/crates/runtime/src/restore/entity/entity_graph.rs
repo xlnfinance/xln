@@ -128,6 +128,9 @@ fn field_name(tag: u8) -> Option<&'static str> {
         37 => "orderbookPairDimensions",
         38 => "lending",
         39 => "pendingSelfContinuations",
+        40 => "accountCreditPolicies",
+        41 => "orderQuotePlacedAt",
+        42 => "observedQuoteBooks",
         // Tree-backed fields 12, 13, 28, 30, 31 and 33 never appear as scalar
         // rows; 32 (pendingCrossJurisdictionFillAcks) was retired.
         _ => return None,

@@ -32,6 +32,37 @@ export const isRpcWatcherTransientError = (error: unknown): boolean => {
   return isRpcTransportUnavailable(error) || isTransientRpcUnavailableError(error);
 };
 
+const createAuthenticatedTokenBlockReader = (
+  chainIo: ReturnType<typeof createRpcChainIo>,
+  getDeploymentBlock: () => number,
+) => async (): Promise<{ blockNumber: number; blockHash: string }> => {
+  const safeBlock = await chainIo.readSafeBlockNumber();
+  const deploymentBlock = getDeploymentBlock();
+  let targetBlock = safeBlock;
+  if (deploymentBlock > 0 && targetBlock < deploymentBlock) {
+    const currentBlock = await chainIo.readCurrentBlockNumber();
+    if (currentBlock < deploymentBlock) {
+      throw new Error(`TOKEN_REGISTRY_CHAIN_BEHIND_DEPLOYMENT:${currentBlock}:${deploymentBlock}`);
+    }
+    targetBlock = deploymentBlock;
+  }
+  const [header] = await chainIo.readBlockHeaders([targetBlock]);
+  if (!header) throw new Error(`TOKEN_REGISTRY_BLOCK_HEADER_MISSING:${targetBlock}`);
+  return { blockNumber: header.jHeight, blockHash: header.jBlockHash };
+};
+
+const createAuthenticatedTokenReadOptions = (
+  config: JAdapterConfig,
+  provider: ethers.JsonRpcProvider,
+  chainIo: ReturnType<typeof createRpcChainIo>,
+  getDeploymentBlock: () => number,
+) => (config.mode === 'tron'
+  ? {}
+  : {
+      sendRpc: (method: string, params: unknown[]) => provider.send(method, params),
+      readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(chainIo, getDeploymentBlock),
+    });
+
 export async function createRpcAdapter(
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
@@ -106,6 +137,7 @@ export async function createRpcAdapter(
     ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
     get depository() { return stack.depository; },
     get entityRegistry() { return stack.entityRegistry; },
+    ...createAuthenticatedTokenReadOptions(config, provider, chainIo, () => stack.entityRegistryDeploymentBlock),
     ...receipts,
   });
   const walletWrites = createRpcWalletWriteMethods({

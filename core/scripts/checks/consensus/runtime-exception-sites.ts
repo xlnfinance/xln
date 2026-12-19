@@ -14,11 +14,11 @@ type Review = readonly [
 const preparedTests = 'jurisdiction/submission/recovery/j-submit-prepared-reconciliation';
 const importTests = 'orchestrator/recovery/runtime-import-external-side-effects';
 const reviews: readonly Review[] = [
-  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '177/475a94bbc376c6f3'],
+  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '178/51661762b2506d3e'],
   ['{frame/assertions,frame/lifecycle/start,observability/runtime-trace,observability/parity-evidence}.ts',
     'debug-assert', 'runtime/observability/parity-evidence', '10/19135c34181c397e'],
   ['frame/intake/discard.ts', 'debug-assert', 'runtime/commit/runtime-frame-atomicity', '1/09c76694103500b6'],
-  ['swap-cmd/swap-command-plan.ts', 'drop', 'payments/swap/swap-command-plan', '13/a007f67fc8e2e0c0',
+  ['swap-cmd/swap-command-plan.ts', 'drop', 'payments/swap/swap-command-plan', '16/33224176c56e5cf7',
     site => site.expression.startsWith('throw rejectFailure(')],
   ['swap-cmd/swap-command-plan.ts', 'defer', 'payments/swap/swap-command-plan', '1/29b292e876dd4176',
     site => site.expression.startsWith('throw retryFailure(')],
@@ -62,7 +62,7 @@ const reviews: readonly Review[] = [
     'fatal', 'jurisdiction/submission/recovery/j-submit-durability', '72/b36c5000f1e7ec72', site => !site.owner.endsWith('RuntimeTxAuthorized')],
   ['j-submit/jurisdiction-import.ts', 'drop', importTests, '9/9de8537b56c0ee8d',
     site => site.expression.startsWith('throw new JurisdictionImportRejectedError(')],
-  ['j-submit/jurisdiction-import.ts', 'fatal', importTests, '11/78a0d45ae5d6c0c7',
+  ['j-submit/jurisdiction-import.ts', 'fatal', importTests, '13/65f5e0226f228af9',
     site => ['validateImportResult', 'assertReplicaMatchesResult', 'assertWatcherIdentityAvailable',
       'applyCompleteImportJurisdiction'].includes(site.owner)],
   ['j-submit/evm/evm-fee-control.ts', 'drop', 'jurisdiction/submission/evm/evm-fee-replacement', '3/4527cc97cb47f1e6',
@@ -82,7 +82,7 @@ const reviews: readonly Review[] = [
   ['{recovery/j-adapter-restore,recovery/live-restore,recovery/restore-adapters}.ts',
     'fatal', importTests, '24/ac59ef21c5a9e2d4'],
   ['recovery/j-rpc-replace.ts', 'drop', 'runtime/lifecycle/j-rpc-replace', '12/e174a4105b84e52a'],
-  ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '27/a96fda37ac37f0dd'],
+  ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '27/95a427f11f754f20'],
   ['decode/runtime-tx.ts', 'drop/fatal', 'registration/invariants/entity-registry-action-flow', '1/e59b541e99bb84ba',
     site => site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['{decode/*,mempool/input-validation,j-submit/jurisdiction-import-request}.ts', 'drop/fatal',
@@ -114,7 +114,7 @@ const reviews: readonly Review[] = [
     site => site.owner === 'assertRuntimeCommandReady'],
   ['{envelope/gossip-store,envelope/gossip/profile,envelope/p2p-lifecycle}.ts', 'fatal',
     'runtime/observability/runtime-infra-gossip-store', '9/f6ebdc71ee34fd06'],
-  ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '14/489e5b04d157f22c',
+  ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '16/41eef16becc1628f',
     site => !site.expression.includes('CLAUSE_COMPILER_VERSION_MISMATCH')],
   ['{admit/entity-input-envelope-auth,admit/entity-input-replica,admit/entity-input-staging}.ts',
     'fatal', 'runtime/commit/runtime-frame-atomicity', '4/d04e92fd0f40215a', site => [

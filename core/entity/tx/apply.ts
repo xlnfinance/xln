@@ -55,6 +55,7 @@ import { handleDirectPaymentEntityTx } from './handlers/payments/direct-payment'
 import {
   handleExtendCreditEntityTx,
   handleRequestCollateralEntityTx,
+  handleSetAccountCreditPolicyEntityTx,
   handleSetHubConfigEntityTx,
   handleSetRebalancePolicyEntityTx,
 } from './handlers/account/lifecycle/admin';
@@ -200,7 +201,7 @@ const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entit
       data: { entityId: entityState.entityId, eventType: 'liveness' },
     });
   }
-  const { newState, accountTxs, outputs, dirtyAccounts, hashesToSign } = await applyJEvent(
+  const { newState, accountTxs, outputs, dirtyAccounts, hashesToSign, storageChanges } = await applyJEvent(
     entityState,
     entityTx.data,
     env,
@@ -218,6 +219,7 @@ const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entit
     accountTxs: accountTxs || [],
     accountChanges: dirtyAccounts,
     ...(hashesToSign && hashesToSign.length > 0 ? { hashesToSign } : {}),
+    ...(storageChanges && storageChanges.length > 0 ? { storageChanges } : {}),
   };
 };
 
@@ -359,7 +361,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     ),
   r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),
   e2r: (_env, state, tx, options) => handleE2R(state, tx, options?.mutableFrameState),
-  r2r: (_env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState),
+  r2r: (env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState, env),
   j_broadcast: handleJBroadcastEntityTx,
   entityRegistryTransfer: (env, state, tx, options) =>
     handleEntityRegistryTransfer(state, tx, env, options?.mutableFrameState),
@@ -389,6 +391,8 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   lendingRepay: (_env, state, tx, options) => handleLendingRepayEntityTx(state, tx, options?.mutableFrameState),
   lendingClosePosition: (_env, state, tx, options) =>
     handleLendingClosePositionEntityTx(state, tx, options?.mutableFrameState),
+  setAccountCreditPolicy: (_env, state, tx, options) =>
+    handleSetAccountCreditPolicyEntityTx(state, tx, options?.mutableFrameState),
   setHubConfig: (env, state, tx, options) => handleSetHubConfigEntityTx(env, state, tx, options?.mutableFrameState),
   setRebalancePolicy: (env, state, tx, options) =>
     handleSetRebalancePolicyEntityTx(env, state, tx, options?.mutableFrameState),
@@ -427,7 +431,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     handleCrossJurisdictionBookOrderRemovedEntityTx(env, state, tx, options),
   placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest(state, tx, options),
   proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
-  r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),
+  r2e: (env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState, env),
   prepareDispute: (env, state, tx, options) =>
     handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState),
   disputeStart: (env, state, tx, options) =>

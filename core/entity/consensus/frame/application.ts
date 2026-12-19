@@ -22,7 +22,7 @@ import {
   getJReplicaByJurisdictionRef,
   getJurisdictionIdentityRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
-import { replaceOrderbookPair, type OrderbookExtState } from '../../../books/swap';
+import { replaceOrderbookPair, type BookState, type OrderbookExtState } from '../../../books/swap';
 import {
   applyCommittedSwapCancelsToOrderbook,
   crossJurisdictionBookOwnerRef,
@@ -94,11 +94,7 @@ import { inboundAccountEvidenceFrameRejection, resolveInboundAccount } from '../
 import { createAccountConsensusContext } from '../../account/account-consensus-context';
 import { getEntityFrameTxByteBudgetError } from '../frame';
 import { invalidateEntityAccountCommitment } from '../state-root';
-import type { ApplyEntityTxsInOrderContext as BaseApplyEntityTxsInOrderContext } from './application-types';
-
-type ApplyEntityTxsInOrderContext = BaseApplyEntityTxsInOrderContext & {
-  atomicCommand?: boolean;
-};
+import type { ApplyEntityTxsInOrderContext } from './application-types';
 import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
@@ -1071,13 +1067,36 @@ const applyOrderbookAccountTxs = async (
   }
 };
 
+const stampOrderbookQuoteTimes = (
+  state: EntityState,
+  pairId: string,
+  prevBook: BookState | undefined,
+  nextBook: BookState,
+): void => {
+  const prevPlacedAt = state.orderQuotePlacedAt?.[pairId] ?? {};
+  const nextPlacedAt: Record<string, number> = {};
+  for (const [orderId, order] of nextBook.orders.entries()) {
+    const prevOrder = prevBook?.orders.get(orderId);
+    const existingTs = prevPlacedAt[orderId];
+    nextPlacedAt[orderId] = prevOrder && prevOrder.priceTicks === order.priceTicks && existingTs && existingTs > 0
+      ? existingTs
+      : state.timestamp;
+  }
+  const currentMap = { ...(state.orderQuotePlacedAt ?? {}) };
+  if (Object.keys(nextPlacedAt).length > 0) currentMap[pairId] = nextPlacedAt;
+  else delete currentMap[pairId];
+  if (Object.keys(currentMap).length > 0) state.orderQuotePlacedAt = currentMap;
+  else delete state.orderQuotePlacedAt;
+};
+
 const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, result: OrderbookMatchResult): void => {
   const { env, currentEntityState: state, storageChanges, candidateEffects } = context;
   const ext = state.orderbookExt as OrderbookExtState;
   const previousTradeCounts = new Map<string, number>();
   let matchedSwaps = 0;
   for (const { pairId, book } of result.bookUpdates) {
-    const previousTradeCount = previousTradeCounts.get(pairId) ?? ext.books.get(pairId)?.tradeCount ?? 0;
+    const prevBook = ext.books.get(pairId);
+    const previousTradeCount = previousTradeCounts.get(pairId) ?? prevBook?.tradeCount ?? 0;
     if (book.tradeCount < previousTradeCount) {
       throw new Error(
         `ORDERBOOK_TRADE_COUNT_REGRESSION:pair=${pairId}:previous=${previousTradeCount}:next=${book.tradeCount}`,
@@ -1086,6 +1105,7 @@ const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, resu
     matchedSwaps += book.tradeCount - previousTradeCount;
     previousTradeCounts.set(pairId, book.tradeCount);
     replaceOrderbookPair(ext, pairId, book);
+    stampOrderbookQuoteTimes(state, pairId, prevBook, book);
     recordFrameBookChange(storageChanges, state.entityId, pairId);
   }
   if (result.crossJurisdictionFills.length > 0) {
@@ -1195,7 +1215,9 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
 
   const ext = currentEntityState.orderbookExt as OrderbookExtState;
   for (const { pairId, book } of cancelResult.bookUpdates) {
+    const prevBook = ext.books.get(pairId);
     replaceOrderbookPair(ext, pairId, book);
+    stampOrderbookQuoteTimes(currentEntityState, pairId, prevBook, book);
     recordFrameBookChange(storageChanges, currentEntityState.entityId, pairId);
   }
 }

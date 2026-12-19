@@ -161,13 +161,28 @@ export const decodeMppJson = (value: string): MppJsonValue => {
   return normalizeMppJsonValue(parsed, 'MPP_JSON');
 };
 
+const assertSafeChallengeString = (value: string, label: string, forbidPipe = false): string => {
+  const checked = assertNonEmptyString(value, label);
+  if (CTL_BYTE_RE.test(checked)) throw new Error('MPP_AUTH_PARAM_VALUE_INVALID');
+  if (forbidPipe && checked.includes('|')) throw new Error(`${label}_INVALID_DELIMITER`);
+  return checked;
+};
+
+const isForbiddenExtensionKey = (key: string): boolean => {
+  const lower = key.toLowerCase();
+  return FORBIDDEN_EXTENSION_KEYS.has(lower)
+    || lower === '__proto__'
+    || lower === 'constructor'
+    || lower === 'prototype';
+};
+
 const validateChallenge = (challenge: MppChallenge): MppChallenge => {
   const normalized: MppChallenge = {
-    id: assertNonEmptyString(challenge.id, 'MPP_CHALLENGE_ID'),
-    realm: assertNonEmptyString(challenge.realm, 'MPP_CHALLENGE_REALM'),
-    method: assertNonEmptyString(challenge.method, 'MPP_CHALLENGE_METHOD'),
-    intent: assertNonEmptyString(challenge.intent, 'MPP_CHALLENGE_INTENT'),
-    request: assertNonEmptyString(challenge.request, 'MPP_CHALLENGE_REQUEST'),
+    id: assertSafeChallengeString(challenge.id, 'MPP_CHALLENGE_ID'),
+    realm: assertSafeChallengeString(challenge.realm, 'MPP_CHALLENGE_REALM', true),
+    method: assertSafeChallengeString(challenge.method, 'MPP_CHALLENGE_METHOD', true),
+    intent: assertSafeChallengeString(challenge.intent, 'MPP_CHALLENGE_INTENT', true),
+    request: assertSafeChallengeString(challenge.request, 'MPP_CHALLENGE_REQUEST', true),
   };
   if (!LOWER_ALPHA_RE.test(normalized.method)) throw new Error('MPP_CHALLENGE_INVALID_METHOD');
   if (!LOWER_ALPHA_RE.test(normalized.intent)) throw new Error('MPP_CHALLENGE_INVALID_INTENT');
@@ -175,17 +190,22 @@ const validateChallenge = (challenge: MppChallenge): MppChallenge => {
   for (const key of ['digest', 'expires', 'description', 'opaque'] as const) {
     const value = challenge[key];
     if (value === undefined) continue;
-    normalized[key] = assertNonEmptyString(value, `MPP_CHALLENGE_${key.toUpperCase()}`);
+    normalized[key] = assertSafeChallengeString(
+      value,
+      `MPP_CHALLENGE_${key.toUpperCase()}`,
+      key !== 'description',
+    );
   }
   if (normalized.opaque !== undefined) assertBase64UrlNoPad(normalized.opaque, 'MPP_CHALLENGE_OPAQUE');
   if (challenge.extensions !== undefined) {
-    normalized.extensions = {};
+    const cleanExtensions = Object.create(null) as Record<string, string>;
     for (const [key, value] of Object.entries(challenge.extensions).sort(([left], [right]) => compareAscii(left, right))) {
-      if (!HTTP_TOKEN_RE.test(key) || FORBIDDEN_EXTENSION_KEYS.has(key)) {
+      if (!HTTP_TOKEN_RE.test(key) || isForbiddenExtensionKey(key)) {
         throw new Error(`MPP_CHALLENGE_EXTENSION_INVALID:${key}`);
       }
-      normalized.extensions[key] = assertNonEmptyString(value, `MPP_CHALLENGE_EXTENSION:${key}`);
+      cleanExtensions[key] = assertSafeChallengeString(value, `MPP_CHALLENGE_EXTENSION:${key}`);
     }
+    normalized.extensions = cleanExtensions;
   }
   return normalized;
 };
@@ -221,7 +241,7 @@ const challengeFromUnknown = (value: unknown, context: string): MppChallenge => 
     const optionalValue = value[key];
     if (optionalValue !== undefined) challenge[key] = optionalValue as string;
   }
-  const extensions: Record<string, string> = {};
+  const extensions = Object.create(null) as Record<string, string>;
   for (const [key, entry] of Object.entries(value)) {
     if (!FORBIDDEN_EXTENSION_KEYS.has(key)) extensions[key] = entry as string;
   }
@@ -294,6 +314,7 @@ const splitAuthParams = (input: string): string[] => {
 };
 
 const parseAuthValue = (value: string): string => {
+  if (CTL_BYTE_RE.test(value)) throw new Error('MPP_AUTH_PARAM_VALUE_INVALID');
   if (!value.startsWith('"')) {
     if (!HTTP_TOKEN_RE.test(value)) throw new Error('MPP_AUTH_PARAM_TOKEN_INVALID');
     return value;
@@ -311,6 +332,7 @@ const parseAuthValue = (value: string): string => {
       escaped = true;
       continue;
     }
+    if (char === '"') throw new Error('MPP_AUTH_PARAM_QUOTED_INVALID');
     result += char;
   }
   if (escaped) throw new Error('MPP_AUTH_PARAM_QUOTED_INVALID');
@@ -318,20 +340,24 @@ const parseAuthValue = (value: string): string => {
 };
 
 const parsePaymentAuthParams = (header: string): Record<string, string> => {
+  if (CTL_BYTE_RE.test(header)) throw new Error('MPP_PAYMENT_HEADER_INVALID');
   const trimmed = header.trim();
   if (trimmed.slice(0, PAYMENT_SCHEME.length).toLowerCase() !== PAYMENT_SCHEME.toLowerCase()) {
     throw new Error('MPP_PAYMENT_SCHEME_REQUIRED');
   }
   const rest = trimmed.slice(PAYMENT_SCHEME.length);
-  if (!/^\s+/u.test(rest)) throw new Error('MPP_PAYMENT_PARAMS_REQUIRED');
-  const params: Record<string, string> = {};
+  if (!/^[ \t]+/.test(rest)) throw new Error('MPP_PAYMENT_PARAMS_REQUIRED');
+  const params = Object.create(null) as Record<string, string>;
+  const seenLowerKeys = new Set<string>();
   for (const part of splitAuthParams(rest.trim())) {
     const eqIndex = part.indexOf('=');
     if (eqIndex <= 0) throw new Error('MPP_AUTH_PARAM_INVALID');
     const key = part.slice(0, eqIndex).trim();
     const rawValue = part.slice(eqIndex + 1).trim();
     if (!HTTP_TOKEN_RE.test(key)) throw new Error(`MPP_AUTH_PARAM_KEY_INVALID:${key}`);
-    if (Object.prototype.hasOwnProperty.call(params, key)) throw new Error(`MPP_AUTH_PARAM_DUPLICATE:${key}`);
+    const lowerKey = key.toLowerCase();
+    if (seenLowerKeys.has(lowerKey)) throw new Error(`MPP_AUTH_PARAM_DUPLICATE:${key}`);
+    seenLowerKeys.add(lowerKey);
     params[key] = parseAuthValue(rawValue);
   }
   return params;
@@ -339,7 +365,7 @@ const parsePaymentAuthParams = (header: string): Record<string, string> => {
 
 export const parseMppChallengeHeader = (header: string): MppChallenge => {
   const params = parsePaymentAuthParams(header);
-  const extensions: Record<string, string> = {};
+  const extensions = Object.create(null) as Record<string, string>;
   for (const [key, value] of Object.entries(params)) {
     if (!FORBIDDEN_EXTENSION_KEYS.has(key)) extensions[key] = value;
   }
@@ -382,11 +408,12 @@ export const buildMppCredentialHeader = (credential: MppCredential): string => {
 };
 
 export const parseMppCredentialHeader = (header: string): MppCredential => {
+  if (CTL_BYTE_RE.test(header)) throw new Error('MPP_PAYMENT_HEADER_INVALID');
   const trimmed = header.trim();
   if (trimmed.slice(0, PAYMENT_SCHEME.length).toLowerCase() !== PAYMENT_SCHEME.toLowerCase()) {
     throw new Error('MPP_PAYMENT_SCHEME_REQUIRED');
   }
-  if (!/^\s/u.test(trimmed.slice(PAYMENT_SCHEME.length))) throw new Error('MPP_PAYMENT_PARAMS_REQUIRED');
+  if (!/^[ \t]+/.test(trimmed.slice(PAYMENT_SCHEME.length))) throw new Error('MPP_PAYMENT_PARAMS_REQUIRED');
   const encoded = trimmed.slice(PAYMENT_SCHEME.length).trim();
   const decoded = decodeMppJson(encoded);
   if (!isRecord(decoded)) throw new Error('MPP_CREDENTIAL_OBJECT_REQUIRED');
@@ -422,11 +449,12 @@ export const parseMppReceiptHeader = (header: string): MppReceipt => {
   });
 };
 
-export const computeMppChallengeId = (secret: string | Uint8Array, challenge: MppChallengeBindingInput): string => {
+export const computeMppChallengeId = (secret: string | Uint8Array, challenge: MppChallengeBindingInput & { extensions?: Readonly<Record<string, string>> }): string => {
   const normalized = validateChallenge({ ...challenge, id: 'binding-check' });
   // The optional slots are positional by spec. Do not sort or omit them:
   // `expires||opaque` and `|digest|opaque` must produce different IDs.
-  const bindingInput = [
+  // When extensions are present, bind their canonical base64url encoding too.
+  const fields = [
     normalized.realm,
     normalized.method,
     normalized.intent,
@@ -434,7 +462,11 @@ export const computeMppChallengeId = (secret: string | Uint8Array, challenge: Mp
     normalized.expires ?? '',
     normalized.digest ?? '',
     normalized.opaque ?? '',
-  ].join('|');
+  ];
+  if (normalized.extensions && Object.keys(normalized.extensions).length > 0) {
+    fields.push(encodeMppJson(normalized.extensions));
+  }
+  const bindingInput = fields.join('|');
   const key = typeof secret === 'string' ? toUtf8Bytes(secret) : secret;
   return bytesToBase64Url(hmac(sha256, key, toUtf8Bytes(bindingInput)));
 };

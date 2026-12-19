@@ -39,6 +39,7 @@ import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from './identity/pin';
 import {
   advanceReserveCursorHeight,
+  bindReserveObserverDomain,
   ensureReserveCutoverHeight,
   ingestReservePayment,
   recordReserveTransfer,
@@ -462,6 +463,7 @@ const syncReserveDeposits = async (): Promise<boolean> => {
   if (!hasValidFinalizedAnchor(obs.observerState)) {
     return false;
   }
+  const initialStackKey = bindReserveObserverDomain(store, obs.observerState);
   if (reserveCutoverHeight(store) === null) {
     const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
     if (pin.pinnedNow) {
@@ -474,7 +476,6 @@ const syncReserveDeposits = async (): Promise<boolean> => {
   const cursor = reserveCursorHeight(store);
   const page = await daemon.getReservePage(CUSTODY_ENTITY_ID, cursor + 1, hubIdsArg);
   if (stopping) return false;
-  observeFinalizedJHeight(page.observer);
   if (
     !hasValidFinalizedAnchor(page.observer.observerState) ||
     !Number.isSafeInteger(page.fromHeight) ||
@@ -487,6 +488,11 @@ const syncReserveDeposits = async (): Promise<boolean> => {
       `CUSTODY_RESERVE_PAGE_RANGE_INVALID:${cursor}:${String(page.fromHeight)}:${String(page.toHeight)}:${page.observer.observerState.lastFinalizedJHeight}`,
     );
   }
+  const pageStackKey = bindReserveObserverDomain(store, page.observer.observerState);
+  if (pageStackKey !== initialStackKey) {
+    throw new Error(`CUSTODY_RESERVE_STACK_MISMATCH:${initialStackKey}:${pageStackKey}`);
+  }
+  observeFinalizedJHeight(page.observer);
   for (const item of page.items) {
     const batch = await verifyHankoBatchReceipt(page.observer.observerState, item.evidence);
     const transfer = decodeVerifiedReserveTransfer(batch, item.encodedBatch, page.observer);
@@ -1091,6 +1097,7 @@ const server = Bun.serve({
             if (!hasValidFinalizedAnchor(obs.observerState)) {
               throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_NOT_READY', true);
             }
+            bindReserveObserverDomain(store, obs.observerState);
             const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
             if (pin.pinnedNow) {
               custodyLog.info('reserve.cutover_pinned', {

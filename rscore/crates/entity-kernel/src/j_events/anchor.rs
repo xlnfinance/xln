@@ -93,11 +93,11 @@ impl Anchor {
         {
             return Err(invalid("J_ANCHOR_APPLY_DEBT_PRESENT"));
         }
-        if state
-            .j_batch_state
-            .as_ref()
-            .is_some_and(|batch| batch.sent_batch.is_some() || !batch.superseded_batches.is_empty())
-        {
+        if state.j_batch_state.as_ref().is_some_and(|batch| {
+            batch.sent_batch.is_some()
+                || !batch.superseded_batches.is_empty()
+                || crate::local_control::has_queued_batch_work(batch)
+        }) {
             return Err(invalid("J_ANCHOR_APPLY_SENT_BATCH_PRESENT"));
         }
         if state
@@ -177,6 +177,15 @@ pub fn apply_j_history_anchor(
     authority: &EntityFrameAuthority,
     tx: &CanonicalEntityTx,
 ) -> Result<bool> {
+    apply_j_history_anchor_with_account_conditions(state, authority, tx, false)
+}
+
+pub fn apply_j_history_anchor_with_account_conditions(
+    state: &mut EntityStateSlice,
+    authority: &EntityFrameAuthority,
+    tx: &CanonicalEntityTx,
+    has_active_account_locks_or_pulls: bool,
+) -> Result<bool> {
     if tx.kind != EntityTxKind::JAnchor || tx.frame_data() != Some(&tx.wire_data) {
         return Err(invalid("J_ANCHOR_TX_INVALID"));
     }
@@ -185,6 +194,9 @@ pub fn apply_j_history_anchor(
         .map_err(|e| invalid(e.to_string()))?;
     if authority.config.validators.len() != 1 {
         return Err(invalid("J_ANCHOR_SINGLE_SIGNER_ONLY"));
+    }
+    if has_active_account_locks_or_pulls {
+        return Err(invalid("J_ANCHOR_APPLY_OPEN_CONDITION_PRESENT"));
     }
     let anchor = Anchor::decode(state, &authority, &tx.wire_data)?;
     anchor.authenticate(state)?;

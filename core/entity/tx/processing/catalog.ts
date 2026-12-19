@@ -30,7 +30,7 @@ export const ENTITY_TX_TYPES = [
   'requestCollateral', 'requestCredit', 'requestCrossJurisdictionClear',
   'materializeCrossJurisdictionClear', 'materializeCrossJurisdictionSwap',
   'resolveHtlcLock',
-  'runtimeOutput', 'scheduledWake', 'setHubConfig', 'setRebalancePolicy',
+  'runtimeOutput', 'scheduledWake', 'setAccountCreditPolicy', 'setHubConfig', 'setRebalancePolicy',
   'settle_approve', 'settle_execute', 'settle_propose', 'settle_reject', 'settle_update', 'vote',
 ] as const satisfies readonly EntityTx['type'][];
 

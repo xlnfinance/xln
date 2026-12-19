@@ -44,6 +44,26 @@ fn field<'a>(fields: &'a [(String, CanonicalValue)], name: &str) -> Option<&'a C
         .find_map(|(key, value)| (key == name).then_some(value))
 }
 
+fn is_unsigned_workspace(fields: &[(String, CanonicalValue)]) -> bool {
+    let status_unsigned = matches!(
+        field(fields, "status"),
+        Some(CanonicalValue::String(status))
+            if status == "draft" || status == "awaiting_counterparty"
+    );
+    status_unsigned
+        && [
+            "compiledDiffs",
+            "compiledForgiveDebts",
+            "leftHanko",
+            "rightHanko",
+            "settlementHash",
+            "nonceAtSign",
+            "postSettlementDisputeProof",
+        ]
+        .iter()
+        .all(|key| field(fields, key).is_none())
+}
+
 fn required<'a>(
     fields: &'a [(String, CanonicalValue)],
     name: &'static str,
@@ -284,15 +304,19 @@ pub(crate) fn apply_committed_settlement_followup(
     let CanonicalValue::Array(ops) = required(workspace, "ops", KIND)? else {
         return Err(invalid(KIND, "WORKSPACE_OPS_ARRAY"));
     };
-    if !release_due
-        && !locally_authored
-        && !xln_rscore_engine::can_auto_approve_settlement_ops(
+    let auto_approvable = match view.settlement_auto_approvable.as_ref() {
+        Some(result) => result
+            .as_ref()
+            .copied()
+            .map_err(|detail| invalid(KIND, detail.clone()))?,
+        None => xln_rscore_engine::can_auto_approve_settlement_ops(
             ops,
             last_modified_by_left,
             local_is_left,
         )
-        .map_err(|detail| invalid(KIND, detail))?
-    {
+        .map_err(|detail| invalid(KIND, detail))?,
+    };
+    if !release_due && !locally_authored && !auto_approvable {
         return Ok(true);
     }
     let workspace_hash = string(
@@ -423,7 +447,7 @@ pub(super) fn apply_update(
     pending(account, KIND)?;
     let fields =
         workspace_fields(account, KIND)?.ok_or_else(|| invalid(KIND, "WORKSPACE_MISSING"))?;
-    if field(fields, "leftHanko").is_some() || field(fields, "rightHanko").is_some() {
+    if !is_unsigned_workspace(fields) {
         return Err(invalid(
             KIND,
             "SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN",
@@ -873,6 +897,8 @@ mod committed_tests {
             owner_peer_credit_limit: BTreeMap::new(),
             settlement_workspace: Some(workspace),
             settlement_transition_pending: false,
+            settlement_auto_approvable: None,
+            queued_debits: Default::default(),
             settlement_execution: Err("not executable yet".into()),
             rebalance_active_quote: None,
             submitted_rebalance_tokens: Vec::new(),

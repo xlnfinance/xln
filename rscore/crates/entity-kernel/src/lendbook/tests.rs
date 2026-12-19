@@ -71,6 +71,8 @@ pub(crate) fn view() -> LocalAccountFinancialView {
         owner_peer_credit_limit: BTreeMap::new(),
         settlement_workspace: None,
         settlement_transition_pending: false,
+        settlement_auto_approvable: None,
+        queued_debits: Default::default(),
         settlement_execution: Err("no settlement".into()),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),

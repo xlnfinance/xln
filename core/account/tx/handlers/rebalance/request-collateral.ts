@@ -26,6 +26,7 @@ import type { ApplyAccountTxResult } from '../../apply-types';
 import { accountTxApplied, accountTxValidationRejected } from '../../apply-result';
 
 import { effectiveRebalanceTerms } from '../../../config/term-notice';
+import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '../../../credit-policy/types';
 
 type RequestCollateralTx = Extract<AccountTx, { type: 'request_collateral' }>;
 
@@ -199,8 +200,18 @@ export function resolveAutoRebalanceFeePolicy(
   };
 }
 
-export function checkAutoRebalance(account: AccountReplica, ourEntityId: string, counterpartyId: string, frameTimestamp: number): AccountTx[] {
+export function checkAutoRebalance(
+  account: AccountReplica,
+  ourEntityId: string,
+  counterpartyId: string,
+  frameTimestamp: number,
+  maxRebalanceFeeBps: number = DEFAULT_MAX_REBALANCE_FEE_BPS,
+): AccountTx[] {
   const result: AccountTx[] = [];
+
+  if (!Number.isSafeInteger(maxRebalanceFeeBps) || maxRebalanceFeeBps <= 0) {
+    return result;
+  }
 
   // New rebalance cycles must not start during settlement. A committed request
   // is immutable until its finalized event clears it. New exposure accumulates
@@ -252,8 +263,9 @@ export function checkAutoRebalance(account: AccountReplica, ourEntityId: string,
     if (rebalanceTrigger >= policy.r2cRequestSoftLimit) {
       const feeAmount = rebalanceFeeFor(feePolicy, outPeerCredit);
 
-      // Respect user policy ceiling for automated requests.
-      if (feeAmount > policy.maxAcceptableFee) {
+      // Respect user policy ceiling for automated requests: total fee (base + gas + liquidity)
+      // must stay strictly below maxRebalanceFeeBps (default 50 bps = 0.5%) of the rebalance amount.
+      if (feeAmount > policy.maxAcceptableFee || feeAmount * 10_000n >= outPeerCredit * BigInt(maxRebalanceFeeBps)) {
         continue;
       }
 

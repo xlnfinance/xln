@@ -231,7 +231,7 @@ const proposalFailureDisposition = (
   rejection: AccountTxRejection,
 ): Extract<AccountTxFailureDisposition, 'retry' | 'reject'> => {
   if (
-    rejection.kind === 'settlement_signed_account_frozen' ||
+    (rejection.kind === 'settlement_signed_account_frozen' && tx.type !== 'settle_transition') ||
     rejection.kind === 'htlc_lock_capacity' ||
     // The peer can spend or revoke the capacity a queued fill or opening was admitted on. Both wait for it to return.
     (rejection.kind === 'exposure_capacity' && (tx.type === 'swap_resolve' || tx.type === 'cross_pull_lock')) ||

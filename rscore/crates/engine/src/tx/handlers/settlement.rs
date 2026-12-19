@@ -1146,7 +1146,7 @@ fn validate_upsert_predecessor(
     }
     let current = current.ok_or("SETTLEMENT_WORKSPACE_PREVIOUS_MISSING")?;
     let view = workspace_view(current)?;
-    if field(view.fields, "leftHanko").is_some() || field(view.fields, "rightHanko").is_some() {
+    if !is_unsigned(&view) {
         return Err("SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN".into());
     }
     if view.revision.checked_add(1) != Some(revision) {
@@ -1427,6 +1427,146 @@ pub fn can_auto_approve_settlement_ops(
         };
         reserve >= &BigInt::from(0) && collateral_share >= BigInt::from(0)
     }))
+}
+
+fn side_collateral_and_peer_credit(
+    collateral: &BigInt,
+    ondelta: &BigInt,
+    offdelta: &BigInt,
+    viewer_is_left: bool,
+    shift: &BigInt,
+) -> (BigInt, BigInt) {
+    let total = ondelta + offdelta + shift;
+    let zero = BigInt::from(0);
+    if viewer_is_left {
+        let out_collateral = if total > zero {
+            total.clone().min(collateral.clone())
+        } else {
+            zero.clone()
+        };
+        let out_peer_credit = if &total > collateral {
+            total - collateral
+        } else {
+            zero
+        };
+        (out_collateral, out_peer_credit)
+    } else {
+        let out_collateral = if total > zero {
+            if collateral > &total {
+                collateral - &total
+            } else {
+                zero.clone()
+            }
+        } else {
+            collateral.clone()
+        };
+        let out_peer_credit = if total < zero { -total } else { zero };
+        (out_collateral, out_peer_credit)
+    }
+}
+
+/// Full Account-aware auto-approve predicate mirroring TS `canAutoApproveWorkspace`.
+pub fn can_auto_approve_settlement_workspace(
+    account: &AccountReplica,
+    viewer_is_left: bool,
+) -> Result<bool, String> {
+    let Some(workspace_value) = account.state().settlement_workspace() else {
+        return Ok(false);
+    };
+    let view = workspace_view(workspace_value)?;
+    if !can_auto_approve_settlement_ops(view.ops, view.last_modified_by_left, viewer_is_left)? {
+        return Ok(false);
+    }
+    let compiled = compile_ops(view.ops, view.last_modified_by_left)?;
+    let claims = account
+        .state()
+        .lending_claims()
+        .map_err(|error| error.to_string())?;
+    let peer_side = if viewer_is_left {
+        Side::Right
+    } else {
+        Side::Left
+    };
+    let zero = BigInt::from(0);
+    for diff in &compiled.diffs {
+        let before = account
+            .state()
+            .delta_or_zero(diff.token_id)
+            .map_err(|error| error.to_string())?;
+        let after = project_delta(account, diff)?;
+        let (before_coll, before_peer) = side_collateral_and_peer_credit(
+            before.collateral(),
+            before.ondelta(),
+            before.offdelta(),
+            viewer_is_left,
+            &zero,
+        );
+        let (after_coll, after_peer) = side_collateral_and_peer_credit(
+            after.collateral(),
+            after.ondelta(),
+            after.offdelta(),
+            viewer_is_left,
+            &zero,
+        );
+        if after_coll < before_coll || after_peer > before_peer {
+            return Ok(false);
+        }
+        let peer_workspace_hold = if view.status == "submitted" {
+            zero.clone()
+        } else if viewer_is_left {
+            if diff.collateral < diff.ondelta {
+                &diff.ondelta - &diff.collateral
+            } else {
+                zero.clone()
+            }
+        } else if diff.ondelta < zero {
+            -&diff.ondelta
+        } else {
+            zero.clone()
+        };
+        let peer_total_hold = before.hold(peer_side);
+        let peer_non_workspace_hold = if peer_total_hold > &peer_workspace_hold {
+            peer_total_hold - &peer_workspace_hold
+        } else {
+            zero.clone()
+        };
+        let mut peer_lending_obligation = zero.clone();
+        for (_, claim) in &claims {
+            if claim.token_id == u32::from(diff.token_id.get())
+                && claim.creditor_is_left == viewer_is_left
+            {
+                peer_lending_obligation += claim.maximum();
+            }
+        }
+        let obligations_to_us =
+            before.allowance(peer_side) + peer_non_workspace_hold + peer_lending_obligation;
+        if obligations_to_us <= zero {
+            continue;
+        }
+        let shift = if viewer_is_left {
+            obligations_to_us
+        } else {
+            -obligations_to_us
+        };
+        let (before_ob_coll, before_ob_peer) = side_collateral_and_peer_credit(
+            before.collateral(),
+            before.ondelta(),
+            before.offdelta(),
+            viewer_is_left,
+            &shift,
+        );
+        let (after_ob_coll, after_ob_peer) = side_collateral_and_peer_credit(
+            after.collateral(),
+            after.ondelta(),
+            after.offdelta(),
+            viewer_is_left,
+            &shift,
+        );
+        if after_ob_coll < before_ob_coll || after_ob_peer > before_ob_peer {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1916,6 +2056,12 @@ fn plan_hold_add(
             continue;
         }
         let delta = planned_delta(account, planned, diff.token_id, "add")?;
+        if delta.collateral() + &diff.collateral < BigInt::from(0) {
+            return Err(format!(
+                "SETTLEMENT_COLLATERAL_INSUFFICIENT:token={}",
+                diff.token_id
+            ));
+        }
         // TS validates both capacities before either hold representation.
         for (side, amount) in &holds {
             if amount > &delta.perspective(*side).out_capacity {
@@ -2194,10 +2340,22 @@ pub(crate) fn lending_risk_deltas(
         let compiled = compile_ops(work.ops, work.last_modified_by_left)
             .map_err(crate::StateError::AccountStateRoot)?;
         for diff in compiled.diffs {
-            deltas.insert(
-                diff.token_id,
-                project_delta(account, &diff).map_err(crate::StateError::AccountStateRoot)?,
-            );
+            let entry = match deltas.entry(diff.token_id) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(account.state().delta_or_zero(diff.token_id)?)
+                }
+            };
+            if work.status != "submitted" {
+                continue;
+            }
+            for (side, reduction) in hold_plan(&diff) {
+                if reduction > BigInt::from(0) {
+                    entry
+                        .add_hold(side, &reduction)
+                        .map_err(|error| crate::StateError::AccountStateRoot(error.message()))?;
+                }
+            }
         }
         for fg in compiled.forgive {
             if let std::collections::btree_map::Entry::Vacant(entry) = deltas.entry(fg.token_id) {

@@ -4,6 +4,7 @@ import type { EntityReplica } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
+import { hasJBatchWork } from '../../../machine/batch';
 import { getEntityConfigBoardHash } from '../../../../hanko/signing';
 import { buildJAnchorTx } from '../../../../entity/tx/j-anchor/j-anchor-finality';
 import { isSingleSignerEntity } from '../../../../entity/consensus/replica-validation';
@@ -43,7 +44,9 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
     && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
-    && !state.jBatchState?.sentBatch && !state.jBatchState?.supersededBatches && !state.entityRegistryActionState?.pending
+    && !state.jBatchState?.sentBatch && !state.jBatchState?.supersededBatches
+    && !(state.jBatchState && hasJBatchWork(state.jBatchState))
+    && !state.entityRegistryActionState?.pending
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken) && !hasOpenCondition(state);
 };
 
@@ -139,15 +142,33 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   }
   // Read-only up to here; the Runtime is touched only below.
   if (request.isCancelled() || request.isPaused()) return true;
+  // Re-verify live replica eligibility after async eth_getProof reads so
+  // concurrent locks, pulls, jBatch drafts, or new accounts cannot race past
+  // the anchor precondition check.
+  const liveStarts: Array<{ replicaKey: string; replica: EntityReplica; start: Extract<JHistoryAnchorStart, { kind: 'anchor' }> }> = [];
+  for (const entry of starts) {
+    const liveReplica = env.state.eReplicas.get(entry.replicaKey);
+    if (
+      !liveReplica
+      || !isEntityReplicaRelevantToWatcher(env, liveReplica, request.watcherReplica)
+      || !isAnchorCandidate(env, entry.replicaKey, liveReplica)
+      || Number(liveReplica.state.lastFinalizedJHeight) >= request.safeToBlock
+      || liveReplica.state.accounts.size !== entry.replica.state.accounts.size
+    ) {
+      request.emitDebug({ event: 'j_watch_anchor_stale_candidate', height: request.safeToBlock, replica: entry.replicaKey });
+      return false;
+    }
+    liveStarts.push({ replicaKey: entry.replicaKey, replica: liveReplica, start: entry.start });
+  }
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
-    entityInputs: starts.map(({ replica, start }) => ({
+    entityInputs: liveStarts.map(({ replica, start }) => ({
       entityId: replica.state.entityId,
       signerId: replica.signerId,
       entityTxs: [buildJAnchorTx(env, replica.state, replica.signerId, start.header, start.values)],
     })),
   });
-  session.pendingAnchor = { height: request.safeToBlock, replicaKeys: starts.map(({ replicaKey }) => replicaKey) };
+  session.pendingAnchor = { height: request.safeToBlock, replicaKeys: liveStarts.map(({ replicaKey }) => replicaKey) };
   request.emitDebug({ event: 'j_watch_anchor_enqueued', height: request.safeToBlock, replicas: session.pendingAnchor.replicaKeys });
   return true;
 };

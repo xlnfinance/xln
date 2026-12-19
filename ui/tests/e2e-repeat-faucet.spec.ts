@@ -42,8 +42,8 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
           };
         }, wallet.entityId),
       )
-      // The faucet is a plain payment over the default 10,000-USDC line; it never raises the limit.
-      .toEqual({ owned: String(count * 100_000_000), credit: '10000000000', pending: false, mempool: 0 });
+      // The faucet is a plain payment over the default 50,000-USDC line; it never raises the limit.
+      .toEqual({ owned: String(count * 100_000_000), credit: '50000000000', pending: false, mempool: 0 });
     expect(requests).toHaveLength(count);
     await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
@@ -58,7 +58,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
       `Can send now${count * 100}.00 USDC`,
     );
     await expect(page.getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
-      `Can receive now${(10_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
+      `Can receive now${(50_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
     );
     await expect(faucet).toBeEnabled();
     await expect(faucet).toHaveText('Get 100 test USDC');

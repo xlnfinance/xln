@@ -1927,7 +1927,10 @@ const runShard = async (
       const shardSvelteKitOutDir = REACT_UI
         ? ''
         : prepareShardSvelteKitOutDir(buildArtifacts.svelteKitOutDir, logsDir, shard, log);
-      const reactBuildDir = join(shardPaths.root, 'react-ui');
+      const reactArtifacts = {
+        XLN_UI_RUNTIME_BUNDLE_DIR: dirname(buildArtifacts.runtimeBundlePath),
+        XLN_UI_BUILD_DIR: join(shardPaths.root, 'react-ui'),
+      };
       if (REACT_UI) {
         const built = await runE2ECommand(
           'node',
@@ -1937,7 +1940,12 @@ const runShard = async (
             log,
             timeoutMs: 60_000,
             signal: shardAbortController.signal,
-            env: { ...process.env, XLN_UI_STACK_ORIGIN: '', XLN_UI_BUILD_DIR: reactBuildDir, XLN_UI_DIAGNOSTICS: '1' },
+            env: {
+              ...process.env,
+              XLN_UI_STACK_ORIGIN: '',
+              ...reactArtifacts,
+              XLN_UI_DIAGNOSTICS: '1',
+            },
           },
         );
         if (!e2eCommandSucceeded(built)) throw new Error(`REACT_UI_BUILD_FAILED:${formatE2ECommandResult(built)}`);
@@ -1974,8 +1982,7 @@ const runShard = async (
             ...(REACT_UI
               ? {
                   XLN_UI_STACK_ORIGIN: apiUrl,
-                  XLN_UI_RUNTIME_BUNDLE_DIR: dirname(buildArtifacts.runtimeBundlePath),
-                  XLN_UI_BUILD_DIR: reactBuildDir,
+                  ...reactArtifacts,
                 }
               : {}),
             XLN_VITE_FORCE_HTTP: '1',

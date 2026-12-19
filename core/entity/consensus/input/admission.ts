@@ -15,10 +15,7 @@ import {
   isReplicaProposalLeader,
 } from '../leader';
 import { entityLog } from '../entity-log';
-import {
-  getPendingBoardHandoverConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import { resolvePendingBoardHandoverAuthorityReplica } from '../proposal/policy';
 import { AccountInputReplayIndex } from './account-replays';
 import { RecencyMemo } from '../../../support/collections/recency-memo';
 
@@ -209,15 +206,9 @@ export const admitEntityTransactions = async (
   const hasPendingBoardHandover =
     (workingReplica.mempool.length > 0 && readMempoolIndex(workingReplica.mempool).hasBoardHandover) ||
     supplied.some(tx => tx.type === 'boardHandover');
-  const pendingConfig = hasPendingBoardHandover
-    ? getPendingBoardHandoverConfig(
-        workingReplica.state,
-        [...workingReplica.mempool, ...supplied],
-      )
-    : null;
-  const authorityReplica = pendingConfig
-    ? { ...workingReplica, state: withBoardAuthority(workingReplica.state, pendingConfig) }
-    : workingReplica;
+  const { authorityReplica } = hasPendingBoardHandover
+    ? resolvePendingBoardHandoverAuthorityReplica(env, workingReplica, supplied)
+    : { authorityReplica: workingReplica };
   const warning = getEntityQuorumSafetyWarning(authorityReplica.state.config);
   if (warning && workingReplica.state.height === 0) {
     entityLog.warn('board.quorum_safety', { warning });

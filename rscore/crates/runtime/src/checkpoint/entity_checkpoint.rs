@@ -91,12 +91,18 @@ const STORAGE_CORE_FIELDS: &[&str] = &[
     "orderbookHubProfile",
     "orderbookReferrals",
     "orderbookPairDimensions",
+    "accountCreditPolicies",
+    "orderQuotePlacedAt",
+    "observedQuoteBooks",
 ];
 const STORAGE_ONLY_FIELDS: &[&str] = &[
     "prevFrameHash",
     "orderbookHubProfile",
     "orderbookPairDimensions",
     "orderbookReferrals",
+    "accountCreditPolicies",
+    "orderQuotePlacedAt",
+    "observedQuoteBooks",
 ];
 const COLLECTION_FIELDS: &[&str] = &[
     "deferredAccountProposals",
@@ -383,6 +389,11 @@ pub fn carried_entity_checkpoint_sections(
                 "UNKNOWN_STORAGE_FIELD:{name}"
             )));
         }
+        if name == "accountCreditPolicies" && !raw.as_object().is_some_and(Map::is_empty) {
+            return Err(EntityCheckpointError::Invalid(
+                "UNSUPPORTED_LOCAL_CREDIT_POLICY:accountCreditPolicies".into(),
+            ));
+        }
         if is_entity_owned_consensus_field(name) || STORAGE_ONLY_FIELDS.contains(&name.as_str()) {
             continue;
         }
@@ -444,5 +455,33 @@ mod tests {
     #[test]
     fn consensus_allowlist_matches_typescript_field_count() {
         assert_eq!(CONSENSUS_FIELDS.len(), 32);
+    }
+
+    #[test]
+    fn configured_account_credit_policies_fail_closed_on_native_import() {
+        let empty = json!({"state":{"core":{
+            "accountCreditPolicies": {},
+            "nonces": {"__xlnType":"Map","value":[]}
+        }}});
+        assert_eq!(
+            carried_entity_checkpoint_sections(&empty)
+                .expect("empty policy map")
+                .len(),
+            1
+        );
+
+        let configured = json!({"state":{"core":{
+            "accountCreditPolicies": {
+                "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+                    "usdCreditLimitMinor": "50000000000",
+                    "updatedAt": 1
+                }
+            }
+        }}});
+        assert!(matches!(
+            carried_entity_checkpoint_sections(&configured),
+            Err(EntityCheckpointError::Invalid(message))
+                if message == "UNSUPPORTED_LOCAL_CREDIT_POLICY:accountCreditPolicies"
+        ));
     }
 }

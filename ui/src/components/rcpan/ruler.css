@@ -289,3 +289,19 @@
   padding-left: 0;
   white-space: normal;
 }
+
+.rc-usage {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  padding: 8px 0 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rc-caps { margin: 14px 0; font-size: 14px }
+.rc-caps summary { cursor: pointer; color: var(--ink-2); padding: 8px 0 }
+.rc-caps .field-row { display: flex; align-items: center; gap: 8px; margin-top: 8px }
+.rc-caps .input { min-width: 0; flex: 1; text-align: right }

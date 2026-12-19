@@ -416,6 +416,7 @@ const installPendingFrameCommit = (
 };
 
 const queuePostAckWork = async (
+  context: AccountConsensusContext,
   account: AccountReplica,
   input: AccountInput,
   committedHeight: number,
@@ -432,6 +433,7 @@ const queuePostAckWork = async (
     Math.max(account.currentFrame.timestamp, securityContext.entityTimestamp),
     securityContext.owningEntityIsHub,
     candidateEffects,
+    context.resolveMaxRebalanceFeeBps?.(input.fromEntityId),
   );
   if (txs.length === 0) return;
   appendAccountMempoolTxs(account, txs, 'accountConsensus:ackAutoRebalance');
@@ -509,6 +511,7 @@ export const handlePendingAckFrame = async (
   );
   events.push(`✅ Frame ${ackHeight} confirmed and committed`);
   await queuePostAckWork(
+    context,
     account,
     input,
     committedHeight,

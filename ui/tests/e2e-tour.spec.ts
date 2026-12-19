@@ -11,6 +11,7 @@ async function expectGuideInViewport(page: Page) {
 }
 
 test('an incoming WETH payment does not complete the swap exercise', { tag: '@functional' }, async ({ page }) => {
+  // Isolated stack. requireMarketMaker: true for a live WETH book.
   test.setTimeout(60_000);
   await enterStack(page);
   await page.getByTestId('wallet-tutorial').click();

@@ -82,19 +82,22 @@ const exactBilateralDisputeHanko = (account: AccountReplica): DisputeHankoDraft 
     !account.currentDisputeProofHanko ||
     !account.counterpartyDisputeProofHanko ||
     !localHash ||
+    !remoteHash ||
     !localBody ||
-    localHash !== remoteHash ||
     localBody !== remoteBody ||
-    localNonce !== remoteNonce ||
     localProposerIsLeft !== remoteProposerIsLeft ||
     typeof localProposerIsLeft !== 'boolean'
   ) return { issue: 'bilateral-dispute-uncertified' };
   if (
     !bytes32(localHash) ||
+    !bytes32(remoteHash) ||
     !bytes32(localBody) ||
     typeof localNonce !== 'number' ||
     !Number.isSafeInteger(localNonce) ||
-    localNonce < 0
+    localNonce < 0 ||
+    typeof remoteNonce !== 'number' ||
+    !Number.isSafeInteger(remoteNonce) ||
+    remoteNonce < 0
   ) {
     return { issue: 'certified-dispute-invalid' };
   }

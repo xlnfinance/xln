@@ -67,6 +67,7 @@ const readAssets = (page: Page, symbol: string) =>
       reserve: (active.core.reserves.get(tokenId) ?? 0n).toString(),
       owned: derived ? (derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit).toString() : '0',
       credit: capacity.peerCreditLimit.toString(),
+      expectedOpeningCredit: xln.wholeUsdToTokenAmount(xln.asTokenId(tokenId), 50_000n).toString(),
       capacity: capacity.inCapacity.toString(),
       pending: Boolean(account.pendingFrame),
       mempool: account.mempoolCount,
@@ -147,14 +148,14 @@ export async function exerciseAssetFaucets(
   expect(initial.external).toBe('0');
   expect(initial.reserve).toBe('0');
   expect(initial.owned).toBe('0');
-  // A hub Account opens with the default 10,000-token line the wallet extends
-  // on its opening asset; any other asset starts without credit and needs consent.
-  const preGranted = initial.credit !== '0';
-  if (preGranted) expect(initial.credit).toBe((10_000n * 10n ** BigInt(initial.decimals)).toString());
+  // A hub Account opens with the default 50,000-USD multi-asset line on every
+  // catalog asset; a receipt exceeding that ceiling requires explicit user consent.
+  expect(initial.credit).toBe(initial.expectedOpeningCredit);
+  const coversFaucet = BigInt(initial.credit) >= amount;
   expect(initial.capacity).toBe(initial.credit);
   await expect(page.getByTestId('faucet-amount')).toHaveValue('100');
   const spectrum = page.getByTestId('receive-spectrum');
-  if (preGranted) {
+  if (coversFaucet) {
     await expect(spectrum).toHaveCount(0);
   } else {
     await expect(spectrum).toBeVisible();
@@ -209,16 +210,16 @@ export async function exerciseAssetFaucets(
   await expect
     .poll(async () => (await readAssets(page, symbol)).reserve, { timeout: 15_000 })
     .toBe((BigInt(beforeReserve.reserve) + amount).toString());
-  if (!preGranted) {
+  if (!coversFaucet) {
     await expect(page.getByTestId('faucet-offchain')).toBeDisabled();
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
     await expect(spectrum.getByRole('checkbox')).toBeChecked();
-    expect((await readAssets(page, symbol)).credit).toBe('0');
+    expect((await readAssets(page, symbol)).credit).toBe(initial.credit);
     await page.getByTestId('receive-spectrum-confirm').click();
     await expect(spectrum).toHaveCount(0, { timeout: 15_000 });
   }
   const ready = await readAssets(page, symbol);
-  expect(ready.credit).toBe(preGranted ? initial.credit : ((amount * 11n) / 10n).toString());
+  expect(ready.credit).toBe(coversFaucet ? initial.credit : ((amount * 11n) / 10n).toString());
   expect(ready.owned).toBe('0');
   expect(requests.offchain).toEqual([]);
   await clickFaucet(page, 'offchain', expect);

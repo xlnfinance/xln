@@ -111,8 +111,19 @@ export const withStorageWriteDeadline = async <T>(
           );
         } catch (error) {
           settled = true;
-          if (operationStillRunning && error && typeof error === 'object') {
-            (error as { operationStillRunning?: boolean }).operationStillRunning = true;
+          if (operationStillRunning) {
+            if (error && typeof error === 'object' && Object.isExtensible(error)) {
+              (error as { operationStillRunning?: boolean }).operationStillRunning = true;
+              reject(error);
+            } else {
+              const wrapped = new Error(
+                error instanceof Error ? error.message : String(error),
+                { cause: error },
+              );
+              (wrapped as Error & { operationStillRunning?: boolean }).operationStillRunning = true;
+              reject(wrapped);
+            }
+            return;
           }
           reject(error);
           return;

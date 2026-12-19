@@ -8,6 +8,9 @@ import type { JAdapter, JAdapterConfig, JEvent, JTokenInfo, JWalletSnapshot, JWa
 import { readRpcWalletSnapshot } from './wallet/rpc-wallet-snapshot';
 import { readNativeTronWalletSnapshot } from './wallet/tron-wallet-snapshot';
 import { buildNonFungibleTokenInfo } from '../registry/token-metadata';
+import { readDepositoryAnchorBase } from './state-anchor/rpc-depository-base';
+import { readVerifiedGetProof } from './state-anchor/rpc-state-proof';
+import { depositoryTokenEntrySlot } from './state-anchor/rpc-storage-slots';
 
 type ReadMethods = Omit<
   Pick<
@@ -40,6 +43,8 @@ type RpcReadDeps = {
   entityRegistry: EntityRegistry;
   hasProcessedBatch: ReadMethods['hasProcessedBatch'];
   readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
+  sendRpc?: (method: string, params: unknown[]) => Promise<unknown>;
+  readAuthenticatedTokenBlock?: () => Promise<{ blockNumber: number; blockHash: string }>;
 };
 
 class TokenRegistryReadError extends Error {
@@ -102,15 +107,19 @@ const readErc20TokenInfo = async (
   tokenId: number,
   contractAddress: string,
   externalTokenId: bigint,
+  blockTag?: number,
 ): Promise<JTokenInfo> => {
   const erc20 = new ethers.Contract(contractAddress, ERC20_METADATA_INTERFACE, provider);
+  const overrides = blockTag === undefined ? [] : [{ blockTag }];
+  const callField = <T>(name: string) => () =>
+    (erc20.getFunction(name) as (...args: unknown[]) => Promise<T>)(...overrides);
   // Only `decimals` is consensus-critical for swap/book math; `symbol` and `name`
   // are display-only so a broken or malicious ERC-20 returning empty/reverting
   // display strings can never crash the jurisdiction watcher and stall disputes.
   const [symbol, name, rawDecimals] = await settleInOrder<string | bigint>([
-    () => readOptionalDisplayMetadata(erc20.getFunction('symbol') as () => Promise<string>, `TKN-${tokenId}`),
-    () => readOptionalDisplayMetadata(erc20.getFunction('name') as () => Promise<string>, `Token #${tokenId}`),
-    () => readTokenMetadata(tokenId, 'decimals', erc20.getFunction('decimals') as () => Promise<bigint>),
+    () => readOptionalDisplayMetadata(callField<string>('symbol'), `TKN-${tokenId}`),
+    () => readOptionalDisplayMetadata(callField<string>('name'), `Token #${tokenId}`),
+    () => readTokenMetadata(tokenId, 'decimals', callField<bigint>('decimals')),
   ]);
   const decimals = Number(rawDecimals);
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) {
@@ -119,14 +128,20 @@ const readErc20TokenInfo = async (
   return { symbol: String(symbol), name: String(name), address: contractAddress, decimals, tokenId, tokenType: 0, externalTokenId };
 };
 
-const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promise<JTokenInfo> => {
-  const [rawContractAddress, externalTokenId, rawTokenType] = await deps.depository._tokens(tokenId);
+const buildTokenRegistryInfo = async (
+  deps: RpcReadDeps,
+  tokenId: number,
+  rawContractAddress: string,
+  externalTokenId: bigint,
+  rawTokenType: bigint,
+  blockTag?: number,
+): Promise<JTokenInfo> => {
   if (rawContractAddress === ethers.ZeroAddress) {
     throw new TokenRegistryReadError(`TOKEN_REGISTRY_ENTRY_ADDRESS_INVALID:${tokenId}`);
   }
   const contractAddress = ethers.getAddress(rawContractAddress);
   if (Number(rawTokenType) === 0) {
-    return readErc20TokenInfo(deps.provider, tokenId, contractAddress, externalTokenId);
+    return readErc20TokenInfo(deps.provider, tokenId, contractAddress, externalTokenId, blockTag);
   }
   return buildNonFungibleTokenInfo({
     tokenId,
@@ -135,6 +150,91 @@ const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promi
     externalTokenId,
     entityRegistryAddress: await deps.entityRegistry.getAddress(),
   });
+};
+
+const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promise<JTokenInfo> => {
+  const [rawContractAddress, externalTokenId, rawTokenType] = await deps.depository._tokens(tokenId);
+  return buildTokenRegistryInfo(deps, tokenId, rawContractAddress, externalTokenId, rawTokenType);
+};
+
+const TOKEN_PROOF_CHUNK_IDS = 80;
+const ADDRESS_MASK = (1n << 160n) - 1n;
+const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
+
+const decodeProvenTokenEntry = (
+  tokenId: number,
+  storage: ReadonlyMap<bigint, bigint>,
+): { contractAddress: string; externalTokenId: bigint; tokenType: bigint } => {
+  const id = BigInt(tokenId);
+  const word0 = storage.get(depositoryTokenEntrySlot(id, 0n));
+  const word1 = storage.get(depositoryTokenEntrySlot(id, 1n));
+  const word2 = storage.get(depositoryTokenEntrySlot(id, 2n));
+  if (word0 === undefined || word1 === undefined || word2 === undefined) {
+    throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_SLOT_MISSING:${tokenId}`);
+  }
+  if ((word0 >> 160n) !== 0n || (word2 >> 8n) !== 0n) {
+    throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_WORD_INVALID:${tokenId}`);
+  }
+  return {
+    contractAddress: ethers.getAddress(ethers.toBeHex(word0 & ADDRESS_MASK, 20)),
+    externalTokenId: word1,
+    tokenType: word2,
+  };
+};
+
+const readAuthenticatedTokenRegistry = async (
+  deps: RpcReadDeps,
+  cached: readonly JTokenInfo[],
+): Promise<readonly JTokenInfo[]> => {
+  const sendRpc = deps.sendRpc;
+  const readBlock = deps.readAuthenticatedTokenBlock;
+  if (!sendRpc || !readBlock) {
+    throw new TokenRegistryReadError('TOKEN_REGISTRY_PROOF_DEPS_MISSING');
+  }
+  const { blockNumber, blockHash } = await readBlock();
+  const depositoryAddress = await deps.depository.getAddress();
+  const base = await readDepositoryAnchorBase({
+    send: sendRpc,
+    chainId: deps.config.chainId,
+    depositoryAddress,
+    blockNumber,
+    authenticatedBlockHash: blockHash,
+    fail: (code, detail) => {
+      throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_${code}${detail ? `:${detail}` : ''}`);
+    },
+  });
+  const length = Number(base.tokenCount);
+  if (!Number.isSafeInteger(length) || length < 1) {
+    throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);
+  }
+  const expectedCount = length - 1;
+  const current = expectedCount < cached.length ? [] : cached;
+  if (expectedCount <= current.length) return current;
+  const startId = current.length + 1;
+  const tokenIds = Array.from({ length: expectedCount - current.length }, (_, index) => startId + index);
+  const provenEntries = new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>();
+  for (let start = 0; start < tokenIds.length; start += TOKEN_PROOF_CHUNK_IDS) {
+    const chunkIds = tokenIds.slice(start, start + TOKEN_PROOF_CHUNK_IDS);
+    const slots = chunkIds.flatMap(tokenId => {
+      const id = BigInt(tokenId);
+      return [depositoryTokenEntrySlot(id, 0n), depositoryTokenEntrySlot(id, 1n), depositoryTokenEntrySlot(id, 2n)];
+    });
+    const proven = await readVerifiedGetProof(sendRpc, base.stateRoot, base.address, slots, blockNumber);
+    if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) {
+      throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_CONTRACT_MISSING:${base.address}`);
+    }
+    for (const tokenId of chunkIds) {
+      provenEntries.set(tokenId, decodeProvenTokenEntry(tokenId, proven.storage));
+    }
+  }
+  const added = await settleInOrder(tokenIds.map(tokenId => () => {
+    const entry = provenEntries.get(tokenId);
+    if (!entry) throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_ENTRY_MISSING:${tokenId}`);
+    return buildTokenRegistryInfo(
+      deps, tokenId, entry.contractAddress, entry.externalTokenId, entry.tokenType, blockNumber,
+    );
+  }));
+  return [...current, ...added];
 };
 
 /** Canonical chain reads. These methods never mutate adapter lifecycle state. */
@@ -195,6 +295,10 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
       withRegistryLock(async () => {
         try {
           if (refresh) cachedTokenRegistry = [];
+          if (deps.config.mode !== 'tron' && deps.sendRpc && deps.readAuthenticatedTokenBlock) {
+            cachedTokenRegistry = await readAuthenticatedTokenRegistry(deps, cachedTokenRegistry);
+            return cachedTokenRegistry.map(token => ({ ...token }));
+          }
           const length = Number(await deps.depository.getTokensLength());
           if (!Number.isSafeInteger(length) || length < 1) {
             throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);

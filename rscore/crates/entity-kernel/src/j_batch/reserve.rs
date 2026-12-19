@@ -7,12 +7,20 @@ use crate::{DebtLedger, EntityKernelError};
 
 use super::{JBatch, Settlement};
 
+const DEBT_ENFORCEMENT_CHUNK: usize = 32;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftBatchReserveOpType {
     ReserveToReserve,
     Settlement,
     ReserveToCollateral,
     ReserveToExternalToken,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockedOwnControl {
+    pub token_ids: BTreeSet<u16>,
+    pub treasury_entity_id: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +65,19 @@ struct DeficitOrigin {
     required_amount: BigInt,
 }
 
+#[derive(Clone, Debug)]
+struct DebtSlot {
+    creditor: String,
+    created_seq: BigInt,
+    remaining_amount: BigInt,
+}
+
+#[derive(Clone, Debug)]
+struct DebtQueue {
+    head: u64,
+    slots: BTreeMap<u64, DebtSlot>,
+}
+
 type DeficitOrigins = BTreeMap<u16, DeficitOrigin>;
 
 fn record_deficit_origin(
@@ -94,6 +115,10 @@ fn amount(value: U256) -> BigInt {
     BigInt::from_bytes_be(Sign::Plus, &bytes)
 }
 
+fn hex_word(word: &[u8; 32]) -> String {
+    format!("0x{}", hex::encode(word))
+}
+
 fn read(source: &BTreeMap<u16, BigInt>, token_id: u16) -> BigInt {
     source.get(&token_id).cloned().unwrap_or_default()
 }
@@ -120,20 +145,136 @@ fn spendable(state: &DraftBatchReserveSimulation, token_id: u16) -> BigInt {
     }
 }
 
-fn sweep(state: &mut DraftBatchReserveSimulation, token_id: u16) -> DebtSweep {
+fn is_locked_own_control(locked: Option<&LockedOwnControl>, token_id: u16) -> bool {
+    locked.is_some_and(|cfg| cfg.token_ids.contains(&token_id))
+}
+
+fn is_blocked_control_outflow(
+    locked: Option<&LockedOwnControl>,
+    token_id: u16,
+    op_type: DraftBatchReserveOpType,
+    receiving_entity: Option<&[u8; 32]>,
+) -> bool {
+    let Some(cfg) = locked else {
+        return false;
+    };
+    if !cfg.token_ids.contains(&token_id) {
+        return false;
+    }
+    !(op_type == DraftBatchReserveOpType::ReserveToExternalToken
+        && receiving_entity.is_some_and(|target| *target == cfg.treasury_entity_id))
+}
+
+fn index_debt_queues(
+    entity_hex: &str,
+    tokens: &BTreeSet<u16>,
+    totals: &BTreeMap<u16, BigInt>,
+    ledger: Option<&DebtLedger>,
+) -> (BTreeMap<u16, DebtQueue>, BTreeSet<u16>) {
+    let mut queues = BTreeMap::new();
+    let mut incomplete = BTreeSet::new();
+    let Some(ledger) = ledger else {
+        return (queues, incomplete);
+    };
+    let mut by_token: BTreeMap<u16, BTreeMap<u64, DebtSlot>> = BTreeMap::new();
+    for entry in ledger.iter() {
+        if entry.debtor.to_ascii_lowercase() != entity_hex || entry.remaining_amount <= 0.into() {
+            continue;
+        }
+        let Ok(token_id) = u16::try_from(entry.token_id) else {
+            continue;
+        };
+        if !tokens.contains(&token_id) {
+            continue;
+        }
+        by_token
+            .entry(token_id)
+            .or_default()
+            .entry(entry.current_debt_index)
+            .or_insert(DebtSlot {
+                creditor: entry.creditor.to_ascii_lowercase(),
+                created_seq: entry.created_seq.clone(),
+                remaining_amount: entry.remaining_amount.clone(),
+            });
+    }
+    for &token_id in tokens {
+        let slots = by_token.remove(&token_id).unwrap_or_default();
+        let total: BigInt = slots
+            .values()
+            .map(|slot| slot.remaining_amount.clone())
+            .sum();
+        let expected = read(totals, token_id);
+        if total == expected {
+            let head = slots.keys().next().copied().unwrap_or(u64::MAX);
+            queues.insert(token_id, DebtQueue { head, slots });
+        } else if expected > BigInt::from(0) {
+            incomplete.insert(token_id);
+        }
+    }
+    (queues, incomplete)
+}
+
+fn sweep_queue(queue: &mut DebtQueue, reserve: &BigInt) -> BigInt {
+    let mut paid = BigInt::from(0);
+    for _ in 0..DEBT_ENFORCEMENT_CHUNK {
+        if queue.slots.is_empty() {
+            break;
+        }
+        let head = queue.head;
+        queue.head = queue.head.saturating_add(1);
+        let Some(slot) = queue.slots.get_mut(&head) else {
+            continue;
+        };
+        let available = reserve - &paid;
+        if available <= BigInt::from(0) {
+            // Rewind head since reserve ran out before consuming this slot.
+            queue.head = head;
+            break;
+        }
+        if available < slot.remaining_amount {
+            slot.remaining_amount -= &available;
+            queue.head = head;
+            return reserve.clone();
+        }
+        paid += &slot.remaining_amount;
+        queue.slots.remove(&head);
+    }
+    paid
+}
+
+fn sweep(
+    state: &mut DraftBatchReserveSimulation,
+    queues: &mut BTreeMap<u16, DebtQueue>,
+    incomplete: &BTreeSet<u16>,
+    locked: Option<&LockedOwnControl>,
+    token_id: u16,
+) -> DebtSweep {
     let reserve = read(&state.reserves_by_token, token_id);
     let debt = read(&state.outgoing_debt_by_token, token_id);
-    let paid = reserve.clone().min(debt.clone());
-    let available = reserve - &paid;
+    if is_locked_own_control(locked, token_id) {
+        return DebtSweep {
+            available_after_debt: spendable(state, token_id),
+            debt_claim_paid: BigInt::from(0),
+            remaining_debt_after_sweep: debt,
+        };
+    }
+    let paid = if let Some(queue) = queues.get_mut(&token_id) {
+        sweep_queue(queue, &reserve)
+    } else if incomplete.contains(&token_id) {
+        BigInt::from(0)
+    } else {
+        reserve.clone().min(debt.clone())
+    };
+    let next_reserve = reserve - &paid;
     let remaining = debt - &paid;
-    write(&mut state.reserves_by_token, token_id, available.clone());
+    write(&mut state.reserves_by_token, token_id, next_reserve);
     write(
         &mut state.outgoing_debt_by_token,
         token_id,
         remaining.clone(),
     );
     DebtSweep {
-        available_after_debt: available,
+        available_after_debt: spendable(state, token_id),
         debt_claim_paid: paid,
         remaining_debt_after_sweep: remaining,
     }
@@ -162,10 +303,26 @@ fn issue(
 
 /// `Account._increaseReserve` for the initiator: repay the open flash deficit
 /// first, credit the remainder to the reserve.
-fn inflow(state: &mut DraftBatchReserveSimulation, token_id: u16, value: BigInt) {
+fn inflow(
+    state: &mut DraftBatchReserveSimulation,
+    origins: &mut DeficitOrigins,
+    token_id: u16,
+    value: BigInt,
+) {
+    if value <= BigInt::from(0) {
+        return;
+    }
     let owed = read(&state.flash_deficit_by_token, token_id);
     let repaid = value.clone().min(owed.clone());
-    write(&mut state.flash_deficit_by_token, token_id, owed - &repaid);
+    let next_owed = &owed - &repaid;
+    write(
+        &mut state.flash_deficit_by_token,
+        token_id,
+        next_owed.clone(),
+    );
+    if owed > BigInt::from(0) && next_owed == BigInt::from(0) {
+        origins.remove(&token_id);
+    }
     add(&mut state.reserves_by_token, token_id, value - repaid);
 }
 
@@ -190,15 +347,37 @@ fn decrease(state: &mut DraftBatchReserveSimulation, token_id: u16, value: BigIn
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spend_or_issue(
     state: &mut DraftBatchReserveSimulation,
     origins: &mut DeficitOrigins,
+    queues: &mut BTreeMap<u16, DebtQueue>,
+    incomplete: &BTreeSet<u16>,
+    locked: Option<&LockedOwnControl>,
     token_id: u16,
     value: BigInt,
     op_type: DraftBatchReserveOpType,
     op_index: usize,
+    receiving_entity: Option<&[u8; 32]>,
 ) -> bool {
-    let swept = sweep(state, token_id);
+    if is_blocked_control_outflow(locked, token_id, op_type, receiving_entity) {
+        let debt = read(&state.outgoing_debt_by_token, token_id);
+        issue(
+            state,
+            DebtSweep {
+                available_after_debt: BigInt::from(0),
+                debt_claim_paid: BigInt::from(0),
+                remaining_debt_after_sweep: debt,
+            },
+            token_id,
+            op_type,
+            op_index,
+            value,
+            BigInt::from(0),
+        );
+        return false;
+    }
+    let swept = sweep(state, queues, incomplete, locked, token_id);
     if !can_spend(state, token_id, &value) {
         issue(
             state,
@@ -248,8 +427,80 @@ fn touched_tokens(batch: &JBatch) -> Result<BTreeSet<u16>, EntityKernelError> {
         for value in &settlement.diffs {
             tokens.insert(token(value.token_id)?);
         }
+        for forgive in &settlement.forgive_debts {
+            tokens.insert(token(forgive.token_id)?);
+        }
     }
     Ok(tokens)
+}
+
+fn forgive_settlement_debts(
+    state: &mut DraftBatchReserveSimulation,
+    queues: &mut BTreeMap<u16, DebtQueue>,
+    entity_id: &[u8; 32],
+    settlements: &[Settlement],
+) -> Result<bool, EntityKernelError> {
+    for (op_index, settlement) in settlements.iter().enumerate() {
+        for forgive in &settlement.forgive_debts {
+            let debtor = if forgive.left_is_debtor {
+                &settlement.left_entity
+            } else {
+                &settlement.right_entity
+            };
+            if debtor != entity_id {
+                continue;
+            }
+            let creditor_hex = hex_word(if forgive.left_is_debtor {
+                &settlement.right_entity
+            } else {
+                &settlement.left_entity
+            });
+            let token_id = token(forgive.token_id)?;
+            let outstanding = read(&state.outgoing_debt_by_token, token_id);
+            let debt_index = if forgive.debt_index > U256::from(u64::MAX) {
+                None
+            } else {
+                Some(forgive.debt_index.as_u64())
+            };
+            let created_seq = amount(forgive.created_seq);
+            let matched = debt_index.and_then(|idx| {
+                let queue = queues.get(&token_id)?;
+                let slot = queue.slots.get(&idx)?;
+                (!settlement.sig.is_empty()
+                    && slot.creditor == creditor_hex
+                    && slot.created_seq == created_seq)
+                    .then_some((idx, slot.remaining_amount.clone()))
+            });
+            let Some((idx, remaining_amount)) = matched else {
+                issue(
+                    state,
+                    DebtSweep {
+                        available_after_debt: spendable(state, token_id),
+                        debt_claim_paid: BigInt::from(0),
+                        remaining_debt_after_sweep: outstanding,
+                    },
+                    token_id,
+                    DraftBatchReserveOpType::Settlement,
+                    op_index,
+                    BigInt::from(0),
+                    BigInt::from(0),
+                );
+                return Ok(false);
+            };
+            if let Some(queue) = queues.get_mut(&token_id) {
+                queue.slots.remove(&idx);
+                if queue.head == idx {
+                    queue.head = queue.head.saturating_add(1);
+                }
+            }
+            write(
+                &mut state.outgoing_debt_by_token,
+                token_id,
+                outstanding - remaining_amount,
+            );
+        }
+    }
+    Ok(true)
 }
 
 pub fn simulate_draft_batch_reserve_availability(
@@ -258,16 +509,36 @@ pub fn simulate_draft_batch_reserve_availability(
     batch: &JBatch,
     outgoing_debts: Option<&DebtLedger>,
 ) -> Result<DraftBatchReserveSimulation, EntityKernelError> {
+    simulate_draft_batch_reserve_availability_with_control(
+        entity_id,
+        current_reserves,
+        batch,
+        outgoing_debts,
+        None,
+    )
+}
+
+pub fn simulate_draft_batch_reserve_availability_with_control(
+    entity_id: [u8; 32],
+    current_reserves: &BTreeMap<u16, BigInt>,
+    batch: &JBatch,
+    outgoing_debts: Option<&DebtLedger>,
+    locked_own_control: Option<&LockedOwnControl>,
+) -> Result<DraftBatchReserveSimulation, EntityKernelError> {
     let starting_reserves = current_reserves.clone();
+    let tokens = touched_tokens(batch)?;
     let mut starting_debts = BTreeMap::new();
     if let Some(ledger) = outgoing_debts {
-        for token_id in touched_tokens(batch)? {
+        for &token_id in &tokens {
             let total = ledger.open_total(u64::from(token_id));
             if total > BigInt::from(0) {
                 starting_debts.insert(token_id, total);
             }
         }
     }
+    let entity_hex = hex_word(&entity_id);
+    let (mut queues, incomplete) =
+        index_debt_queues(&entity_hex, &tokens, &starting_debts, outgoing_debts);
     let mut state = DraftBatchReserveSimulation {
         issues: Vec::new(),
         reserves_by_token: starting_reserves.clone(),
@@ -281,7 +552,12 @@ pub fn simulate_draft_batch_reserve_availability(
     // then the initiator's implicit flash deficit must be back to zero.
     for op in &batch.external_token_to_reserve {
         if op.entity == entity_id || op.entity == [0_u8; 32] {
-            inflow(&mut state, token(op.internal_token_id)?, amount(op.amount));
+            inflow(
+                &mut state,
+                &mut deficit_origins,
+                token(op.internal_token_id)?,
+                amount(op.amount),
+            );
         }
     }
     for (index, op) in batch.reserve_to_reserve.iter().enumerate() {
@@ -290,17 +566,33 @@ pub fn simulate_draft_batch_reserve_availability(
         if spend_or_issue(
             &mut state,
             &mut deficit_origins,
+            &mut queues,
+            &incomplete,
+            locked_own_control,
             token_id,
             value.clone(),
             DraftBatchReserveOpType::ReserveToReserve,
             index,
+            Some(&op.receiving_entity),
         ) && op.receiving_entity == entity_id
         {
-            inflow(&mut state, token_id, value);
+            inflow(&mut state, &mut deficit_origins, token_id, value);
         }
     }
     for op in &batch.collateral_to_reserve {
-        inflow(&mut state, token(op.token_id)?, amount(op.amount));
+        inflow(
+            &mut state,
+            &mut deficit_origins,
+            token(op.token_id)?,
+            amount(op.amount),
+        );
+    }
+
+    if !forgive_settlement_debts(&mut state, &mut queues, &entity_id, &batch.settlements)? {
+        state.reserves_by_token = starting_reserves;
+        state.outgoing_debt_by_token = starting_debts;
+        state.flash_deficit_by_token = BTreeMap::new();
+        return Ok(state);
     }
 
     for settlement in &batch.settlements {
@@ -317,7 +609,13 @@ pub fn simulate_draft_batch_reserve_availability(
                 continue;
             }
             let token_id = token(diff.token_id)?;
-            let swept = sweep(&mut state, token_id);
+            let swept = sweep(
+                &mut state,
+                &mut queues,
+                &incomplete,
+                locked_own_control,
+                token_id,
+            );
             settlement_sweeps
                 .entry(token_id)
                 .and_modify(|prior| {
@@ -344,6 +642,32 @@ pub fn simulate_draft_batch_reserve_availability(
             }
             let token_id = token(diff.token_id)?;
             let required = -own.clone();
+            if is_blocked_control_outflow(
+                locked_own_control,
+                token_id,
+                DraftBatchReserveOpType::Settlement,
+                None,
+            ) {
+                let remaining_debt = read(&state.outgoing_debt_by_token, token_id);
+                let swept = settlement_sweeps.get(&token_id);
+                issue(
+                    &mut state,
+                    DebtSweep {
+                        available_after_debt: BigInt::from(0),
+                        debt_claim_paid: swept
+                            .map(|prior| prior.debt_claim_paid.clone())
+                            .unwrap_or_default(),
+                        remaining_debt_after_sweep: remaining_debt,
+                    },
+                    token_id,
+                    DraftBatchReserveOpType::Settlement,
+                    index,
+                    required,
+                    BigInt::from(0),
+                );
+                failed = true;
+                break;
+            }
             let available = spendable(&state, token_id);
             if !can_spend(&state, token_id, &required) {
                 let swept = settlement_sweeps
@@ -398,7 +722,7 @@ pub fn simulate_draft_batch_reserve_availability(
                     );
                 }
             } else {
-                inflow(&mut state, token_id, own);
+                inflow(&mut state, &mut deficit_origins, token_id, own);
             }
         }
     }
@@ -410,20 +734,28 @@ pub fn simulate_draft_batch_reserve_availability(
         spend_or_issue(
             &mut state,
             &mut deficit_origins,
+            &mut queues,
+            &incomplete,
+            locked_own_control,
             token(op.token_id)?,
             total,
             DraftBatchReserveOpType::ReserveToCollateral,
             index,
+            Some(&op.receiving_entity),
         );
     }
     for (index, op) in batch.reserve_to_external_token.iter().enumerate() {
         spend_or_issue(
             &mut state,
             &mut deficit_origins,
+            &mut queues,
+            &incomplete,
+            locked_own_control,
             token(op.token_id)?,
             amount(op.amount),
             DraftBatchReserveOpType::ReserveToExternalToken,
             index,
+            Some(&op.receiving_entity),
         );
     }
     let deficits: Vec<(u16, BigInt)> = state
@@ -432,9 +764,9 @@ pub fn simulate_draft_batch_reserve_availability(
         .filter(|(_, owed)| **owed != BigInt::from(0))
         .map(|(token_id, owed)| (*token_id, owed.clone()))
         .collect();
-    // Depository._processBatch tail: an unrepaid deficit reverts the batch and
+    // Depository._processBatch tail: every unrepaid deficit reverts the batch and
     // is reported against the op that opened it (same shape as TS).
-    if let Some((token_id, owed)) = deficits.into_iter().next() {
+    for (token_id, owed) in deficits {
         let origin = deficit_origins
             .get(&token_id)
             .cloned()

@@ -16,6 +16,7 @@ import type { CertifiedBoardRecord } from '../../../types/entity-board-registry'
 import type { BookIntent } from '../../../entity/books/book-intents';
 import type { PaybookEntry } from '../../../entity/types';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
+import type { WorkerCreditorPolicySnapshot } from '../../../account/credit-policy';
 
 export type TsAccountWorkerCertifiedBoard = Readonly<
   Pick<
@@ -52,6 +53,7 @@ export type TsApplyAccountInputsRequest = Readonly<{
   chainId?: number | undefined;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
+  creditorPolicySnapshot?: WorkerCreditorPolicySnapshot;
   inputs: readonly Readonly<{
     accountId: string;
     input: AccountInput;
@@ -67,13 +69,18 @@ export type TsProposeAccountFramesRequest = Readonly<{
   jHeight: number;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
+  creditorPolicySnapshot?: WorkerCreditorPolicySnapshot;
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder?: number;
+    /** Canonical local H=0 shell when this envelope update is the first outbound touch. */
+    initialAccount?: Record<string, unknown>;
   }>[];
   txs: readonly Readonly<{
     accountId: string;
     txs: readonly AccountTx[];
+    causalOrder?: number;
     /** Canonical local H=0 shell for an Account created in this EntityFrame. */
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
@@ -203,6 +210,7 @@ export type TsAccountWorkerInboundPayload = Readonly<{
   chainId?: number | undefined;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
+  creditorPolicySnapshot?: WorkerCreditorPolicySnapshot;
   inputs: readonly Readonly<{
     order: number;
     accountId: string;
@@ -227,14 +235,18 @@ export type TsAccountWorkerOutboundPayload = Readonly<{
   jHeight: number;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
+  creditorPolicySnapshot?: WorkerCreditorPolicySnapshot;
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder?: number;
+    initialAccount?: Record<string, unknown>;
   }>[];
   txs: readonly Readonly<{
     order: number;
     accountId: string;
     txs: readonly AccountTx[];
+    causalOrder?: number;
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
   }>[];

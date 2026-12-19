@@ -1,4 +1,8 @@
 import type { AccountConsensusContext } from '../../../account/consensus/context';
+import {
+  createWorkerCreditorPolicyHooks,
+  type WorkerCreditorPolicySnapshot,
+} from '../../../account/credit-policy';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { verifyHankoForHash } from '../../../hanko/signing';
@@ -206,6 +210,7 @@ export const createWorkerConsensusContext = (
   finalizedJHeight: number,
   jClaimNodeStore: AccountJClaimNodeStore,
   certifiedBoards: ReadonlyMap<string, TsAccountWorkerCertifiedBoard> = new Map(),
+  creditorPolicySnapshot?: WorkerCreditorPolicySnapshot,
 ): AccountConsensusContext => ({
   runtimeTimestamp: timestamp,
   entityClock: { timestamp, finalizedJHeight },
@@ -225,6 +230,9 @@ export const createWorkerConsensusContext = (
   },
   resolveSettlementBoardAuthority: async (sourceEntityId, certifiedBoardHash) =>
     certifiedBoardHash ?? worker.settlementBoardAuthorities.get(sourceEntityId.toLowerCase()),
+  ...(creditorPolicySnapshot
+    ? createWorkerCreditorPolicyHooks(worker.ownerEntityId, timestamp, creditorPolicySnapshot)
+    : {}),
 });
 
 export const projectWorkerPostAccounts = (

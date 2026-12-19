@@ -1,0 +1,127 @@
+import { useState } from 'react';
+import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { useSubmission } from '../../runtime/hooks';
+import type { TokenCatalogEntry } from '../../runtime/token-meta';
+import { Icon } from '../Icons';
+import { TokenIcon } from '../TokenPicker';
+import { limitFields, parseLimits, sameLimits, type Limits } from './limits';
+
+type Props = {
+  limits: Limits;
+  decimals: TokenDecimals;
+  catalog: readonly TokenCatalogEntry[];
+  disabled: boolean;
+  onClose: () => void;
+  canRefresh: boolean;
+  onSave: (limits: Limits, refresh?: boolean) => Promise<void>;
+};
+
+export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefresh, onClose, onSave }: Props) {
+  const [initial] = useState(limits);
+  const [fields, setFields] = useState(() => limitFields(initial, catalog, decimals));
+  const { busy, submit } = useSubmission<'limits'>();
+  const changed = !sameLimits(initial, limits);
+  const count = Object.keys(initial.tokenHardLimits).length;
+  let next: Limits | null = null;
+  let error = '';
+  try {
+    next = parseLimits(fields, initial, catalog, decimals);
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : 'Invalid credit limit';
+  }
+  const refresh = canRefresh && next !== null && sameLimits(initial, next);
+  const locked = disabled || Boolean(busy) || changed;
+  return (
+    <section className="card inspector-card" role="dialog" aria-label="Credit limit" data-testid="account-credit-form">
+      <div className="inspector-head">
+        <h3 className="caps">Credit limit</h3>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          const validated = next;
+          if (!locked && validated && !sameLimits(initial, validated)) void submit('limits', () => onSave(validated));
+        }}
+      >
+        <label className="field">
+          <span className="field-label">Maximum they can owe you</span>
+          <span className="field-row">
+            <input
+              className="input big"
+              inputMode="decimal"
+              aria-label="Account limit in USD"
+              autoComplete="off"
+              maxLength={90}
+              placeholder="0"
+              value={fields.usd}
+              disabled={locked}
+              autoFocus
+              onChange={event => setFields({ ...fields, usd: event.target.value })}
+            />
+            <span className="muted">USD</span>
+          </span>
+        </label>
+        <details className="rc-caps">
+          <summary>Asset caps{count ? ` · ${count}` : ''}</summary>
+          {catalog.map(meta => (
+            <label key={meta.tokenId} className="field-row">
+              <TokenIcon tokenId={meta.tokenId} catalog={catalog} size="sm" />
+              {meta.symbol}
+              <input
+                className="input"
+                inputMode="decimal"
+                aria-label={`${meta.symbol} cap`}
+                autoComplete="off"
+                maxLength={90}
+                placeholder="No extra cap"
+                disabled={locked}
+                value={fields.tokens[meta.tokenId] ?? ''}
+                onChange={event =>
+                  setFields({ ...fields, tokens: { ...fields.tokens, [meta.tokenId]: event.target.value } })
+                }
+              />
+            </label>
+          ))}
+          <p className="note">Blank removes an extra cap. Zero blocks new debt.</p>
+        </details>
+        <label className="field">
+          <span className="field-label">Auto-rebalance · total fee below</span>
+          <span className="field-row">
+            <input
+              className="input"
+              inputMode="decimal"
+              aria-label="Fee below percent"
+              autoComplete="off"
+              maxLength={6}
+              value={fields.feePercent}
+              disabled={locked}
+              onChange={event => setFields({ ...fields, feePercent: event.target.value })}
+            />
+            <span className="muted">%</span>
+          </span>
+        </label>
+        <p className="note">Includes gas. Set to zero to turn off.</p>
+        <p className="note">At the limit or without a fresh quote, new debt is blocked. Repayment stays open.</p>
+        {changed && <p role="alert">Limits changed. Reopen to review.</p>}
+        {fields.usd && error && <p role="alert">{error}</p>}
+        {refresh ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={locked}
+            onClick={() => void submit('limits', () => onSave(initial, true))}
+          >
+            {busy ? 'Refreshing…' : 'Reapply limits & refresh quotes'}
+          </button>
+        ) : (
+          <button type="submit" className="btn primary" disabled={locked || !next || sameLimits(initial, next)}>
+            {busy ? 'Submitting…' : 'Save limits'}
+          </button>
+        )}
+      </form>
+    </section>
+  );
+}

@@ -90,7 +90,10 @@ fn requests(
         let fee = fee_policy.base_fee()
             + fee_policy.gas_fee()
             + (&out_peer_credit * fee_policy.liquidity_fee_bps() / BigInt::from(10_000_u32));
-        if fee > max_fee || out_peer_credit <= fee {
+        if fee > max_fee
+            || &fee * BigInt::from(10_000_u32) >= &out_peer_credit * BigInt::from(50_u32)
+            || out_peer_credit <= fee
+        {
             continue;
         }
         requests.push(AccountTx::RequestCollateral {

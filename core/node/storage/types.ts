@@ -122,6 +122,9 @@ export type StorageEntityCoreDoc = {
   orderbookReferrals?: Map<string, EntityReferral>;
   orderbookPairDimensions?: OrderbookExtState['pairDimensions'];
   lending?: EntityState['lending'];
+  accountCreditPolicies?: EntityState['accountCreditPolicies'];
+  orderQuotePlacedAt?: EntityState['orderQuotePlacedAt'];
+  observedQuoteBooks?: EntityState['observedQuoteBooks'];
 };
 
 export type StorageAccountDoc = AccountReplica;

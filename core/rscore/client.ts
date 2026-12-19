@@ -779,8 +779,38 @@ export class RscoreProcessClient {
   }
 
   async shutdown(): Promise<void> {
-    await this.#request(RSCORE_OP.shutdown, []);
-    this.#child.stdin.end();
+    let primaryError: unknown;
+    try {
+      await this.#request(RSCORE_OP.shutdown, []);
+    } catch (error) {
+      primaryError = error;
+    } finally {
+      try {
+        this.#child.stdin.end();
+      } catch {
+        // Stdin may already be closed after EPIPE or child exit.
+      }
+      if (this.#child.exitCode === null && this.#child.signalCode === null) {
+        const waitMs = primaryError !== undefined ? 50 : 1_000;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            once(this.#child, 'exit'),
+            new Promise<void>(resolve => {
+              timer = setTimeout(resolve, waitMs);
+            }),
+          ]);
+        } catch {
+          // Proceed to forceful termination if exit listener fails.
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+        if (this.#child.exitCode === null && this.#child.signalCode === null) {
+          this.kill();
+        }
+      }
+    }
+    if (primaryError !== undefined) throw primaryError;
   }
 
   kill(): void {

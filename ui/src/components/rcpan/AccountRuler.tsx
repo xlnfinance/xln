@@ -7,7 +7,7 @@ import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView, AccountView, WalletView } from '../../runtime/views';
 import { DisputeEstimate } from './DisputeEstimate';
-import { accountScale, geometry, position, valueAt, type Position } from './position';
+import { accountScale, geometry, cappedPosition, valueAt, type Position } from './position';
 import './ruler.css';
 
 const colors = ['room', 'secure', 'owed', 'debt', 'secure', 'room'];
@@ -46,6 +46,7 @@ function RulerButton({
   toggle,
   children,
   summary = false,
+  bounded,
 }: {
   row: Position;
   scale: Position;
@@ -55,9 +56,10 @@ function RulerButton({
   toggle: () => void;
   children: ReactNode;
   summary?: boolean;
+  bounded: boolean | null;
 }) {
   const send = format(row.out);
-  const receive = format(row.incoming);
+  const receive = bounded === null ? '—' : (bounded && row.incoming ? '≤ ' : '') + format(row.incoming);
   const balance = format(row.signed);
   return (
     <button
@@ -79,7 +81,13 @@ function RulerButton({
       <Rail row={row} scale={scale} />
       <span className="rc-ends">
         <strong title={row.out === row.signed ? 'Net and can send' : 'Can send'}>{send} ↗</strong>
-        <span title="Can receive">← {receive}</span>
+        <span
+          title={
+            bounded ? 'Receive estimate · shared limit at reference prices, subject to a fresh quote' : 'Can receive'
+          }
+        >
+          ← {receive}
+        </span>
       </span>
     </button>
   );
@@ -101,7 +109,11 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
   const metadata = useApp(s => s.tokenCatalog);
   const { depositoryAddress, chainId } = account.doc.state.domain;
   const catalog = catalogForDepository(external, metadata, depositoryAddress, chainId);
-  const scale = active.length > 1 ? accountScale(active, account.disputed, catalog) : null;
+  const snapshot = account.doc.creditorPolicy;
+  const policy =
+    snapshot?.entityId === wallet.entityId && snapshot.counterpartyId === account.counterpartyId ? snapshot : null;
+  const bounded = policy && policy.status !== 'unconfigured';
+  const scale = active.length > 1 ? accountScale(active, account.disputed, catalog, policy) : null;
   const single = active.length === 1;
   const toggle = (id: number | 'all') => setOpen(current => (current === id ? null : id));
   return (
@@ -119,6 +131,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
           </button>
           {scale ? (
             <RulerButton
+              bounded={bounded}
               summary
               row={scale.total}
               scale={scale.total}
@@ -150,8 +163,14 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
                   </div>
                   <div>Reference prices · ↗ send · ← receive</div>
                   <div>
-                    Credit to you <b>{scale.usd(scale.total.ownLimit)}</b> · to them{' '}
-                    <b>{scale.usd(scale.total.peerLimit)}</b>
+                    Credit to you <b>{scale.usd(scale.total.ownLimit)}</b>
+                    {!bounded && (
+                      <>
+                        {' '}
+                        · to them <b>{scale.usd(scale.total.peerLimit)}</b>
+                      </>
+                    )}
+                    {bounded && ' · ← shared credit estimate'}
                   </div>
                 </>
               )}
@@ -195,7 +214,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
           const amount = formatAmount(value, meta.decimals, 6);
           return value && (amount === '0' || amount === '−0') ? (value < 0n ? '−' : '') + '<0.000001' : amount;
         };
-        const native = position(token, account.disputed);
+        const native = cappedPosition(token, account.disputed, policy);
         const shared = !independent && scale?.rows[index];
         const expanded = open === id;
         return (
@@ -205,6 +224,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
             data-testid={`account-lane-${name}`}
           >
             <RulerButton
+              bounded={bounded === null ? null : false}
               summary={single && index === 0}
               row={shared || native}
               scale={shared && scale ? scale.total : native}

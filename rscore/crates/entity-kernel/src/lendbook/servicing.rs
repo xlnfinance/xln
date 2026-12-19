@@ -31,25 +31,19 @@ pub(crate) fn withdrawals(
     let mut pending = Vec::new();
     for (_, v) in &book.savings {
         if text(v, "status")? == "queued" {
-            let due = if text(v, "termId")? == "demand" {
-                number(v, "updatedAt")?
-            } else {
-                (number(v, "createdAt")? + number(v, "termMs")?).min(number(v, "updatedAt")?)
-            };
-            pending.push((due, number(v, "closeOrder")?, v));
+            pending.push((number(v, "closeOrder")?, v));
         }
     }
-    pending.sort_by_key(|(due, order, _)| (*due, *order));
+    pending.sort_by_key(|(order, _)| *order);
     let mut seen = BTreeSet::new();
-    let mut lanes = BTreeSet::new();
     let mut out = Vec::new();
-    for (_, _, v) in pending {
+    for (_, v) in pending {
         let peer = text(v, "lenderEntityId")?;
         let Some(token) = account_token(number(v, "tokenId")?) else {
             // TS sees no delta for this exact token, hence zero payout capacity.
             continue;
         };
-        if seen.contains(peer) || !lanes.insert((peer, token)) {
+        if seen.contains(peer) {
             continue;
         }
         let view = views.get(peer).ok_or_else(|| {

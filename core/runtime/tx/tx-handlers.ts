@@ -184,18 +184,19 @@ const rewindJHistoryRuntimeTx = (
   if (certifiedAnchor && runtimeTx.data.conflictingHeight <= certifiedAnchor.height) {
     throw new Error(`J_HISTORY_FINALIZED_REORG:${runtimeTx.data.conflictingHeight}`);
   }
-  const signedRange = match.replica.lockedFrame?.txs.find((tx) =>
-    tx.type === 'j_event' &&
-    runtimeTx.data.conflictingHeight > Number(tx.data.baseHeight) &&
-    runtimeTx.data.conflictingHeight <= Number(tx.data.scannedThroughHeight));
-  if (signedRange && match.replica.lockedFrame) {
-    // A precommit cannot be revoked. Rewinding the watcher and later signing a
-    // different J prefix at the same Entity height would make this validator
+  const conflictingFrame = [match.replica.lockedFrame, match.replica.proposal].find((frame) =>
+    frame?.txs.some((tx) =>
+      tx.type === 'j_event' &&
+      runtimeTx.data.conflictingHeight > Number(tx.data.baseHeight) &&
+      runtimeTx.data.conflictingHeight <= Number(tx.data.scannedThroughHeight)));
+  if (conflictingFrame) {
+    // A precommit or active signed proposal cannot be revoked. Rewinding the watcher and
+    // later signing a different J prefix at the same Entity height would make this validator
     // equivocate across settlement-chain forks. Preserve the lock and local
     // evidence for forensics; an operator must resolve the chain-finality fault.
     throw new Error(
       `J_HISTORY_SIGNED_LOCK_REORG:entity=${entityId}:signer=${signerId}` +
-      `:frameHeight=${match.replica.lockedFrame.height}:frameHash=${match.replica.lockedFrame.hash}` +
+      `:frameHeight=${conflictingFrame.height}:frameHash=${conflictingFrame.hash}` +
       `:jHeight=${runtimeTx.data.conflictingHeight}`,
     );
   }

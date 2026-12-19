@@ -48,6 +48,8 @@ import {
 } from '../../../../account/settlement/settlement-projection';
 import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
 import { deriveDelta } from '../../../../account/utils';
+import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
+import { lendingMaximumAmount } from '../../../../protocol/dispute/lending-covenant';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 
 
@@ -894,8 +896,9 @@ export function canAutoApproveWorkspace(
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   if (!diffs.every(diff => userAutoApprove(diff, iAmLeft))) return false;
   // Project settlement diffs against committed bilateral state: never auto-sign
-  // away local collateral or expand unsecured peer credit (e.g. peer c2r backed
-  // by credit limit instead of its own Depository collateral share).
+  // away local collateral or expand unsecured peer credit — neither today nor
+  // if the peer's already-committed outbound obligations (HTLC allowances,
+  // non-workspace holds, and lending claims owed to us) settle against us.
   const projected = projectSettlementDeltaOverrides(account, diffs, []);
   return diffs.every((diff) => {
     const beforeDelta = account.state.deltas.get(diff.tokenId) ?? createSettlementDeltaValue(account, diff.tokenId);
@@ -903,6 +906,32 @@ export function canAutoApproveWorkspace(
     if (!afterDelta) return false;
     const before = deriveDelta(beforeDelta, iAmLeft);
     const after = deriveDelta(afterDelta, iAmLeft);
-    return after.outCollateral >= before.outCollateral && after.outPeerCredit <= before.outPeerCredit;
+    if (after.outCollateral < before.outCollateral || after.outPeerCredit > before.outPeerCredit) {
+      return false;
+    }
+    const peerBefore = deriveDelta(beforeDelta, !iAmLeft);
+    const peerWorkspaceHold = workspace.status === 'submitted'
+      ? 0n
+      : iAmLeft
+        ? (diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n)
+        : (diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n);
+    const peerNonWorkspaceHold = peerBefore.outTotalHold > peerWorkspaceHold
+      ? peerBefore.outTotalHold - peerWorkspaceHold
+      : 0n;
+    let peerLendingObligation = 0n;
+    for (const claim of account.state.subcontracts?.values() ?? []) {
+      if ('kind' in claim && claim.tokenId === diff.tokenId && claim.creditorIsLeft === iAmLeft) {
+        peerLendingObligation += lendingMaximumAmount(claim);
+      }
+    }
+    const obligationsToUs = peerBefore.outAllowance + peerNonWorkspaceHold + peerLendingObligation;
+    if (obligationsToUs <= 0n) return true;
+    const shift = deriveTransferOffdeltaChange(!iAmLeft, obligationsToUs);
+    const beforeObligated = deriveDelta(beforeDelta, iAmLeft, shift);
+    const afterObligated = deriveDelta(afterDelta, iAmLeft, shift);
+    return (
+      afterObligated.outCollateral >= beforeObligated.outCollateral &&
+      afterObligated.outPeerCredit <= beforeObligated.outPeerCredit
+    );
   });
 }

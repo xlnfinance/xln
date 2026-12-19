@@ -47,6 +47,7 @@ export type ApplyEntityTxsInOrderContext = {
   authorizedCommand?: true | undefined;
   authorizedCollective?: true | undefined;
   authorizedRuntimeOutput?: true | undefined;
+  atomicCommand?: boolean | undefined;
   /** Exact authority proven from this frame's contiguous BoardActivated chain. */
   authorizedBoardHandoverConfig?: EntityState['config'];
   /** Active handover proposer state matched to authorizedBoardHandoverConfig. */

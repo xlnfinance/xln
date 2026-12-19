@@ -405,6 +405,13 @@ async function validateIncomingFrameOnDraft(
     if (frameHankoError) {
       return { kind: 'return', result: accountInputValidationRejected(frameHankoError, events) };
     }
+    const creditorError = context.validateLocalCreditorRisk?.(account, validatedMachine);
+    if (creditorError) {
+      return {
+        kind: 'return',
+        result: rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorError, events),
+      };
+    }
 
     logAcceptedIncomingFrame(input, receivedFrame);
 
@@ -425,6 +432,7 @@ async function validateIncomingFrameOnDraft(
 }
 
 async function commitIncomingFrameOnRealState(
+  context: AccountConsensusContext,
   account: AccountReplica,
   input: AccountInput,
   receivedFrame: AccountFrame,
@@ -507,6 +515,7 @@ async function commitIncomingFrameOnRealState(
     Math.max(receivedFrame.timestamp, securityContext.entityTimestamp),
     securityContext.owningEntityIsHub,
     candidateEffects,
+    context.resolveMaxRebalanceFeeBps?.(input.fromEntityId),
   );
   if (postCommitAutoRebalanceTxs.length > 0) {
     appendAccountMempoolTxs(account, postCommitAutoRebalanceTxs, 'accountConsensus:postCommitAutoRebalance');
@@ -821,6 +830,7 @@ async function handleIncomingAccountFrame(
   }
 
   await commitIncomingFrameOnRealState(
+    context,
     account,
     input,
     preflight.receivedFrame,

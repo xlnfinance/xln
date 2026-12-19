@@ -1,29 +1,52 @@
+import type { EntityState } from '../../core/entity/types';
 import { J_BATCH_CONTRACT_LIMITS } from '../../core/jurisdiction/machine/batch';
 import type { CustodyStore } from '../store';
 import {
   assertVerifiedReserveDeposit,
   assertVerifiedReserveTransfer,
   decodeVerifiedReserveTransfer,
+  verifyRecordedReserveAttribution,
   verifyReserveAttribution,
+  type RecordedReserveTransfer,
   type ReserveAttribution,
   type VerifiedReserveDeposit,
   type VerifiedReserveTransfer,
 } from './attribution';
-import { peekReceiptBatchIssuer, verifyHankoBatchReceipt, type HankoReceiptEvidence } from './receipt';
+import { localAnchor, peekReceiptBatchIssuer, verifyHankoBatchReceipt, type HankoReceiptEvidence } from './receipt';
 
 const RESERVE_CURSOR_KEY = 'reserve_j_height';
 const RESERVE_CUTOVER_KEY = 'reserve_cutover_j_height';
+const POSITIVE_INT_PATTERN = /^[1-9][0-9]*$/;
 
 export const reserveCursorHeight = (store: CustodyStore): number => store.getStateNumber(RESERVE_CURSOR_KEY, 0);
 
 export const reserveCutoverHeight = (store: CustodyStore): number | null => {
-  const value = store.getStateNumber(RESERVE_CUTOVER_KEY, -1);
-  if (value === -1) return null;
+  const row = store.db
+    .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key = ?1')
+    .get(RESERVE_CUTOVER_KEY);
+  if (!row) return null;
+  if (!POSITIVE_INT_PATTERN.test(row.value)) {
+    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
+  }
+  const value = Number(row.value);
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${String(value)}`);
+    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
   }
   return value;
 };
+
+/** Permanently binds this ledger to the observer entity and reserve jurisdiction stack. */
+export function bindReserveObserverDomain(store: CustodyStore, observerState: EntityState): string {
+  const anchor = localAnchor(observerState);
+  const recipient = observerState.entityId.toLowerCase();
+  return store.db
+    .transaction(() => {
+      store.bind('deposit_recipient', recipient);
+      store.bind('reserve_stack', anchor.stackKey);
+      return anchor.stackKey;
+    })
+    .immediate();
+}
 
 /**
  * Pins the one-time finalized J cutover height for reserve auto-accounting.
@@ -145,6 +168,109 @@ export function assignSignedReserve(store: CustodyStore, deposit: VerifiedReserv
       return true;
     })
     .immediate();
+}
+
+const parseRecordedReserveTransfer = (eventKey: string, rawJson: string): RecordedReserveTransfer => {
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  const chainId = Number(parsed['chainId']);
+  const height = Number(parsed['height']);
+  const kind = parsed['kind'];
+  if (
+    parsed['eventKey'] !== eventKey ||
+    !Number.isSafeInteger(chainId) ||
+    chainId <= 0 ||
+    !Number.isSafeInteger(height) ||
+    height < 1 ||
+    typeof parsed['depository'] !== 'string' ||
+    typeof parsed['stackKey'] !== 'string' ||
+    typeof parsed['payer'] !== 'string' ||
+    typeof parsed['receivingEntity'] !== 'string' ||
+    typeof parsed['batchHash'] !== 'string' ||
+    (kind !== 'r2r' && kind !== 'r2c') ||
+    (parsed['hubEntityId'] !== null && typeof parsed['hubEntityId'] !== 'string')
+  ) {
+    throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  }
+  const nonce = BigInt(String(parsed['nonce'] ?? ''));
+  if (nonce < 0n) throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  return {
+    eventKey,
+    chainId,
+    depository: parsed['depository'].toLowerCase(),
+    stackKey: parsed['stackKey'].toLowerCase(),
+    payer: parsed['payer'].toLowerCase(),
+    receivingEntity: parsed['receivingEntity'].toLowerCase(),
+    batchHash: parsed['batchHash'].toLowerCase(),
+    nonce,
+    kind,
+    hubEntityId: parsed['hubEntityId'] ? parsed['hubEntityId'].toLowerCase() : null,
+  };
+};
+
+const applyVerifiedAttributionRow = (
+  store: CustodyStore,
+  eventKey: string,
+  expectedReserveTransfer: string,
+  recordedHeight: number,
+  verified: Readonly<{ userId: string; description: string; hanko: string }>,
+): boolean => {
+  const { userId, description, hanko } = verified;
+  return store.db
+    .transaction(() => {
+      const cutover = reserveCutoverHeight(store);
+      if (store.requireReserveCutover && cutover === null) {
+        throw new Error('CUSTODY_RESERVE_CUTOVER_REQUIRED');
+      }
+      if (cutover !== null && recordedHeight <= cutover) {
+        throw new Error(`CUSTODY_RESERVE_BEFORE_CUTOVER:${recordedHeight}:${cutover}`);
+      }
+      const existing = store.db
+        .query<{ user_id: string | null; description: string; attribution_hanko: string | null }, [string, string]>(
+          'SELECT user_id, description, attribution_hanko FROM deposits WHERE event_key=? AND reserve_transfer=?',
+        )
+        .get(eventKey, expectedReserveTransfer);
+      if (!existing) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
+      if (existing.user_id !== null) {
+        if (existing.user_id !== userId || existing.description !== description)
+          throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+        return false;
+      }
+      if (existing.attribution_hanko !== null && existing.description !== description)
+        throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+      if (existing.attribution_hanko === null)
+        store.db.run('UPDATE deposits SET description=?,attribution_hanko=? WHERE event_key=?', [
+          description,
+          hanko,
+          eventKey,
+        ]);
+      if (!store.userExists(userId)) return false;
+      store.assignDeposit(eventKey, userId);
+      return true;
+    })
+    .immediate();
+};
+
+/**
+ * Attribute an already-recorded on-chain reserve deposit after >256 J blocks
+ * without re-proving its historical receipt chain.
+ */
+export async function attributeRecordedReservePayment(
+  store: CustodyStore,
+  observer: Parameters<typeof verifyRecordedReserveAttribution>[2],
+  eventKey: string,
+  tag: ReserveAttribution,
+): Promise<boolean> {
+  const row = store.db
+    .query<{ reserve_transfer: string | null; frame_height: number }, [string]>(
+      'SELECT reserve_transfer, frame_height FROM deposits WHERE event_key=? AND reserve_transfer IS NOT NULL',
+    )
+    .get(eventKey);
+  if (!row?.reserve_transfer) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
+  const recorded = parseRecordedReserveTransfer(eventKey, row.reserve_transfer);
+  store.requireBound('deposit_recipient', recorded.receivingEntity);
+  store.requireBound('reserve_stack', recorded.stackKey);
+  const verified = await verifyRecordedReserveAttribution(recorded, tag, observer);
+  return applyVerifiedAttributionRow(store, eventKey, row.reserve_transfer, row.frame_height, verified);
 }
 
 /** Only the local committed replica supplies the observer. The sender supplies a batch and an optional tag. */

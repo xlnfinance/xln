@@ -3,7 +3,7 @@ import { deriveDelta } from '@xln/core/account/utils';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
-import { accountScale, geometry, position } from './position';
+import { accountScale, cappedPosition, geometry, position } from './position';
 import { recovery } from './recovery';
 
 function lane(isLeft: boolean, tokenId = 1, offdelta = 14n) {
@@ -82,4 +82,56 @@ test('a single reserve snapshot respects earlier claims and mirrors both sides',
   expect(recovery(lane(true), true)).toMatchObject({ estimate: null, atRisk: null, peerFree: null });
   expect(recovery(lane(true), true, { amount: 11n, debt: 13n })).toMatchObject({ estimate: 24n, atRisk: 14n });
   expect(recovery(lane(false, 1, -10n), false)).toMatchObject({ estimate: 10n, atRisk: 0n });
+});
+
+test('one 50k pool is shared by independently usable lanes, with no doubled incoming budget', () => {
+  const tokens = [1, 3].map(id => {
+    const raw = lane(true, id, 0n);
+    const delta = { ...raw.delta, rightHold: 0n, rightCreditLimit: 50_000_000_000n };
+    return { ...raw, delta, derived: deriveDelta(delta, true) };
+  });
+  const catalog = [1, 3].map(id => ({
+    tokenId: asTokenId(id),
+    symbol: id === 1 ? 'USDC' : 'USDT',
+    name: 'Dollar',
+    decimals: asTokenDecimals(6),
+  }));
+  const policy = {
+    usdCreditLimitMinor: 50_000_000_000n,
+    usdRemainingMinor: 49_900_000_000n,
+    reduceOnly: false,
+    tokens: tokens.map(t => ({
+      tokenId: t.tokenId,
+      hardLimitMinor: null,
+      debtMinor: 0n,
+      peerCreditLimitMinor: t.delta.rightCreditLimit,
+      additionalCreditMinor: 49_900_000_000n,
+      availableReceiveMinor: 49_900_000_000n,
+      quoteStatus: 'unexposed' as const,
+      quoteUpdatedAt: null,
+      usdMinor: 0n,
+    })),
+  };
+  const scale = accountScale(tokens, false, catalog, policy);
+  if (!scale) throw new Error('missing scale');
+  expect(scale.usd(scale.total.incoming)).toBe('$49,900');
+  for (const row of scale.rows) {
+    expect(row.incoming).toBe(49_900_000_000n);
+    const g = geometry(row, scale.total);
+    if (!g) throw new Error('missing geometry');
+    expect(g.left + g.span <= g.max).toBe(true);
+  }
+  const debt = lane(false);
+  const capped = {
+    ...policy,
+    tokens: policy.tokens.map(t => ({
+      ...t,
+      hardLimitMinor: 0n,
+      additionalCreditMinor: 0n,
+      availableReceiveMinor: 35n,
+    })),
+  };
+  expect(cappedPosition(debt, false, capped).incoming).toBe(35n);
+  expect(cappedPosition(debt, false, { ...policy, reduceOnly: true }).incoming).toBe(35n);
+  expect(cappedPosition(debt, true, policy).incoming).toBe(0n);
 });

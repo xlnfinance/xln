@@ -17,6 +17,7 @@ pub enum SwapNetAuthorizationError {
     OfferAmount,
     MaxFee,
     MinReceive,
+    SumExceedsWant,
     Remainder,
 }
 
@@ -26,6 +27,7 @@ impl SwapNetAuthorizationError {
             Self::OfferAmount => "SWAP_NET_AUTH_OFFER_AMOUNT_INVALID",
             Self::MaxFee => "SWAP_NET_AUTH_MAX_FEE_INVALID",
             Self::MinReceive => "SWAP_NET_AUTH_MIN_RECEIVE_INVALID",
+            Self::SumExceedsWant => "SWAP_NET_AUTH_SUM_EXCEEDS_WANT",
             Self::Remainder => "SWAP_NET_AUTH_REMAINDER_INVALID",
         }
     }
@@ -49,6 +51,9 @@ pub fn assert_offer_authorization(
     }
     if authorization.min_net_receive < zero || &authorization.min_net_receive > want_amount {
         return Err(SwapNetAuthorizationError::MinReceive);
+    }
+    if &authorization.max_fee + &authorization.min_net_receive > *want_amount {
+        return Err(SwapNetAuthorizationError::SumExceedsWant);
     }
     Ok(())
 }
@@ -167,9 +172,16 @@ pub fn requantize(
             give_amount,
         ),
     };
+    let min_net_receive = &authorization.min_net_receive - removed.min_net_receive;
+    let raw_max_fee = &authorization.max_fee - removed.max_fee;
+    let max_allowed_fee = if next_want_amount > &min_net_receive {
+        next_want_amount - &min_net_receive
+    } else {
+        BigInt::from(0)
+    };
     let next = SwapNetAuthorization {
-        max_fee: &authorization.max_fee - removed.max_fee,
-        min_net_receive: &authorization.min_net_receive - removed.min_net_receive,
+        max_fee: raw_max_fee.min(max_allowed_fee),
+        min_net_receive,
     };
     assert_offer_authorization(next_give_amount, next_want_amount, &next)?;
     Ok(next)

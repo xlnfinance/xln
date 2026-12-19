@@ -176,6 +176,145 @@ pub(crate) fn prune_empty_recovery_batches(state: &mut JBatchState) {
 /// Take out of every waiting batch what the chain refuses by now (TS `dropRefusedOps`). One such operation
 /// reverts all that travels with it, on every retry, and a peer can cause it at will: from T an answer is
 /// late, an open dispute refuses deposits and settlements of its Account, and a settlement nonce counts once.
+fn drop_refused_ops_from_batch(
+    batch: &mut JBatch,
+    owner: [u8; 32],
+    now_sec: u64,
+    accounts: &AccountViews,
+    known_accounts: &crate::KnownAccounts,
+    latches: &mut Latches,
+) -> usize {
+    let view = |peer: &[u8; 32]| {
+        let account = accounts.get(&encode_hex_prefixed(peer))?;
+        account.dispute.as_ref()
+    };
+    let in_dispute = |peer: &[u8; 32]| view(peer).is_some_and(|view| view.active_dispute.is_some());
+    let settles = |peer: &[u8; 32], nonce: U256| {
+        !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
+    };
+    let mut dropped = scrub_expired_counter_disputes(batch, now_sec, accounts);
+    dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
+        !settles(&op.counterparty, op.nonce)
+    });
+    dropped += remove_matching(&mut batch.settlements, |op| {
+        peer_of(owner, op.left_entity, op.right_entity)
+            .is_some_and(|peer| !settles(&peer, op.nonce))
+    });
+    for deposit in &mut batch.reserve_to_collateral {
+        let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
+        dropped += remove_matching(&mut deposit.pairs, |pair| {
+            let refused =
+                peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
+            let account = encode_hex_prefixed(&pair.entity);
+            if refused && known_accounts.contains(&account) {
+                latches.push(release_submitted(account, token_id));
+            }
+            refused
+        });
+    }
+    batch
+        .reserve_to_collateral
+        .retain(|op| !op.pairs.is_empty());
+    dropped
+}
+
+/// Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses.
+pub(crate) fn has_refused_sent_batch_ops(
+    now_sec: u64,
+    j_batch_state: Option<&JBatchState>,
+    dispute_views: &std::collections::BTreeMap<
+        String,
+        xln_rscore_batch::ResidentAccountDisputeView,
+    >,
+) -> bool {
+    let Some(sent) = j_batch_state.and_then(|lane| lane.sent_batch.as_ref()) else {
+        return false;
+    };
+    if sent.terminal_failure.is_some() {
+        return false;
+    }
+    let view = |peer: &[u8; 32]| dispute_views.get(&encode_hex_prefixed(peer));
+    let view_pair = |a: &[u8; 32], b: &[u8; 32]| view(a).or_else(|| view(b));
+    let in_dispute = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>| {
+        v.is_some_and(|view| view.active_dispute.is_some())
+    };
+    let settles = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>, nonce: U256| {
+        !in_dispute(v) && nonce > U256::from(v.map_or(0, |view| view.j_nonce))
+    };
+    let expired_counter = sent.batch.counter_disputes.iter().any(|op| {
+        view(&op.counterentity)
+            .and_then(|view| view.active_dispute.as_ref())
+            .and_then(|active| active.u64_field("disputeTimeout"))
+            .is_some_and(|timeout| now_sec >= timeout)
+    });
+    if expired_counter {
+        return true;
+    }
+    if sent
+        .batch
+        .collateral_to_reserve
+        .iter()
+        .any(|op| !settles(view(&op.counterparty), op.nonce))
+    {
+        return true;
+    }
+    if sent
+        .batch
+        .settlements
+        .iter()
+        .any(|op| !settles(view_pair(&op.left_entity, &op.right_entity), op.nonce))
+    {
+        return true;
+    }
+    sent.batch.reserve_to_collateral.iter().any(|deposit| {
+        deposit
+            .pairs
+            .iter()
+            .any(|pair| in_dispute(view_pair(&deposit.receiving_entity, &pair.entity)))
+    })
+}
+
+/// Supersede an in-flight sentBatch when it contains any operation now refused by the chain.
+pub(crate) fn scrub_refused_sent_batch(
+    state: &mut EntityStateSlice,
+    accounts: &AccountViews,
+    events: &mut Vec<EntityFrameEvent>,
+) -> Result<Latches, EntityKernelError> {
+    let owner = fixed_hex::<32>(&state.entity_id, "j_broadcast", "entityId")?;
+    let now_sec = state.timestamp / 1_000;
+    let mut latches = Latches::new();
+    let Some(lane) = state.j_batch_state.as_mut() else {
+        return Ok(latches);
+    };
+    let Some(sent) = lane.sent_batch.as_ref() else {
+        return Ok(latches);
+    };
+    if sent.terminal_failure.is_some() {
+        return Ok(latches);
+    }
+    let mut remainder = sent.batch.clone();
+    let dropped = drop_refused_ops_from_batch(
+        &mut remainder,
+        owner,
+        now_sec,
+        accounts,
+        &state.known_accounts,
+        &mut latches,
+    );
+    if dropped == 0 {
+        return Ok(latches);
+    }
+    supersede_sent_batch(lane, remainder)
+        .map_err(|error| EntityKernelError::local("j_broadcast", error.to_string()))?;
+    prune_empty_recovery_batches(lane);
+    events.push(EntityFrameEvent::Status {
+        message: format!(
+            "❌ {dropped} queued on-chain operation(s) dropped: the chain refuses them now"
+        ),
+    });
+    Ok(latches)
+}
+
 pub(crate) fn drop_refused_ops(
     state: &mut EntityStateSlice,
     accounts: &AccountViews,
@@ -187,71 +326,16 @@ pub(crate) fn drop_refused_ops(
     let Some(lane) = state.j_batch_state.as_mut() else {
         return Ok(latches);
     };
-    let view = |peer: &[u8; 32]| {
-        let account = accounts.get(&encode_hex_prefixed(peer))?;
-        account.dispute.as_ref()
-    };
-    let in_dispute = |peer: &[u8; 32]| view(peer).is_some_and(|view| view.active_dispute.is_some());
-    let settles = |peer: &[u8; 32], nonce: U256| {
-        !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
-    };
     let mut dropped = 0;
     for batch in std::iter::once(&mut lane.batch).chain(&mut lane.recovery_batches) {
-        dropped += scrub_expired_counter_disputes(batch, now_sec, accounts);
-        dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
-            !settles(&op.counterparty, op.nonce)
-        });
-        dropped += remove_matching(&mut batch.settlements, |op| {
-            peer_of(owner, op.left_entity, op.right_entity)
-                .is_some_and(|peer| !settles(&peer, op.nonce))
-        });
-        for deposit in &mut batch.reserve_to_collateral {
-            let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
-            dropped += remove_matching(&mut deposit.pairs, |pair| {
-                let refused =
-                    peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
-                let account = encode_hex_prefixed(&pair.entity);
-                // Out of the queue, so the Hub may serve this request again.
-                if refused && state.known_accounts.contains(&account) {
-                    latches.push(release_submitted(account, token_id));
-                }
-                refused
-            });
-        }
-        batch
-            .reserve_to_collateral
-            .retain(|op| !op.pairs.is_empty());
-    }
-    if let Some(sent) = lane.sent_batch.as_ref() {
-        let mut remainder = sent.batch.clone();
-        let expired_sent = scrub_expired_counter_disputes(&mut remainder, now_sec, accounts);
-        if expired_sent > 0 {
-            let mut extra = remove_matching(&mut remainder.collateral_to_reserve, |op| {
-                !settles(&op.counterparty, op.nonce)
-            });
-            extra += remove_matching(&mut remainder.settlements, |op| {
-                peer_of(owner, op.left_entity, op.right_entity)
-                    .is_some_and(|peer| !settles(&peer, op.nonce))
-            });
-            for deposit in &mut remainder.reserve_to_collateral {
-                let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
-                extra += remove_matching(&mut deposit.pairs, |pair| {
-                    let refused =
-                        peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
-                    let account = encode_hex_prefixed(&pair.entity);
-                    if refused && state.known_accounts.contains(&account) {
-                        latches.push(release_submitted(account, token_id));
-                    }
-                    refused
-                });
-            }
-            remainder
-                .reserve_to_collateral
-                .retain(|op| !op.pairs.is_empty());
-            supersede_sent_batch(lane, remainder)
-                .map_err(|error| EntityKernelError::local("j_broadcast", error.to_string()))?;
-            dropped += expired_sent + extra;
-        }
+        dropped += drop_refused_ops_from_batch(
+            batch,
+            owner,
+            now_sec,
+            accounts,
+            &state.known_accounts,
+            &mut latches,
+        );
     }
     prune_empty_recovery_batches(lane);
     if dropped > 0 {
@@ -261,6 +345,8 @@ pub(crate) fn drop_refused_ops(
             ),
         });
     }
+    let sent_latches = scrub_refused_sent_batch(state, accounts, events)?;
+    latches.extend(sent_latches);
     Ok(latches)
 }
 

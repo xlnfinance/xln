@@ -221,6 +221,17 @@ const validateImportResult = (
       throw new Error(`IMPORT_J_RESULT_${label}_INVALID:${String(value)}`);
     }
   }
+  if (
+    request.entityRegistryDeploymentBlock !== undefined &&
+    raw.entityRegistryDeploymentBlock !== request.entityRegistryDeploymentBlock
+  ) {
+    throw new Error(`IMPORT_J_RESULT_DEPLOYMENT_BLOCK_MISMATCH:${pending.importId}`);
+  }
+  if (!isBrowserVM && BigInt(raw.blockNumber) < BigInt(raw.entityRegistryDeploymentBlock - 1)) {
+    throw new Error(
+      `IMPORT_J_RESULT_BLOCK_BEFORE_DEPLOYMENT:${raw.blockNumber}:${raw.entityRegistryDeploymentBlock}`,
+    );
+  }
   raw.tokenRegistry = normalizeJurisdictionTokenRegistry(raw.tokenRegistry);
   // The result is local authority, but the rows price money: re-verify them
   // against the registry of the same result before they enter Runtime state.
@@ -313,7 +324,9 @@ export const applyCompleteImportJurisdiction = (
 const resolveInitialBlockNumber = async (
   adapter: JAdapter,
   request: JurisdictionImportRequest,
+  entityRegistryDeploymentBlock: number,
 ): Promise<bigint> => {
+  const minInitialBlock = request.rpcs.length === 0 ? 0 : Math.max(0, entityRegistryDeploymentBlock - 1);
   if (!request.startAtCurrentBlock) {
     if (request.rpcs.length === 0) return 0n;
     const deploymentBlock = request.entityRegistryDeploymentBlock;
@@ -330,7 +343,7 @@ const resolveInitialBlockNumber = async (
     throw new Error(`IMPORT_J_CURRENT_BLOCK_INVALID:${request.name}:${String(current)}`);
   }
   const watcherConfirmationDepth = requireWatcherConfirmationDepth(adapter, request);
-  return BigInt(Math.max(0, current - watcherConfirmationDepth));
+  return BigInt(Math.max(minInitialBlock, current - watcherConfirmationDepth));
 };
 
 const assertAdapterAddresses = (
@@ -455,7 +468,7 @@ const buildPreparedJurisdictionImportResult = async (
     ticker: request.ticker,
     rpcs: [...request.rpcs],
     ...(request.blockTimeMs ? { blockTimeMs: request.blockTimeMs } : {}),
-    blockNumber: (await resolveInitialBlockNumber(adapter, request)).toString(),
+    blockNumber: (await resolveInitialBlockNumber(adapter, request, entityRegistryDeploymentBlock)).toString(),
     stateRoot: stateRootBytes ? ethers.hexlify(stateRootBytes) : null,
     watcherConfirmationDepth,
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),

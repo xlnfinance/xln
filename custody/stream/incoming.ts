@@ -1,6 +1,8 @@
 import type { CustodyStore, SessionRecord } from '../store';
 
 const MAX_INCOMING_STREAMS_PER_USER = 4;
+const MAX_INCOMING_STREAMS_GLOBAL = 256;
+const KEEPALIVE_POLL_MS = 15_000;
 const activeStreamsByStore = new Map<CustodyStore, Map<string, number>>();
 
 const getStoreStreamCounts = (store: CustodyStore): Map<string, number> => {
@@ -12,19 +14,10 @@ const getStoreStreamCounts = (store: CustodyStore): Map<string, number> => {
   return counts;
 };
 
-const sleepUntilAbort = (ms: number, signal: AbortSignal): Promise<void> => {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>(resolve => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
+const totalStoreStreams = (counts: ReadonlyMap<string, number>): number => {
+  let total = 0;
+  for (const count of counts.values()) total += count;
+  return total;
 };
 
 /** The per-owner sequence is assigned in the same transaction as available balance. */
@@ -49,15 +42,31 @@ export function incomingStream(
   }
   const counts = getStoreStreamCounts(store);
   const currentCount = counts.get(session.userId) ?? 0;
-  if (currentCount >= MAX_INCOMING_STREAMS_PER_USER) {
+  if (currentCount >= MAX_INCOMING_STREAMS_PER_USER || totalStoreStreams(counts) >= MAX_INCOMING_STREAMS_GLOBAL) {
     return new Response('TOO_MANY_STREAMS', { status: 429 });
   }
   counts.set(session.userId, currentCount + 1);
+  let wakeWaiter: (() => void) | null = null;
+  let pendingWake = false;
+  const triggerWake = (): void => {
+    if (wakeWaiter) {
+      const notify = wakeWaiter;
+      wakeWaiter = null;
+      notify();
+    } else {
+      pendingWake = true;
+    }
+  };
+  const unsubscribeDeposit = store.onDepositCredited(session.userId, triggerWake);
+  const unsubscribeLogout = store.onSessionDeleted(session.token, triggerWake);
   let released = false;
   const release = (): void => {
     if (released) return;
     released = true;
+    unsubscribeDeposit();
+    unsubscribeLogout();
     signal.removeEventListener('abort', release);
+    triggerWake();
     const next = (counts.get(session.userId) ?? 1) - 1;
     if (next <= 0) {
       counts.delete(session.userId);
@@ -65,6 +74,24 @@ export function incomingStream(
     } else {
       counts.set(session.userId, next);
     }
+  };
+  const waitForNextSignal = (): Promise<void> => {
+    if (signal.aborted || released) return Promise.resolve();
+    if (pendingWake) {
+      pendingWake = false;
+      return Promise.resolve();
+    }
+    return new Promise<void>(resolve => {
+      const done = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        if (wakeWaiter === done) wakeWaiter = null;
+        resolve();
+      };
+      wakeWaiter = done;
+      const timer = setTimeout(done, KEEPALIVE_POLL_MS);
+      signal.addEventListener('abort', done, { once: true });
+    });
   };
   signal.addEventListener('abort', release, { once: true });
   const encoder = new TextEncoder();
@@ -94,7 +121,7 @@ export function incomingStream(
         }
         if (!deposits.length) {
           controller.enqueue(encoder.encode(': live\n\n'));
-          await sleepUntilAbort(3000, signal);
+          await waitForNextSignal();
           if (signal.aborted) {
             release();
             if (!closed) {

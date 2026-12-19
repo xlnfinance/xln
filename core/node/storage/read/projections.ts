@@ -89,6 +89,9 @@ export const projectEntityScalarDoc = (state: EntityState): StorageEntityScalarD
     state.orderbookExt && projectStorageMap(state.orderbookExt.pairDimensions),
   ),
   ...withDefinedProperty('lending', state.lending),
+  ...withDefinedProperty('accountCreditPolicies', state.accountCreditPolicies),
+  ...withDefinedProperty('orderQuotePlacedAt', state.orderQuotePlacedAt),
+  ...withDefinedProperty('observedQuoteBooks', state.observedQuoteBooks),
 });
 
 export const projectEntityCoreDoc = (

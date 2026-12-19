@@ -744,6 +744,76 @@ fn process_htlc_timeouts(
     ))
 }
 
+fn validate_set_account_credit_policy(tx: &CanonicalEntityTx) -> Result<(), EntityKernelError> {
+    const KIND: &str = "setAccountCreditPolicy";
+    let data = object(frame_data(tx, KIND)?, KIND)?;
+    exact_fields(
+        data,
+        &["counterpartyEntityId", "usdCreditLimitMinor"],
+        &[
+            "tokenHardLimits",
+            "maxQuoteAgeMs",
+            "maxRebalanceFeeBps",
+            "observedQuotes",
+        ],
+        KIND,
+    )?;
+    let _counterparty_entity_id = entity_id(
+        field(data, "counterpartyEntityId", KIND)?,
+        KIND,
+        "COUNTERPARTY_ENTITY_ID",
+    )?;
+    match field(data, "usdCreditLimitMinor", KIND)? {
+        CanonicalValue::Null => {}
+        value => {
+            let amount = bigint(value, KIND, "USD_CREDIT_LIMIT_MINOR")?;
+            if amount < BigInt::from(0_u8) {
+                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_USD_LIMIT_INVALID"));
+            }
+        }
+    }
+    if let Some(value) = optional_field(data, "tokenHardLimits") {
+        let caps = object(value, KIND)?;
+        for (token_key, raw_limit) in caps {
+            if token_key.is_empty()
+                || token_key.starts_with('0')
+                || !token_key.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"));
+            }
+            let token_id = token_key
+                .parse::<u32>()
+                .map_err(|_| invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"))?;
+            if token_id == 0 {
+                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID"));
+            }
+            let limit = bigint(raw_limit, KIND, "TOKEN_HARD_LIMIT")?;
+            if limit < BigInt::from(0_u8) {
+                return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_TOKEN_LIMIT_INVALID"));
+            }
+        }
+    }
+    if let Some(value) = optional_field(data, "maxQuoteAgeMs") {
+        let age = u64_number(value, KIND, "MAX_QUOTE_AGE_MS")?;
+        if age == 0 {
+            return Err(invalid(KIND, "ACCOUNT_CREDIT_POLICY_MAX_QUOTE_AGE_INVALID"));
+        }
+    }
+    if let Some(value) = optional_field(data, "maxRebalanceFeeBps") {
+        let bps = u64_number(value, KIND, "MAX_REBALANCE_FEE_BPS")?;
+        if bps > 10_000 {
+            return Err(invalid(
+                KIND,
+                "ACCOUNT_CREDIT_POLICY_REBALANCE_FEE_BPS_INVALID",
+            ));
+        }
+    }
+    if let Some(value) = optional_field(data, "observedQuotes") {
+        let _ = object(value, KIND)?;
+    }
+    Ok(())
+}
+
 fn set_rebalance_policy(
     tx: &CanonicalEntityTx,
 ) -> Result<LocalEntityFinancialTx, EntityKernelError> {
@@ -991,6 +1061,10 @@ pub fn decode_local_entity_financial_tx(
         EntityTxKind::RequestCredit => request_credit(tx).map(Some),
         EntityTxKind::ResolveHtlcLock => resolve_htlc_lock(tx).map(Some),
         EntityTxKind::R2c => quote_backed_r2c(tx),
+        EntityTxKind::SetAccountCreditPolicy => {
+            validate_set_account_credit_policy(tx)?;
+            Ok(None)
+        }
         EntityTxKind::SetRebalancePolicy => set_rebalance_policy(tx).map(Some),
         EntityTxKind::SettleApprove => settle_approve(tx).map(Some),
         EntityTxKind::SettleExecute => settle_execute(tx).map(Some),

@@ -61,9 +61,9 @@ test('validated units retain number identity and exact catalog amounts', () => {
   };
   const metadata: TokenMeta = { ...token, color: '#627eea' };
   expect(JSON.stringify({ tokenId: token.tokenId, decimals: metadata.decimals })).toBe('{"tokenId":2,"decimals":18}');
-  expect(getHubOpeningCredit(token.tokenId)).toBe(4n * 10n ** 18n);
-  expect(parseAmount('4', metadata.decimals)).toBe(getHubOpeningCredit(token.tokenId));
-  expect(wholeUsdToTokenAmount(asTokenId(1), 10_000n)).toBe(10_000_000_000n);
+  expect(getHubOpeningCredit(token.tokenId)).toBe(20n * 10n ** 18n);
+  expect(parseAmount('20', metadata.decimals)).toBe(getHubOpeningCredit(token.tokenId));
+  expect(wholeUsdToTokenAmount(asTokenId(1), 50_000n)).toBe(50_000_000_000n);
 });
 
 test('unit boundaries reject invalid numbers without rounding', () => {

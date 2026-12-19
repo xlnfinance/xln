@@ -277,7 +277,7 @@ for (const scenario of [
       receiveTokenId: scenario.receiveTokenId,
     };
     const baseline = await readCross(page, parties);
-    const openingCredit = scenario.receiveTokenId === 1 ? 10_000n * 1_000_000n : 0n;
+    const openingCredit = 50_000n * 1_000_000n;
     expect(baseline.target).toMatchObject({
       balance: '0',
       debt: '0',
@@ -346,7 +346,7 @@ for (const scenario of [
       await expect(page.getByTestId('swap-submit')).toBeEnabled();
     }
     const needsCredit = BigInt(baseline.target.incoming) < take.effectiveWant;
-    expect(needsCredit).toBe(receiveTokenId === 3);
+    expect(needsCredit).toBe(false);
     const feeDisclosure = page.getByTestId('swap-receive-fees');
     const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
     const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 0.01%`;

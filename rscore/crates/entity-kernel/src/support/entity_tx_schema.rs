@@ -93,6 +93,10 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "hubEntityId:string positionId:string",
     ),
     (
+        "setAccountCreditPolicy",
+        "counterpartyEntityId:string usdCreditLimitMinor:nullableBigint tokenHardLimits?:record maxQuoteAgeMs?:integer maxRebalanceFeeBps?:integer observedQuotes?:record",
+    ),
+    (
         "setHubConfig",
         "termNoticePeriodSeconds?:integer hubName?:string matchingStrategy?:string=amount|time|fee policyVersion?:integer routingFeePPM?:integer baseFee?:bigint swapTakerFeeBps?:integer disputeAutoFinalizeMode?:string=auto|ignore minCollateralThreshold?:bigint c2rWithdrawSoftLimit?:bigint rebalanceBaseFee?:bigint rebalanceLiquidityFeeBps?:bigint rebalanceGasFee?:bigint rebalanceTimeoutMs?:integer",
     ),
@@ -233,6 +237,8 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
     match (field.kind, value) {
         ("string", V::String(text)) => !text.is_empty() && literal(text),
         ("bigint", V::BigInt(amount)) => amount.bits() <= 256,
+        ("nullableBigint", V::Null) => true,
+        ("nullableBigint", V::BigInt(amount)) => amount.bits() <= 256,
         ("tokenId", V::Number(id)) => id.as_str().parse::<u16>().is_ok(),
         ("integer", V::Number(number)) => {
             let safe = |value: u64| value <= 9_007_199_254_740_991;

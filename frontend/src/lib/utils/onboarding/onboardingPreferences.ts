@@ -208,4 +208,7 @@ export const getOpenAccountRebalancePolicyData = (tokenId: TokenId): {
 };
 import { isUnknownRecord, parseJsonUnknown, readJsonUnknown } from '../boundary/index.ts';
 
-export const getHubOpeningCredit = (tokenId: TokenId): bigint => usdToRawTokenAmount(10_000, tokenId);
+export const HUB_OPENING_CREDIT_USD = 50_000 as const;
+export const HUB_OPENING_CREDIT_USD_MINOR = 50_000_000_000n;
+
+export const getHubOpeningCredit = (tokenId: TokenId): bigint => usdToRawTokenAmount(HUB_OPENING_CREDIT_USD, tokenId);

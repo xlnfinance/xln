@@ -154,7 +154,7 @@ pub(super) fn auth(a: &AccountReplica, tx: &AccountTx) -> String {
             "xln:borrow",
             d.chain_id(),
             format!("0x{}", hex::encode(d.depository_address().bytes())),
-            a.state().j_nonce(),
+            a.state().j_nonce() >> 40,
             id,
             hub,
             borrower,

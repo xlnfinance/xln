@@ -190,10 +190,13 @@ pub struct ResidentAccountFinancialView {
     pub outstanding_txs: usize,
     /// Exact debits of requested tokens already queued in the Account mempool.
     pub queued_debits: BTreeMap<TokenId, BigInt>,
+    /// Exact debits of requested tokens in our own un-ACKed pending frame.
+    pub pending_debits: BTreeMap<TokenId, BigInt>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<CanonicalValue>,
     pub settlement_transition_pending: bool,
+    pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
     pub rebalance_active_quote: Option<CanonicalValue>,
     /// Tokens whose deposit this Hub has already handed to its J-batch.
@@ -255,6 +258,8 @@ pub struct ResidentCrossJMaterializationView {
     pub pull_ids: BTreeSet<String>,
     pub swap_offer_ids: BTreeSet<String>,
     pub pending_cross_pull_close_ids: BTreeSet<String>,
+    pub active: bool,
+    pub disputed_with_active: bool,
 }
 
 /// Transient sibling-Account evidence used only while choosing an atomic
@@ -628,6 +633,14 @@ pub struct DisputedLendingClaim {
 /// must place in JBatch and the bounded order/argument plan derived from that
 /// same frozen head.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostPendingDisputeView {
+    pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
+    pub payment_hashlocks: Vec<String>,
+    pub swap_offers: Vec<SwapOfferSnapshot>,
+    pub mempool_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentAccountDisputeView {
     pub lending_claims: Vec<DisputedLendingClaim>,
     pub status: String,
@@ -656,6 +669,9 @@ pub struct ResidentAccountDisputeView {
     pub swap_offers: Vec<SwapOfferSnapshot>,
     /// Exact `(give, want)` the ClauseEvaluator may execute per offer.
     pub pending_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
+    /// Post-`pendingFrame` candidate state used when a dispute selects or may
+    /// counter with our unACKed proposal (H1 starterCounterArguments + H2 swap exit).
+    pub post_pending: Option<PostPendingDisputeView>,
 }
 
 /// A resolve this Account has signed or queued but not committed is the only
@@ -1512,10 +1528,28 @@ impl ResidentConsensusEngine {
                 .filter(|offer_id| account.replica().state().swap_offer(offer_id).is_some())
                 .collect();
             let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
+            let status = account
+                .replica()
+                .envelope()
+                .field("status")
+                .and_then(|value| match value {
+                    CanonicalValue::String(value) => Some(value.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("active");
+            let active = status == "active";
+            let disputed_with_active = status == "disputed"
+                && account
+                    .replica()
+                    .envelope()
+                    .field("activeDispute")
+                    .is_some();
             Ok(ResidentCrossJMaterializationView {
                 pull_ids: pulls,
                 swap_offer_ids: swap_offers,
                 pending_cross_pull_close_ids,
+                active,
+                disputed_with_active,
             })
         })
     }
@@ -1710,6 +1744,19 @@ impl ResidentConsensusEngine {
                     .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
                 let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
                 let queued_debits = queued_debits(account, &token_ids);
+                let pending_debits = {
+                    let mut debits = BTreeMap::new();
+                    if let Some(pending) = account.pending() {
+                        for &token_id in &token_ids {
+                            let amount =
+                                token_debit(account, &pending.frame.txs, token_id, owner_side);
+                            if amount > BigInt::from(0) {
+                                debits.insert(token_id, amount);
+                            }
+                        }
+                    }
+                    debits
+                };
                 let mut owner_in_capacity = BTreeMap::new();
                 let mut owner_out_capacity = BTreeMap::new();
                 let mut owner_own_credit_limit = BTreeMap::new();
@@ -1786,6 +1833,42 @@ impl ResidentConsensusEngine {
                             pending.into_iter().flatten().chain(account.mempool()),
                         );
                         let clause_evaluator = replica.clause_evaluator().copied();
+                        let post_pending = account.pending().map(|pending_frame| {
+                            let candidate_replica = pending_frame.candidate();
+                            let candidate_state = candidate_replica.state();
+                            let candidate_left = candidate_state.identity().left().as_hex();
+                            let candidate_right = candidate_state.identity().right().as_hex();
+                            let candidate_swap_offers = candidate_state
+                                .swap_offers()
+                                .map(|offer| {
+                                    offer.snapshot(candidate_left.clone(), candidate_right.clone())
+                                })
+                                .collect();
+                            let candidate_hashlocks = candidate_state
+                                .htlc_locks()
+                                .map(|lock| lock.hashlock().as_str().to_string())
+                                .collect();
+                            let mempool_swap_fills = self::pending_swap_fills(
+                                candidate_state,
+                                owner_is_left,
+                                account.mempool().iter(),
+                            );
+                            let candidate_proof_body = clause_evaluator
+                                .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
+                                .and_then(|address| {
+                                    xln_rscore_engine::build_dispute_proof_body(
+                                        candidate_replica,
+                                        &address,
+                                    )
+                                    .map_err(|error| error.to_string())
+                                });
+                            PostPendingDisputeView {
+                                proof_body: candidate_proof_body,
+                                payment_hashlocks: candidate_hashlocks,
+                                swap_offers: candidate_swap_offers,
+                                mempool_swap_fills,
+                            }
+                        });
                         Ok(ResidentAccountDisputeView {
                             lending_claims: state
                                 .lending_claims()
@@ -1843,6 +1926,7 @@ impl ResidentConsensusEngine {
                             pull_count: state.pull_count(),
                             swap_offers,
                             pending_swap_fills,
+                            post_pending,
                         })
                     })
                     .transpose()?;
@@ -1866,10 +1950,21 @@ impl ResidentConsensusEngine {
                             .pending()
                             .map_or(0, |pending| pending.frame.txs.len()),
                     queued_debits,
+                    pending_debits,
                     owner_own_credit_limit,
                     owner_peer_credit_limit,
                     settlement_workspace: account.replica().state().settlement_workspace().cloned(),
                     settlement_transition_pending,
+                    settlement_auto_approvable: account
+                        .replica()
+                        .state()
+                        .settlement_workspace()
+                        .map(|_| {
+                            xln_rscore_engine::can_auto_approve_settlement_workspace(
+                                account.replica(),
+                                owner_side == xln_rscore_engine::Side::Left,
+                            )
+                        }),
                     settlement_execution: xln_rscore_engine::prepare_settlement_execution(
                         account.replica(),
                     ),

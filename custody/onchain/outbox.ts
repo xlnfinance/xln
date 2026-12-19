@@ -156,10 +156,23 @@ export class ReserveDepositOutbox {
         if (existing.failed_at !== null) {
           throw new Error(`CUSTODY_OUTBOX_ENTRY_TERMINATED:${existing.last_error ?? 'FAILED'}`);
         }
-        if (existing.batch_hash !== batchHash || existing.encoded_batch !== encodedBatch || existing.tx_hash !== txHash ||
-            existing.block_number !== input.blockNumber || existing.tag_description !== input.tag.description ||
-            existing.tag_hanko !== hanko) {
+        if (
+          existing.batch_hash !== batchHash ||
+          existing.encoded_batch !== encodedBatch ||
+          existing.tx_hash !== txHash ||
+          existing.tag_description !== input.tag.description ||
+          existing.tag_hanko !== hanko
+        ) {
           throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
+        }
+        if (existing.block_number !== input.blockNumber) {
+          if (existing.delivered_at !== null) {
+            throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
+          }
+          this.db.run(
+            'UPDATE reserve_outbox SET block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+            [input.blockNumber, eventKey],
+          );
         }
         return eventKey;
       }
@@ -184,6 +197,43 @@ export class ReserveDepositOutbox {
         encodedBatch: row.encoded_batch, tag: { description: row.tag_description, hanko: row.tag_hanko },
         attempts: row.attempts, lastError: row.last_error, createdAt: row.created_at,
       }));
+  }
+
+  private async reconcileCanonicalInclusionBlock(
+    entry: ReserveOutboxEntry,
+    tipHeight: number,
+    rpcSend: RpcSend,
+  ): Promise<number | null> {
+    const raw = (await rpcSend('eth_getTransactionReceipt', [entry.txHash])) as {
+      status?: unknown;
+      blockNumber?: unknown;
+      logs?: unknown;
+    } | null;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.status !== '0x1') return null;
+    if (typeof raw.blockNumber !== 'string' || !/^0x[0-9a-fA-F]+$/.test(raw.blockNumber)) return null;
+    const canonicalBlock = Number(BigInt(raw.blockNumber));
+    if (!Number.isSafeInteger(canonicalBlock) || canonicalBlock < 1 || canonicalBlock > tipHeight) return null;
+    if (!Array.isArray(raw.logs)) return null;
+    const expectedDep = entry.depository.toLowerCase();
+    const expectedPayer = entry.payer.toLowerCase();
+    const expectedBatchHash = entry.batchHash.toLowerCase();
+    const matched = raw.logs.some(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+      const log = item as { address?: unknown; topics?: unknown; data?: unknown };
+      if (typeof log.address !== 'string' || log.address.toLowerCase() !== expectedDep) return false;
+      if (!Array.isArray(log.topics) || log.topics.length !== 3) return false;
+      if (typeof log.topics[0] !== 'string' || log.topics[0].toLowerCase() !== HANKO_BATCH_TOPIC) return false;
+      if (typeof log.topics[1] !== 'string' || log.topics[1].toLowerCase() !== expectedPayer) return false;
+      if (typeof log.topics[2] !== 'string' || log.topics[2].toLowerCase() !== expectedBatchHash) return false;
+      if (typeof log.data !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(log.data)) return false;
+      return BigInt(log.data) === entry.nonce;
+    });
+    if (!matched || canonicalBlock === entry.blockNumber) return null;
+    this.db.run(
+      'UPDATE reserve_outbox SET block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+      [canonicalBlock, entry.eventKey],
+    );
+    return canonicalBlock;
   }
 
   async flush(
@@ -215,25 +265,57 @@ export class ReserveDepositOutbox {
     let failed = 0;
     for (const entry of entries) {
       try {
-        if (opts.tipHeight - entry.blockNumber > MAX_PROOF_DESCENDANTS) {
-          if (canExpire) {
-            const updated = this.db.run(
-              'UPDATE reserve_outbox SET failed_at = ?, last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
-              [Date.now(), `CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${entry.blockNumber}:${opts.tipHeight}`, entry.eventKey],
-            );
-            if (Number(updated.changes) === 1) failed += 1;
-            continue;
+        let effectiveBlock = entry.blockNumber;
+        let reconcileRpcFailed = false;
+        if (opts.tipHeight - effectiveBlock > MAX_PROOF_DESCENDANTS) {
+          let reconciled: number | null = null;
+          try {
+            reconciled = await this.reconcileCanonicalInclusionBlock(entry, opts.tipHeight, opts.rpcSend);
+          } catch {
+            reconcileRpcFailed = true;
           }
-          throw new Error(`CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${entry.blockNumber}:${opts.tipHeight}`);
+          if (reconciled !== null) effectiveBlock = reconciled;
+          if (opts.tipHeight - effectiveBlock > MAX_PROOF_DESCENDANTS) {
+            if (canExpire && !reconcileRpcFailed) {
+              const updated = this.db.run(
+                'UPDATE reserve_outbox SET failed_at = ?, last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+                [Date.now(), `CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`, entry.eventKey],
+              );
+              if (Number(updated.changes) === 1) failed += 1;
+              continue;
+            }
+            throw new Error(`CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`);
+          }
         }
-        const evidence = await buildReserveEvidence(
-          entry.blockNumber,
-          entry.txHash,
-          opts.tipHeight,
-          opts.rpcSend,
-          entry.depository,
-          { payer: entry.payer, batchHash: entry.batchHash, nonce: entry.nonce },
-        );
+        let evidence: HankoReceiptEvidence;
+        try {
+          evidence = await buildReserveEvidence(
+            effectiveBlock,
+            entry.txHash,
+            opts.tipHeight,
+            opts.rpcSend,
+            entry.depository,
+            { payer: entry.payer, batchHash: entry.batchHash, nonce: entry.nonce },
+          );
+        } catch (evidenceError) {
+          if (effectiveBlock !== entry.blockNumber) throw evidenceError;
+          let reconciled: number | null = null;
+          try {
+            reconciled = await this.reconcileCanonicalInclusionBlock(entry, opts.tipHeight, opts.rpcSend);
+          } catch {
+            throw evidenceError;
+          }
+          if (reconciled === null || opts.tipHeight - reconciled > MAX_PROOF_DESCENDANTS) throw evidenceError;
+          effectiveBlock = reconciled;
+          evidence = await buildReserveEvidence(
+            effectiveBlock,
+            entry.txHash,
+            opts.tipHeight,
+            opts.rpcSend,
+            entry.depository,
+            { payer: entry.payer, batchHash: entry.batchHash, nonce: entry.nonce },
+          );
+        }
         const response = await post(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -316,40 +398,42 @@ export async function enqueueAndFlushReserveTag(options: SendReserveTagOptions):
     ) {
       throw new Error('CUSTODY_OUTBOX_DOMAIN_CONFLICT');
     }
-    const eventKey = options.entry ? outbox.enqueue(options.entry) : null;
+    const requestedChainId = explicitChainId ?? options.entry?.chainId;
+    const requestedDepository = explicitDepository ?? options.entry?.depository.toLowerCase();
+    if (
+      options.tipHeight !== undefined &&
+      options.tipConfirmedFinalized === true &&
+      (requestedChainId === undefined || requestedDepository === undefined)
+    ) {
+      throw new Error('CUSTODY_OUTBOX_DOMAIN_REQUIRED');
+    }
     const fetchImpl = options.fetchImpl ?? fetch;
     const custodyAnchor = await probeCustodyFinalizedAnchor(options.custodyUrl, fetchImpl);
     if (
       custodyAnchor !== null &&
       custodyAnchor.chainId !== null &&
-      explicitChainId !== undefined &&
-      custodyAnchor.chainId !== explicitChainId
+      requestedChainId !== undefined &&
+      custodyAnchor.chainId !== requestedChainId
     ) {
       throw new Error('CUSTODY_OUTBOX_DOMAIN_CONFLICT');
     }
     if (
       custodyAnchor !== null &&
       custodyAnchor.depository !== null &&
-      explicitDepository !== undefined &&
-      custodyAnchor.depository !== explicitDepository
+      requestedDepository !== undefined &&
+      custodyAnchor.depository !== requestedDepository
     ) {
       throw new Error('CUSTODY_OUTBOX_DOMAIN_CONFLICT');
     }
-    const filterChainId =
-      explicitChainId ??
-      custodyAnchor?.chainId ??
-      (options.tipConfirmedFinalized === true ? undefined : options.entry?.chainId);
-    const filterDepository = (
-      explicitDepository ??
-      custodyAnchor?.depository ??
-      (options.tipConfirmedFinalized === true ? undefined : options.entry?.depository)
-    )?.toLowerCase();
+    const filterChainId = requestedChainId ?? custodyAnchor?.chainId;
+    const filterDepository = (requestedDepository ?? custodyAnchor?.depository)?.toLowerCase();
     if (
       options.tipConfirmedFinalized === true &&
       (filterChainId === undefined || filterDepository === undefined)
     ) {
       throw new Error('CUSTODY_OUTBOX_DOMAIN_REQUIRED');
     }
+    const eventKey = options.entry ? outbox.enqueue(options.entry) : null;
     let resolvedTip: number;
     let tipConfirmedFinalized: boolean;
     if (options.tipHeight !== undefined) {
@@ -380,7 +464,7 @@ export async function enqueueAndFlushReserveTag(options: SendReserveTagOptions):
     const { delivered, failed } = await outbox.flush(options.custodyUrl, {
       tipHeight: resolvedTip,
       tipConfirmedFinalized,
-      ...(filterChainId !== undefined ? { chainId: filterChainId } : {}),
+      ...(typeof filterChainId === 'number' ? { chainId: filterChainId } : {}),
       ...(filterDepository !== undefined ? { depository: filterDepository } : {}),
       rpcSend: options.rpcSend,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),

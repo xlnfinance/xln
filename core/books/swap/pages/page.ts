@@ -307,7 +307,7 @@ export const appendBookPricePageOrder = (
 }> => {
   requireEntry(entry);
   const tail = tree.lastEntryWithPrefix(encodeBookPricePrefix(priceTicks));
-  if (tail && tail[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY && tail[1].liveCount <= 8) {
+  if (tail && tail[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY && tail[1].liveCount < BOOK_PRICE_PAGE_CAPACITY) {
     const compacted = compactPageForAppend(tail[1], entry);
     return {
       tree: tree.updated(tail[0], compacted.page),

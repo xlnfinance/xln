@@ -152,7 +152,7 @@ test('a session replaced while waiting for the relay sends nothing and shows no 
   expect(shown).toEqual([]);
 });
 
-test('the first hub Account extends the default 10,000 USD credit line to the hub', async () => {
+test('the first hub Account extends the default 50,000 USD multi-asset credit line and policy to the hub', async () => {
   sends.length = 0;
   shown.length = 0;
   let session = true;
@@ -168,8 +168,15 @@ test('the first hub Account extends the default 10,000 USD credit line to the hu
   session = false;
   expect(isChainCatchupCancelled(await run)).toBe(true);
   const input = sends[0] as { entityInputs: Array<{ entityTxs: Array<{ type: string; data: Record<string, unknown> }> }> };
-  const open = input.entityInputs[0]!.entityTxs[0]!;
-  expect(open.type).toBe('openAccount');
-  expect(open.data['creditAmount']).toBe(10_000_000_000n);
-  expect(open.data['tokenId']).toBe(1);
+  const txs = input.entityInputs[0]!.entityTxs;
+  expect(txs.map(tx => tx.type)).toEqual(['openAccount', 'extendCredit', 'extendCredit', 'setAccountCreditPolicy']);
+  expect(txs[0]!.data['creditAmount']).toBe(50_000_000_000n);
+  expect(txs[0]!.data['tokenId']).toBe(1);
+  expect(txs[1]!.data).toMatchObject({ counterpartyEntityId: hubId, tokenId: 3, amount: 50_000_000_000n });
+  expect(txs[2]!.data).toMatchObject({ counterpartyEntityId: hubId, tokenId: 2, amount: 20_000_000_000_000_000_000n });
+  expect(txs[3]!.data).toMatchObject({
+    counterpartyEntityId: hubId,
+    usdCreditLimitMinor: 50_000_000_000n,
+    maxRebalanceFeeBps: 50,
+  });
 });

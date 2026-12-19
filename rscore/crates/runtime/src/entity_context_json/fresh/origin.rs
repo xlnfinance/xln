@@ -49,6 +49,7 @@ fn prepare(
         Ok(value)
     }
     super::origin_route::validate(tx, &request.state.entity.entity_id, request.timestamp)?;
+    super::origin_route::validate_intermediates(tx, profiles)?;
     let secret = random_word()?;
     let hashlock = format!("0x{}", hex::encode(Keccak256::digest(secret)));
     if tx

@@ -148,6 +148,20 @@ const hopAccountDomain = (
   return soleAccount.domain;
 };
 
+const assertHubIntermediates = (
+  profileIndex: RoutingProfileIndex,
+  route: readonly string[],
+): void => {
+  for (let index = 1; index < route.length - 1; index += 1) {
+    const hop = route[index];
+    if (!hop) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
+    const profile = lookupUniqueRoutingProfile(profileIndex, hop);
+    if (profile.metadata?.isHub !== true) {
+      rejectHtlcPayment(`HTLC_PAYMENT_ROUTE_NON_HUB_INTERMEDIATE:${hop}`);
+    }
+  }
+};
+
 const normalizeRoute = (raw: readonly string[], source: string, target: string): string[] => {
   const route = raw.map(value => entityId(value, 'HTLC_PAYMENT_ROUTE_ENTITY_INVALID'));
   if (route.length < 2 || route[0] !== source || route.at(-1) !== target) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
@@ -256,6 +270,7 @@ export const materializeOriginatedHtlcPayments = async (
       if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
         rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
       }
+      assertHubIntermediates(profileIndex, route);
       const nextHopEntityId = route[1];
       if (!nextHopEntityId) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
       const publicKeys = new Map(route.map(id => [id, uniqueProfile(profileIndex, id).entityEncryptionPublicKey]));
@@ -334,6 +349,7 @@ const assertOriginRouteEvidence = (
   if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
     rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
   }
+  assertHubIntermediates(profileIndex, route);
   for (let index = 0; index < route.length - 1; index += 1) {
     const from = route[index];
     const to = route[index + 1];

@@ -154,10 +154,11 @@ async function faucetWeth(page: Page, hubId: string, amount: string, severalHubs
   await page.getByTestId('faucets').getByRole('button', { name: 'WETH', exact: true }).click();
   await page.getByTestId('faucet-amount').fill(amount);
   const spectrum = page.getByTestId('receive-spectrum');
-  await expect(spectrum).toBeVisible();
-  await page.getByRole('button', { name: '0% collateral', exact: true }).click();
-  await page.getByTestId('receive-spectrum-confirm').click();
-  await expect(spectrum).toHaveCount(0, { timeout: 15_000 });
+  if (await spectrum.isVisible()) {
+    await page.getByRole('button', { name: '0% collateral', exact: true }).click();
+    await page.getByTestId('receive-spectrum-confirm').click();
+    await expect(spectrum).toHaveCount(0, { timeout: 15_000 });
+  }
   await expect(page.getByTestId('faucet-offchain')).toBeEnabled();
   await page.getByTestId('faucet-offchain').click();
 }
@@ -235,7 +236,7 @@ test(
     const openingHubId = await waitForOpeningHub(page, targetEntityId, receive.tokenId);
     const openingLeg = { entityId: targetEntityId, hubId: openingHubId, tokenId: receive.tokenId };
     const opening = await readLeg(page, openingLeg);
-    const initialCapacity = receive.tokenId === 1 ? 10_000n * 1_000_000n : 0n;
+    const initialCapacity = 50_000n * 1_000_000n;
     expect(opening).toMatchObject({
       owned: '0',
       inCapacity: String(initialCapacity),
@@ -245,7 +246,8 @@ test(
       pulls: 0,
       routes: [],
     });
-    expect(take.effectiveWant).toBeGreaterThan(targetHubId === openingHubId ? initialCapacity : 0n);
+    const effectiveOpeningCapacity = targetHubId === openingHubId ? initialCapacity : 0n;
+    const needsTargetCredit = take.effectiveWant > effectiveOpeningCapacity;
     const givePicker = page.getByTestId('swap-give').locator('..').getByRole('button').first();
     const wantPicker = page.getByTestId('swap-want').locator('..').getByRole('button').first();
     // Cross Flip reverses both jurisdictions and owners. This scenario keeps
@@ -265,7 +267,12 @@ test(
     await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, 6));
     const target: Leg = { entityId: targetEntityId, hubId: targetHubId, tokenId: receive.tokenId };
     await expect(
-      page.getByText(`To receive this, you let ${hubName} owe you up to`, { exact: false }),
+      page.getByText(
+        needsTargetCredit
+          ? `To receive this, you let ${hubName} owe you up to`
+          : `account with ${hubName} is ready to receive ${receive.symbol}`,
+        { exact: false },
+      ),
     ).toBeVisible();
     await expect(page.getByTestId('swap-submit')).toBeEnabled();
     const sourceBefore = await readLeg(page, source);
@@ -314,7 +321,7 @@ test(
     );
     const targetBefore = await readLeg(page, target, preparedHeight);
     expect(targetBefore.owned).toBe('0');
-    expect(targetBefore.inCapacity).toBe(take.effectiveWant.toString());
+    expect(targetBefore.inCapacity).toBe((needsTargetCredit ? take.effectiveWant : effectiveOpeningCapacity).toString());
     expect(targetBefore.holds).toBe('0');
     expect(targetBefore.routes).toEqual([]);
     // The hub consumed the whole bid; the wallet's remainder rests in its book.

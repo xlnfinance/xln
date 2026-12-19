@@ -19,9 +19,12 @@ const validateReceipt = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(receipt, [
     'transactionHash', 'data', 'blockNumber', 'blockHash', 'from', 'to', 'contractAddress',
     'status', 'type', 'transactionIndex', 'cumulativeGasUsed', 'logsBloom', 'logs',
-  ], [], `${code}_FIELDS`);
+  ], ['gasUsed'], `${code}_FIELDS`);
   for (const field of ['transactionHash', 'data', 'blockHash', 'from', 'cumulativeGasUsed', 'logsBloom']) {
     requireString(receipt[field], `${code}_${field.toUpperCase()}`);
+  }
+  if (receipt['gasUsed'] !== undefined) {
+    requireString(receipt['gasUsed'], `${code}_GASUSED`);
   }
   for (const field of ['to', 'contractAddress']) {
     if (receipt[field] !== null) requireString(receipt[field], `${code}_${field.toUpperCase()}`);

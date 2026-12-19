@@ -1,6 +1,10 @@
 import { isAccountsMapLike } from '../core/account-list-view';
 import type { AccountReadView, EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput, EntityTx } from '@xln/core/node/api/public/runtime-module';
+import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
+import { asTokenId } from '@xln/core/protocol/units';
+import { getHubOpeningCredit } from '#lib/utils/onboarding/onboardingPreferences.ts';
 import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
 import {
   defaultAccountDisputeConfigForRoleEvidence,
@@ -183,25 +187,47 @@ export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeIn
   if (creditAmount <= 0n) throw new Error('Hub account credit amount must be positive.');
   if (!Number.isFinite(tokenId) || tokenId <= 0) throw new Error('Hub account token id must be positive.');
 
+  const entityTxs: EntityTx[] = [{
+    type: 'openAccount',
+    data: {
+      targetEntityId: hubEntityId,
+      disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
+        request.sourceRoleEvidence,
+        request.hubRoleEvidence,
+        request.committedRoles,
+      ),
+      creditAmount,
+      tokenId,
+      ...(request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
+    },
+  }];
+  if (creditAmount === getHubOpeningCredit(asTokenId(tokenId))) {
+    for (const defaultTokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
+      if (defaultTokenId === tokenId) continue;
+      entityTxs.push({
+        type: 'extendCredit',
+        data: {
+          counterpartyEntityId: hubEntityId,
+          tokenId: defaultTokenId,
+          amount: getHubOpeningCredit(asTokenId(defaultTokenId)),
+        },
+      });
+    }
+    entityTxs.push({
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: hubEntityId,
+        usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
+        maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
+      },
+    });
+  }
   return {
     runtimeTxs: [],
     entityInputs: [{
       entityId: sourceEntityId,
       signerId,
-      entityTxs: [{
-        type: 'openAccount',
-        data: {
-          targetEntityId: hubEntityId,
-          disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-            request.sourceRoleEvidence,
-            request.hubRoleEvidence,
-            request.committedRoles,
-          ),
-          creditAmount,
-          tokenId,
-          ...(request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
-        },
-      }],
+      entityTxs,
     }],
   };
 }

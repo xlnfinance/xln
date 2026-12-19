@@ -131,3 +131,27 @@ test('TS Account worker does not emit a committed receipt for collateral-request
   expect(duplicate.candidateEffects ?? []).toEqual([]);
   expect(account.state.requestedRebalance.get(1)).toBe(499n);
 });
+
+test('automatic cover prices base, gas and liquidity together strictly below the account threshold', () => {
+  const account = accountAtExposure(10_000n);
+  const charge = (gasFee: bigint, threshold?: number) => {
+    account.state.rebalanceFeePolicies = PersistentAccountStateMap.fromEntries('rebalanceFeePolicies', [
+      [1, {
+        right: {
+          policyVersion: 1,
+          baseFee: 10n,
+          gasFee,
+          liquidityFeeBps: 20n,
+          updatedAt: 1, noticePeriodSeconds: 2, effectiveAt: 1,
+        },
+      }],
+    ]);
+    return checkAutoRebalance(account, userId, hubId, 1000, threshold);
+  };
+  expect(charge(19n)).toMatchObject([{ data: { feeAmount: 49n } }]);
+  expect(charge(20n)).toEqual([]);
+  expect(charge(21n)).toEqual([]);
+  expect(charge(20n, 51)).toHaveLength(1);
+  expect(charge(0n, 0)).toEqual([]);
+  expect(charge(71n, 500)).toEqual([]); // the absolute token cap still applies
+});

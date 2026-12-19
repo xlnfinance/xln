@@ -90,6 +90,18 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: { hubEntityId: 'string', loanId: 'string', tokenId: 'tokenId', amount: 'bigint' },
   },
   lendingClosePosition: { required: { hubEntityId: 'string', positionId: 'string' } },
+  setAccountCreditPolicy: {
+    required: {
+      counterpartyEntityId: 'string',
+      usdCreditLimitMinor: 'nullableBigint',
+    },
+    optional: {
+      tokenHardLimits: 'record',
+      maxQuoteAgeMs: 'integer',
+      maxRebalanceFeeBps: 'integer',
+      observedQuotes: 'record',
+    },
+  },
   setHubConfig: {
     optional: {
       termNoticePeriodSeconds: 'integer',

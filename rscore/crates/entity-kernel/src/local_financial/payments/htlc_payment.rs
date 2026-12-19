@@ -27,10 +27,11 @@ fn valid_hash(value: &str) -> bool {
 }
 
 fn validate_raw(tx: &HtlcPaymentEntityTx) -> Result<(), EntityKernelError> {
-    if tx.amount <= BigInt::from(0) {
+    let uint256_max = (BigInt::from(1) << 256_usize) - BigInt::from(1);
+    if tx.amount <= BigInt::from(0) || tx.amount > uint256_max {
         return Err(invalid("HTLC_PAYMENT_AMOUNT_INVALID"));
     }
-    if tx.max_sender_debit <= BigInt::from(0) {
+    if tx.max_sender_debit <= BigInt::from(0) || tx.max_sender_debit > uint256_max {
         return Err(invalid("HTLC_PAYMENT_MAX_SENDER_DEBIT_INVALID"));
     }
     if tx.max_sender_debit < tx.amount {
@@ -277,6 +278,8 @@ mod tests {
                 owner_peer_credit_limit: BTreeMap::new(),
                 settlement_workspace: None,
                 settlement_transition_pending: false,
+                settlement_auto_approvable: None,
+                queued_debits: Default::default(),
                 settlement_execution: Err("SETTLEMENT_WORKSPACE_MISSING".into()),
                 rebalance_active_quote: None,
                 submitted_rebalance_tokens: Vec::new(),

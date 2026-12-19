@@ -33,6 +33,7 @@ import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
+import { buildVerifiedHubOpeningTxs, fetchRelayObservedQuoteBooks } from './financial/hub-opening';
 import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
@@ -296,24 +297,26 @@ export async function openFirstHubAccount(
       await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns));
       assertSessionOwned(owns);
       const rebalancePolicy = getOpenAccountRebalancePolicyData(USDC);
+      const observedQuotes = getEmbeddedEnv()
+        ? await fetchRelayObservedQuoteBooks(stack.relayUrl, hub.entityId)
+        : undefined;
+      assertSessionOwned(owns);
       // The user (or another tab) may have opened this Account while the
       // automatic open awaited the network; decide in the same turn as sending.
       if (alreadyStarted()) return;
-      await sendEntity(entityId, signerId, [
-        {
-          type: 'openAccount',
-          // Owner default: the user extends 10,000 USD of credit to
-          // its hub, so incoming payments arrive without collateral. Nothing
-          // raises it later; a full limit is shown and raised by the user.
-          data: {
-            targetEntityId: hub.entityId,
-            creditAmount: getHubOpeningCredit(USDC),
-            ...(rebalancePolicy ? { rebalancePolicy } : {}),
-            tokenId: USDC,
-            disputeConfig,
-          },
-        },
-      ]);
+      await sendEntity(
+        entityId,
+        signerId,
+        buildVerifiedHubOpeningTxs({
+          hubEntityId: hub.entityId,
+          primaryTokenId: USDC,
+          primaryCreditAmount: getHubOpeningCredit(USDC),
+          extendMultiAssetDefaults: true,
+          disputeConfig,
+          rebalancePolicy,
+          ...(observedQuotes ? { observedQuotes } : {}),
+        }),
+      );
       try {
         await waitFor(
           () => {

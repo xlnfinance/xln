@@ -55,10 +55,23 @@ export const prepareRuntimeFrameInput = async (
   profile.metrics.entityInputs = input.entityInputs.length;
   profile.metrics.entityTxs = countEntityTxs(input);
   profile.metrics.jInputs = input.jInputs?.length ?? 0;
-  mempool.runtimeTxs = [];
-  mempool.entityInputs = [];
-  if (mempool.jInputs) mempool.jInputs = [];
-  mempool.queuedAt = undefined;
+  const isSoloCheckpointBarrier =
+    input.runtimeTxs.length === 1 &&
+    input.runtimeTxs[0]?.type === 'checkpointBarrier' &&
+    input.entityInputs.length === 0 &&
+    (input.jInputs?.length ?? 0) === 0;
+  if (!isSoloCheckpointBarrier) {
+    mempool.runtimeTxs = [];
+    mempool.entityInputs = [];
+    if (mempool.jInputs) mempool.jInputs = [];
+    mempool.queuedAt = undefined;
+  } else if (
+    mempool.runtimeTxs.length === 0 &&
+    mempool.entityInputs.length === 0 &&
+    (mempool.jInputs?.length ?? 0) === 0
+  ) {
+    mempool.queuedAt = undefined;
+  }
   frame.inputDrained = true;
 
   const timestamp = queuedAt ?? env.state.timestamp ?? 0;

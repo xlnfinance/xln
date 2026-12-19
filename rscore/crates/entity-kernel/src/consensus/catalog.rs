@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 67] = [
+pub const ENTITY_TX_TYPES: [&str; 68] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
     "boardHandover",
@@ -67,6 +67,7 @@ pub const ENTITY_TX_TYPES: [&str; 67] = [
     "resolveHtlcLock",
     "runtimeOutput",
     "scheduledWake",
+    "setAccountCreditPolicy",
     "setHubConfig",
     "setRebalancePolicy",
     "settle_approve",
@@ -138,6 +139,7 @@ pub enum EntityTxKind {
     ResolveHtlcLock,
     RuntimeOutput,
     ScheduledWake,
+    SetAccountCreditPolicy,
     SetHubConfig,
     SetRebalancePolicy,
     SettleApprove,
@@ -216,6 +218,7 @@ impl EntityTxKind {
             "resolveHtlcLock" => Self::ResolveHtlcLock,
             "runtimeOutput" => Self::RuntimeOutput,
             "scheduledWake" => Self::ScheduledWake,
+            "setAccountCreditPolicy" => Self::SetAccountCreditPolicy,
             "setHubConfig" => Self::SetHubConfig,
             "setRebalancePolicy" => Self::SetRebalancePolicy,
             "settle_approve" => Self::SettleApprove,
@@ -290,6 +293,7 @@ impl EntityTxKind {
             Self::ResolveHtlcLock => "resolveHtlcLock",
             Self::RuntimeOutput => "runtimeOutput",
             Self::ScheduledWake => "scheduledWake",
+            Self::SetAccountCreditPolicy => "setAccountCreditPolicy",
             Self::SetHubConfig => "setHubConfig",
             Self::SetRebalancePolicy => "setRebalancePolicy",
             Self::SettleApprove => "settle_approve",

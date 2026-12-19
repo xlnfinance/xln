@@ -121,6 +121,16 @@ const buildRuntimeFrameInput = (
   env: RuntimeReplica,
   mempool: RuntimeInput,
 ): RuntimeInput => {
+  const barrierIndex = mempool.runtimeTxs.findIndex(tx => tx.type === 'checkpointBarrier');
+  if (barrierIndex >= 0) {
+    const barrier = mempool.runtimeTxs[barrierIndex];
+    if (barrier) {
+      // Remove only the barrier from `mempool`; remaining work stays queued for
+      // the next frame so the barrier validates and commits strictly solo.
+      mempool.runtimeTxs.splice(barrierIndex, 1);
+      return { runtimeTxs: [barrier], entityInputs: [] };
+    }
+  }
   const replicaWakes = collectReplicaMempoolWakeInputs(env);
   const automaticInputs = [
     ...replicaWakes.entityInputs,
@@ -214,7 +224,10 @@ const openRuntimeFrameCandidate = (
   );
   // Due scheduler work belongs to the frame being detached, not to arrivals
   // that may race in while this single writer awaits storage or signatures.
-  generateHookPings(liveEnv, frameTimestamp, frameTimestamp);
+  // A queued checkpointBarrier must run solo without hook pings mixed in.
+  if (!requireRuntimeMempool(liveEnv).runtimeTxs.some(tx => tx.type === 'checkpointBarrier')) {
+    generateHookPings(liveEnv, frameTimestamp, frameTimestamp);
+  }
   const mempoolQueuedAt = requireRuntimeMempool(liveEnv).queuedAt;
   const transaction = createRuntimeFrameTransaction(liveEnv);
   frame.transaction = transaction;

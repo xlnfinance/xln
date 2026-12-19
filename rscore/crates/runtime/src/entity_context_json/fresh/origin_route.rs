@@ -129,12 +129,32 @@ pub(super) fn required_inbound(
     required_htlc_inbound(amount, ppm, &base).map_err(|_| unroutable("AMOUNT"))
 }
 
+pub(super) fn validate_intermediates(
+    tx: &xln_rscore_entity_kernel::HtlcPaymentEntityTx,
+    profiles: &[Value],
+) -> Result<(), FreshEntityContextError> {
+    for hop in &tx.route[1..tx.route.len().saturating_sub(1)] {
+        let profile = profile(profiles, hop)?;
+        if profile["metadata"]["isHub"] != true {
+            return Err(FreshEntityContextError::OriginRejected(
+                "ROUTE_NON_HUB_INTERMEDIATE",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(
     tx: &xln_rscore_entity_kernel::HtlcPaymentEntityTx,
     source: &str,
     timestamp: u64,
 ) -> Result<(), FreshEntityContextError> {
-    if tx.amount <= BigInt::from(0) || tx.max_sender_debit < tx.amount {
+    let uint256_max = (BigInt::from(1) << 256_usize) - BigInt::from(1);
+    if tx.amount <= BigInt::from(0)
+        || tx.amount > uint256_max
+        || tx.max_sender_debit < tx.amount
+        || tx.max_sender_debit > uint256_max
+    {
         return Err(FreshEntityContextError::OriginRejected(
             "AMOUNT_OR_MAX_DEBIT",
         ));

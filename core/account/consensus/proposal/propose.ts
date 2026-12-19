@@ -17,7 +17,7 @@ import { getPerfMs } from '../../../support/time';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortId } from '../../../support/logger';
 import type { ProposeAccountFrameResult } from '../types';
-import { proposeAccountFrameIdle } from '../result';
+import { proposeAccountFrameIdle, proposeAccountFrameRejected } from '../result';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { isRuntimePerfProfileEnabled, readRuntimePerfSlowMs } from '../../../support/performance/runtime-flags';
 import { validateProposalTransactions } from './transactions';
@@ -162,11 +162,7 @@ export async function proposeAccountFrame(
   selectedMempoolTxs?: readonly AccountTx[],
 ): Promise<ProposeAccountFrameResult> {
   const delegated = await executeAuthoritativeProposal(
-    context,
-    account,
-    entityFrameTimestamp,
-    entityJHeight,
-    selectedMempoolTxs,
+    context, account, entityFrameTimestamp, entityJHeight, selectedMempoolTxs,
   );
   if (delegated !== null) return delegated;
   const profileStartMs = getPerfMs();
@@ -175,81 +171,45 @@ export async function proposeAccountFrame(
     profileCheckpoints[label] = Math.round(getPerfMs() - profileStartMs);
   };
   const admission = prepareProposalAdmission(
-    {
-      runtimeTimestamp: context.runtimeTimestamp,
-      quietLogs: context.quietLogs,
-    },
-    account,
-    entityFrameTimestamp,
-    entityJHeight,
-    selectedMempoolTxs,
+    { runtimeTimestamp: context.runtimeTimestamp, quietLogs: context.quietLogs },
+    account, entityFrameTimestamp, entityJHeight, selectedMempoolTxs,
   );
   if (!admission.ok) return admission.result;
-  const {
-    counterparty,
-    events,
-    proposalWindow,
-    frameTimestamp,
-    frameJHeight,
-  } = admission;
+  const { counterparty, events, proposalWindow, frameTimestamp, frameJHeight } = admission;
   checkpointProfile('admission');
   logProposalAdmission(account, proposalWindow);
   const validation = await validateProposalTransactions({
-    consensusContext: context,
-    account: account,
-    proposalWindow,
-    frameTimestamp,
-    frameJHeight,
+    consensusContext: context, account, proposalWindow, frameTimestamp, frameJHeight,
     jClaimNodeStore: context.jClaimNodeStore,
   });
   traceHltSwapProposalOutcomes(proposalWindow, validation.droppedTransactions);
 
-  const {
-    clonedMachine,
-    validTxs,
-    validMempoolTxs,
-    txsToRemove,
-    optimisticBatch,
-  } = validation;
+  const { clonedMachine, validTxs, validMempoolTxs, txsToRemove, optimisticBatch } = validation;
   checkpointProfile('validateTxs');
 
   const emptyProposal = finishEmptyProposal(account, validation);
   if (emptyProposal) return emptyProposal;
 
+  const creditorError = context.validateLocalCreditorRisk?.(account, clonedMachine);
+  if (creditorError) {
+    return proposeAccountFrameRejected(creditorError, [...validation.events, creditorError]);
+  }
+
   const frameBuild = await buildProposalFrame(
-    account,
-    clonedMachine,
-    validTxs,
-    frameTimestamp,
-    frameJHeight,
-    events,
-    checkpointProfile,
-    accountProposalProfileEnabled(),
+    account, clonedMachine, validTxs, frameTimestamp, frameJHeight,
+    events, checkpointProfile, accountProposalProfileEnabled(),
   );
   if (!frameBuild.ok) return frameBuild.result;
   const { frame: newFrame } = frameBuild;
   rememberProposalForAck(account, clonedMachine, newFrame, validation);
 
   const proof = await prepareProposalProof(
-    context,
-    account,
-    clonedMachine,
-    events,
-    checkpointProfile,
+    context, account, clonedMachine, events, checkpointProfile,
   );
   if (!proof.ok) return proof.result;
   const finalResult = finalizeAccountProposal(
-    account,
-    clonedMachine,
-    newFrame,
-    proof,
-    counterparty,
-    validMempoolTxs,
-    txsToRemove,
-    validation.droppedTransactions,
-    validation,
-    events,
-    checkpointProfile,
+    account, clonedMachine, newFrame, proof, counterparty, validMempoolTxs,
+    txsToRemove, validation.droppedTransactions, validation, events, checkpointProfile,
   );
   logProposalProfile(proof, frameBuild, counterparty, optimisticBatch, profileCheckpoints, profileStartMs);
   return finalResult;

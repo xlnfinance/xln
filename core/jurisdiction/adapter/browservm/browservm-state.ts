@@ -16,6 +16,7 @@ export type BrowserVmStoredReceipt = {
   status: number;
   type: number;
   transactionIndex: number;
+  gasUsed?: string;
   cumulativeGasUsed: string;
   logsBloom: string;
   logs: Array<{

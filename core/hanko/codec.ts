@@ -137,6 +137,7 @@ const assertContractHankoShape = (envelope: HankoEnvelope): void => {
       }
     }
   }
+  if (envelope.claims.length === 0) invalidHanko('HANKO_CLAIM_REQUIRED');
   const totalEntities = envelope.placeholders.length + signatures + envelope.claims.length;
   if (
     envelope.claims.length > HANKO_MAX_CLAIMS

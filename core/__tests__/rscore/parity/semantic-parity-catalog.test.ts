@@ -22,13 +22,13 @@ describe('shared transaction semantic parity catalog', () => {
     const keys = TX_SEMANTIC_CATALOG.map(entry => `${entry.layer}:${entry.type}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(ACCOUNT_TX_SEMANTIC_CATALOG).toHaveLength(23);
-    expect(ENTITY_TX_SEMANTIC_CATALOG).toHaveLength(67);
+    expect(ENTITY_TX_SEMANTIC_CATALOG).toHaveLength(68);
   });
 
   test('points only to existing production and semantic-evidence files', () => {
     for (const entry of TX_SEMANTIC_CATALOG) {
       expect(existsSync(join(repositoryRoot, sourceFile(entry.productionPath))), entry.productionPath).toBeTrue();
-      if (entry.semanticEvidence === 'covered') {
+      if (entry.semanticEvidence === 'covered' || entry.semanticEvidence === 'refused-native') {
         expect(entry.evidence.length).toBeGreaterThan(0);
         for (const evidence of entry.evidence) {
           expect(existsSync(join(repositoryRoot, evidence)), evidence).toBeTrue();

@@ -24,7 +24,11 @@ import {
   detachRuntimeAdapterPayload,
   encodeRuntimeAdapterMessage,
 } from '../../../core/node/api/runtime-adapter/codec';
-import { readReserveObserver, readReservePage } from '../../../core/node/api/runtime-adapter/read/reserve-observer';
+import {
+  parseConfiguredHubIds,
+  readReserveObserver,
+  readReservePage,
+} from '../../../core/node/api/runtime-adapter/read/reserve-observer';
 import { resolveRuntimeAdapterRead } from '../../../core/node/api/runtime-adapter/resolve';
 import { signRuntimeAdapterServerIdentity } from '../../../core/node/api/runtime-adapter/security/server-identity-signer';
 import { XLN_PROTOCOL_VERSION } from '../../../core/protocol/version';
@@ -151,7 +155,7 @@ async function buildChainBlocks(
   const emptyRoot = await computeCanonicalReceiptsRoot([]);
   const headers = new Map<number, Record<string, unknown>>();
   const receipts = new Map<number, unknown[]>();
-  const txs = new Map<string, { to: string; input: string; blockHash: string }>();
+  const txs = new Map<string, { hash: string; transactionIndex: string; to: string; input: string; blockHash: string }>();
   let parent = initialParent;
   for (let h = from; h <= to; h++) {
     const entry = txByHeight.get(h);
@@ -170,6 +174,8 @@ async function buildChainBlocks(
     }
     if (entry) {
       txs.set(entry.txHash.toLowerCase(), {
+        hash: entry.txHash.toLowerCase(),
+        transactionIndex: toQuantity(0),
         to: depository,
         input: depositoryIface.encodeFunctionData('processBatch', [entry.issuer, entry.encodedBatch, '0x', entry.nonce]),
         blockHash: String(hdr['hash']),
@@ -1256,7 +1262,7 @@ test('Counterexample C: incomplete RPC tx omitting to retries without advancing 
                 const full = chain.txs.get(key);
                 if (!full) return null;
                 if (omitTo && key === id('ce-c-tx-10').toLowerCase()) {
-                  return { input: full.input, blockHash: full.blockHash };
+                  return { hash: full.hash, transactionIndex: full.transactionIndex, input: full.input, blockHash: full.blockHash };
                 }
                 return full;
               }
@@ -1351,7 +1357,7 @@ test('Counterexample D: outbox uses custody health anchor over ahead RPC head, c
       const emptyRoot = await computeCanonicalReceiptsRoot([]);
       const headers = new Map<number, Record<string, unknown>>();
       const receipts = new Map<number, unknown[]>();
-      const txs = new Map<string, { to: string; input: string; blockHash: string }>();
+      const txs = new Map<string, { hash: string; transactionIndex: string; to: string; input: string; blockHash: string }>();
       let parent = id('ce-d-genesis');
       for (let h = 1; h <= 51; h++) {
         const rs = h === 50
@@ -1383,6 +1389,8 @@ test('Counterexample D: outbox uses custody health anchor over ahead RPC head, c
         }
         if (h === 50) {
           txs.set(txHash50.toLowerCase(), {
+            hash: txHash50.toLowerCase(),
+            transactionIndex: toQuantity(0),
             to: depository,
             input: depositoryIface.encodeFunctionData('processBatch', [reserveExample.issuer, r2rBatch, '0x', 902n]),
             blockHash: String(hdr['hash']),
@@ -1430,6 +1438,7 @@ test('Counterexample D: outbox uses custody health anchor over ahead RPC head, c
       if (method === 'eth_getBlockByNumber') return liveChain.headers.get(Number(params[0])) ?? null;
       if (method === 'eth_getBlockReceipts') return liveChain.receipts.get(Number(params[0])) ?? null;
       if (method === 'eth_getTransactionByHash') return liveChain.txs.get(String(params[0]).toLowerCase()) ?? null;
+      if (method === 'eth_getTransactionReceipt') return null;
       throw new Error(`unexpected rpc ${method}`);
     };
 
@@ -1877,10 +1886,14 @@ test('Counterexample H: outbox requires confirmed finality and matching domain b
       return new Response(JSON.stringify({ ok: false, error: 'UNEXPECTED_POST' }), { status: 400 });
     }) as typeof fetch;
 
+    const receiptNullRpc: RpcSend = async method => {
+      if (method === 'eth_getTransactionReceipt') return null;
+      throw new Error(`unexpected rpc ${method}`);
+    };
     const multiResult = await enqueueAndFlushReserveTag({
       outboxPath: multiOutboxPath,
       custodyUrl: 'http://127.0.0.1:2',
-      rpcSend: noopRpc,
+      rpcSend: receiptNullRpc,
       fetchImpl: fetchChainB,
     });
     expect(multiResult).toMatchObject({ delivered: 0, failed: 1, pendingCount: 1 });
@@ -2084,3 +2097,365 @@ test('Astra P2 #2 & #3: syncReserveDeposits rejects discontinuous reserve page f
     rmSync(dir, { recursive: true, force: true });
   }
 }, 25_000);
+
+test('Astra 6.3 P1 #1: enqueueAndFlushReserveTag checks entry domain against custody health before mutating pending rows', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-astra63-p1-1-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const outbox = new ReserveDepositOutbox(outboxPath);
+  const chainA = chainId;
+  const chainB = chainId + 1;
+  try {
+    const r2rBatch = encodeJBatch(single('r2r'));
+    const noopRpc: RpcSend = async method => {
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const entryA = {
+      chainId: chainA,
+      depository,
+      payer: reserveExample.issuer,
+      nonce: 1601n,
+      batchHash: computeBatchHankoHash(BigInt(chainA), depository, reserveExample.issuer, r2rBatch, 1601n),
+      txHash: id('astra63-p1-1-tx-a'),
+      blockNumber: 50,
+      encodedBatch: r2rBatch,
+      tag: { description: 'A63 A | uid:usr_a', hanko: '0x' + '1a'.repeat(65) },
+    };
+    const entryB = {
+      chainId: chainB,
+      depository,
+      payer: reserveExample.issuer,
+      nonce: 1602n,
+      batchHash: computeBatchHankoHash(BigInt(chainB), depository, reserveExample.issuer, r2rBatch, 1602n),
+      txHash: id('astra63-p1-1-tx-b'),
+      blockNumber: 50,
+      encodedBatch: r2rBatch,
+      tag: { description: 'A63 B | uid:usr_b', hanko: '0x' + '1b'.repeat(65) },
+    };
+    const keyB = outbox.enqueue(entryB);
+    const fetchChainB = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            custody: { lastFinalizedJHeight: 307, chainId: chainB, depository: depository.toLowerCase() },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'UNEXPECTED_POST' }), { status: 400 });
+    }) as typeof fetch;
+
+    await expect(
+      enqueueAndFlushReserveTag({
+        outboxPath,
+        custodyUrl: 'http://127.0.0.1:2',
+        rpcSend: noopRpc,
+        tipHeight: 307,
+        tipConfirmedFinalized: true,
+        fetchImpl: fetchChainB,
+      }),
+    ).rejects.toThrow('CUSTODY_OUTBOX_DOMAIN_REQUIRED');
+
+    await expect(
+      enqueueAndFlushReserveTag({
+        outboxPath,
+        custodyUrl: 'http://127.0.0.1:2',
+        rpcSend: noopRpc,
+        tipHeight: 307,
+        tipConfirmedFinalized: true,
+        entry: entryA,
+        fetchImpl: fetchChainB,
+      }),
+    ).rejects.toThrow('CUSTODY_OUTBOX_DOMAIN_CONFLICT');
+
+    expect(outbox.pending().map(row => row.eventKey)).toEqual([keyB]);
+    const rowB = outbox.db
+      .query<{ failed_at: number | null; attempts: number }, [string]>(
+        'SELECT failed_at, attempts FROM reserve_outbox WHERE event_key = ?',
+      )
+      .get(keyB);
+    expect(rowB?.failed_at).toBeNull();
+    expect(rowB?.attempts).toBe(0);
+  } finally {
+    outbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Astra 6.3 P1 #2: outbox reconciles reorged pending block on re-enqueue and flush at finalized tip', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-astra63-p1-2-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const outbox = new ReserveDepositOutbox(outboxPath);
+  try {
+    const r2rBatch = encodeJBatch(single('r2r'));
+    const fx51 = await fixture(r2rBatch, 1611n, 51);
+    const txHash = id('astra63-reorg-tx');
+    const chain = await buildChainBlocks(50, 307, id('astra63-reorg-parent'), new Map([
+      [51, { txHash, issuer: reserveExample.issuer, batchHash: fx51.receipt.batchHash, nonce: 1611n, encodedBatch: r2rBatch }],
+    ]));
+    const entry50 = {
+      chainId,
+      depository,
+      payer: reserveExample.issuer,
+      nonce: 1611n,
+      batchHash: fx51.receipt.batchHash,
+      txHash,
+      blockNumber: 50,
+      encodedBatch: r2rBatch,
+      tag: { description: 'Reorg | uid:usr_reorg', hanko: '0x' + '2a'.repeat(65) },
+    };
+
+    const key = outbox.enqueue(entry50);
+    expect(outbox.enqueue({ ...entry50, blockNumber: 51 })).toBe(key);
+    expect(
+      outbox.db.query<{ block_number: number }, [string]>('SELECT block_number FROM reserve_outbox WHERE event_key = ?').get(key)
+        ?.block_number,
+    ).toBe(51);
+
+    // Reset back to stale pre-reorg block 50 and verify flush reconciles 50 -> 51 via receipt instead of expiring.
+    outbox.db.run('UPDATE reserve_outbox SET block_number = 50 WHERE event_key = ?', [key]);
+    let receiptOutage = true;
+    const rpcSend: RpcSend = async (method, params) => {
+      if (method === 'eth_getTransactionReceipt') {
+        if (receiptOutage) throw new Error('RPC_OUTAGE');
+        return chain.receipts.get(51)?.[0] ?? null;
+      }
+      if (method === 'eth_getBlockByNumber') return chain.headers.get(Number(params[0])) ?? null;
+      if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const fetchOk = (async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+    expect(
+      await outbox.flush('http://127.0.0.1:2', {
+        tipHeight: 307,
+        tipConfirmedFinalized: true,
+        chainId,
+        depository,
+        rpcSend,
+        fetchImpl: fetchOk,
+      }),
+    ).toEqual({ delivered: 0, failed: 1 });
+    expect(
+      outbox.db.query<{ failed_at: number | null }, [string]>('SELECT failed_at FROM reserve_outbox WHERE event_key = ?').get(key)
+        ?.failed_at,
+    ).toBeNull();
+
+    receiptOutage = false;
+    expect(
+      await outbox.flush('http://127.0.0.1:2', {
+        tipHeight: 307,
+        tipConfirmedFinalized: true,
+        chainId,
+        depository,
+        rpcSend,
+        fetchImpl: fetchOk,
+      }),
+    ).toEqual({ delivered: 1, failed: 0 });
+    const row = outbox.db
+      .query<{ block_number: number; delivered_at: number | null; failed_at: number | null }, [string]>(
+        'SELECT block_number, delivered_at, failed_at FROM reserve_outbox WHERE event_key = ?',
+      )
+      .get(key);
+    expect(row?.block_number).toBe(51);
+    expect(row?.delivered_at).not.toBeNull();
+    expect(row?.failed_at).toBeNull();
+    expect(() => outbox.enqueue({ ...entry50, blockNumber: 52 })).toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
+  } finally {
+    outbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Astra 6.3 P1 #3: persisted -1 cutover fails loudly and empty reserve-page from mismatched stack never advances cursor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-astra63-p1-3-'));
+  const dbPath = join(dir, 'custody.sqlite');
+  const runtimeSeed = 'test test test test test test test test test test test junk';
+  const [wsPort, httpPort] = [await freePort(), await freePort()];
+  let wsServer: ReturnType<typeof startWsDaemonStub> | null = null;
+  let proc: ReturnType<typeof spawnCustodyService> | null = null;
+  try {
+    claimCustodyStoreIdentity(
+      dbPath,
+      custodyEntityPin('testnet', custodyEntityId, new DaemonRpcClient('', '', runtimeSeed).ownerRuntimeId!),
+    );
+    const sentinelStore = new CustodyStore(dbPath, { requireReserveCutover: true });
+    try {
+      sentinelStore.db.run("INSERT INTO service_state(key, value) VALUES ('reserve_cutover_j_height', '-1')");
+      expect(() => reserveCutoverHeight(sentinelStore)).toThrow('CUSTODY_RESERVE_CUTOVER_INVALID:-1');
+      expect(() => ensureReserveCutoverHeight(sentinelStore, 49)).toThrow('CUSTODY_RESERVE_CUTOVER_INVALID:-1');
+      expect(() => sentinelStore.claimTaggedPendingDeposits()).toThrow('CUSTODY_RESERVE_CUTOVER_INVALID:-1');
+      sentinelStore.db.run("UPDATE service_state SET value = '49' WHERE key = 'reserve_cutover_j_height'");
+      sentinelStore.setStateNumber('reserve_j_height', 49);
+    } finally {
+      sentinelStore.close();
+    }
+
+    const r2rBatch = encodeJBatch(single('r2r'));
+    const fx51 = await fixture(r2rBatch, 1621n, 51);
+    const chain = await buildChainBlocks(1, 51, id('astra63-p1-3-genesis'), new Map());
+    const env = createEmptyEnv(runtimeSeed);
+    const state = cloneEntityState(fx51.context.observerState);
+    state.accounts = new Map() as never;
+    state.lastFinalizedJHeight = 51;
+    state.jHistoryFinality = { ...fx51.context.observerState.jHistoryFinality!, finalizedThroughHeight: 51, tipBlockHash: chain.tipHash };
+    state.certifiedBoardState = { ...fx51.context.observerState.certifiedBoardState!, finalizedJHeight: 51, finalizedJBlockHash: chain.tipHash };
+    env.state.eReplicas.set(`${custodyEntityId}:1`, {
+      entityId: custodyEntityId,
+      signerId: deriveSignerAddressSync(runtimeSeed, '1'),
+      state,
+    } as never);
+
+    const [mismatchedState] = await hankoReceiptFixture({
+      issuer: reserveExample.issuer,
+      batchHash: id('astra63-mismatch-batch'),
+      nonce: 1622n,
+      chainId: chainId + 1,
+      depository,
+      height: 51,
+      observerEntityId: custodyEntityId,
+    });
+    const mismatchEnv = createEmptyEnv(runtimeSeed);
+    mismatchEnv.state.eReplicas.set(`${custodyEntityId}:1`, {
+      entityId: custodyEntityId,
+      signerId: deriveSignerAddressSync(runtimeSeed, '1'),
+      state: mismatchedState,
+    } as never);
+
+    wsServer = startWsDaemonStub(wsPort, runtimeSeed, async (path, query) => {
+      if (path === 'frame-receipts') {
+        const from = Number(query?.['fromHeight'] ?? 1);
+        return { fromHeight: from, toHeight: Math.max(0, from - 1), returned: 0, receipts: [] };
+      }
+      if (path.endsWith('/reserve-page')) {
+        const observer = detachRuntimeAdapterPayload(readReserveObserver({ env: mismatchEnv }, custodyEntityId));
+        return { observer, fromHeight: 50, toHeight: 51, items: [] };
+      }
+      return resolveRuntimeAdapterRead({ env }, path, query);
+    });
+
+    const origin = `http://127.0.0.1:${httpPort}`;
+    proc = spawnCustodyService({ port: httpPort, wsPort, dbPath, entityId: custodyEntityId, runtimeSeed });
+    await waitForSync(origin);
+
+    let failedHealth: CustodyHealth | null = null;
+    for (let i = 0; i < 100; i++) {
+      const h = await waitForHealth(origin);
+      if (
+        h.custody.lastReserveSyncError?.includes('LEDGER_BOUND_ELSEWHERE:reserve_stack') ||
+        h.custody.lastReserveSyncError?.includes('CUSTODY_RESERVE_STACK_MISMATCH')
+      ) {
+        failedHealth = h;
+        break;
+      }
+      await Bun.sleep(100);
+    }
+    expect(failedHealth).not.toBeNull();
+    expect(failedHealth?.custody.reserveCursorHeight).toBe(49);
+    expect(failedHealth?.custody.lastReserveSyncOkAt).toBeNull();
+
+    proc.kill('SIGTERM');
+    await proc.exited;
+    proc = null;
+
+    const after = new CustodyStore(dbPath, { requireReserveCutover: true });
+    expect(reserveCursorHeight(after)).toBe(49);
+    after.close();
+  } finally {
+    proc?.kill('SIGKILL');
+    await proc?.exited;
+    wsServer?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
+test('Astra 6.3 P1 #4: readReservePage validates tx hash/index, skips non-processBatch selectors, and preserves empty hubIds wire', async () => {
+  expect(parseConfiguredHubIds(undefined)).toBeNull();
+  expect(parseConfiguredHubIds('')?.size).toBe(0);
+
+  const r2rBatch = encodeJBatch(single('r2r'));
+  const fx10 = await fixture(r2rBatch, 1631n, 10);
+  const fx11 = await fixture(r2rBatch, 1632n, 11);
+  const tx10 = id('astra63-p1-4-tx-10');
+  const tx11 = id('astra63-p1-4-tx-11');
+  const chain = await buildChainBlocks(1, 11, id('astra63-p1-4-parent'), new Map([
+    [10, { txHash: tx10, issuer: reserveExample.issuer, batchHash: fx10.receipt.batchHash, nonce: 1631n, encodedBatch: r2rBatch }],
+    [11, { txHash: tx11, issuer: reserveExample.issuer, batchHash: fx11.receipt.batchHash, nonce: 1632n, encodedBatch: r2rBatch }],
+  ]));
+  chain.txs.get(tx10.toLowerCase())!.input = '0xdeadbeef' + '00'.repeat(32);
+
+  const env = createEmptyEnv(seed);
+  const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
+  const state = cloneEntityState(fx11.context.observerState);
+  state.accounts = new Map() as never;
+  state.lastFinalizedJHeight = 11;
+  state.jHistoryFinality = { ...state.jHistoryFinality!, finalizedThroughHeight: 11, tipBlockHash: chain.tipHash };
+  state.certifiedBoardState = { ...state.certifiedBoardState!, finalizedJHeight: 11, finalizedJBlockHash: chain.tipHash };
+  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state } as never);
+
+  let mode: 'bad-hash' | 'bad-index' | 'ok' = 'bad-hash';
+  env.infrastructure = {
+    liveJAdapters: new Map([
+      [
+        state.config.jurisdiction!.name,
+        {
+          provider: {
+            async send(method: string, params: unknown[]) {
+              if (method === 'eth_getBlockByNumber') return chain.headers.get(Number(params[0])) ?? null;
+              if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
+              if (method === 'eth_getTransactionByHash') {
+                const key = String(params[0]).toLowerCase();
+                const full = chain.txs.get(key);
+                if (!full) return null;
+                if (key === tx11.toLowerCase() && mode === 'bad-hash') return { ...full, hash: id('wrong-tx-hash') };
+                if (key === tx11.toLowerCase() && mode === 'bad-index') return { ...full, transactionIndex: toQuantity(1) };
+                return full;
+              }
+              throw new Error(`unexpected rpc ${method}`);
+            },
+          },
+        } as never,
+      ],
+    ]),
+  };
+
+  await expect(readReservePage({ env }, custodyEntityId, { fromHeight: 10 })).rejects.toMatchObject({
+    message: expect.stringContaining('CUSTODY_RESERVE_TX_UNAVAILABLE'),
+    retryable: true,
+  });
+  mode = 'bad-index';
+  await expect(readReservePage({ env }, custodyEntityId, { fromHeight: 10 })).rejects.toMatchObject({
+    message: expect.stringContaining('CUSTODY_RESERVE_TX_UNAVAILABLE'),
+    retryable: true,
+  });
+  mode = 'ok';
+  const page = await readReservePage({ env }, custodyEntityId, { fromHeight: 10, limit: 64 });
+  expect(page.toHeight).toBe(11);
+  expect(page.items).toHaveLength(1);
+  expect(Number(page.items[0]!.evidence.header['number'])).toBe(11);
+
+  const wsPort = await freePort();
+  const seenHubIds: Record<string, unknown> = {};
+  const wsServer = startWsDaemonStub(wsPort, seed, async (path, query) => {
+    if (path.endsWith('/reserve-observer')) seenHubIds['observer'] = query?.['hubIds'];
+    if (path.endsWith('/reserve-page')) seenHubIds['page'] = query?.['hubIds'];
+    return resolveRuntimeAdapterRead({ env }, path, query);
+  });
+  const client = new DaemonRpcClient(`ws://127.0.0.1:${wsPort}/rpc`, 'test-token');
+  try {
+    const obs = await client.getReserveObserver(custodyEntityId, undefined, []);
+    expect(obs.hubEntityIds).toEqual([]);
+    expect(seenHubIds['observer']).toBe('');
+    const rpcPage = await client.getReservePage(custodyEntityId, 10, []);
+    expect(rpcPage.observer.hubEntityIds).toEqual([]);
+    expect(seenHubIds['page']).toBe('');
+  } finally {
+    await client.close();
+    wsServer.stop(true);
+  }
+});

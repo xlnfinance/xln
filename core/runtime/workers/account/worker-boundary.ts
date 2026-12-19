@@ -1,6 +1,7 @@
 import type { AccountTx } from '../../../types/account';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { decodeAccountInput } from '../../../account/validation/input-validation';
+import { decodeWorkerCreditorPolicySnapshot } from '../../../account/credit-policy';
 import { parseAccountJClaimNode } from '../../../account/j-claims/j-claim-codec';
 import { validateJReplicas } from '../../decode/j-schema';
 import { normalizeTsWorkerAccountId } from './sharding';
@@ -172,6 +173,10 @@ const decodeInboundPayload = (
     input['extraCertifiedBoards'],
     'TS_ACCOUNT_WORKER_INBOUND_EXTRA_BOARDS',
   );
+  const creditorPolicySnapshot = decodeWorkerCreditorPolicySnapshot(
+    input['creditorPolicySnapshot'],
+    'TS_ACCOUNT_WORKER_INBOUND_CREDITOR_POLICY',
+  );
   if (localBoardAuthority && localBoardAuthority.entityId !== worker.ownerEntityId) {
     throw new Error('TS_ACCOUNT_WORKER_INBOUND_LOCAL_BOARD_ENTITY');
   }
@@ -192,7 +197,32 @@ const decodeInboundPayload = (
     ...(chainId !== undefined ? { chainId } : {}),
     ...(localBoardAuthority ? { localBoardAuthority } : {}),
     ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
+    ...(creditorPolicySnapshot ? { creditorPolicySnapshot } : {}),
   };
+};
+
+const collectOutboundGenesisAccountIds = (
+  worker: TsAccountWorkerState,
+  input: Record<string, unknown>,
+): Set<string> => {
+  const createdAccountIds = new Set<string>();
+  const recordGenesis = (rawRows: unknown, prefix: string): void => {
+    requireArray(rawRows, prefix).forEach((entry, index) => {
+      const row = requireRecord(entry, `${prefix}_${index}`);
+      if (row['initialAccount'] === undefined) return;
+      const normalized = normalizeTsWorkerAccountId(
+        requireString(row['accountId'], `${prefix}_${index}_ACCOUNT`),
+      );
+      const accountId = requireWorkerOwnedAccountId(worker, normalized);
+      if (createdAccountIds.has(accountId)) {
+        throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_GENESIS_DUPLICATE:${accountId}`);
+      }
+      createdAccountIds.add(accountId);
+    });
+  };
+  recordGenesis(input['txs'], 'TS_ACCOUNT_WORKER_OUTBOUND_TXS');
+  recordGenesis(input['envelopeUpdates'], 'TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_UPDATES');
+  return createdAccountIds;
 };
 
 const decodeOutboundEnvelopeUpdates = (
@@ -205,6 +235,7 @@ const decodeOutboundEnvelopeUpdates = (
     'TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_UPDATES',
   ).map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}`);
+    const rawInitialAccount = row['initialAccount'];
     const normalizedAccountId = normalizeTsWorkerAccountId(
       requireString(row['accountId'], `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_ACCOUNT`),
     );
@@ -233,7 +264,17 @@ const decodeOutboundEnvelopeUpdates = (
     ].includes(type)) {
       throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_TYPE_UNKNOWN:${type}`);
     }
-    return { accountId, update: update as AccountEnvelopeUpdate };
+    const causalOrder = row['causalOrder'] === undefined
+      ? undefined
+      : requireInteger(row['causalOrder'], `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_CAUSAL_ORDER`);
+    return {
+      accountId,
+      update: update as AccountEnvelopeUpdate,
+      ...(causalOrder === undefined ? {} : { causalOrder }),
+      ...(rawInitialAccount === undefined
+        ? {}
+        : { initialAccount: requireRecord(rawInitialAccount, `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_GENESIS`) }),
+    };
   });
   return envelopeUpdates;
 };
@@ -241,7 +282,7 @@ const decodeOutboundEnvelopeUpdates = (
 const decodeOutboundTransactions = (
   worker: TsAccountWorkerState,
   input: Record<string, unknown>,
-  createdAccountIds: Set<string>,
+  createdAccountIds: ReadonlySet<string>,
 ): TsAccountWorkerOutboundPayload['txs'] => {
   const txs = requireArray(input['txs'], 'TS_ACCOUNT_WORKER_OUTBOUND_TXS').map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}`);
@@ -251,10 +292,9 @@ const decodeOutboundTransactions = (
       `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_ACCOUNT`,
     );
     const normalizedAccountId = normalizeTsWorkerAccountId(accountIdInput);
-    const accountId = rawInitialAccount !== undefined || createdAccountIds.has(normalizedAccountId)
+    const accountId = createdAccountIds.has(normalizedAccountId)
       ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
       : requireWorkerAccount(worker, normalizedAccountId);
-    if (rawInitialAccount !== undefined) createdAccountIds.add(accountId);
     const counterpartyBoardAuthority = decodeCertifiedBoard(
       row['counterpartyBoardAuthority'],
       `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_COUNTERPARTY_BOARD`,
@@ -262,6 +302,9 @@ const decodeOutboundTransactions = (
     if (counterpartyBoardAuthority && counterpartyBoardAuthority.entityId !== accountId) {
       throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_COUNTERPARTY_BOARD_ENTITY`);
     }
+    const causalOrder = row['causalOrder'] === undefined
+      ? undefined
+      : requireInteger(row['causalOrder'], `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_CAUSAL_ORDER`);
     return {
       order: requireInteger(row['order'], `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_ORDER`),
       accountId,
@@ -273,6 +316,7 @@ const decodeOutboundTransactions = (
         row['txs'],
         `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_VALUE`,
       ) as AccountTx[],
+      ...(causalOrder === undefined ? {} : { causalOrder }),
       ...(rawInitialAccount === undefined
         ? {}
         : { initialAccount: requireRecord(rawInitialAccount, `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_GENESIS`) }),
@@ -288,7 +332,7 @@ const decodeOutboundPayload = (
 ): TsAccountWorkerOutboundPayload => {
   const captureOutboundBase = input['captureOutboundBase'] === true;
   const restoreOutboundBase = input['restoreOutboundBase'] === true;
-  const createdAccountIds = new Set<string>();
+  const createdAccountIds = collectOutboundGenesisAccountIds(worker, input);
   const txs = decodeOutboundTransactions(worker, input, createdAccountIds);
   const envelopeUpdates = decodeOutboundEnvelopeUpdates(worker, input, createdAccountIds);
   const proposals = requireArray(input['proposals'], 'TS_ACCOUNT_WORKER_OUTBOUND_PROPOSALS')
@@ -336,6 +380,10 @@ const decodeOutboundPayload = (
     input['extraCertifiedBoards'],
     'TS_ACCOUNT_WORKER_OUTBOUND_EXTRA_BOARDS',
   );
+  const creditorPolicySnapshot = decodeWorkerCreditorPolicySnapshot(
+    input['creditorPolicySnapshot'],
+    'TS_ACCOUNT_WORKER_OUTBOUND_CREDITOR_POLICY',
+  );
   if (localBoardAuthority && localBoardAuthority.entityId !== worker.ownerEntityId) {
     throw new Error('TS_ACCOUNT_WORKER_OUTBOUND_LOCAL_BOARD_ENTITY');
   }
@@ -356,6 +404,7 @@ const decodeOutboundPayload = (
     jHeight: requireInteger(input['jHeight'], 'TS_ACCOUNT_WORKER_OUTBOUND_JHEIGHT'),
     ...(localBoardAuthority ? { localBoardAuthority } : {}),
     ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
+    ...(creditorPolicySnapshot ? { creditorPolicySnapshot } : {}),
     envelopeUpdates,
     txs,
     proposals,

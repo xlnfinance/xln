@@ -6,13 +6,26 @@ import {
   wrapTransformerArgs,
   type SwapFillArg,
 } from '../protocol/dispute/arguments';
-import { sanitizeOptionalDisputeArgument } from '../jurisdiction/machine/batch';
+import { J_BATCH_CONTRACT_LIMITS, sanitizeOptionalDisputeArgument } from '../jurisdiction/machine/batch';
+import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
 import type { AccountReplica, SwapOffer } from '../types/account';
 import type { PaybookEntry } from './types';
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
 const batchType = ethers.ParamType.from(BATCH_ABI);
+const MAX_CLAUSE_SECRETS = 64;
+
+const decodeCanonicalDeltaBatch = (encodedBatch: ethers.BytesLike, context: string) => {
+  try {
+    return coder.decode([batchType], encodedBatch)[0];
+  } catch (error) {
+    throw haltRuntimeFailure(
+      'DISPUTE_CANONICAL_DELTA_BATCH_INVALID',
+      `${context}:${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+};
 
 // The authenticated body owns clause positions. A retained N8 HTLC can pay
 // Alice only if her unpublished preimage reaches the finalizer arguments;
@@ -26,13 +39,17 @@ export const refreshDisputeSecretArguments = (
 ): string => {
   const previous: readonly string[] = existing === '0x' ? [] : coder.decode(['bytes[]'], existing)[0];
   let changed = false;
-  const clauses = body.transformers.map((clause, index) => {
+  const baseClauses = body.transformers.map((_, index) => previous[index] ?? '0x');
+  const clauses = [...baseClauses];
+  for (let index = 0; index < body.transformers.length; index += 1) {
+    const clause = body.transformers[index];
+    if (!clause) continue;
     const original = previous[index] ?? '0x';
-    if (String(clause.transformerAddress).toLowerCase() !== clauseEvaluator.toLowerCase()) return original;
-    const batch = coder.decode([batchType], clause.encodedBatch)[0];
+    if (String(clause.transformerAddress).toLowerCase() !== clauseEvaluator.toLowerCase()) continue;
+    const batch = decodeCanonicalDeltaBatch(clause.encodedBatch, 'dispute.refresh.secrets');
     const hashlocks = Array.from(batch.payment as readonly { hash: string }[], payment => payment.hash);
     const known = collectKnownDisputeSecretsForHashlocks(hashlocks, readEntry, counterparty);
-    if (known.length === 0) return original;
+    if (known.length === 0) continue;
     const decoded = original === '0x'
       ? { swapFills: [] as SwapFillArg[], secrets: [] as string[] }
       : coder.decode([CLAUSE_EVALUATOR_ARGS_ABI_TYPE], original)[0];
@@ -40,12 +57,28 @@ export const refreshDisputeSecretArguments = (
       give: BigInt(fill.give),
       want: BigInt(fill.want),
     }));
-    const secrets = [...new Set<string>([...decoded.secrets, ...known].map(secret => secret.toLowerCase()))];
-    changed = true;
-    return encodeClauseEvaluatorArgs(swapFills, secrets);
-  });
+    const secrets = Array.from(decoded.secrets as readonly string[], secret => secret.toLowerCase());
+    const seen = new Set(secrets);
+    let clauseChanged = false;
+    for (const candidate of known) {
+      const normalized = candidate.toLowerCase();
+      if (seen.has(normalized) || secrets.length >= MAX_CLAUSE_SECRETS) continue;
+      const trialSecrets = [...secrets, normalized];
+      const trialClauses = [...clauses];
+      trialClauses[index] = encodeClauseEvaluatorArgs(swapFills, trialSecrets);
+      const encodedTrial = wrapTransformerArgs(trialClauses);
+      const byteLength = (encodedTrial.length - 2) / 2;
+      if (byteLength > J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes) break;
+      secrets.push(normalized);
+      seen.add(normalized);
+      clauses[index] = trialClauses[index] as string;
+      clauseChanged = true;
+    }
+    if (clauseChanged) changed = true;
+  }
   if (!changed) return existing;
-  return sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.refresh.secrets').value;
+  const refreshed = sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.refresh.secrets').value;
+  return refreshed === '0x' && existing !== '0x' ? existing : refreshed;
 };
 
 export type PreFreezeSwapCandidate = Readonly<{
@@ -62,17 +95,33 @@ const hasPositiveQuantized = (offer: SwapOffer): boolean => {
   return give !== undefined && want !== undefined && give > 0n && want > 0n;
 };
 
-/** Capture pre-freeze `swap_resolve` fills from `pendingFrame` and `mempool` before dispute freeze deletes `pendingFrame`. */
+/**
+ * Capture pre-freeze `swap_resolve` fills from uncommitted txs before dispute freeze deletes `pendingFrame`.
+ * When `excludePendingFrame` is true (counterparty started with our unACKed `pendingFrame`), fills already
+ * settled in `pendingFrame` are reflected in its offdeltas and MUST NOT be matched onto remaining open offers.
+ */
 export const capturePreFreezeSwapFills = (
   account: AccountReplica,
   callerIsLeft: boolean,
+  excludePendingFrame = false,
 ): PreFreezeSwapCandidate[] => {
+  const closedInPending = new Set<string>();
+  if (excludePendingFrame) {
+    for (const tx of account.pendingFrame?.accountTxs ?? []) {
+      if (tx.type === 'swap_resolve') {
+        closedInPending.add(tx.data.offerId);
+      }
+    }
+  }
+  const sourceTxs = excludePendingFrame
+    ? (account.mempool ?? [])
+    : [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])];
   const fills = new Map<string, SwapFillArg>();
   const offers = account.state.swapOffers ?? new Map<string, SwapOffer>();
-  for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
+  for (const tx of sourceTxs) {
     if (tx.type !== 'swap_resolve') continue;
     const offerId = tx.data.offerId;
-    if (fills.has(offerId)) continue;
+    if (fills.has(offerId) || closedInPending.has(offerId)) continue;
     const offer = offers.get(offerId);
     if (!offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
     if (!hasPositiveQuantized(offer)) continue;
@@ -92,7 +141,7 @@ export const capturePreFreezeSwapFills = (
     if (give > 0n && want > 0n) fills.set(offerId, { give, want });
   }
   return Array.from(offers.values())
-    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft)
+    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft && !closedInPending.has(offer.offerId))
     .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
 };
@@ -110,7 +159,7 @@ export const buildStartedExitSwapArguments = (
   let hasNonZero = false;
   const clauses = body.transformers.map(clause => {
     if (String(clause.transformerAddress).toLowerCase() !== evaluator) return '0x';
-    const batch = coder.decode([batchType], clause.encodedBatch)[0];
+    const batch = decodeCanonicalDeltaBatch(clause.encodedBatch, 'dispute.started_exit.swaps');
     const swaps = Array.from(batch.swap as readonly {
       flags: bigint | number;
       addDeltaIndex: bigint;
@@ -165,7 +214,7 @@ export const collectKnownProofBodyPaymentRevealSecrets = (
   const now = BigInt(Math.max(0, Math.floor(nowSec)));
   for (const clause of body.transformers) {
     if (String(clause.transformerAddress).toLowerCase() !== evaluator) continue;
-    const batch = coder.decode([batchType], clause.encodedBatch)[0];
+    const batch = decodeCanonicalDeltaBatch(clause.encodedBatch, 'dispute.payment_reveals');
     const payments = Array.from(batch.payment as readonly { revealedUntilTimestamp: bigint; hash: string }[]);
     for (const payment of payments) {
       if (BigInt(payment.revealedUntilTimestamp) < now) continue;

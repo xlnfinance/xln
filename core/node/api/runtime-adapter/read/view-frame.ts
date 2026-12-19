@@ -1,4 +1,5 @@
 import { toEntityId } from '../../../../protocol/identity';
+import { evaluateAccountCreditorPolicy } from '../../../../account/credit-policy';
 import type { EntityReplica } from '../../../../entity/types';
 
 import type { StorageHead } from '../../../storage/types';
@@ -8,6 +9,7 @@ import type { RuntimeAdapterEntitySummary, RuntimeAdapterReadQuery } from '../ty
 import {
   assertRequestedHeightAvailable,
   envHeight,
+  findReplica,
   isHubState,
   jurisdictionSummary,
   listEntitySummaries,
@@ -165,7 +167,13 @@ export const projectViewFrame = async (
   if (bookQuery.cursor) storedQuery.booksCursor = bookQuery.cursor;
   if (query?.booksPage !== undefined) storedQuery.booksPage = query.booksPage;
   const stored = await loadViewPageForHeight(ctx, activeEntityId, height, isCurrentHeight, storedQuery);
-  const compactStored = compactViewPageForRemote(activeEntityId, stored);
+  const liveReplica = isCurrentHeight ? findReplica(ctx.env, activeEntityId) : undefined;
+  const compactStored = compactViewPageForRemote(
+    activeEntityId,
+    stored,
+    {},
+    liveReplica ? (counterpartyId) => evaluateAccountCreditorPolicy(liveReplica.state, counterpartyId) : undefined,
+  );
   const storedJurisdiction = jurisdictionSummary(compactStored.core.config?.jurisdiction);
   const summary = entities.find((entity) => toEntityId(entity.entityId) === activeEntityId) ?? {
     entityId: activeEntityId,

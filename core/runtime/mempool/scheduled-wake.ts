@@ -20,6 +20,7 @@ import {
 } from '../../entity/consensus/leader';
 import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
+import { resolvePendingBoardHandoverAuthorityReplica } from '../../entity/consensus/proposal/policy';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -135,12 +136,16 @@ export const collectDueScheduledWakeJobs = (
  * The vote this replica signs against the current leader once its work has waited a full timeout.
  * A signed vote is final: that seat never signs in the abandoned view again.
  */
-const pendingLeaderTimeout = (replica: EntityReplica): { body: EntityLeaderTimeoutVoteBody; dueAt: number } | null => {
+const pendingLeaderTimeout = (
+  env: RuntimeReplica,
+  replica: EntityReplica,
+): { body: EntityLeaderTimeoutVoteBody; dueAt: number } | null => {
+  const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
   const votes = replica.leaderVotes;
-  const leads = isReplicaProposalLeader(replica);
+  const leads = isReplicaProposalLeader(authorityReplica);
   if ((leads && !votes?.size) || !hasEntityLeaderWork(replica)) return null;
-  const body = buildReplicaLeaderVoteBody(replica);
-  const { config } = replica.state;
+  const body = buildReplicaLeaderVoteBody(authorityReplica);
+  const { config } = authorityReplica.state;
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.
   const others = config.validators.filter(signerId => signerId.toLowerCase() !== body.previousLeaderId);
@@ -156,8 +161,8 @@ const pendingLeaderTimeout = (replica: EntityReplica): { body: EntityLeaderTimeo
   };
 };
 
-const nextReplicaDeadline = (replica: EntityReplica): number | null => {
-  const leaderTimeout = pendingLeaderTimeout(replica)?.dueAt ?? Infinity;
+const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
+  const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   if (!isReplicaProposalLeader(replica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
   let next = Math.min(leaderTimeout, earliestDerivedDeadline(replica.state) ?? Infinity);
   for (const hook of replica.state.crontabState?.hooks?.values() ?? []) {
@@ -179,7 +184,7 @@ const refreshReplica = (env: RuntimeReplica, replica: EntityReplica): void => {
   index.replicas.set(key, replica);
   const generation = (index.generations.get(key) ?? 0) + 1;
   index.generations.set(key, generation);
-  const dueAt = nextReplicaDeadline(replica);
+  const dueAt = nextReplicaDeadline(env, replica);
   if (dueAt !== null) {
     heapPush(index.heap, {
       dueAt,
@@ -262,7 +267,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const key = replicaKey(entry.entityId, entry.signerId);
     const replica = index.replicas.get(key);
     if (!replica || queued.has(key)) continue;
-    const leaderTimeout = pendingLeaderTimeout(replica);
+    const leaderTimeout = pendingLeaderTimeout(env, replica);
     const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
     if (!timedOut && !isReplicaProposalLeader(replica)) {
       refreshReplica(env, replica);

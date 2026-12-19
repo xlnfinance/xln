@@ -1,5 +1,8 @@
 import { getSignerAddress, signAccountFrame, verifyAccountSignature } from '../../account/crypto';
 import { deriveAccountWatchSeed, normalizeAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
+import { getBookOrder, getBookSideLevels } from '../../books/swap';
+import { getSwapPairOrientation, getTokenInfo } from '../../account/utils';
+import type { ObservedMarketQuoteBookRecord, ObservedMarketQuoteOrderRecord } from '../../account/credit-policy/types';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   accountStateDomainFromJurisdiction,
@@ -373,6 +376,75 @@ export const buildSignedEntityCommand = (
   };
 };
 
+const extractObservedQuotesFromLocalHub = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  counterpartyId: string,
+): Record<string, ObservedMarketQuoteBookRecord> | undefined => {
+  if (state.orderbookExt) return undefined;
+  const targetJurisdiction = state.config.jurisdiction;
+  if (!targetJurisdiction) return undefined;
+  const targetDomain = accountStateDomainFromJurisdiction(targetJurisdiction);
+  const debtorLower = counterpartyId.trim().toLowerCase();
+  const replicas = [...(env.state?.eReplicas?.values() ?? [])];
+  const hubReplica = replicas.find(replica => {
+    const candidate = replica.state;
+    if (!candidate.orderbookExt || candidate.orderbookExt.books.size === 0) return false;
+    if (!candidate.config.jurisdiction) return false;
+    return sameAccountStateDomain(accountStateDomainFromJurisdiction(candidate.config.jurisdiction), targetDomain);
+  });
+  if (!hubReplica?.state.orderbookExt) return undefined;
+  const ext = hubReplica.state.orderbookExt;
+  const placedMap = hubReplica.state.orderQuotePlacedAt;
+  const snapshot: Record<string, ObservedMarketQuoteBookRecord> = {};
+  const extractSide = (
+    pairId: string,
+    book: NonNullable<ReturnType<typeof ext.books.get>>,
+    side: 0 | 1,
+  ): ObservedMarketQuoteOrderRecord[] => {
+    const out: ObservedMarketQuoteOrderRecord[] = [];
+    for (const level of getBookSideLevels(book, side, 64)) {
+      for (const orderId of level.orderIds) {
+        if (out.length >= 64) return out;
+        const order = getBookOrder(book, orderId);
+        if (!order || order.qtyLots <= 0n || level.priceTicks <= 0n) continue;
+        const owner = order.ownerId.trim().toLowerCase();
+        if (!owner || owner === debtorLower || orderId.trim().toLowerCase().startsWith(`${debtorLower}:`)) continue;
+        const placedAt = placedMap?.[pairId]?.[orderId] ?? 0;
+        if (!Number.isSafeInteger(placedAt) || placedAt <= 0) continue;
+        out.push({
+          orderId,
+          ownerId: owner,
+          priceTicks: level.priceTicks.toString(),
+          qtyLots: order.qtyLots.toString(),
+          placedAt,
+        });
+      }
+    }
+    return out;
+  };
+  for (const [pairId, book] of ext.books.entries()) {
+    if (pairId.startsWith('cross:')) continue;
+    const parts = pairId.split('/');
+    if (parts.length !== 2) continue;
+    const [a, b] = parts.map(Number);
+    if (!a || !b || !Number.isSafeInteger(a) || !Number.isSafeInteger(b)) continue;
+    const { baseTokenId, quoteTokenId } = getSwapPairOrientation(a, b);
+    const dims = ext.pairDimensions.get(pairId);
+    const bids = extractSide(pairId, book, 0);
+    const asks = extractSide(pairId, book, 1);
+    if (bids.length === 0 && asks.length === 0) continue;
+    snapshot[pairId] = {
+      pairId,
+      baseTokenDecimals: dims?.baseTokenDecimals ?? getTokenInfo(baseTokenId).decimals,
+      quoteTokenDecimals: dims?.quoteTokenDecimals ?? getTokenInfo(quoteTokenId).decimals,
+      bids,
+      asks,
+    };
+  }
+  return Object.keys(snapshot).length > 0 ? snapshot : undefined;
+};
+
 const materializeLocallyAuthoredEntityTx = (
   env: EntityRuntimeContext,
   state: EntityState,
@@ -385,6 +457,11 @@ const materializeLocallyAuthoredEntityTx = (
       route: tx.data.route,
     });
     return { ...tx, data: { ...tx.data, route } };
+  }
+  if (tx.type === 'setAccountCreditPolicy') {
+    if (tx.data.observedQuotes !== undefined || state.orderbookExt) return tx;
+    const observedQuotes = extractObservedQuotesFromLocalHub(env, state, tx.data.counterpartyEntityId);
+    return observedQuotes ? { ...tx, data: { ...tx.data, observedQuotes } } : tx;
   }
   if (tx.type !== 'openAccount') return tx;
   const jurisdiction = state.config?.jurisdiction;

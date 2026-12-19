@@ -36,6 +36,7 @@ import {
 
 const DEPOSITORY_IFACE = Depository__factory.createInterface();
 const HANKO_BATCH_TOPIC = DEPOSITORY_IFACE.getEvent('HankoBatchProcessed').topicHash.toLowerCase();
+const PROCESS_BATCH_SELECTOR = DEPOSITORY_IFACE.getFunction('processBatch')!.selector.toLowerCase();
 const MAX_PROOF_DESCENDANTS = 256;
 const HUB_ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
 const NON_ZERO_BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
@@ -82,15 +83,15 @@ const matchesDomain = (jurisdiction: unknown, expected: AccountStateDomain): boo
   }
 };
 
-const parseConfiguredHubIds = (raw?: string): ReadonlySet<string> | null => {
+export const parseConfiguredHubIds = (raw?: string): ReadonlySet<string> | null => {
   if (raw === undefined) return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return new Set<string>();
   const ids = trimmed
     .split(',')
     .map(entry => entry.trim().toLowerCase())
     .filter(Boolean);
-  if (ids.length === 0) return null;
+  if (ids.length === 0) return new Set<string>();
   for (const id of ids) {
     if (!HUB_ENTITY_ID_PATTERN.test(id)) {
       throw new RuntimeAdapterError('E_BAD_QUERY', `reserve hubIds entry invalid: ${id}`);
@@ -314,18 +315,30 @@ export async function readReservePage(
   const items: RuntimeAdapterReservePageItem[] = [];
   for (const log of range.logs) {
     if (log.blockNumber > toHeight || String(log.topics[0] ?? '').toLowerCase() !== HANKO_BATCH_TOPIC) continue;
-    const tx = (await send('eth_getTransactionByHash', [log.transactionHash])) as { to?: unknown; input?: unknown; blockHash?: unknown } | null;
+    const tx = (await send('eth_getTransactionByHash', [log.transactionHash])) as {
+      hash?: unknown;
+      transactionIndex?: unknown;
+      to?: unknown;
+      input?: unknown;
+      blockHash?: unknown;
+    } | null;
     if (
       !tx ||
+      typeof tx.hash !== 'string' ||
+      tx.hash.toLowerCase() !== log.transactionHash.toLowerCase() ||
+      typeof tx.transactionIndex !== 'string' ||
+      !/^0x[0-9a-fA-F]+$/.test(tx.transactionIndex) ||
+      Number(BigInt(tx.transactionIndex)) !== log.transactionIndex ||
       typeof tx.input !== 'string' ||
       typeof tx.blockHash !== 'string' ||
-      String(tx.blockHash).toLowerCase() !== log.blockHash.toLowerCase() ||
+      tx.blockHash.toLowerCase() !== log.blockHash.toLowerCase() ||
       !(tx.to === null || (typeof tx.to === 'string' && /^0x[0-9a-fA-F]{40}$/.test(tx.to)))
     ) {
       throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_TX_UNAVAILABLE:${log.transactionHash}`, true);
     }
     const direct = typeof tx.to === 'string' && tx.to.toLowerCase() === depository;
     if (!direct) continue;
+    if (!tx.input.toLowerCase().startsWith(PROCESS_BATCH_SELECTOR)) continue;
     let encodedBatch: string;
     try { encodedBatch = String(DEPOSITORY_IFACE.decodeFunctionData('processBatch', tx.input)[1]).toLowerCase(); }
     catch { throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`); }

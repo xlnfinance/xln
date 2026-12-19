@@ -69,6 +69,13 @@ const buildStorageOuterPerf = (
   outerTotal: finishedAt - marks.startedAt,
 });
 
+const isStorageOperationStillRunning = (error: unknown): boolean =>
+  error instanceof RuntimeStorageWriteTimeoutError ||
+  (typeof error === 'object' &&
+    error !== null &&
+    'operationStillRunning' in error &&
+    Boolean((error as { operationStillRunning?: unknown }).operationStillRunning));
+
 class RuntimeFrameStorageError extends Error {
   readonly operationStillRunning: boolean;
 
@@ -81,12 +88,7 @@ class RuntimeFrameStorageError extends Error {
       cause,
     });
     this.name = 'RuntimeFrameStorageError';
-    this.operationStillRunning =
-      cause instanceof RuntimeStorageWriteTimeoutError ||
-      (typeof cause === 'object' &&
-        cause !== null &&
-        'operationStillRunning' in cause &&
-        Boolean((cause as { operationStillRunning?: unknown }).operationStillRunning));
+    this.operationStillRunning = isStorageOperationStillRunning(cause);
     if (cause instanceof Error && cause.stack && this.stack) {
       this.stack = `${this.stack}\nCaused by: ${cause.stack}`;
     }
@@ -174,7 +176,12 @@ type PersistRuntimeEnvironmentOptions = {
   entityContexts: Map<string, EntityInfraContext>;
   outerMarks: StorageOuterPerfMarks;
   frameState: FrameSaveState;
+  forceMaterialize?: boolean | undefined;
 };
+
+export type SaveEnvToDbOptions = Readonly<{
+  forceMaterialize?: boolean | undefined;
+}>;
 
 const persistRuntimeEnvironment = async (
   options: PersistRuntimeEnvironmentOptions,
@@ -212,6 +219,7 @@ const persistRuntimeEnvironment = async (
         entityContexts,
         inProcessInfraValidated: true,
         stopStaleWriterOnHeadAhead: runtimeIsBrowser && !env.scenarioMode,
+        ...(options.forceMaterialize === undefined ? {} : { forceMaterialize: options.forceMaterialize }),
         ...(currentFrameInput === undefined ? {} : { currentFrameInput }),
         ...(currentFrameOutputs === undefined
           ? {}
@@ -240,7 +248,7 @@ const resolveCommitStatusAfterFailure = async (
   identity: StorageAuthoritativeFrameIdentity | undefined,
   error: unknown,
 ): Promise<RuntimeFrameCommitStatus> => {
-  if (error instanceof RuntimeStorageWriteTimeoutError) return 'unknown';
+  if (isStorageOperationStillRunning(error)) return 'unknown';
   try {
     return await resolveAuthoritativeFrameCommitStatus(deps, env, identity);
   } catch (probeError) {
@@ -307,6 +315,7 @@ const saveRuntimeEnvironment = async (
   currentFrameInput: RuntimeInput | undefined,
   currentFrameOutputs: RoutedEntityInput[] | undefined,
   entityContexts: Map<string, EntityInfraContext>,
+  saveOptions?: SaveEnvToDbOptions,
 ): Promise<RuntimeStorageSaveOutcome> => {
   const outerStartedAt = getPerfMs();
   if (readRuntimeMetadata(env, ENV_REPLAY_MODE_KEY) === true) {
@@ -324,6 +333,7 @@ const saveRuntimeEnvironment = async (
       entityContexts,
       outerMarks,
       frameState,
+      ...(saveOptions?.forceMaterialize === undefined ? {} : { forceMaterialize: saveOptions.forceMaterialize }),
     });
   } catch (error) {
     return await throwRuntimeStorageFailure(
@@ -355,6 +365,7 @@ export const createRuntimeStorageCommitApi = (
     currentFrameInput: RuntimeInput | undefined,
     currentFrameOutputs: RoutedEntityInput[] | undefined,
     entityContexts: Map<string, EntityInfraContext>,
+    saveOptions?: SaveEnvToDbOptions,
   ) =>
     saveRuntimeEnvironment(
       deps,
@@ -362,5 +373,6 @@ export const createRuntimeStorageCommitApi = (
       currentFrameInput,
       currentFrameOutputs,
       entityContexts,
+      saveOptions,
     ),
 });

@@ -158,6 +158,7 @@ const applyInbound = async (
     input.finalizedJHeight,
     jClaims.store,
     certifiedBoards,
+    input.creditorPolicySnapshot,
   );
   assertIncreasingOrders(input.inputs, 'TS_ACCOUNT_WORKER_INBOUND_ORDER');
   const effects: TsAccountWorkerEffect[] = [];
@@ -210,6 +211,61 @@ const applyOutboundEnvelopeUpdates = (
   for (const item of input.envelopeUpdates) {
     applyAccountEnvelopeUpdate(workspace.forWrite(item.accountId), item.update);
   }
+};
+
+const applyOutboundStage = async (
+  context: AccountConsensusContext,
+  input: TsAccountWorkerOutboundPayload,
+  workspace: PhaseWorkspace,
+  jClaims: WorkerJClaimAttempt,
+): Promise<TsAccountWorkerEffect[]> => {
+  const hasCausalOrder =
+    input.envelopeUpdates.some(item => item.causalOrder !== undefined)
+    || input.txs.some(item => item.causalOrder !== undefined);
+  if (!hasCausalOrder) {
+    applyOutboundEnvelopeUpdates(input, workspace);
+    return applyOutboundTxs(context, input, workspace, jClaims);
+  }
+  assertIncreasingOrders(input.txs, 'TS_ACCOUNT_WORKER_OUTBOUND_TX_ORDER');
+  type Step =
+    | Readonly<{ kind: 'envelope'; sortKey: number; seq: number; item: TsAccountWorkerOutboundPayload['envelopeUpdates'][number] }>
+    | Readonly<{ kind: 'tx'; sortKey: number; seq: number; txIndex: number; item: TsAccountWorkerOutboundPayload['txs'][number] }>;
+  const steps: Step[] = [
+    ...input.envelopeUpdates.map((item, seq) => ({
+      kind: 'envelope' as const,
+      sortKey: item.causalOrder ?? seq,
+      seq,
+      item,
+    })),
+    ...input.txs.map((item, txIndex) => ({
+      kind: 'tx' as const,
+      sortKey: item.causalOrder ?? (input.envelopeUpdates.length + txIndex),
+      seq: input.envelopeUpdates.length + txIndex,
+      txIndex,
+      item,
+    })),
+  ];
+  steps.sort((left, right) => left.sortKey - right.sortKey || left.seq - right.seq);
+  const effects: Array<TsAccountWorkerEffect | undefined> = Array.from({ length: input.txs.length });
+  for (const step of steps) {
+    if (step.kind === 'envelope') {
+      applyAccountEnvelopeUpdate(workspace.forWrite(step.item.accountId), step.item.update);
+    } else {
+      const result: HandleAccountInputResult = await applyAccountInput(
+        context,
+        workspace.forWrite(step.item.accountId),
+        { kind: 'enqueue', txs: [...step.item.txs] },
+      );
+      if (result.ok) jClaims.absorb(result.accountJClaimNodeChanges);
+      effects[step.txIndex] = {
+        phase: 'outbound-enqueue',
+        order: step.item.order,
+        accountId: step.item.accountId,
+        result,
+      };
+    }
+  }
+  return effects.filter((effect): effect is TsAccountWorkerEffect => effect !== undefined);
 };
 
 const applyOutboundProposals = async (
@@ -312,19 +368,28 @@ const isPureOutboundRestore = (input: TsAccountWorkerPhasePayload): boolean =>
   && input.txs.length === 0
   && input.proposals.length === 0;
 
+const collectPhaseInitialAccounts = (
+  input: TsAccountWorkerPhasePayload,
+): Map<string, Record<string, unknown>> =>
+  input.phase === 'inbound'
+    ? new Map(input.inputs.flatMap(row => row.initialAccount === undefined
+      ? []
+      : [[row.accountId, row.initialAccount] as const]))
+    : new Map([
+        ...input.envelopeUpdates.flatMap(row => row.initialAccount === undefined
+          ? []
+          : [[row.accountId, row.initialAccount] as const]),
+        ...input.txs.flatMap(row => row.initialAccount === undefined
+          ? []
+          : [[row.accountId, row.initialAccount] as const]),
+      ]);
+
 const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promise<TsAccountWorkerPhaseResult> => {
   const input = decodeWorkerPhasePayload(worker, value);
   const startedAt = getPerfMs();
   const operationsBefore = snapshotOpCounters();
   const cpuStartedAt = readThreadCpuUsage();
-  const initialAccounts = input.phase === 'inbound'
-    ? new Map(input.inputs.flatMap(row => row.initialAccount === undefined
-      ? []
-      : [[row.accountId, row.initialAccount] as const]))
-    : new Map(input.txs.flatMap(row => row.initialAccount === undefined
-      ? []
-      : [[row.accountId, row.initialAccount] as const]));
-  const workspace = createWorkspace(worker, initialAccounts);
+  const workspace = createWorkspace(worker, collectPhaseInitialAccounts(input));
   const jClaims = createWorkerJClaimAttempt(worker.jClaimNodes);
   const certifiedBoards = phaseCertifiedBoards(input);
   let transitionUs = 0;
@@ -338,25 +403,14 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
   } else {
     applyOutboundBaseTransition(worker, input);
-    const transitionStartedAt = getPerfMs();
-    applyOutboundEnvelopeUpdates(input, workspace);
-    const admissions = await applyOutboundTxs(
-      createWorkerConsensusContext(
-        worker, input.timestamp, input.jHeight, jClaims.store, certifiedBoards,
-      ),
-      input,
-      workspace,
-      jClaims,
+    const outboundContext = createWorkerConsensusContext(
+      worker, input.timestamp, input.jHeight, jClaims.store, certifiedBoards, input.creditorPolicySnapshot,
     );
+    const transitionStartedAt = getPerfMs();
+    const admissions = await applyOutboundStage(outboundContext, input, workspace, jClaims);
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
     const proposalStartedAt = getPerfMs();
-    const proposals = await applyOutboundProposals(
-      createWorkerConsensusContext(
-        worker, input.timestamp, input.jHeight, jClaims.store, certifiedBoards,
-      ),
-      input,
-      workspace,
-    );
+    const proposals = await applyOutboundProposals(outboundContext, input, workspace);
     proposalUs = Math.round((getPerfMs() - proposalStartedAt) * 1_000);
     effects = [...admissions, ...proposals.effects];
     skippedProposals = proposals.skippedProposals;

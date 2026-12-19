@@ -11,11 +11,7 @@ export async function fundFromHubUi(
   await page.getByTestId('manage-assets').click();
   await page.getByRole('button', { name: token, exact: true }).click();
   await page.getByTestId('faucet-amount').fill(amount);
-  // The hub's opening credit covers dollars only, and may still be on its way.
-  if (token === 'WETH') {
-    await page.getByRole('button', { name: '0% collateral', exact: true }).click();
-    await page.getByTestId('receive-spectrum-confirm').click();
-  }
+  // The signed multi-asset opening must cover this payment without a limit increase.
   await expect(page.getByTestId('faucet-offchain')).toBeEnabled({ timeout: 15_000 });
   const [response] = await Promise.all([
     page.waitForResponse(

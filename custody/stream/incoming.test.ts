@@ -116,3 +116,36 @@ test('incoming SSE caps concurrent streams per user and releases on abort', asyn
     store.close();
   }
 });
+
+test('10.4 incoming SSE enforces global concurrent stream cap across distinct users', async () => {
+  const store = new CustodyStore(':memory:');
+  const opened: Array<{ controller: AbortController; response: Response }> = [];
+  try {
+    const url = new URL('/api/incoming?after=0', 'http://localhost');
+    for (let userIndex = 0; userIndex < 64; userIndex += 1) {
+      const addr = `0x${(userIndex + 100).toString(16).padStart(40, '0')}`;
+      const session = store.openWalletSession(addr, `global-token-${userIndex}`);
+      for (let streamIndex = 0; streamIndex < 4; streamIndex += 1) {
+        const controller = new AbortController();
+        const response = incomingStream(new Request(url, { signal: controller.signal }), store, session);
+        expect(response.status).toBe(200);
+        opened.push({ controller, response });
+      }
+    }
+    const overflowSession = store.openWalletSession(`0x${(999).toString(16).padStart(40, '0')}`, 'global-overflow');
+    expect(incomingStream(new Request(url), store, overflowSession).status).toBe(429);
+
+    const released = opened.pop()!;
+    released.controller.abort();
+    await released.response.body?.cancel();
+    const admitted = incomingStream(new Request(url), store, overflowSession);
+    expect(admitted.status).toBe(200);
+    await admitted.body?.cancel();
+  } finally {
+    for (const item of opened) {
+      item.controller.abort();
+      await item.response.body?.cancel();
+    }
+    store.close();
+  }
+});

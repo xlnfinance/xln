@@ -17,10 +17,10 @@ use xln_rscore_engine::{
 use xln_rscore_entity_kernel::{
     AdmittedLocalEntityTx, ConsensusMode, DeterministicContext, DirectPaymentEntityTx,
     EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
-    EntityLeaderState, EntityStateSlice, JurisdictionScope, LocalEntityControlTx,
-    LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate, ResidentEntityError,
-    ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult, apply_entity_kernel,
-    apply_resident_entity_round,
+    EntityKernelOutput, EntityLeaderState, EntityStateSlice, JurisdictionScope,
+    LocalEntityControlTx, LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate,
+    ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult,
+    apply_entity_kernel, apply_resident_entity_round,
 };
 
 const SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
@@ -315,6 +315,141 @@ fn ack_row(hub: &EntityId, peer: &EntityId) -> AccountInputRow {
             }),
         },
     }
+}
+
+fn account_state_with_out_capacity(
+    first: &EntityId,
+    second: &EntityId,
+    out_capacity: u64,
+) -> AccountState {
+    let (left, right) = if first < second {
+        (first.clone(), second.clone())
+    } else {
+        (second.clone(), first.clone())
+    };
+    let limit = BigInt::from(out_capacity);
+    let deltas = [1, 2]
+        .into_iter()
+        .map(|token_id| {
+            Delta::new(
+                TokenId::new(token_id).expect("token"),
+                BigInt::from(0),
+                BigInt::from(0),
+                BigInt::from(0),
+                limit.clone(),
+                limit.clone(),
+                BigInt::from(0),
+                BigInt::from(0),
+                BigInt::from(0),
+                BigInt::from(0),
+            )
+            .expect("delta")
+        })
+        .collect();
+    AccountState::new(
+        AccountIdentity::new(
+            domain(),
+            left,
+            right,
+            WatchSeed::parse(&format!("0x{}", "99".repeat(32))).expect("watch seed"),
+        )
+        .expect("account identity"),
+        AccountDisputeConfig::new(10, 10).expect("dispute config"),
+        deltas,
+    )
+    .expect("account state")
+}
+
+fn direct_payment(hub: &EntityId, peer: &EntityId, amount: u64) -> AdmittedLocalEntityTx {
+    AdmittedLocalEntityTx {
+        signer_id: HUB_SIGNER.to_string(),
+        board_epoch: 1,
+        tx: LocalEntityTx::Financial(LocalEntityFinancialTx::DirectPayment(
+            DirectPaymentEntityTx {
+                target_entity_id: peer.to_string(),
+                token_id: token(1),
+                amount: BigInt::from(amount),
+                route: vec![hub.to_string(), peer.to_string()],
+                description: None,
+                delivery_mode: DeliveryMode::Direct,
+                trusted_gateway_entity_id: None,
+            },
+        )),
+    }
+}
+
+/// One multi-leg `ResidentEntityOperation::Local` mirrors TS
+/// `applyAtomicCommandTxs` (`txs.length > 1` -> `atomicCommand = true`):
+/// capacity shortfall on the second leg rejects the whole command with no
+/// committed Account mutation, while a standalone 1-leg `directPayment`
+/// preserves `PaymentFailed`.
+#[test]
+fn multi_leg_direct_payment_rejects_atomically_while_single_leg_emits_payment_failed() {
+    let hub = entity(&identity(HUB_SIGNER));
+    let peer = entity(&identity("reject-atomic-capacity-peer"));
+    let seed = || AccountSeed {
+        account_id: AccountId::from_bytes(*peer.as_bytes()),
+        replica: AccountReplica::new(
+            hub.clone(),
+            account_state_with_out_capacity(&hub, &peer, 100),
+        )
+        .expect("replica"),
+        consensus: None,
+    };
+    let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
+    state.known_accounts.insert(peer.to_string());
+
+    // 2-leg command (70 + 70) against out_capacity = 100 rejects atomically.
+    let mut accounts = engine(vec![seed()]);
+    let root_before = accounts.accounts_root();
+    let multi = run_round(
+        &mut accounts,
+        &hub,
+        state.clone(),
+        Vec::new(),
+        vec![ResidentEntityOperation::Local(vec![
+            direct_payment(&hub, &peer, 70),
+            direct_payment(&hub, &peer, 70),
+        ])],
+    );
+    assert!(
+        matches!(
+            &multi,
+            Err(ResidentEntityError::LocalCommandRejected {
+                operation_index: 0,
+                kind: "directPayment",
+                detail,
+            }) if detail.contains("OUTBOUND_CAPACITY_INSUFFICIENT")
+        ),
+        "expected atomic OUTBOUND_CAPACITY_INSUFFICIENT reject, got {:?}",
+        multi.err()
+    );
+    assert_eq!(accounts.accounts_root(), root_before);
+
+    // 1-leg command (110) against out_capacity = 100 emits PaymentFailed.
+    let mut accounts = engine(vec![seed()]);
+    let root_before = accounts.accounts_root();
+    let single = run_round(
+        &mut accounts,
+        &hub,
+        state,
+        Vec::new(),
+        vec![ResidentEntityOperation::Local(vec![direct_payment(
+            &hub, &peer, 110,
+        )])],
+    )
+    .expect("standalone 1-leg directPayment over capacity must emit PaymentFailed");
+    assert!(single.outputs.contains(&EntityKernelOutput::PaymentFailed {
+        entity_id: hub.to_string(),
+        target_entity_id: peer.to_string(),
+        token_id: 1,
+        amount: BigInt::from(110),
+        reason: "insufficient_capacity".into(),
+    }));
+    assert!(single.outbound.admissions.is_empty());
+    assert!(single.outbound.proposals.is_empty());
+    assert_eq!(single.outbound.accounts_root, root_before);
+    assert_eq!(accounts.accounts_root(), root_before);
 }
 
 /// Signer queue [valid, malformed, valid]: the kernel returns the typed reject

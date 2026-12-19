@@ -507,45 +507,11 @@ export class TsAccountWorkerCoordinator {
     }
   }
 
-  /** Inbound Account stage for exactly one Entity frame. */
-  async applyAccountInputs(input: TsApplyAccountInputsRequest): Promise<TsAccountWorkerBatchResult> {
-    const frameId = requireWorkerFrameId(input.frameId);
-    const expectedAccountsRoot = input.expectedAccountsRoot.trim().toLowerCase();
-    if (!/^0x[0-9a-f]{64}$/.test(expectedAccountsRoot)) {
-      throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_INVALID:${input.expectedAccountsRoot}`);
-    }
-    requireWorkerInteger(input.entityTimestamp, 'TS_ACCOUNT_WORKER_INBOUND_TIMESTAMP_INVALID');
-    requireWorkerInteger(input.finalizedJHeight, 'TS_ACCOUNT_WORKER_INBOUND_JHEIGHT_INVALID');
-    this.#assertUsable();
-    if (this.#openFrameId !== null) {
-      throw new Error(`TS_ACCOUNT_WORKER_FRAME_ALREADY_OPEN:${this.#openFrameId}`);
-    }
-    let restorePrevious = false;
-    if (
-      expectedAccountsRoot === this.#candidateBaseRoot
-      && this.#candidateBaseSnapshot !== null
-      && (
-        this.#candidateFrameId !== null
-        || expectedAccountsRoot !== this.#rootTree.root
-      )
-    ) {
-      restorePrevious = true;
-      this.#rootTree.restore(this.#candidateBaseSnapshot);
-      this.#candidateFrameId = null;
-      this.#lastAttemptContext = null;
-    } else if (expectedAccountsRoot === this.#rootTree.root) {
-      this.#candidateBaseRoot = expectedAccountsRoot;
-      this.#candidateBaseSnapshot = this.#rootTree.snapshot();
-      this.#candidateWorkerIndexes.clear();
-      this.#candidateFrameId = null;
-      this.#lastAttemptContext = null;
-    } else {
-      throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_MISMATCH:${expectedAccountsRoot}:${this.#rootTree.root}`);
-    }
-    this.#attemptTouchedWorkerIndexes.clear();
-    this.#outboundBaseRootSnapshot = null;
-    this.#outboundCapturedWorkerIndexes.clear();
-    this.#outboundDispatchedWorkerIndexes.clear();
+  #buildInboundDispatches(
+    frameId: string,
+    input: TsApplyAccountInputsRequest,
+    restorePrevious: boolean,
+  ): { dispatches: PhaseDispatch[]; dispatchWorkerIndexes: Set<number> } {
     const buckets = Array.from({ length: this.#workerCount }, () =>
       [] as Array<{
         order: number;
@@ -592,10 +558,51 @@ export class TsAccountWorkerCoordinator {
             ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
             ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
             ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
+            ...(input.creditorPolicySnapshot ? { creditorPolicySnapshot: input.creditorPolicySnapshot } : {}),
             inputs,
           },
         };
       });
+    return { dispatches, dispatchWorkerIndexes };
+  }
+
+  /** Inbound Account stage for exactly one Entity frame. */
+  async applyAccountInputs(input: TsApplyAccountInputsRequest): Promise<TsAccountWorkerBatchResult> {
+    const frameId = requireWorkerFrameId(input.frameId);
+    const expectedAccountsRoot = input.expectedAccountsRoot.trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(expectedAccountsRoot)) {
+      throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_INVALID:${input.expectedAccountsRoot}`);
+    }
+    requireWorkerInteger(input.entityTimestamp, 'TS_ACCOUNT_WORKER_INBOUND_TIMESTAMP_INVALID');
+    requireWorkerInteger(input.finalizedJHeight, 'TS_ACCOUNT_WORKER_INBOUND_JHEIGHT_INVALID');
+    this.#assertUsable();
+    if (this.#openFrameId !== null) {
+      throw new Error(`TS_ACCOUNT_WORKER_FRAME_ALREADY_OPEN:${this.#openFrameId}`);
+    }
+    let restorePrevious = false;
+    if (
+      expectedAccountsRoot === this.#candidateBaseRoot
+      && this.#candidateBaseSnapshot !== null
+      && (this.#candidateFrameId !== null || expectedAccountsRoot !== this.#rootTree.root)
+    ) {
+      restorePrevious = true;
+      this.#rootTree.restore(this.#candidateBaseSnapshot);
+      this.#candidateFrameId = null;
+      this.#lastAttemptContext = null;
+    } else if (expectedAccountsRoot === this.#rootTree.root) {
+      this.#candidateBaseRoot = expectedAccountsRoot;
+      this.#candidateBaseSnapshot = this.#rootTree.snapshot();
+      this.#candidateWorkerIndexes.clear();
+      this.#candidateFrameId = null;
+      this.#lastAttemptContext = null;
+    } else {
+      throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_MISMATCH:${expectedAccountsRoot}:${this.#rootTree.root}`);
+    }
+    this.#attemptTouchedWorkerIndexes.clear();
+    this.#outboundBaseRootSnapshot = null;
+    this.#outboundCapturedWorkerIndexes.clear();
+    this.#outboundDispatchedWorkerIndexes.clear();
+    const { dispatches, dispatchWorkerIndexes } = this.#buildInboundDispatches(frameId, input, restorePrevious);
     const result = await this.#runPhase(dispatches, true, input.inputs.length, false);
     for (const workerIndex of dispatchWorkerIndexes) this.#attemptTouchedWorkerIndexes.add(workerIndex);
     this.#openFrameId = frameId;
@@ -624,13 +631,19 @@ export class TsAccountWorkerCoordinator {
       const workerIndex = this.#outboundWorkerIndex(accountId);
       const bucket = envelopeUpdateBuckets[workerIndex];
       if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_ENVELOPE_BUCKET_MISSING:${workerIndex}`);
-      bucket.push({ accountId, update: item.update });
+      bucket.push({
+        accountId,
+        update: item.update,
+        ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
+        ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
+      });
     }
     const txBuckets = Array.from({ length: this.#workerCount }, () =>
       [] as Array<{
         order: number;
         accountId: string;
         txs: typeof input.txs[number]['txs'];
+        causalOrder?: number;
         initialAccount?: Record<string, unknown>;
         counterpartyBoardAuthority?: NonNullable<typeof input.txs[number]['counterpartyBoardAuthority']>;
       }>);
@@ -643,6 +656,7 @@ export class TsAccountWorkerCoordinator {
         order,
         accountId,
         txs: item.txs,
+        ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
         ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
         ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
       });
@@ -676,6 +690,7 @@ export class TsAccountWorkerCoordinator {
         order: number;
         accountId: string;
         txs: TsProposeAccountFramesRequest['txs'][number]['txs'];
+        causalOrder?: number;
         initialAccount?: Record<string, unknown>;
         counterpartyBoardAuthority?: NonNullable<TsProposeAccountFramesRequest['txs'][number]['counterpartyBoardAuthority']>;
       }>>;
@@ -710,6 +725,7 @@ export class TsAccountWorkerCoordinator {
           jHeight: input.jHeight,
           ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
           ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
+          ...(input.creditorPolicySnapshot ? { creditorPolicySnapshot: input.creditorPolicySnapshot } : {}),
           envelopeUpdates,
           txs,
           proposals: proposalsForWorker,

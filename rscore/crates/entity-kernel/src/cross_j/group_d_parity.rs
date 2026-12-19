@@ -207,6 +207,8 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         owner_peer_credit_limit: BTreeMap::new(),
         settlement_workspace: None,
         settlement_transition_pending: false,
+        settlement_auto_approvable: None,
+        queued_debits: Default::default(),
         settlement_execution: Err("group-d fixture has no settlement".into()),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
@@ -705,6 +707,8 @@ fn a_filled_clear_and_its_proposer_stop_at_the_same_source_claim_tick() {
         pull_ids: views[user].pulls.keys().cloned().collect(),
         swap_offer_ids: Default::default(),
         pending_cross_pull_close_ids: Default::default(),
+        active: true,
+        disputed_with_active: false,
     };
     let accounts = BTreeMap::from([(user.to_owned(), live)]);
     let propose = |now| {

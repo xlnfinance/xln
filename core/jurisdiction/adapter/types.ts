@@ -345,6 +345,7 @@ export type BrowserVmEthersProviderTarget = {
   getTransactionReceipt?(hash: string): {
     to: string | null; from: string; contractAddress: string | null; transactionHash: string;
     blockHash: string; blockNumber: number; status: number;
+    gasUsed?: string; cumulativeGasUsed?: string;
     logs: Array<{ blockNumber: number; transactionHash: string; address: string; topics: string[]; data: string }>;
   } | null;
   getLogs?(filter: unknown): unknown[];
