@@ -3,13 +3,13 @@ import { dirname } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 
-export const CLIENT_PERF_KINDS = new Set([
+const CLIENT_PERF_KINDS = new Set([
   'perf_investigate',
   'perf_hard_debug',
   'action_stalled',
 ]);
 
-export const CLIENT_REPORT_KINDS = [
+const CLIENT_REPORT_KINDS = [
   'console_error',
   'window_error',
   'unhandled_rejection',
