@@ -363,7 +363,7 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
       const rangeData = buildJEventRangeData(
         oldState,
         {
-          from,
+          from: newSigners[0]!,
           jurisdictionRef,
           observedAt: 1_000,
           blockNumber: oldState.lastFinalizedJHeight + 1,
@@ -386,7 +386,7 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
         env,
       );
       return [
-        { type: 'j_event' as const, data: rangeData },
+        { type: 'j_event' as const, data: { ...rangeData, from } },
         { type: 'boardHandover' as const, data: { board: targetBoard } },
       ];
     };
