@@ -378,7 +378,7 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
               entityId: oldState.entityId,
               previousBoardHash: prevHash,
               newBoardHash: nextHash,
-              previousBoardValidUntil: '0',
+              previousBoardValidUntil: '1700604800',
               boardEpoch: '1',
             },
           } as never,
