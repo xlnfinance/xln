@@ -211,19 +211,24 @@ describe('native graph operator CLI', () => {
     expect(defaultBoard.drafts[6]?.evm).not.toBe(packet.drafts[6]?.evm);
   });
 
-  test('rejects inconsistent network and TAPOS evidence, invalid resources and mixed deployment flags', () => {
-    for (const [input, error] of [
-      [{ ...publicInput, chainId: 728126428 }, 'TRON_OFFLINE_CHAIN_ID_MISMATCH'],
-      [{ ...publicInput, rpcBlock: { ...publicInput.rpcBlock, number: '0x7' } }, 'TRON_NATIVE_RPC_HEADER_MISMATCH'],
-      [{ ...publicInput, nativeBlock: { ...publicInput.nativeBlock, blockID: '0'.repeat(64) } }, 'TRON_AUTHORITY_HEADER_INVALID'],
-      [{ ...publicInput, expiration: time }, 'TRON_OFFLINE_INVALID:expiration'],
-      [{ ...publicInput, expiration: time + 86_400_001 }, 'TRON_OFFLINE_INVALID:expiration'],
-      [{ ...publicInput, resources: { ...publicInput.resources, feeLimit: 15_000_000_001 } }, 'TRON_OFFLINE_INVALID:feeLimit'],
-      [{ ...publicInput, resources: { ...publicInput.resources, originEnergyLimit: 0 } }, 'TRON_OFFLINE_INVALID:originEnergyLimit'],
-      [{ ...publicInput, deployer: '41' + '0'.repeat(40) }, 'TRON_OFFLINE_DEPLOYER_INVALID'],
-    ] as const) expect(() => prepareViaCli(input)).toThrow(error);
-    for (const flag of ['--yes', '--dry-run', '--replace', '--write-jurisdictions', '--chain=all']) {
+  for (const [label, input, error] of [
+    ['chainId mismatch', { ...publicInput, chainId: 728126428 }, 'TRON_OFFLINE_CHAIN_ID_MISMATCH'],
+    ['RPC header mismatch', { ...publicInput, rpcBlock: { ...publicInput.rpcBlock, number: '0x7' } }, 'TRON_NATIVE_RPC_HEADER_MISMATCH'],
+    ['invalid authority header', { ...publicInput, nativeBlock: { ...publicInput.nativeBlock, blockID: '0'.repeat(64) } }, 'TRON_AUTHORITY_HEADER_INVALID'],
+    ['non-future expiration', { ...publicInput, expiration: time }, 'TRON_OFFLINE_INVALID:expiration'],
+    ['excessive expiration window', { ...publicInput, expiration: time + 86_400_001 }, 'TRON_OFFLINE_INVALID:expiration'],
+    ['excessive feeLimit', { ...publicInput, resources: { ...publicInput.resources, feeLimit: 15_000_000_001 } }, 'TRON_OFFLINE_INVALID:feeLimit'],
+    ['zero originEnergyLimit', { ...publicInput, resources: { ...publicInput.resources, originEnergyLimit: 0 } }, 'TRON_OFFLINE_INVALID:originEnergyLimit'],
+    ['non-base58 deployer', { ...publicInput, deployer: '41' + '0'.repeat(40) }, 'TRON_OFFLINE_DEPLOYER_INVALID'],
+  ] as const) {
+    test(`rejects offline input with ${label}`, () => {
+      expect(() => prepareViaCli(input)).toThrow(error);
+    });
+  }
+
+  for (const flag of ['--yes', '--dry-run', '--replace', '--write-jurisdictions', '--chain=all'] as const) {
+    test(`rejects mixed deployment flag ${flag} in offline mode`, () => {
       expect(() => prepareViaCli(publicInput, [flag])).toThrow('TRON_OFFLINE_MODE_REQUIRES_ONLY_PROFILE_CHAIN_AND_INPUT');
-    }
-  });
+    });
+  }
 });

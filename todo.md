@@ -4,8 +4,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 ## Next on main
 
-- [ ] Confirm final [CI #2145](https://github.com/xlnfinance/xln/actions/runs/50496950027) and integrate the deployment guard.
-  Both previously failing jobs passed. Require a successful GitHub `build-and-test` push run for its exact SHA before rollout.
+- [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
 - [ ] Run `bun run gate:predeploy` on clean source before authorized testnet deployment.
   Match both served wallet builds and the backend to that revision. Retain post-deploy health.
 - [ ] Verify organizations, custody, both wallets, personal payment with an unfinished 2/2 board,
@@ -85,6 +84,7 @@ evidence never authorizes real-funds activation.
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
    `starterCounterArguments`; `DepositoryOps` double Hanko decode/ecrecover already closed via
    `EntityRegistry.verifyHankoWithExpiry` while keeping `531 B` EIP-170 headroom).
+7. Record any independent contract/runtime audit findings and resolve confirmed blockers. External sign-off is optional.
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)
 
