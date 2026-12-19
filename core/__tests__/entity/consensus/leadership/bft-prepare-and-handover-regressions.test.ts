@@ -352,27 +352,66 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
   test('resolves active proposer from handover leaderState for disjoint and overlapping boards', async () => {
     const { resolveReplayLeaderBaseState } = await import('../../../../entity/consensus/commit/replay-verify');
     const { applyEntityFrame } = await import('../../../../entity/consensus/frame/application');
+    const { materializeEntityInfraContext } = await import('../../../../entity/consensus/proposal/infra-context');
     const { getJEventJurisdictionRef } = await import('../../../../jurisdiction/machine/event-observation');
+    const { buildJEventRangeData } = await import('../../../helpers/j-history');
     const { env, oldState, handoverBoard, newSigners, handoverTxs, certificate } = buildHandoverFixture();
     const jurisdictionRef = getJEventJurisdictionRef(oldState.config.jurisdiction);
-    const makeInvalidSenderJEvent = (from: string) => ({
-      type: 'j_event' as const,
-      data: {
-        from,
-        jurisdictionRef,
-        baseHeight: 0,
-        scannedThroughHeight: 0,
-        eventHistoryRoot: `0x${'11'.repeat(32)}`,
-        signature: `0x${'22'.repeat(65)}`,
-        blocks: [],
-      },
-    });
-    const entityContext = {
-      height: oldState.height + 1,
-      timestamp: 1_000,
-      jHeight: 0,
-      signerId: newSigners[0]!,
-    } as never;
+    const makeHandoverTxsWithSender = (from: string, targetBoard: ConsensusConfig) => {
+      const prevHash = hashBoard(encodeBoard(oldState.config, env)).toLowerCase();
+      const nextHash = hashBoard(encodeBoard(targetBoard, env)).toLowerCase();
+      const rangeData = buildJEventRangeData(
+        oldState,
+        {
+          from,
+          jurisdictionRef,
+          observedAt: 1_000,
+          blockNumber: oldState.lastFinalizedJHeight + 1,
+          blockHash: `0x${'33'.repeat(32)}`,
+          event: {
+            type: 'BoardActivated',
+            blockNumber: oldState.lastFinalizedJHeight + 1,
+            blockHash: `0x${'33'.repeat(32)}`,
+            logIndex: 0,
+            data: {
+              entityId: oldState.entityId,
+              previousBoardHash: prevHash,
+              newBoardHash: nextHash,
+              previousBoardValidUntil: 0,
+              boardEpoch: 1,
+            },
+          } as never,
+        },
+        env,
+      );
+      return [
+        { type: 'j_event' as const, data: rangeData },
+        { type: 'boardHandover' as const, data: { board: targetBoard } },
+      ];
+    };
+    const runWithContext = async (
+      baseState: typeof oldState,
+      signerId: string,
+      txs: readonly unknown[],
+      leaderState: typeof oldState.leaderState,
+    ) => {
+      const entityContext = await materializeEntityInfraContext(
+        env,
+        { entityId: baseState.entityId, signerId, state: baseState, mempool: [], isProposer: true },
+        txs as never,
+        { usePersistedReplayContext: true },
+      );
+      return applyEntityFrame(
+        env,
+        baseState,
+        entityContext,
+        txs as never,
+        1_000,
+        false,
+        'halt',
+        leaderState,
+      ).catch(error => (error instanceof Error ? error.message : String(error)));
+    };
 
     // 1) Disjoint board handover at view 0: old active leader is absent from handoverBoard.
     const view0Frame = {
@@ -385,30 +424,23 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     const r0 = resolveReplayLeaderBaseState(env, oldState, view0Frame);
     expect(r0.handoverFrameLeader?.activeValidatorId).toBe(newSigners[0]);
     expect(r0.replayBaseState.config).toBe(oldState.config);
-    const badSender0 = await applyEntityFrame(
-      env,
+    const oldActiveLeader = (oldState.leaderState?.activeValidatorId ?? oldState.config.validators[0]!).toLowerCase();
+    const badSender0 = await runWithContext(
       r0.replayBaseState,
-      entityContext,
-      [makeInvalidSenderJEvent(oldState.leaderState?.activeValidatorId ?? newSigners[1]!), ...handoverTxs],
-      1_000,
-      false,
-      'halt',
+      newSigners[0]!,
+      makeHandoverTxsWithSender(oldActiveLeader, handoverBoard),
       r0.handoverFrameLeader,
-    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    );
     expect(String(badSender0)).not.toContain('ENTITY_LEADER_NOT_VALIDATOR');
     expect(String(badSender0)).toContain('J_RANGE_NOT_ACTIVE_PROPOSER');
 
     // Missing handoverFrameLeader must fail loudly instead of silently defaulting to validators[0].
-    const missingLeader = await applyEntityFrame(
-      env,
+    const missingLeader = await runWithContext(
       r0.replayBaseState,
-      entityContext,
-      [makeInvalidSenderJEvent(newSigners[1]!), ...handoverTxs],
-      1_000,
-      false,
-      'halt',
+      newSigners[0]!,
+      makeHandoverTxsWithSender(newSigners[1]!, handoverBoard),
       undefined,
-    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    );
     expect(String(missingLeader)).toContain('BOARD_HANDOVER_LEADER_AUTHORITY_MISMATCH');
 
     // 2) View >= 1 handover with certificate selecting newSigners[1] (non-zero index).
@@ -418,21 +450,17 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     } as unknown as EntityFrame;
     const r1 = resolveReplayLeaderBaseState(env, oldState, view1Frame);
     expect(r1.handoverFrameLeader?.activeValidatorId).toBe(certificate.nextLeaderId);
-    const badSender1 = await applyEntityFrame(
-      env,
+    const badSender1 = await runWithContext(
       r1.replayBaseState,
-      entityContext,
-      [makeInvalidSenderJEvent(newSigners[0]!), ...handoverTxs],
-      1_000,
-      false,
-      'halt',
+      certificate.nextLeaderId,
+      makeHandoverTxsWithSender(newSigners[0]!, handoverBoard),
       r1.handoverFrameLeader,
-    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    );
     expect(String(badSender1)).not.toContain('ENTITY_LEADER_NOT_VALIDATOR');
     expect(String(badSender1)).toContain('J_RANGE_NOT_ACTIVE_PROPOSER');
 
     // 3) Overlapping board handover at view 0: old active leader stays at index 1, newSigners[0] leads at index 0.
-    const oldLeader = (oldState.leaderState?.activeValidatorId ?? oldState.config.validators[0]!).toLowerCase();
+    const oldLeader = oldActiveLeader;
     const overlappingSigners = [newSigners[0]!, oldLeader, newSigners[2]!];
     const overlappingBoard: ConsensusConfig = {
       mode: oldState.config.mode,
@@ -441,22 +469,7 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
       shares: Object.fromEntries(overlappingSigners.map(id => [id, 1n])),
       ...(oldState.config.jurisdiction ? { jurisdiction: oldState.config.jurisdiction } : {}),
     };
-    const previousBoardHash = hashBoard(encodeBoard(oldState.config, env)).toLowerCase();
-    const overlappingHash = hashBoard(encodeBoard(overlappingBoard, env)).toLowerCase();
-    const overlappingTxs = [
-      {
-        type: 'j_event' as const,
-        data: {
-          blocks: [{
-            events: [{
-              type: 'BoardActivated' as const,
-              data: { entityId: oldState.entityId, previousBoardHash, newBoardHash: overlappingHash },
-            }],
-          }],
-        },
-      },
-      { type: 'boardHandover' as const, data: { board: overlappingBoard } },
-    ];
+    const overlappingTxs = makeHandoverTxsWithSender(oldLeader, overlappingBoard);
     const overlappingFrame = {
       ...view0Frame,
       txs: overlappingTxs,
@@ -464,16 +477,12 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     } as unknown as EntityFrame;
     const rOverlap = resolveReplayLeaderBaseState(env, oldState, overlappingFrame);
     expect(rOverlap.handoverFrameLeader?.activeValidatorId).toBe(newSigners[0]);
-    const badOverlapSender = await applyEntityFrame(
-      env,
+    const badOverlapSender = await runWithContext(
       rOverlap.replayBaseState,
-      entityContext,
-      [makeInvalidSenderJEvent(oldLeader), ...overlappingTxs],
-      1_000,
-      false,
-      'halt',
+      newSigners[0]!,
+      overlappingTxs,
       rOverlap.handoverFrameLeader,
-    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    );
     expect(String(badOverlapSender)).not.toContain('ENTITY_LEADER_NOT_VALIDATOR');
     expect(String(badOverlapSender)).toContain('J_RANGE_NOT_ACTIVE_PROPOSER');
     expect(handoverBoard.validators.length).toBe(3);

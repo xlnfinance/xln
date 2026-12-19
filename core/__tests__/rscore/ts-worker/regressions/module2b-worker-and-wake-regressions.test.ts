@@ -206,7 +206,7 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
     expect(boundarySource).toContain('if (existingAccounts.has(accountId) || batchCreatedAccounts.has(accountId))');
   });
 
-  test('mergeOutboundProposalWaves normalizes keys, replaces overlaps in place, and triggers sequential fallback on forward edges', () => {
+  test('mergeOutboundProposalWaves normalizes keys, replaces overlaps in place, and runs sequential mode on forward edges', () => {
     const a0 = '0x0000000000000000000000000000000000000000000000000000000000000001';
     const a1 = '0x0000000000000000000000000000000000000000000000000000000000000002';
     const tail = '0x0000000000000000000000000000000000000000000000000000000000000004';
