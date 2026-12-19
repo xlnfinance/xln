@@ -55,6 +55,7 @@ node.jsonrpc.httpFullNodePort = 18545
 block.needSyncCheck = false
 vm.supportConstant = true
 vm.estimateEnergy = true
+vm.constantCallTimeoutMs = 5000
 genesis.block.assets = [
  { accountName="Blackhole", accountType="AssetIssue", address="TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", balance="-9223372036854775808" },
  { accountName="xln-local-witness", accountType="AssetIssue", address="${address}", balance="90000000000000000" }
