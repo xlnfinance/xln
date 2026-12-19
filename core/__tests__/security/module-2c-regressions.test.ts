@@ -414,7 +414,12 @@ describe('Module 2C regressions', () => {
     const mkProf = (entityId: string, isHub: boolean, baseFee: bigint, accounts: ReturnType<typeof mkEdge>[]): Profile => ({
       entityId,
       name: entityId.slice(0, 8),
-      metadata: { isHub, routingFeePPM: 0, baseFee },
+      metadata: {
+        isHub,
+        routingFeePPM: 0,
+        baseFee,
+        ...(isHub ? { profileHanko: '0x01', jurisdiction: domain } : {}),
+      },
       accounts,
     } as unknown as Profile);
     const profiles = new Map<string, Profile>([
