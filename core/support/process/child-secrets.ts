@@ -13,6 +13,10 @@ const CHILD_SECRET_WRITE_TIMEOUT_MS = 5_000;
 
 export type ChildSecrets = Record<string, string>;
 
+// Module-level zero-capture sink: keeps an 'error' listener on stdin without
+// retaining the serialized secret payload in the parent heap after write.
+const ignoreLateSecretPipeError = (): void => {};
+
 export const childSecretFdEnv = (): NodeJS.ProcessEnv => ({
   [XLN_CHILD_SECRET_FD_ENV]: String(XLN_CHILD_SECRET_FD),
 });
@@ -104,6 +108,7 @@ export const writeInheritedChildSecrets = async (
     child.kill('SIGTERM');
     throw new Error('CHILD_SECRET_PIPE_MISSING');
   }
+  pipe.on('error', ignoreLateSecretPipeError);
   const payload = JSON.stringify(secrets);
   if (Buffer.byteLength(payload, 'utf8') > MAX_CHILD_SECRET_BYTES) {
     child.kill('SIGTERM');
@@ -133,6 +138,10 @@ export const writeInheritedChildSecrets = async (
     throw new Error(
       `CHILD_SECRET_CHILD_EXITED_BEFORE_WRITE:code=${String(child.exitCode)} signal=${String(child.signalCode)}`,
     );
+  }
+  if (pipe.destroyed || pipe.errored) {
+    child.kill('SIGTERM');
+    throw new Error(`CHILD_SECRET_PIPE_WRITE_FAILED:${pipe.errored?.message ?? 'pipe destroyed'}`);
   }
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -165,7 +174,11 @@ export const writeInheritedChildSecrets = async (
     pipe.once('error', onPipeError);
     child.once('error', onChildError);
     child.once('exit', onChildExit);
-    pipe.end(payload, () => {
+    pipe.end(payload, (error?: Error | null) => {
+      if (error) {
+        fail(new Error(`CHILD_SECRET_PIPE_WRITE_FAILED:${error.message}`));
+        return;
+      }
       cleanup();
       resolve();
     });

@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { safeStringify } from '../../protocol/serialization';
+import { writeInheritedChildSecrets } from '../../support/process/child-secrets';
 
 import {
   buildCustodyDaemonLaunch,
@@ -260,4 +261,44 @@ test('a failed daemon-control secret handshake rejects once and leaves no unhand
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
+});
+
+test('writeInheritedChildSecrets absorbs a late EPIPE emitted after child exit cleaned up listeners', async () => {
+  const pipe = Object.assign(new EventEmitter(), {
+    end: (_payload: string, _cb?: () => void) => {
+      // Simulate child exiting before emitErrorCloseNT(EPIPE) fires on stdin.
+      child.emit('exit', 1, null);
+    },
+  });
+  const child = Object.assign(new EventEmitter(), {
+    pid: 424242,
+    exitCode: null,
+    signalCode: null,
+    kill: () => true,
+    stdio: [pipe],
+  }) as unknown as ChildProcess;
+
+  await expect(writeInheritedChildSecrets(child, { seed: 'late-epipe-seed' }))
+    .rejects.toThrow('CHILD_SECRET_CHILD_EXITED_DURING_WRITE:code=1 signal=null');
+  expect(() => {
+    pipe.emit('error', Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' }));
+  }).not.toThrow();
+});
+
+test('writeInheritedChildSecrets rejects when the pipe is already destroyed or errored before end()', async () => {
+  const pipe = Object.assign(new EventEmitter(), {
+    destroyed: true,
+    errored: new Error('EPIPE: failed during spawn'),
+    end: () => {},
+  });
+  const child = Object.assign(new EventEmitter(), {
+    pid: 424243,
+    exitCode: null,
+    signalCode: null,
+    kill: () => true,
+    stdio: [pipe],
+  }) as unknown as ChildProcess;
+
+  await expect(writeInheritedChildSecrets(child, { seed: 'early-epipe-seed' }))
+    .rejects.toThrow('CHILD_SECRET_PIPE_WRITE_FAILED:EPIPE: failed during spawn');
 });
