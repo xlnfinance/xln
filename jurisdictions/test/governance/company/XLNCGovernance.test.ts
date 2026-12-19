@@ -51,7 +51,11 @@ async function proofs({ gov }: Deployment, old: Operator[], next: Operator[]) {
   const approval = ethers.getBytes(await gov.challenge(after, false));
   const ready = ethers.getBytes(await gov.challenge(after, true));
   const voters = old.slice(0, Math.ceil((2 * old.length) / 3));
-  voters.push(...next.filter(n => !old.some(o => o.operator.address === n.operator.address)));
+  voters.push(
+    ...next.filter(
+      n => !old.some(o => o.operator.address === n.operator.address && o.validator.address === n.validator.address),
+    ),
+  );
   const votes = await Promise.all(voters.map(s => s.operator.signMessage(approval)));
   const signatures = await Promise.all(next.map(s => s.validator.signMessage(ready)));
   return { after, votes, signatures };
@@ -132,6 +136,30 @@ describe('XLNC Foundation authority', function () {
     await (await gov.publish(manifest, expiry, authorize(await gov.publicationHash(manifest, expiry)))).wait();
     expect((await gov.release()).sequence).to.equal(1n);
     expect(await gov.setEpoch()).to.equal(2n);
+  });
+
+  it('requires the named operator to accept a rotated server even when the other three approve', async function () {
+    const d = await setup();
+    const old = grow([d], 4);
+    const initial = await queue(d, old);
+    const first = await proofs(d, [d], old);
+    await d.gov.activate(initial, first.after, first.votes, first.signatures);
+
+    const rotating = old[3];
+    const next = grow(
+      [...old.slice(0, 3), { operator: rotating.operator, validator: ethers.Wallet.createRandom() }],
+      4,
+    );
+    const proposal = await queue(d, next);
+    const { after, votes, signatures } = await proofs(d, old, next);
+    const otherThree = votes.slice(0, 3);
+    await expect(d.gov.activate(proposal, after, otherThree, signatures)).to.be.revertedWithCustomError(
+      d.gov,
+      'BadApproval',
+    );
+    expect(votes).to.have.length(4);
+    await d.gov.activate(proposal, after, votes, signatures);
+    expect(await d.gov.getValidators()).to.deep.equal(next.map(s => s.validator.address));
   });
 
   it('rejects an expiry too short for notice and the subsequent activation block', async function () {

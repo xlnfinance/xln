@@ -180,10 +180,10 @@ contract XLNCGovernance {
     }
     bytes32 proof = MessageHashUtils.toEthSignedMessageHash(challenge(height, true));
     for (uint256 i; i < ready.length; ++i) {
-      // New operators accept the same handover in next-set order.
+      // Each added or changed pair needs its operator's own consent in next-set order.
       bool incumbent;
       for (uint256 j; j < seats.length; ++j) {
-        if (next[i].operator == seats[j].operator) {
+        if (next[i].operator == seats[j].operator && next[i].validator == seats[j].validator) {
           incumbent = true;
           break;
         }
