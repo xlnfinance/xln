@@ -419,10 +419,10 @@ describe('Module 2C regressions', () => {
     } as unknown as Profile);
     const profiles = new Map<string, Profile>([
       [s, mkProf(s, false, 0n, [mkEdge(a, 100n), mkEdge(b, 1_000n)])],
-      [a, mkProf(a, true, 0n, [mkEdge(x, 100n)])],
-      [b, mkProf(b, true, 1n, [mkEdge(x, 1_000n)])],
-      [x, mkProf(x, true, 10n, [mkEdge(t, 1_000n)])],
-      [t, mkProf(t, false, 0n, [])],
+      [a, mkProf(a, true, 0n, [mkEdge(s, 100n), mkEdge(x, 100n)])],
+      [b, mkProf(b, true, 1n, [mkEdge(s, 1_000n), mkEdge(x, 1_000n)])],
+      [x, mkProf(x, true, 10n, [mkEdge(a, 100n), mkEdge(b, 1_000n), mkEdge(t, 1_000n)])],
+      [t, mkProf(t, false, 0n, [mkEdge(x, 1_000n)])],
     ]);
     const routes = new PathFinder(buildNetworkGraph(profiles, 1)).findRoutes(s, t, 100n, 1, 1);
     expect(routes).toHaveLength(1);

@@ -140,7 +140,7 @@ const reviews: readonly Review[] = [
   ['j-submit/jurisdiction-import.ts', 'defer', importTests, '2/102645e7f0dbe1f2',
     site => ['resolveInitialBlockNumber', 'prepareJurisdictionImportResult'].includes(site.owner)
       && site.expression.startsWith('throw new Error(')],
-  ['j-submit/jurisdiction-import.ts', 'drop/fatal', importTests, '5/802d1306bfc031fd',
+  ['j-submit/jurisdiction-import.ts', 'drop/fatal', importTests, '7/a8b94e4157910c0c',
     site => ['assertReplicaMatchesRequest', 'applyImportJurisdictionIntent'].includes(site.owner)],
   ['j-submit/live-jadapters.ts', 'fatal', importTests, '3/01b3280792a39586',
     site => ['attachLiveJAdapter', 'detachLiveJAdapter', 'requireJurisdiction'].includes(site.owner)],
