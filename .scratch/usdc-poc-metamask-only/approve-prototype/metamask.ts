@@ -5,13 +5,14 @@ import { join, resolve } from 'node:path';
 const onboardingButtons = /^(No thanks|Maybe later|Remind me later|Got it|Done|All done|Get started|Next)$/i;
 const confirmationButtons = /^(Next|Connect|Confirm|Approve|Sign|Add network|Switch network|Switch)$/i;
 
-async function clickVisible(page: Page, labels: RegExp): Promise<boolean> {
+async function clickVisible(page: Page, labels: RegExp): Promise<string | undefined> {
   for (const button of await page.getByRole('button', { name: labels }).all()) {
     if (!await button.isVisible() || !await button.isEnabled()) continue;
+    const label = (await button.innerText({ timeout: 3000 })).trim();
     await button.click({ timeout: 3000 });
-    return true;
+    return label;
   }
-  return false;
+  return undefined;
 }
 
 async function uiState(context: BrowserContext, page: Page): Promise<string> {
@@ -72,6 +73,37 @@ async function importWallet(context: BrowserContext, page: Page, phrase: string)
   await finishOnboarding(context, page);
 }
 
+// A notification tab may start at about:blank and navigate through several
+// confirmation pages. Count each window once, including manually opened ones.
+function observePrompts(context: BrowserContext, origin: string) {
+  const windows = new Set<Page>();
+  const confirmed = new Set<Page>();
+  const actions: string[] = [];
+  const watch = (page: Page) => {
+    const record = () => {
+      if (!page.url().startsWith(origin + '/')) return;
+      const { pathname, hash } = new URL(page.url());
+      if (pathname === '/notification.html' || hash.includes('confirm')) windows.add(page);
+    };
+    page.on('framenavigated', record);
+    record();
+  };
+  context.on('page', watch);
+  context.pages().forEach(watch);
+  return {
+    recordClick(page: Page, label: string) {
+      windows.add(page);
+      confirmed.add(page);
+      actions.push(label);
+    },
+    prompts: {
+      actions,
+      get windows() { return windows.size; },
+      get confirmedWindows() { return confirmed.size; },
+    },
+  };
+}
+
 export async function prepareMetaMask(path: string, profile: string, phrase: string) {
   const extensionPath = resolve(path);
   const manifest = await Bun.file(join(extensionPath, 'manifest.json')).json() as { version: string };
@@ -85,7 +117,7 @@ export async function prepareMetaMask(path: string, profile: string, phrase: str
     page = context.pages().find(tab => tab.url().startsWith(origin)) ?? await context.newPage();
     if (!page.url().startsWith(origin)) await page.goto(`${origin}/home.html#/onboarding/welcome`);
     await importWallet(context, page, phrase);
-    return { context, origin, version: manifest.version };
+    return { context, origin, version: manifest.version, ...observePrompts(context, origin) };
   } catch (error) {
     if (page && !page.isClosed()) console.error(await uiState(context, page));
     await context.close();
@@ -105,7 +137,8 @@ export async function confirmInMetaMask<T>(wallet: Awaited<ReturnType<typeof pre
         const route = new URL(page.url());
         if (route.pathname === '/notification.html' || route.hash.includes('confirm')) {
           confirmationVisible = true;
-          await clickVisible(page, confirmationButtons);
+          const label = await clickVisible(page, confirmationButtons);
+          if (label) wallet.recordClick(page, label);
         }
       }
       if (!opened && !confirmationVisible && Date.now() > showPendingAfter) {

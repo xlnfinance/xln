@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,6 +44,8 @@ export const createUsdcFixture = async (
   options: Readonly<{
     reserves?: readonly [bigint, bigint];
     operators?: 'start' | 'defer';
+    sepoliaFees?: boolean;
+    historicalStates?: number;
   }> = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), 'xln-usdc-session-'));
@@ -131,6 +133,11 @@ export const createUsdcFixture = async (
     closeGateway();
     await until('rpc-drain', async () => pendingRpc === 0);
     await stopFixtureChildren(nodes);
+    // Only the two disposable Anvil disk caches live here. Keep the
+    // original WALs, replay copies, receipts and process logs.
+    if (options.historicalStates !== undefined) {
+      for (const index of [0, 1]) rmSync(join(root, 'history-' + index), { recursive: true, force: true });
+    }
   };
   try {
     const chains: (Awaited<ReturnType<typeof deployFixtureChain>> & { rpc: string })[] = [];
@@ -147,6 +154,12 @@ export const createUsdcFixture = async (
           String(port),
           '--chain-id',
           String(index === 0 ? 11155111 : 421614),
+          // Keep the EIP-1559 base fee positive for ethers and allow a zero tip on Arbitrum.
+          ...(options.sepoliaFees ? ['--block-base-fee-per-gas', '1'] : []),
+          ...(options.historicalStates === undefined ? [] : [
+            '--max-persisted-states', String(options.historicalStates),
+            '--cache-path', join(root, 'history-' + index),
+          ]),
           '--block-gas-limit',
           '60000000',
           '--block-time',
