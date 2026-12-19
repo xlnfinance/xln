@@ -252,6 +252,9 @@ pub(crate) fn canonical_paybook_entry(
     if let Some(amount) = route.amount.as_ref() {
         entries.push(("amount", big(amount)));
     }
+    if let Some(sender_lock_amount) = route.sender_lock_amount.as_ref() {
+        entries.push(("senderLockAmount", big(sender_lock_amount)));
+    }
     if let Some(started_at_ms) = route.started_at_ms {
         entries.push(("startedAtMs", number("startedAtMs", started_at_ms)?));
     }

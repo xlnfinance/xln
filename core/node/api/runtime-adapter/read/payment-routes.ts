@@ -1,8 +1,20 @@
+import { localAvailableOutboundCapacity } from '../../../../books/pay/outbound-capacity';
+import type { EntityReplica } from '../../../../entity/types';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import { ensureGossipProfiles } from '../../../../runtime/composition';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { RuntimeAdapterError } from '../errors';
 import type { RuntimeAdapterPaymentRoutesResponse, RuntimeAdapterReadQuery } from '../types';
+
+const findLocalEntityReplica = (env: RuntimeReplica, entityId: string): EntityReplica | undefined => {
+  let matchedReplica: EntityReplica | undefined;
+  for (const replica of env.state.eReplicas?.values?.() ?? []) {
+    if (replica.entityId.toLowerCase() !== entityId) continue;
+    if (replica.isProposer) return replica;
+    matchedReplica ??= replica;
+  }
+  return matchedReplica;
+};
 
 export const findPaymentRoutes = async (
   env: RuntimeReplica,
@@ -42,9 +54,19 @@ export const findPaymentRoutes = async (
     throw new RuntimeAdapterError('E_INTERNAL', 'payment route profiles are unavailable', true);
   }
   const searchRoutes = () =>
-    withRuntimeCommittedRead(env, () =>
-      env.gossip.getNetworkGraph().findPaths(sourceEntityId, targetEntityId, amount, tokenId, fundingAccountId),
-    );
+    withRuntimeCommittedRead(env, async () => {
+      const candidates = await env.gossip
+        .getNetworkGraph()
+        .findPaths(sourceEntityId, targetEntityId, amount, tokenId, fundingAccountId);
+      if (fundingAccountId !== undefined) return candidates;
+      const localReplica = findLocalEntityReplica(env, sourceEntityId);
+      if (!localReplica) return candidates;
+      return candidates.filter(route => {
+        const nextHop = route.path[1];
+        if (!nextHop) return false;
+        return localAvailableOutboundCapacity(localReplica.state, nextHop, tokenId) >= route.totalAmount;
+      });
+    });
   let routes = await searchRoutes();
   if (routes.length === 0 && env.infrastructure?.p2p?.ensureRoutes) {
     // Pull-only gossip: ask the relay for the profile chains that route here.

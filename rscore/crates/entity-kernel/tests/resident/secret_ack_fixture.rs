@@ -33,6 +33,7 @@ pub(super) fn pending_entry(index: u8, peer: &EntityId, deadline: u64) -> Payboo
         description: None,
         token_id: Some(1),
         amount: Some(BigInt::from(100)),
+        sender_lock_amount: None,
         started_at_ms: None,
         originated: false,
         inbound_entity: Some(peer.to_string()),

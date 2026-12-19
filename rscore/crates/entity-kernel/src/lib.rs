@@ -35,7 +35,9 @@ mod local_financial;
 mod local_tx;
 mod paybook;
 mod swapbook;
-pub use paybook::{DueSecret, due_secrets, payment_timeout_held, waiting_secret_locks};
+pub use paybook::{
+    DueSecret, due_secrets, paybook_outbound_obligation, payment_timeout_held, waiting_secret_locks,
+};
 mod prepared_context;
 #[path = "support/proposal.rs"]
 mod proposal;

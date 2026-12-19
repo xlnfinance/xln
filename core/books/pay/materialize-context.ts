@@ -25,7 +25,7 @@ import {
 import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../protocol/htlc/codec/onion-layer';
 import type { EntityState } from '../../entity/types';
 import { findAccountKey } from '../../entity/tx/account-key';
-import { resolveHtlcTimingProfile } from '../../config/constants';
+import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
 import { calculateDirectionalFeePPM, calculateHopFee, sanitizeBaseFee, sanitizeFeePPM } from '../../pathfinding/fees';
 import type { Profile } from '../../entity/profile';
 import { assertOriginatedHtlcPayments, hashRawHtlcPaymentTx, materializeOriginatedHtlcPayments } from './payment-admission';
@@ -41,6 +41,11 @@ import { getPerfMs } from '../../support/time';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import { timePerfPhase } from '../../support/performance/profile';
 import { compareStableText } from '../../protocol/serialization';
+import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { requireTrustedPaymentGateway } from '../../protocol/payments/delivery';
+import { requireCommittedDirectPaymentRoute } from '../../protocol/payments/route';
+import { committedAvailableOutboundCapacity, hopTokenReservationKey } from './outbound-capacity';
 
 export type MaterializeHtlcPreparedContextInput = Readonly<{
   state: EntityState;
@@ -246,6 +251,7 @@ const materializeForwardOutcome = (
   input: MaterializeHtlcPreparedContextInput,
   binding: PreparedHtlcEntry['binding'],
   envelope: Exclude<PreparedEnvelope, { finalRecipient: unknown }>,
+  batchReservedByHopToken: Map<string, bigint>,
 ): PreparedHtlcEntry => {
   const nextHopEntityId = envelope.nextHop.toLowerCase();
   const accountKey = findAccountKey(input.state, nextHopEntityId);
@@ -256,7 +262,12 @@ const materializeForwardOutcome = (
   const forwardAmount = BigInt(envelope.forwardAmount);
   if (!delta) return reject(binding, 'insufficient_capacity');
   const capacity = deriveDelta(delta, getAccountPerspective(account.state, input.state.entityId).iAmLeft);
-  if (capacity.outCapacity < forwardAmount) return reject(binding, 'insufficient_capacity');
+  const reservationKey = hopTokenReservationKey(accountKey ?? nextHopEntityId, binding.tokenId);
+  const reserved = batchReservedByHopToken.get(reservationKey) ?? 0n;
+  const availableOutCapacity = committedAvailableOutboundCapacity(input.state, accountKey ?? nextHopEntityId, binding.tokenId, {
+    batchReserved: reserved,
+  });
+  if (availableOutCapacity < forwardAmount) return reject(binding, 'insufficient_capacity');
   const config = input.state.hubRebalanceConfig;
   const requiredFee = calculateHopFee(
     binding.amount,
@@ -275,6 +286,7 @@ const materializeForwardOutcome = (
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
       <= input.state.lastFinalizedJHeight
   ) return reject(binding, 'deadline_unsafe');
+  batchReservedByHopToken.set(reservationKey, reserved + forwardAmount);
   return {
     binding,
     outcome: {
@@ -291,11 +303,11 @@ const materializeForwardOutcome = (
 
 const materializeInboundEntry = (
   input: MaterializeHtlcPreparedContextInput,
-  tx: AccountInputTx,
-  proposal: NonNullable<ReturnType<typeof accountInputProposal>>,
   accountTx: HtlcLockTx,
+  binding: PreparedHtlcEntry['binding'],
+  contextHash: string,
+  batchReservedByHopToken: Map<string, bigint>,
 ): PreparedHtlcEntry => {
-  const { binding, contextHash } = inboundBindingWithContext(tx, proposal, accountTx);
   const envelope = decryptInboundEnvelope(input, accountTx, binding, contextHash);
   if ('binding' in envelope) return envelope;
   if ('finalRecipient' in envelope) {
@@ -315,22 +327,104 @@ const materializeInboundEntry = (
       },
     };
   }
-  return materializeForwardOutcome(input, binding, envelope);
+  return materializeForwardOutcome(input, binding, envelope, batchReservedByHopToken);
 };
 
 type OwnedInboundEntry = { entry: PreparedHtlcEntry; ownerTx: EntityTx };
 
+const validDirectPaymentReservation = (
+  state: EntityState,
+  tx: Extract<EntityTx, { type: 'directPayment' }>,
+): { nextHop: string; tokenId: number; amount: bigint } | undefined => {
+  const { amount, deliveryMode, targetEntityId, trustedGatewayEntityId, tokenId } = tx.data;
+  if (deliveryMode !== 'direct' && deliveryMode !== 'trusted') return undefined;
+  if (typeof amount !== 'bigint' || amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) return undefined;
+  let route: string[];
+  try {
+    route = requireCommittedDirectPaymentRoute({
+      sourceEntityId: state.entityId,
+      targetEntityId,
+      route: tx.data.route,
+    });
+    if (deliveryMode === 'trusted') {
+      requireTrustedPaymentGateway(route, targetEntityId, trustedGatewayEntityId);
+    } else if (trustedGatewayEntityId !== undefined || route.length !== 2) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  const nextHop = route[1];
+  if (!nextHop || !state.accounts.has(nextHop)) return undefined;
+  return { nextHop, tokenId, amount };
+};
+
+const reserveIfAvailable = (
+  state: EntityState,
+  batchReservedByHopToken: Map<string, bigint>,
+  accountId: string,
+  tokenId: number,
+  amount: bigint,
+): void => {
+  const key = hopTokenReservationKey(accountId, tokenId);
+  const reserved = batchReservedByHopToken.get(key) ?? 0n;
+  if (committedAvailableOutboundCapacity(state, accountId, tokenId, { batchReserved: reserved }) >= amount) {
+    batchReservedByHopToken.set(key, reserved + amount);
+  }
+};
+
 const collectInboundEntries = (
   input: MaterializeHtlcPreparedContextInput,
-): OwnedInboundEntry[] => input.proposalTxs.flatMap(tx => {
-  if (tx.type !== 'accountInput') return [];
-  const proposal = accountInputProposal(tx.data);
-  if (!proposal) return [];
-  return proposal.frame.accountTxs.flatMap(accountTx =>
-    accountTx.type === 'htlc_lock' && accountTx.data.envelope !== undefined
-      ? [{ entry: materializeInboundEntry(input, tx, proposal, accountTx), ownerTx: tx }]
-      : []);
-});
+  originated: HtlcPreparedInfraContext['originated'],
+): OwnedInboundEntry[] => {
+  const originatedByTxHash = new Map(originated.map(origin => [origin.txHash, origin]));
+  const batchReservedByHopToken = new Map<string, bigint>();
+  const decidedByBindingKey = new Map<string, PreparedHtlcEntry>();
+  const entries: OwnedInboundEntry[] = [];
+  for (const tx of input.proposalTxs) {
+    if (tx.type === 'htlcPayment') {
+      const origin = originatedByTxHash.get(hashRawHtlcPaymentTx(tx));
+      if (!origin) continue;
+      const accountKey = findAccountKey(input.state, origin.nextHopEntityId);
+      const account = accountKey === null ? undefined : input.state.accounts.get(accountKey);
+      if (!account || !canProcessAccountTxForDisputeStatus(account.status)) continue;
+      reserveIfAvailable(
+        input.state,
+        batchReservedByHopToken,
+        origin.nextHopEntityId,
+        origin.tokenId,
+        origin.senderLockAmount,
+      );
+      continue;
+    }
+    if (tx.type === 'directPayment') {
+      const direct = validDirectPaymentReservation(input.state, tx);
+      if (!direct) continue;
+      reserveIfAvailable(input.state, batchReservedByHopToken, direct.nextHop, direct.tokenId, direct.amount);
+      continue;
+    }
+    if (tx.type !== 'accountInput') continue;
+    const proposal = accountInputProposal(tx.data);
+    if (!proposal) continue;
+    for (const accountTx of proposal.frame.accountTxs) {
+      if (accountTx.type !== 'htlc_lock' || accountTx.data.envelope === undefined) continue;
+      const { binding, contextHash } = inboundBindingWithContext(tx, proposal, accountTx);
+      const frameHashlockKey = `${binding.accountFrameHash}:${binding.hashlock}`;
+      const existing = decidedByBindingKey.get(frameHashlockKey);
+      if (existing && canonicalConsensusValuesEqual(existing.binding, binding)) {
+        // Exact retransmit of the same inbound lock in this frame — reuse its
+        // decision without reserving outbound capacity a second time.
+        entries.push({ entry: existing, ownerTx: tx });
+        continue;
+      }
+      const reservedView = existing ? new Map(batchReservedByHopToken) : batchReservedByHopToken;
+      const entry = materializeInboundEntry(input, accountTx, binding, contextHash, reservedView);
+      if (!existing) decidedByBindingKey.set(frameHashlockKey, entry);
+      entries.push({ entry, ownerTx: tx });
+    }
+  }
+  return entries;
+};
 
 /**
  * Exact ordered-prefix fingerprint available to WAL replay without repeating
@@ -484,8 +578,6 @@ export const materializeHtlcPreparedInfraContext = async (
   let entries: HtlcPreparedInfraContext['entries'];
   let originated: HtlcPreparedInfraContext['originated'];
   try {
-    entries = timePerfPhase('htlc.materialize.collect', () =>
-      canonicalizeInboundEntries(collectInboundEntries(effectiveInput)));
     originated = await timePerfPhase('htlc.materialize.originated', () =>
       materializeOriginatedHtlcPayments({
         state: effectiveInput.state,
@@ -495,6 +587,8 @@ export const materializeHtlcPreparedInfraContext = async (
         resolveRoute: effectiveInput.resolveRoute,
       }),
     );
+    entries = timePerfPhase('htlc.materialize.collect', () =>
+      canonicalizeInboundEntries(collectInboundEntries(effectiveInput, originated)));
   } catch (error) {
     // Materialization expands signed commands before frame application. Match
     // application's recursive unwind: evict the atomic admitted command, never
@@ -529,7 +623,14 @@ export const assertHtlcPreparedInfraContext = async (
     resolveRoute: async () => { throw new Error('HTLC_PAYMENT_VALIDATOR_ROUTE_RESOLUTION_FORBIDDEN'); },
   };
   assertEntityEncryptionKeypair(replayInput.entityEncryptionPublicKey, replayInput.entityEncryptionPrivateKey);
-  const expectedEntries = canonicalizeInboundEntries(collectInboundEntries(replayInput));
+  assertOriginatedHtlcPayments({
+    state: input.state,
+    proposalTxs: effectiveProposalTxs,
+    profiles: input.context.gossipProfiles,
+    height: input.context.height,
+    originated: actual.originated,
+  });
+  const expectedEntries = canonicalizeInboundEntries(collectInboundEntries(replayInput, actual.originated));
   if (!canonicalConsensusValuesEqual(expectedEntries, actual.entries)) {
     const expectedKeys = expectedEntries.map(entry => preparedHtlcBindingKey(entry.binding));
     const actualKeys = actual.entries.map(entry => preparedHtlcBindingKey(entry.binding));
@@ -549,11 +650,4 @@ export const assertHtlcPreparedInfraContext = async (
       `actualKey=${actualKeys[firstMismatch] ?? 'missing'}`,
     );
   }
-  assertOriginatedHtlcPayments({
-    state: input.state,
-    proposalTxs: effectiveProposalTxs,
-    profiles: input.context.gossipProfiles,
-    height: input.context.height,
-    originated: actual.originated,
-  });
 };

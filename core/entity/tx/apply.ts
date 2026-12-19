@@ -148,6 +148,8 @@ export interface ApplyEntityTxOptions {
   authorizedBoardHandoverConfig?: EntityState['config'];
   /** Active handover proposer state matched to authorizedBoardHandoverConfig. */
   authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>;
+  /** True when executing inside a multi-leg atomic command or approved proposal batch. */
+  atomicCommand?: boolean;
 }
 
 type EntityTxExecutionOptions = ApplyEntityTxOptions & {
@@ -346,7 +348,15 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   processHtlcTimeouts: (_env, state, tx, options) =>
     handleProcessHtlcTimeoutsEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
   directPayment: (env, state, tx, options) =>
-    handleDirectPaymentEntityTx(env, state, tx, options?.candidateEffects ?? [], options?.mutableFrameState),
+    handleDirectPaymentEntityTx(
+      env,
+      state,
+      tx,
+      options?.candidateEffects ?? [],
+      options?.mutableFrameState,
+      options?.bookIntentSlot,
+      options?.atomicCommand === true,
+    ),
   r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),
   e2r: (_env, state, tx, options) => handleE2R(state, tx, options?.mutableFrameState),
   r2r: (_env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState),

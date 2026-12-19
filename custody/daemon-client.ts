@@ -1,7 +1,14 @@
 import { SigningKey, hexlify } from 'ethers';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../core/account/crypto';
+import type { EntityRuntimeContext } from '../core/entity/runtime-context';
+import type { EntityState } from '../core/entity/types';
+import { hashCertifiedBoardNode, verifyCertifiedBoardProof } from '../core/jurisdiction/machine/board-registry';
 import { createStructuredLogger } from '../core/support/logger';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
+import type {
+  RuntimeAdapterReserveObserverSnapshot,
+  RuntimeAdapterReservePage,
+} from '../core/node/api/runtime-adapter/read/reserve-observer';
 import { buildRuntimeAdapterOwnerBindingDigest } from '../core/node/api/runtime-adapter/security/owner-binding';
 import { RemoteRuntimeAdapter } from '../core/node/api/runtime-adapter/remote';
 import type {
@@ -13,6 +20,7 @@ import type {
 } from '../core/node/api/runtime-adapter/types';
 import type { RuntimeInput } from '../core/runtime/types';
 import type { EntityTx } from '../core/types/entity-tx';
+import type { CertifiedBoardPatriciaNode } from '../core/types/entity-board-registry';
 import type { PaymentDeliveryMode } from '../core/types/finance/payment';
 
 type DaemonAuthKeyProvider = string | (() => string);
@@ -270,6 +278,133 @@ export class DaemonRpcClient {
     if (typeof answer.queued !== 'boolean')
       throw new RuntimeAdapterError('E_INTERNAL', 'queued payment answer invalid');
     return { height: normalizePositiveInteger(answer.height, 'queued payment height invalid'), queued: answer.queued };
+  }
+
+  private reconstructReserveObserver(
+    snapshot: RuntimeAdapterReserveObserverSnapshot,
+    entity: string,
+    payer?: string,
+  ): {
+    env: EntityRuntimeContext;
+    observerState: EntityState;
+    custodyEntityId: string;
+    hubEntityIds: string[];
+  } {
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      String(snapshot.entityId || '').toLowerCase() !== entity ||
+      !Number.isSafeInteger(snapshot.timestamp) ||
+      snapshot.timestamp < 0 ||
+      !Number.isSafeInteger(snapshot.lastFinalizedJHeight) ||
+      snapshot.lastFinalizedJHeight < 0 ||
+      !snapshot.config ||
+      (snapshot.config.mode !== 'proposer-based' && snapshot.config.mode !== 'gossip-based') ||
+      !Array.isArray(snapshot.config.validators) ||
+      !snapshot.config.shares ||
+      typeof snapshot.config.shares !== 'object' ||
+      !Array.isArray(snapshot.hubEntityIds)
+    ) {
+      throw new RuntimeAdapterError('E_INTERNAL', 'reserve observer snapshot invalid');
+    }
+    const hubEntityIds = snapshot.hubEntityIds.map(id =>
+      normalizeEntityId(id, 'reserve observer hub entityId is invalid'),
+    );
+    const certifiedBoardState = snapshot.certifiedBoardState ? { ...snapshot.certifiedBoardState } : null;
+    const certifiedBoardNodes = new Map<string, CertifiedBoardPatriciaNode>();
+    if (payer && certifiedBoardState) {
+      const proof = snapshot.certifiedBoardProof;
+      if (!proof || proof.stackKey !== certifiedBoardState.stackKey || proof.entityId.toLowerCase() !== payer) {
+        throw new RuntimeAdapterError('E_INTERNAL', 'reserve observer certified board proof invalid');
+      }
+      verifyCertifiedBoardProof(certifiedBoardState.boardRegistryRoot, proof);
+      for (const node of proof.nodes) {
+        const frozen =
+          node.type === 'leaf'
+            ? Object.freeze({ ...node, record: Object.freeze({ ...node.record }) })
+            : Object.freeze({ ...node });
+        certifiedBoardNodes.set(hashCertifiedBoardNode(frozen), frozen);
+      }
+    }
+    const observerState = {
+      entityId: entity,
+      timestamp: snapshot.timestamp,
+      config: {
+        mode: snapshot.config.mode,
+        validators: [...snapshot.config.validators],
+        shares: { ...snapshot.config.shares },
+        threshold: BigInt(snapshot.config.threshold),
+        ...(snapshot.config.jurisdiction ? { jurisdiction: { ...snapshot.config.jurisdiction } } : {}),
+      },
+      lastFinalizedJHeight: snapshot.lastFinalizedJHeight,
+      ...(snapshot.jHistoryFinality ? { jHistoryFinality: { ...snapshot.jHistoryFinality } } : {}),
+      ...(certifiedBoardState ? { certifiedBoardState } : {}),
+    } as EntityState;
+    const env = { infrastructure: { certifiedBoardNodes } } as unknown as EntityRuntimeContext;
+    return { env, observerState, custodyEntityId: entity, hubEntityIds };
+  }
+
+  /** Reads the committed reserve observer anchor, authorized hubs, and optional payer certified-board proof. */
+  async getReserveObserver(custodyEntityId: string, payerEntityId?: string, hubIds?: readonly string[]) {
+    const entity = normalizeEntityId(custodyEntityId, 'custody entityId is invalid');
+    const payer =
+      payerEntityId !== undefined ? normalizeEntityId(payerEntityId, 'payer entityId is invalid') : undefined;
+    const normalizedHubIds =
+      hubIds && hubIds.length > 0
+        ? hubIds.map(id => normalizeEntityId(id, 'reserve hub entityId is invalid')).join(',')
+        : undefined;
+    const query =
+      payer !== undefined || normalizedHubIds !== undefined
+        ? {
+            ...(payer !== undefined ? { q: payer } : {}),
+            ...(normalizedHubIds !== undefined ? { hubIds: normalizedHubIds } : {}),
+          }
+        : undefined;
+    const snapshot = await this.withAdapter(false, adapter =>
+      adapter.read<RuntimeAdapterReserveObserverSnapshot>(`entity/${entity}/reserve-observer`, query),
+    );
+    const observer = this.reconstructReserveObserver(snapshot, entity, payer);
+    return hubIds !== undefined && hubIds.length === 0 ? { ...observer, hubEntityIds: [] } : observer;
+  }
+
+  /** Reads one finalized reserve-deposit page anchored to the daemon's current committed J finality. */
+  async getReservePage(
+    custodyEntityId: string,
+    fromHeight: number,
+    hubIds?: readonly string[],
+    limit = 64,
+  ) {
+    const entity = normalizeEntityId(custodyEntityId, 'custody entityId is invalid');
+    if (!Number.isSafeInteger(fromHeight) || fromHeight < 0) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page fromHeight invalid');
+    }
+    const normalizedHubIds =
+      hubIds && hubIds.length > 0
+        ? hubIds.map(id => normalizeEntityId(id, 'reserve hub entityId is invalid')).join(',')
+        : undefined;
+    const page = await this.withAdapter(false, adapter =>
+      adapter.read<RuntimeAdapterReservePage>(`entity/${entity}/reserve-page`, {
+        fromHeight,
+        limit,
+        ...(normalizedHubIds !== undefined ? { hubIds: normalizedHubIds } : {}),
+      }),
+    );
+    if (
+      !page ||
+      typeof page !== 'object' ||
+      !Number.isSafeInteger(page.fromHeight) ||
+      !Number.isSafeInteger(page.toHeight) ||
+      !Array.isArray(page.items)
+    ) {
+      throw new RuntimeAdapterError('E_INTERNAL', 'reserve page invalid');
+    }
+    const observer = this.reconstructReserveObserver(page.observer, entity);
+    return {
+      observer: hubIds !== undefined && hubIds.length === 0 ? { ...observer, hubEntityIds: [] } : observer,
+      fromHeight: page.fromHeight,
+      toHeight: page.toHeight,
+      items: page.items,
+    };
   }
 
   async findRoutes(params: {

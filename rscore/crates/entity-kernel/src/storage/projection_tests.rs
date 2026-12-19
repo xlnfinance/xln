@@ -131,6 +131,7 @@ fn state() -> EntityStateSlice {
             description: Some("invoice".to_string()),
             token_id: Some(1),
             amount: Some(BigInt::from(20)),
+            sender_lock_amount: None,
             started_at_ms: Some(90),
             originated: true,
             inbound_entity: None,

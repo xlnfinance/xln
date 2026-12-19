@@ -117,6 +117,7 @@ fn run_due_dispute(
                 description: None,
                 token_id: Some(1),
                 amount: Some(BigInt::from(10)),
+                sender_lock_amount: None,
                 started_at_ms: Some(now),
                 originated: false,
                 inbound_settled: false,

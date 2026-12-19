@@ -37,6 +37,16 @@ import { rejectUnsafeCustodyMutation } from './http-security';
 import { claimLedger } from './node-gateway/process-lock';
 import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from './identity/pin';
+import {
+  advanceReserveCursorHeight,
+  ensureReserveCutoverHeight,
+  ingestReservePayment,
+  recordReserveTransfer,
+  reserveCursorHeight,
+  reserveCutoverHeight,
+} from './onchain/ledger';
+import { decodeVerifiedReserveTransfer } from './onchain/attribution';
+import { verifyHankoBatchReceipt } from './onchain/receipt';
 
 const config = bridgeConfig();
 const simulation = config.mode === 'simulation';
@@ -82,6 +92,24 @@ const CUSTODY_ENTITY_ID = String(process.env['CUSTODY_ENTITY_ID'] || '')
 const CUSTODY_SIGNER_ID = String(process.env['CUSTODY_SIGNER_ID'] || '')
   .trim()
   .toLowerCase();
+const CUSTODY_HUB_IDS = ((): Set<string> | null => {
+  const raw = String(process.env['CUSTODY_HUB_IDS'] || '').trim();
+  if (!raw) return null;
+  const ids = raw
+    .split(',')
+    .map(entry => entry.trim().toLowerCase())
+    .filter(Boolean);
+  if (ids.length === 0) return null;
+  for (const id of ids) {
+    if (!/^0x[0-9a-f]{64}$/.test(id)) throw new Error(`CUSTODY_HUB_IDS_INVALID:${id}`);
+  }
+  return new Set(ids);
+})();
+const hubIdsArg = CUSTODY_HUB_IDS ? [...CUSTODY_HUB_IDS] : undefined;
+const applyHubAllowlist = <T extends { hubEntityIds: string[] }>(observer: T): T =>
+  CUSTODY_HUB_IDS === null
+    ? { ...observer, hubEntityIds: [] }
+    : { ...observer, hubEntityIds: observer.hubEntityIds.filter(id => CUSTODY_HUB_IDS.has(id.toLowerCase())) };
 const JOURNAL_ACTIVE_SYNC_MS = 1000;
 const JOURNAL_IDLE_SYNC_MS = 1000;
 const JOURNAL_ERROR_SYNC_MS = 1000;
@@ -137,7 +165,7 @@ if (!simulation) {
   );
 }
 const ledgerLock = claimLedger(config.dbPath);
-const store = new CustodyStore(config.dbPath, { create: simulation });
+const store = new CustodyStore(config.dbPath, { create: simulation, requireReserveCutover: !simulation });
 if (!simulation)
   store.requireBound(CUSTODY_ENTITY_PIN_KEY, custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));
 const bridge = new Bridge(store, config, WALLET_URL);
@@ -164,10 +192,15 @@ const shop =
 
 let stopping = false;
 let syncInFlight = false;
+let reserveSyncInFlight = false;
 let lastSyncOkAt = 0;
 let lastSyncError: string | null = null;
+let lastObservedAnchor: { height: number; chainId: number | null; depository: string | null } | null = null;
+let lastReserveSyncOkAt: number | null = null;
+let lastReserveSyncError: string | null = null;
 const journal = new JournalGate();
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let reserveSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 const bankDemo = localDemo && process.env['BRIDGE_DEMO_BANK'] === '1';
 const delivery = new Delivery(store, bridge, daemon, CUSTODY_ENTITY_ID, bankDemo);
@@ -355,7 +388,6 @@ const readJournal = async () => {
       eventNames: JOURNAL_EVENTS,
     });
     applyJournalPage(store, CUSTODY_ENTITY_ID, page);
-    lastSyncOkAt = Date.now();
     journal.passed();
     return page;
   } catch (error) {
@@ -364,11 +396,150 @@ const readJournal = async () => {
   }
 };
 
+type FinalityObserverView = {
+  observerState: {
+    config: {
+      jurisdiction?: {
+        chainId?: number;
+        depositoryAddress: string;
+      };
+    };
+    lastFinalizedJHeight: number;
+    jHistoryFinality?: {
+      finalizedThroughHeight?: number;
+      tipBlockHash?: string | null;
+    } | null;
+  };
+};
+
+const NON_ZERO_BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+const ZERO_BYTES32_PATTERN = /^0x0{64}$/;
+const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+
+const isNonZeroBytes32Hex = (value: unknown): value is string =>
+  typeof value === 'string' && NON_ZERO_BYTES32_PATTERN.test(value) && !ZERO_BYTES32_PATTERN.test(value);
+
+const hasValidFinalizedAnchor = (state: FinalityObserverView['observerState']): boolean => {
+  const height = state.lastFinalizedJHeight;
+  const finality = state.jHistoryFinality;
+  return (
+    Number.isSafeInteger(height) &&
+    height >= 1 &&
+    finality?.finalizedThroughHeight === height &&
+    isNonZeroBytes32Hex(finality.tipBlockHash)
+  );
+};
+
+const observeFinalizedJHeight = (obs: FinalityObserverView): void => {
+  if (!hasValidFinalizedAnchor(obs.observerState)) return;
+  const height = obs.observerState.lastFinalizedJHeight;
+  const jur = obs.observerState.config.jurisdiction;
+  const chainId =
+    typeof jur?.chainId === 'number' && Number.isSafeInteger(jur.chainId) && jur.chainId > 0 ? jur.chainId : null;
+  const depository =
+    typeof jur?.depositoryAddress === 'string' && ADDRESS_PATTERN.test(jur.depositoryAddress)
+      ? jur.depositoryAddress.toLowerCase()
+      : null;
+  if (
+    lastObservedAnchor !== null &&
+    lastObservedAnchor.chainId === chainId &&
+    lastObservedAnchor.depository === depository
+  ) {
+    lastObservedAnchor = {
+      height: Math.max(lastObservedAnchor.height, height),
+      chainId,
+      depository,
+    };
+    return;
+  }
+  lastObservedAnchor = { height, chainId, depository };
+};
+
+const syncReserveDeposits = async (): Promise<boolean> => {
+  const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, undefined, hubIdsArg);
+  if (stopping) return false;
+  observeFinalizedJHeight(obs);
+  if (!hasValidFinalizedAnchor(obs.observerState)) {
+    return false;
+  }
+  if (reserveCutoverHeight(store) === null) {
+    const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
+    if (pin.pinnedNow) {
+      custodyLog.info('reserve.cutover_pinned', {
+        cutoverHeight: pin.cutoverHeight,
+        source: 'reserve-sync',
+      });
+    }
+  }
+  const cursor = reserveCursorHeight(store);
+  const page = await daemon.getReservePage(CUSTODY_ENTITY_ID, cursor + 1, hubIdsArg);
+  if (stopping) return false;
+  observeFinalizedJHeight(page.observer);
+  if (
+    !hasValidFinalizedAnchor(page.observer.observerState) ||
+    !Number.isSafeInteger(page.fromHeight) ||
+    page.fromHeight !== cursor + 1 ||
+    !Number.isSafeInteger(page.toHeight) ||
+    page.toHeight < cursor ||
+    page.toHeight > page.observer.observerState.lastFinalizedJHeight
+  ) {
+    throw new Error(
+      `CUSTODY_RESERVE_PAGE_RANGE_INVALID:${cursor}:${String(page.fromHeight)}:${String(page.toHeight)}:${page.observer.observerState.lastFinalizedJHeight}`,
+    );
+  }
+  for (const item of page.items) {
+    const batch = await verifyHankoBatchReceipt(page.observer.observerState, item.evidence);
+    const transfer = decodeVerifiedReserveTransfer(batch, item.encodedBatch, page.observer);
+    if (transfer.kind === 'r2c' && (CUSTODY_HUB_IDS === null || !CUSTODY_HUB_IDS.has(transfer.hubEntityId))) {
+      custodyLog.warn('reserve.hub_filtered', { eventKey: transfer.eventKey, hubEntityId: transfer.hubEntityId });
+      continue;
+    }
+    if (stopping) return false;
+    recordReserveTransfer(store, transfer);
+  }
+  if (stopping) return false;
+  store.claimTaggedPendingDeposits();
+  store.creditWaitingDeposits();
+  advanceReserveCursorHeight(store, page.toHeight);
+  return true;
+};
+
+const scheduleReserveSync = (delayMs: number): void => {
+  if (stopping) return;
+  if (reserveSyncTimer) clearTimeout(reserveSyncTimer);
+  reserveSyncTimer = setTimeout(() => {
+    reserveSyncTimer = null;
+    void syncReserveLoop();
+  }, delayMs);
+};
+
+const syncReserveLoop = async (): Promise<void> => {
+  if (simulation || reserveSyncInFlight || stopping) return;
+  reserveSyncInFlight = true;
+  try {
+    const completed = await syncReserveDeposits();
+    if (completed && !stopping) {
+      lastReserveSyncOkAt = Date.now();
+      lastReserveSyncError = null;
+    }
+  } catch (reserveError) {
+    if (!stopping) {
+      const reason = reserveError instanceof Error ? reserveError.message : String(reserveError);
+      if (reason !== lastReserveSyncError) custodyLog.error('reserve.sync_failed', { reason });
+      lastReserveSyncError = reason;
+    }
+  } finally {
+    reserveSyncInFlight = false;
+    scheduleReserveSync(JOURNAL_IDLE_SYNC_MS);
+  }
+};
+
 const syncJournal = async (): Promise<void> => {
   if (syncInFlight || stopping) return;
   syncInFlight = true;
   try {
     const response = await readJournal();
+    lastSyncOkAt = Date.now();
     await askAboutUnanswered(store, description => daemon.queuedPayment(CUSTODY_ENTITY_ID, description));
     lastSyncError = null;
     scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
@@ -544,6 +715,7 @@ const demoTimer = bankDemo
 if (!simulation) {
   void resumeSubmittingWithdrawals();
   void syncJournal();
+  void syncReserveLoop();
 }
 const syncNative = () =>
   bridge.rails.sync().catch(error => custodyLog.error('bridge.network.offline', { reason: publicMessage(error) }));
@@ -561,6 +733,12 @@ const admitMutation = createSessionCreationLimiter({
   windowMs: 10_000,
   perClientLimit: 100,
   globalLimit: 20_000,
+  maxTrackedClients: 20_000,
+});
+const admitReserveProof = createSessionCreationLimiter({
+  windowMs: 10_000,
+  perClientLimit: 30,
+  globalLimit: 600,
   maxTrackedClients: 20_000,
 });
 const networkTimer = config.enabled.length && !simulation ? setInterval(syncNative, 2500) : null;
@@ -736,6 +914,41 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
 
 /** Longer than every link this site makes: a login, an invoice or a deposit address. */
 const MAX_QR_LENGTH = 1024;
+const ORDINARY_MAX_BODY_BYTES = 16 * 1024;
+const RESERVE_PROOF_MAX_BODY_BYTES = 512 * 1024;
+
+async function enforceBodyLimit(req: Request, maxBytes: number): Promise<Request | Response> {
+  if (req.method === 'GET' || req.method === 'HEAD') return req;
+  const declared = req.headers.get('content-length');
+  if (declared !== null) {
+    const parsed = Number(declared);
+    if (Number.isFinite(parsed) && parsed > maxBytes) {
+      return json({ ok: false, error: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
+    }
+  }
+  if (!req.body) return req;
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return json({ ok: false, error: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new Request(req.url, { method: req.method, headers: req.headers, body });
+}
+
 /** An id the server has never issued. The page must stop asking for it. */
 const UNKNOWN_IDS = new Set(['INVALID_DELIVERY', 'INVALID_PAYOUT', 'ORDER_NOT_FOUND', 'Order not found']);
 const rejected = (error: unknown): Response => {
@@ -746,7 +959,7 @@ const rejected = (error: unknown): Response => {
 const server = Bun.serve({
   hostname: HOST,
   port: PORT,
-  maxRequestBodySize: 16 * 1024,
+  maxRequestBodySize: RESERVE_PROOF_MAX_BODY_BYTES,
   ...(tlsFiles
     ? {
         tls: {
@@ -760,6 +973,15 @@ const server = Bun.serve({
     const pathname = url.pathname;
     const directAddress = bunServer.requestIP(req)?.address ?? '';
     const clientId = resolveCustodySessionClientId(req, directAddress);
+
+    const bounded = await enforceBodyLimit(
+      req,
+      req.method === 'POST' && pathname === '/api/reserve-deposit'
+        ? RESERVE_PROOF_MAX_BODY_BYTES
+        : ORDINARY_MAX_BODY_BYTES,
+    );
+    if (bounded instanceof Response) return bounded;
+    req = bounded;
 
     const login = loginService(url, directAddress);
     if (!login) return json({ error: 'BRIDGE_ORIGIN_UNAVAILABLE' }, { status: 403 });
@@ -832,6 +1054,13 @@ const server = Bun.serve({
           connected: daemon.isConnected(),
           lastSyncOkAt: lastSyncOkAt || null,
           stopped: simulation ? null : journal.stopped,
+          reserveCursorHeight: simulation ? null : reserveCursorHeight(store),
+          reserveCutoverHeight: simulation ? null : reserveCutoverHeight(store),
+          lastFinalizedJHeight: simulation ? null : (lastObservedAnchor?.height ?? null),
+          chainId: simulation ? null : (lastObservedAnchor?.chainId ?? null),
+          depository: simulation ? null : (lastObservedAnchor?.depository ?? null),
+          lastReserveSyncOkAt: simulation ? null : lastReserveSyncOkAt,
+          lastReserveSyncError: simulation ? null : lastReserveSyncError,
         },
       });
     if (req.method === 'GET' && pathname === '/api/markets') return json({ ...bridge.catalog(), shop: shop !== null });
@@ -840,6 +1069,43 @@ const server = Bun.serve({
         return json(bridge.exchange.book(url.searchParams.get('market') ?? ''));
       } catch (error) {
         return rejected(error);
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/reserve-deposit') {
+      if (simulation) return json({ ok: false, error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
+      if (!admitReserveProof(clientId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
+      if (req.headers.get('cookie')) {
+        const unsafe = rejectUnsafeCustodyMutation(req, login.origin);
+        if (unsafe) return json({ ok: false, error: unsafe.code }, { status: unsafe.status });
+      } else if (req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        return json({ ok: false, error: 'CUSTODY_JSON_REQUIRED' }, { status: 415 });
+      }
+      try {
+        const payload: unknown = await req.json();
+        const result = await ingestReservePayment(
+          store,
+          async payer => {
+            const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, payer, hubIdsArg);
+            observeFinalizedJHeight(obs);
+            if (!hasValidFinalizedAnchor(obs.observerState)) {
+              throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_NOT_READY', true);
+            }
+            const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
+            if (pin.pinnedNow) {
+              custodyLog.info('reserve.cutover_pinned', {
+                cutoverHeight: pin.cutoverHeight,
+                source: 'reserve-deposit',
+              });
+            }
+            return applyHubAllowlist(obs);
+          },
+          payload,
+        );
+        return json(result);
+      } catch (error) {
+        const status = error instanceof RuntimeAdapterError && error.retryable ? 503 : 400;
+        return json({ ok: false, error: publicMessage(error) }, { status });
       }
     }
 
@@ -904,6 +1170,7 @@ const shutdown = async (): Promise<void> => {
   incomingShutdown.abort();
   const stopped = server.stop(false);
   if (syncTimer) clearTimeout(syncTimer);
+  if (reserveSyncTimer) clearTimeout(reserveSyncTimer);
   if (resumeTimer) clearTimeout(resumeTimer);
   if (networkTimer) clearInterval(networkTimer);
   clearInterval(sweepTimer);

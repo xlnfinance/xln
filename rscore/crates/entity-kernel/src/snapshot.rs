@@ -367,6 +367,10 @@ fn validate_paybook(
             .amount
             .as_ref()
             .is_some_and(|value| value <= &BigInt::from(0))
+            || entry.sender_lock_amount.as_ref().is_some_and(|value| {
+                value <= &BigInt::from(0)
+                    || entry.amount.as_ref().is_some_and(|amount| value < amount)
+            })
             || entry
                 .pending_fee
                 .as_ref()

@@ -1,18 +1,20 @@
 //! Exact inbound HTLC context materialization for the live Runtime path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use num_bigint::BigInt;
 use xln_rscore_batch::{AccountId, AccountInputKind};
 use xln_rscore_engine::{
-    AccountTx, HTLC_OPAQUE_CIPHERTEXT_VERSION, IncomingFrame, OpaqueHtlcCiphertext, TokenId,
+    AccountTx, DeliveryMode, HTLC_OPAQUE_CIPHERTEXT_VERSION, IncomingFrame, OpaqueHtlcCiphertext,
+    TokenId,
 };
 use xln_rscore_entity_kernel::{
-    DecodedOnionLayer, DecryptedHtlcLayer, HtlcMaterializeEnvironment, HtlcMaterializeInput,
-    HtlcPreparedBinding, HtlcPreparedOutcome, PreparedAccountView, PreparedContextError,
-    PreparedHtlcEntry, decrypt_htlc_materialize_inputs, materialize_decrypted_htlc_entries,
-    required_htlc_account_tokens,
+    DecodedOnionLayer, DecryptedHtlcLayer, DirectPaymentEntityTx, HtlcMaterializeEnvironment,
+    HtlcMaterializeInput, HtlcPreparedBinding, HtlcPreparedOutcome, KnownAccounts,
+    LocalEntityFinancialTx, PreparedAccountView, PreparedContextError, PreparedHtlcEntry,
+    PreparedOriginatedHtlcPayment, decrypt_htlc_materialize_inputs,
+    materialize_decrypted_htlc_entries, paybook_outbound_obligation, required_htlc_account_tokens,
 };
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -90,7 +92,7 @@ fn collect_frame(
 /// as TS `canonicalizeInboundEntries` does.
 pub(super) fn collect_inputs(
     request: &EntityInfraMaterializeRequest<'_>,
-) -> Result<Vec<HtlcMaterializeInput>, FreshEntityContextError> {
+) -> Result<Vec<(usize, HtlcMaterializeInput)>, FreshEntityContextError> {
     let mut output = Vec::new();
     let mut rows = Vec::new();
     for (row, input) in request.account_inputs.iter().enumerate() {
@@ -104,17 +106,17 @@ pub(super) fn collect_inputs(
     }
     let mut first = BTreeMap::new();
     let mut conflicts = BTreeMap::new();
-    for (input, row) in output.iter().zip(rows) {
+    for (input, row) in output.iter().zip(&rows) {
         let binding = &input.binding;
         let key = (&binding.account_frame_hash, &binding.hashlock);
         if first.entry(key).or_insert(binding) != &binding {
-            conflicts.entry(key).or_insert(row);
+            conflicts.entry(key).or_insert(*row);
         }
     }
     if let Some(row) = conflicts.into_values().next() {
         return Err(FreshEntityContextError::InboundHtlcConflict { row });
     }
-    Ok(output)
+    Ok(rows.into_iter().zip(output).collect())
 }
 
 fn envelope(value: &OpaqueHtlcCiphertext) -> Result<CanonicalValue, FreshEntityContextError> {
@@ -195,6 +197,53 @@ type PreparedInboundHtlcContext = (
     BTreeMap<(String, String), String>,
 );
 
+fn non_negative(value: BigInt) -> BigInt {
+    if value > BigInt::from(0) {
+        value
+    } else {
+        BigInt::from(0)
+    }
+}
+
+fn valid_direct_payment_reservation(
+    state_entity_id: &str,
+    known_accounts: &KnownAccounts,
+    tx: &DirectPaymentEntityTx,
+) -> Option<(String, u16, BigInt)> {
+    if tx.amount < BigInt::from(1) || tx.amount.bits() > 256 {
+        return None;
+    }
+    if tx.route.is_empty() || tx.route.len() > 100 {
+        return None;
+    }
+    if tx.route.first().map(String::as_str) != Some(state_entity_id)
+        || tx.route.last() != Some(&tx.target_entity_id)
+    {
+        return None;
+    }
+    match tx.delivery_mode {
+        DeliveryMode::Direct if tx.trusted_gateway_entity_id.is_some() || tx.route.len() != 2 => {
+            return None;
+        }
+        DeliveryMode::Trusted => {
+            let gateway = tx.route.get(1)?;
+            if tx.route.len() != 3
+                || tx.trusted_gateway_entity_id.as_ref() != Some(gateway)
+                || gateway == state_entity_id
+                || gateway == &tx.target_entity_id
+            {
+                return None;
+            }
+        }
+        DeliveryMode::Direct => {}
+    }
+    let next_hop = tx.route.get(1)?;
+    if !known_accounts.contains(next_hop) {
+        return None;
+    }
+    Some((next_hop.clone(), tx.token_id.get(), tx.amount.clone()))
+}
+
 pub(super) fn materialize_inbound_htlc_context(
     infrastructure: &InboundHtlcInfrastructure,
     reachability: &(
@@ -202,14 +251,16 @@ pub(super) fn materialize_inbound_htlc_context(
         crate::transport::InboundSessionTable,
     ),
     request: &mut EntityInfraMaterializeRequest<'_>,
-    inputs: Vec<HtlcMaterializeInput>,
+    inputs: Vec<(usize, HtlcMaterializeInput)>,
+    origins: Option<&BTreeMap<String, PreparedOriginatedHtlcPayment>>,
 ) -> Result<PreparedInboundHtlcContext, FreshEntityContextError> {
     let total_started = Instant::now();
     let input_count = inputs.len();
     debug_assert!(!inputs.is_empty());
+    let (row_indices, raw_inputs): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
     let worker_count = request.replica.accounts.worker_count();
-    let chunk_size = inputs.len().div_ceil(worker_count);
-    let mut inputs = inputs.into_iter();
+    let chunk_size = raw_inputs.len().div_ceil(worker_count);
+    let mut inputs = raw_inputs.into_iter();
     let chunks = (0..worker_count)
         .map(|_| inputs.by_ref().take(chunk_size).collect::<Vec<_>>())
         .filter(|chunk| !chunk.is_empty())
@@ -255,6 +306,37 @@ pub(super) fn materialize_inbound_htlc_context(
     }
     let requested = required_htlc_account_tokens(&decrypted);
     let requested_account_count = requested.len();
+    let mut paybook_by_hop_token = BTreeMap::<(String, u16), Vec<(String, BigInt)>>::new();
+    let mut lock_ids_by_account = BTreeMap::<String, BTreeSet<String>>::new();
+    for (_, paybook_entry) in request.state.entity.paybook.entries.iter() {
+        if paybook_entry.outbound_settled || paybook_entry.secret.is_some() {
+            continue;
+        }
+        let (Some(peer), Some(token)) = (
+            paybook_entry.outbound_entity.as_deref(),
+            paybook_entry.token_id,
+        ) else {
+            continue;
+        };
+        let peer_lower = peer.to_ascii_lowercase();
+        if !requested
+            .get(&peer_lower)
+            .is_some_and(|tokens| tokens.contains(&token))
+        {
+            continue;
+        }
+        lock_ids_by_account
+            .entry(peer_lower.clone())
+            .or_default()
+            .insert(paybook_entry.hashlock.clone());
+        paybook_by_hop_token
+            .entry((peer_lower, token))
+            .or_default()
+            .push((
+                paybook_entry.hashlock.clone(),
+                paybook_outbound_obligation(paybook_entry),
+            ));
+    }
     let account_requests = requested
         .iter()
         .map(|(entity_id, tokens)| {
@@ -266,50 +348,128 @@ pub(super) fn materialize_inbound_htlc_context(
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((account_id(entity_id)?, tokens))
+            let lock_ids = lock_ids_by_account
+                .get(entity_id)
+                .map(|ids| ids.iter().cloned().collect())
+                .unwrap_or_default();
+            Ok((account_id(entity_id)?, (tokens, lock_ids)))
         })
         .collect::<Result<Vec<_>, FreshEntityContextError>>()?;
     let plan_done = total_started.elapsed();
     let views = request
         .replica
         .accounts
-        .read_head_capacities(account_requests)
+        .read_head_htlc_capacity_views(account_requests)
         .map_err(|error| FreshEntityContextError::HtlcAccountRead(error.to_string()))?;
     let view_count = views.len();
     let views = views.into_iter().collect::<BTreeMap<_, _>>();
     let views_done = total_started.elapsed();
-    let mut accounts = BTreeMap::new();
+    let mut active_by_entity = BTreeMap::<String, bool>::new();
+    let mut raw_by_hop_token = BTreeMap::<(String, u16), (BigInt, BigInt)>::new();
+    let mut available_by_hop_token = BTreeMap::<(String, u16), BigInt>::new();
     let mut assertions = BTreeMap::<String, bool>::new();
-    for (entity_id, tokens) in requested {
-        let Some(view) = views.get(&account_id(&entity_id)?) else {
+    for (entity_id, tokens) in &requested {
+        let Some((active, capacities, committed_locks)) = views.get(&account_id(entity_id)?) else {
             continue;
         };
+        active_by_entity.insert(entity_id.clone(), *active);
         let online = reachability
             .0
-            .is_paybook_peer_online(&entity_id, &reachability.1)
+            .is_paybook_peer_online(entity_id, &reachability.1)
             .map_err(|error| {
                 FreshEntityContextError::HtlcInfrastructureInvalid(error.to_string())
             })?;
         assertions.insert(entity_id.clone(), online);
         for token_id in tokens {
-            let token = TokenId::new(u32::from(token_id)).map_err(|error| {
+            let token = TokenId::new(u32::from(*token_id)).map_err(|error| {
                 FreshEntityContextError::HtlcInfrastructureInvalid(error.to_string())
             })?;
-            accounts.insert(
-                (entity_id.clone(), token_id),
-                PreparedAccountView {
-                    online,
-                    out_capacity: view
-                        .get(&token)
-                        .map(|(_, out)| out.clone())
-                        .unwrap_or_else(|| BigInt::from(0)),
-                    in_capacity: view
-                        .get(&token)
-                        .map(|(input, _)| input.clone())
-                        .unwrap_or_else(|| BigInt::from(0)),
-                },
-            );
+            let (in_capacity, out_capacity) = capacities
+                .get(&token)
+                .cloned()
+                .unwrap_or_else(|| (BigInt::from(0), BigInt::from(0)));
+            let mut uncommitted = BigInt::from(0);
+            if let Some(obligations) = paybook_by_hop_token.get(&(entity_id.clone(), *token_id)) {
+                for (hashlock, obligation) in obligations {
+                    if !committed_locks.contains(hashlock) {
+                        uncommitted += obligation;
+                    }
+                }
+            }
+            let key = (entity_id.clone(), *token_id);
+            available_by_hop_token.insert(key.clone(), non_negative(&out_capacity - uncommitted));
+            raw_by_hop_token.insert(key, (in_capacity, out_capacity));
         }
+    }
+    // Mirror TS `collectInboundEntries`: collect same-frame originated HTLCs
+    // and valid direct payments at the exact inbound input position they precede.
+    let mut pre_input_reservations = BTreeMap::<usize, Vec<(String, u16, BigInt)>>::new();
+    let mut local_cursor = 0_usize;
+    let local_len = request.local_financial_txs.len();
+    for (input_idx, &row_index) in row_indices.iter().enumerate() {
+        let row_prefix = request
+            .local_tx_prefix_by_row
+            .get(row_index)
+            .copied()
+            .unwrap_or(local_len)
+            .min(local_len);
+        if row_prefix < local_cursor {
+            continue;
+        }
+        for tx in &request.local_financial_txs[local_cursor..row_prefix] {
+            let reservation = match tx {
+                LocalEntityFinancialTx::HtlcPayment(tx) => {
+                    let Some(origin) = origins.and_then(|map| map.get(&tx.tx_hash)) else {
+                        continue;
+                    };
+                    if active_by_entity.get(&origin.next_hop_entity_id) != Some(&true) {
+                        continue;
+                    }
+                    (
+                        origin.next_hop_entity_id.clone(),
+                        origin.token_id,
+                        origin.sender_lock_amount.clone(),
+                    )
+                }
+                LocalEntityFinancialTx::DirectPayment(tx) => {
+                    let Some(reservation) = valid_direct_payment_reservation(
+                        &request.state.entity.entity_id,
+                        &request.state.entity.known_accounts,
+                        tx,
+                    ) else {
+                        continue;
+                    };
+                    reservation
+                }
+                _ => continue,
+            };
+            if requested
+                .get(&reservation.0)
+                .is_some_and(|tokens| tokens.contains(&reservation.1))
+            {
+                pre_input_reservations
+                    .entry(input_idx)
+                    .or_default()
+                    .push(reservation);
+            }
+        }
+        local_cursor = row_prefix;
+    }
+    let mut accounts = BTreeMap::new();
+    for (key, (in_capacity, out_capacity)) in raw_by_hop_token {
+        let online = assertions.get(&key.0).copied().unwrap_or(false);
+        let available = available_by_hop_token
+            .remove(&key)
+            .unwrap_or_else(|| out_capacity.clone());
+        accounts.insert(
+            key,
+            PreparedAccountView {
+                online,
+                out_capacity,
+                in_capacity,
+                available_out_capacity: Some(available),
+            },
+        );
     }
     let materialized = materialize_decrypted_htlc_entries(
         decrypted,
@@ -331,6 +491,7 @@ pub(super) fn materialize_inbound_htlc_context(
             routing_fee_ppm: infrastructure.routing_fee_ppm,
             routing_base_fee: infrastructure.routing_base_fee.clone(),
             accounts,
+            pre_input_reservations,
         },
     )?;
     let materialize_done = total_started.elapsed();
@@ -472,6 +633,7 @@ mod tests {
                 routing_fee_ppm: 1,
                 routing_base_fee: BigInt::from(0),
                 accounts: BTreeMap::new(),
+                pre_input_reservations: BTreeMap::new(),
             },
         )
         .expect("materialize TypeScript golden");

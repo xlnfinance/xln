@@ -329,6 +329,10 @@
         "hashlock": "0xc30a517db8ecf1fc211fc219992fc80a7575415052543287dc5d173259cc97f8",
         "originated": true,
         "outboundEntity": "0x2222222222222222222222222222222222222222222222222222222222222222",
+        "senderLockAmount": {
+          "__xlnType": "BigInt",
+          "value": "110"
+        },
         "startedAtMs": 1000,
         "tokenId": 1
       },

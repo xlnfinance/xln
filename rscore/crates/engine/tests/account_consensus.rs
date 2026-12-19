@@ -5292,3 +5292,202 @@ fn review_2_chain_selected_unacked_proposal_is_not_retained_in_account() {
         "Entity queues the authenticated exit; Account must discard the uncommitted proposal"
     );
 }
+
+fn credit_limit_tx(amount: i64) -> AccountTx {
+    AccountTx::SetCreditLimit {
+        token_id: TokenId::new(1).expect("token"),
+        amount: BigInt::from(amount),
+    }
+}
+
+#[test]
+fn superseding_ack_and_proposal_nonces_advance_on_both_sides() {
+    for left_starts in [true, false] {
+        for role in ["ack", "proposal"] {
+            let (left, right) = parties_with_transformer(Some([0x77; 20]));
+            let (mut proposer, mut accepter) = if left_starts {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            certified_recovery_round(&mut proposer, &mut accepter, credit_limit_tx(10_000));
+            certified_recovery_round(&mut accepter, &mut proposer, credit_limit_tx(20_000));
+
+            let own_before = accepter.account.dispute().expect("accepter proof").nonce;
+            let peer_before = accepter
+                .account
+                .counterparty_dispute()
+                .expect("peer proof")
+                .nonce;
+            assert!(
+                own_before <= peer_before,
+                "left_starts={left_starts} role={role}: own={own_before} peer={peer_before}"
+            );
+
+            if role == "ack" {
+                let f3 = propose_recovery_frame(&mut proposer, credit_limit_tx(30_000));
+                let incoming = incoming_with_dispute(&f3, &proposer.identity);
+                let committed = apply_incoming_frame(
+                    &mut accepter.account,
+                    &accepter.identity,
+                    proposer.identity.entity_id(),
+                    CLOCK,
+                    incoming,
+                    &market(),
+                )
+                .expect("accept frame 3");
+                assert!(matches!(committed, IncomingOutcome::Committed { .. }));
+                let ack = accepter
+                    .account
+                    .outbound_ack()
+                    .and_then(|item| item.dispute.as_ref())
+                    .expect("frame 3 ack proof");
+                assert!(ack.nonce > peer_before, "{ack:?}");
+                assert_eq!(ack.proposer_is_left, left_starts);
+            } else {
+                let f3 = propose_recovery_frame(&mut accepter, credit_limit_tx(30_000));
+                let proof = f3.dispute.as_ref().expect("frame 3 proposal proof");
+                assert!(proof.nonce > peer_before, "{proof:?}");
+                assert_eq!(proof.proposer_is_left, !left_starts);
+            }
+        }
+    }
+}
+
+#[test]
+fn elevated_j_nonce_forces_proposal_and_ack_proof_nonce_above_j_nonce() {
+    for left_proposes in [true, false] {
+        let first = SigningIdentity::lazy_from_seed(SEED, "1", 1, 1, BoardDelays::default())
+            .expect("identity 1");
+        let second = SigningIdentity::lazy_from_seed(SEED, "2", 1, 1, BoardDelays::default())
+            .expect("identity 2");
+        let first_id = EntityId::parse(&entity_hex(first.entity_id())).expect("entity 1");
+        let second_id = EntityId::parse(&entity_hex(second.entity_id())).expect("entity 2");
+        let (left_id, right_id, left_identity, right_identity) = if first_id < second_id {
+            (first_id, second_id, first, second)
+        } else {
+            (second_id, first_id, second, first)
+        };
+        let domain = AccountDomain::new(
+            31_337,
+            DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).expect("depository"),
+        )
+        .expect("domain");
+        let identity = AccountIdentity::new(
+            domain,
+            left_id.clone(),
+            right_id.clone(),
+            WatchSeed::parse(&format!("0x{}", "99".repeat(32))).expect("watch seed"),
+        )
+        .expect("identity");
+        let state = AccountState::restore_full(AccountStateSeed {
+            identity,
+            dispute_config: AccountDisputeConfig::new(10, 10).expect("dispute config"),
+            deltas: vec![
+                Delta::new(
+                    TokenId::new(1).expect("token"),
+                    BigInt::from(1_000_000),
+                    BigInt::from(0),
+                    BigInt::from(0),
+                    BigInt::from(500_000),
+                    BigInt::from(500_000),
+                    BigInt::from(0),
+                    BigInt::from(0),
+                    BigInt::from(0),
+                    BigInt::from(0),
+                )
+                .expect("delta"),
+            ],
+            locks: Vec::new(),
+            j_nonce: 5,
+            last_finalized_j_height: 0,
+            carried: Default::default(),
+            rebalance_fee_policies: Vec::new(),
+            swap_offers: Vec::new(),
+            lending_intents: Vec::new(),
+            pulls: Vec::new(),
+            settlement_workspace: None,
+        })
+        .expect("state");
+        let party = |entity_id: EntityId, identity: SigningIdentity| {
+            let mut replica = AccountReplica::new(entity_id.clone(), state.clone()).expect("rep");
+            replica.set_clause_evaluator([0x77; 20]);
+            Party {
+                entity_id,
+                identity,
+                account: AccountConsensus::new(replica),
+            }
+        };
+        let (left, right) = (
+            party(left_id, left_identity),
+            party(right_id, right_identity),
+        );
+        let (mut proposer, mut accepter) = if left_proposes {
+            (left, right)
+        } else {
+            (right, left)
+        };
+
+        let proposed = propose_recovery_frame(&mut proposer, credit_limit_tx(10_000));
+        let proposal_proof = proposed.dispute.as_ref().expect("proposal proof");
+        assert!(proposal_proof.nonce >= 6, "{proposal_proof:?}");
+
+        let incoming = incoming_with_dispute(&proposed, &proposer.identity);
+        let outcome = apply_incoming_frame(
+            &mut accepter.account,
+            &accepter.identity,
+            proposer.identity.entity_id(),
+            CLOCK,
+            incoming,
+            &market(),
+        )
+        .expect("accept elevated jNonce frame");
+        assert!(matches!(outcome, IncomingOutcome::Committed { .. }));
+        let ack_proof = accepter
+            .account
+            .outbound_ack()
+            .and_then(|item| item.dispute.as_ref())
+            .expect("ack proof");
+        assert!(ack_proof.nonce >= 6, "{ack_proof:?}");
+        assert!(ack_proof.nonce > proposal_proof.nonce, "{ack_proof:?}");
+    }
+}
+
+#[test]
+fn equal_nonce_right_proof_cannot_supersede_left_proof_over_different_body() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    let f1_tx = payment(&left.entity_id, &right.entity_id, 100);
+    certified_recovery_round(&mut left, &mut right, f1_tx);
+    let stored_left = left
+        .account
+        .counterparty_dispute()
+        .expect("stored left proof")
+        .clone();
+    assert!(stored_left.proposer_is_left);
+
+    let right_tx = payment(&right.entity_id, &left.entity_id, 200);
+    let right_proposed = propose_recovery_frame(&mut right, right_tx);
+    let mut incoming = incoming_with_dispute(&right_proposed, &right.identity);
+    let forged = incoming.dispute.as_mut().expect("right proof");
+    assert_ne!(forged.proof_body_hash, stored_left.proof_body_hash);
+    assert!(!forged.proposer_is_left);
+    forged.nonce = stored_left.nonce;
+    resign_dispute(&right.account, &right.identity, forged);
+
+    let outcome = apply_incoming_frame(
+        &mut left.account,
+        &left.identity,
+        right.identity.entity_id(),
+        CLOCK,
+        incoming,
+        &market(),
+    )
+    .expect("evaluate equal-nonce right frame");
+    assert!(
+        matches!(outcome, IncomingOutcome::Refused { ref events, ref proof, .. }
+            if events.iter().any(|event| event.contains("ACCOUNT_FRAME_BELOW_REFUSAL"))
+                && proof.nonce > stored_left.nonce),
+        "{outcome:?}"
+    );
+    assert_eq!(left.account.current_height(), 1);
+}

@@ -422,6 +422,7 @@ fn zero_forwarding_fee_remains_present_after_secret_reveal() {
             description: None,
             token_id: Some(1),
             amount: Some(BigInt::from(1_000)),
+            sender_lock_amount: None,
             started_at_ms: None,
             originated: false,
             inbound_entity: Some(MAKER.to_string()),

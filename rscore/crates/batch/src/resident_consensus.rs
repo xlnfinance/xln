@@ -732,6 +732,12 @@ pub struct CertifiedSettlementHankoDraft {
 /// Per-token committed (inbound, outbound) capacities in the resident owner perspective.
 pub type ResidentAccountCapacities = BTreeMap<TokenId, (BigInt, BigInt)>;
 
+pub type ResidentHtlcCapacityRequest = (AccountId, (Vec<TokenId>, Vec<String>));
+pub type ResidentHtlcCapacityView = (
+    AccountId,
+    (bool, ResidentAccountCapacities, BTreeSet<String>),
+);
+
 /// The sender evidence needed to retire a proposal in a committed outbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProposalHead {
@@ -2063,6 +2069,57 @@ impl ResidentConsensusEngine {
                 })
                 .collect())
         })
+    }
+
+    /// Preflight HTLC capacity views including active status and committed
+    /// outbound HTLC locks so uncommitted Paybook obligations are never
+    /// double-counted.
+    pub fn read_head_htlc_capacity_views(
+        &mut self,
+        requests: Vec<ResidentHtlcCapacityRequest>,
+    ) -> Result<Vec<ResidentHtlcCapacityView>, BatchError> {
+        self.forest
+            .read_head(requests, |_, account, (tokens, lock_ids)| {
+                let active = match account
+                    .replica()
+                    .envelope()
+                    .fields()
+                    .iter()
+                    .find(|(name, _)| name == "status")
+                    .map(|(_, value)| value)
+                {
+                    None => true,
+                    Some(CanonicalValue::String(value)) => value == "active",
+                    Some(_) => false,
+                };
+                let owner_side = account.replica().owner_side();
+                let capacities = tokens
+                    .into_iter()
+                    .filter_map(|token| {
+                        account.replica().state().delta(token).map(|delta| {
+                            let view = delta.perspective(owner_side);
+                            (token, (view.in_capacity, view.out_capacity))
+                        })
+                    })
+                    .collect();
+                let committed_locks = lock_ids
+                    .into_iter()
+                    .filter(|lock_id| {
+                        account
+                            .replica()
+                            .state()
+                            .htlc_lock(lock_id)
+                            .or_else(|| {
+                                account
+                                    .replica()
+                                    .state()
+                                    .htlc_lock(&lock_id.to_ascii_lowercase())
+                            })
+                            .is_some_and(|lock| lock.sender() == owner_side)
+                    })
+                    .collect();
+                Ok((active, capacities, committed_locks))
+            })
     }
 
     /// Read exactly the Account root selected by the certified Entity.

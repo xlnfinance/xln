@@ -117,9 +117,10 @@ test('assignSignedReserve persists a verified tag for an unknown user before cre
     expect(assignSignedReserve(store, deposit)).toBe(false);
 
     store.createSession('late-signup', unknownUser);
-    expect(assignSignedReserve(store, deposit)).toBe(true);
     expect(store.getBalanceAmount(unknownUser, 2)).toBe(transfer.amountMinor);
     expect(store.unassignedDeposits()).toEqual([]);
+    expect(assignSignedReserve(store, deposit)).toBe(false);
+    expect(store.getBalanceAmount(unknownUser, 2)).toBe(transfer.amountMinor);
   } finally {
     store.close();
   }

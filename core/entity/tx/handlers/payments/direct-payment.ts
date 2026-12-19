@@ -1,4 +1,5 @@
-import { deriveDelta } from '../../../../account/utils';
+import { committedAvailableOutboundCapacity } from '../../../../books/pay/outbound-capacity';
+import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import { FINANCIAL } from '../../../../config/constants';
 import type { AccountTx } from '../../../../types/account';
@@ -40,12 +41,16 @@ const validateEntityPayment = (
   tx: DirectPaymentEntityTx,
   route: string[],
   outputs: EntityInput[],
+  atomicCommand = false,
 ): DirectPaymentResult | undefined => {
   const { amount, deliveryMode, targetEntityId, trustedGatewayEntityId } = tx.data;
   if (deliveryMode !== 'direct' && deliveryMode !== 'trusted') {
     throw directPaymentInvariant('DELIVERY_MODE_INVALID', String(deliveryMode));
   }
   if (amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) {
+    if (atomicCommand) {
+      throw directPaymentInvariant('AMOUNT_OUT_OF_BOUNDS', amount.toString());
+    }
     logError(
       'ENTITY_TX',
       `❌ Payment amount out of bounds: ${amount.toString()} (min ${FINANCIAL.MIN_PAYMENT_AMOUNT.toString()}, max ${UINT256_MAX.toString()})`,
@@ -106,6 +111,8 @@ export const handleDirectPaymentEntityTx = async (
   entityTx: DirectPaymentEntityTx,
   candidateEffects: EntityCandidateEffect[] = [],
   mutableFrameState = false,
+  bookIntentSlot?: BookIntentSlotWriter,
+  atomicCommand = false,
 ): Promise<DirectPaymentResult> => {
   const trace = createPaymentTrace(env);
   const route = requireCommittedDirectPaymentRoute({
@@ -126,20 +133,28 @@ export const handleDirectPaymentEntityTx = async (
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
 
-  const validationError = validateEntityPayment(newState, entityTx, route, []);
+  const validationError = validateEntityPayment(newState, entityTx, route, [], atomicCommand);
   if (validationError) return validationError;
   const { nextHop, accountTx } = buildNextHopPayment(newState, entityTx, route);
   const account = newState.accounts.get(nextHop);
   if (!account) throw directPaymentInvariant('NEXT_HOP_ACCOUNT_MISSING', nextHop);
-  const delta = account.state.deltas.get(entityTx.data.tokenId);
-  const isLeft = account.state.leftEntity.toLowerCase() === newState.entityId.toLowerCase();
-  if (!delta || deriveDelta(delta, isLeft).outCapacity < entityTx.data.amount) {
+  const available = committedAvailableOutboundCapacity(newState, nextHop, entityTx.data.tokenId, {
+    bookIntentSlot,
+  });
+  if (available < entityTx.data.amount) {
+    if (atomicCommand) {
+      throw directPaymentInvariant(
+        'OUTBOUND_CAPACITY_INSUFFICIENT',
+        `${nextHop}:${entityTx.data.tokenId}:${entityTx.data.amount.toString()}:${available.toString()}`,
+      );
+    }
     candidateEffects.push({ kind: 'runtimeEvent', eventName: 'PaymentFailed', data: {
       entityId: newState.entityId, targetEntityId: entityTx.data.targetEntityId,
       tokenId: entityTx.data.tokenId, amount: entityTx.data.amount, reason: 'insufficient_capacity',
     } });
     return { newState, outputs, accountTxs };
   }
+  bookIntentSlot?.reserveFrameOutboundDebit(nextHop, entityTx.data.tokenId, entityTx.data.amount);
   accountTxs.push({ accountId: nextHop, tx: accountTx });
   trace('mempool.queued', {
     account: shortId(nextHop),

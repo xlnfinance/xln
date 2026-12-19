@@ -71,6 +71,8 @@ export type RuntimeAdapterReadQuery = {
   scanLimit?: number;
   fromHeight?: number;
   toHeight?: number;
+  /** Comma-separated 32-byte Hub entity IDs explicitly authorized for reserve R2C reads. */
+  hubIds?: string;
   eventNames?: string[] | string;
   sourceEntityId?: string;
   targetEntityId?: string;

@@ -1,7 +1,20 @@
+import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
+import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
+import {
+  committedAvailableOutboundCapacity,
+  hopTokenReservationKey,
+  localAvailableOutboundCapacity,
+} from '../../../books/pay/outbound-capacity';
+import {
+  buildRoutingProfileIndex,
+  quoteHtlcPaymentRouteWithIndex,
+} from '../../../pathfinding/htlc-quote';
+import type { Profile } from '../../profile';
 import { getEntityConfigBoardHash } from '../../../hanko/signing';
 import { getCertifiedBoardNodeStore, resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
 import { selectEntityTxsWithinJRangeBudget } from '../../../jurisdiction/machine/range-budget';
 import type { EntityTx } from '../../../types/entity-tx';
+import { findAccountKey } from '../../tx/account-key';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState, EntityFrame } from '../../types';
 import { selectCrossJCommitPhaseTxs } from '../../transition/cross-j-proposer-materialization';
@@ -17,6 +30,7 @@ import {
   getBoardHandoverFrameConfig,
   withBoardAuthority,
 } from '../authority/board-handover';
+import { resolveEntityProposalTimestamp } from './clock';
 
 const FOUNDATION_ENTITY_ID = `0x${'0'.repeat(63)}1`;
 
@@ -149,6 +163,289 @@ export type ProposableEntityTxSelection = {
   wirePrefixMeter?: EntityFrameWirePrefixMeter;
 };
 
+type GossipProfileEnv = EntityRuntimeContext & {
+  gossip?: { getProfile?: (entityId: string) => Profile | undefined } | undefined;
+};
+
+type PaymentDebitEstimate = {
+  nextHop: string;
+  tokenId: number;
+  amount: bigint;
+};
+
+const DISPUTE_RECOVERY_TX_TYPES = new Set<EntityTx['type']>([
+  'prepareDispute',
+  'disputeStart',
+  'disputeFinalize',
+  'crossJurisdictionForceSiblingDispute',
+]);
+
+const MAX_PENDING_FRAME_DEFERRAL_MS = 5_000;
+
+type TxPaymentDebitSummary = {
+  totals: Map<string, PaymentDebitEstimate>;
+  hasUnfundableLeg: boolean;
+};
+
+const resolveHtlcEstimatedDebit = (
+  env: GossipProfileEnv,
+  tx: Extract<EntityTx, { type: 'htlcPayment' }>,
+): bigint | 'unfundable' | undefined => {
+  const { amount, maxSenderDebit, route, tokenId } = tx.data;
+  if (typeof amount !== 'bigint' || amount <= 0n) return undefined;
+  if (typeof maxSenderDebit === 'bigint' && maxSenderDebit < amount) return 'unfundable';
+  if (!Array.isArray(route) || route.length < 2) return undefined;
+  if (route.length === 2) return amount;
+  const ceilingDebit = typeof maxSenderDebit === 'bigint' && maxSenderDebit >= amount ? maxSenderDebit : amount;
+  const getProfile = env.gossip?.getProfile;
+  if (!getProfile) return ceilingDebit;
+  const profilesById = new Map<string, Profile>();
+  for (const hopId of route) {
+    if (typeof hopId !== 'string' || !hopId) return undefined;
+    const normalizedHop = hopId.toLowerCase();
+    if (profilesById.has(normalizedHop)) continue;
+    const profile = getProfile(normalizedHop);
+    if (!profile) return ceilingDebit;
+    profilesById.set(normalizedHop, profile);
+  }
+  try {
+    const quote = quoteHtlcPaymentRouteWithIndex(
+      buildRoutingProfileIndex([...profilesById.values()]),
+      route.map(hopId => hopId.toLowerCase()),
+      tokenId,
+      amount,
+    );
+    if (typeof maxSenderDebit === 'bigint' && quote.senderLockAmount > maxSenderDebit) return 'unfundable';
+    return quote.senderLockAmount;
+  } catch {
+    return 'unfundable';
+  }
+};
+
+const addPaymentDebit = (
+  totals: Map<string, PaymentDebitEstimate>,
+  nextHop: string,
+  tokenId: number,
+  amount: bigint,
+): void => {
+  const normalizedHop = nextHop.toLowerCase();
+  const key = hopTokenReservationKey(normalizedHop, tokenId);
+  const existing = totals.get(key);
+  totals.set(key, {
+    nextHop: normalizedHop,
+    tokenId,
+    amount: (existing?.amount ?? 0n) + amount,
+  });
+};
+
+const commandAuthorLaneKey = (tx: EntityTx): string | null =>
+  tx.type === 'entityCommand' && typeof tx.data.authorSignerId === 'string' && tx.data.authorSignerId.length > 0
+    ? `${tx.data.boardHash}:${tx.data.boardEpoch}:${tx.data.authorSignerId}`.toLowerCase()
+    : null;
+
+const collectLeafPaymentDebit = (
+  env: GossipProfileEnv,
+  tx: EntityTx,
+  summary: TxPaymentDebitSummary,
+): void => {
+  if (tx.type === 'directPayment') {
+    const nextHop = tx.data.route?.[1];
+    if (typeof nextHop === 'string' && nextHop && typeof tx.data.amount === 'bigint' && tx.data.amount > 0n) {
+      addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, tx.data.amount);
+    }
+    return;
+  }
+  if (tx.type === 'htlcPayment') {
+    const nextHop = tx.data.route?.[1];
+    if (typeof nextHop !== 'string' || !nextHop) return;
+    const amount = resolveHtlcEstimatedDebit(env, tx);
+    if (amount === 'unfundable') {
+      summary.hasUnfundableLeg = true;
+      return;
+    }
+    if (amount !== undefined && amount > 0n) addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, amount);
+    return;
+  }
+  for (const nested of nestedEntityTxs(tx)) {
+    collectLeafPaymentDebit(env, nested, summary);
+  }
+};
+
+const collectTxPaymentDebits = (
+  env: GossipProfileEnv,
+  effectiveTxs: readonly EntityTx[],
+): TxPaymentDebitSummary => {
+  const summary: TxPaymentDebitSummary = {
+    totals: new Map<string, PaymentDebitEstimate>(),
+    hasUnfundableLeg: false,
+  };
+  for (const effective of effectiveTxs) {
+    collectLeafPaymentDebit(env, effective, summary);
+  }
+  return summary;
+};
+
+const containsDisputeRecoveryTx = (state: EntityState, tx: EntityTx): boolean => {
+  if (DISPUTE_RECOVERY_TX_TYPES.has(tx.type)) return true;
+  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
+    return tx.data.action.data.txs.some(nested => containsDisputeRecoveryTx(state, nested));
+  }
+  if (tx.type === 'vote' && tx.data.choice === 'yes') {
+    const proposal = state.proposals.get(tx.data.proposalId);
+    if (proposal?.action.type === 'entity_transaction') {
+      return proposal.action.data.txs.some(nested => containsDisputeRecoveryTx(state, nested));
+    }
+  }
+  return nestedEntityTxs(tx).some(nested => containsDisputeRecoveryTx(state, nested));
+};
+
+const expandCandidateWithStagedVotes = (
+  state: EntityState,
+  tx: EntityTx,
+  stagedProposalVotes: ReadonlyMap<string, ReadonlySet<string>>,
+): EntityTx[] => {
+  if (stagedProposalVotes.size === 0) return getEffectiveHtlcFrameTxs(state, [tx]);
+  const proposals = new Map(state.proposals);
+  for (const [proposalId, voters] of stagedProposalVotes.entries()) {
+    const proposal = state.proposals.get(proposalId);
+    if (!proposal) continue;
+    const votes = new Map(proposal.votes);
+    for (const voter of voters) {
+      if (!votes.has(voter)) votes.set(voter, { choice: 'yes', comment: '' });
+    }
+    proposals.set(proposalId, { ...proposal, votes });
+  }
+  return getEffectiveHtlcFrameTxs({ ...state, proposals }, [tx]);
+};
+
+const recordSelectedVote = (
+  state: EntityState,
+  tx: EntityTx,
+  stagedProposalVotes: Map<string, Set<string>>,
+): void => {
+  if (tx.type === 'vote' && tx.data.choice === 'yes') {
+    const proposal = state.proposals.get(tx.data.proposalId);
+    if (!proposal) return;
+    const voter = tx.data.voter.trim().toLowerCase();
+    if (proposal.votes.has(voter)) return;
+    let staged = stagedProposalVotes.get(tx.data.proposalId);
+    if (!staged) {
+      staged = new Set<string>();
+      stagedProposalVotes.set(tx.data.proposalId, staged);
+    }
+    staged.add(voter);
+    return;
+  }
+  for (const nested of nestedEntityTxs(tx)) {
+    recordSelectedVote(state, nested, stagedProposalVotes);
+  }
+};
+
+const evaluateCandidateLocalCapacity = (
+  state: EntityState,
+  totals: ReadonlyMap<string, PaymentDebitEstimate>,
+  batchReserved: ReadonlyMap<string, bigint>,
+  proposalTimestamp: number,
+  authorHasDisputeEscape: boolean,
+): { shouldDefer: boolean; committedByKey: Map<string, bigint> } => {
+  let allCommittedSufficient = true;
+  let hasLocalBlock = false;
+  const committedByKey = new Map<string, bigint>();
+  for (const [key, estimate] of totals.entries()) {
+    const reserved = batchReserved.get(key) ?? 0n;
+    const committedAvail = committedAvailableOutboundCapacity(state, estimate.nextHop, estimate.tokenId, {
+      batchReserved: reserved,
+    });
+    committedByKey.set(key, committedAvail);
+    if (committedAvail < estimate.amount) allCommittedSufficient = false;
+    const localAvail = localAvailableOutboundCapacity(state, estimate.nextHop, estimate.tokenId, reserved);
+    const accountKey = findAccountKey(state, estimate.nextHop);
+    const account = accountKey === null ? undefined : state.accounts.get(accountKey);
+    const pendingFrameStalled = typeof account?.pendingFrame?.timestamp === 'number'
+      && account.pendingFrame.timestamp > 0
+      && proposalTimestamp - account.pendingFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS;
+    const localAccountReady = account !== undefined && canProcessAccountTxForDisputeStatus(account.status);
+    if (
+      localAccountReady
+      && !authorHasDisputeEscape
+      && !pendingFrameStalled
+      && committedAvail >= estimate.amount
+      && localAvail < estimate.amount
+    ) {
+      hasLocalBlock = true;
+    }
+  }
+  return { shouldDefer: allCommittedSufficient && hasLocalBlock, committedByKey };
+};
+
+const deferPaymentsBlockedByLocalAccountQueues = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  txs: EntityTx[],
+): { txs: EntityTx[]; deferredCount: number } => {
+  const candidates = txs.map(tx => ({
+    tx,
+    authorKey: commandAuthorLaneKey(tx),
+  }));
+  const lastDisputeEscapeIndexByAuthor = new Map<string, number>();
+  for (const [index, candidate] of candidates.entries()) {
+    if (candidate.authorKey === null) continue;
+    if (
+      getEffectiveHtlcFrameTxs(state, [candidate.tx]).some(effective => containsDisputeRecoveryTx(state, effective))
+      || containsDisputeRecoveryTx(state, candidate.tx)
+    ) {
+      lastDisputeEscapeIndexByAuthor.set(candidate.authorKey, index);
+    }
+  }
+  const proposalTimestamp = typeof env?.state?.timestamp === 'number'
+    ? resolveEntityProposalTimestamp(env, state)
+    : state.timestamp;
+  const batchReserved = new Map<string, bigint>();
+  const deferredAuthors = new Set<string>();
+  const stagedProposalVotes = new Map<string, Set<string>>();
+  const selected: EntityTx[] = [];
+  let deferredCount = 0;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index];
+    if (!candidate) continue;
+    const { tx, authorKey } = candidate;
+    if (authorKey !== null && deferredAuthors.has(authorKey)) {
+      deferredCount += 1;
+      continue;
+    }
+    const effectiveTxs = expandCandidateWithStagedVotes(state, tx, stagedProposalVotes);
+    const { totals, hasUnfundableLeg } = collectTxPaymentDebits(env, effectiveTxs);
+    if (totals.size === 0 || hasUnfundableLeg) {
+      selected.push(tx);
+      recordSelectedVote(state, tx, stagedProposalVotes);
+      continue;
+    }
+    const authorHasDisputeEscape = authorKey !== null
+      && (lastDisputeEscapeIndexByAuthor.get(authorKey) ?? -1) > index;
+    const { shouldDefer, committedByKey } = evaluateCandidateLocalCapacity(
+      state,
+      totals,
+      batchReserved,
+      proposalTimestamp,
+      authorHasDisputeEscape,
+    );
+    if (shouldDefer) {
+      if (authorKey !== null) deferredAuthors.add(authorKey);
+      deferredCount += 1;
+      continue;
+    }
+    selected.push(tx);
+    recordSelectedVote(state, tx, stagedProposalVotes);
+    for (const [key, estimate] of totals.entries()) {
+      const committedAvail = committedByKey.get(key) ?? 0n;
+      if (committedAvail >= estimate.amount) {
+        batchReserved.set(key, (batchReserved.get(key) ?? 0n) + estimate.amount);
+      }
+    }
+  }
+  return { txs: selected, deferredCount };
+};
+
 const applyJRangeBudgetToSelection = (selection: ProposableEntityTxSelection): ProposableEntityTxSelection => {
   const budgeted = selectEntityTxsWithinJRangeBudget(selection.txs);
   // Bound the candidate before materializing HTLC/profile context. The later
@@ -239,14 +536,17 @@ export const selectProposableEntityTxs = async (
   const proposable = withJAnchorFirst(withoutCounterpartyBoardActivationConflicts(normalizedEntityId, mempool));
   const deferredForCounterpartyBoard = proposable.length !== mempool.length;
   const phaseSelection = selectCrossJCommitPhaseTxs(proposable);
+  const capacitySelection = deferPaymentsBlockedByLocalAccountQueues(env, state, phaseSelection.txs);
   return applyJRangeBudgetToSelection({
-    txs: phaseSelection.txs,
+    txs: capacitySelection.txs,
     currentAuthorityReady: true,
     ...(deferredForCounterpartyBoard
       ? { reason: 'COUNTERPARTY_BOARD_ACTIVATION_PRIORITY' }
       : phaseSelection.deferredCrossJSetup
         ? { reason: 'CROSS_J_ACCOUNT_COMMIT_PRIORITY' }
-        : {}),
+        : capacitySelection.deferredCount > 0
+          ? { reason: 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED' }
+          : {}),
   });
 };
 

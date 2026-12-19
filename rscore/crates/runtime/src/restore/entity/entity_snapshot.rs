@@ -333,6 +333,7 @@ fn paybook_entries(
                 "description",
                 "tokenId",
                 "amount",
+                "senderLockAmount",
                 "startedAtMs",
                 "originated",
                 "inboundEntity",
@@ -363,6 +364,9 @@ fn paybook_entries(
             })?,
             token_id: optional(route.get("tokenId"), |value| token(value, "route.tokenId"))?,
             amount: optional(route.get("amount"), |value| bigint(value, "route.amount"))?,
+            sender_lock_amount: optional(route.get("senderLockAmount"), |value| {
+                bigint(value, "route.senderLockAmount")
+            })?,
             started_at_ms: optional(route.get("startedAtMs"), |value| {
                 unsigned(value, "route.startedAtMs")
             })?,

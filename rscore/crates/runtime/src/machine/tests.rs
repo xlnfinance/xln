@@ -319,6 +319,7 @@ fn fresh_context_matches_genesis_lineage_and_named_signer() -> Result<(), Runtim
                 .get_mut(&entity_key())
                 .expect("fixture Entity replica"),
             account_inputs: &[],
+            local_tx_prefix_by_row: &[],
             local_financial_txs: &[],
             timestamp: 101,
         })
@@ -1429,6 +1430,7 @@ fn recorded_scheduled_wake_replays_exactly_once() -> Result<(), RuntimeMachineEr
                 .get_mut(&entity_key())
                 .expect("replay Entity replica"),
             account_inputs: &[],
+            local_tx_prefix_by_row: &[],
             local_financial_txs: &[],
             timestamp: 200,
         })
@@ -1603,6 +1605,7 @@ fn live_deferred_input_coalesces_with_due_wake_and_replays_identically()
                 .get_mut(&entity_key())
                 .expect("replay Entity replica"),
             account_inputs: &[],
+            local_tx_prefix_by_row: &[],
             local_financial_txs: &local_txs,
             timestamp: 200,
         })

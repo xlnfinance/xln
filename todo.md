@@ -9,6 +9,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
   Match both served wallet builds and the backend to that revision. Retain post-deploy health.
 - [ ] Verify organizations, custody, both wallets, personal payment with an unfinished 2/2 board,
   Mac background receipt, backup recovery and both swap legs on the same candidate.
+- [ ] Plan automatic user transition from testnet to mainnet after network launch, preserving
+  account access and recovery without carrying test balances into real funds.
 
 ## Testnet acceptance
 

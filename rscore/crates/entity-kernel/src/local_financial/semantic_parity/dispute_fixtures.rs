@@ -40,6 +40,7 @@ pub(crate) fn known_payment(payer: String, secret: [u8; 32]) -> PaybookEntry {
         description: None,
         token_id: Some(1),
         amount: Some(10.into()),
+        sender_lock_amount: None,
         started_at_ms: Some(1),
         originated: false,
         inbound_settled: false,

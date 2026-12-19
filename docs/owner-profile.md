@@ -37,6 +37,8 @@ to MML; counting accounts or gross turnover does not replace GDP attribution.
   This design grants no authority to activate withdrawals or use real funds.
 - Keep wallets usable after a testnet redeploy without manual resets. Preserve keys.
   Real-funds chains never auto-reset. Keep collateral and raw account views visible.
+- Schema policy (owner decision, 2026-12-20): keep one current schema through release 0.2.
+  Do not add schema v2 versions, database migrations, readers for retired formats or upgrade mechanisms.
 
 ## Product priorities
 

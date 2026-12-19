@@ -1129,6 +1129,57 @@ fn local_financial_view_requests(
             }
         }
     }
+    // Ensure committed_available_outbound_capacity can distinguish committed
+    // outbound HTLC locks (already reflected in owner_out_capacity) from
+    // unsettled paybook obligations not yet on the Account.
+    let mut capacity_peers = BTreeMap::<AccountId, BTreeSet<u16>>::new();
+    for tx in txs {
+        match tx {
+            LocalEntityFinancialTx::DirectPayment(tx) => {
+                if let Some(next) = tx.route.get(1)
+                    && state.known_accounts.contains(next)
+                {
+                    capacity_peers
+                        .entry(account_id(next)?)
+                        .or_default()
+                        .insert(tx.token_id.get());
+                }
+            }
+            LocalEntityFinancialTx::HtlcPayment(tx) => {
+                if let Some(prepared) = context.originated_htlcs.get(&tx.tx_hash)
+                    && state.known_accounts.contains(&prepared.next_hop_entity_id)
+                {
+                    capacity_peers
+                        .entry(account_id(&prepared.next_hop_entity_id)?)
+                        .or_default()
+                        .insert(tx.token_id.get());
+                }
+            }
+            _ => {}
+        }
+    }
+    if !capacity_peers.is_empty() {
+        for (_, entry) in state.paybook.entries.iter() {
+            if entry.outbound_settled || entry.secret.is_some() {
+                continue;
+            }
+            let (Some(peer), Some(token)) = (entry.outbound_entity.as_deref(), entry.token_id)
+            else {
+                continue;
+            };
+            let peer_id = account_id(peer)?;
+            if capacity_peers
+                .get(&peer_id)
+                .is_some_and(|tokens| tokens.contains(&token))
+            {
+                requested
+                    .entry(peer_id)
+                    .or_default()
+                    .htlc_lock_ids
+                    .insert(entry.hashlock.clone());
+            }
+        }
+    }
     Ok(requested
         .into_iter()
         .map(|(account_id, request)| {
@@ -5050,6 +5101,7 @@ mod tests {
             description: None,
             token_id: Some(1),
             amount: Some(BigInt::from(1)),
+            sender_lock_amount: None,
             started_at_ms: Some(1),
             originated: true,
             inbound_entity: None,
@@ -5093,6 +5145,7 @@ mod tests {
                 description: None,
                 token_id: Some(1),
                 amount: Some(BigInt::from(10)),
+                sender_lock_amount: None,
                 started_at_ms: Some(1_000),
                 originated: true,
                 inbound_entity: None,

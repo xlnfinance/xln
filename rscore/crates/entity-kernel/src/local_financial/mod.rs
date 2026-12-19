@@ -75,6 +75,7 @@ pub(crate) struct LocalFinancialResult {
     pub orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
 }
 
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "local financial transitions take explicit committed authority inputs"
@@ -88,6 +89,35 @@ pub(crate) fn apply_local_entity_financial_txs(
     genesis_policy: Option<&xln_rscore_batch::EntityAccountGenesisPolicy>,
     usd_anchors: &crate::EntityTokenUsdAnchors,
     runtime_seed: Option<&str>,
+) -> Result<LocalFinancialResult, EntityKernelError> {
+    let atomic_command = txs.len() > 1;
+    apply_local_entity_financial_txs_with_atomicity(
+        state,
+        paybook,
+        txs,
+        context,
+        account_views,
+        genesis_policy,
+        usd_anchors,
+        runtime_seed,
+        atomic_command,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "local financial transitions take explicit committed authority inputs"
+)]
+pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
+    state: &mut EntityStateSlice,
+    paybook: &mut PaybookChanges,
+    txs: Vec<LocalEntityFinancialTx>,
+    context: &DeterministicContext,
+    account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    genesis_policy: Option<&xln_rscore_batch::EntityAccountGenesisPolicy>,
+    usd_anchors: &crate::EntityTokenUsdAnchors,
+    runtime_seed: Option<&str>,
+    atomic_command: bool,
 ) -> Result<LocalFinancialResult, EntityKernelError> {
     let mut account_creates = Vec::new();
     let mut account_txs = Vec::new();
@@ -132,12 +162,14 @@ pub(crate) fn apply_local_entity_financial_txs(
             }
             LocalEntityFinancialTx::DirectPayment(tx) => direct_payment::apply_direct_payment(
                 state,
+                paybook,
                 tx,
                 account_views,
                 &mut outputs,
                 &mut account_txs,
                 &mut events,
                 &mut wake_targets,
+                atomic_command,
             )?,
             LocalEntityFinancialTx::DisputeFinalize(tx) => dispute::apply_finalize(
                 state,

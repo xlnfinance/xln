@@ -43,6 +43,7 @@ fn signed_multihop_prepare_rejects_fee_above_sender_limit() {
         state,
         replica: runtime.e_replicas.get_mut(&key).unwrap(),
         account_inputs: &[],
+        local_tx_prefix_by_row: &[],
         local_financial_txs: &[],
         originated_j_heights: &BTreeMap::new(),
         timestamp: 101,

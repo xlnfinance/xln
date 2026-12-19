@@ -94,7 +94,11 @@ import { inboundAccountEvidenceFrameRejection, resolveInboundAccount } from '../
 import { createAccountConsensusContext } from '../../account/account-consensus-context';
 import { getEntityFrameTxByteBudgetError } from '../frame';
 import { invalidateEntityAccountCommitment } from '../state-root';
-import type { ApplyEntityTxsInOrderContext } from './application-types';
+import type { ApplyEntityTxsInOrderContext as BaseApplyEntityTxsInOrderContext } from './application-types';
+
+type ApplyEntityTxsInOrderContext = BaseApplyEntityTxsInOrderContext & {
+  atomicCommand?: boolean;
+};
 import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
@@ -195,6 +199,42 @@ const applyRuntimeOutput = async (
   });
 };
 
+const applyAtomicCommandTxs = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  txs: EntityTx[],
+): Promise<EntityState> => {
+  const bookCheckpoint = context.bookIntents.checkpoint();
+  if (txs.length <= 1) {
+    try {
+      return await applyEntityTxsInOrder({
+        ...context,
+        entityTxs: txs,
+        currentEntityState: state,
+        authorizedCommand: true,
+      });
+    } catch (error) {
+      context.bookIntents.rollbackTo(bookCheckpoint);
+      throw error;
+    }
+  }
+  const stagedState = createEntityFrameCandidateState(state);
+  const stagedContext: ApplyEntityTxsInOrderContext = {
+    ...createStagedContinuationContext(context, stagedState, txs),
+    authorizedCommand: true,
+    authorizedCollective: undefined,
+    atomicCommand: true,
+  };
+  try {
+    const applied = await applyEntityTxsInOrder(stagedContext);
+    commitStagedContinuationEffects(context, stagedContext);
+    return applied;
+  } catch (error) {
+    context.bookIntents.rollbackTo(bookCheckpoint);
+    throw error;
+  }
+};
+
 const applyNestedEntityTx = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
@@ -212,12 +252,7 @@ const applyNestedEntityTx = async (
     // committed slot.
     return { handled: true, state };
   }
-  const applied = await applyEntityTxsInOrder({
-    ...context,
-    entityTxs: command.txs,
-    currentEntityState: state,
-    authorizedCommand: true,
-  });
+  const applied = await applyAtomicCommandTxs(context, state, command.txs);
   return {
     handled: true,
     state: advanceEntityCommandNonce(applied, command),
@@ -329,6 +364,7 @@ const applyRegularEntityTx = async (
     accountConsensusContext: context.accountConsensusContext,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
+    ...(context.atomicCommand ? { atomicCommand: true } : {}),
     ...(context.authorizedBoardHandoverConfig
       ? { authorizedBoardHandoverConfig: context.authorizedBoardHandoverConfig }
       : {}),
@@ -350,6 +386,7 @@ const applyRegularEntityTx = async (
       authorizedCommand: undefined,
       authorizedCollective: true,
       authorizedRuntimeOutput: undefined,
+      atomicCommand: Boolean(context.atomicCommand || result.approvedEntityTxs.length > 1),
     });
   }
   await applyEntityTxReturnedEffects(context, nextState, tx, txProfileStartMs, {
@@ -496,35 +533,42 @@ const materializeSettlementContinuation = async (
   const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);
   const stagedState = createEntityFrameCandidateState(state);
   const stagedContext = createStagedContinuationContext(context, stagedState, disposition.txs);
+  const bookCheckpoint = stagedContext.bookIntents.checkpoint();
   let draftState = stagedState;
-  for (const entityTx of disposition.txs) {
-    assertEntityTxAuthorization(stagedContext, entityTx);
-    const txProfileStartMs = getPerfMs();
-    const result = await applyEntityTx(stagedContext.env, draftState, entityTx, {
-      infraContext: stagedContext.entityContext,
-      preparedHtlcEntriesByBinding: stagedContext.preparedHtlcEntriesByBinding,
-      mutableFrameState: true,
-      manualBroadcastInInput,
-      accountJClaimNodeStore: stagedContext.accountJClaimNodeStore,
-      accountConsensusContext: stagedContext.accountConsensusContext,
-      bookIntentSlot: stagedContext.bookIntents.openSlot(),
-    });
-    if (result.skippedError) {
-      throw new MalformedEntityFrameInputError(String(entityTx.type), result.skippedError);
+  try {
+    for (const entityTx of disposition.txs) {
+      assertEntityTxAuthorization(stagedContext, entityTx);
+      const txProfileStartMs = getPerfMs();
+      const result = await applyEntityTx(stagedContext.env, draftState, entityTx, {
+        infraContext: stagedContext.entityContext,
+        preparedHtlcEntriesByBinding: stagedContext.preparedHtlcEntriesByBinding,
+        mutableFrameState: true,
+        manualBroadcastInInput,
+        accountJClaimNodeStore: stagedContext.accountJClaimNodeStore,
+        accountConsensusContext: stagedContext.accountConsensusContext,
+        bookIntentSlot: stagedContext.bookIntents.openSlot(),
+      });
+      if (result.skippedError) {
+        throw new MalformedEntityFrameInputError(String(entityTx.type), result.skippedError);
+      }
+      if (
+        (entityTx.type === 'settle_execute' && result.settlementQueued !== true) ||
+        (entityTx.type === 'r2c' && result.jBatchQueued !== true)
+      ) {
+        // Stale signatures or deferred dependent action: abort the whole
+        // continuation without publishing a partial batch or erasing the intent.
+        stagedContext.bookIntents.rollbackTo(bookCheckpoint);
+        return state;
+      }
+      draftState = result.newState;
+      collectEntityTxResult(stagedContext, result);
+      await applyEntityTxReturnedEffects(stagedContext, draftState, entityTx, txProfileStartMs, {
+        ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
+      });
     }
-    if (
-      (entityTx.type === 'settle_execute' && result.settlementQueued !== true) ||
-      (entityTx.type === 'r2c' && result.jBatchQueued !== true)
-    ) {
-      // Stale signatures or deferred dependent action: abort the whole
-      // continuation without publishing a partial batch or erasing the intent.
-      return state;
-    }
-    draftState = result.newState;
-    collectEntityTxResult(stagedContext, result);
-    await applyEntityTxReturnedEffects(stagedContext, draftState, entityTx, txProfileStartMs, {
-      ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
-    });
+  } catch (error) {
+    stagedContext.bookIntents.rollbackTo(bookCheckpoint);
+    throw error;
   }
   commitStagedContinuationEffects(context, stagedContext);
   draftState.settlementContinuations?.delete(disposition.counterpartyId);

@@ -20,7 +20,17 @@ export type ReserveObserver = {
   observerState: EntityState;
   custodyEntityId: string;
   hubEntityId?: string;
+  hubEntityIds?: readonly string[];
 };
+
+function allowedHubs(hubEntityId?: string, hubEntityIds?: readonly string[]): Set<string> {
+  const hubs = new Set<string>();
+  if (hubEntityId !== undefined) hubs.add(hubEntityId.toLowerCase());
+  if (hubEntityIds !== undefined) {
+    for (const entry of hubEntityIds) hubs.add(entry.toLowerCase());
+  }
+  return hubs;
+}
 
 const domain = id('XLN_CUSTODY_RESERVE_ATTRIBUTION_V1');
 const verified = provenance<VerifiedHankoBatch>();
@@ -52,7 +62,7 @@ function paymentTag(batch: BatchIdentity, description: string) {
 export const reserveAttributionDigest = (batch: BatchIdentity, description: string): string =>
   paymentTag(batch, description).digest;
 
-function payment(receipt: VerifiedHankoBatch, encodedBatch: string, custody: string, hub?: string) {
+function payment(receipt: VerifiedHankoBatch, encodedBatch: string, custody: string, hubs: Set<string>) {
   if (typeof encodedBatch !== 'string' || encodedBatch.length > 2 + J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes * 2)
     throw new Error('CUSTODY_RESERVE_BATCH_SIZE');
   const { issuer, chainId, depository, nonce, batchHash } = receipt;
@@ -73,25 +83,25 @@ function payment(receipt: VerifiedHankoBatch, encodedBatch: string, custody: str
     return { kind: 'r2r', tokenId: reserve.tokenId, amountMinor: reserve.amount, hubEntityId: null } as const;
   }
   const pair = collateral?.pairs[0];
+  const pairEntity = pair?.entity.toLowerCase() ?? '';
   if (
     !pair ||
     collateral.pairs.length !== 1 ||
-    !hub ||
-    !isValidEntityId(hub) ||
-    hub === ZeroHash ||
-    hub === custody ||
-    pair.entity.toLowerCase() !== hub
+    !isValidEntityId(pairEntity) ||
+    pairEntity === ZeroHash ||
+    pairEntity === custody ||
+    !hubs.has(pairEntity)
   )
     throw new Error('CUSTODY_RESERVE_COLLATERAL_PAIR');
   if (pair.amount <= 0n) throw new Error('CUSTODY_RESERVE_AMOUNT');
-  return { kind: 'r2c', tokenId: collateral.tokenId, amountMinor: pair.amount, hubEntityId: hub } as const;
+  return { kind: 'r2c', tokenId: collateral.tokenId, amountMinor: pair.amount, hubEntityId: pairEntity } as const;
 }
 
 /** Store this proven transfer as pending even if no valid payment tag has arrived yet. */
 export function decodeVerifiedReserveTransfer(
   receipt: VerifiedHankoBatch,
   encodedBatch: string,
-  { observerState, custodyEntityId, hubEntityId }: ReserveObserver,
+  { observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver,
 ) {
   assertVerifiedHankoBatch(receipt, observerState);
   const receivingEntity = custodyEntityId.toLowerCase();
@@ -101,7 +111,7 @@ export function decodeVerifiedReserveTransfer(
     observerState.entityId.toLowerCase() !== receivingEntity
   )
     throw new Error('CUSTODY_RESERVE_OBSERVER');
-  const transfer = payment(receipt, encodedBatch, receivingEntity, hubEntityId?.toLowerCase());
+  const transfer = payment(receipt, encodedBatch, receivingEntity, allowedHubs(hubEntityId, hubEntityIds));
   const payer = receipt.issuer.toLowerCase();
   const { chainId, nonce, height, blockHash, timestamp, stackKey } = receipt;
   const depository = receipt.depository.toLowerCase();
@@ -137,15 +147,20 @@ export function assertVerifiedReserveTransfer(value: unknown): asserts value is 
 export async function verifyReserveAttribution(
   transfer: VerifiedReserveTransfer,
   { description, hanko }: ReserveAttribution,
-  { env, observerState, custodyEntityId, hubEntityId }: ReserveObserver & { env: EntityRuntimeContext },
+  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: EntityRuntimeContext },
 ) {
   assertVerifiedReserveTransfer(transfer);
   const receipt = verified.read(transfer);
   assertVerifiedHankoBatch(receipt, observerState);
   const { receivingEntity, payer } = transfer;
+  const hubs = allowedHubs(hubEntityId, hubEntityIds);
   if (
     receivingEntity !== custodyEntityId.toLowerCase() ||
-    (transfer.kind === 'r2c' && transfer.hubEntityId !== hubEntityId?.toLowerCase())
+    (transfer.kind === 'r2c' &&
+      (!isValidEntityId(transfer.hubEntityId) ||
+        transfer.hubEntityId === ZeroHash ||
+        transfer.hubEntityId === receivingEntity ||
+        !hubs.has(transfer.hubEntityId)))
   )
     throw new Error('CUSTODY_RESERVE_OBSERVER');
   const { digest, userId } = paymentTag(receipt, description);

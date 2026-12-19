@@ -67,6 +67,8 @@ pub struct EntityInfraMaterializeRequest<'a> {
     pub replica: &'a mut RuntimeEntityReplica,
     /// Exact Account rows remaining after Runtime FIFO and Entity wire fitting.
     pub account_inputs: &'a [&'a AccountInputRow],
+    /// Count of `local_financial_txs` emitted strictly before each `account_inputs` row.
+    pub local_tx_prefix_by_row: &'a [usize],
     /// Exact effective local operations after Entity-command expansion.
     pub local_financial_txs: &'a [&'a LocalEntityFinancialTx],
     pub originated_j_heights: &'a BTreeMap<String, u64>,
@@ -447,6 +449,7 @@ fn materialize_fresh_entity_context(
                     reachability,
                     &mut request,
                     inbound_htlc_inputs,
+                    origins.as_ref().map(|value| &value.payments),
                 )?
             }
             _ => (Vec::new(), Vec::new(), BTreeMap::new()),

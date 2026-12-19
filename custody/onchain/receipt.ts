@@ -137,6 +137,24 @@ function receiptBlock(anchor: ReturnType<typeof localAnchor>, { header, descenda
   return { height, blockHash, timestamp, root: origin['receiptsRoot'] };
 }
 
+/** Untrusted RLP hint extracted only to fetch the payer's certified-board proof in one snapshot. */
+export function peekReceiptBatchIssuer(encodedReceipt: string, receiptLogIndex: number): string {
+  const bytes = getBytes(encodedReceipt);
+  const receipt = decodeRlp(bytes[0] !== undefined && bytes[0] <= 0x7f ? bytes.subarray(1) : bytes);
+  if (!Array.isArray(receipt) || receipt[0] !== '0x01' || !Array.isArray(receipt[3])) {
+    throw new Error('CUSTODY_RECEIPT_FAILED');
+  }
+  const log = receipt[3][receiptLogIndex];
+  if (!Array.isArray(log) || log.length !== 3 || !Array.isArray(log[1])) {
+    throw new Error('CUSTODY_RECEIPT_LOG_MISMATCH');
+  }
+  const [event, issuer] = log[1];
+  if (event !== topic || !isHexString(issuer, 32) || issuer === ZeroHash) {
+    throw new Error('CUSTODY_RECEIPT_BATCH_INVALID');
+  }
+  return issuer.toLowerCase();
+}
+
 export async function verifyHankoBatchReceipt(
   observer: EntityState,
   evidence: HankoReceiptEvidence,

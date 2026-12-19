@@ -46,6 +46,7 @@ const QUERY_KEYS = [
   'scanLimit',
   'fromHeight',
   'toHeight',
+  'hubIds',
   'eventNames',
   'sourceEntityId',
   'targetEntityId',
@@ -85,6 +86,7 @@ const QUERY_STRING_KEYS = [
   'sourceEntityId',
   'targetEntityId',
   'fundingAccountId',
+  'hubIds',
   'amount',
 ] as const;
 

@@ -7,16 +7,28 @@ use super::types::DirectPaymentEntityTx;
 
 const MAX_ROUTE_HOPS: usize = 100;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "direct payment keeps paybook overlay and output sinks explicit"
+)]
 pub(super) fn apply_direct_payment(
     state: &EntityStateSlice,
+    paybook: &crate::paybook::PaybookChanges,
     tx: DirectPaymentEntityTx,
     account_views: &std::collections::BTreeMap<String, super::types::LocalAccountFinancialView>,
     outputs: &mut Vec<crate::EntityKernelOutput>,
     account_txs: &mut Vec<(String, AccountTx)>,
     events: &mut Vec<EntityFrameEvent>,
     wake_targets: &mut Vec<String>,
+    atomic_command: bool,
 ) -> Result<(), EntityKernelError> {
     if tx.amount < BigInt::from(1) || tx.amount.bits() > 256 {
+        if atomic_command {
+            return Err(EntityKernelError::local(
+                "directPayment",
+                "AMOUNT_OUT_OF_BOUNDS",
+            ));
+        }
         events.push(EntityFrameEvent::Status {
             message: "❌ Payment failed: amount out of bounds".into(),
         });
@@ -66,11 +78,21 @@ pub(super) fn apply_direct_payment(
     let view = account_views
         .get(&next_hop)
         .ok_or_else(|| EntityKernelError::local("directPayment", "ACCOUNT_VIEW_MISSING"))?;
-    if view
-        .owner_out_capacity
-        .get(&tx.token_id)
-        .is_none_or(|capacity| capacity < &tx.amount)
-    {
+    let available = crate::paybook::committed_available_outbound_capacity(
+        state,
+        Some(paybook),
+        &next_hop,
+        tx.token_id,
+        view,
+        account_txs,
+    );
+    if available < tx.amount {
+        if atomic_command {
+            return Err(EntityKernelError::local(
+                "directPayment",
+                "OUTBOUND_CAPACITY_INSUFFICIENT",
+            ));
+        }
         outputs.push(crate::EntityKernelOutput::PaymentFailed {
             entity_id: state.entity_id.clone(),
             target_entity_id: tx.target_entity_id,
@@ -198,6 +220,7 @@ mod tests {
         let mut wakes = Vec::new();
         apply_direct_payment(
             &state,
+            &crate::paybook::PaybookChanges::default(),
             DirectPaymentEntityTx {
                 target_entity_id: peer.clone(),
                 token_id: xln_rscore_engine::TokenId::new(1).expect("token"),
@@ -212,6 +235,7 @@ mod tests {
             &mut account_txs,
             &mut events,
             &mut wakes,
+            false,
         )
         .expect("direct payment");
         assert_eq!(wakes, vec![owner.clone()]);
@@ -238,6 +262,7 @@ mod tests {
             let mut wakes = Vec::new();
             apply_direct_payment(
                 &state,
+                &crate::paybook::PaybookChanges::default(),
                 DirectPaymentEntityTx {
                     target_entity_id: peer.clone(),
                     token_id: xln_rscore_engine::TokenId::new(1).expect("token"),
@@ -252,6 +277,7 @@ mod tests {
                 &mut account_txs,
                 &mut events,
                 &mut wakes,
+                false,
             )
             .expect("direct payment numeric admission");
             assert_eq!(account_txs.len(), usize::from(accepted));
@@ -268,5 +294,244 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn unacked_originated_paybook_obligation_blocks_over_capacity_direct_payment() {
+        use std::collections::BTreeMap;
+        use xln_rscore_engine::{HtlcHashlock, HtlcLock, Side, TokenId};
+
+        let owner = entity("11");
+        let peer = entity("22");
+        let hashlock = entity("ab");
+        let token_id = TokenId::new(1).expect("token");
+        let mut state = EntityStateSlice::empty(owner.clone(), 100);
+        state.known_accounts.insert(peer.clone());
+
+        let mut paybook = crate::paybook::PaybookChanges::default();
+        paybook
+            .put(crate::PaybookEntry {
+                hashlock: hashlock.clone(),
+                description: None,
+                token_id: Some(1),
+                amount: Some(BigInt::from(60)),
+                sender_lock_amount: Some(BigInt::from(70)),
+                started_at_ms: Some(100),
+                originated: true,
+                inbound_entity: None,
+                outbound_entity: Some(peer.clone()),
+                inbound_settled: false,
+                outbound_settled: false,
+                secret: None,
+                secret_ack_pending: false,
+                secret_ack_started_at: None,
+                secret_ack_deadline_at: None,
+                revealed_on_chain: false,
+                pending_fee: None,
+                created_timestamp: 100,
+            })
+            .expect("put paybook");
+
+        let make_tx = |amount: u64| DirectPaymentEntityTx {
+            target_entity_id: peer.clone(),
+            token_id,
+            amount: BigInt::from(amount),
+            route: vec![owner.clone(), peer.clone()],
+            description: None,
+            delivery_mode: DeliveryMode::Direct,
+            trusted_gateway_entity_id: None,
+        };
+        let base_view = super::super::types::LocalAccountFinancialView {
+            owner_side: Side::Left,
+            owner_out_capacity: BTreeMap::from([(token_id, BigInt::from(100))]),
+            settlement_execution: Err("unused".into()),
+            ..account_view()
+        };
+
+        // 100 - 70 (sender_lock_amount) = 30 available -> 31 must fail without queueing.
+        let mut outputs = Vec::new();
+        let mut account_txs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        apply_direct_payment(
+            &state,
+            &paybook,
+            make_tx(31),
+            &BTreeMap::from([(peer.clone(), base_view.clone())]),
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            false,
+        )
+        .expect("over-capacity payment");
+        assert!(account_txs.is_empty());
+        assert_eq!(
+            outputs,
+            vec![crate::EntityKernelOutput::PaymentFailed {
+                entity_id: owner.clone(),
+                target_entity_id: peer.clone(),
+                token_id: 1,
+                amount: BigInt::from(31),
+                reason: "insufficient_capacity".into(),
+            }]
+        );
+
+        // Once the outbound lock is committed on the Account, it is NOT double-counted.
+        let mut committed_view = base_view.clone();
+        committed_view.htlc_locks.insert(
+            hashlock.clone(),
+            HtlcLock::restore(
+                hashlock.clone(),
+                HtlcHashlock::parse(&hashlock).expect("hashlock"),
+                BigInt::from(10_000),
+                100,
+                BigInt::from(70),
+                token_id,
+                Side::Left,
+                1,
+                100,
+                None,
+            )
+            .expect("lock"),
+        );
+        let mut outputs = Vec::new();
+        let mut account_txs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        apply_direct_payment(
+            &state,
+            &paybook,
+            make_tx(80),
+            &BTreeMap::from([(peer.clone(), committed_view.clone())]),
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            false,
+        )
+        .expect("committed lock payment");
+        assert!(outputs.is_empty());
+        assert_eq!(account_txs.len(), 1);
+
+        // Same-frame earlier DirectPayment in account_txs leaves 100 - 80 = 20 -> 21 fails.
+        let mut outputs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        apply_direct_payment(
+            &state,
+            &paybook,
+            make_tx(21),
+            &BTreeMap::from([(peer.clone(), committed_view)]),
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            false,
+        )
+        .expect("second payment after earlier direct debit");
+        assert_eq!(account_txs.len(), 1);
+        assert_eq!(outputs.len(), 1);
+    }
+
+    #[test]
+    fn atomic_command_direct_payment_rejects_capacity_and_bounds_instead_of_emitting_failure() {
+        use std::collections::BTreeMap;
+        use xln_rscore_engine::TokenId;
+
+        let owner = entity("11");
+        let peer = entity("22");
+        let token_id = TokenId::new(1).expect("token");
+        let mut state = EntityStateSlice::empty(owner.clone(), 100);
+        state.known_accounts.insert(peer.clone());
+        let view = super::super::types::LocalAccountFinancialView {
+            owner_out_capacity: BTreeMap::from([(token_id, BigInt::from(10))]),
+            settlement_execution: Err("unused".into()),
+            ..account_view()
+        };
+        let views = BTreeMap::from([(peer.clone(), view)]);
+        let make_tx = |amount: u64| DirectPaymentEntityTx {
+            target_entity_id: peer.clone(),
+            token_id,
+            amount: BigInt::from(amount),
+            route: vec![owner.clone(), peer.clone()],
+            description: None,
+            delivery_mode: DeliveryMode::Direct,
+            trusted_gateway_entity_id: None,
+        };
+
+        let mut outputs = Vec::new();
+        let mut account_txs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        apply_direct_payment(
+            &state,
+            &crate::paybook::PaybookChanges::default(),
+            make_tx(11),
+            &views,
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            false,
+        )
+        .expect("non-atomic over-capacity emits PaymentFailed");
+        assert!(account_txs.is_empty());
+        assert_eq!(
+            outputs,
+            vec![crate::EntityKernelOutput::PaymentFailed {
+                entity_id: owner.clone(),
+                target_entity_id: peer.clone(),
+                token_id: 1,
+                amount: BigInt::from(11),
+                reason: "insufficient_capacity".into(),
+            }]
+        );
+
+        let mut outputs = Vec::new();
+        let mut account_txs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        let capacity_err = apply_direct_payment(
+            &state,
+            &crate::paybook::PaybookChanges::default(),
+            make_tx(11),
+            &views,
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            true,
+        )
+        .expect_err("atomic over-capacity must reject");
+        assert_eq!(
+            capacity_err,
+            EntityKernelError::local("directPayment", "OUTBOUND_CAPACITY_INSUFFICIENT")
+        );
+        assert!(outputs.is_empty());
+        assert!(account_txs.is_empty());
+
+        let mut outputs = Vec::new();
+        let mut account_txs = Vec::new();
+        let mut events = Vec::new();
+        let mut wakes = Vec::new();
+        let bounds_err = apply_direct_payment(
+            &state,
+            &crate::paybook::PaybookChanges::default(),
+            make_tx(0),
+            &views,
+            &mut outputs,
+            &mut account_txs,
+            &mut events,
+            &mut wakes,
+            true,
+        )
+        .expect_err("atomic zero amount must reject");
+        assert_eq!(
+            bounds_err,
+            EntityKernelError::local("directPayment", "AMOUNT_OUT_OF_BOUNDS")
+        );
+        assert!(outputs.is_empty());
+        assert!(events.is_empty());
     }
 }

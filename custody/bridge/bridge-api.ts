@@ -102,6 +102,12 @@ export function publicMessage(error: unknown) {
         return 'The price moved. Post only would trade immediately.';
     }
   }
+  if (error instanceof Error && error.message.startsWith('CUSTODY_RESERVE_BEFORE_CUTOVER:')) {
+    return 'CUSTODY_RESERVE_BEFORE_CUTOVER';
+  }
+  if (error instanceof Error && error.message.startsWith('CUSTODY_RESERVE_ANCHOR_NOT_READY')) {
+    return 'CUSTODY_RESERVE_ANCHOR_NOT_READY';
+  }
   if (
     error instanceof Error &&
     (/^[A-Z_0-9]{3,80}$/.test(error.message) ||

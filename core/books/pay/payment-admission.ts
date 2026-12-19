@@ -1,9 +1,9 @@
-import { getAccountPerspective } from '../../account/state/perspective';
 import { mutualHubCapacity } from '../../pathfinding/capacity';
 import { sameAccountStateDomain } from '../../account/commitment/state-root';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
-import { deriveDelta } from '../../account/utils';
 import { HTLC, LIMITS, TOKENS } from '../../config/constants';
+import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
+import { committedAvailableOutboundCapacity } from './outbound-capacity';
 import {
   buildRoutingProfileIndex,
   lookupUniqueRoutingProfile,
@@ -419,6 +419,7 @@ export const validatePreparedHtlcPayment = (
   tx: HtlcPaymentTx,
   infraContext: EntityInfraContext | undefined,
   hasPaybookEntry: (hashlock: string) => boolean = hashlock => state.paybook.entries.has(hashlock),
+  bookIntentSlot?: BookIntentSlotWriter,
 ): PreparedOriginatedHtlcPayment => {
   assertRawHtlcPayment(tx);
   if (!infraContext) rejectHtlcPayment('HTLC_PAYMENT_INFRA_CONTEXT_REQUIRED');
@@ -444,8 +445,10 @@ export const validatePreparedHtlcPayment = (
   if (!account || !canProcessAccountTxForDisputeStatus(account.status)) {
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
   }
-  const delta = account.state.deltas.get(prepared.tokenId);
-  if (!delta || deriveDelta(delta, getAccountPerspective(account.state, state.entityId).iAmLeft).outCapacity < prepared.senderLockAmount) {
+  const available = committedAvailableOutboundCapacity(state, prepared.nextHopEntityId, prepared.tokenId, {
+    bookIntentSlot,
+  });
+  if (available < prepared.senderLockAmount) {
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
   }
   return prepared;

@@ -10,7 +10,9 @@ use xln_rscore_protocol::CanonicalValue;
 use crate::commitment::compute_commitments;
 use crate::j_batch::broadcast::{self, Request};
 use crate::j_events::apply_committed_j_event_claim;
-use crate::local_financial::{LocalAccountFinancialView, apply_local_entity_financial_txs};
+use crate::local_financial::{
+    LocalAccountFinancialView, apply_local_entity_financial_txs_with_atomicity,
+};
 use crate::paybook::{
     PaybookChanges, PaybookEffects, committed_htlc_lock, committed_htlc_resolve,
     direct_payment_forward, revealed_secret_followup, timed_out_followup,
@@ -1092,10 +1094,10 @@ pub(crate) fn apply_entity_transitions(
         broadcast::validate_order(local_txs.iter().map(|row| broadcast::is_manual(&row.tx)))?;
     let mut local_txs = local_txs
         .into_iter()
-        .map(|row| (row, manual))
+        .map(|row| (row, manual, false))
         .collect::<std::collections::VecDeque<_>>();
     let mut views = FrameAccountViews::new(local_account_views);
-    while let Some((admitted, owns_broadcast)) = local_txs.pop_front() {
+    while let Some((admitted, owns_broadcast, atomic_command)) = local_txs.pop_front() {
         let output_start = routed_entity_outputs.len();
         let signer_id = admitted.signer_id;
         let board_epoch = admitted.board_epoch;
@@ -1103,7 +1105,7 @@ pub(crate) fn apply_entity_transitions(
         match admitted.tx {
             LocalEntityTx::Financial(tx) => {
                 let finalize = matches!(&tx, crate::LocalEntityFinancialTx::DisputeFinalize(_));
-                let applied = apply_local_entity_financial_txs(
+                let applied = apply_local_entity_financial_txs_with_atomicity(
                     &mut state,
                     &mut paybook_changes,
                     vec![tx],
@@ -1112,6 +1114,7 @@ pub(crate) fn apply_entity_transitions(
                     local_account_genesis_policy,
                     &usd_anchors,
                     runtime_seed,
+                    atomic_command,
                 )
                 .map_err(|error| {
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())
@@ -1180,6 +1183,7 @@ pub(crate) fn apply_entity_transitions(
                 let approved_manual = broadcast::validate_order(
                     applied.approved_entity_txs.iter().map(broadcast::is_manual),
                 )?;
+                let approved_atomic = atomic_command || applied.approved_entity_txs.len() > 1;
                 for approved in applied.approved_entity_txs.into_iter().rev() {
                     local_txs.push_front((
                         crate::AdmittedLocalEntityTx {
@@ -1188,6 +1192,7 @@ pub(crate) fn apply_entity_transitions(
                             tx: approved,
                         },
                         approved_manual,
+                        approved_atomic,
                     ));
                 }
             }
@@ -1278,6 +1283,7 @@ pub(crate) fn apply_entity_transitions(
                             tx: decoded,
                         },
                         nested_manual,
+                        atomic_command,
                     ));
                 }
             }
@@ -1525,6 +1531,7 @@ mod htlc_timeout_tests {
             description: None,
             token_id: Some(1),
             amount: Some(BigInt::from(10)),
+            sender_lock_amount: None,
             started_at_ms: None,
             originated: false,
             inbound_entity: Some(INBOUND.to_string()),

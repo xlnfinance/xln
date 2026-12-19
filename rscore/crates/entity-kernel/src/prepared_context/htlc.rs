@@ -33,6 +33,7 @@ pub struct PreparedAccountView {
     pub online: bool,
     pub out_capacity: BigInt,
     pub in_capacity: BigInt,
+    pub available_out_capacity: Option<BigInt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub struct HtlcMaterializeEnvironment {
     pub routing_fee_ppm: u32,
     pub routing_base_fee: BigInt,
     pub accounts: BTreeMap<(String, u16), PreparedAccountView>,
+    pub pre_input_reservations: BTreeMap<usize, Vec<(String, u16, BigInt)>>,
 }
 
 /// One authenticated onion layer before Account-capacity policy is applied.
@@ -561,6 +563,7 @@ fn deadline_unsafe(
 fn materialize_decrypted_one(
     input: DecryptedHtlcMaterializeInput,
     env: &HtlcMaterializeEnvironment,
+    batch_reserved: &BTreeMap<(String, u16), BigInt>,
 ) -> Result<PreparedHtlcEntry, PreparedContextError> {
     match input.layer {
         DecryptedHtlcLayer::Reject { reason } => Ok(reject(input.binding, reason)),
@@ -595,16 +598,20 @@ fn materialize_decrypted_one(
                 forward_amount,
             } => {
                 lower_hex::<32>(&next_hop, "NEXT_HOP")?;
-                let Some(account) = env
-                    .accounts
-                    .get(&(next_hop.clone(), input.binding.token_id))
-                else {
+                let key = (next_hop.clone(), input.binding.token_id);
+                let Some(account) = env.accounts.get(&key) else {
                     return Ok(reject(input.binding, "next_hop_account_missing"));
                 };
                 if !account.online {
                     return Ok(reject(input.binding, "next_hop_offline"));
                 }
-                if account.out_capacity < forward_amount {
+                let base_available = account
+                    .available_out_capacity
+                    .as_ref()
+                    .unwrap_or(&account.out_capacity);
+                let reserved = batch_reserved.get(&key).cloned().unwrap_or_default();
+                let effective_available = non_negative(&(base_available - reserved));
+                if effective_available < forward_amount {
                     return Ok(reject(input.binding, "insufficient_capacity"));
                 }
                 let fee_ppm = directional_fee_ppm(env.routing_fee_ppm, account);
@@ -645,17 +652,49 @@ pub fn materialize_decrypted_htlc_entries(
 ) -> Result<Vec<PreparedHtlcEntry>, PreparedContextError> {
     let mut output = Vec::<PreparedHtlcEntry>::with_capacity(inputs.len());
     let mut seen = std::collections::BTreeMap::<String, usize>::new();
-    for input in inputs {
+    let mut batch_reserved = BTreeMap::<(String, u16), BigInt>::new();
+    let mut next_res_idx = 0_usize;
+    for (index, input) in inputs.into_iter().enumerate() {
+        // Match TS `reserveIfAvailable`: apply all intervening local reservations
+        // strictly in frame order before consulting capacity for this input (even
+        // if this input turns out to be an exact duplicate retransmit).
+        for (_, reservations) in env.pre_input_reservations.range(next_res_idx..=index) {
+            for (hop, token_id, amount) in reservations {
+                let key = (hop.clone(), *token_id);
+                let Some(account) = env.accounts.get(&key) else {
+                    continue;
+                };
+                let base_available = account
+                    .available_out_capacity
+                    .as_ref()
+                    .unwrap_or(&account.out_capacity);
+                let reserved = batch_reserved.get(&key).cloned().unwrap_or_default();
+                if non_negative(&(base_available - &reserved)) >= *amount {
+                    batch_reserved.insert(key, reserved + amount);
+                }
+            }
+        }
+        next_res_idx = index + 1;
         let key = format!(
             "{}:{}",
             input.binding.account_frame_hash, input.binding.hashlock
         );
-        let entry = materialize_decrypted_one(input, env)?;
-        if let Some(previous) = seen.get(&key).and_then(|index| output.get(*index)) {
-            if previous != &entry {
-                return Err(PreparedContextError::BindingConflict { key });
+        if let Some(previous) = seen.get(&key).and_then(|out_index| output.get(*out_index)) {
+            if previous.binding == input.binding {
+                continue;
             }
-            continue;
+            return Err(PreparedContextError::BindingConflict { key });
+        }
+        let entry = materialize_decrypted_one(input, env, &batch_reserved)?;
+        if let HtlcPreparedOutcome::Forward {
+            next_hop_entity_id,
+            forward_amount,
+            ..
+        } = &entry.outcome
+        {
+            *batch_reserved
+                .entry((next_hop_entity_id.clone(), entry.binding.token_id))
+                .or_default() += forward_amount;
         }
         seen.insert(key, output.len());
         output.push(entry);
@@ -737,8 +776,9 @@ mod tests {
                 routing_fee_ppm: 0,
                 routing_base_fee: 0.into(),
                 accounts: BTreeMap::new(),
+                pre_input_reservations: BTreeMap::new(),
             };
-            materialize_decrypted_one(input, &env)
+            materialize_decrypted_one(input, &env, &BTreeMap::new())
                 .expect("prepared")
                 .outcome
         };
@@ -774,6 +814,7 @@ mod tests {
                 routing_fee_ppm: 0,
                 routing_base_fee: 0.into(),
                 accounts: BTreeMap::new(),
+                pre_input_reservations: BTreeMap::new(),
             },
         )
         .unwrap();
@@ -840,6 +881,7 @@ mod tests {
                 routing_fee_ppm: 1,
                 routing_base_fee: BigInt::from(0),
                 accounts: BTreeMap::new(),
+                pre_input_reservations: BTreeMap::new(),
             },
         )
         .expect("peer auth failure is materialized");
@@ -883,6 +925,7 @@ mod tests {
                     online: true,
                     out_capacity: BigInt::from(1_000),
                     in_capacity: BigInt::from(0),
+                    available_out_capacity: None,
                 },
             ),
             (
@@ -891,6 +934,7 @@ mod tests {
                     online: true,
                     out_capacity: BigInt::from(0),
                     in_capacity: BigInt::from(0),
+                    available_out_capacity: None,
                 },
             ),
         ]);
@@ -905,6 +949,7 @@ mod tests {
                 routing_fee_ppm: 1,
                 routing_base_fee: BigInt::from(0),
                 accounts,
+                pre_input_reservations: BTreeMap::new(),
             },
         )
         .expect("materialize both tokens");
@@ -919,6 +964,156 @@ mod tests {
         assert!(matches!(
             materialized[2].outcome,
             HtlcPreparedOutcome::Reject { ref reason } if reason == "deadline_unsafe"
+        ));
+    }
+
+    #[test]
+    fn forward_batch_reserves_available_capacity_without_double_counting_duplicates() {
+        let next_hop = format!("0x{}", "88".repeat(32));
+        let inner_envelope = OpaqueHtlcCiphertext::from_packed(vec![0x55; 48]).expect("inner");
+        let make_row = |index: usize, amount: u64| {
+            let mut binding = golden_binding();
+            binding.hashlock = format!("0x{index:064x}");
+            binding.account_frame_hash = format!("0x{:064x}", index + 200);
+            binding.token_id = 7;
+            binding.amount = BigInt::from(amount + 100);
+            binding.timelock = BigInt::from(50_000);
+            DecryptedHtlcMaterializeInput {
+                binding,
+                layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Forward {
+                    next_hop: next_hop.clone(),
+                    inner_envelope: inner_envelope.clone(),
+                    forward_amount: BigInt::from(amount),
+                }),
+            }
+        };
+        let first = make_row(1, 60);
+        let duplicate = first.clone();
+        let second = make_row(2, 60);
+        let accounts = BTreeMap::from([(
+            (next_hop, 7),
+            PreparedAccountView {
+                online: true,
+                out_capacity: BigInt::from(1_000),
+                in_capacity: BigInt::from(0),
+                available_out_capacity: Some(BigInt::from(100)),
+            },
+        )]);
+        let materialized = materialize_decrypted_htlc_entries(
+            vec![first, duplicate, second],
+            &HtlcMaterializeEnvironment {
+                payment: super::super::PaymentTiming::local(Some(10_000)),
+                entity_encryption_public_key: [0; 32],
+                entity_encryption_private_key: [0; 32],
+                entity_timestamp: 1,
+                last_finalized_j_height: 1,
+                routing_fee_ppm: 1,
+                routing_base_fee: BigInt::from(0),
+                accounts,
+                pre_input_reservations: BTreeMap::new(),
+            },
+        )
+        .expect("materialize batch");
+        assert_eq!(materialized.len(), 2);
+        assert!(matches!(
+            materialized[0].outcome,
+            HtlcPreparedOutcome::Forward { .. }
+        ));
+        assert!(matches!(
+            materialized[1].outcome,
+            HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
+        ));
+    }
+
+    #[test]
+    fn forward_batch_interleaves_pre_input_reservations_in_exact_order() {
+        let peer_t = format!("0x{}", "88".repeat(32));
+        let inner_envelope = OpaqueHtlcCiphertext::from_packed(vec![0x55; 48]).expect("inner");
+        let make_forward = |index: usize, amount: u64| {
+            let mut binding = golden_binding();
+            binding.hashlock = format!("0x{index:064x}");
+            binding.account_frame_hash = format!("0x{:064x}", index + 300);
+            binding.token_id = 1;
+            binding.amount = BigInt::from(amount + 100);
+            binding.timelock = BigInt::from(50_000);
+            DecryptedHtlcMaterializeInput {
+                binding,
+                layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Forward {
+                    next_hop: peer_t.clone(),
+                    inner_envelope: inner_envelope.clone(),
+                    forward_amount: BigInt::from(amount),
+                }),
+            }
+        };
+        let make_env = |pre_input_reservations: BTreeMap<usize, Vec<(String, u16, BigInt)>>| {
+            let accounts = BTreeMap::from([(
+                (peer_t.clone(), 1),
+                PreparedAccountView {
+                    online: true,
+                    out_capacity: BigInt::from(100_000),
+                    in_capacity: BigInt::from(0),
+                    available_out_capacity: Some(BigInt::from(100_000)),
+                },
+            )]);
+            HtlcMaterializeEnvironment {
+                payment: super::super::PaymentTiming::local(Some(10_000)),
+                entity_encryption_public_key: [0; 32],
+                entity_encryption_private_key: [0; 32],
+                entity_timestamp: 1,
+                last_finalized_j_height: 1,
+                routing_fee_ppm: 1,
+                routing_base_fee: BigInt::from(0),
+                accounts,
+                pre_input_reservations,
+            }
+        };
+
+        // 1. [forward(60_000 -> T), directPayment(50_000 -> T)]
+        let case_one = materialize_decrypted_htlc_entries(
+            vec![make_forward(1, 60_000)],
+            &make_env(BTreeMap::new()),
+        )
+        .expect("case 1");
+        assert_eq!(case_one.len(), 1);
+        assert!(matches!(
+            &case_one[0].outcome,
+            HtlcPreparedOutcome::Forward { forward_amount, .. }
+                if *forward_amount == BigInt::from(60_000)
+        ));
+
+        // 2. [directPayment(50_000 -> T), forward(60_000 -> T)]
+        let case_two = materialize_decrypted_htlc_entries(
+            vec![make_forward(2, 60_000)],
+            &make_env(BTreeMap::from([(
+                0,
+                vec![(peer_t.clone(), 1, BigInt::from(50_000))],
+            )])),
+        )
+        .expect("case 2");
+        assert_eq!(case_two.len(), 1);
+        assert!(matches!(
+            &case_two[0].outcome,
+            HtlcPreparedOutcome::Reject { reason } if reason == "insufficient_capacity"
+        ));
+
+        // 3. [forward(40_000 -> T), directPayment(50_000 -> T), forward(30_000 -> T)]
+        let case_three = materialize_decrypted_htlc_entries(
+            vec![make_forward(3, 40_000), make_forward(4, 30_000)],
+            &make_env(BTreeMap::from([(
+                1,
+                vec![(peer_t.clone(), 1, BigInt::from(50_000))],
+            )])),
+        )
+        .expect("case 3");
+        assert_eq!(case_three.len(), 2);
+        assert!(matches!(
+            &case_three[0].outcome,
+            HtlcPreparedOutcome::Forward { forward_amount, .. }
+                if *forward_amount == BigInt::from(40_000)
+        ));
+        assert!(matches!(
+            &case_three[1].outcome,
+            HtlcPreparedOutcome::Reject { reason } if reason == "insufficient_capacity"
         ));
     }
 }

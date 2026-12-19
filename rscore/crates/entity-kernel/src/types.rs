@@ -149,6 +149,7 @@ pub struct PaybookEntry {
     pub description: Option<String>,
     pub token_id: Option<u16>,
     pub amount: Option<BigInt>,
+    pub sender_lock_amount: Option<BigInt>,
     pub started_at_ms: Option<u64>,
     pub originated: bool,
     pub inbound_entity: Option<String>,

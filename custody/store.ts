@@ -72,11 +72,14 @@ const now = (): number => Date.now();
 
 const DEFAULT_MAX_CUSTODY_SESSIONS = 100_000;
 export const SESSION_SECONDS = 8 * 60 * 60;
+const PENDING_TAG_PATTERN = /(?:^| \| )uid:([A-Za-z0-9_-]{1,96})$/;
 
 type CustodyStoreOptions = {
   maxSessions?: number;
   /** False opens an existing ledger only. In custody mode the orchestrator's claim alone creates the ledger. */
   create?: boolean;
+  /** True blocks claiming tagged pending reserve rows until `reserve_cutover_j_height` is pinned. */
+  requireReserveCutover?: boolean;
 };
 
 function readAvailable(db: Database, userId: string, tokenId: number) {
@@ -123,9 +126,11 @@ export const CUSTODY_SCHEMA_VERSION = 5;
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
+  readonly requireReserveCutover: boolean;
 
   constructor(dbPath: string, options: CustodyStoreOptions = {}) {
     this.maxSessions = options.maxSessions ?? DEFAULT_MAX_CUSTODY_SESSIONS;
+    this.requireReserveCutover = options.requireReserveCutover === true;
     if (!Number.isSafeInteger(this.maxSessions) || this.maxSessions < 1) {
       throw new Error('CUSTODY_SESSION_CAPACITY_INVALID');
     }
@@ -219,6 +224,8 @@ export class CustodyStore {
       END;
       CREATE INDEX IF NOT EXISTS deposit_waiting
         ON deposits(token_id, length(amount_minor), amount_minor) WHERE credited = 0;
+      CREATE INDEX IF NOT EXISTS deposits_unclaimed_tagged
+        ON deposits(created_at, event_key) WHERE user_id IS NULL AND credited = 0 AND attribution_hanko IS NOT NULL AND reserve_transfer IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS withdrawals (
         id TEXT PRIMARY KEY,
@@ -403,6 +410,8 @@ export class CustodyStore {
         throw new Error('CUSTODY_SESSION_CAPACITY_REACHED');
       }
       insertSession.run(token, userId, createdAt);
+      this.claimTaggedPendingInTxn(userId);
+      this.creditWaitingInTxn();
     })();
     return { token, userId, createdAt, lastSeenAt: createdAt };
   }
@@ -424,6 +433,73 @@ export class CustodyStore {
     return readAvailable(this.db, userId, tokenId);
   }
 
+  private claimTaggedPendingInTxn(targetUserId?: string): number {
+    const cutover = this.getStateNumber('reserve_cutover_j_height', -1);
+    if (cutover !== -1 && (!Number.isSafeInteger(cutover) || cutover < 1)) {
+      throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${String(cutover)}`);
+    }
+    if (this.requireReserveCutover && cutover < 1) return 0;
+    const rows =
+      cutover >= 1
+        ? this.db
+            .query<{ event_key: string; description: string; token_id: number }, [number]>(
+              `SELECT event_key, description, token_id FROM deposits
+               WHERE user_id IS NULL AND credited = 0 AND attribution_hanko IS NOT NULL AND reserve_transfer IS NOT NULL
+                 AND frame_height > ?
+               ORDER BY created_at, event_key`,
+            )
+            .all(cutover)
+        : this.db
+            .query<{ event_key: string; description: string; token_id: number }, []>(
+              `SELECT event_key, description, token_id FROM deposits
+               WHERE user_id IS NULL AND credited = 0 AND attribution_hanko IS NOT NULL AND reserve_transfer IS NOT NULL
+               ORDER BY created_at, event_key`,
+            )
+            .all();
+    let claimed = 0;
+    for (const row of rows) {
+      if (!XLN_ASSETS.some(item => item.tokenId === row.token_id)) continue;
+      const userId = PENDING_TAG_PATTERN.exec(row.description)?.[1];
+      if (!userId) continue;
+      if (targetUserId !== undefined && userId !== targetUserId) continue;
+      if (!this.userExists(userId)) continue;
+      const updated = this.db
+        .query<{ token_id: number }, [string, string]>(
+          'UPDATE deposits SET user_id = ? WHERE event_key = ? AND user_id IS NULL RETURNING token_id',
+        )
+        .get(userId, row.event_key);
+      if (!updated) continue;
+      xlnAsset(updated.token_id);
+      claimed += 1;
+    }
+    return claimed;
+  }
+
+  private creditWaitingInTxn(): void {
+    for (const asset of XLN_ASSETS) {
+      const floor = depositFloor(this.db, asset)?.toString();
+      if (floor === undefined) continue;
+      const open = this.db
+        .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
+          `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+            AND (length(amount_minor), amount_minor) >= (?, ?) RETURNING user_id, amount_minor`,
+        )
+        .all(asset.tokenId, floor.length, floor);
+      for (const row of open) this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
+    }
+  }
+
+  /** Claims pending verified-tag reserve deposits whose target user now exists, then credits ready deposits. */
+  claimTaggedPendingDeposits(targetUserId?: string): number {
+    return this.db
+      .transaction(() => {
+        const claimed = this.claimTaggedPendingInTxn(targetUserId);
+        if (claimed > 0) this.creditWaitingInTxn();
+        return claimed;
+      })
+      .immediate();
+  }
+
   /**
    * Credits every owned deposit that its asset accepts right now. Called when one arrives, when an operator names
    * an owner, and after each journal page, so a deposit made during a pause follows as soon as the pause ends.
@@ -431,17 +507,8 @@ export class CustodyStore {
   creditWaitingDeposits(): void {
     this.db
       .transaction(() => {
-        for (const asset of XLN_ASSETS) {
-          const floor = depositFloor(this.db, asset)?.toString();
-          if (floor === undefined) continue;
-          const open = this.db
-            .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
-              `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
-                AND (length(amount_minor), amount_minor) >= (?, ?) RETURNING user_id, amount_minor`,
-            )
-            .all(asset.tokenId, floor.length, floor);
-          for (const row of open) this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
-        }
+        this.claimTaggedPendingInTxn();
+        this.creditWaitingInTxn();
       })
       .immediate();
   }

@@ -1180,6 +1180,7 @@ impl PreparedFrameTx<'_> {
 struct PreparedEntityPrefix<'a> {
     txs: Vec<PreparedFrameTx<'a>>,
     rows: Vec<&'a xln_rscore_batch::AccountInputRow>,
+    local_tx_prefix_by_row: Vec<usize>,
     local_financial_txs: Vec<&'a xln_rscore_entity_kernel::LocalEntityFinancialTx>,
     originated_j_heights: BTreeMap<String, u64>,
 }
@@ -1193,6 +1194,7 @@ fn prepare_entity_prefix<'a>(
     let mut command_nonces = slot.state.entity.entity_command_nonces.clone();
     let mut txs = Vec::new();
     let mut rows = Vec::new();
+    let mut local_tx_prefix_by_row = Vec::new();
     let mut local_financial_txs = Vec::new();
     let mut originated_j_heights = BTreeMap::new();
     let mut origin_j_height = slot.state.entity.last_finalized_j_height;
@@ -1217,6 +1219,7 @@ fn prepare_entity_prefix<'a>(
                 }
                 txs.push(PreparedFrameTx::Borrowed(projected));
                 rows.push(row.as_ref());
+                local_tx_prefix_by_row.push(local_financial_txs.len());
             }
             EntityPendingWork::LocalBatch { projected, native } => {
                 if board.is_none() {
@@ -1327,6 +1330,7 @@ fn prepare_entity_prefix<'a>(
     Ok(PreparedEntityPrefix {
         txs,
         rows,
+        local_tx_prefix_by_row,
         local_financial_txs,
         originated_j_heights,
     })
@@ -1895,6 +1899,7 @@ fn fit_live_entity_prefix(
             state: &slot.state,
             replica: &mut slot.replica,
             account_inputs: &prepared.rows,
+            local_tx_prefix_by_row: &prepared.local_tx_prefix_by_row,
             local_financial_txs: &prepared.local_financial_txs,
             originated_j_heights: &prepared.originated_j_heights,
             timestamp: frame.timestamp,

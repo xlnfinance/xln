@@ -126,6 +126,7 @@ export const HASHABLE_PAYBOOK_ENTRY_FIELDS = [
   'description',
   'tokenId',
   'amount',
+  'senderLockAmount',
   'startedAtMs',
   'originated',
   'inboundEntity',

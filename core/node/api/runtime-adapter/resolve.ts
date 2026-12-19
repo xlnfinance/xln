@@ -3,6 +3,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
 import { projectNotifications } from './read/notification-feed';
 import { readLendingEvidence } from './read/lending-evidence';
+import { readReserveObserver, readReservePage } from './read/reserve-observer';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { readRuntimeEntityMetricStats } from '../../../runtime/observability/entity-metrics';
@@ -439,6 +440,8 @@ const resolveScopedRuntimeAdapterRead = async <T>(
 
     if (parts.length === 3 && parts[2] === 'queued-payment') return readQueuedPayment(ctx, entityId, query) as T;
 
+    if (parts.length === 3 && parts[2] === 'reserve-observer') return readReserveObserver(ctx, entityId, query) as T;
+
     if (parts.length === 3 && (parts[2] === 'accounts' || parts[2] === 'books' || parts[2] === 'book-docs')) {
       const height = readAtHeight(query);
       const targetHeight = height ?? envHeight(ctx.env);
@@ -669,6 +672,11 @@ export const resolveRuntimeAdapterRead = async <T = unknown>(
       return null;
     });
     return (pending ? await quoteJReplacement(pending.adapter, pending.batch, Date.now(), pending.deadline) : null) as T;
+  }
+  if (parts.length === 3 && parts[0] === 'entity' && parts[2] === 'reserve-page') {
+    const entityId = readEntityIdParam(parts[1], 'E_BAD_PATH', 'entity id');
+    if (!entityId) throw new RuntimeAdapterError('E_BAD_PATH', 'entity id is required');
+    return detachRuntimeAdapterPayload(await readReservePage(ctx, entityId, query)) as T;
   }
   if (parts.length === 1 && parts[0] === 'payment-routes') {
     // Route search refreshes gossip over the network (up to about 1 s) and

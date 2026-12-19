@@ -17,6 +17,120 @@ use crate::{DeterministicContext, EntityKernelError, OrderedAccountCommit};
 
 pub(crate) const SECRET_ACK_TIMEOUT_MS: u64 = 120_000;
 
+/// Canonical outbound capacity obligation of one unsettled Paybook entry.
+///
+/// Mirrors TS `paybookOutboundObligation` (core/books/pay/outbound-capacity.ts).
+pub fn paybook_outbound_obligation(entry: &PaybookEntry) -> BigInt {
+    if entry.originated {
+        entry
+            .sender_lock_amount
+            .as_ref()
+            .or(entry.amount.as_ref())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        let amount = entry.amount.clone().unwrap_or_default();
+        let pending_fee = entry.pending_fee.clone().unwrap_or_default();
+        let net = amount - pending_fee;
+        if net > BigInt::from(0) {
+            net
+        } else {
+            BigInt::from(0)
+        }
+    }
+}
+
+/// Tier 1 — Consensus & Replay Safe.
+///
+/// Remaining outbound capacity for `(account_id, token_id)` from committed
+/// Entity state plus frame-local `PaybookChanges` overlay and same-frame
+/// direct-payment debits in `view.staged` and `earlier_account_txs`.
+///
+/// Invariant: `view.staged` holds ONLY earlier local transactions of the
+/// current Entity frame (`kernel.rs` calls `apply_local_entity_financial_txs`
+/// one tx at a time and moves prior `local_account_txs` into `view.staged`),
+/// never `account.mempool`, and never overlaps `earlier_account_txs`.
+pub(crate) fn committed_available_outbound_capacity(
+    state: &EntityStateSlice,
+    paybook: Option<&PaybookChanges>,
+    account_id: &str,
+    token_id: xln_rscore_engine::TokenId,
+    view: &crate::LocalAccountFinancialView,
+    earlier_account_txs: &[(String, AccountTx)],
+) -> BigInt {
+    let base = view
+        .owner_out_capacity
+        .get(&token_id)
+        .cloned()
+        .unwrap_or_default();
+    let target_token = token_id.get();
+    let mut uncommitted = BigInt::from(0);
+    let mut add_entry = |entry: &PaybookEntry| {
+        let same_peer = entry
+            .outbound_entity
+            .as_deref()
+            .is_some_and(|peer| peer.eq_ignore_ascii_case(account_id));
+        if !same_peer
+            || entry.token_id != Some(target_token)
+            || entry.outbound_settled
+            || entry.secret.is_some()
+        {
+            return;
+        }
+        let lower_hashlock = entry.hashlock.to_ascii_lowercase();
+        let committed_lock = view
+            .htlc_locks
+            .get(&lower_hashlock)
+            .or_else(|| view.htlc_locks.get(&entry.hashlock));
+        if committed_lock.is_some_and(|lock| lock.sender() == view.owner_side) {
+            return;
+        }
+        uncommitted += paybook_outbound_obligation(entry);
+    };
+    match paybook {
+        Some(changes) => {
+            for entry in changes.entries(state) {
+                add_entry(entry);
+            }
+        }
+        None => {
+            for (_, entry) in state.paybook.entries.iter() {
+                add_entry(entry);
+            }
+        }
+    }
+    let mut frame_debit = BigInt::from(0);
+    for staged_tx in &view.staged {
+        if let AccountTx::DirectPayment {
+            token_id: staged_token,
+            amount,
+            ..
+        } = staged_tx
+            && *staged_token == token_id
+        {
+            frame_debit += amount;
+        }
+    }
+    for (peer, earlier_tx) in earlier_account_txs {
+        if peer.eq_ignore_ascii_case(account_id)
+            && let AccountTx::DirectPayment {
+                token_id: earlier_token,
+                amount,
+                ..
+            } = earlier_tx
+            && *earlier_token == token_id
+        {
+            frame_debit += amount;
+        }
+    }
+    let remaining = base - uncommitted - frame_debit;
+    if remaining > BigInt::from(0) {
+        remaining
+    } else {
+        BigInt::from(0)
+    }
+}
+
 /// Whether this Entity must not sign a timeout for the lock now.
 ///
 /// Parity target: `paymentTimeoutHoldReason` (core/books/pay/lifecycle.ts). The
@@ -558,6 +672,7 @@ fn apply_final_prepared(
             description: description.cloned().filter(|value| !value.is_empty()),
             token_id: Some(tx.token_id.get()),
             amount: Some(tx.amount.clone()),
+            sender_lock_amount: None,
             started_at_ms,
             originated: false,
             inbound_entity: None,
@@ -639,6 +754,7 @@ fn apply_forward_prepared(
         description: None,
         token_id: Some(tx.token_id.get()),
         amount: Some(tx.amount.clone()),
+        sender_lock_amount: None,
         started_at_ms: None,
         originated: false,
         inbound_entity: Some(commit.account_id.clone()),
@@ -966,6 +1082,7 @@ pub(crate) fn dispute_evidence_secret(
         description: None,
         token_id: Some(lock.token_id().get()),
         amount: Some(lock.amount().clone()),
+        sender_lock_amount: None,
         started_at_ms: None,
         originated: false,
         inbound_entity: None,
@@ -1331,6 +1448,7 @@ mod key_tests {
             description: None,
             token_id: Some(1),
             amount: Some(BigInt::from(50)),
+            sender_lock_amount: None,
             started_at_ms: None,
             originated: false,
             inbound_entity: inbound.map(str::to_string),

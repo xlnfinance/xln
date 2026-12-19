@@ -56,6 +56,8 @@ export interface PaybookEntry {
   description?: string;
   tokenId?: number;
   amount?: bigint;
+  /** Exact outbound lock debit when an originated payment includes routing fees. */
+  senderLockAmount?: bigint;
   startedAtMs?: number;
   /** True when this Entity created the payment; remains true for a self-cycle's returning hop. */
   originated?: true;

@@ -61,8 +61,9 @@ fn map_insert<K: Ord, V>(
 }
 
 fn decode_paybook_entry(value: &AbiValue) -> Result<(String, PaybookEntry), ProcessError> {
-    let row = exact(tuple(value)?, 17, "entityPaybookEntry")?;
+    let row = exact(tuple(value)?, 18, "entityPaybookEntry")?;
     let hashlock = hex_fixed(&row[0], "hashlock", 32)?;
+    let sender_lock_amount = optional_bigint(&row[17], "senderLockAmount")?;
     Ok((
         hashlock.clone(),
         PaybookEntry {
@@ -76,6 +77,7 @@ fn decode_paybook_entry(value: &AbiValue) -> Result<(String, PaybookEntry), Proc
                 ),
             },
             amount: optional_bigint(&row[2], "routeAmount")?,
+            sender_lock_amount,
             started_at_ms: optional_u64(&row[3], "startedAtMs")?,
             originated: boolean(&row[4], "originated")?,
             inbound_entity: optional_hex(&row[5], "inboundEntity", 32)?,

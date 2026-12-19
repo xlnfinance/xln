@@ -54,7 +54,14 @@ fn delivery_mode(value: OriginatedHtlcDeliveryMode) -> HtlcDeliveryMode {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "capacity check keeps paybook overlay and earlier frame debits explicit"
+)]
 fn require_capacity<'a>(
+    state: &EntityStateSlice,
+    paybook: &PaybookChanges,
+    account_txs: &[(String, AccountTx)],
     tx_hash: &str,
     account_id: &str,
     token_id: TokenId,
@@ -71,11 +78,15 @@ fn require_capacity<'a>(
             "HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:{tx_hash}"
         )));
     }
-    if view
-        .owner_out_capacity
-        .get(&token_id)
-        .is_none_or(|available| available < required)
-    {
+    let available = crate::paybook::committed_available_outbound_capacity(
+        state,
+        Some(paybook),
+        account_id,
+        token_id,
+        view,
+        account_txs,
+    );
+    if available < *required {
         return Err(invalid(format!(
             "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
         )));
@@ -143,6 +154,9 @@ pub(super) fn apply_htlc_payment(
         )));
     }
     require_capacity(
+        state,
+        paybook,
+        account_txs,
         &tx.tx_hash,
         &prepared.next_hop_entity_id,
         tx.token_id,
@@ -157,6 +171,8 @@ pub(super) fn apply_htlc_payment(
         description: (!prepared.description.is_empty()).then(|| prepared.description.clone()),
         token_id: Some(prepared.token_id),
         amount: Some(prepared.recipient_amount.clone()),
+        sender_lock_amount: (prepared.sender_lock_amount != prepared.recipient_amount)
+            .then(|| prepared.sender_lock_amount.clone()),
         started_at_ms: Some(prepared.started_at_ms),
         originated: true,
         inbound_entity: None,
@@ -366,12 +382,13 @@ mod tests {
         paybook
             .commit_sequential(&mut state)
             .expect("commit paybook");
-        assert!(
+        assert_eq!(
             state
                 .paybook
                 .entry(&hashlock)
                 .expect("paybook lookup")
-                .is_some()
+                .and_then(|entry| entry.sender_lock_amount.as_ref()),
+            Some(&BigInt::from(110))
         );
         assert!(matches!(
             account_txs.as_slice(),

@@ -161,6 +161,7 @@ const paybookWire = (state: EntityState): RscoreWireValue[] => [
         route.createdTimestamp,
         route.description ?? null,
         route.revealedOnChain === true,
+        route.senderLockAmount?.toString() ?? null,
       ];
     }),
   state.paybook.feesEarned.toString(),

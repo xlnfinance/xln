@@ -52,6 +52,7 @@ const recordOriginatedHtlc = (
     ...(prepared.description ? { description: prepared.description } : {}),
     tokenId: prepared.tokenId,
     amount: prepared.recipientAmount,
+    ...(prepared.senderLockAmount !== prepared.recipientAmount ? { senderLockAmount: prepared.senderLockAmount } : {}),
     startedAtMs: prepared.startedAtMs,
     originated: true,
     outboundEntity: prepared.nextHopEntityId,
@@ -92,6 +93,7 @@ export async function handleHtlcPayment(
     entityTx,
     infraContext,
     hashlock => bookIntentSlot.hasPaybookEntry(entityState, hashlock),
+    bookIntentSlot,
   );
   const trace = (message: string, fields: Record<string, unknown> = {}): void => {
     if (env.quietRuntimeLogs !== true) htlcLog.debug(message, fields);

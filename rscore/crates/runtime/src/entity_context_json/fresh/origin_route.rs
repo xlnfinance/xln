@@ -123,6 +123,7 @@ pub(super) fn required_inbound(
             online: true,
             out_capacity,
             in_capacity,
+            available_out_capacity: None,
         },
     );
     required_htlc_inbound(amount, ppm, &base).map_err(|_| unroutable("AMOUNT"))

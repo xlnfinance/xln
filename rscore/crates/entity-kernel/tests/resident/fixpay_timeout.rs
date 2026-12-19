@@ -131,6 +131,7 @@ fn fixpay_2_refund_waits_for_downstream_finality_and_known_secret_never_refunds(
                 description: None,
                 token_id: Some(1),
                 amount: Some(100.into()),
+                sender_lock_amount: None,
                 started_at_ms: None,
                 originated: false,
                 inbound_entity: Some(payer.to_string()),
