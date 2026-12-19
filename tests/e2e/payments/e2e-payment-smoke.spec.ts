@@ -346,8 +346,8 @@ async function verifyEntityActivityHistory(
   // Current Activity has date filters directly; retired infinite/timeframe toggles are not wallet behavior.
   await expect(page.getByLabel('From', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Until', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'On-chain', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'On-chain', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Jurisdiction', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Jurisdiction', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(rows.first()).toBeVisible();
 }
