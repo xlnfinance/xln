@@ -114,7 +114,7 @@ const reviews: readonly Review[] = [
     site => site.owner === 'assertRuntimeCommandReady'],
   ['{envelope/gossip-store,envelope/gossip/profile,envelope/p2p-lifecycle}.ts', 'fatal',
     'runtime/observability/runtime-infra-gossip-store', '9/f6ebdc71ee34fd06'],
-  ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '12/2752640e243b0416',
+  ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '14/489e5b04d157f22c',
     site => !site.expression.includes('CLAUSE_COMPILER_VERSION_MISMATCH')],
   ['{admit/entity-input-envelope-auth,admit/entity-input-replica,admit/entity-input-staging}.ts',
     'fatal', 'runtime/commit/runtime-frame-atomicity', '4/d04e92fd0f40215a', site => [
