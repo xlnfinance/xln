@@ -4128,7 +4128,7 @@ pub(crate) fn delta_batch_param() -> ParamType {
             ParamType::FixedBytes(32),
         ]))),
         ParamType::Array(Box::new(ParamType::Tuple(vec![
-            ParamType::Bool,
+            ParamType::Uint(8),
             ParamType::Uint(256),
             ParamType::Uint(256),
             ParamType::Uint(256),

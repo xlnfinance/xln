@@ -319,4 +319,25 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
     let body = crate::j_batch::decode_proof_body(&encoded_body).unwrap();
     let result = started_exit_swap_arguments(&body, &view, [0x44; 20]).unwrap();
     assert!(result.is_empty());
+
+    // Positive control: flags = 4 (giveIsBase, ownerIsLeft = false) decodes as Uint(8)
+    // and matches when quantized_give / quantized_want are positive and exact.
+    let positive_batch = ethabi::encode(&[Token::Tuple(vec![
+        Token::Array(Vec::new()),
+        Token::Array(vec![Token::Tuple(vec![
+            Token::Uint(4.into()),
+            Token::Uint(0.into()),
+            Token::Uint(100.into()),
+            Token::Uint(1.into()),
+            Token::Uint(200.into()),
+        ])]),
+        Token::Array(Vec::new()),
+        Token::Array(Vec::new()),
+    ])]);
+    let mut positive_body = body.clone();
+    positive_body.transformers[0].encoded_batch = positive_batch;
+    let mut positive_view = view;
+    positive_view.swap_offers[0].quantized_give = 100.into();
+    let matched = started_exit_swap_arguments(&positive_body, &positive_view, [0x44; 20]).unwrap();
+    assert!(!matched.is_empty());
 }
