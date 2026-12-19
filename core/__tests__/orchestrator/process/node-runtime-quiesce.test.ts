@@ -57,14 +57,21 @@ describe('node runtime quiesce', () => {
   });
 
   test('drains runtime work, loop, and P2P before reporting success', async () => {
-    const env = createEmptyEnv(null);
-    const result = await quiesceNodeRuntime(env, {
-      workTimeoutMs: 20,
-      loopTimeoutMs: 20,
-      quietMs: 1,
-    });
+    const env = createEmptyEnv(`node-quiesce-empty-${process.pid}-${Date.now()}`);
+    const storageBasePath = resolveDbPath(env, 'core');
+    try {
+      const result = await quiesceNodeRuntime(env, {
+        workTimeoutMs: 20,
+        loopTimeoutMs: 20,
+        quietMs: 1,
+      });
 
-    expect(result).toEqual({ runtimeDrained: true, runtimeIdle: true });
+      expect(result).toEqual({ runtimeDrained: true, runtimeIdle: true });
+    } finally {
+      await closeRuntimeDb(env);
+      await closeInfraDb(env);
+      removeRuntimeStorage(storageBasePath);
+    }
   });
 
   test('fences the runtime loop from resurrecting a stopped J watcher during quiesce', async () => {

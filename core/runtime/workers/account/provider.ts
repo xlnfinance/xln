@@ -13,7 +13,7 @@ import {
 } from '../../../node/storage/schema/schema-state-docs';
 import type { RuntimeReplica } from '../../types';
 import type { StorageAccountDoc } from '../../../node/storage/types';
-import type { AccountInput, AccountTxBatch } from '../../../types/account';
+import type { AccountInput, AccountTx, AccountTxBatch } from '../../../types/account';
 import { decodeHankoEnvelope } from '../../../hanko/codec';
 import type { HankoString } from '../../../types/hanko';
 import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
@@ -341,29 +341,6 @@ const selectPlainWorkerProposals = (
   };
 });
 
-/**
- * Compensation the Entity owes upstream when a proposed Account frame could not
- * carry an HTLC lock forward. Each row becomes one continuation admission.
- */
-export const mergeOutboundProposalWaves = <T extends Readonly<{ accountId: string }>>(
-  preparedProposals: readonly T[],
-  continuationProposals: readonly T[],
-): T[] => {
-  const byAccountId = new Map<string, T>();
-  for (const entry of preparedProposals) byAccountId.set(normalizeEntityRef(entry.accountId), entry);
-  for (const entry of continuationProposals) byAccountId.set(normalizeEntityRef(entry.accountId), entry);
-  const merged: T[] = [];
-  const seen = new Set<string>();
-  for (const entry of [...preparedProposals, ...continuationProposals]) {
-    const key = normalizeEntityRef(entry.accountId);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const resolved = byAccountId.get(key);
-    if (resolved !== undefined) merged.push(resolved);
-  }
-  return merged;
-};
-
 const emptyBatchResult = (accountsRoot: string): TsAccountWorkerBatchResult => ({
   accountsRoot,
   effects: [],
@@ -374,25 +351,24 @@ const emptyBatchResult = (accountsRoot: string): TsAccountWorkerBatchResult => (
   timings: { encodeMs: 0, decodeMs: 0, foldMs: 0, dispatchMs: 0, joinMs: 0 },
 });
 
-const failedProposalContinuationRows = (
+const hasForwardedHtlcFailure = (
   entityState: AccountAuthorityEntityBatchOutbound['entityState'],
   preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
-): readonly Readonly<{ sourceAccountId: string; accountId: string; input: AccountTxBatch }>[] => {
+): boolean => {
   const seenHashlocks = new Set<string>();
-  return preparedProposals.flatMap(proposal => {
+  for (const proposal of preparedProposals) {
     const failures = 'failedHtlcLocks' in proposal.result
       ? proposal.result.failedHtlcLocks ?? []
       : [];
-    const sourceAccountId = normalizeEntityRef(proposal.accountId);
-    return failures.flatMap(({ hashlock, reason }) => {
-      if (seenHashlocks.has(hashlock)) return [];
+    for (const { hashlock, reason } of failures) {
+      if (seenHashlocks.has(hashlock)) continue;
       seenHashlocks.add(hashlock);
-      const followup = failedProposalHtlcFollowup(entityState, { hashlock, reason });
-      return followup.kind === 'forwarded'
-        ? [{ sourceAccountId, accountId: normalizeEntityRef(followup.accountId), input: followup.input }]
-        : [];
-    });
-  });
+      if (failedProposalHtlcFollowup(entityState, { hashlock, reason }).kind === 'forwarded') {
+        return true;
+      }
+    }
+  }
+  return false;
 };
 
 const outboundFrameClock = (batch: AccountAuthorityEntityBatchOutbound) => ({
@@ -402,16 +378,6 @@ const outboundFrameClock = (batch: AccountAuthorityEntityBatchOutbound) => ({
   jHeight: batch.proposals[0]?.jHeight
     ?? batch.admissions[0]?.finalizedJHeight
     ?? batch.entityState.lastFinalizedJHeight,
-});
-
-const collectDeferredWave1AccountIds = (
-  env: RuntimeReplica,
-  batch: AccountAuthorityEntityBatchOutbound,
-): string[] => batch.proposals.flatMap(row => {
-  const id = normalizeEntityRef(row.account.proofHeader.toEntity);
-  return !row.force && selectCrossJOpeningAccountProposalTxs(env, batch.entityState, row.account) === null
-    ? [id]
-    : [];
 });
 
 const outboundAdmissions = (
@@ -779,8 +745,8 @@ export class TsAccountWorkerAuthority {
       if (requests.length === 0) {
         if (!work.force) {
           worklist.unschedule(work.accountId);
-          deferredWave1AccountIds.push(work.accountId);
         }
+        deferredWave1AccountIds.push(work.accountId);
         continue;
       }
       const step = await coordinator.prepareAccountFrames({
@@ -886,9 +852,6 @@ export class TsAccountWorkerAuthority {
         result.effects.filter(effect => effect.phase === 'outbound-enqueue'),
       );
     }
-    // Capture waiting-cohort ids after outbound admissions materialize (for
-    // crossJSelection) and before Wave 1 proposals mutate batch.entityState.accounts.
-    const deferredWave1AccountIds = collectDeferredWave1AccountIds(this.#env, batch);
     this.#recordPhase('proposal', result);
     const proposalOrderOffset = crossJSelection ? 0 : txs.length;
     const proposalEffects = crossJSelection
@@ -904,7 +867,7 @@ export class TsAccountWorkerAuthority {
       return { accountId, result: effect.result,
         ...(request.selectedMempoolTxs === undefined ? {} : { selectedMempoolTxs: request.selectedMempoolTxs }) };
     });
-    return { admitted, result, preparedProposals, deferredWave1AccountIds };
+    return { admitted, result, preparedProposals };
   }
 
   async #executeOutbound(batch: AccountAuthorityEntityBatchOutbound) {
@@ -930,11 +893,10 @@ export class TsAccountWorkerAuthority {
       ],
     );
     const baseRoot = coordinator.accountsRoot;
-    const { admitted, result, preparedProposals, deferredWave1AccountIds } = await this.#prepareOutboundProposals(
+    const { admitted, result, preparedProposals } = await this.#prepareOutboundProposals(
       batch, coordinator, frameId, localBoardAuthority, txs, extraCertifiedBoards,
     );
-    const generated = failedProposalContinuationRows(batch.entityState, preparedProposals);
-    if (generated.length > 0) {
+    if (hasForwardedHtlcFailure(batch.entityState, preparedProposals)) {
       return this.#executeSequentialCanonicalOutbound(
         batch, coordinator, frameId, localBoardAuthority, txs, extraCertifiedBoards, baseRoot,
       );
@@ -969,7 +931,6 @@ export class TsAccountWorkerAuthority {
     return {
       proposals: preparedProposals,
       generatedAdmissions: [],
-      ...(deferredWave1AccountIds.length > 0 ? { deferredWave1AccountIds } : {}),
     };
   }
 

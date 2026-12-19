@@ -7,7 +7,6 @@ import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-
 import type { EntityReplica } from '../../../../entity/types';
 import { createEmptyEnv } from '../../../../runtime';
 import { collectReplicaMempoolWakeInputs } from '../../../../runtime/mempool/work';
-import { mergeOutboundProposalWaves } from '../../../../runtime/workers/account/provider';
 import { tsAccountLogicalShard } from '../../../../runtime/workers/account/sharding';
 import { decodeWorkerPhasePayload } from '../../../../runtime/workers/account/worker-boundary';
 import type { TsAccountWorkerState } from '../../../../runtime/workers/account/worker-state';
@@ -94,39 +93,6 @@ describe('Board 7.1: sharded worker boundary tracks genesis accounts inside a ba
   });
 });
 
-describe('Board 7.2: Wave-2 HTLC failback merge preserves canonical order without duplicates', () => {
-  test('deduplicates overlapping accountIds in canonical Wave-1 worklist order', () => {
-    const merged = mergeOutboundProposalWaves(
-      [
-        { accountId: 'a', wave: 1 },
-        { accountId: 'b', wave: 1 },
-        { accountId: 'c', wave: 1 },
-      ],
-      [
-        { accountId: 'b', wave: 2 },
-        { accountId: 'd', wave: 2 },
-      ],
-    );
-    expect(merged).toEqual([
-      { accountId: 'a', wave: 1 },
-      { accountId: 'b', wave: 2 },
-      { accountId: 'c', wave: 1 },
-      { accountId: 'd', wave: 2 },
-    ]);
-  });
-
-  test('keeps [downstream, upstream] when continuation introduces a brand-new accountId', () => {
-    const merged = mergeOutboundProposalWaves(
-      [{ accountId: 'downstream', wave: 1 }],
-      [{ accountId: 'upstream', wave: 2 }],
-    );
-    expect(merged).toEqual([
-      { accountId: 'downstream', wave: 1 },
-      { accountId: 'upstream', wave: 2 },
-    ]);
-  });
-});
-
 describe('Board 7.3: collectReplicaMempoolWakeInputs gates hasProposableAccount on consensus readiness', () => {
   test('skips account work scan for followers and replicas with active proposal or lockedFrame', () => {
     const env = createEmptyEnv('board-7-3-wake');
@@ -196,6 +162,7 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       'utf8',
     );
     expect(providerSource).toContain('const seenHashlocks = new Set<string>();');
+    expect(providerSource).toContain('if (hasForwardedHtlcFailure(batch.entityState, preparedProposals))');
     expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
 
     const boundarySource = readFileSync(
@@ -203,26 +170,5 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       'utf8',
     );
     expect(boundarySource).toContain('if (existingAccounts.has(accountId) || batchCreatedAccounts.has(accountId))');
-  });
-
-  test('mergeOutboundProposalWaves normalizes keys, replaces overlaps in place, and runs sequential mode on forward edges', () => {
-    const a0 = '0x0000000000000000000000000000000000000000000000000000000000000001';
-    const a1 = '0x0000000000000000000000000000000000000000000000000000000000000002';
-    const tail = '0x0000000000000000000000000000000000000000000000000000000000000004';
-    const merged = mergeOutboundProposalWaves(
-      [{ accountId: a0, tag: 'w1-0' }, { accountId: a1, tag: 'w1-1' }],
-      [{ accountId: a1.toUpperCase(), tag: 'w2-1' }, { accountId: tail, tag: 'w2-tail' }],
-    );
-    expect(merged).toEqual([
-      { accountId: a0, tag: 'w1-0' },
-      { accountId: a1.toUpperCase(), tag: 'w2-1' },
-      { accountId: tail, tag: 'w2-tail' },
-    ]);
-    const providerSource = readFileSync(
-      join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
-      'utf8',
-    );
-    expect(providerSource).toContain('if (generated.length > 0) {');
-    expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
   });
 });

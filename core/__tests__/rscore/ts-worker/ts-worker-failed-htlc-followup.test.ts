@@ -11,8 +11,11 @@ import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
 import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding } from '../../../extensions/cross-j';
+import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
+import { generateLazyEntityId } from '../../../entity/factory';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import type { AccountTx } from '../../../types/account';
+import type { EntityTx } from '../../../types/entity-tx';
 import { deliver, HASHLOCK, lockTx, openNet, propose, SECRET, START } from '../../helpers/consensus/entity-net';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import {
@@ -25,6 +28,7 @@ import {
   makeState,
   openWritableEntityAccounts,
   putTestAccountDelta,
+  registerTestSigner,
 } from '../../helpers/cross-j';
 
 const wakeWithSecretAck = async (peerProposes = false) => {
@@ -222,7 +226,7 @@ describe('TS Account worker genuine HTLC proposal rejection', () => {
   });
 });
 
-const crossJWorkerFixture = (reciprocal: boolean) => {
+const crossJWorkerFixture = (reciprocal: boolean, useRegisteredLazyHub = false) => {
   const env = createEmptyEnv('worker-cross-j-opening');
   env.quietRuntimeLogs = true;
   env.state.timestamp = 1_000;
@@ -236,10 +240,10 @@ const crossJWorkerFixture = (reciprocal: boolean) => {
   }
   const sourceUser = entity('11');
   const sourceHub = entity('22');
-  const targetHub = entity('33');
   const targetUser = entity('44');
   const sourceSigner = addr('52');
-  const signerId = addr('53');
+  const signerId = useRegisteredLazyHub ? registerTestSigner(env, 'case7-lazy-hub') : addr('53');
+  const targetHub = useRegisteredLazyHub ? generateLazyEntityId([signerId], 1n).toLowerCase() : entity('33');
   const state = makeState(targetHub, signerId, targetJ, targetUser);
   const sibling = makeState(sourceHub, sourceSigner, sourceJ, sourceUser);
   const account = getEntityAccountForWrite(state.accounts, targetUser);
@@ -394,10 +398,16 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
   });
 
   const runEntityFrameWithWorkers = async (
-    build: () => { env: ReturnType<typeof createEmptyEnv>; state: ReturnType<typeof makeState>; signerId: string },
+    build: () => {
+      env: ReturnType<typeof createEmptyEnv>;
+      state: ReturnType<typeof makeState>;
+      signerId: string;
+      entityTxs?: EntityTx[];
+      timestamp?: number;
+    },
     workers: number,
   ) => {
-    const { env, state, signerId } = build();
+    const { env, state, signerId, entityTxs = [], timestamp = 1_000 } = build();
     const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : null;
     try {
       const applied = await runAccountAuthorityEntityStage(
@@ -411,7 +421,7 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
               deferProposal: false,
             }
           : null,
-        () => applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 1_000),
+        () => applyEntityFrameWithMaterializedTestInfraContext(env, state, entityTxs, timestamp),
       );
       return {
         root: computeCanonicalEntityConsensusStateHash(applied.newState),
@@ -550,7 +560,7 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     expect(a1MempoolW0).toContain('htlc_resolve');
   });
 
-  test('case 5: Wave-2 cascade [P0(waiting + expired h2 -> P1), P1, P2(fails h1 -> P0)] matches W0===W1===W4', async () => {
+  test('case 5: multi-hop failure [P0(waiting + expired h2 -> P1), P1, P2(fails h1 -> P0)] matches W0===W1===W4', async () => {
     const build = () => {
       const f = crossJWorkerFixture(false);
       const p1 = entity('50');
@@ -570,6 +580,8 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);
     const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.map(o => o.entityId)).toEqual([entity('50')]);
+    expect(w0.outputs[0]?.types[0]).toEqual(['htlc_resolve']);
     expect(w1.outputs).toEqual(w0.outputs);
     expect(w4.outputs).toEqual(w0.outputs);
     expect(w1.root).toBe(w0.root);
@@ -590,9 +602,120 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);
     const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.map(o => o.entityId)).toEqual([entity('44')]);
+    expect(w0.outputs[0]?.types[0]).toEqual(['htlc_resolve']);
     expect(w1.outputs).toEqual(w0.outputs);
     expect(w4.outputs).toEqual(w0.outputs);
     expect(w1.root).toBe(w0.root);
     expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 7: fast-path outbound admission onto waiting cross_pull_lock account is never deferred', async () => {
+    for (const workers of [1, 4]) {
+      const f = crossJWorkerFixture(false);
+      f.account.mempool.push(...f.txs);
+      const delta = f.account.state.deltas.get(1)!;
+      putTestAccountDelta(f.account, { ...delta, collateral: 100n });
+      const depositTx = makeDepositTx(1);
+      const authority = new TsAccountWorkerAuthority(f.env, workers);
+      const common = {
+        ownerEntityId: f.state.entityId, ownerSignerId: f.signerId,
+        unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
+        deferProposal: false,
+      };
+      try {
+        await authority.provider.executeAccountInboundBatch({
+          ...common, expectedAccountsRoot: f.state.accounts.rootHash(),
+          entityState: f.state, entityContext: undefined, requests: [],
+        });
+        const result = await authority.provider.executeAccountOutboundBatch({
+          ...common, entityState: f.state, entityHeight: 1,
+          accountForWrite: id => getEntityAccountForWrite(f.state.accounts, id),
+          admissions: [{ account: f.account, input: { kind: 'enqueue', txs: [depositTx] },
+            entityTimestamp: 1_000, finalizedJHeight: 0 }],
+          proposals: [{ account: f.account, timestamp: 1_000,
+            jHeight: 0, entityTimestamp: 1_000, finalizedJHeight: 0 }],
+          envelopeUpdates: [], materializeAccountIds: [],
+        });
+        expect(result.deferredWave1AccountIds).toBeUndefined();
+        expect(result.proposals).toHaveLength(1);
+        const prop = result.proposals[0]?.result;
+        expect(prop?.ok && prop.outcome).toBe('proposed');
+        expect(f.account.pendingFrame?.accountTxs).toEqual([depositTx]);
+        expect(f.account.mempool).toEqual(f.txs);
+      } finally {
+        await authority.close();
+      }
+    }
+
+    const buildEntity = () => {
+      const f = crossJWorkerFixture(false, true);
+      const h = `0x${'e5'.repeat(32)}`;
+      const delta = f.account.state.deltas.get(1)!;
+      putTestAccountDelta(f.account, { ...delta, rightHold: delta.rightHold + 10n });
+      f.account.state.locks = f.account.state.locks.updated(h, {
+        lockId: h, hashlock: h, timelock: 1_500n, revealBeforeHeight: 200,
+        amount: 10n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: f.state.timestamp,
+      });
+      f.account.mempool.push(...f.txs);
+      const entityTxs = prepareLocallyAuthoredEntityTxs(f.env, f.state, f.signerId, [{
+        type: 'processHtlcTimeouts',
+        data: { expiredLocks: [{ accountId: f.accountId, lockId: h }] },
+      }]);
+      return { env: f.env, state: f.state, signerId: f.signerId, entityTxs, timestamp: 2_000 };
+    };
+    const w0 = await runEntityFrameWithWorkers(buildEntity, 0);
+    const w1 = await runEntityFrameWithWorkers(buildEntity, 1);
+    const w4 = await runEntityFrameWithWorkers(buildEntity, 4);
+    expect(w0.outputs.map(o => o.entityId)).toEqual([entity('44')]);
+    expect(w0.outputs[0]?.types[0]).toEqual(['htlc_resolve']);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 8: force:true waiting cross_pull_lock account records deferral before peer failure mutates mempool', async () => {
+    for (const workers of [1, 4]) {
+      const f = crossJWorkerFixture(false);
+      const downstream = entity('99');
+      const j = f.state.config.jurisdiction!;
+      openWritableEntityAccounts(f.state).set(downstream, makeAccount(f.state.entityId, downstream, j));
+      const downstreamAccount = getEntityAccountForWrite(f.state.accounts, downstream)!;
+      const hashlock = `0x${'f6'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, downstream, hashlock);
+      f.account.mempool.push(...f.txs);
+      const authority = new TsAccountWorkerAuthority(f.env, workers);
+      const common = {
+        ownerEntityId: f.state.entityId, ownerSignerId: f.signerId,
+        unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
+        deferProposal: false,
+      };
+      try {
+        await authority.provider.executeAccountInboundBatch({
+          ...common, expectedAccountsRoot: f.state.accounts.rootHash(),
+          entityState: f.state, entityContext: undefined, requests: [],
+        });
+        const result = await authority.provider.executeAccountOutboundBatch({
+          ...common, entityState: f.state, entityHeight: 1,
+          accountForWrite: id => getEntityAccountForWrite(f.state.accounts, id),
+          admissions: [{ account: downstreamAccount, input: { kind: 'enqueue', txs: [expiredLockTx(hashlock)] },
+            entityTimestamp: 1_000, finalizedJHeight: 0 }],
+          proposals: [
+            { account: f.account, force: true, timestamp: 1_000,
+              jHeight: 0, entityTimestamp: 1_000, finalizedJHeight: 0 },
+            { account: downstreamAccount, timestamp: 1_000,
+              jHeight: 0, entityTimestamp: 1_000, finalizedJHeight: 0 },
+          ],
+          envelopeUpdates: [], materializeAccountIds: [],
+        });
+        expect(result.deferredWave1AccountIds).toEqual([f.accountId]);
+        expect(result.proposals.map(r => r.accountId)).toEqual([downstream]);
+        expect(f.account.pendingFrame).toBeUndefined();
+        expect(f.account.mempool.map(tx => tx.type)).toEqual([...f.txs.map(tx => tx.type), 'htlc_resolve']);
+      } finally {
+        await authority.close();
+      }
+    }
   });
 });
