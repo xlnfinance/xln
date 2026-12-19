@@ -10,11 +10,11 @@ export type Version = {
   block: Block;
   request: number;
   readers: number;
-  retained?: { bytes: Buffer; consumers: number };
+  retained?: { bytes: Buffer; consumers: number; roles: Set<Consumer['role']>; deadline: number };
   submitted?: true;
 };
 type Ticket = Consumer & { version: Version; deadline: number };
-const coordinate = ({ network, block }: Version) => `${network}:${block.height}`;
+const coordinate = ({ network, block }: Pick<Version, 'network' | 'block'>) => `${network}:${block.height}`;
 export const report = (event: string, fields: Record<string, unknown>) =>
   process.stderr.write(
     `USDC_RECEIPT_CACHE:${safeStringify({ event, atMs: Math.round(performance.now()), ...fields })}\n`,
@@ -70,6 +70,20 @@ export class PendingReceipts {
     return undefined;
   }
 
+  // Only another watcher may borrow the exact untrusted reply. Retrying a
+  // role's own failed read must still fetch a new generation. A borrowed
+  // ticket cannot extend the lifetime of the bytes or confirm a later fork.
+  reuse(network: Network, block: Block, owner: Consumer) {
+    const v = this.latest.get(coordinate({ network, block }));
+    if (!v || v.block.blockHash !== block.blockHash || v.submitted || !v.retained) return;
+    const held = v.retained;
+    if (this.closed || !this.cache.ready() || held.roles.has(owner.role) || held.deadline <= performance.now()) return;
+    const value: unknown[] = JSON.parse(held.bytes.toString());
+    const id = this.retain(v, value, owner);
+    report('pendingHit', { network, ...block, request: v.request, role: owner.role });
+    return { source: 'pending' as const, value, id };
+  }
+
   retain(v: Version, result: unknown, owner: Consumer) {
     if (this.closed || !this.cache.ready()) return this.skip(v, 'unavailable');
     if (!this.current(v) || v.submitted) return this.skip(v, 'superseded');
@@ -78,12 +92,13 @@ export class PendingReceipts {
     if (!v.retained) {
       const json = safeStringify(result);
       if (Buffer.byteLength(json) > this.byteLimit - this.bytes) return this.skip(v, 'bytes');
-      v.retained = { bytes: Buffer.from(json), consumers: 0 };
+      v.retained = { bytes: Buffer.from(json), consumers: 0, roles: new Set(), deadline: performance.now() + this.ttl };
       this.bytes += v.retained.bytes.length;
     }
     v.retained.consumers++;
+    v.retained.roles.add(owner.role);
     const id = crypto.randomUUID();
-    this.pending.set(id, { ...owner, version: v, deadline: performance.now() + this.ttl });
+    this.pending.set(id, { ...owner, version: v, deadline: v.retained.deadline });
     this.trace('retained', v);
     return id;
   }

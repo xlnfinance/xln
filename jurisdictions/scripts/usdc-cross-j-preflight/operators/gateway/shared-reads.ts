@@ -3,7 +3,7 @@ import type { Consumer } from './access';
 import type { Block, Network } from './cache/store';
 import { type Cache, type Version, PendingReceipts, report } from './pending';
 
-type Result = { value: unknown; source: 'disk' | 'provider' };
+type Result = { value: unknown; source: 'disk' } | { value: unknown; source: 'provider'; version: Version };
 type Flight = {
   key: string;
   version: Version;
@@ -27,7 +27,7 @@ const load = async (cache: Cache, network: Network, fresh: Flight[], fetch: Fetc
     const blocks = missing.map(f => f.version.block);
     const requests = missing.map(f => f.version.request);
     const results = await fetch(blocks, signal, () => report('upstream', { network, requests, blocks }));
-    missing.forEach((f, index) => f.reply.resolve({ value: results[index], source: 'provider' }));
+    missing.forEach((f, index) => f.reply.resolve({ value: results[index], source: 'provider', version: f.version }));
   } catch (error) {
     for (const f of fresh) f.reply.reject(error);
   }
@@ -57,6 +57,8 @@ export class SharedReads {
       const key = `${network}:${block.height}:${block.blockHash}`;
       let f = this.flights.get(key);
       if (!f) {
+        const hit = this.pending.reuse(network, block, owner);
+        if (hit) return hit;
         const version = { network, block, request: ++this.request, readers: 0 };
         this.pending.begin(version);
         f = { key, version, group, reply: Promise.withResolvers<Result>() };
@@ -84,17 +86,23 @@ export class SharedReads {
     signal.addEventListener('abort', cancel, { once: true });
     try {
       if (fresh.length) void load(this.cache, network, fresh, fetch);
-      const results = await Promise.race([Promise.all(entries.map(f => f.reply.promise)), cancelled.promise]);
+      const replies = entries.map(e => ('reply' in e ? e.reply.promise : e));
+      const results = await Promise.race([Promise.all(replies), cancelled.promise]);
       requireLiveHeaderClient(signal);
-      const ids = results.flatMap(({ source, value }, i) => {
-        if (source === 'disk') return [];
-        const id = this.pending.retain(entries[i]!.version, value, owner);
+      const ids = results.flatMap(result => {
+        if (result.source === 'disk') return [];
+        const id = result.source === 'pending' ? result.id : this.pending.retain(result.version, result.value, owner);
         return id ? [id] : [];
       });
       return [results.map(result => result.value), ids];
+    } catch (error) {
+      // The watcher never received the IDs for a partially failed batch.
+      const ids = entries.flatMap(e => ('id' in e && e.id ? [e.id] : []));
+      if (ids.length) this.pending.settle(network, owner, ['cancel', ids]);
+      throw error;
     } finally {
       signal.removeEventListener('abort', cancel);
-      entries.forEach(f => this.leave(f));
+      for (const entry of entries) if ('reply' in entry) this.leave(entry);
     }
   }
 

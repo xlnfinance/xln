@@ -65,8 +65,15 @@ const transactionLists = (rows: ReturnType<typeof pageRows>, blocks: ReturnType<
   }));
 };
 
-const decodePage = (raw: unknown, from: number, end: number) => {
-  const { data, next_block: next } = record(raw);
+export const decodeHyperSyncPage = (raw: unknown, from: number, end: number) => {
+  const page = record(raw);
+  const { data, next_block: next, archive_height: tip } = page;
+  // The head RPC can lead the indexer. A successful empty query beyond its
+  // tip supplies no headers. Retry the whole range through the watcher without
+  // accepting a partial prefix or treating a stalled in-archive page as lag.
+  if (next === from && typeof tip === 'number' && Number.isSafeInteger(tip) && tip >= 0 && tip < from &&
+      Array.isArray(data) && data.length === 0 && page['rollback_guard'] === null && !('error' in page))
+    throw new RpcTransportUnavailableError('USDC_HYPERSYNC_ARCHIVE_BEHIND');
   if (typeof next !== 'number' || !Number.isSafeInteger(next) || next <= from || next > end || !Array.isArray(data))
     throw new Error('USDC_HYPERSYNC_PAGE_INVALID');
   const blocks = pageRows(data, 'blocks');
@@ -130,7 +137,7 @@ export const createHyperSyncHeaderReader = (token: string) => {
     try {
       requireLiveHeaderClient(client);
       const signal = AbortSignal.any([client, AbortSignal.timeout(45_000)]);
-      const blocks: ReturnType<typeof decodePage>['blocks'] = [];
+      const blocks: ReturnType<typeof decodeHyperSyncPage>['blocks'] = [];
       let upstreamMs = 0;
       for (let height = from; height <= to;) {
         // The shared testnet token allows fifteen requests per minute.
@@ -144,7 +151,7 @@ export const createHyperSyncHeaderReader = (token: string) => {
           throw new Error('USDC_HYPERSYNC_JSON_INVALID');
         });
         upstreamMs += performance.now() - sentAt;
-        const page = decodePage(raw, height, to + 1);
+        const page = decodeHyperSyncPage(raw, height, to + 1);
         tracePage(height, to, page.next, response);
         blocks.push(...page.blocks);
         height = page.next;
