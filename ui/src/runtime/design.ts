@@ -60,6 +60,7 @@ const findOptionId = <T extends string>(
 ): T => options.find(entry => entry.id === value)?.id ?? defaultId;
 
 export function readDesign(): DesignPrefs {
+	if (typeof localStorage === 'undefined') return DEFAULT_DESIGN;
 	try {
 		const raw = localStorage.getItem(DESIGN_KEY);
 		if (!raw) return DEFAULT_DESIGN;
@@ -109,6 +110,7 @@ function ensureFont(google: string | null): void {
 }
 
 export function applyDesign(prefs: DesignPrefs): void {
+	if (typeof document === 'undefined') return;
 	const root = document.documentElement;
 	applyGlass();
 	root.dataset['material'] = prefs.material;
@@ -134,6 +136,6 @@ export function applyDesign(prefs: DesignPrefs): void {
 }
 
 export function saveDesign(prefs: DesignPrefs): void {
-	localStorage.setItem(DESIGN_KEY, JSON.stringify(prefs));
+	if (typeof localStorage !== 'undefined') localStorage.setItem(DESIGN_KEY, JSON.stringify(prefs));
 	applyDesign(prefs);
 }

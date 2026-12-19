@@ -1,11 +1,6 @@
 import { getRecentBrowserErrors, submitClientReport } from '@xln/frontend/lib/debug/browser-telemetry';
 import { getAdapter } from './adapter';
-
-export type PerfAppSnapshot = { booting: boolean; chainSync: unknown; vaultCount: number };
-let readAppSnapshot: (() => PerfAppSnapshot) | null = null;
-export function registerPerfAppSnapshotReader(reader: () => PerfAppSnapshot): void {
-  readAppSnapshot = reader;
-}
+import { readPerfAppSnapshot } from './perf-app-snapshot';
 
 /**
  * Owner SLA thresholds:
@@ -23,7 +18,7 @@ export type PerfSpan = { step: string; startMs: number; durationMs: number };
 const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 async function collectEnvSnapshot(phase: string): Promise<Record<string, unknown>> {
-  const app = readAppSnapshot ? readAppSnapshot() : null;
+  const app = readPerfAppSnapshot();
   const adapter = getAdapter();
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & {
     connection?: { effectiveType?: string; rtt?: number; downlink?: number };
@@ -119,8 +114,9 @@ export async function withPerfWatchdog<T>(
         });
       });
     }, delayMs);
-    if (typeof (timer as { unref?: () => void }).unref === 'function') {
-      (timer as { unref: () => void }).unref();
+    const unref = (timer as unknown as { unref?: () => void }).unref;
+    if (typeof unref === 'function') {
+      unref.call(timer);
     }
     return timer;
   });

@@ -358,3 +358,182 @@ describe('TS worker cross-j opening cohort', () => {
     }
   }
 });
+
+describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
+  const seedInboundHtlc = (
+    state: ReturnType<typeof makeState>,
+    inboundId: string,
+    outboundId: string,
+    hashlock: string,
+  ) => {
+    const inbound = getEntityAccountForWrite(state.accounts, inboundId);
+    const delta = inbound?.state.deltas.get(1);
+    if (!inbound || !delta) throw new Error(`INBOUND_ACCOUNT_MISSING:${inboundId}`);
+    putTestAccountDelta(inbound, { ...delta, rightHold: delta.rightHold + 10n });
+    inbound.state.locks = inbound.state.locks.updated(hashlock, {
+      lockId: hashlock, hashlock, timelock: 100_000n, revealBeforeHeight: 200,
+      amount: 10n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: state.timestamp,
+    });
+    state.paybook.entries.set(hashlock, {
+      hashlock, tokenId: 1, amount: 10n, inboundEntity: inboundId, outboundEntity: outboundId,
+      pendingFee: 1n, createdTimestamp: state.timestamp,
+    });
+  };
+
+  const expiredLockTx = (hashlock: string): AccountTx => ({
+    type: 'htlc_lock',
+    data: { lockId: hashlock, hashlock, timelock: 999n, revealBeforeHeight: 200, amount: 10n, tokenId: 1 },
+  });
+
+  const makeDepositTx = (tokenId = 1): AccountTx => ({
+    type: 'htlc_lock',
+    data: {
+      lockId: `0x${'cc'.repeat(32)}`, hashlock: `0x${'cc'.repeat(32)}`,
+      timelock: 100_000n, revealBeforeHeight: 200, amount: 1n, tokenId,
+    },
+  });
+
+  const runEntityFrameWithWorkers = async (
+    build: () => { env: ReturnType<typeof createEmptyEnv>; state: ReturnType<typeof makeState>; signerId: string },
+    workers: number,
+  ) => {
+    const { env, state, signerId } = build();
+    const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : null;
+    try {
+      const applied = await runAccountAuthorityEntityStage(
+        env,
+        authority
+          ? {
+              ownerEntityId: state.entityId,
+              ownerSignerId: signerId,
+              provider: authority.provider,
+              occurrence: { kind: 'runtime-input', inputIndex: 0 },
+              deferProposal: false,
+            }
+          : null,
+        () => applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 1_000),
+      );
+      return {
+        root: computeCanonicalEntityConsensusStateHash(applied.newState),
+        outputs: applied.outputs.map(out => ({
+          entityId: out.entityId,
+          types: out.entityTxs.map(tx => tx.type === 'accountInput'
+            ? (tx.data.kind === 'propose_frame' ? tx.data.proposal?.frame.accountTxs.map(t => t.type) : tx.data.kind)
+            : tx.type),
+        })),
+        applied,
+      };
+    } finally {
+      await authority?.close();
+    }
+  };
+
+  test('case 1: [waitingAccount, downstream] unblocks waitingAccount at tail with W0===W1===W4', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      const downstream = entity('99');
+      const j = f.state.config.jurisdiction!;
+      openWritableEntityAccounts(f.state).set(downstream, makeAccount(f.state.entityId, downstream, j));
+      const hashlock = `0x${'5a'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, downstream, hashlock);
+      f.account.mempool.push(...f.txs);
+      getEntityAccountForWrite(f.state.accounts, downstream)!.mempool.push(expiredLockTx(hashlock));
+      return { env: f.env, state: f.state, signerId: f.signerId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 2: [A0 fails -> A1, A1 has T1] bundles [T1, followup] in one frame (W0===W1===W4)', async () => {
+    const build = () => {
+      const env = createEmptyEnv('parity-case-2');
+      env.quietRuntimeLogs = true;
+      env.state.timestamp = 1_000;
+      const j = makeJurisdiction('p2', 31_337, '55', '66');
+      const jr = createJReplica(env, j.name, j.depositoryAddress);
+      jr.chainId = j.chainId;
+      jr.contracts = { ...jr.contracts, depository: j.depositoryAddress, entityRegistry: j.entityRegistryAddress,
+        account: addr('77'), clauseEvaluator: addr('88') };
+      const owner = entity('01');
+      const a0 = entity('11');
+      const a1 = entity('22');
+      const signerId = addr('53');
+      const state = makeState(owner, signerId, j, a0);
+      openWritableEntityAccounts(state).set(a1, makeAccount(owner, a1, j));
+      const h = `0x${'6b'.repeat(32)}`;
+      seedInboundHtlc(state, a1, a0, h);
+      getEntityAccountForWrite(state.accounts, a0)!.mempool.push(expiredLockTx(h));
+      const a1Acc = getEntityAccountForWrite(state.accounts, a1)!;
+      const d1 = a1Acc.state.deltas.get(1)!;
+      putTestAccountDelta(a1Acc, { ...d1, collateral: 100n });
+      a1Acc.mempool.push(makeDepositTx(1));
+      return { env, state, signerId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 3: [A0 fails -> A1(waiting), A1, A2] proposes [A0, A1, A2] inline (W0===W1===W4)', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      const a0 = entity('10');
+      const a2 = entity('99');
+      const j = f.state.config.jurisdiction!;
+      const accounts = openWritableEntityAccounts(f.state);
+      accounts.set(a0, makeAccount(f.state.entityId, a0, j));
+      accounts.set(a2, makeAccount(f.state.entityId, a2, j));
+      const h = `0x${'7c'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, a0, h);
+      getEntityAccountForWrite(f.state.accounts, a0)!.mempool.push(expiredLockTx(h));
+      f.account.mempool.push(...f.txs);
+      const a2Acc = getEntityAccountForWrite(f.state.accounts, a2)!;
+      putTestAccountDelta(a2Acc, { ...a2Acc.state.deltas.get(1)!, collateral: 100n });
+      a2Acc.mempool.push(makeDepositTx(1));
+      return { env: f.env, state: f.state, signerId: f.signerId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 4: [A0 fails -> A1, A1(waiting), A2 fails -> A1] emits followup0 and defers followup2 (W0===W1===W4)', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      const a0 = entity('10');
+      const a2 = entity('99');
+      const j = f.state.config.jurisdiction!;
+      const accounts = openWritableEntityAccounts(f.state);
+      accounts.set(a0, makeAccount(f.state.entityId, a0, j));
+      accounts.set(a2, makeAccount(f.state.entityId, a2, j));
+      const h0 = `0x${'8d'.repeat(32)}`;
+      const h2 = `0x${'9e'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, a0, h0);
+      seedInboundHtlc(f.state, f.accountId, a2, h2);
+      getEntityAccountForWrite(f.state.accounts, a0)!.mempool.push(expiredLockTx(h0));
+      f.account.mempool.push(...f.txs);
+      getEntityAccountForWrite(f.state.accounts, a2)!.mempool.push(expiredLockTx(h2));
+      return { env: f.env, state: f.state, signerId: f.signerId, a1Id: f.accountId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+});

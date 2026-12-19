@@ -4,7 +4,7 @@ import { deleteVaultDeviceKey, type ProtectedVaultSecrets } from '../../../front
 import type { ChainSyncView } from './chain-catchup';
 import { niceUsdPerPx } from './bar-scale';
 import { hasPasswordVault, removePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
-import { registerPerfAppSnapshotReader } from './perf-watchdog';
+import { registerPerfAppSnapshotReader } from './perf-app-snapshot';
 import { create } from 'zustand';
 import {
   DEFAULT_XLN_MASCOT_DOCK,
@@ -101,8 +101,11 @@ export const USD_PER_PX_MIN = 1;
 export const USD_PER_PX_MAX = 1000;
 const USD_PER_PX_DEFAULT = 10;
 
+const getStoredItem = (key: string): string | null =>
+  typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+
 function readStoredVaults(): VaultMeta[] {
-  const raw = localStorage.getItem(VAULTS_KEY);
+  const raw = getStoredItem(VAULTS_KEY);
   if (raw === null) return [];
   const parsed: unknown = JSON.parse(raw);
   if (!Array.isArray(parsed) || !parsed.every(entry => {
@@ -120,7 +123,7 @@ function persistVaults(vaults: VaultMeta[]): void {
 }
 
 function readGuideDock(): XlnMascotDockPlacement {
-  const raw = localStorage.getItem(GUIDE_DOCK_KEY);
+  const raw = getStoredItem(GUIDE_DOCK_KEY);
   if (raw === null) return { ...DEFAULT_XLN_MASCOT_DOCK };
   const value: unknown = JSON.parse(raw);
   if (
@@ -144,8 +147,9 @@ function readGuideDock(): XlnMascotDockPlacement {
 }
 
 function readInitialTheme(): ThemeName {
-  const stored = localStorage.getItem(THEME_KEY);
+  const stored = getStoredItem(THEME_KEY);
   if (stored === 'light' || stored === 'dark') return stored;
+  if (typeof document === 'undefined') return 'light';
   return document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light';
 }
 
@@ -155,11 +159,12 @@ export function clampUsdPerPx(value: number): number {
 }
 
 function applyUsdPerPx(usdPerPx: number): void {
+  if (typeof document === 'undefined') return;
   document.documentElement.style.setProperty('--ppu', String(1 / usdPerPx));
 }
 
 function readInitialUsdPerPx(): number {
-  const stored = Number(localStorage.getItem(USD_PER_PX_KEY));
+  const stored = Number(getStoredItem(USD_PER_PX_KEY));
   const value = stored > 0 ? clampUsdPerPx(stored) : USD_PER_PX_DEFAULT;
   applyUsdPerPx(value);
   return value;
@@ -168,13 +173,13 @@ function readInitialUsdPerPx(): number {
 export type ScaleMode = 'auto' | 'fixed';
 
 function readInitialScaleMode(): ScaleMode {
-  return localStorage.getItem(SCALE_MODE_KEY) === 'fixed' ? 'fixed' : 'auto';
+  return getStoredItem(SCALE_MODE_KEY) === 'fixed' ? 'fixed' : 'auto';
 }
 
 function readInitialPlaces(): PlaceVisibility {
   const defaults: PlaceVisibility = { onchain: true, reserve: true, accounts: true };
   try {
-    const raw = localStorage.getItem(PLACES_KEY);
+    const raw = getStoredItem(PLACES_KEY);
     if (!raw) return defaults;
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return defaults;
@@ -279,7 +284,7 @@ type AppState = {
 };
 
 export const useApp = create<AppState>((set, get) => ({
-  showXlnMascot: localStorage.getItem(GUIDE_VISIBLE_KEY) === 'true',
+  showXlnMascot: getStoredItem(GUIDE_VISIBLE_KEY) === 'true',
   setShowXlnMascot: visible => {
     localStorage.setItem(GUIDE_VISIBLE_KEY, String(visible));
     set({ showXlnMascot: visible });
@@ -297,7 +302,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ theme });
   },
 
-  proMode: localStorage.getItem(PRO_MODE_KEY) === 'true',
+  proMode: getStoredItem(PRO_MODE_KEY) === 'true',
   setProMode: enabled => {
     localStorage.setItem(PRO_MODE_KEY, String(enabled));
     set({ proMode: enabled });
@@ -314,7 +319,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ design });
   },
 
-  density: (localStorage.getItem(DENSITY_KEY) === 'desk' ? 'desk' : 'comfort') as Density,
+  density: (getStoredItem(DENSITY_KEY) === 'desk' ? 'desk' : 'comfort') as Density,
   setDensity: density => {
     localStorage.setItem(DENSITY_KEY, density);
     set({ density });
@@ -349,7 +354,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   vaults: readStoredVaults(),
-  activeVaultId: localStorage.getItem(ACTIVE_VAULT_KEY),
+  activeVaultId: getStoredItem(ACTIVE_VAULT_KEY),
   addVault: vault => {
     const vaults = [...get().vaults.filter(v => v.id !== vault.id), vault];
     persistVaults(vaults);

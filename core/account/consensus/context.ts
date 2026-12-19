@@ -17,6 +17,7 @@ import type { AccountJClaimNodeStore } from '../../types/finance/account-j-claim
  * again. `null` leaves execution with the local TypeScript transition.
  */
 export type AccountAuthorityExecutionScope = Readonly<{
+  consumeDeferredAccountProposalWait?(accountId: string): boolean;
   hasPreparedAccountProposal?(accountId: string): boolean;
   preparedAccountProposalTxs?(accountId: string): readonly AccountTx[] | undefined;
   hasPreparedAccountInput?(accountId: string, input: AccountInput): boolean;
@@ -56,6 +57,7 @@ export type AccountAuthorityProposalRequest = Readonly<{
   entityTimestamp: number;
   finalizedJHeight: number;
   selectedMempoolTxs?: readonly AccountTx[];
+  force?: boolean;
 }>;
 
 /**

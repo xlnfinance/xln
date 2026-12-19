@@ -262,6 +262,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     update: AccountEnvelopeUpdate;
   }>> = [];
   private preparedProposalIds: string[] = [];
+  private readonly deferredWave1WaitPending = new Set<string>();
   private proposalResults: ProposeAccountFrameResult[] = [];
   private proposalSelections: Array<readonly AccountTx[] | undefined> = [];
   private proposalCursor = 0;
@@ -322,6 +323,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.stagedTxs.clear();
     this.envelopeUpdates = [];
     this.preparedProposalIds = [];
+    this.deferredWave1WaitPending.clear();
     this.proposalResults = [];
     this.proposalSelections = [];
     this.proposalCursor = 0;
@@ -467,6 +469,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         jHeight: request.jHeight,
         entityTimestamp: request.timestamp,
         finalizedJHeight: request.jHeight,
+        ...(request.forcedProposalAccountIds?.has(accountId) ? { force: true } : {}),
       };
     });
     const run = this.options.provider.executeAccountOutboundBatch;
@@ -494,6 +497,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_RESULT_DUPLICATE');
     }
     const deferredWave1 = new Set((prepared.deferredWave1AccountIds ?? []).map(toEntityId));
+    this.deferredWave1WaitPending.clear();
+    for (const id of deferredWave1) this.deferredWave1WaitPending.add(id);
     const originalProposalIds = new Set(proposalIds.filter(id => !deferredWave1.has(toEntityId(id))));
     const retainedOriginalOrder = this.preparedProposalIds.filter(accountId =>
       originalProposalIds.has(toEntityId(accountId)));
@@ -509,6 +514,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       + this.proposalResults.length;
     countFrameApplyPhase('outbound.materialize', materializeStartedAt);
     executionLedger.authoritativeOperations += executed;
+  }
+
+  consumeDeferredAccountProposalWait(accountId: string): boolean {
+    return this.deferredWave1WaitPending.delete(toEntityId(accountId));
   }
 
   hasPreparedAccountProposal(accountId: string): boolean {

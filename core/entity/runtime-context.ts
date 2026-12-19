@@ -34,6 +34,7 @@ export type AccountAuthorityFrameOutboundRequest = Readonly<{
   accounts: ReadonlyMap<string, AccountReplica>;
   accountForWrite(accountId: string): AccountReplica | undefined;
   proposalAccountIds: readonly string[];
+  forcedProposalAccountIds?: ReadonlySet<string>;
   timestamp: number;
   jHeight: number;
 }>;

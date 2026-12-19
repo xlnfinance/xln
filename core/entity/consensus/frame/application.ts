@@ -815,6 +815,9 @@ function resolveCrossJOpeningProposalTxs(
   account: AccountReplica,
 ): readonly AccountTx[] | null | undefined {
   const authority = context.accountConsensusContext.accountAuthorityExecutionScope;
+  if (authority?.consumeDeferredAccountProposalWait?.(accountKey) === true) {
+    return null;
+  }
   if (authority?.hasPreparedAccountProposal?.(accountKey) === true) {
     if (!authority.preparedAccountProposalTxs) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_SELECTION_REQUIRED');
@@ -1331,6 +1334,9 @@ const prepareEntityFrameWorkingSet = async (
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.normalize');
   const normalized = normalizeEntityProposalBoard(env, normalizeEntityCommandNonceBoard(env, entityState));
   const authorizedBoardHandoverConfig = getBoardHandoverFrameConfig(env, normalized, entityTxs);
+  if (Boolean(authorizedBoardHandoverConfig) !== Boolean(handoverFrameLeader)) {
+    throw new Error('BOARD_HANDOVER_LEADER_AUTHORITY_MISMATCH');
+  }
   markRuntimeEntityFramePhase(
     env,
     `apply.entity.frame.prepare.authority:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`,
@@ -1532,6 +1538,13 @@ const applyPostEntityTxPhases = async (
     demandSavingsRenewals(currentEntityState).filter(work => work.triggerAt <= currentEntityState.timestamp),
   );
   const proposalAccountIds = crossJSetupPhase ? [] : [...context.proposableAccounts.keys()];
+  const forcedProposalAccountIds = crossJSetupPhase
+    ? undefined
+    : new Set(
+        [...context.proposableAccounts]
+          .filter(([, force]) => force)
+          .map(([id]) => id),
+      );
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.authority-outbound');
   await context.env.accountAuthorityEntityStage?.prepareEntityAccountOutbound({
     entityState: currentEntityState,
@@ -1539,6 +1552,9 @@ const applyPostEntityTxPhases = async (
     accounts: currentEntityState.accounts,
     accountForWrite: accountId => getEntityAccountForWrite(currentEntityState.accounts, accountId),
     proposalAccountIds,
+    ...(forcedProposalAccountIds && forcedProposalAccountIds.size > 0
+      ? { forcedProposalAccountIds }
+      : {}),
     timestamp: currentEntityState.timestamp,
     jHeight: currentEntityState.lastFinalizedJHeight ?? 0,
   });

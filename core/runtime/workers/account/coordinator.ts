@@ -107,6 +107,9 @@ export class TsAccountWorkerCoordinator {
   #candidateBaseRoot: string | null = null;
   #candidateBaseSnapshot: ReturnType<TsAccountCanonicalRoot['snapshot']> | null = null;
   #candidateFrameId: string | null = null;
+  #outboundBaseRootSnapshot: ReturnType<TsAccountCanonicalRoot['snapshot']> | null = null;
+  readonly #outboundCapturedWorkerIndexes = new Set<number>();
+  readonly #outboundDispatchedWorkerIndexes = new Set<number>();
   #fatal: Error | null = null;
   #inFlight = false;
   #openFrameId: string | null = null;
@@ -293,6 +296,9 @@ export class TsAccountWorkerCoordinator {
     }
     this.#attemptTouchedWorkerIndexes.clear();
     this.#candidateWorkerIndexes.clear();
+    this.#outboundBaseRootSnapshot = null;
+    this.#outboundCapturedWorkerIndexes.clear();
+    this.#outboundDispatchedWorkerIndexes.clear();
     this.#candidateBaseRoot = null;
     this.#candidateBaseSnapshot = null;
     this.#candidateFrameId = null;
@@ -537,6 +543,9 @@ export class TsAccountWorkerCoordinator {
       throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_MISMATCH:${expectedAccountsRoot}:${this.#rootTree.root}`);
     }
     this.#attemptTouchedWorkerIndexes.clear();
+    this.#outboundBaseRootSnapshot = null;
+    this.#outboundCapturedWorkerIndexes.clear();
+    this.#outboundDispatchedWorkerIndexes.clear();
     const buckets = Array.from({ length: this.#workerCount }, () =>
       [] as Array<{
         order: number;
@@ -677,6 +686,7 @@ export class TsAccountWorkerCoordinator {
         counterpartyBoardAuthority?: NonNullable<TsProposeAccountFramesRequest['proposals'][number]['counterpartyBoardAuthority']>;
       }>>;
     },
+    captureOutboundBase = false,
   ): PhaseDispatch[] {
     const { envelopeUpdateBuckets, txBuckets, proposalBuckets } = buckets;
     return workerIndexes.map(workerIndex => {
@@ -692,6 +702,9 @@ export class TsAccountWorkerCoordinator {
           phase: 'outbound',
           needShardRoot: true,
           prepareAttempt: !this.#attemptTouchedWorkerIndexes.has(workerIndex),
+          ...(captureOutboundBase && !this.#outboundCapturedWorkerIndexes.has(workerIndex)
+            ? { captureOutboundBase: true }
+            : {}),
           frameId,
           timestamp: input.timestamp,
           jHeight: input.jHeight,
@@ -725,11 +738,15 @@ export class TsAccountWorkerCoordinator {
       );
     const selectedWorkerIndexes = [...new Set([...this.#attemptTouchedWorkerIndexes, ...activeWorkerIndexes])]
       .sort((left, right) => left - right);
+    if (this.#outboundBaseRootSnapshot === null) {
+      this.#outboundBaseRootSnapshot = this.#rootTree.snapshot();
+    }
     const dispatches = this.#buildOutboundDispatches(
       frameId,
       input,
       selectedWorkerIndexes,
       buckets,
+      true,
     );
     const result = await this.#runPhase(
       dispatches,
@@ -737,8 +754,48 @@ export class TsAccountWorkerCoordinator {
       input.txs.length + input.proposals.length,
       true,
     );
-    for (const workerIndex of selectedWorkerIndexes) this.#attemptTouchedWorkerIndexes.add(workerIndex);
+    for (const workerIndex of selectedWorkerIndexes) {
+      this.#attemptTouchedWorkerIndexes.add(workerIndex);
+      this.#outboundCapturedWorkerIndexes.add(workerIndex);
+      this.#outboundDispatchedWorkerIndexes.add(workerIndex);
+    }
     return result;
+  }
+
+  /** Roll back speculative Wave 1 outbound execution to the captured post-Stage-2 snapshot. */
+  async rollbackOutboundToPostStage2(frameIdInput: string): Promise<void> {
+    const frameId = requireWorkerFrameId(frameIdInput);
+    this.#assertUsable();
+    if (this.#openFrameId !== frameId || this.#openFrameContext === null) {
+      throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_ROLLBACK_FRAME_MISMATCH:${frameId}:${this.#openFrameId ?? 'none'}`);
+    }
+    if (this.#outboundBaseRootSnapshot === null) {
+      throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_ROLLBACK_BASE_MISSING:${frameId}`);
+    }
+    const context = this.#openFrameContext;
+    const dispatches: PhaseDispatch[] = [...this.#outboundDispatchedWorkerIndexes]
+      .sort((left, right) => left - right)
+      .map(workerIndex => ({
+        workerIndex,
+        payload: {
+          phase: 'outbound',
+          needShardRoot: false,
+          prepareAttempt: false,
+          restoreOutboundBase: true,
+          frameId,
+          timestamp: context.entityTimestamp,
+          jHeight: context.finalizedJHeight,
+          ...(context.localBoardAuthority ? { localBoardAuthority: context.localBoardAuthority } : {}),
+          envelopeUpdates: [],
+          txs: [],
+          proposals: [],
+        },
+      }));
+    if (dispatches.length > 0) {
+      await this.#runPhase(dispatches, false, 0, false);
+    }
+    this.#rootTree.restore(this.#outboundBaseRootSnapshot);
+    this.#outboundDispatchedWorkerIndexes.clear();
   }
 
   /** Canonical outbound with no generated continuation rows. */
@@ -781,6 +838,9 @@ export class TsAccountWorkerCoordinator {
       this.#candidateWorkerIndexes.add(workerIndex);
     }
     this.#attemptTouchedWorkerIndexes.clear();
+    this.#outboundBaseRootSnapshot = null;
+    this.#outboundCapturedWorkerIndexes.clear();
+    this.#outboundDispatchedWorkerIndexes.clear();
     this.#candidateFrameId = this.#candidateWorkerIndexes.size > 0 ? frameId : null;
     this.#lastAttemptContext = this.#candidateWorkerIndexes.size > 0 ? this.#openFrameContext : null;
     this.#openFrameId = null;

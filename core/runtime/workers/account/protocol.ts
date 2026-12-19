@@ -218,6 +218,10 @@ export type TsAccountWorkerOutboundPayload = Readonly<{
   needShardRoot: boolean;
   /** This is the worker's first visit in the current Entity-frame attempt. */
   prepareAttempt: boolean;
+  /** Snapshot post-Stage-2 state before speculative Wave 1 outbound execution. */
+  captureOutboundBase?: boolean;
+  /** Roll back speculative Wave 1 outbound state to the captured post-Stage-2 snapshot. */
+  restoreOutboundBase?: boolean;
   frameId: string;
   timestamp: number;
   jHeight: number;

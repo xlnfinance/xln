@@ -374,17 +374,17 @@ export const applyJEvent = async (
   authorizedBoardHandoverConfig?: EntityState['config'],
   authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
 ): Promise<JEventApplyResult> => {
-  const leaderViewState = authorizedBoardHandoverConfig
-    ? {
-        ...entityState,
-        config: authorizedBoardHandoverConfig,
-        leaderState: authorizedBoardHandoverLeaderState ?? {
-          activeValidatorId: authorizedBoardHandoverConfig.validators[0] ?? '',
-          view: 0,
-          changedAtHeight: entityState.height + 1,
-        },
-      }
-    : entityState;
+  if (Boolean(authorizedBoardHandoverConfig) !== Boolean(authorizedBoardHandoverLeaderState)) {
+    throw new Error('BOARD_HANDOVER_LEADER_STATE_REQUIRED');
+  }
+  const leaderViewState =
+    authorizedBoardHandoverConfig && authorizedBoardHandoverLeaderState
+      ? {
+          ...entityState,
+          config: authorizedBoardHandoverConfig,
+          leaderState: authorizedBoardHandoverLeaderState,
+        }
+      : entityState;
   const activeProposerId = normalizeEntityRef(getEntityLeaderState(leaderViewState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.
   // Active proposers still pass the exact same aggregate frame budget below.

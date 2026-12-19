@@ -1,4 +1,5 @@
 import type { AccountTx } from '../../../types/account';
+import type { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { decodeAccountInput } from '../../../account/validation/input-validation';
 import { parseAccountJClaimNode } from '../../../account/j-claims/j-claim-codec';
@@ -199,6 +200,7 @@ const decodeOutboundEnvelopeUpdates = (
   worker: TsAccountWorkerState,
   input: Record<string, unknown>,
   createdAccountIds: ReadonlySet<string>,
+  existingAccounts: PersistentEntityAccountMap,
 ): TsAccountWorkerOutboundPayload['envelopeUpdates'] => {
   const envelopeUpdates = requireArray(
     input['envelopeUpdates'],
@@ -210,7 +212,7 @@ const decodeOutboundEnvelopeUpdates = (
     );
     const accountId = createdAccountIds.has(normalizedAccountId)
       ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
-      : requireWorkerAccount(worker, normalizedAccountId);
+      : requireWorkerAccount(worker, normalizedAccountId, existingAccounts);
     const update = requireRecord(
       row['update'],
       `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_UPDATE`,
@@ -242,6 +244,7 @@ const decodeOutboundTransactions = (
   worker: TsAccountWorkerState,
   input: Record<string, unknown>,
   createdAccountIds: Set<string>,
+  existingAccounts: PersistentEntityAccountMap,
 ): TsAccountWorkerOutboundPayload['txs'] => {
   const txs = requireArray(input['txs'], 'TS_ACCOUNT_WORKER_OUTBOUND_TXS').map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}`);
@@ -253,7 +256,7 @@ const decodeOutboundTransactions = (
     const normalizedAccountId = normalizeTsWorkerAccountId(accountIdInput);
     const accountId = rawInitialAccount !== undefined || createdAccountIds.has(normalizedAccountId)
       ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
-      : requireWorkerAccount(worker, normalizedAccountId);
+      : requireWorkerAccount(worker, normalizedAccountId, existingAccounts);
     if (rawInitialAccount !== undefined) createdAccountIds.add(accountId);
     const counterpartyBoardAuthority = decodeCertifiedBoard(
       row['counterpartyBoardAuthority'],
@@ -286,9 +289,14 @@ const decodeOutboundPayload = (
   worker: TsAccountWorkerState,
   input: Record<string, unknown>,
 ): TsAccountWorkerOutboundPayload => {
+  const captureOutboundBase = input['captureOutboundBase'] === true;
+  const restoreOutboundBase = input['restoreOutboundBase'] === true;
+  const existingAccounts = restoreOutboundBase && worker.outboundBaseAccounts !== null
+    ? worker.outboundBaseAccounts
+    : worker.accounts;
   const createdAccountIds = new Set<string>();
-  const txs = decodeOutboundTransactions(worker, input, createdAccountIds);
-  const envelopeUpdates = decodeOutboundEnvelopeUpdates(worker, input, createdAccountIds);
+  const txs = decodeOutboundTransactions(worker, input, createdAccountIds, existingAccounts);
+  const envelopeUpdates = decodeOutboundEnvelopeUpdates(worker, input, createdAccountIds, existingAccounts);
   const proposals = requireArray(input['proposals'], 'TS_ACCOUNT_WORKER_OUTBOUND_PROPOSALS')
     .map((entry, index) => {
       const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_PROPOSAL_${index}`);
@@ -299,7 +307,7 @@ const decodeOutboundPayload = (
       const normalizedAccountId = normalizeTsWorkerAccountId(accountIdInput);
       const accountId = createdAccountIds.has(normalizedAccountId)
         ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
-        : requireWorkerAccount(worker, normalizedAccountId);
+        : requireWorkerAccount(worker, normalizedAccountId, existingAccounts);
       const counterpartyBoardAuthority = decodeCertifiedBoard(
         row['counterpartyBoardAuthority'],
         `TS_ACCOUNT_WORKER_OUTBOUND_PROPOSAL_${index}_COUNTERPARTY_BOARD`,
@@ -347,6 +355,8 @@ const decodeOutboundPayload = (
       input['prepareAttempt'],
       'TS_ACCOUNT_WORKER_OUTBOUND_PREPARE_ATTEMPT',
     ),
+    ...(captureOutboundBase ? { captureOutboundBase: true } : {}),
+    ...(restoreOutboundBase ? { restoreOutboundBase: true } : {}),
     frameId: requireString(input['frameId'], 'TS_ACCOUNT_WORKER_OUTBOUND_FRAME'),
     timestamp: requireInteger(input['timestamp'], 'TS_ACCOUNT_WORKER_OUTBOUND_TIMESTAMP'),
     jHeight: requireInteger(input['jHeight'], 'TS_ACCOUNT_WORKER_OUTBOUND_JHEIGHT'),

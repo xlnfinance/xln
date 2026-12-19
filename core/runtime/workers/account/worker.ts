@@ -309,6 +309,20 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
   } else {
     if (input.prepareAttempt) prepareWorkerAttempt(worker, false);
+    if (input.restoreOutboundBase) {
+      if (worker.outboundBaseAccounts === null) {
+        throw new Error(`TS_ACCOUNT_WORKER_RESTORE_OUTBOUND_BASE_MISSING:${worker.workerIndex}`);
+      }
+      worker.accounts = worker.outboundBaseAccounts;
+      worker.frameTouchedAccountIds.clear();
+      for (const accountId of worker.outboundBaseTouchedAccountIds) {
+        worker.frameTouchedAccountIds.add(accountId);
+      }
+    }
+    if (input.captureOutboundBase) {
+      worker.outboundBaseAccounts = worker.accounts;
+      worker.outboundBaseTouchedAccountIds = new Set(worker.frameTouchedAccountIds);
+    }
     const transitionStartedAt = getPerfMs();
     applyOutboundEnvelopeUpdates(input, workspace);
     const admissions = await applyOutboundTxs(
@@ -340,6 +354,7 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
     pruneWorkerJClaimNodes(worker.jClaimNodes, [
       worker.accounts.values(),
       ...(worker.candidateBaseAccounts ? [worker.candidateBaseAccounts.values()] : []),
+      ...(worker.outboundBaseAccounts ? [worker.outboundBaseAccounts.values()] : []),
     ]);
   }
   const rootUs = Math.round((getPerfMs() - rootStartedAt) * 1_000);
@@ -349,9 +364,17 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
   // stale coordinator-side replica even though this worker had committed the
   // inbound frame already.  Export only the worker's touched Account IDs; the
   // Account root remains unsealed until the final outbound phase.
-  const postAccounts = input.phase === 'inbound'
-    ? projectWorkerPostAccounts(worker)
-    : collectWorkerPostAccounts(worker);
+  const isPureOutboundRestore = input.phase === 'outbound'
+    && input.restoreOutboundBase === true
+    && !input.needShardRoot
+    && input.envelopeUpdates.length === 0
+    && input.txs.length === 0
+    && input.proposals.length === 0;
+  const postAccounts = isPureOutboundRestore
+    ? undefined
+    : input.phase === 'inbound'
+      ? projectWorkerPostAccounts(worker)
+      : collectWorkerPostAccounts(worker);
   const materializeUs = Math.round((getPerfMs() - materializeStartedAt) * 1_000);
   const cpu = readThreadCpuUsage(cpuStartedAt);
   const shardRows = phaseShardOperationCounts(input);

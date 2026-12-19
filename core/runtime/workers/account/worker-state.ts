@@ -49,6 +49,8 @@ export type TsAccountWorkerState = {
   readonly settlementBoardAuthorities: Map<string, string>;
   readonly frameTouchedAccountIds: Set<string>;
   candidateBaseAccounts: PersistentEntityAccountMap | null;
+  outboundBaseAccounts: PersistentEntityAccountMap | null;
+  outboundBaseTouchedAccountIds: Set<string>;
 };
 
 export const workerHeapUsedBytes = (): number => {
@@ -167,6 +169,8 @@ export const initializeWorkerState = (
     ),
     frameTouchedAccountIds: new Set(),
     candidateBaseAccounts: null,
+    outboundBaseAccounts: null,
+    outboundBaseTouchedAccountIds: new Set(),
   };
   return {
     state,
@@ -192,6 +196,8 @@ export const prepareWorkerAttempt = (
     worker.candidateBaseAccounts = worker.accounts;
   }
   worker.frameTouchedAccountIds.clear();
+  worker.outboundBaseAccounts = null;
+  worker.outboundBaseTouchedAccountIds.clear();
 };
 
 export const createWorkerConsensusContext = (
@@ -296,6 +302,8 @@ export const installWorkerCommittedHankos = (
     accountIds,
   );
   worker.accounts = commitEntityAccountCandidate(candidateAccounts);
+  worker.outboundBaseAccounts = null;
+  worker.outboundBaseTouchedAccountIds.clear();
   const accountsRoot = worker.accounts.rootHash();
   if (accountsRoot !== beforeRoot) {
     throw new Error(`TS_ACCOUNT_WORKER_HANKO_ROOT_CHANGED:${beforeRoot}:${accountsRoot}`);
