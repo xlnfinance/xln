@@ -18,7 +18,7 @@ test('every listed chain has one positive per-transaction gas cap', () => {
     56: 16_777_216n,
     4217: 30_000_000n,
     42431: 30_000_000n,
-    [XLNC_CHAIN_ID]: 6_000_000n,
+    [XLNC_CHAIN_ID]: 10_000_000n,
   });
 });
 

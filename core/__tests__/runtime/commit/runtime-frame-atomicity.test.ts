@@ -924,23 +924,26 @@ describe('runtime frame atomicity', () => {
       hashPrecommits: new Map([[address('92'), [`0x${'93'.repeat(65)}`]]]),
     };
     const sourceRuntimeId = address('94');
-    const processPromise = processRuntime(env);
+    const currentDb = getRuntimeStorageDb(env);
+    const originalGet = currentDb.get.bind(currentDb);
     let observedDetachedIngressTail = false;
-    for (let attempt = 0; attempt < 1_000; attempt += 1) {
-      if (
-        env.infrastructure?.processingPromise &&
-        (env.runtimeMempool?.runtimeTxs.length ?? -1) === 0
-      ) {
-        observedDetachedIngressTail = true;
-        break;
+    let queuedFrameB: ReturnType<typeof handleInboundP2PEntityInput> | undefined;
+    currentDb.get = (async (...args: Parameters<typeof originalGet>) => {
+      if (!observedDetachedIngressTail) {
+        observedDetachedIngressTail = Boolean(
+          env.infrastructure?.processingPromise &&
+          (env.runtimeMempool?.runtimeTxs.length ?? -1) === 0,
+        );
+        if (observedDetachedIngressTail) {
+          queuedFrameB = handleInboundP2PEntityInput(env, sourceRuntimeId, frameB, env.state.timestamp);
+        }
       }
-      await Bun.sleep(0);
-    }
-    expect(observedDetachedIngressTail).toBe(true);
+      return originalGet(...args);
+    }) as typeof currentDb.get;
     try {
-      expect(handleInboundP2PEntityInput(env, sourceRuntimeId, frameB, env.state.timestamp))
-        .toEqual({ kind: 'queued' });
-      await expect(processPromise).rejects.toThrow('STORAGE_CURRENT_AHEAD_OF_WAL');
+      await expect(processRuntime(env)).rejects.toThrow('STORAGE_CURRENT_AHEAD_OF_WAL');
+      expect(observedDetachedIngressTail).toBe(true);
+      expect(queuedFrameB).toEqual({ kind: 'queued' });
 
       expect(env.infrastructure?.halted).toBe(true);
       expect(env.infrastructure?.fatalDebugPayload?.message)
@@ -951,6 +954,7 @@ describe('runtime frame atomicity', () => {
       const walHead = await readStorageHead(getRuntimeWalDb(env));
       expect(walHead?.latestHeight).toBe(heightBefore);
     } finally {
+      currentDb.get = originalGet;
       await closeTestEnv(env);
     }
   });

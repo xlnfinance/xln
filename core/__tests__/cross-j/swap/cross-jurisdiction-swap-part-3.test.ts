@@ -29,6 +29,7 @@ import {
   submitCrossJurisdictionSwap,
 } from '../../../runtime';
 
+import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 
 import type { AccountTx } from '../../../types/account';
@@ -835,7 +836,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const disputeProof = buildAccountProofBody(state.accounts.get(hub)!, clauseEvaluator);
     const proofbodyWithEvaluator = {
       ...structuredClone(disputeProof.proofBodyStruct),
-      transformers: [{ transformerAddress: clauseEvaluator, encodedBatch: '0x', allowances: [] }],
+      transformers: [{ transformerAddress: clauseEvaluator, encodedBatch: abiCoder.encode([BATCH_ABI], [[[], [], [], []]]), allowances: [] }],
     };
     const proofbodyHash = hashProofBodyStruct(proofbodyWithEvaluator);
     state.jBatchState = initJBatch();

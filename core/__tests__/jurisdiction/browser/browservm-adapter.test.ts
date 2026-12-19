@@ -616,7 +616,10 @@ test('M3 BrowserVMProvider.getDebts skips forgiven mid-queue holes and estimateG
         return {
           execResult: {
             returnValue: ethers.getBytes(
-              abiCoder.encode(['bytes32', 'tuple(uint256 high, uint256 low)'], [creditor, { high: 0n, low: amount }]),
+              abiCoder.encode(
+                ['bytes32', 'tuple(uint256 high, uint256 low)', 'uint64', 'uint192'],
+                [creditor, { high: 0n, low: amount }, 1n, 1n],
+              ),
             ),
             executionGasUsed: 0n,
           },

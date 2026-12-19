@@ -6,6 +6,7 @@ import {
   EntityCollectionCandidateMap,
   PersistentEntityCollectionMap,
 } from '../../../entity/state/persistent-collection-map';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { queueCrossJurisdictionSiblingDisputeFanout } from '../../../entity/tx/j-events-htlc';
 import { handleCrossJurisdictionForceSiblingDisputeEntityTx } from '../../../entity/tx/handlers/cross-j/force-sibling-dispute';
 import { handleMaterializeCrossJurisdictionClearEntityTx } from '../../../entity/tx/handlers/cross-j/clear';
@@ -413,7 +414,7 @@ describe('cross-j sibling dispute fanout', () => {
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     const account = getTestAccountForWrite(state, parties.sourceUser);
     account.status = 'disputed';
-    account.state.pulls = new Map([[route.sourcePull.pullId, {
+    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [[route.sourcePull.pullId, {
       pullId: route.sourcePull.pullId,
       tokenId: 1,
       amount: 100n,

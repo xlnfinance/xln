@@ -773,19 +773,23 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
     .then(() => null, (error: unknown) => error);
   expect(tooMany instanceof Error ? tooMany.message : '').toContain('E10()');
 
-  // Three debtor batches in ONE block, X, Y, Z: X books 60 at index 0; Y returns
-  // 100 to reserve; Z's shortfall first enforces X in full (queue reset), pays
-  // the 40 left and books 50 at index 0 again.
+  // Four debtor/permissionless batches in ONE block, X, Y, enforceDebts, Z:
+  // X books 60 at index 0; Y returns 100 to reserve; explicit enforceDebts pays X
+  // in full (queue reset) under O(1) shortfall settlement; Z pays the 40 left and
+  // books 50 at index 0 again.
   const runner = jAdapter.depository.runner as ethers.Signer;
   let txNonce = await provider.getTransactionCount(await runner.getAddress(), 'pending');
   let entityNonce = signedCollateral.nextNonce;
   const sent: string[] = [];
   await provider.send('evm_setAutomine', [false]);
   try {
-    for (const dispute of disputes) {
+    for (const [index, dispute] of disputes.entries()) {
       const signed = prepareSignedBatch(dispute.accept, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository, entityNonce);
       entityNonce = signed.nextNonce;
       sent.push((await jAdapter.depository.processBatch(debtor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce, { nonce: txNonce++, gasLimit: 8_000_000n })).hash);
+      if (index === 1) {
+        sent.push((await jAdapter.depository.enforceDebts(debtor.entityId, tokenId, 32, { nonce: txNonce++, gasLimit: 1_000_000n })).hash);
+      }
     }
     await provider.send('evm_mine', []);
   } finally {
@@ -794,7 +798,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
   const receipts = await Promise.all(sent.map(hash => provider.getTransactionReceipt(hash)));
   const blockNumber = await provider.getBlockNumber();
   expect(receipts.map(receipt => [receipt?.status, receipt?.blockNumber])).toEqual(sent.map(() => [1, blockNumber]));
-  const [xTx, zTx] = [need(sent[0], 'accept X'), need(sent[2], 'accept Z')];
+  const [xTx, enforceTx, zTx] = [need(sent[0], 'accept X'), need(sent[2], 'enforce X'), need(sent[3], 'accept Z')];
 
   const debtEvents = (await provider.getLogs({ address: depository, fromBlock: blockNumber, toBlock: blockNumber })).flatMap(log => {
     const raw = decodeJEventLog(log, jAdapter.depository.interface, {
@@ -812,8 +816,8 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
     ['DebtEnforced', x.entityId, 1, 0n],
     ['DebtCreated', z.entityId, 0, 50n],
   ]);
-  // Z's enforcement of X and its own booking share one transaction; X's booking does not.
-  expect(debtEvents.map(event => event.log.transactionHash)).toEqual([xTx, zTx, zTx]);
+  // X's booking, its explicit enforcement, and Z's booking each land in separate transactions in the same block.
+  expect(debtEvents.map(event => event.log.transactionHash)).toEqual([xTx, enforceTx, zTx]);
 
   // The honest fold of the whole block equals storage.
   const current = await anchorStep(jAdapter, parties, debtor, tokenId);
@@ -827,7 +831,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
 
   // The retired creation: same debtor, token, index 0 and block. Its debtId
   // differs only through its transaction hash.
-  const stale = await foldDebtEvents(jAdapter, parties, blockNumber, log => log.transactionHash !== zTx);
+  const stale = await foldDebtEvents(jAdapter, parties, blockNumber, log => log.transactionHash === xTx);
   const retired = need([...(stale.get(debtor.entityId)?.outDebtsByToken?.get(tokenId)?.values() ?? [])][0], 'retired debt');
   expect([retired.creditor, retired.createdTxHash, retired.createdAtBlock, retired.createdDebtIndex])
     .toEqual([x.entityId, xTx, blockNumber, 0]);

@@ -117,7 +117,7 @@ describe('proof-builder dispute hash', () => {
       [
         'oversized',
         {
-          transformerAddress: DEPOSITORY,
+          transformerAddress: '0x2222222222222222222222222222222222222222',
           encodedBatch: `0x${'ab'.repeat(5_000)}`,
           allowances: [],
         },
@@ -494,7 +494,7 @@ describe('proof-builder dispute hash', () => {
       Array.from({ length: 33 }, (_, index) => [
         `subcontract-${index.toString().padStart(2, '0')}`,
         {
-          transformerAddress: DEPOSITORY,
+          transformerAddress: '0x2222222222222222222222222222222222222222',
           encodedBatch: '0x',
           allowances: [],
         },
@@ -512,7 +512,7 @@ describe('proof-builder dispute hash', () => {
       [
         'oversized',
         {
-          transformerAddress: DEPOSITORY,
+          transformerAddress: '0x2222222222222222222222222222222222222222',
           encodedBatch: `0x${'ab'.repeat(177 * 1024)}`,
           allowances: [],
         },

@@ -34,7 +34,7 @@ describe('contract artifact publication', () => {
     expect(scripts['check']).toContain('bun run check:short');
     expect(scripts['check:short']).toContain('check:contract-artifact-drift');
     expect(scripts['check:contract-artifact-drift']).toBe(
-      'bun core/scripts/checks/contracts/check-contract-artifact-drift.ts',
+      'bun core/scripts/checks/contracts/check-contract-artifact-drift.ts && bun run check:stack-interface-drift',
     );
   });
 });
