@@ -67,9 +67,9 @@ const PERSONAS: Record<PersonaId, { title: string; charter: string }> = {
   },
 };
 
-// Proven 3-family board: OpenAI (gpt-6.2-astra via codex) + xAI (grok-4.7 via pi) + DeepSeek (openrouter/deepseek/deepseek-chat via pi).
+// Proven 3-family board: OpenAI (gpt-6.3-astra via codex) + xAI (grok-4.7 via pi) + DeepSeek (openrouter/deepseek/deepseek-chat via pi).
 const DEFAULT_BOARD: readonly SeatSpec[] = [
-  { persona: 'red-team', provider: 'codex', model: 'gpt-6.2-astra' },
+  { persona: 'red-team', provider: 'codex', model: 'gpt-6.3-astra' },
   { persona: 'assassin', provider: 'pi', model: 'xai/grok-4.7' },
   { persona: 'architect', provider: 'pi', model: 'openrouter/deepseek/deepseek-chat' },
 ];
@@ -173,7 +173,7 @@ const parseSeatArg = (raw: string | undefined): readonly SeatSpec[] => {
       throw new Error(`INVALID_PERSONA:${String(persona)}`);
     }
     const base = DEFAULT_BOARD[index % DEFAULT_BOARD.length];
-    const spec = parts[1] ? parseModelSpec(parts[1]) : { provider: base ? base.provider : 'codex', model: base ? base.model : 'gpt-6.2-astra' };
+    const spec = parts[1] ? parseModelSpec(parts[1]) : { provider: base ? base.provider : 'codex', model: base ? base.model : 'gpt-6.3-astra' };
     return { persona, ...spec };
   });
 };
@@ -248,7 +248,7 @@ const runSeat = async (
     if (existsSync(outPath)) unlinkSync(outPath);
     const res = await runCmd(
       'codex',
-      ['exec', '--sandbox', 'read-only', '--model', seat.model, '-c', 'model_reasoning_effort="high"', '-o', outPath, prompt],
+      ['exec', '--ephemeral', '--no-subagents', '--sandbox', 'read-only', '--model', seat.model, '-c', 'model_reasoning_effort="xhigh"', '-c', 'model_reasoning_summary="none"', '-o', outPath, prompt],
       { timeoutMs: 420_000 },
     );
     const hasOutput = existsSync(outPath) && readFileSync(outPath, 'utf8').trim().length > 0;

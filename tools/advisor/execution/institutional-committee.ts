@@ -326,7 +326,7 @@ async function main(): Promise<void> {
       ),
       runCliPrompt(
         '/opt/homebrew/bin/codex',
-        ['exec', '-s', 'read-only', '-m', 'gpt-6.2-astra', '-o', astraOut, '-'],
+        ['exec', '--ephemeral', '--no-subagents', '-s', 'read-only', '-m', 'gpt-6.3-astra', '-c', 'model_reasoning_effort="xhigh"', '-c', 'model_reasoning_summary="none"', '-o', astraOut, '-'],
         buildPanelPrompt(
           'Evaluate ONE seat:\n' +
           '- **Seat 4: Regulated Crypto Exchange & Institutional Custody CTO** (Coinbase / Anchorage lens: provable client accounts vs CEX screenshots, EVM + native TRON multi-J custody, Hanko board rotation & 7-day grace risk, watchtower exit safety).',
