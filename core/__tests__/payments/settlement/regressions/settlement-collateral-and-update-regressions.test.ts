@@ -35,7 +35,7 @@ const upsert = async (
 ) => applyAccountTxToMutableReplica(account, transition({ kind: 'upsert', ...data }), true, 1_000);
 
 describe('settlement collateral protection and post-upsert update guards', () => {
-  test('Board 4.1: c2r exceeding outCollateral is rejected even when outCapacity suffices', async () => {
+  test('Board 4.1: c2r exceeding physical collateral pool is rejected; credit-backed c2r needs explicit peer approval', async () => {
     const account = makeAccount(LEFT, RIGHT);
     putDelta(account, {
       ...createDefaultDelta(1),
@@ -45,16 +45,25 @@ describe('settlement collateral protection and post-upsert update guards', () =>
       leftCreditLimit: 1_000n,
       rightCreditLimit: 1_000n,
     });
-    const result = await upsert(account, {
+    const overPool = await upsert(account, {
+      revision: 1,
+      ops: [{ type: 'c2r', tokenId: 1, amount: 120n }],
+      executorIsLeft: true,
+    });
+    expect(overPool.ok).toBe(false);
+    if (!overPool.ok) {
+      expect(overPool.rejection.message).toBe('SETTLEMENT_PROJECTED_COLLATERAL_RANGE:token=1');
+    }
+    expect(account.state.settlementWorkspace).toBeUndefined();
+
+    const creditBacked = await upsert(account, {
       revision: 1,
       ops: [{ type: 'c2r', tokenId: 1, amount: 80n }],
       executorIsLeft: true,
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.rejection.message).toBe('SETTLEMENT_HOLD_COLLATERAL:left:token=1');
-    }
-    expect(account.state.settlementWorkspace).toBeUndefined();
+    expect(creditBacked.ok).toBe(true);
+    expect(account.state.settlementWorkspace).toBeDefined();
+    expect(canAutoApproveWorkspace(account.state.settlementWorkspace!, false, account)).toBe(false);
   });
 
   test('Board 4.1: canAutoApproveWorkspace rejects peer c2r that drains local collateral or expands peer credit', () => {

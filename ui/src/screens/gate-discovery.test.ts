@@ -13,7 +13,10 @@ beforeAll(async () => {
   api = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch() {
+    fetch(request) {
+      if (new URL(request.url).pathname === '/api/debug/events/ingest') {
+        return Response.json({ ok: true, accepted: 1 }, { status: 202 });
+      }
       requests += 1;
       return Response.json({ jurisdictions: {} }, { status });
     },

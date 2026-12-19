@@ -236,16 +236,13 @@ const planWorkspaceHoldAdd = (
     const diff = diffs[i];
     const plan = plans[i];
     if (!diff || !plan) continue;
-    if (plan.left === 0n && plan.right === 0n) continue;
+    if (plan.left === 0n && plan.right === 0n && diff.collateralDiff >= 0n) continue;
     const delta = deltaForPlan(draft, planned, plan.tokenId, 'add');
+    if (delta.collateral + diff.collateralDiff < 0n) {
+      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:token=${plan.tokenId}`);
+    }
     const leftView = deriveDelta(delta, true);
     const rightView = deriveDelta(delta, false);
-    if (diff.collateralDiff < 0n && plan.left > leftView.outCollateral) {
-      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:left:token=${plan.tokenId}`);
-    }
-    if (diff.collateralDiff < 0n && plan.right > rightView.outCollateral) {
-      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:right:token=${plan.tokenId}`);
-    }
     if (plan.left > leftView.outCapacity) {
       throw new Error(`SETTLEMENT_HOLD_CAPACITY:left:token=${plan.tokenId}`);
     }
