@@ -7,7 +7,8 @@ import {
   worseRebalanceTerms,
   DEFAULT_TERM_NOTICE_SECONDS,
 } from '../../../account/config/term-notice';
-import { buildHubConfig, buildHubRebalancePolicyTx } from '../../../entity/tx/handlers/account/lifecycle/admin';
+import { buildHubConfig, buildHubRebalancePolicyTxs } from '../../../entity/tx/handlers/account/lifecycle/admin';
+import { requireCatalogAnchor } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { buildProposalFrame } from '../../../account/consensus/proposal/frame';
 import { commitAccountFrameTransition } from '../../../account/consensus/frame/commit-transition';
@@ -47,7 +48,7 @@ test('any higher fee is adverse; reductions and equal terms are not', () => {
 test('hub config commits 30 days by default and explicit scenario periods', () => {
   const { config } = buildHubConfig(undefined, {});
   expect(config.termNoticePeriodSeconds).toBe(30 * 86400);
-  expect(buildHubRebalancePolicyTx(config, 1).data.noticePeriodSeconds).toBe(DEFAULT_TERM_NOTICE_SECONDS);
+  expect(buildHubRebalancePolicyTxs(config, [1], requireCatalogAnchor)[0]!.data.noticePeriodSeconds).toBe(DEFAULT_TERM_NOTICE_SECONDS);
   expect(buildHubConfig(config, { termNoticePeriodSeconds: 2 }).config.termNoticePeriodSeconds).toBe(2);
   for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER]) {
     expect(() => buildHubConfig(config, { termNoticePeriodSeconds: value })).toThrow('HUB_TERM_NOTICE_INVALID');
@@ -63,11 +64,11 @@ test.each([
   const account = makeAccount(left, right);
   expect((await apply(account, { type: 'add_delta', data: { tokenId } }, 1000)).ok).toBe(true);
   const { config } = buildHubConfig(undefined, { termNoticePeriodSeconds: 2 });
-  const initial = buildHubRebalancePolicyTx(config, tokenId);
+  const initial = buildHubRebalancePolicyTxs(config, [tokenId], requireCatalogAnchor)[0]!;
   expect(initial.data.baseFee).toBe(baseFee);
   expect((await apply(account, initial, 1000)).ok).toBe(true);
   const increased = buildHubConfig(config, { policyVersion: 2, rebalanceLiquidityFeeBps: 5n }).config;
-  expect((await apply(account, buildHubRebalancePolicyTx(increased, tokenId), 2000)).ok).toBe(true);
+  expect((await apply(account, buildHubRebalancePolicyTxs(increased, [tokenId], requireCatalogAnchor)[0]!, 2000)).ok).toBe(true);
   const next = account.state.rebalanceFeePolicies!.get(tokenId)!.left!;
   expect(next.effectiveAt).toBe(34000);
   expect(effectiveRebalanceTerms(next, 33999)).toMatchObject({ baseFee, liquidityFeeBps: 1n, policyVersion: 1 });
