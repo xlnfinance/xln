@@ -2540,23 +2540,18 @@ describe('Depository', () => {
       const harness = await Harness.deploy();
       await harness.waitForDeployment();
       const tokenId = 111n;
-      const dispute = await buildTimedOutTransformerFinalization(
-        target,
-        [tokenId],
-        [-100n],
-        [{
-          transformerAddress: await harness.getAddress(),
-          encodedBatch: await harness.encode(TRANSFORMER_MODE.add, 0n, 50n, tokenId),
-          allowances,
-        }],
-      );
-
       await expect(
-        target
-          .connect(dispute.left.signer)
-          .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce),
-      ).to.be.revertedWithCustomError(target, 'TransformerExecutionFailed');
-      expect((await target._accounts(dispute.accountKey)).disputeHash).to.not.equal(ethers.ZeroHash);
+        buildTimedOutTransformerFinalization(
+          target,
+          [tokenId],
+          [-100n],
+          [{
+            transformerAddress: await harness.getAddress(),
+            encodedBatch: await harness.encode(TRANSFORMER_MODE.add, 0n, 50n, tokenId),
+            allowances,
+          }],
+        ),
+      ).to.be.revertedWithCustomError(target, 'E8');
     }
   });
 

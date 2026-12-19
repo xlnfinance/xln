@@ -81,18 +81,31 @@ async function fixture(splitA = 60n) {
   );
   const controlTokenId = (await depository.getTokensLength()) - 1n;
   const amountA = (supply * splitA) / 100n;
-  const batch = emptyBatch({
+  // Move the whole tranche out of the issuer's own reserve in one atomic R2R before
+  // any external share circulates (anti-dilution locks subsequent issuer outflows),
+  // then forward Holder B's share from Holder A.
+  const initialDist = encodeBatch(emptyBatch({
     reserveToReserve: [
-      { receivingEntity: HOLDER_A_ID, tokenId: controlTokenId, amount: amountA },
-      { receivingEntity: HOLDER_B_ID, tokenId: controlTokenId, amount: supply - amountA },
+      { receivingEntity: HOLDER_A_ID, tokenId: controlTokenId, amount: supply },
     ],
-  });
-  const encodedBatch = encodeBatch(batch);
-  const batchHash = await computeDepositoryBatchHash(depository, TARGET_ID, encodedBatch, 1n);
+  }));
+  const initialHash = await computeDepositoryBatchHash(depository, TARGET_ID, initialDist, 1n);
   await depository.processBatch(
     TARGET_ID,
-    encodedBatch,
-    buildSingleSignerHanko(TARGET_ID, batchHash, deriveHardhatPrivateKey(1)),
+    initialDist,
+    buildSingleSignerHanko(TARGET_ID, initialHash, deriveHardhatPrivateKey(1)),
+    1n,
+  );
+  const splitBatch = encodeBatch(emptyBatch({
+    reserveToReserve: [
+      { receivingEntity: HOLDER_B_ID, tokenId: controlTokenId, amount: supply - amountA },
+    ],
+  }));
+  const splitHash = await computeDepositoryBatchHash(depository, HOLDER_A_ID, splitBatch, 1n);
+  await depository.processBatch(
+    HOLDER_A_ID,
+    splitBatch,
+    buildSingleSignerHanko(HOLDER_A_ID, splitHash, deriveHardhatPrivateKey(3)),
     1n,
   );
   return { provider, depository, signers, supply, controlTokenId };
