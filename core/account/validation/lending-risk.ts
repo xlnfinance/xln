@@ -42,7 +42,8 @@ export const accountLendingRisk = (account: AccountReplica): LendingRisk => {
       if (workspace.status !== 'submitted') continue;
       // Submit releases workspace holds from Delta before AccountSettled finality;
       // keep reserving c2r collateral reductions without crediting unconfirmed r2c inflows.
-      const base = deltas.get(diff.tokenId)!;
+      const base = deltas.get(diff.tokenId);
+      if (!base) continue;
       const leftReduction = diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n;
       const rightReduction = diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n;
       if (leftReduction === 0n && rightReduction === 0n) continue;

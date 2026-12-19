@@ -1,7 +1,7 @@
 import type { CustodyStore, SessionRecord } from '../store';
 
 const MAX_INCOMING_STREAMS_PER_USER = 4;
-const activeStreamsByStore = new WeakMap<CustodyStore, Map<string, number>>();
+const activeStreamsByStore = new Map<CustodyStore, Map<string, number>>();
 
 const getStoreStreamCounts = (store: CustodyStore): Map<string, number> => {
   let counts = activeStreamsByStore.get(store);
@@ -54,8 +54,12 @@ export function incomingStream(
     released = true;
     signal.removeEventListener('abort', release);
     const next = (counts.get(session.userId) ?? 1) - 1;
-    if (next <= 0) counts.delete(session.userId);
-    else counts.set(session.userId, next);
+    if (next <= 0) {
+      counts.delete(session.userId);
+      if (counts.size === 0) activeStreamsByStore.delete(store);
+    } else {
+      counts.set(session.userId, next);
+    }
   };
   signal.addEventListener('abort', release, { once: true });
   const encoder = new TextEncoder();

@@ -75,7 +75,7 @@ export function BoardQuorumDonut({
       label: shortSeat(seat.address, idx),
       weight: w,
       pct: total > 0n ? Math.round((Number(w) / Number(total)) * 100) : 0,
-      color: SEAT_COLORS[idx % SEAT_COLORS.length]!,
+      color: SEAT_COLORS[idx % SEAT_COLORS.length] ?? SEAT_COLORS[0],
       d: shareDeg > gapDeg ? arcPath(cx, cy, ringR, start, end) : '',
     };
   });

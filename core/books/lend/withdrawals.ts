@@ -1,5 +1,6 @@
 import { lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
 import type { EntityState } from '../../entity/types';
+import type { LendingSavings } from '../../types/finance/lending';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { getAccountOutCapacity, lendingPositionCloseAmount, demandSavingsClaim } from './state';
 

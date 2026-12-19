@@ -233,8 +233,9 @@ const planWorkspaceHoldAdd = (
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   const plans = holdPlan(diffs);
   for (let i = 0; i < diffs.length; i++) {
-    const diff = diffs[i]!;
-    const plan = plans[i]!;
+    const diff = diffs[i];
+    const plan = plans[i];
+    if (!diff || !plan) continue;
     if (plan.left === 0n && plan.right === 0n) continue;
     const delta = deltaForPlan(draft, planned, plan.tokenId, 'add');
     const leftView = deriveDelta(delta, true);

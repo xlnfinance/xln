@@ -487,8 +487,8 @@ export const hasSignedCurrentRoundJPrefixAttestation = (replica: EntityReplica):
   Boolean(replica.jPrefixRound?.attestations.has(normalizeText(replica.signerId)));
 
 export const hasCurrentRoundJPrefixAttestation = (replica: EntityReplica): boolean => {
-  if (!isCurrentJPrefixRound(replica)) return false;
-  const round = replica.jPrefixRound!;
+  if (!isCurrentJPrefixRound(replica) || !replica.jPrefixRound) return false;
+  const round = replica.jPrefixRound;
   const attestation = round.attestations.get(normalizeText(replica.signerId));
   if (!attestation || !replica.jHistory) return false;
   if (replica.jHistory.scannedThroughHeight < attestation.scannedThroughHeight) return false;

@@ -122,7 +122,7 @@ describe('direct Hanko ABI codec', () => {
     expect(() => decodeHankoAbi(overlapped)).toThrow('HANKO_ABI_OFFSET_ORDER_INVALID:placeholders');
     // Construct a minimal header with placeholderCount = 257 (exceeds MAX_ENTITIES=256).
     const word = (n: number) => n.toString(16).padStart(64, '0');
-    const oversized = `0x${word(32)}${word(128)}${word(160)}${word(192)}${word(224)}${word(257)}`;
+    const oversized = `0x${word(32)}${word(128)}${word(192)}${word(224)}${word(256)}${word(257)}${word(0)}${word(0)}${word(0)}`;
     expect(() => decodeHankoAbi(oversized)).toThrow('HANKO_ABI_ARRAY_TOO_LARGE:placeholders:257');
   });
 });

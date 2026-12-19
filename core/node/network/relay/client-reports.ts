@@ -120,7 +120,8 @@ export const queryClientReports = (
   const since = Number.isFinite(filters.since) ? Number(filters.since) : 0;
   const filtered: ClientReportRecord[] = [];
   for (let i = reports.length - 1; i >= 0 && filtered.length < limit; i -= 1) {
-    const entry = reports[i]!;
+    const entry = reports[i];
+    if (!entry) continue;
     if (filters.kind && entry.kind !== filters.kind) continue;
     if (filters.action && entry.action !== filters.action) continue;
     if (minDurationMs > 0 && (entry.durationMs ?? -1) < minDurationMs) continue;

@@ -62,7 +62,7 @@ export function buildBoardQuorumHanko(input: Readonly<{
       throw new Error(`WATCHTOWER_DUPLICATE_SIGNER_KEY:${address}`);
     }
     const keyBytes = typeof rawKey === 'string' ? ethers.getBytes(rawKey) : rawKey;
-    const derivedAddress = ethers.computeAddress(keyBytes).toLowerCase();
+    const derivedAddress = ethers.computeAddress(new ethers.SigningKey(keyBytes)).toLowerCase();
     if (derivedAddress !== address) {
       throw new Error(`WATCHTOWER_SIGNER_KEY_ADDRESS_MISMATCH:expected=${address}:derived=${derivedAddress}`);
     }

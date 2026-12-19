@@ -117,8 +117,8 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     const { proposer } = { proposer: fourSigner.createValidator('1') };
     const env = proposer.env;
     const oldState = structuredClone(proposer.replica.state);
-    const newSigners = ['h1', 'h2', 'h3'].map(label =>
-      registerTestSigner(env, `handover-seed-${label}`, label).toLowerCase(),
+    const newSigners = ['1', '2', '3'].map(slot =>
+      registerTestSigner(env, 'handover-seed', slot).toLowerCase(),
     );
     const handoverBoard: ConsensusConfig = {
       mode: oldState.config.mode,

@@ -244,6 +244,7 @@ type ReplicaPersistenceSplitKeys =
   | 'candidate'
   | 'localLeaderTimeoutView'
   | 'bftRound'
+  | 'pendingPrepareQC'
   | 'commitQC';
 
 type PersistenceCoverage =
