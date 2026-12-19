@@ -390,8 +390,8 @@ contract EntityRegistry is ERC1155 {
         if (board.entityIds[j] == id) revert InvalidBoard();
       }
       uint256 raw = uint256(id);
-      if (raw < (uint256(1) << 64) && raw > nextNumber) revert InvalidBoard();
-      if (raw == nextNumber || (i == 0 && raw < nextNumber)) continue; // self/future id or numbered entity at slot 0 cannot sign
+      if (raw < (uint256(1) << 64) && raw >= nextNumber) revert InvalidBoard();
+      if (i == 0 && raw < nextNumber) continue; // numbered entity at slot 0 cannot sign
       if (raw <= type(uint160).max && address(uint160(raw)).code.length > 0) {
         // HankoVerifier accepts at most MAX_HANKO_MEMBER_SIGNATURES contract signatures per proof.
         // Insert into the descending list and discard any power below the top eight.

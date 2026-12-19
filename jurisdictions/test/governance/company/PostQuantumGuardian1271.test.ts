@@ -106,7 +106,7 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
 
     expect(await guardian.isValidSignature(hash, ethers.hexlify(valid.subarray(0, 100)))).to.equal(ERC1271_INVALID);
 
-    // Mode 0x02 must fail cleanly without fallback when precompile is zero.
+    // Mode 0x02 must return invalid when the EIP-8051 precompile is zero.
     const mode02 = new Uint8Array(1 + 1952 + 3309);
     mode02[0] = 0x02;
     expect(await guardian.isValidSignature(hash, ethers.hexlify(mode02))).to.equal(ERC1271_INVALID);

@@ -422,6 +422,12 @@ export function encodeXmssSignature(parts: XmssSignatureParts): Uint8Array {
   return out;
 }
 
+function requireNibbleAt(values: Uint8Array, index: number): number {
+  const value = values[index];
+  if (value === undefined) throw new Error(`PQ_XMSS_NIBBLE_MISSING:${String(index)}`);
+  return value;
+}
+
 /** Sign a 32-byte digest with one XMSS-Keccak256 leaf (caller must never reuse leafIndex!). */
 export function signXmssDigest(xmss: XmssKeySet, leafIndex: number, digest: Uint8Array | string): Uint8Array {
   if (!Number.isSafeInteger(leafIndex) || leafIndex < 0 || leafIndex >= xmss.leafCount) {
@@ -433,7 +439,7 @@ export function signXmssDigest(xmss: XmssKeySet, leafIndex: number, digest: Uint
   const wotsSignature: Uint8Array[] = new Array(XMSS_WOTS_LEN);
   for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
     const sk = wotsSecretNode(xmss.secretSeed, leafIndex, chain);
-    const nibble = nibbles[chain] ?? 0;
+    const nibble = requireNibbleAt(nibbles, chain);
     wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, nibble, stepBuf);
   }
   const merkleProof: Uint8Array[] = new Array(xmss.height);
@@ -471,7 +477,7 @@ export function verifyXmssDigest(
     for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
       const start = XMSS_SIG_HEADER_BYTES + chain * 32;
       const sigNode = signature.subarray(start, start + 32);
-      const nibble = nibbles[chain] ?? 0;
+      const nibble = requireNibbleAt(nibbles, chain);
       const pk = wotsChain(pubSeedBytes, leafIndex, chain, sigNode, nibble, XMSS_WOTS_MAX_STEP - nibble, stepBuf);
       leafBuf.set(pk, 37 + chain * 32);
     }

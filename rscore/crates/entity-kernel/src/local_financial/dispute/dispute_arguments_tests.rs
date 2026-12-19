@@ -257,7 +257,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
         encoded_batch: ethabi::encode(&[Token::Tuple(vec![
             Token::Array(Vec::new()),
             Token::Array(vec![Token::Tuple(vec![
-                Token::Bool(false),
+                Token::Uint(0.into()),
                 Token::Uint(0.into()),
                 Token::Uint(0.into()),
                 Token::Uint(1.into()),

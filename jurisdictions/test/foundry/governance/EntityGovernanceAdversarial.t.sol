@@ -791,6 +791,20 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
 
     vm.expectRevert(EntityRegistry.InvalidBoard.selector);
     ep.registerNumberedEntity(abi.encode(badBoard));
+
+    // Also reject nextNumber at slot i >= 1 even when another member satisfies votingThreshold,
+    // so an unregistered future ID can never be committed and squatted later.
+    Board memory squatBoard;
+    squatBoard.entityIds = new bytes32[](2);
+    squatBoard.votingPowers = new uint16[](2);
+    squatBoard.entityIds[0] = bytes32(uint256(uint160(signer[0])));
+    squatBoard.entityIds[1] = bytes32(nextId);
+    squatBoard.votingPowers[0] = 1;
+    squatBoard.votingPowers[1] = 1;
+    squatBoard.votingThreshold = 1;
+
+    vm.expectRevert(EntityRegistry.InvalidBoard.selector);
+    ep.commitBoard(abi.encode(squatBoard));
   }
 
   /// @notice 1A: Board with 30-day boardChangeDelay cannot shorten its own rotation delay,
