@@ -21,7 +21,6 @@ import { AbiCoder, getAddress, keccak256 } from 'ethers';
 import { derivePqSeed } from '../../../brainvault/src/core/index.ts';
 
 export const XMSS_MODE_BYTE = 0x01;
-const ML_DSA_65_MODE_BYTE = 0x02;
 const XMSS_WOTS_LEN = 67;
 const XMSS_WOTS_MAX_STEP = 15;
 const XMSS_CHECKSUM_MAX = 64 * XMSS_WOTS_MAX_STEP; // 960
