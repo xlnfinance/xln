@@ -343,7 +343,7 @@ function inspectAdapter(): RuntimeAdapterInspection | null {
 }
 /** Dev-only: lets the browser console and E2E debugging inspect committed data. */
 declare const __XLN_UI_DIAGNOSTICS__: boolean;
-if (import.meta.env.DEV || __XLN_UI_DIAGNOSTICS__) {
+if (typeof window !== 'undefined' && (import.meta.env.DEV || (typeof __XLN_UI_DIAGNOSTICS__ !== 'undefined' && __XLN_UI_DIAGNOSTICS__))) {
   (window as typeof window & { __xln?: Record<string, unknown> }).__xln = {
     adapter: inspectAdapter,
     env: () => currentEnv,

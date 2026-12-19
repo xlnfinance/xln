@@ -206,17 +206,24 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
     expect(boundarySource).toContain('if (existingAccounts.has(accountId) || batchCreatedAccounts.has(accountId))');
   });
 
-  test('mergeOutboundProposalWaves places inline continuations at their Wave-1 slot order and appends tails', () => {
+  test('mergeOutboundProposalWaves normalizes keys, replaces overlaps in place, and triggers sequential fallback on forward edges', () => {
     const a0 = '0x0000000000000000000000000000000000000000000000000000000000000001';
     const a1 = '0x0000000000000000000000000000000000000000000000000000000000000002';
-    const a2 = '0x0000000000000000000000000000000000000000000000000000000000000003';
     const tail = '0x0000000000000000000000000000000000000000000000000000000000000004';
-    const inlineOrder = new Map([[a0, 0], [a1, 1], [a2, 2]]);
     const merged = mergeOutboundProposalWaves(
-      [{ accountId: a0, tag: 'w1-0' }, { accountId: a2, tag: 'w1-2' }],
-      [{ accountId: a1, tag: 'w2-1' }, { accountId: tail, tag: 'w2-tail' }],
-      inlineOrder,
+      [{ accountId: a0, tag: 'w1-0' }, { accountId: a1, tag: 'w1-1' }],
+      [{ accountId: a1.toUpperCase(), tag: 'w2-1' }, { accountId: tail, tag: 'w2-tail' }],
     );
-    expect(merged.map(row => row.accountId)).toEqual([a0, a1, a2, tail]);
+    expect(merged).toEqual([
+      { accountId: a0, tag: 'w1-0' },
+      { accountId: a1.toUpperCase(), tag: 'w2-1' },
+      { accountId: tail, tag: 'w2-tail' },
+    ]);
+    const providerSource = readFileSync(
+      join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
+      'utf8',
+    );
+    expect(providerSource).toContain('hasForwardWave1Edge(');
+    expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
   });
 });

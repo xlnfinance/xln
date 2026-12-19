@@ -352,7 +352,7 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
   test('resolves active proposer from handover leaderState for disjoint and overlapping boards', async () => {
     const { resolveReplayLeaderBaseState } = await import('../../../../entity/consensus/commit/replay-verify');
     const { applyEntityFrame } = await import('../../../../entity/consensus/frame/application');
-    const { getJEventJurisdictionRef } = await import('../../../../entity/tx/j-events');
+    const { getJEventJurisdictionRef } = await import('../../../../jurisdiction/machine/event-observation');
     const { env, oldState, handoverBoard, newSigners, handoverTxs, certificate } = buildHandoverFixture();
     const jurisdictionRef = getJEventJurisdictionRef(oldState.config.jurisdiction);
     const makeInvalidSenderJEvent = (from: string) => ({

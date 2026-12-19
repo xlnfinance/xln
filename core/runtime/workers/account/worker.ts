@@ -283,6 +283,35 @@ const phaseShardOperationCounts = (input: TsAccountWorkerPhasePayload): Map<numb
   return shardRows;
 };
 
+const applyOutboundBaseTransition = (
+  worker: TsAccountWorkerState,
+  input: TsAccountWorkerOutboundPayload,
+): void => {
+  if (input.prepareAttempt) prepareWorkerAttempt(worker, false);
+  if (input.restoreOutboundBase) {
+    if (worker.outboundBaseAccounts === null) {
+      throw new Error(`TS_ACCOUNT_WORKER_RESTORE_OUTBOUND_BASE_MISSING:${worker.workerIndex}`);
+    }
+    worker.accounts = worker.outboundBaseAccounts;
+    worker.frameTouchedAccountIds.clear();
+    for (const accountId of worker.outboundBaseTouchedAccountIds) {
+      worker.frameTouchedAccountIds.add(accountId);
+    }
+  }
+  if (input.captureOutboundBase) {
+    worker.outboundBaseAccounts = worker.accounts;
+    worker.outboundBaseTouchedAccountIds = new Set(worker.frameTouchedAccountIds);
+  }
+};
+
+const isPureOutboundRestore = (input: TsAccountWorkerPhasePayload): boolean =>
+  input.phase === 'outbound'
+  && input.restoreOutboundBase === true
+  && !input.needShardRoot
+  && input.envelopeUpdates.length === 0
+  && input.txs.length === 0
+  && input.proposals.length === 0;
+
 const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promise<TsAccountWorkerPhaseResult> => {
   const input = decodeWorkerPhasePayload(worker, value);
   const startedAt = getPerfMs();
@@ -308,21 +337,7 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
     effects = await applyInbound(worker, input, workspace, certifiedBoards, jClaims);
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
   } else {
-    if (input.prepareAttempt) prepareWorkerAttempt(worker, false);
-    if (input.restoreOutboundBase) {
-      if (worker.outboundBaseAccounts === null) {
-        throw new Error(`TS_ACCOUNT_WORKER_RESTORE_OUTBOUND_BASE_MISSING:${worker.workerIndex}`);
-      }
-      worker.accounts = worker.outboundBaseAccounts;
-      worker.frameTouchedAccountIds.clear();
-      for (const accountId of worker.outboundBaseTouchedAccountIds) {
-        worker.frameTouchedAccountIds.add(accountId);
-      }
-    }
-    if (input.captureOutboundBase) {
-      worker.outboundBaseAccounts = worker.accounts;
-      worker.outboundBaseTouchedAccountIds = new Set(worker.frameTouchedAccountIds);
-    }
+    applyOutboundBaseTransition(worker, input);
     const transitionStartedAt = getPerfMs();
     applyOutboundEnvelopeUpdates(input, workspace);
     const admissions = await applyOutboundTxs(
@@ -364,13 +379,7 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
   // stale coordinator-side replica even though this worker had committed the
   // inbound frame already.  Export only the worker's touched Account IDs; the
   // Account root remains unsealed until the final outbound phase.
-  const isPureOutboundRestore = input.phase === 'outbound'
-    && input.restoreOutboundBase === true
-    && !input.needShardRoot
-    && input.envelopeUpdates.length === 0
-    && input.txs.length === 0
-    && input.proposals.length === 0;
-  const postAccounts = isPureOutboundRestore
+  const postAccounts = isPureOutboundRestore(input)
     ? undefined
     : input.phase === 'inbound'
       ? projectWorkerPostAccounts(worker)
