@@ -50,10 +50,12 @@ const methods = new Set([
   'eth_maxPriorityFeePerGas',
 ]);
 
+export const isPreflightRead = (method: string): boolean => methods.has(method);
+
 /** No signer or write RPC capability is available to preparation. */
 export class PreflightProvider extends JsonRpcProvider {
   override send(method: string, params: Array<unknown> | Record<string, unknown>): Promise<unknown> {
-    if (!methods.has(method)) throw new Error(`USDC_PREFLIGHT_RPC_FORBIDDEN:${method}`);
+    if (!isPreflightRead(method)) throw new Error(`USDC_PREFLIGHT_RPC_FORBIDDEN:${method}`);
     return super.send(method, params);
   }
 

@@ -1,13 +1,14 @@
 import { safeStringify } from '../../../../core/protocol/serialization';
 import { requireBoundaryRecord } from '../../../../core/protocol/boundary-validation';
 import { startStandaloneRelayServer } from '../../../../core/network/relay/standalone-server';
-import { preflightProvider, preflightRpcError, runtimeRpc } from '../provider';
+import { isPreflightRead, preflightProvider, preflightRpcError, runtimeRpc } from '../provider';
 import { networks } from '../identities';
 import { sanitizeDeploymentMessage } from '../../deployment/evidence.cjs';
 import { readCliOption } from '../../../../core/config/cli';
 import { isLoopbackUrl } from '../../../../core/network/p2p/loopback-url';
 import { startParentLivenessWatch } from '../../../../core/support/process/parent-watch';
 import { openExecutionWriters } from './execution-writer';
+import { hostedGate } from './gateway/hosted/rpc';
 import { sendRpcBatch, type RpcBatchRequest } from '../../../../core/jurisdiction/adapter/rpc-utils';
 import { createHeaderReadQueue, HeaderReadCancelled, requireLiveHeaderClient } from './header-read-queue';
 import { createReadPacer, waitForReadDelay } from './read-pacing';
@@ -52,8 +53,10 @@ const useSecondaryHeaderRpc = secondaryHeaderRpc === undefined ? undefined : cre
   await verifySecondaryHeaderRpc(runtimeRpc(networks[1]), secondaryHeaderRpc),
 );
 const executionWriters = await openExecutionWriters(process.argv.slice(2), apiBase, catalogPath, providers);
+export const hostedPublication = hostedGate(executionWriters.size);
 
 const reported = new Set<string>();
+const watcherMethods = new Set<string>([RPC_BLOCK_RANGE_METHOD, RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD]);
 const currentHeaderMethods = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getBlockByHash']);
 const readArbitrumRange = readBooleanEnv('POC_HYPERSYNC_ARBITRUM_HEADERS', false)
   ? createHyperSyncHeaderReader(process.env['POC_HYPERSYNC_TOKEN'] ?? '')
@@ -200,13 +203,23 @@ const relay = startStandaloneRelayServer({
     const chain = networks.find(value => value.path === path);
     const readChain = chain ?? networks.find(value => path.endsWith(value.path))!;
     const writer = chain && executionWriters.get(chain.chainId);
+    if (chain && hostedPublication.connected() && calls.some(c => c.method === 'eth_sendRawTransaction' || c.method === 'xln_executionAuthority'))
+      return hostedPublication.answer(chain.chainId, request.url, payload, calls);
+    // Reject the whole envelope before any concurrent dispatch. A mixed write
+    // cannot cause a read or a watcher cache settlement on a read-only route.
+    if (!writer && calls.some(call => !isPreflightRead(call.method) && !(chain && watcherMethods.has(call.method)))) {
+      const error = preflightRpcError(new Error('USDC_PREFLIGHT_READ_ONLY'));
+      const rejected = calls.map(({ id }) => ({ jsonrpc: '2.0', id, error }));
+      process.stderr.write(`USDC_PREFLIGHT_READ_ONLY:${path}:${calls.length}\n`);
+      return Response.json(Array.isArray(payload) ? rejected : rejected[0]);
+    }
     const replies =
       chain && calls.every(call => currentHeaderMethods.has(call.method))
         ? await readHeaderBatch(calls, runtimeRpc(chain), chain.chainId, request.signal)
         : await Promise.all(
             calls.map(async call => {
               try {
-                if ([RPC_BLOCK_RANGE_METHOD, RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD].includes(call.method)) {
+                if (watcherMethods.has(call.method)) {
                   if (calls.length !== 1 || !chain) throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
                   if (call.method !== RPC_BLOCK_RANGE_METHOD) {
                     const result = await readWatcherReceipts.handle(chain, call.params, request, call.method === RPC_RECEIPT_SETTLE_METHOD);
@@ -270,7 +283,7 @@ const relay = startStandaloneRelayServer({
 });
 
 let stopping = false;
-const close = async () => {
+export const closeGateway = async (exit = false) => {
   if (stopping) return;
   stopping = true;
   stopParentWatch();
@@ -278,10 +291,10 @@ const close = async () => {
   for (const provider of new Set(providers.values())) provider.destroy();
   for (const writer of executionWriters.values()) writer.close();
   await readWatcherReceipts.close();
-  process.exit(0);
+  if (exit) process.exit(0);
 };
+const close = () => closeGateway(true);
 const stopParentWatch = process.env['XLN_ORCHESTRATOR_PID']
   ? startParentLivenessWatch('PoC gateway', process.env['XLN_ORCHESTRATOR_PID'], close)
   : () => {};
-process.on('SIGTERM', close);
-process.on('SIGINT', close);
+process.on('SIGTERM', close).on('SIGINT', close);
