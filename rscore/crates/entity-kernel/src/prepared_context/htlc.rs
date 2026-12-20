@@ -388,6 +388,15 @@ pub fn decode_onion_layer(bytes: &[u8]) -> Result<DecodedOnionLayer, PreparedCon
         }
         2 => {
             let next_hop = reader.text()?;
+            let valid_next_hop = next_hop.strip_prefix("0x").is_some_and(|body| {
+                body.len() == 64
+                    && body
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            });
+            if !valid_next_hop {
+                return Err(PreparedContextError::OnionInvalid { detail: "NEXT_HOP" });
+            }
             let forward_amount = BigInt::from_bytes_be(Sign::Plus, reader.raw(32)?);
             if forward_amount <= BigInt::from(0) {
                 return Err(PreparedContextError::OnionInvalid {

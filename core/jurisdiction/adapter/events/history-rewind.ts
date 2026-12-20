@@ -1,9 +1,10 @@
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
-import { enqueueRuntimeInput } from '../../../runtime/mempool/input-queue';
+import { enqueueRuntimeInputs } from '../../../runtime/mempool/input-queue';
 import { dropCarriedJScanTips } from '../../../runtime/mempool/j-scan-carry';
 import { getEntityCertifiedJAnchor } from '../../machine/local-history';
 import { getJEventJurisdictionRef } from '../../machine/event-observation';
 import { markLocalJAuthorityRuntimeTx } from '../../machine/registration-evidence';
+import { assertJEventIngressOpen } from './event-observation';
 import {
   findWatcherJurisdictionReplica,
   isEntityReplicaRelevantToWatcher,
@@ -18,6 +19,7 @@ const enqueueScopedRewind = (
   depositoryAddress?: string,
   chainId?: number,
 ): string[] => {
+  assertJEventIngressOpen(env, 'history-rewind');
   const watcher = depositoryAddress || chainId !== undefined
     ? requireWatcherJurisdictionReplica(
         env, depositoryAddress, chainId, 'history-rewind',
@@ -26,6 +28,7 @@ const enqueueScopedRewind = (
   const runtimeTxs: RuntimeTx[] = [];
   const replicaKeys: string[] = [];
   const foundKeys = new Set<string>();
+  const rewoundTargets = new Set<string>();
   for (const [replicaKey, replica] of env.state.eReplicas) {
     if (requestedKeys && !requestedKeys.has(replicaKey)) continue;
     if (requestedKeys) foundKeys.add(replicaKey);
@@ -35,6 +38,10 @@ const enqueueScopedRewind = (
       }
       continue;
     }
+    const anchor = getEntityCertifiedJAnchor(replica.state);
+    if (anchor && conflictingHeight <= anchor.height) {
+      throw new Error(`J_HISTORY_FINALIZED_REORG:${conflictingHeight}`);
+    }
     const carried = env.infrastructure?.carriedJScanTips?.get(replicaKey);
     if (!replica.jHistory) {
       if (carried) continue;
@@ -43,9 +50,8 @@ const enqueueScopedRewind = (
       }
       continue;
     }
-    const anchor = getEntityCertifiedJAnchor(replica.state);
     if (anchor && replica.jHistory.scannedThroughHeight <= anchor.height) {
-      if (carried && conflictingHeight > anchor.height) continue;
+      if (carried) continue;
       if (requestedKeys) {
         throw new Error(`J_HISTORY_REWIND_TARGET_NOT_PRIVATE:${replicaKey}`);
       }
@@ -58,14 +64,16 @@ const enqueueScopedRewind = (
     if (!entityId || !signerId) {
       throw new Error(`J_HISTORY_REWIND_REPLICA_ID_MISSING:${replicaKey}`);
     }
+    const jurisdictionRef = getJEventJurisdictionRef(
+      replica.state.config.jurisdiction,
+    );
+    rewoundTargets.add(`${entityId}:${signerId}:${jurisdictionRef.toLowerCase()}`);
     runtimeTxs.push(markLocalJAuthorityRuntimeTx({
       type: 'rewindJHistory',
       data: {
         entityId,
         signerId,
-        jurisdictionRef: getJEventJurisdictionRef(
-          replica.state.config.jurisdiction,
-        ),
+        jurisdictionRef,
         conflictingHeight,
         conflictingBlockHash: String(conflictingBlockHash || '').trim().toLowerCase(),
       },
@@ -77,14 +85,21 @@ const enqueueScopedRewind = (
       throw new Error(`J_HISTORY_REWIND_TARGET_REPLICA_MISSING:${replicaKey}`);
     }
   }
+  if (rewoundTargets.size > 0 && env.runtimeMempool?.runtimeTxs?.length) {
+    env.runtimeMempool.runtimeTxs = env.runtimeMempool.runtimeTxs.filter((tx) => {
+      if (tx.type !== 'observeJRange') return true;
+      const key = `${String(tx.data.entityId || '').trim().toLowerCase()}:` +
+        `${String(tx.data.signerId || '').trim().toLowerCase()}:` +
+        `${String(tx.data.jurisdictionRef || '').trim().toLowerCase()}`;
+      return !(rewoundTargets.has(key) && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight);
+    });
+  }
   if (runtimeTxs.length === 0) {
     dropCarriedJScanTips(env, foundKeys);
     return [];
   }
-  enqueueRuntimeInput(env, {
-    timestamp: conflictingHeight,
-    runtimeTxs,
-    entityInputs: [],
+  enqueueRuntimeInputs(env, [], runtimeTxs, undefined, undefined, {
+    localContinuation: true,
   });
   // Validate targets and admit the rewind before discarding transient evidence.
   dropCarriedJScanTips(env, foundKeys);

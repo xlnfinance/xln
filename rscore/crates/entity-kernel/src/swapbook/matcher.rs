@@ -838,14 +838,35 @@ fn band_bounds(anchor: &BigInt) -> (BigInt, BigInt) {
     (min_allowed, anchor + offset)
 }
 
-fn band_anchor(book: &BookState, policy: &PairPolicy, has_explicit_policy: bool) -> Option<BigInt> {
-    match (book.best_bid(), book.best_ask()) {
-        (Some(bid), Some(ask)) => Some((bid + ask) / BigInt::from(2)),
-        (_, _) if has_explicit_policy => Some(policy.mid_price_ticks.clone()),
-        (Some(bid), None) => Some(bid.clone()),
-        (None, Some(ask)) => Some(ask.clone()),
-        (None, None) => None,
-    }
+fn band_anchor(
+    book: &BookState,
+    state: &OrderbookState,
+    overrides: &MakerOverrides,
+    now_ms: u64,
+    policy: &PairPolicy,
+    has_explicit_policy: bool,
+) -> Result<Option<BigInt>, EntityKernelError> {
+    let (best_bid, best_ask) = super::book::best_eligible_top(book, &mut |order| {
+        classify_maker(
+            &state.offers,
+            &state.resolving_offers,
+            overrides,
+            now_ms,
+            order,
+        )
+    })?;
+    Ok(
+        match (
+            best_bid.map(|o| o.price_ticks),
+            best_ask.map(|o| o.price_ticks),
+        ) {
+            (Some(bid), Some(ask)) => Some((bid + ask) / BigInt::from(2)),
+            (_, _) if has_explicit_policy => Some(policy.mid_price_ticks.clone()),
+            (Some(bid), None) => Some(bid),
+            (None, Some(ask)) => Some(ask),
+            (None, None) => None,
+        },
+    )
 }
 
 /// Stable price re-order of one index range. Equal prices keep their index
@@ -906,7 +927,8 @@ fn sweep_pair(
     let Some(book) = state.books.get(pair_id) else {
         return Ok(());
     };
-    let Some(anchor) = band_anchor(book, policy, has_explicit_policy) else {
+    let Some(anchor) = band_anchor(book, state, overrides, now_ms, policy, has_explicit_policy)?
+    else {
         return Ok(());
     };
     let (min, max) = band_bounds(&anchor);
@@ -1534,7 +1556,14 @@ fn prepare_offer(
         None
     } else {
         match state.books.get(&materialized.pair_id) {
-            Some(book) => band_anchor(book, &policy, has_explicit_policy),
+            Some(book) => band_anchor(
+                book,
+                state,
+                execution.overrides,
+                execution.now_ms,
+                &policy,
+                has_explicit_policy,
+            )?,
             None => has_explicit_policy.then(|| policy.mid_price_ticks.clone()),
         }
     };

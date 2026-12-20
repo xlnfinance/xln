@@ -13,6 +13,7 @@ import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOr
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
   cancelSameOffer,
+  classifySameBookMaker,
   sweepSamePairOutOfBandOffers,
   type SameOrderbookPass,
 } from './pass';
@@ -106,7 +107,16 @@ export const openSweptSameBook = (
       pass.bookUpdates.push({ pairId: offer.bookKey, book });
     }
   }
-  return { book, bestBid: getBestBid(book), bestAsk: getBestAsk(book) };
+  const makerOptions = {
+    suspendedOrderIds: pass.suspendedSameOrderIds,
+    makerDisposition: (order: Parameters<typeof classifySameBookMaker>[2]) =>
+      classifySameBookMaker(pass, offer.bookKey, order),
+  };
+  return {
+    book,
+    bestBid: getBestBid(book, makerOptions),
+    bestAsk: getBestAsk(book, makerOptions),
+  };
 };
 
 export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSameOffer): PreparedSameOffer | null => {

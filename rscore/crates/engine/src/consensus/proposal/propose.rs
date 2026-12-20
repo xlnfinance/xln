@@ -124,7 +124,9 @@ fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'stati
         AccountTx::CrossPullClose { .. } => {
             !matches!(rejection, AccountRejection::CrossJSourceCloseExpired)
         }
-        AccountTx::SettleTransition { data } => text(data, "kind") != Some("upsert"),
+        AccountTx::SettleTransition { data } => {
+            !matches!(text(data, "kind"), Some("upsert" | "clear"))
+        }
         _ => false,
     };
     critical.then(|| tx.wire_name())

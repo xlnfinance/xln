@@ -25,8 +25,9 @@ pub(crate) use encode::{
 };
 pub use encode::{encode_j_batch, encode_proof_body};
 pub use reserve::{
-    DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation,
+    DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation, LockedOwnControl,
     simulate_draft_batch_reserve_availability,
+    simulate_draft_batch_reserve_availability_with_control,
 };
 pub use schema::final_dispute as final_dispute_param;
 pub(crate) use scrub::{

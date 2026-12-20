@@ -199,13 +199,19 @@ const validateChallenge = (challenge: MppChallenge): MppChallenge => {
   if (normalized.opaque !== undefined) assertBase64UrlNoPad(normalized.opaque, 'MPP_CHALLENGE_OPAQUE');
   if (challenge.extensions !== undefined) {
     const cleanExtensions = Object.create(null) as Record<string, string>;
+    const seenLowerKeys = new Set<string>();
     for (const [key, value] of Object.entries(challenge.extensions).sort(([left], [right]) => compareAscii(left, right))) {
       if (!HTTP_TOKEN_RE.test(key) || isForbiddenExtensionKey(key)) {
         throw new Error(`MPP_CHALLENGE_EXTENSION_INVALID:${key}`);
       }
+      const lowerKey = key.toLowerCase();
+      if (seenLowerKeys.has(lowerKey)) {
+        throw new Error(`MPP_CHALLENGE_EXTENSION_DUPLICATE:${key}`);
+      }
+      seenLowerKeys.add(lowerKey);
       cleanExtensions[key] = assertSafeChallengeString(value, `MPP_CHALLENGE_EXTENSION:${key}`);
     }
-    normalized.extensions = cleanExtensions;
+    if (seenLowerKeys.size > 0) normalized.extensions = cleanExtensions;
   }
   return normalized;
 };
@@ -365,19 +371,22 @@ const parsePaymentAuthParams = (header: string): Record<string, string> => {
 
 export const parseMppChallengeHeader = (header: string): MppChallenge => {
   const params = parsePaymentAuthParams(header);
+  const standardParams = Object.create(null) as Record<string, string>;
   const extensions = Object.create(null) as Record<string, string>;
   for (const [key, value] of Object.entries(params)) {
-    if (!FORBIDDEN_EXTENSION_KEYS.has(key)) extensions[key] = value;
+    const lowerKey = key.toLowerCase();
+    if (FORBIDDEN_EXTENSION_KEYS.has(lowerKey)) standardParams[lowerKey] = value;
+    else extensions[key] = value;
   }
   const challenge: MppChallenge = {
-    id: params['id'] as string,
-    realm: params['realm'] as string,
-    method: params['method'] as string,
-    intent: params['intent'] as string,
-    request: params['request'] as string,
+    id: standardParams['id'] as string,
+    realm: standardParams['realm'] as string,
+    method: standardParams['method'] as string,
+    intent: standardParams['intent'] as string,
+    request: standardParams['request'] as string,
   };
   for (const key of ['description', 'digest', 'expires', 'opaque'] as const) {
-    const value = params[key];
+    const value = standardParams[key];
     if (value !== undefined) challenge[key] = value;
   }
   if (Object.keys(extensions).length > 0) challenge.extensions = extensions;
@@ -392,7 +401,7 @@ const validateCredential = (credential: MppCredential): MppCredential => {
     payload,
   };
   if (credential.source !== undefined) {
-    normalized.source = assertNonEmptyString(credential.source, 'MPP_CREDENTIAL_SOURCE');
+    normalized.source = assertSafeChallengeString(credential.source, 'MPP_CREDENTIAL_SOURCE');
   }
   return normalized;
 };
@@ -430,15 +439,16 @@ const validateReceipt = (receipt: MppReceipt): MppReceipt => {
   if (receipt.status !== 'success') throw new Error('MPP_RECEIPT_STATUS_INVALID');
   return {
     status: 'success',
-    method: assertNonEmptyString(receipt.method, 'MPP_RECEIPT_METHOD'),
-    timestamp: assertNonEmptyString(receipt.timestamp, 'MPP_RECEIPT_TIMESTAMP'),
-    reference: assertNonEmptyString(receipt.reference, 'MPP_RECEIPT_REFERENCE'),
+    method: assertSafeChallengeString(receipt.method, 'MPP_RECEIPT_METHOD'),
+    timestamp: assertSafeChallengeString(receipt.timestamp, 'MPP_RECEIPT_TIMESTAMP'),
+    reference: assertSafeChallengeString(receipt.reference, 'MPP_RECEIPT_REFERENCE'),
   };
 };
 
 export const buildMppReceiptHeader = (receipt: MppReceipt): string => encodeMppJson(validateReceipt(receipt));
 
 export const parseMppReceiptHeader = (header: string): MppReceipt => {
+  if (CTL_BYTE_RE.test(header)) throw new Error('MPP_RECEIPT_HEADER_INVALID');
   const decoded = decodeMppJson(header.trim());
   if (!isRecord(decoded)) throw new Error('MPP_RECEIPT_OBJECT_REQUIRED');
   return validateReceipt({

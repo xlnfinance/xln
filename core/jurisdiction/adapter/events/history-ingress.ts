@@ -7,9 +7,11 @@ import { carryJScanTip, dropCarriedJScanTips } from '../../../runtime/mempool/j-
 import { createStructuredLogger, shortId } from '../../../support/logger';
 import { getJEventJurisdictionRef } from '../../machine/event-observation';
 import { recordValidatorJHistory } from '../../machine/local-history';
+import { isSingleSignerEntity } from '../../../entity/consensus/replica-validation';
 import {
   buildLocalJPrefixAttestation,
   getLocalJPrefixAttestableHeight,
+  hasCurrentRoundJPrefixAttestation,
   hasDueLocalJPrefixAdvance,
   hasSignedCurrentRoundJPrefixAttestation,
 } from '../../machine/history/j-prefix-consensus';
@@ -253,7 +255,10 @@ export function buildJHistoryRangeRuntimeInput(
     // after an event because no proposal is supposed to exist for that suffix.
     if (!hasDuePrefixAdvance) continue;
     if (!tentativeHistory) throw new Error(`J_HISTORY_DUE_WITHOUT_HISTORY:${replicaKey}`);
-    if (hasSignedCurrentRoundJPrefixAttestation(replica)) continue;
+    const alreadyAttested = isSingleSignerEntity(replica.state)
+      ? hasCurrentRoundJPrefixAttestation({ ...replica, jHistory: tentativeHistory })
+      : hasSignedCurrentRoundJPrefixAttestation(replica);
+    if (alreadyAttested) continue;
     if (getLocalJPrefixAttestableHeight(replica.state, tentativeHistory) === null) {
       log.debug('j_prefix.attestation_deferred', {
         entity: shortId(entityId),
@@ -276,7 +281,7 @@ export function buildJHistoryRangeRuntimeInput(
   // duplicate scan transaction; callers merge this with that observed input.
   if (runtimeTxs.length === 0 && entityInputs.length === 0 && finalityReplicaKeys.length === 0 && carriedScanTips.length === 0) return null;
   return {
-    input: { timestamp: scannedThroughHeight, runtimeTxs, entityInputs },
+    input: { runtimeTxs, entityInputs },
     scannedReplicaKeys: scannedReplicaKeys.sort(),
     finalityReplicaKeys: finalityReplicaKeys.sort(),
     carriedScanTips,

@@ -58,16 +58,25 @@ const hasActiveAccountLocksOrPulls = (state: EntityState): boolean => {
  */
 export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
   if (!isSingleSignerEntity(state)) return 'SINGLE_SIGNER_ONLY';
-  if (state.config.jurisdiction?.registrationBlock !== undefined) return 'REGISTRATION_BLOCK_SET';
+  const jurisdiction = state.config.jurisdiction;
+  if (!jurisdiction) return 'JURISDICTION_MISSING';
+  if (jurisdiction.registrationBlock !== undefined) return 'REGISTRATION_BLOCK_SET';
   if (state.jHistoryFinality) return 'FINALITY_EXISTS';
   if (hasEntries(state.outDebtsByToken) || hasEntries(state.inDebtsByToken)) return 'DEBT_PRESENT';
   if (hasActiveAccountLocksOrPulls(state)) return 'ACCOUNT_LOCKS_OR_PULLS_PRESENT';
   if (
     state.jBatchState?.sentBatch ||
-    state.jBatchState?.supersededBatches ||
+    (state.jBatchState?.supersededBatches?.length ?? 0) > 0 ||
     (state.jBatchState && hasJBatchWork(state.jBatchState))
   ) return 'SENT_BATCH_PRESENT';
   if (state.entityRegistryActionState?.pending) return 'ACTION_PENDING';
+  const emptyBoard = createEmptyCertifiedBoardRegistryState(jurisdiction);
+  if (state.certifiedBoardState && state.certifiedBoardState.boardRegistryRoot !== emptyBoard.boardRegistryRoot) {
+    return 'BOARD_REGISTRY_NOT_EMPTY';
+  }
+  if (Number(state.lastFinalizedJHeight ?? 0) !== getJHistoryRegistrationBaseHeight(jurisdiction)) {
+    return 'STATE_NOT_AT_BASE';
+  }
   return null;
 };
 

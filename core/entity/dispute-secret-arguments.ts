@@ -9,6 +9,8 @@ import {
 import { J_BATCH_CONTRACT_LIMITS, sanitizeOptionalDisputeArgument } from '../jurisdiction/machine/batch';
 import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
+import { forkAccountReplicaShell } from '../account/state/account-replica-shell';
+import { applyAccountTxToMutableReplica } from '../account/tx/apply';
 import type { AccountReplica, SwapOffer } from '../types/account';
 import type { PaybookEntry } from './types';
 
@@ -144,6 +146,44 @@ export const capturePreFreezeSwapFills = (
     .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft && !closedInPending.has(offer.offerId))
     .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
+};
+
+/**
+ * When the counterparty started a dispute with our own unACKed `pendingFrame`,
+ * evaluate queued `account.mempool` `swap_resolve` fills against the post-pending
+ * candidate `swapOffers` (mirroring Rust `PostPendingDisputeView::mempool_swap_fills`).
+ */
+export const captureDisputeStartedPreFreezeSwapFills = async (
+  account: AccountReplica,
+  callerIsLeft: boolean,
+  ownPendingSelected: boolean,
+): Promise<PreFreezeSwapCandidate[]> => {
+  if (!ownPendingSelected) {
+    return capturePreFreezeSwapFills(account, callerIsLeft, false);
+  }
+  const pendingFrame = account.pendingFrame;
+  const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
+  if (!pendingFrame || !pendingDispute) {
+    return capturePreFreezeSwapFills(account, callerIsLeft, true);
+  }
+  const candidate = forkAccountReplicaShell(account);
+  delete candidate.pendingFrame;
+  delete candidate.pendingAccountInput;
+  candidate.mempool = [...(account.mempool ?? [])];
+  for (const tx of pendingFrame.accountTxs) {
+    const applied = await applyAccountTxToMutableReplica(
+      candidate,
+      tx,
+      pendingDispute.proposerIsLeft,
+      pendingFrame.timestamp,
+      pendingFrame.jHeight ?? candidate.state.lastFinalizedJHeight ?? 0,
+      false,
+    );
+    if (!applied.ok) {
+      return capturePreFreezeSwapFills(account, callerIsLeft, true);
+    }
+  }
+  return capturePreFreezeSwapFills(candidate, callerIsLeft, false);
 };
 
 /** Match pre-freeze `swap_resolve` fills against `body`'s open counterparty-owned `Swap` clauses. */

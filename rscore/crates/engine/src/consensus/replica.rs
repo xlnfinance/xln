@@ -908,7 +908,8 @@ impl AccountConsensus {
     /// changes sides or the peer has already signed at this nonce or higher.
     fn needs_dispute_proof(&self, body: [u8; 32], proposer_is_left: bool, j_nonce: u64) -> bool {
         self.dispute.as_ref().is_none_or(|draft| {
-            draft.proof_body_hash != body
+            draft.hanko.is_none()
+                || draft.proof_body_hash != body
                 || draft.proposer_is_left != proposer_is_left
                 || draft.nonce <= j_nonce
                 || self
@@ -939,6 +940,9 @@ impl AccountConsensus {
             return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
         }
         let nonce = self.minimum_safe_settlement_nonce(j_nonce);
+        if !is_executable_account_nonce(nonce) {
+            return Err(StateError::NonceExhausted(nonce));
+        }
         let identity = self.replica.state().identity();
         let draft = DisputeDraft::unsigned(identity, proof_body_hash, nonce, proposer_is_left);
         self.replace_dispute_draft(draft.clone(), nonce + 1);

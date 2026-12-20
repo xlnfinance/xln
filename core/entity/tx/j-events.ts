@@ -1,6 +1,6 @@
 import {
   buildStartedExitSwapArguments,
-  capturePreFreezeSwapFills,
+  captureDisputeStartedPreFreezeSwapFills,
   collectKnownProofBodyPaymentRevealSecrets,
   refreshDisputeSecretArguments,
   type PreFreezeSwapCandidate,
@@ -842,19 +842,10 @@ const initializeStartedDispute = async (
   context: FinalizedJEventContext,
   data: DisputeStartedEventData,
 ): Promise<StartedDispute | null> => {
-  const {
-    newState,
-    env,
-    dirtyAccounts,
-  } = context;
+  const { newState, env, dirtyAccounts } = context;
   const { sender, counterentity, proofbodyHash } = data;
-  const {
-    senderStr,
-    entityIdNorm,
-    candidateCounterpartyId,
-    counterpartyId,
-    account,
-  } = resolveDisputeAccountContext(newState, sender, counterentity);
+  const { senderStr, entityIdNorm, candidateCounterpartyId, counterpartyId, account } =
+    resolveDisputeAccountContext(newState, sender, counterentity);
   if (!account) {
     jEventLog.warn('dispute_started.account_missing', { account: shortId(candidateCounterpartyId), entity: shortId(entityIdNorm) });
     return null;
@@ -874,16 +865,11 @@ const initializeStartedDispute = async (
   const ownPendingSelected = matchesPendingDispute(account, data);
   const weAreStarter = senderStr === entityIdNorm;
   const callerIsLeft = account.state.leftEntity.toLowerCase() === entityIdNorm;
-  const preFreezeSwapFills = weAreStarter ? [] : capturePreFreezeSwapFills(account, callerIsLeft, ownPendingSelected);
+  const preFreezeSwapFills = weAreStarter
+    ? []
+    : await captureDisputeStartedPreFreezeSwapFills(account, callerIsLeft, ownPendingSelected);
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
-  await applyStartedDisputeAccountInput(
-    context,
-    account,
-    entityIdNorm,
-    senderStr,
-    counterpartyId,
-    data,
-  );
+  await applyStartedDisputeAccountInput(context, account, entityIdNorm, senderStr, counterpartyId, data);
 
   syncJBatchEntityNonceFromEvent(newState, senderStr, entityIdNorm, data.batchNonce);
   const activeDispute = account.activeDispute;
@@ -1325,9 +1311,9 @@ const resolveFinalizationEvidence = (
     finalProofbodyHash.toLowerCase() === String(data.initialProofbodyHash || '').toLowerCase();
   const active = account.activeDispute;
   const evidenceHash = String(data.finalizationEvidenceHash ?? '').toLowerCase();
-  const hasNonZeroEvidenceHash =
-    /^0x[0-9a-f]{64}$/.test(evidenceHash) && evidenceHash !== `0x${'00'.repeat(32)}`;
-  if (!primary && hasNonZeroEvidenceHash) {
+  const validEvidenceHash = /^0x[0-9a-f]{64}$/.test(evidenceHash);
+  const isZeroEvidenceHash = evidenceHash === `0x${'00'.repeat(32)}`;
+  if (!primary && (!validEvidenceHash || !isZeroEvidenceHash || !finalProofMatchesInitial)) {
     throw haltRuntimeFailure(
       'J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING',
       `J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING:${senderStr}:${counterentityStr}:${String(data.initialNonce)}`,

@@ -12,8 +12,8 @@
  * inert. A failed attempt may leave a private directory without a receipt.
  * A receipt records the check at that head only. No installation or execution.
  */
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { requireFact } from '../sync/catch-up-proof';
 import { buildManifest, copyArchive, metadata } from './manifest';
@@ -52,18 +52,21 @@ export function verifyRelease(policyPath: string, finalizedStatePath: string, di
 
   requireIndependentPath(directory, policyPath);
   requireIndependentPath(directory, finalizedStatePath);
-  const publication = () => readPublication(policy, metadata(finalizedStatePath).value, Math.floor(Date.now() / 1000));
-  const anchor = publication();
+  // Offline verification describes a single operator-supplied observation.
+  // Staging still requires two live reads and checks freshness independently.
+  const finalized = metadata(finalizedStatePath);
+  const checkedAt = Math.floor(Date.now() / 1000);
+  const anchor = readPublication(policy, finalized.value, checkedAt);
   const { expected } = verifyBundle(policy, anchor, directory);
-  const latest = publication();
-  recheck(policyPath, local.bytes, anchor, latest);
+  requireFact(metadata(finalizedStatePath).bytes.equals(finalized.bytes), 'RELEASE_CHANGED');
+  requireFact(metadata(policyPath).bytes.equals(local.bytes), 'RELEASE_POLICY_CHANGED');
   return {
-    status: latest.ready ? 'eligible' : 'waiting',
+    status: anchor.ready ? 'eligible' : 'waiting',
     sequence: anchor.sequence,
     manifestSha256: anchor.manifestSha256,
     version: expected.version,
     commit: expected.commit,
-    headHash: latest.headHash,
+    headHash: anchor.headHash,
   } as const;
 }
 
@@ -103,6 +106,12 @@ export function recheck(policyPath: string, original: Buffer, anchor: Publicatio
 export function copyForReview(policy: Policy, anchor: Publication, directory: string, output: string) {
   requireFact(policy.mode === 'auto' && anchor.ready, 'RELEASE_NOT_READY');
   requireIndependentPath(directory, dirname(output));
+  const destination = existsSync(output)
+    ? realpathSync(output)
+    : resolve(realpathSync(dirname(output)), basename(output));
+  const source = relative(destination, realpathSync(directory));
+  requireFact(isAbsolute(source) || source === '..' || source.startsWith('..' + sep), 'RELEASE_TRUST_PATH');
+  requireFact(!existsSync(output), 'RELEASE_OUTPUT_EEXIST');
   const { expected, signatures } = verifyBundle(policy, anchor, directory);
   mkdirSync(output, { mode: 0o700 });
   for (const { name, bytes } of expected.assets) copyArchive(join(directory, name), join(output, name), bytes);

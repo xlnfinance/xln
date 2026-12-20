@@ -73,7 +73,8 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
 
 fn commit_fills(owner: &mut EntityStateSlice, effects: Vec<CrossJurisdictionBookFill>) {
     for fill in effects {
-        let committed = commit_cross_jurisdiction_book_fill(owner, fill).expect("commit progress");
+        let committed =
+            commit_cross_jurisdiction_book_fill(owner, fill, None).expect("commit progress");
         apply_cross_jurisdiction_fill_deltas(
             owner.orderbook.as_mut().unwrap(),
             &committed.orderbook_deltas,

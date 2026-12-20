@@ -48,9 +48,12 @@ const normalizeManualJEvents = (
     const args = event.args as Record<string, unknown>;
     if (event.name === 'DisputeFinalized') {
       const evidenceHash = String(args['finalizationEvidenceHash'] ?? '').toLowerCase();
-      const hasNonZeroEvidenceHash =
-        /^0x[0-9a-f]{64}$/.test(evidenceHash) && evidenceHash !== `0x${'00'.repeat(32)}`;
-      if (hasNonZeroEvidenceHash && !event.disputeFinalizationEvidence) {
+      const validEvidenceHash = /^0x[0-9a-f]{64}$/.test(evidenceHash);
+      const isZeroEvidenceHash = evidenceHash === `0x${'00'.repeat(32)}`;
+      const finalMatchesInitial =
+        String(args['finalProofbodyHash'] ?? '').toLowerCase() ===
+        String(args['initialProofbodyHash'] ?? '').toLowerCase();
+      if (!event.disputeFinalizationEvidence && (!validEvidenceHash || !isZeroEvidenceHash || !finalMatchesInitial)) {
         throw new Error(`J_EVENT_MANUAL_FINALIZATION_EVIDENCE_MISSING:${label}:${index}`);
       }
       if (args['proofbody'] === '0x') {

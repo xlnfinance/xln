@@ -293,6 +293,7 @@ const validateClearMaterialization = (
 ): Readonly<{
   route: CrossJurisdictionSwapRoute;
   accountId: string;
+  account: NonNullable<ReturnType<EntityState['accounts']['get']>>;
   fillRatio: number;
   proof: CrossJurisdictionClearMaterializationTx['data']['proof'];
 }> => {
@@ -334,13 +335,18 @@ const validateClearMaterialization = (
   }
   const accountId = findAccountKey(state, route.source.entityId);
   const account = accountId ? state.accounts.get(accountId) : undefined;
-  if (!accountId || !account?.state.pulls?.has(route.sourcePull.pullId)) {
+  if (!accountId || !account) {
     throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING:${orderId}`);
   }
-  if (accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED", `CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED:${orderId}`);
+  if ((account.status ?? 'active') === 'active') {
+    if (!account.state.pulls?.has(route.sourcePull.pullId)) {
+      throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING:${orderId}`);
+    }
+    if (accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)) {
+      throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED", `CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED:${orderId}`);
+    }
   }
-  return { route, accountId, fillRatio, proof: expectedProof };
+  return { route, accountId, account, fillRatio, proof: expectedProof };
 };
 
 const buildSourceCloseAccountTxs = (
@@ -370,43 +376,39 @@ const buildSourceCloseAccountTxs = (
  */
 const handleInactiveSourceAccountClear = (
   newState: EntityState,
-  entityTx: CrossJurisdictionClearMaterializationTx,
+  validatedRoute: CrossJurisdictionSwapRoute,
+  validatedAccountId: string,
+  sourceAccount: NonNullable<ReturnType<EntityState['accounts']['get']>>,
+  binary: string,
   outputs: EntityInput[],
 ): CrossJurisdictionClearResult | null => {
-  const { orderId, binary } = entityTx.data;
-  const storedBefore = newState.crossJurisdictionSwaps?.get(orderId);
-  if (!storedBefore || storedBefore.status !== 'clear_requested') return null;
-  const sourceAccountId = findAccountKey(newState, storedBefore.source.entityId);
-  const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
-  if (!sourceAccount || (sourceAccount.status ?? 'active') === 'active') return null;
+  if ((sourceAccount.status ?? 'active') === 'active') return null;
+  const orderId = validatedRoute.orderId;
   if (
     sourceAccount.status === 'disputed'
     && sourceAccount.activeDispute
-    && storedBefore.sourcePull
-    && storedBefore.sourceRegistryFillRatio === undefined
-    && !storedBefore.pendingSourceRegistryReveal
-    && Math.floor(Number(newState.timestamp) / 1000) <= Number(storedBefore.sourcePull.deadline)
+    && validatedRoute.sourcePull
+    && validatedRoute.sourceRegistryFillRatio === undefined
+    && !validatedRoute.pendingSourceRegistryReveal
+    && Math.floor(Number(newState.timestamp) / 1000) <= Number(validatedRoute.sourcePull.deadline)
   ) {
-    const { route: validatedRoute, accountId: validatedAccountId } = validateClearMaterialization(newState, entityTx);
-    if (validatedRoute.sourcePull) {
-      const queued = queueHashLadderRevealRegistration(
-        newState,
-        validatedAccountId,
-        validatedRoute.sourcePull,
-        decodeHashLadderBinary(binary),
-        false,
-      );
-      if (queued === 'queued') queueLocalJBatchBroadcast(newState, outputs);
-      addMessage(
-        newState,
-        `🌉 Cross-j clear ${orderId} queued on-chain source reveal (${queued}) for disputed Account ${validatedAccountId.slice(-4)}`,
-      );
-      return { newState, outputs, accountTxs: [] };
-    }
+    const queued = queueHashLadderRevealRegistration(
+      newState,
+      validatedAccountId,
+      validatedRoute.sourcePull,
+      decodeHashLadderBinary(binary),
+      false,
+    );
+    if (queued === 'queued') queueLocalJBatchBroadcast(newState, outputs);
+    addMessage(
+      newState,
+      `🌉 Cross-j clear ${orderId} queued on-chain source reveal (${queued}) for disputed Account ${validatedAccountId.slice(-4)}`,
+    );
+    return { newState, outputs, accountTxs: [] };
   }
   addMessage(
     newState,
-    `🌉 Cross-j clear ${orderId} deferred: source Account ${sourceAccountId?.slice(-4) ?? ''} is not active`,
+    `🌉 Cross-j clear ${orderId} deferred: source Account ${validatedAccountId.slice(-4)} is not active`,
   );
   return { newState, outputs, accountTxs: [] };
 };
@@ -420,9 +422,16 @@ export const handleMaterializeCrossJurisdictionClearEntityTx = (
   const { orderId, binary } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
-  const inactiveResult = handleInactiveSourceAccountClear(newState, entityTx, outputs);
+  const { route: validatedRoute, accountId, account, fillRatio, proof } = validateClearMaterialization(newState, entityTx);
+  const inactiveResult = handleInactiveSourceAccountClear(
+    newState,
+    validatedRoute,
+    accountId,
+    account,
+    binary,
+    outputs,
+  );
   if (inactiveResult) return inactiveResult;
-  const { route: validatedRoute, accountId, fillRatio, proof } = validateClearMaterialization(newState, entityTx);
   const routes = newState.crossJurisdictionSwaps;
   const route = routes
     ? getEntityCollectionValueForWrite(routes, orderId)

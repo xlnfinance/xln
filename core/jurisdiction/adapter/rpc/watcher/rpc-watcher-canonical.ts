@@ -158,23 +158,24 @@ const enqueueTipRewind = (
   relevantLastFinalizedHeights: number[],
   emitWatcherDebug: EmitWatcherDebug,
 ): void => {
+  const conflictingHeight = session.lastSyncedBlock;
   session.pendingRewindReplicaKeys = enqueueJHistoryRewindForReplicaKeys(
     activeEnv,
-    session.lastSyncedBlock,
+    conflictingHeight,
     canonicalTipHash,
     mismatchingReplicaKeys,
     services.depositoryAddress,
     services.chainId,
   );
   if (session.pendingRewindReplicaKeys.length === 0) {
-    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${session.lastSyncedBlock}`);
+    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${conflictingHeight}`);
   }
   session.pendingBlocks.clear();
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   session.lastSyncedBlock = Math.max(0, Math.min(...relevantLastFinalizedHeights));
   emitWatcherDebug({
     event: 'j_watch_reorg_rewind_enqueued',
-    conflictingHeight: session.lastSyncedBlock,
+    conflictingHeight,
     expectedBlockHash: expectedTipHash,
     canonicalBlockHash: canonicalTipHash,
     rewindToHeight: session.lastSyncedBlock,

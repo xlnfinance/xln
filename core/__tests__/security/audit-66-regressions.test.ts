@@ -27,6 +27,18 @@ import { hasRefusedSentBatchOps, scrubRefusedSentBatch } from '../../entity/tx/d
 import { initJBatch } from '../../jurisdiction/machine/batch';
 import { PersistentEntityAccountMap } from '../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../entity/consensus/state-root';
+import { BookBranchMap } from '../../books/swap/book-overlay';
+import { applyCommand, createBook, getBestAsk, getBestBid } from '../../books/swap/core';
+import { PathFinder } from '../../pathfinding/pathfinding';
+import type { AccountEdge, NetworkGraph } from '../../pathfinding/graph';
+import { createDefaultDelta } from '../../account/state/delta';
+import { requirePersistentAccountStateMap } from '../../account/state/persistent-state-map';
+import { createSettlementWorkspaceHash } from '../../account/tx/handlers/settlement/transition';
+import { validateProposalTransactions } from '../../account/consensus/proposal/transactions';
+import { canAutoApproveWorkspace } from '../../entity/tx/handlers/payments/settle';
+import { buildMppChallengeHeader, encodeMppJson, parseMppChallengeHeader } from '../../protocol/payments/mpp';
+import { encodeOnionLayer } from '../../protocol/htlc/codec/onion';
+import { makeAccount } from '../helpers/cross-j';
 import type { EntityState } from '../../entity/types';
 import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/bundle/types';
 
@@ -345,5 +357,244 @@ describe('Audit 66-item closing regressions', () => {
         allowances: [],
       }]]),
     } as never)).toThrow('ACCOUNT_SUBCONTRACT_ADDRESS_INVALID');
+  });
+
+  test('BookBranchMap.keys() respects newest layer precedence across delete -> set -> delete chains', () => {
+    const base = new Map<string, number>([['a', 1], ['b', 2]]);
+    const layer1 = new BookBranchMap(base);
+    layer1.delete('a');
+    const layer2 = new BookBranchMap(layer1);
+    layer2.set('a', 10);
+    layer2.set('c', 3);
+    const layer3 = new BookBranchMap(layer2);
+    layer3.delete('a');
+    layer3.delete('b');
+
+    expect([...layer3.keys()]).toEqual(['c']);
+    expect([...layer3.entries()]).toEqual([['c', 3]]);
+  });
+
+  test('PathFinder prunes dead-end 0-fee hub cliques via reverse reachability while preserving visited-set and fee-slack routes', () => {
+    const graph: NetworkGraph = {
+      nodes: new Set(),
+      edges: new Map(),
+      accountCapacities: new Map(),
+    };
+    const addNode = (_g: NetworkGraph, node: string): void => {
+      graph.nodes.add(node);
+    };
+    const addEdge = (_g: NetworkGraph, edge: Omit<AccountEdge, 'disabled'>): void => {
+      const list = graph.edges.get(edge.from) ?? [];
+      list.push({ ...edge, disabled: false });
+      graph.edges.set(edge.from, list);
+    };
+    const source = entityHex(0x01);
+    const target = entityHex(0x02);
+    const hubA = entityHex(0x10);
+    const hubB = entityHex(0x11);
+    const hubC = entityHex(0x12);
+    const hubMid = entityHex(0x13);
+    const hubExit = entityHex(0x14);
+    for (const node of [source, target, hubA, hubB, hubC, hubMid, hubExit]) addNode(graph, node);
+
+    // Dead-end 20-hub 0-fee clique attached to source: reverse BFS must prune it in 0 pops.
+    const deadHubs = Array.from({ length: 20 }, (_, index) => entityHex(0x30 + index));
+    for (const dead of deadHubs) {
+      addNode(graph, dead);
+      addEdge(graph, { from: source, to: dead, tokenId: 1, capacity: 1_000_000n, baseFee: 0n, feePPM: 0 });
+    }
+    for (const from of deadHubs) {
+      for (const to of deadHubs) {
+        if (from !== to) {
+          addEdge(graph, { from, to, tokenId: 1, capacity: 1_000_000n, baseFee: 0n, feePPM: 0 });
+        }
+      }
+    }
+
+    // Two cheaper prefixes into hubMid fail downstream:
+    // 1) source -> hubExit -> hubMid (0 fee) loops at hubExit when trying hubMid -> hubExit -> target.
+    // 2) source -> hubA -> hubMid (1 base fee, tight capacity 100_010) lacks slack for hubExit's 1_000 ppm fee (100).
+    // 3) source -> hubB -> hubC -> hubMid (5 base fee, high capacity 200_000) succeeds through hubMid -> hubExit -> target!
+    addEdge(graph, { from: source, to: hubExit, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubExit, to: hubMid, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: source, to: hubA, tokenId: 1, capacity: 100_010n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubA, to: hubMid, tokenId: 1, capacity: 100_010n, baseFee: 1n, feePPM: 0 });
+    addEdge(graph, { from: source, to: hubB, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubB, to: hubC, tokenId: 1, capacity: 200_000n, baseFee: 2n, feePPM: 0 });
+    addEdge(graph, { from: hubC, to: hubMid, tokenId: 1, capacity: 200_000n, baseFee: 3n, feePPM: 0 });
+    addEdge(graph, { from: hubMid, to: hubExit, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubExit, to: target, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 1_000 });
+
+    const finder = new PathFinder(graph);
+    const routes = finder.findRoutes(source, target, 100_000n, 1, 10);
+    expect(routes.some(route => route.path.join(',') === [source, hubB, hubC, hubMid, hubExit, target].join(','))).toBe(true);
+  });
+
+  test('canAutoApproveWorkspace blocks peer c2r that undercollateralizes resting local-maker swapOffer proceeds', () => {
+    const left = entityHex(0x11);
+    const right = entityHex(0x22);
+    const account = makeAccount(left, right);
+    account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas').updated(2, {
+      ...createDefaultDelta(2),
+      collateral: 100n,
+      ondelta: 100n,
+      offdelta: 0n,
+      leftCreditLimit: 1_000n,
+      rightCreditLimit: 1_000n,
+    });
+    account.state.swapOffers = requirePersistentAccountStateMap(account.state.swapOffers, 'swapOffers').updated('offer-1', {
+      offerId: 'offer-1',
+      giveTokenId: 1,
+      giveTokenDecimals: 6,
+      giveAmount: 80n,
+      wantTokenId: 2,
+      wantTokenDecimals: 6,
+      wantAmount: 80n,
+      maxFee: 0n,
+      minNetReceive: 80n,
+      priceTicks: 1_000_000n,
+      makerIsLeft: false,
+      createdHeight: 1,
+      quantizedGive: 80n,
+      quantizedWant: 80n,
+    });
+
+    const buildC2R = (amount: bigint) => {
+      const base = {
+        revision: 1,
+        ops: [{ type: 'c2r' as const, tokenId: 2, amount }],
+        lastModifiedByLeft: true,
+        executorIsLeft: true,
+        status: 'awaiting_counterparty' as const,
+        createdAt: 1_000,
+        lastUpdatedAt: 1_000,
+      };
+      return { ...base, workspaceHash: createSettlementWorkspaceHash(account.state, base) };
+    };
+
+    // Withdrawing 50n leaves only 50n collateral to cover 80n resting swap want proceeds -> must refuse auto-approve.
+    expect(canAutoApproveWorkspace(buildC2R(50n), false, account)).toBe(false);
+    // Withdrawing 20n keeps all 80n resting swap want proceeds collateral-backed -> safe to auto-approve.
+    expect(canAutoApproveWorkspace(buildC2R(20n), false, account)).toBe(true);
+  });
+
+  test('2.3 getBestBid and getBestAsk skip suspended and inactive makers', () => {
+    let book = createBook({ bucketWidthTicks: 10n, maxOrders: 100, stpPolicy: 1 });
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'ask-suspended',
+      ownerId: entityHex(0x01),
+      side: 1,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 100n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'ask-eligible',
+      ownerId: entityHex(0x04),
+      side: 1,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 115n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'bid-suspended',
+      ownerId: entityHex(0x02),
+      side: 0,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 95n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'bid-eligible',
+      ownerId: entityHex(0x03),
+      side: 0,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 80n,
+      qtyLots: 10n,
+    }).state;
+
+    expect(getBestBid(book)).toBe(95n);
+    expect(getBestBid(book, { suspendedOrderIds: new Set(['bid-suspended']) })).toBe(80n);
+    expect(getBestAsk(book)).toBe(100n);
+    expect(
+      getBestAsk(book, {
+        makerDisposition: maker => (maker.orderId === 'ask-suspended' ? 'cancel' : 'eligible'),
+      }),
+    ).toBe(115n);
+  });
+
+  test('MPP challenge parser normalizes mixed-case standard auth-params, rejects duplicate extension keys, and onion codec enforces canonical 32-byte nextHop', () => {
+    const req = encodeMppJson({ amount: '10', currency: 'USD' });
+    const parsed = parseMppChallengeHeader(
+      `Payment ID="chal-1", Realm="api.example.com", Method="evm", Intent="charge", Request="${req}", X-Custom="ok"`,
+    );
+    expect(parsed.id).toBe('chal-1');
+    expect(parsed.realm).toBe('api.example.com');
+    expect(parsed.extensions).toEqual({ 'X-Custom': 'ok' });
+
+    expect(() =>
+      buildMppChallengeHeader({
+        ...parsed,
+        extensions: { 'x-tier': 'a', 'X-Tier': 'b' },
+      }),
+    ).toThrow('MPP_CHALLENGE_EXTENSION_DUPLICATE');
+
+    expect(() =>
+      encodeOnionLayer({
+        nextHop: 'not-a-bytes32-entity-id',
+        forwardAmount: '100',
+        innerEnvelope: { version: 'xln-htlc-mr-v1', ciphertext: 'AAAA' },
+      }),
+    ).toThrow('HTLC_ONION_NEXT_HOP_INVALID');
+
+    expect(() =>
+      encodeOnionLayer({
+        finalRecipient: true,
+        secret: entityHex(0x77),
+        description: 'x'.repeat(257),
+      }),
+    ).toThrow('HTLC_ONION_DESCRIPTION_TOO_LONG');
+  });
+
+  test('validateProposalTransactions evicts stale settle_transition(clear) instead of halting Account proposal generation', async () => {
+    const left = entityHex(0x11);
+    const right = entityHex(0x22);
+    const account = makeAccount(left, right);
+    const base = {
+      revision: 1,
+      ops: [{ type: 'r2r' as const, tokenId: 1, amount: 5n }],
+      lastModifiedByLeft: true,
+      executorIsLeft: true,
+      status: 'awaiting_counterparty' as const,
+      createdAt: 1_000,
+      lastUpdatedAt: 1_000,
+      settlementHash: entityHex(0x99),
+    };
+    const workspaceHash = createSettlementWorkspaceHash(account.state, base);
+    account.state.settlementWorkspace = { ...base, workspaceHash };
+    const clearTx = {
+      type: 'settle_transition' as const,
+      data: { kind: 'clear' as const, revision: 1, workspaceHash },
+    };
+
+    const outcome = await validateProposalTransactions({
+      consensusContext: { jurisdictions: { jReplicas: new Map() } } as never,
+      account,
+      proposalWindow: [clearTx],
+      frameTimestamp: 2_000,
+      frameJHeight: 0,
+      jClaimNodeStore: new Map(),
+    });
+    expect(outcome.validTxs).toHaveLength(0);
+    expect(outcome.txsToRemove).toHaveLength(1);
+    expect(outcome.droppedTransactions[0]?.disposition).toBe('removed');
   });
 });

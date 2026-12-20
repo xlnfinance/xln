@@ -900,6 +900,7 @@ export function canAutoApproveWorkspace(
   // if the peer's already-committed outbound obligations (HTLC allowances,
   // non-workspace holds, and lending claims owed to us) settle against us.
   const projected = projectSettlementDeltaOverrides(account, diffs, []);
+  const sortedTokenIds = [...account.state.deltas.keys()].sort((left, right) => left - right);
   return diffs.every((diff) => {
     const beforeDelta = account.state.deltas.get(diff.tokenId) ?? createSettlementDeltaValue(account, diff.tokenId);
     const afterDelta = projected.get(diff.tokenId);
@@ -910,21 +911,32 @@ export function canAutoApproveWorkspace(
       return false;
     }
     const peerBefore = deriveDelta(beforeDelta, !iAmLeft);
-    const peerWorkspaceHold = workspace.status === 'submitted'
-      ? 0n
-      : iAmLeft
-        ? (diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n)
-        : (diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n);
-    const peerNonWorkspaceHold = peerBefore.outTotalHold > peerWorkspaceHold
-      ? peerBefore.outTotalHold - peerWorkspaceHold
-      : 0n;
-    let peerLendingObligation = 0n;
+    const peerNonWorkspaceHold = deriveDelta(afterDelta, !iAmLeft).outTotalHold;
+    let peerSubcontractObligation = 0n;
     for (const claim of account.state.subcontracts?.values() ?? []) {
-      if ('kind' in claim && claim.tokenId === diff.tokenId && claim.creditorIsLeft === iAmLeft) {
-        peerLendingObligation += lendingMaximumAmount(claim);
+      if ('kind' in claim) {
+        if (claim.tokenId === diff.tokenId && claim.creditorIsLeft === iAmLeft) {
+          peerSubcontractObligation += lendingMaximumAmount(claim);
+        }
+        continue;
+      }
+      for (const allowance of claim.allowances) {
+        if (sortedTokenIds[allowance.deltaIndex] === diff.tokenId) {
+          peerSubcontractObligation += iAmLeft ? allowance.leftAllowance : allowance.rightAllowance;
+        }
       }
     }
-    const obligationsToUs = peerBefore.outAllowance + peerNonWorkspaceHold + peerLendingObligation;
+    let peerSwapWantObligation = 0n;
+    for (const offer of account.state.swapOffers.values()) {
+      if (!offer.crossJurisdiction && offer.makerIsLeft === iAmLeft && offer.wantTokenId === diff.tokenId) {
+        peerSwapWantObligation += offer.quantizedWant ?? offer.wantAmount;
+      }
+    }
+    const obligationsToUs =
+      peerBefore.outAllowance +
+      peerNonWorkspaceHold +
+      peerSubcontractObligation +
+      peerSwapWantObligation;
     if (obligationsToUs <= 0n) return true;
     const shift = deriveTransferOffdeltaChange(!iAmLeft, obligationsToUs);
     const beforeObligated = deriveDelta(beforeDelta, iAmLeft, shift);

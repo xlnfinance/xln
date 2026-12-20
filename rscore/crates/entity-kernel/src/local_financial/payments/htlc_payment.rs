@@ -72,24 +72,102 @@ fn require_capacity<'a>(
             "HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:{tx_hash}"
         )));
     }
-    let staged_debit: BigInt = view
-        .staged
-        .iter()
-        .filter_map(|tx| match tx {
-            AccountTx::HtlcLock(lock) if lock.token_id == token_id => Some(lock.amount.clone()),
+    if view.settlement_transition_pending {
+        return Err(invalid(format!(
+            "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
+        )));
+    }
+    let owner_is_left = view.owner_side == xln_rscore_engine::Side::Left;
+    let mut staged_debit = BigInt::from(0);
+    for tx in &view.staged {
+        match tx {
+            AccountTx::SettleTransition { .. } => {
+                return Err(invalid(format!(
+                    "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
+                )));
+            }
+            AccountTx::HtlcLock(lock) if lock.token_id == token_id => {
+                staged_debit += &lock.amount;
+            }
             AccountTx::DirectPayment {
                 token_id: tx_token,
                 amount,
                 ..
-            } if *tx_token == token_id => Some(amount.clone()),
+            }
+            | AccountTx::LendingFund {
+                token_id: tx_token,
+                amount,
+                ..
+            }
+            | AccountTx::LendingDisburse {
+                token_id: tx_token,
+                amount,
+                ..
+            }
+            | AccountTx::LendingRepay {
+                token_id: tx_token,
+                amount,
+                ..
+            }
+            | AccountTx::LendingClosePayout {
+                token_id: tx_token,
+                amount,
+                ..
+            } if *tx_token == token_id => {
+                staged_debit += amount;
+            }
+            AccountTx::RequestCollateral {
+                token_id: tx_token,
+                fee_amount,
+                ..
+            } if *tx_token == token_id => {
+                staged_debit += fee_amount;
+            }
             AccountTx::SwapOffer {
                 give_token_id,
                 give_amount,
+                cross_jurisdiction,
                 ..
-            } if *give_token_id == u32::from(token_id.get()) => Some(give_amount.clone()),
-            _ => None,
-        })
-        .sum();
+            } if cross_jurisdiction.is_none() && *give_token_id == u32::from(token_id.get()) => {
+                staged_debit += give_amount;
+            }
+            AccountTx::SwapResolve {
+                offer_id,
+                fill_ratio,
+                execution_want_amount,
+                ..
+            } => {
+                if *fill_ratio == 0 {
+                    continue;
+                }
+                let Some(offer) = view.swap_offers.get(offer_id) else {
+                    return Err(invalid(format!(
+                        "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
+                    )));
+                };
+                let Some(want) = execution_want_amount.as_ref() else {
+                    return Err(invalid(format!(
+                        "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
+                    )));
+                };
+                if offer.want_token_id == u32::from(token_id.get()) {
+                    staged_debit += want;
+                }
+            }
+            AccountTx::CrossPullLock { data } => {
+                if let (
+                    Some(xln_rscore_protocol::CanonicalValue::Number(raw_token)),
+                    Some(xln_rscore_protocol::CanonicalValue::BigInt(raw_amount)),
+                ) = (data.field("tokenId"), data.field("amount"))
+                    && raw_token.as_str().parse::<u32>().ok() == Some(u32::from(token_id.get()))
+                    && (raw_amount.sign() == num_bigint::Sign::Minus) == owner_is_left
+                {
+                    staged_debit += BigInt::from(raw_amount.magnitude().clone());
+                }
+            }
+            _ => {}
+        }
+    }
     let uncommitted = view
         .queued_debits
         .get(&token_id)

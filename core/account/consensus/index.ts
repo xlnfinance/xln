@@ -568,6 +568,7 @@ function buildIncomingAckFrameMaterial(
   const localNonce = Number(account.currentDisputeProofNonce ?? 0);
   const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
   const proofChanged =
+    !account.currentDisputeProofHanko ||
     ackProofResult.proofBodyHash.toLowerCase() !== account.currentDisputeProofBodyHash?.toLowerCase() ||
     account.currentDisputeProofProposerIsLeft !== proposerIsLeft ||
     localNonce <= Number(account.state.jNonce ?? 0) ||

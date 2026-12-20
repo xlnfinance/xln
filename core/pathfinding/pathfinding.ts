@@ -50,15 +50,22 @@ export class PathFinder {
     if (!this.graph.nodes.has(source) || !this.graph.nodes.has(target)) return [];
 
     const routes: PaymentRoute[] = [];
-    // Distinct loop-free prefixes can have different capacity outcomes. Prune
-    // prefixes strictly dominated on both (totalFee, minSlack) so 0-fee hub
-    // clusters cannot exhaust MAX_PATHFINDER_POPS before reaching paid routes,
-    // while preserving higher-slack prefixes needed for downstream fees.
+    // Prune dead-end subgraphs exactly via reverse target reachability, and cap
+    // expansions per intermediate hub so connected 0-fee hub clusters cannot
+    // exhaust MAX_PATHFINDER_POPS while preserving visited-set and fee-slack diversity.
     const MAX_PATHFINDER_POPS = 4_096;
     const HOP_TIE_BREAKER_SCALE = 1_024n;
-    const MAX_DOMINATED_PER_NODE = 2;
+    const MAX_EXPANSIONS_PER_NODE = 64;
+    const canReachTarget = this.buildTargetReachability(
+      source,
+      target,
+      amount,
+      tokenId,
+      fundingAccountId,
+    );
+    if (!isSelfRoute && !canReachTarget.has(source)) return [];
     let pops = 0;
-    const nodeFrontier = new Map<string, Array<{ totalFee: bigint; minSlack: bigint | null }>>();
+    const visitsPerNode = new Map<string, number>();
 
     // Priority queue: [cost, node, path, totalFee]
     const queue: QueueEntry[] = [
@@ -99,22 +106,9 @@ export class PathFinder {
       if (current.path.length > HTLC.MAX_HOPS) continue;
 
       if (current.node !== source) {
-        const currentPrefix = this.buildRoute(current.path, amount, tokenId);
-        if (!currentPrefix) continue;
-        const minSlack = this.routeMinSlack(currentPrefix, tokenId, Boolean(fundingAccountId));
-        if (minSlack === undefined) continue;
-        const existing = nodeFrontier.get(current.node) ?? [];
-        let dominatedCount = 0;
-        for (const seen of existing) {
-          const slackDominates = seen.minSlack === null
-            || (minSlack !== null && seen.minSlack >= minSlack);
-          if (seen.totalFee <= current.totalFee && slackDominates) {
-            dominatedCount += 1;
-          }
-        }
-        if (dominatedCount >= MAX_DOMINATED_PER_NODE) continue;
-        existing.push({ totalFee: current.totalFee, minSlack });
-        nodeFrontier.set(current.node, existing);
+        const visits = (visitsPerNode.get(current.node) ?? 0) + 1;
+        if (visits > MAX_EXPANSIONS_PER_NODE) continue;
+        visitsPerNode.set(current.node, visits);
       }
 
       // Explore neighbors
@@ -123,8 +117,9 @@ export class PathFinder {
         // Funding is a read-only quote for one existing first Account. It never
         // grants credit or permits an alternative first hop to escape admission.
         if (current.node === source && fundingAccountId && edge.to !== fundingAccountId) continue;
-        // Skip if wrong token or disabled
+        // Skip if wrong token, disabled, or cannot reach target
         if (edge.tokenId !== tokenId || edge.disabled) continue;
+        if (!canReachTarget.has(edge.to)) continue;
         // Skip non-hub transit intermediates before queueing so hub fanout cannot burn MAX_PATHFINDER_POPS.
         if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
 
@@ -163,23 +158,56 @@ export class PathFinder {
     });
   }
 
-  private routeMinSlack(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): bigint | null | undefined {
-    let required = route.totalAmount;
-    let minSlack: bigint | null = null;
-    for (const [index, hop] of route.hops.entries()) {
-      required -= hop.fee;
-      const edge = getEdge(this.graph, hop.from, hop.to, tokenId);
-      if (!edge) return undefined;
-      if (index === 0 && fundingFirstAccount) continue;
-      if (required > edge.capacity) return undefined;
-      const slack = edge.capacity - required;
-      if (minSlack === null || slack < minSlack) minSlack = slack;
+  private buildTargetReachability(
+    source: string,
+    target: string,
+    amount: bigint,
+    tokenId: number,
+    fundingAccountId?: string,
+  ): Set<string> {
+    const incoming = new Map<string, string[]>();
+    for (const edges of this.graph.edges.values()) {
+      for (const edge of edges) {
+        if (edge.tokenId !== tokenId || edge.disabled) continue;
+        if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
+        if (edge.from === source) {
+          if (fundingAccountId && edge.to !== fundingAccountId) continue;
+          if (!fundingAccountId && amount > edge.capacity) continue;
+        } else {
+          if (this.graph.nonHubNodes?.has(edge.from)) continue;
+          if (amount > edge.capacity) continue;
+        }
+        const list = incoming.get(edge.to);
+        if (list) list.push(edge.from);
+        else incoming.set(edge.to, [edge.from]);
+      }
     }
-    return minSlack;
+    const reachable = new Set<string>([target]);
+    const bfsQueue: string[] = [target];
+    for (let cursor = 0; cursor < bfsQueue.length; cursor += 1) {
+      const node = bfsQueue[cursor];
+      if (!node) continue;
+      const prevNodes = incoming.get(node);
+      if (!prevNodes) continue;
+      for (const prev of prevNodes) {
+        if (reachable.has(prev)) continue;
+        reachable.add(prev);
+        bfsQueue.push(prev);
+      }
+    }
+    return reachable;
   }
 
   private capacityFits(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): boolean {
-    return this.routeMinSlack(route, tokenId, fundingFirstAccount) !== undefined;
+    let required = route.totalAmount;
+    for (const [index, hop] of route.hops.entries()) {
+      required -= hop.fee;
+      const edge = getEdge(this.graph, hop.from, hop.to, tokenId);
+      if (!edge) return false;
+      if (index === 0 && fundingFirstAccount) continue;
+      if (required > edge.capacity) return false;
+    }
+    return true;
   }
 
   private buildRoute(path: string[], amount: bigint, tokenId: number): PaymentRoute | null {

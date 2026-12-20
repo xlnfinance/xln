@@ -42,6 +42,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { encodeBoard, hashBoard } from '../../entity/factory';
 import { isNumberedEntity, toEntityId } from '../../protocol/identity';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
+import { isSingleSignerEntity } from '../../entity/consensus/replica-validation';
 import { buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import {
   assertCertifiedRegistrationEvidence,
@@ -203,6 +204,9 @@ const rewindJHistoryRuntimeTx = (
   const rewound = rewindValidatorJHistory(match.replica.state, match.replica.jHistory);
   if (rewound) match.replica.jHistory = rewound;
   else delete match.replica.jHistory;
+  if (isSingleSignerEntity(match.replica.state)) {
+    delete match.replica.jPrefixRound;
+  }
   return entityId;
 };
 

@@ -516,8 +516,9 @@ export function resumeCrossedBook(state: BookState, options: ApplyCommandOptions
   if (matched.blockingOrderId !== undefined) {
     removeOrder(mutable, taker.orderId);
     bumpHash(mutable, 5, taker.priceTicks, 0);
-  } else if (matched.remaining === 0n) removeOrder(mutable, taker.orderId);
-  else if (matched.remaining < taker.qtyLots) {
+  } else if (matched.remaining === 0n) {
+    removeOrder(mutable, taker.orderId);
+  } else if (matched.remaining < taker.qtyLots) {
     // Account settlement releases residual dust at the taker's limit price.
     // Resumed matching must retain the same exact-quote lots as new admission.
     const resting = quantizeRestingLotsAtPrice(matched.remaining, taker.priceTicks, options);
@@ -528,10 +529,20 @@ export function resumeCrossedBook(state: BookState, options: ApplyCommandOptions
   return { state: mutable, events, takerOrderId: taker.orderId };
 }
 
-export const getBestBid = (state: BookState): bigint | null =>
-  getBestBookPricePage(state.bidPages, 'highest')?.[0].priceTicks ?? null;
-export const getBestAsk = (state: BookState): bigint | null =>
-  getBestBookPricePage(state.askPages, 'lowest')?.[0].priceTicks ?? null;
+export const getBestBid = (
+  state: BookState,
+  options?: Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>,
+): bigint | null =>
+  options
+    ? (findBestOrder(state, 0, options)?.priceTicks ?? null)
+    : (getBestBookPricePage(state.bidPages, 'highest')?.[0].priceTicks ?? null);
+export const getBestAsk = (
+  state: BookState,
+  options?: Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>,
+): bigint | null =>
+  options
+    ? (findBestOrder(state, 1, options)?.priceTicks ?? null)
+    : (getBestBookPricePage(state.askPages, 'lowest')?.[0].priceTicks ?? null);
 export const getBookOrder = (state: BookState, orderId: string): BookOrderState | null =>
   state.orders.get(orderId) ?? null;
 export const getBookOrders = (state: BookState): BookOrderState[] =>

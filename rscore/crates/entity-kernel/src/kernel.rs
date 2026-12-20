@@ -927,6 +927,14 @@ impl<'a> FrameAccountViews<'a> {
         }
     }
 
+    fn stage_committed_followups(&mut self, committed_followups: &[TargetedAccountTx]) {
+        for (account, tx) in committed_followups {
+            if let Some(view) = self.known(account) {
+                view.stage(tx);
+            }
+        }
+    }
+
     fn catch_up(
         &mut self,
         mutations: &[(String, crate::AccountEnvelopeMutation)],
@@ -1095,6 +1103,7 @@ pub(crate) fn apply_entity_transitions(
         .map(|row| (row, manual))
         .collect::<std::collections::VecDeque<_>>();
     let mut views = FrameAccountViews::new(local_account_views);
+    views.stage_committed_followups(&account_txs);
     while let Some((admitted, owns_broadcast)) = local_txs.pop_front() {
         let output_start = routed_entity_outputs.len();
         let signer_id = admitted.signer_id;
@@ -1402,6 +1411,7 @@ pub(crate) fn finish_orderbook_stage(
     prepared: PreparedEntityBookStage,
     pair_results: Vec<OrderbookPairResult>,
     scheduled_commands: &[SchedulerCommand],
+    account_views: Option<&BTreeMap<String, LocalAccountFinancialView>>,
 ) -> Result<(), EntityKernelError> {
     let mut account_txs = Vec::new();
     if let Some(prepared) = prepared.orderbook {
@@ -1417,8 +1427,11 @@ pub(crate) fn finish_orderbook_stage(
             .routed_entity_outputs
             .extend(effects.routed_entity_outputs);
         for fill in effects.cross_jurisdiction_fills {
-            let applied =
-                crate::cross_j::commit_cross_jurisdiction_book_fill(&mut result.state, fill)?;
+            let applied = crate::cross_j::commit_cross_jurisdiction_book_fill(
+                &mut result.state,
+                fill,
+                account_views,
+            )?;
             for work in applied.proposal_work {
                 account_txs.extend(work.txs.into_iter().map(|tx| (work.account_id.clone(), tx)));
             }
@@ -1490,7 +1503,7 @@ pub fn apply_entity_kernel(
         .into_iter()
         .map(|job| job.apply(context))
         .collect();
-    finish_orderbook_stage(&mut result, prepared, pair_results, &[])?;
+    finish_orderbook_stage(&mut result, prepared, pair_results, &[], None)?;
     std::mem::take(&mut result.paybook_changes).commit_sequential(&mut result.state)?;
     result
         .state

@@ -12,9 +12,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { id } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { copyForReview, prepare, recheck, stageRelease, verifyRelease } from './cli';
-import { decodeGovernance } from './node';
+import { decodeGovernance, readFromNode } from './node';
 import { readPolicy, readPublication } from './policy';
 
 const version = '1.0.0';
@@ -208,7 +209,9 @@ describe('offline release files', () => {
     const output = join(root, 'private');
     const pins = readPolicy(policy);
     const anchor = readPublication(pins, { ...state, manifestSha256: publish() }, headTime);
-    expect(() => copyForReview(pins, anchor, dir, join(dir, 'inside'))).toThrow('RELEASE_TRUST_PATH');
+    for (const path of [dir, join(dir, 'inside'), root]) {
+      expect(() => copyForReview(pins, anchor, dir, path)).toThrow('RELEASE_TRUST_PATH');
+    }
     expect(() => copyForReview(pins, { ...anchor, ready: false }, dir, output)).toThrow('RELEASE_NOT_READY');
     expect(() => copyForReview(readPolicy({ ...policy, mode: 'hold' }), anchor, dir, output)).toThrow(
       'RELEASE_NOT_READY',
@@ -319,4 +322,48 @@ describe('offline release files', () => {
     signAndPublish();
     expect(run).toThrow('RELEASE_CONTENT');
   });
+});
+
+test('release read stays pinned across ordinary block production and rejects a changed canonical block', async () => {
+  const word = (value: number) => value.toString(16).padStart(64, '0');
+  const canonical = '0x' + 'ab'.repeat(32);
+  let tips = 0;
+  let changed = false;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const { method, params } = await request.json() as { method: string; params: unknown[] };
+      const reply = (result: unknown) => Response.json({ jsonrpc: '2.0', id: 1, result });
+      if (method === 'eth_chainId') return reply('0x' + state.chainId.toString(16));
+      if (method === 'eth_syncing') return reply(false);
+      if (method === 'qbft_getValidatorsByBlockNumber') return reply([network.registry]);
+      if (method === 'eth_call') {
+        const data = (params[0] as { data: string }).data;
+        expect(params[1]).toBe('0x1f40');
+        if (data === id('registry()').slice(0, 10)) return reply('0x' + state.registry.slice(2).padStart(64, '0'));
+        return reply('0x' + word(7) + state.manifestSha256.slice(2) + word(3000) + word(state.publishedAt) + word(0));
+      }
+      const tag = params[0];
+      const block = (n: number, hash: string, time: number) =>
+        reply({ number: '0x' + n.toString(16), hash, timestamp: '0x' + time.toString(16) });
+      if (tag === '0x0') return block(0, network.genesisHash, 0);
+      if (tag === '0xbb8') return block(3000, state.headHash, state.publishedAt);
+      if (tag === 'latest') return ++tips === 1
+        ? block(8000, '0x' + 'AB'.repeat(32), headTime)
+        : block(8001, state.headHash, headTime + 30);
+      if (tag === '0x1f40') return block(8000, changed ? state.headHash : canonical, headTime);
+      throw new Error('Unexpected block tag');
+    },
+  });
+  try {
+    const trust = readPolicy({ ...policy, rpcPort: server.port });
+    expect((await readFromNode(trust)).headHash).toBe(canonical);
+    expect(tips).toBe(1);
+    tips = 0;
+    changed = true;
+    await expect(readFromNode(trust)).rejects.toThrow('RELEASE_UNSTABLE_HEAD');
+  } finally {
+    server.stop(true);
+  }
 });

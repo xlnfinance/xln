@@ -29,7 +29,7 @@ function block(raw: unknown) {
   const row = fields(raw);
   const hash = row['hash'];
   requireFact(isHexString(hash, 32), 'RELEASE_BLOCK_HASH');
-  return { height: quantity(row['number']), hash, time: quantity(row['timestamp']) };
+  return { height: quantity(row['number']), hash: hash.toLowerCase(), time: quantity(row['timestamp']) };
 }
 
 // Trust boundary: the operator must own this fully verifying, synced QBFT node.
@@ -89,7 +89,8 @@ export async function readFromNode(policy: Policy, previous?: ReturnType<typeof 
     included.height === publication.publishedHeight && included.time === publication.publishedAt,
     'RELEASE_BLOCK_TIME',
   );
-  const [syncing, after] = await Promise.all([rpc('eth_syncing'), getBlock('latest')]);
+  // The node may advance while we read. Recheck the exact block used by all calls.
+  const [syncing, after] = await Promise.all([rpc('eth_syncing'), getBlock(tag)]);
   requireFact(
     syncing === false && after.hash === head.hash && after.height === head.height && after.time === head.time,
     'RELEASE_UNSTABLE_HEAD',

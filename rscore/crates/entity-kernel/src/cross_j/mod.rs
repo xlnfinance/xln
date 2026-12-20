@@ -19,9 +19,7 @@ pub use opening_proposal::{
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
 
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ethabi::ethereum_types::U256;
 use ethabi::{ParamType, Token};
@@ -1944,12 +1942,18 @@ fn apply_materialize_clear(
             if queued == RevealQueueResult::Queued {
                 crate::j_events::queue_j_broadcast(state, &mut outputs)?;
             }
+            let queued_label = match queued {
+                RevealQueueResult::Queued => "queued",
+                RevealQueueResult::AlreadyQueued => "already-queued",
+                RevealQueueResult::Deferred => "deferred-batch-pending",
+                RevealQueueResult::WindowExpired => "source-window-expired",
+            };
             let tail = &source_user[source_user.len().saturating_sub(4)..];
             return Ok(CrossJurisdictionApplyResult {
                 outputs,
                 events: vec![EntityFrameEvent::Status {
                     message: format!(
-                        "🌉 Cross-j clear {order_id} queued on-chain source reveal for disputed Account {tail}"
+                        "🌉 Cross-j clear {order_id} queued on-chain source reveal ({queued_label}) for disputed Account {tail}"
                     ),
                 }],
                 ..CrossJurisdictionApplyResult::default()
@@ -2796,9 +2800,12 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         .and_then(|admission| field(admission, "route"))
         .cloned()
         .unwrap_or_else(|| route.clone());
+    let local_views =
+        account_view.map(|view| BTreeMap::from([(source_entity.clone(), view.clone())]));
     commit_cross_jurisdiction_book_fill(
         state,
         build_cross_jurisdiction_cancel_fill(offer_id, admitted)?,
+        local_views.as_ref(),
     )
 }
 
@@ -2850,6 +2857,7 @@ pub(crate) fn build_cross_jurisdiction_cancel_fill(
 pub(crate) fn commit_cross_jurisdiction_book_fill(
     state: &mut EntityStateSlice,
     fill: CrossJurisdictionBookFill,
+    account_views: Option<&BTreeMap<String, crate::local_financial::LocalAccountFinancialView>>,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
     let source_entity = nested_text(&fill.route, "source", "entityId")
@@ -2864,7 +2872,7 @@ pub(crate) fn commit_cross_jurisdiction_book_fill(
     };
     if normalized(&state.entity_id) == source_hub {
         if let Some(applied) =
-            committed::apply_source_hub_fill_progress(state, None, &fill.data, kind)?
+            committed::apply_source_hub_fill_progress(state, account_views, &fill.data, kind)?
         {
             extend_cross_jurisdiction_result(&mut result, applied);
         }
@@ -6329,7 +6337,7 @@ mod tests {
             "TS publishes neither the trade preview nor later resting commands after the first speculative trade in the same pair job",
         );
         for fill in effects.cross_jurisdiction_fills {
-            let committed = commit_cross_jurisdiction_book_fill(&mut owner, fill)
+            let committed = commit_cross_jurisdiction_book_fill(&mut owner, fill, None)
                 .expect("commit canonical fill progress");
             apply_cross_jurisdiction_fill_deltas(
                 owner.orderbook.as_mut().unwrap(),

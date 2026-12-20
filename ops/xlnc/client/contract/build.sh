@@ -4,7 +4,11 @@ set -euo pipefail
 [[ $# == 3 ]] || { echo "Usage: $0 besu-25.9.0.tar.gz source-25.9.0.tar.gz NEW_DIRECTORY" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 jdk="${JAVA_HOME:?Set JAVA_HOME to JDK 21}/bin"
-[[ $("$jdk/javac" -version) == "javac 21."* ]]
+compiler=$("$jdk/javac" -version)
+if [[ "$compiler" != "javac 21.0.11" ]]; then
+  echo "Set JAVA_HOME to JDK 21.0.11 for the pinned XLNC build. Found $compiler." >&2
+  exit 1
+fi
 [[ $(shasum -a 256 < "$1" | cut -d' ' -f1) == 8f881667ae5e62970270d8184e6555657b12b3f9fa1c77114f7f8497118f6bc6 ]]
 [[ $(shasum -a 256 < "$2" | cut -d' ' -f1) == 520dc4cc50854c22338a9b387c3b1fd8059a0b610a05540832baafe1e5fccc4a ]]
 out=$3

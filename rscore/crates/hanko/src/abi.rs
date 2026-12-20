@@ -160,7 +160,8 @@ impl<'a> AbiReader<'a> {
         if word[..24].iter().any(|byte| *byte != 0) {
             return Err(HankoError::AbiSizeInvalid(offset));
         }
-        let value = u64::from_be_bytes(word[24..].try_into().expect("8 bytes")) as usize;
+        let raw = u64::from_be_bytes(word[24..].try_into().expect("8 bytes"));
+        let value = usize::try_from(raw).map_err(|_| HankoError::AbiSizeInvalid(offset))?;
         if value > self.bytes.len() {
             return Err(HankoError::AbiSizeInvalid(offset));
         }

@@ -99,8 +99,8 @@ export class BookBranchMap<Value> implements Map<string, Value> {
       root = root.#base;
     }
     const emitted = new Set<string>();
-    const isVisibleAbove = (key: string, fromIndex: number): boolean => {
-      for (let index = fromIndex; index >= 0; index -= 1) {
+    const isVisibleAbove = (key: string, maxIndex: number): boolean => {
+      for (let index = 0; index <= maxIndex; index += 1) {
         const layer = layers[index];
         if (!layer) continue;
         if (layer.#deleted.has(key)) return false;

@@ -211,7 +211,15 @@ export async function verifyRecordedReserveAttribution(
   );
   const proof = await verifyHankoForHash(hanko, digest, payer, env, { observerState, allowPreviousBoard: false });
   if (!proof.valid || proof.entityId !== payer) throw new Error('CUSTODY_RESERVE_TAG_SIGNATURE');
-  localAnchor(observerState);
+  const postAnchor = localAnchor(observerState);
+  if (
+    observerState.entityId.toLowerCase() !== receivingEntity ||
+    postAnchor.chainId !== anchor.chainId ||
+    postAnchor.depository.toLowerCase() !== anchor.depository.toLowerCase() ||
+    postAnchor.stackKey.toLowerCase() !== anchor.stackKey.toLowerCase()
+  ) {
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  }
   return { userId, description, hanko: hanko.toLowerCase() };
 }
 

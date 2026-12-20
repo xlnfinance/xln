@@ -40,10 +40,13 @@ const GENESIS_BASE_FEE = 1_000_000_000;
 export const MIN_PRIORITY_FEE = 1_000_000_000;
 
 /** The only base fee the client accepts for the child of a block with this fee and gas use. */
-export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number): bigint {
-  if (parentBaseFee < 0n || !Number.isSafeInteger(parentGasUsed) || parentGasUsed < 0 || parentGasUsed > GAS_LIMIT)
+export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number, parentGasLimit: number = GAS_LIMIT): bigint {
+  if (
+    parentBaseFee < 0n || !Number.isSafeInteger(parentGasLimit) || parentGasLimit < GAS_LIMIT ||
+    parentGasLimit % 2 !== 0 || !Number.isSafeInteger(parentGasUsed) || parentGasUsed < 0 || parentGasUsed > parentGasLimit
+  )
     throw new Error('XLNC_BASE_FEE_PARENT_INVALID');
-  const target = BigInt(GAS_TARGET);
+  const target = BigInt(parentGasLimit / 2);
   const used = BigInt(parentGasUsed);
   if (used === target) return parentBaseFee;
   const step = (delta: bigint) => (parentBaseFee * delta) / target / BASE_FEE_CHANGE_DENOMINATOR;

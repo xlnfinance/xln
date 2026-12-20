@@ -316,7 +316,81 @@ fn commit_book_stage(
             })?,
         None => kernel.state.paybook.entries.clone(),
     };
-    finish_orderbook_stage(kernel, prepared, orderbook_results, scheduled_commands)?;
+    let local_hub = kernel.state.entity_id.trim().to_ascii_lowercase();
+    fn obj_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
+        let CanonicalValue::Object(fields) = value else {
+            return None;
+        };
+        fields
+            .iter()
+            .find_map(|(key, item)| (key == name).then_some(item))
+    }
+    fn text_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+        match obj_field(value, name)? {
+            CanonicalValue::String(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+    let cross_j_source_accounts = kernel
+        .state
+        .cross_jurisdiction_book_admissions
+        .as_ref()
+        .map(|admissions| {
+            admissions
+                .keyed_values()
+                .filter_map(|(_, admission)| {
+                    let route = obj_field(admission, "route")?;
+                    let source = obj_field(route, "source")?;
+                    let hub = text_field(source, "counterpartyEntityId")?;
+                    if !hub.trim().eq_ignore_ascii_case(&local_hub) {
+                        return None;
+                    }
+                    let user = text_field(source, "entityId")?.trim().to_ascii_lowercase();
+                    kernel.state.known_accounts.contains(&user).then_some(user)
+                })
+                .collect::<BTreeSet<_>>()
+        })
+        .unwrap_or_default();
+    let cross_j_views = if cross_j_source_accounts.is_empty() {
+        None
+    } else {
+        let mut views = accounts
+            .local_financial_views(
+                cross_j_source_accounts
+                    .iter()
+                    .map(|account| {
+                        Ok((
+                            account_id(account)?,
+                            xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                                dispute: true,
+                                ..Default::default()
+                            },
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, ResidentEntityError>>()?,
+            )?
+            .into_iter()
+            .map(|(account, view)| {
+                (
+                    account_text(account),
+                    crate::local_financial::LocalAccountFinancialView::from(view),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (account, mutation) in &kernel.account_envelope_mutations {
+            if let Some(view) = views.get_mut(account) {
+                mutation.project(view);
+            }
+        }
+        Some(views)
+    };
+    finish_orderbook_stage(
+        kernel,
+        prepared,
+        orderbook_results,
+        scheduled_commands,
+        cross_j_views.as_ref(),
+    )?;
     kernel.state.paybook.entries = updated;
     Ok(())
 }

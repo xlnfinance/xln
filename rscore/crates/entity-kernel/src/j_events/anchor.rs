@@ -85,13 +85,29 @@ impl Anchor {
         ]))
     }
 
-    fn check_local(&self, state: &EntityStateSlice) -> Result<()> {
+    fn check_local(
+        &self,
+        state: &EntityStateSlice,
+        authority: &EntityFrameAuthority,
+        has_active_account_locks_or_pulls: bool,
+    ) -> Result<()> {
+        if authority
+            .config
+            .jurisdiction
+            .as_ref()
+            .is_some_and(|jurisdiction| jurisdiction.field("registrationBlock").is_some())
+        {
+            return Err(invalid("J_ANCHOR_APPLY_REGISTRATION_BLOCK_SET"));
+        }
         if [&state.in_debts_by_token, &state.out_debts_by_token]
             .into_iter()
             .flatten()
             .any(|ledger| !ledger.is_empty())
         {
             return Err(invalid("J_ANCHOR_APPLY_DEBT_PRESENT"));
+        }
+        if has_active_account_locks_or_pulls {
+            return Err(invalid("J_ANCHOR_APPLY_ACCOUNT_LOCKS_OR_PULLS_PRESENT"));
         }
         if state.j_batch_state.as_ref().is_some_and(|batch| {
             batch.sent_batch.is_some()
@@ -118,8 +134,13 @@ impl Anchor {
 
     // Build the changed families off-state. A newer local nonce, for example,
     // can invalidate the post-fold root even when the signed input is valid.
-    fn install(mut self, state: &mut EntityStateSlice) -> Result<()> {
-        self.check_local(state)?;
+    fn install(
+        mut self,
+        state: &mut EntityStateSlice,
+        authority: &EntityFrameAuthority,
+        has_active_account_locks_or_pulls: bool,
+    ) -> Result<()> {
+        self.check_local(state, authority, has_active_account_locks_or_pulls)?;
         let proven = self
             .action
             .ok_or_else(|| invalid("J_ANCHOR_APPLY_ACTION_NONCE_UNPROVEN"))?;
@@ -195,9 +216,6 @@ pub fn apply_j_history_anchor_with_account_conditions(
     if authority.config.validators.len() != 1 {
         return Err(invalid("J_ANCHOR_SINGLE_SIGNER_ONLY"));
     }
-    if has_active_account_locks_or_pulls {
-        return Err(invalid("J_ANCHOR_APPLY_OPEN_CONDITION_PRESENT"));
-    }
     let anchor = Anchor::decode(state, &authority, &tx.wire_data)?;
     anchor.authenticate(state)?;
     if state.j_history_finality.is_some() {
@@ -206,6 +224,6 @@ pub fn apply_j_history_anchor_with_account_conditions(
         }
         return Err(invalid("J_ANCHOR_FINALITY_EXISTS"));
     }
-    anchor.install(state)?;
+    anchor.install(state, &authority, has_active_account_locks_or_pulls)?;
     Ok(true)
 }

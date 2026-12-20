@@ -189,9 +189,14 @@ const throwCriticalProposalFailure = (
   rejection: AccountTxRejection,
 ): void => {
   const reason = accountTxRejectionMessage(rejection);
-  // Upserts are user-authored proposals. Invalid amounts must be evicted with
-  // a typed rejection, not poison the Runtime before an honest tx can run.
-  if (tx.type === 'settle_transition' && tx.data.kind !== 'upsert') {
+  // Upserts and user-initiated clears are user-authored proposals. Invalid amounts
+  // or clears racing a peer hanko must be evicted with a typed rejection, not poison
+  // the Runtime before an honest tx can run.
+  if (
+    tx.type === 'settle_transition' &&
+    tx.data.kind !== 'upsert' &&
+    tx.data.kind !== 'clear'
+  ) {
     throw new Error(`SETTLEMENT_TRANSITION_PROPOSAL_FAILED:${tx.data.kind}:${reason}`);
   }
   // swap_resolve is emitted only by the deterministic matcher. Rejecting it

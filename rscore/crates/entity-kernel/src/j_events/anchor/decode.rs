@@ -117,9 +117,6 @@ impl Anchor {
             .jurisdiction
             .as_ref()
             .ok_or_else(|| invalid("J_ANCHOR_JURISDICTION_MISSING"))?;
-        if jurisdiction.field("registrationBlock").is_some() {
-            return Err(invalid("J_ANCHOR_REGISTERED_ENTITY"));
-        }
         budget(data)?;
         let chain = height(jurisdiction, "chainId")?;
         let depository = byte_field(jurisdiction, "depositoryAddress")?;
@@ -167,8 +164,13 @@ impl Anchor {
             return Err(invalid("J_ANCHOR_BOARD_RECORDS_INVALID"));
         };
         let mut board = CertifiedBoardState::empty(certified_board_stack_key(jurisdiction)?);
+        let mut seen_entities = std::collections::BTreeSet::new();
         for item in records {
-            board.put(record(item)?)?;
+            let parsed = record(item)?;
+            if !seen_entities.insert(parsed.entity_id) {
+                return Err(invalid("PROVEN_VALUES_BOARD_ENTITY_DUPLICATE"));
+            }
+            board.put(parsed)?;
         }
         Ok(Self {
             entity,

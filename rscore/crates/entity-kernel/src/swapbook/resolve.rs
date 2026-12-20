@@ -128,14 +128,19 @@ fn requantized_authorization(
         BigInt::from(0)
     };
     let max_fee = raw_max_fee.min(max_allowed_fee);
-    if max_fee < BigInt::from(0)
-        || max_fee > *next_want
-        || min_net_receive < BigInt::from(0)
-        || min_net_receive > *next_want
-        || &max_fee + &min_net_receive > *next_want
-    {
+    if max_fee < BigInt::from(0) || max_fee > *next_want {
         return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_OFFER_AMOUNT_INVALID",
+            code: "SWAP_NET_AUTH_MAX_FEE_INVALID",
+        });
+    }
+    if min_net_receive < BigInt::from(0) || min_net_receive > *next_want {
+        return Err(EntityKernelError::SwapRejected {
+            code: "SWAP_NET_AUTH_MIN_RECEIVE_INVALID",
+        });
+    }
+    if &max_fee + &min_net_receive > *next_want {
+        return Err(EntityKernelError::SwapRejected {
+            code: "SWAP_NET_AUTH_SUM_EXCEEDS_WANT",
         });
     }
     Ok((max_fee, min_net_receive))

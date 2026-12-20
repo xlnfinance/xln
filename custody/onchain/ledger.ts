@@ -99,8 +99,11 @@ const parseRecordedReserveTransfer = (eventKey: string, rawJson: string): Record
   ) {
     throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
   }
-  const nonce = BigInt(String(parsed['nonce'] ?? ''));
-  if (nonce < 0n) throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  const rawNonce = parsed['nonce'];
+  if (typeof rawNonce !== 'string' || !/^\d+$/.test(rawNonce)) {
+    throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  }
+  const nonce = BigInt(rawNonce);
   return {
     eventKey,
     chainId,

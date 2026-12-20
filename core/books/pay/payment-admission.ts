@@ -3,7 +3,7 @@ import { mutualHubCapacity } from '../../pathfinding/capacity';
 import { sameAccountStateDomain } from '../../account/commitment/state-root';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { deriveDelta } from '../../account/utils';
-import { queuedTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
+import { outboundDebit, queuedTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
 import type { AccountStateDomain, AccountTx } from '../../types/account';
 import { HTLC, LIMITS, TOKENS } from '../../config/constants';
 import {
@@ -467,10 +467,11 @@ export const validatePreparedHtlcPayment = (
   const committedCapacity = delta ? deriveDelta(delta, iAmLeft).outCapacity : 0n;
   const pendingOutbound = account.pendingFrame ? account.pendingFrame.accountTxs : [];
   const uncommittedTxs = [...pendingOutbound, ...(account.mempool ?? []), ...stagedAccountTxs(prepared.nextHopEntityId)];
+  const hasUnboundedDebit = uncommittedTxs.some(candidate => outboundDebit(account, candidate) === 'all');
   const uncommittedDebit = uncommittedTxs.length > 0
     ? queuedTokenDebit(account, uncommittedTxs, prepared.tokenId, iAmLeft)
     : 0n;
-  if (!delta || committedCapacity - uncommittedDebit < prepared.senderLockAmount) {
+  if (!delta || hasUnboundedDebit || committedCapacity - uncommittedDebit < prepared.senderLockAmount) {
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
   }
   return prepared;

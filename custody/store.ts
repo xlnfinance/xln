@@ -315,7 +315,8 @@ export class CustodyStore {
 
   openWalletSession(runtimeId: string, token: string, entityId?: string): SessionRecord {
     if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('INVALID_RUNTIME');
-    return this.db
+    let evictedTokens: string[] = [];
+    const session = this.db
       .transaction(() => {
         const owner = this.db
           .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
@@ -325,16 +326,21 @@ export class CustodyStore {
           if (this.userExists(userId)) throw new Error('ACCOUNT_ALREADY_EXISTS');
           this.db.run('INSERT INTO wallet_owners(runtime_id,user_id) VALUES (?,?)', [runtimeId, userId]);
         }
-        this.db.run('DELETE FROM sessions WHERE user_id=?', [userId]);
-        const session = this.createSession(token, userId);
+        evictedTokens = this.db
+          .query<{ token: string }, [string]>('DELETE FROM sessions WHERE user_id=? RETURNING token')
+          .all(userId)
+          .map(row => row.token);
+        const created = this.createSession(token, userId);
         if (entityId) {
           this.db.run('UPDATE sessions SET entity_id=? WHERE token=?', [entityId, token]);
-          session.entityId = entityId;
+          created.entityId = entityId;
           this.approveDestination(userId, { network: 'XLN', address: entityId, memo: '' }, 'login');
         }
-        return session;
+        return created;
       })
       .immediate();
+    this.notifySessionsDeleted(evictedTokens);
+    return session;
   }
 
   /** `proof` is what the owner's wallet signed; the operator can show it in a dispute. */
@@ -406,11 +412,17 @@ export class CustodyStore {
     });
   }
 
+  private notifySessionsDeleted(tokens: readonly string[]): void {
+    for (const token of tokens) {
+      const listeners = this.sessionLogoutListeners.get(token);
+      if (!listeners) continue;
+      for (const listener of [...listeners]) listener();
+    }
+  }
+
   deleteSession(token: string): void {
     this.db.run('DELETE FROM sessions WHERE token=?', [token]);
-    const listeners = this.sessionLogoutListeners.get(token);
-    if (!listeners) return;
-    for (const listener of [...listeners]) listener();
+    this.notifySessionsDeleted([token]);
   }
 
   moveAvailable(userId: string, tokenId: number, delta: bigint): void {
@@ -449,14 +461,19 @@ export class CustodyStore {
     const insertSession = this.db.query(
       'INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)',
     );
+    let expiredTokens: string[] = [];
     this.db.transaction(() => {
       // Login expiry only removes the short-lived row. wallet_owners and its ledger persist.
-      this.db.run('DELETE FROM sessions WHERE created_at <= ?', [createdAt - SESSION_SECONDS * 1000]);
+      expiredTokens = this.db
+        .query<{ token: string }, [number]>('DELETE FROM sessions WHERE created_at <= ? RETURNING token')
+        .all(createdAt - SESSION_SECONDS * 1000)
+        .map(row => row.token);
       if ((countSessions.get()?.count ?? 0) >= this.maxSessions) {
         throw new Error('CUSTODY_SESSION_CAPACITY_REACHED');
       }
       insertSession.run(token, userId, createdAt);
     })();
+    this.notifySessionsDeleted(expiredTokens);
     return { token, userId, createdAt, lastSeenAt: createdAt };
   }
 

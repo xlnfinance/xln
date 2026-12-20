@@ -163,7 +163,8 @@ const pendingLeaderTimeout = (
 
 const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
-  if (!isReplicaProposalLeader(replica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
+  const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
+  if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
   let next = Math.min(leaderTimeout, earliestDerivedDeadline(replica.state) ?? Infinity);
   for (const hook of replica.state.crontabState?.hooks?.values() ?? []) {
     next = Math.min(next, hook.triggerAt);
@@ -269,7 +270,8 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     if (!replica || queued.has(key)) continue;
     const leaderTimeout = pendingLeaderTimeout(env, replica);
     const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
-    if (!timedOut && !isReplicaProposalLeader(replica)) {
+    const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
+    if (!timedOut && !isReplicaProposalLeader(authorityReplica)) {
       refreshReplica(env, replica);
       continue;
     }

@@ -155,8 +155,12 @@ impl CanonicalValue {
     }
 }
 
+const MAX_RLP_DEPTH: usize = 128;
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValueEncodingError {
+    #[error("ACCOUNT_STATE_RLP_DEPTH_EXCEEDED:{0}")]
+    DepthExceeded(usize),
     #[error("ACCOUNT_STATE_RLP_NON_SAFE_INTEGER:{0}")]
     NonSafeInteger(String),
     #[error("ACCOUNT_STATE_RLP_DUPLICATE_OBJECT_KEY:{0}")]
@@ -203,12 +207,15 @@ fn magnitude_bytes(value: &BigInt) -> (u8, Vec<u8>) {
     (u8::from(sign == Sign::Minus), magnitude)
 }
 
-fn encode_map(entries: &[(CanonicalValue, CanonicalValue)]) -> Result<Vec<u8>, ValueEncodingError> {
+fn encode_map(
+    entries: &[(CanonicalValue, CanonicalValue)],
+    depth: usize,
+) -> Result<Vec<u8>, ValueEncodingError> {
     let mut encoded = Vec::with_capacity(entries.len());
     for (key, value) in entries {
         encoded.push((
-            encode_account_state_value(key)?,
-            encode_account_state_value(value)?,
+            encode_account_state_value_at(key, depth + 1)?,
+            encode_account_state_value_at(value, depth + 1)?,
         ));
     }
     encoded.sort_unstable_by(|left, right| left.0.cmp(&right.0));
@@ -223,10 +230,10 @@ fn encode_map(entries: &[(CanonicalValue, CanonicalValue)]) -> Result<Vec<u8>, V
     Ok(encode_list(&children)?)
 }
 
-fn encode_set(entries: &[CanonicalValue]) -> Result<Vec<u8>, ValueEncodingError> {
+fn encode_set(entries: &[CanonicalValue], depth: usize) -> Result<Vec<u8>, ValueEncodingError> {
     let mut encoded = entries
         .iter()
-        .map(encode_account_state_value)
+        .map(|entry| encode_account_state_value_at(entry, depth + 1))
         .collect::<Result<Vec<_>, _>>()?;
     encoded.sort_unstable();
     if encoded.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -238,7 +245,10 @@ fn encode_set(entries: &[CanonicalValue]) -> Result<Vec<u8>, ValueEncodingError>
     Ok(encode_list(&children)?)
 }
 
-fn encode_object(entries: &[(String, CanonicalValue)]) -> Result<Vec<u8>, ValueEncodingError> {
+fn encode_object(
+    entries: &[(String, CanonicalValue)],
+    depth: usize,
+) -> Result<Vec<u8>, ValueEncodingError> {
     let mut ordered = entries.iter().collect::<Vec<_>>();
     ordered.sort_unstable_by(|left, right| cmp_utf16(&left.0, &right.0));
     for pair in ordered.windows(2) {
@@ -251,7 +261,7 @@ fn encode_object(entries: &[(String, CanonicalValue)]) -> Result<Vec<u8>, ValueE
     for (key, value) in ordered {
         children.push(encode_list(&[
             text(key)?,
-            encode_account_state_value(value)?,
+            encode_account_state_value_at(value, depth + 1)?,
         ])?);
     }
     Ok(encode_list(&children)?)
@@ -266,6 +276,17 @@ pub fn write_account_state_value(
     writer: &mut RlpWriter,
     value: &CanonicalValue,
 ) -> Result<(), ValueEncodingError> {
+    write_account_state_value_at(writer, value, 0)
+}
+
+fn write_account_state_value_at(
+    writer: &mut RlpWriter,
+    value: &CanonicalValue,
+    depth: usize,
+) -> Result<(), ValueEncodingError> {
+    if depth > MAX_RLP_DEPTH {
+        return Err(ValueEncodingError::DepthExceeded(depth));
+    }
     match value {
         CanonicalValue::Null => write_scalar(writer, "null", |_| Ok(())),
         CanonicalValue::Bool(flag) => write_scalar(writer, "bool", |writer| {
@@ -291,7 +312,7 @@ pub fn write_account_state_value(
         }),
         CanonicalValue::Array(entries) => write_scalar(writer, "array", |writer| {
             for entry in entries {
-                write_account_state_value(writer, entry)?;
+                write_account_state_value_at(writer, entry, depth + 1)?;
             }
             Ok(())
         }),
@@ -310,24 +331,25 @@ pub fn write_account_state_value(
                 for (key, value) in ordered {
                     let mark = writer.open_list();
                     writer.push_payload(key.as_bytes())?;
-                    write_account_state_value(writer, value)?;
+                    write_account_state_value_at(writer, value, depth + 1)?;
                     writer.close_list(mark)?;
                 }
                 Ok(())
             })
         }
-        CanonicalValue::Map(entries) => write_map(writer, entries),
-        CanonicalValue::Set(entries) => write_set(writer, entries),
+        CanonicalValue::Map(entries) => write_map(writer, entries, depth),
+        CanonicalValue::Set(entries) => write_set(writer, entries, depth),
     }
 }
 
 fn write_map(
     writer: &mut RlpWriter,
     entries: &[(CanonicalValue, CanonicalValue)],
+    depth: usize,
 ) -> Result<(), ValueEncodingError> {
     let mut ordered = entries
         .iter()
-        .map(|(key, value)| Ok((encode_account_state_value(key)?, value)))
+        .map(|(key, value)| Ok((encode_account_state_value_at(key, depth + 1)?, value)))
         .collect::<Result<Vec<_>, ValueEncodingError>>()?;
     ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -337,17 +359,21 @@ fn write_map(
         for (key, value) in ordered {
             let mark = writer.open_list();
             writer.push_encoded(&key);
-            write_account_state_value(writer, value)?;
+            write_account_state_value_at(writer, value, depth + 1)?;
             writer.close_list(mark)?;
         }
         Ok(())
     })
 }
 
-fn write_set(writer: &mut RlpWriter, entries: &[CanonicalValue]) -> Result<(), ValueEncodingError> {
+fn write_set(
+    writer: &mut RlpWriter,
+    entries: &[CanonicalValue],
+    depth: usize,
+) -> Result<(), ValueEncodingError> {
     let mut ordered = entries
         .iter()
-        .map(encode_account_state_value)
+        .map(|entry| encode_account_state_value_at(entry, depth + 1))
         .collect::<Result<Vec<_>, _>>()?;
     ordered.sort_unstable();
     if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -373,6 +399,16 @@ fn write_scalar(
 }
 
 pub fn encode_account_state_value(value: &CanonicalValue) -> Result<Vec<u8>, ValueEncodingError> {
+    encode_account_state_value_at(value, 0)
+}
+
+fn encode_account_state_value_at(
+    value: &CanonicalValue,
+    depth: usize,
+) -> Result<Vec<u8>, ValueEncodingError> {
+    if depth > MAX_RLP_DEPTH {
+        return Err(ValueEncodingError::DepthExceeded(depth));
+    }
     match value {
         CanonicalValue::Null => Ok(scalar("null", &[])?),
         CanonicalValue::Bool(value) => Ok(scalar("bool", &[byte(u8::from(*value))?])?),
@@ -391,14 +427,14 @@ pub fn encode_account_state_value(value: &CanonicalValue) -> Result<Vec<u8>, Val
             children.extend(
                 entries
                     .iter()
-                    .map(encode_account_state_value)
+                    .map(|entry| encode_account_state_value_at(entry, depth + 1))
                     .collect::<Result<Vec<_>, _>>()?,
             );
             Ok(encode_list(&children)?)
         }
-        CanonicalValue::Map(entries) => encode_map(entries),
-        CanonicalValue::Set(entries) => encode_set(entries),
-        CanonicalValue::Object(entries) => encode_object(entries),
+        CanonicalValue::Map(entries) => encode_map(entries, depth),
+        CanonicalValue::Set(entries) => encode_set(entries, depth),
+        CanonicalValue::Object(entries) => encode_object(entries, depth),
     }
 }
 

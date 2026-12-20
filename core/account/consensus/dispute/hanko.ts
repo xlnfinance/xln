@@ -132,7 +132,7 @@ export const validateCounterpartyDisputeHanko = async (
     || !/^0x[0-9a-fA-F]{64}$/.test(disputeHanko.proofBodyHash)
     || !Number.isSafeInteger(disputeHanko.proofNonce)
     || disputeHanko.proofNonce < 0
-    || disputeHanko.proofNonce >= Number.MAX_SAFE_INTEGER
+    || disputeHanko.proofNonce >= Number.MAX_SAFE_INTEGER - 1
     || typeof disputeHanko.proposerIsLeft !== 'boolean'
   ) {
     throw new AccountInputEvidenceError(
@@ -144,7 +144,10 @@ export const validateCounterpartyDisputeHanko = async (
   // Every later proof and settlement nonce of ours goes above this one. A peer
   // free to name any nonce would spend the whole range with one message, and the
   // next frame, even one without a proof, would halt the Runtime.
-  const highestNonce = getMinimumSafeSettlementNonce(account) + MAX_PEER_PROOF_NONCE_STEP;
+  const highestNonce = Math.min(
+    Number.MAX_SAFE_INTEGER - 2,
+    getMinimumSafeSettlementNonce(account) + MAX_PEER_PROOF_NONCE_STEP,
+  );
   if (disputeHanko.proofNonce > highestNonce) {
     throw new AccountInputEvidenceError(
       'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
