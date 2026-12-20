@@ -358,6 +358,12 @@ const handleHello = (context: RelayRouteContext): boolean => {
     return true;
   }
   rememberSocketRuntimeId(ws, fromKey);
+  const ack = send(ws, serializeWsMessage({ type: 'hello_ack', to: fromKey }));
+  if (classifyWebSocketSendResult(ack) === 'dropped') {
+    forgetRelaySocketRuntimeId(store, ws);
+    ws.close?.(1013, 'relay-busy');
+    return true;
+  }
   ws.data?.relaySlot?.activate();
   pushDebugEvent(store, {
     event: 'hello',
@@ -367,7 +373,6 @@ const handleHello = (context: RelayRouteContext): boolean => {
     status: 'connected',
     details: { traceId },
   });
-  send(ws, serializeWsMessage({ type: 'hello_ack', to: fromKey }));
   notifyMissedRelayWaiters(store, fromKey, send);
   return true;
 };

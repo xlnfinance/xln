@@ -95,7 +95,7 @@ impl InboundSessionTable {
 }
 
 /// Keep one atomic count and latch. A peak followed by a partial drain between
-/// accepts must still pause handshakes, even with several concurrent reactors.
+/// accepts must still pause new peers, even with several concurrent reactors.
 pub(super) struct PendingBatches {
     state: AtomicU64,
     pause_at: u64,

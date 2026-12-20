@@ -192,6 +192,24 @@ const buildJurisdictionAnnouncement = (
   stablecoin: { symbol: 'USDT', address: `0x${'09'.repeat(20)}`, tokenId: 1, decimals: 6 },
 }, getBytes(JURISDICTION_SIGNER_KEY), scope === 'official' ? JURISDICTION_SIGNER : undefined);
 
+test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted', async () => {
+  const store = createRelayStore('test');
+  const id = RUNTIME_A.toLowerCase();
+  store.missedRelayTargets.set(id, new Set([RUNTIME_B.toLowerCase()]));
+  const closed: number[] = [];
+  const socket = { send: () => 0, close: (code?: number) => { closed.push(code ?? 0); } };
+  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => 0 };
+  await relayRoute(config, socket, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  expect(closed).toEqual([1013]);
+  expect(store.clients.has(id)).toBe(false);
+  expect(store.missedRelayTargets.has(id)).toBe(true);
+
+  const next = { send: () => -1 };
+  await relayRoute({ ...config, send: next.send }, next, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  expect(store.clients.get(id)?.ws).toBe(next);
+  expect(store.missedRelayTargets.has(id)).toBe(false);
+});
+
 describe('relay-router gossip fanout', () => {
   test('rejects oversized gossip before signature verification and closes the session', async () => {
     const store = createRelayStore(SERVER_RUNTIME_ID);
