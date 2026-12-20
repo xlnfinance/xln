@@ -100,7 +100,8 @@ const encodeRlpNode = (node: RlpNode): Uint8Array => {
   return encodeRlpPayload(concatBytes(children, payloadLength), true);
 };
 
-const TEXT_MEMO_MAX_LENGTH = 64;
+// Include 0x-prefixed 32-byte identifiers shared by many leaves.
+const TEXT_MEMO_MAX_LENGTH = 66;
 const TEXT_MEMO_MAX = 8192;
 const textMemo = new Map<string, Uint8Array>();
 const encodeText = (value: string): Uint8Array => {
@@ -319,7 +320,11 @@ const writeAccountStateValue = (w: RlpWriter, value: unknown, seen: Set<object> 
       });
       return;
     case 'string':
-      w.list(() => { w.bytes(TYPE_TAGS.string); w.bytes(encodeText(value)); });
+      w.list(() => {
+        w.bytes(TYPE_TAGS.string);
+        if (value.length > TEXT_MEMO_MAX_LENGTH) w.payload(utf8Bytes(value));
+        else w.bytes(encodeText(value));
+      });
       return;
     case 'object':
       break;

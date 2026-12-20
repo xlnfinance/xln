@@ -6,6 +6,13 @@ import {
 } from '../../../../account/commitment/account-state-value';
 
 describe('canonical account RLP state-value safety (Board 6.4)', () => {
+  test('text writes agree with the independent RLP encoder across both byte and cache boundaries', () => {
+    for (const size of [1, 55, 56, 64, 65, 66, 67, 255, 256, 1024]) {
+      const value = ['a'.repeat(size), 'ю'.repeat(size), '🚀'.repeat(size)];
+      expect(encodeAccountStateValue(value)).toEqual(encodeAccountStateValueOracle(value));
+    }
+  });
+
   test('normalizes -0 to 0 identically across fast writer and oracle', () => {
     expect(encodeAccountStateValue(-0)).toEqual(encodeAccountStateValue(0));
     expect(encodeAccountStateValue(-0)).toEqual(encodeAccountStateValueOracle(0));
