@@ -39,7 +39,7 @@ const freshSample = (pair: HubPairHealth, stackId: string, now: number) => {
       !Number.isSafeInteger(sample.asOfMs) || sample.asOfMs <= 0 || sample.asOfMs > now || now - sample.asOfMs > 30_000 ||
       !Number.isSafeInteger(sample.decimals) || sample.decimals < 0 || sample.decimals > 255 ||
       !validAmount(pair.grantedByMe) || !validAmount(pair.grantedByPeer) || !validAmount(sample.collateral) ||
-      !validAmount(sample.ondelta, true) || !validAmount(sample.offdelta, true)) return;
+      !validAmount(sample.ondelta, true) || !validAmount(sample.offdelta, true)) return undefined;
   const offdelta = BigInt(sample.offdelta);
   return roundTestnetOffdelta(offdelta, sample.decimals) === offdelta ? sample : undefined;
 };
