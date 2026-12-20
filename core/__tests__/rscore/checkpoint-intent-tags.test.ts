@@ -18,6 +18,6 @@ test('retired revolving-credit and unknown intent tags are rejected', () => {
 
 test('both pre-integration tag-7 histories are rejected at the canonical storage boundary', () => {
   expect(() => assertStorageSchemaVersion(5, 'storage-head'))
-    .toThrow('STORAGE_SCHEMA_MISMATCH:stored=5:current=7:boundary=storage-head');
-  expect(assertStorageSchemaVersion(7, 'storage-head')).toBe(7);
+    .toThrow('STORAGE_SCHEMA_MISMATCH:stored=5:current=8:boundary=storage-head');
+  expect(assertStorageSchemaVersion(8, 'storage-head')).toBe(8);
 });

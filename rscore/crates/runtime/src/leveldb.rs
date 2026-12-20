@@ -41,7 +41,6 @@ const ENTITY_CONTEXT_GOSSIP_PROFILE_DIGESTS: u8 = 5;
 const ENTITY_CONTEXT_HTLC_ENTRY_DIGESTS: u8 = 6;
 const ENTITY_CONTEXT_HTLC_ORIGINATED_DIGESTS: u8 = 7;
 const ENTITY_CONTEXT_PEER_ASSERTION_DIGESTS: u8 = 8;
-const KEY_RUNTIME_OUTPUT_ROW: u8 = 0x13;
 const KEY_HEAD: &[u8] = &[0x20];
 const CHUNK_BYTES: usize = 9_000;
 #[cfg(test)]
@@ -77,6 +76,8 @@ pub enum RuntimeLevelDbError {
 
 pub struct RuntimeWalReader {
     database: DB,
+    /// Outbox index of the last height read from this store.
+    output_index: Option<crate::storage::outbox_index::OutputIndex>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +97,10 @@ impl RuntimeWalReader {
             ..Options::default()
         };
         DB::open(path, options)
-            .map(|database| Self { database })
+            .map(|database| Self {
+                database,
+                output_index: None,
+            })
             .map_err(|error| RuntimeLevelDbError::Open(error.to_string()))
     }
 
@@ -319,8 +323,8 @@ impl RuntimeWalReader {
         concrete_wal_source_from_raw(raw)
     }
 
-    /// Every LevelDB row one Runtime WAL frame needs, read without any parse,
-    /// hash or digest work. `concrete_wal_source_from_raw` runs the exact
+    /// Every LevelDB row one Runtime WAL frame needs, read without frame
+    /// parse, hash or digest work; only the small outbox index is decoded. `concrete_wal_source_from_raw` runs the exact
     /// verification `concrete_wal_source` always ran, so a caller may move
     /// that CPU-heavy half onto a decode thread while this reader stays on
     /// its own thread.
@@ -330,23 +334,7 @@ impl RuntimeWalReader {
     ) -> Result<RawConcreteWalRows, RuntimeLevelDbError> {
         let frame_bytes = self.required_bounded_bytes(&frame_key(height))?;
         let context_rows = self.entity_context_rows_reassembled(height)?;
-        let mut output_prefix = [0_u8; 9];
-        output_prefix[0] = KEY_RUNTIME_OUTPUT_ROW;
-        output_prefix[1..9].copy_from_slice(&height.to_be_bytes());
-        let mut output_rows = Vec::new();
-        for (index, (key, value)) in self.prefixed_rows(&output_prefix)?.into_iter().enumerate() {
-            let expected_index = u32::try_from(index)
-                .map_err(|_| RuntimeLevelDbError::Output(format!("OUTPUT_INDEX:{index}")))?;
-            if key.len() != 13 || key[9..13] != expected_index.to_be_bytes() {
-                return Err(RuntimeLevelDbError::Output(format!(
-                    "OUTPUT_ROW_ORDER:{height}:{index}"
-                )));
-            }
-            // An output row of 10 KB or more is a bounded-value manifest whose
-            // payload lives in 0x11 chunk rows outside this prefix; the outbox
-            // digest binds the payload bytes, never the manifest.
-            output_rows.push(self.bounded_bytes_from_owner(&key, value)?);
-        }
+        let output_rows = self.runtime_output_rows(height)?;
         Ok(RawConcreteWalRows {
             height,
             frame_bytes,
@@ -1287,6 +1275,9 @@ mod tests {
         wal_database
             .put(&frame_key(100), &frame)
             .expect("frame row");
+        for (key, value) in crate::storage::outbox_index::first_frame_output_rows(100, &[]) {
+            wal_database.put(&key, &value).expect("outbox index row");
+        }
         wal_database
             .put(KEY_HEAD, &head_bytes(100, 100, 100))
             .expect("HEAD row");
@@ -1324,9 +1315,11 @@ mod tests {
         (
             RuntimeWalReader {
                 database: wal_database,
+                output_index: None,
             },
             RuntimeWalReader {
                 database: state_database,
+                output_index: None,
             },
             wal_path,
             state_path,
@@ -1465,9 +1458,12 @@ mod tests {
         } else {
             output
         };
-        let mut output_key = [0_u8; 13];
-        output_key[0] = KEY_RUNTIME_OUTPUT_ROW;
-        output_key[1..9].copy_from_slice(&7_u64.to_be_bytes());
+        let outbox_rows =
+            crate::storage::outbox_index::first_frame_output_rows(7, std::slice::from_ref(&output));
+        let [(index_key, index_row), (output_key, _)] = outbox_rows.as_slice() else {
+            panic!("one index row and one body row");
+        };
+        database.put(index_key, index_row).expect("index row");
         if matches!(corruption, WalCorruption::BoundedOutputRow) {
             assert!(output.len() >= MAX_RUNTIME_OUTPUT_PAYLOAD_BYTES);
             let chunk_count = output.len().div_ceil(CHUNK_BYTES);
@@ -1479,16 +1475,22 @@ mod tests {
                 "digest": format!("0x{}", hex(&Sha256::digest(&output))),
             }))
             .expect("manifest");
-            database.put(&output_key, &manifest).expect("manifest row");
+            database.put(output_key, &manifest).expect("manifest row");
             for (index, chunk) in output.chunks(CHUNK_BYTES).enumerate() {
-                let key = chunk_key(&output_key, u32::try_from(index).expect("chunk index"))
+                let key = chunk_key(output_key, u32::try_from(index).expect("chunk index"))
                     .expect("chunk key");
                 database.put(&key, chunk).expect("chunk row");
             }
         } else {
-            database.put(&output_key, &output).expect("output row");
+            database.put(output_key, &output).expect("output row");
         }
-        (RuntimeWalReader { database }, path)
+        (
+            RuntimeWalReader {
+                database,
+                output_index: None,
+            },
+            path,
+        )
     }
 
     #[test]

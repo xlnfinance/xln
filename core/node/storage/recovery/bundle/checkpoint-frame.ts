@@ -1,7 +1,7 @@
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { decodeRoutedEntityInput } from '../../../../runtime/delivery/topology/routing-validation';
 import type { RuntimeReplica } from '../../../../runtime/types';
-import { prepareRuntimeOutputRows } from '../../wal/outbox-payload';
+import { computeRuntimeOutputCommitment } from '../../wal/outbox-payload';
 import type { PersistedFrameJournal } from '../../types';
 import { verifyPersistedFrameState } from '../verify';
 import type { RuntimeRecoveryBundleV1 } from './types';
@@ -31,7 +31,7 @@ export const requireRecoveryCheckpointFrame = (bundle: SnapshotFrameBundle): Per
   const outputs = frame.runtimeOutputs ?? [];
   if (!Array.isArray(outputs)) throw new Error('RECOVERY_BUNDLE_CHECKPOINT_OUTBOX_INVALID');
   outputs.forEach(decodeRoutedEntityInput);
-  const { commitment } = prepareRuntimeOutputRows(frame.height, outputs);
+  const commitment = computeRuntimeOutputCommitment(outputs);
   if (commitment.count !== frame.runtimeOutputCount || commitment.digest !== frame.runtimeOutputsDigest) {
     throw new Error('RECOVERY_BUNDLE_CHECKPOINT_OUTBOX_DIGEST_MISMATCH');
   }

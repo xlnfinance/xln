@@ -1,8 +1,8 @@
 //! Native single-Entity Runtime persistence.
 //!
 //! The sole commit point is one LevelDB batch followed by real filesystem
-//! `sync_all`. Exact RuntimeFrame bytes, flat outbox rows, checkpoint path
-//! changes and HEAD share that boundary. A caller may publish outputs only
+//! `sync_all`. Exact RuntimeFrame bytes, the outbox index with its new
+//! bodies, checkpoint path changes and HEAD share that boundary. A caller may publish outputs only
 //! from the returned [`DurableRuntimeFrame`].
 
 mod bounded;
@@ -47,9 +47,9 @@ pub use types::{
 
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-/// TS wal/outbox-payload.ts counts all logical rows after retention and
-/// deduplication. Live admission and publisher RAM have separate budgets.
-pub(crate) const MAX_OUTPUT_ROWS: usize = 20_000;
+/// The outbox digest and index encode the count as u32, as in TS
+/// wal/outbox-payload.ts.
+pub(crate) const MAX_OUTPUT_ROWS: usize = u32::MAX as usize;
 
 #[derive(Debug, Error)]
 pub enum NativeStorageError {
@@ -85,6 +85,8 @@ pub enum NativeStorageError {
     OutputBytes(usize),
     #[error("RRS_STORAGE_OUTPUT_DIGEST:{0}")]
     OutputDigest(u64),
+    #[error("RRS_STORAGE_OUTPUT_INDEX:{0}")]
+    OutputIndex(String),
     #[error("RRS_STORAGE_DURABLE_TOKEN:{0}")]
     DurableToken(u64),
     #[error("RRS_STORAGE_NOT_DURABLE:{0}")]
@@ -125,3 +127,9 @@ pub enum NativeStorageError {
 
 #[cfg(test)]
 mod tests;
+
+impl From<super::outbox_index::OutputIndexError> for NativeStorageError {
+    fn from(error: super::outbox_index::OutputIndexError) -> Self {
+        Self::OutputIndex(error.0)
+    }
+}

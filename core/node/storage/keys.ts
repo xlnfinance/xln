@@ -10,9 +10,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 7 rejects Books committed under the shorter pre-256-bit root, which would otherwise
-// fail deep inside recovery instead of at the door.
-export const STORAGE_SCHEMA_VERSION = 7;
+// Version 8 stores each Runtime outbox body once and an ordered index per frame. A store
+// with the earlier per-frame outbox rows is rejected at the door.
+export const STORAGE_SCHEMA_VERSION = 8;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,
@@ -71,14 +71,16 @@ export {
   keyBoundedValueChunkOwnerRange,
 } from './codec/bounded-key';
 export const KEY_SNAPSHOT_MANIFEST = 0x12;
-/** Flat Runtime outbox row keyed by permanent `(height, outputIndex)`. */
-export const KEY_RUNTIME_OUTPUT_ROW = 0x13;
+/** Ordered outbox index of one Runtime frame, keyed by `height`. */
+export const KEY_RUNTIME_OUTPUT_INDEX = 0x13;
 /** Entity replay-context row at a permanent `(height, replica, kind, index)` path. */
 export const KEY_ENTITY_CONTEXT_PAYLOAD = 0x14;
 /** Latest Runtime checkpoint Patricia branch at its permanent packed path. */
 export const KEY_RUNTIME_MACHINE_BRANCH = 0x15;
 /** Latest Runtime checkpoint Patricia leaf at its permanent protocol-key path. */
 export const KEY_RUNTIME_MACHINE_LEAF = 0x16;
+/** Runtime outbox body, written once under `(storedHeight, sha256)`. */
+export const KEY_RUNTIME_OUTPUT_BODY = 0x1a;
 /** Exact Rust Account-authority checkpoint token, one per owning Entity. */
 const KEY_RSCORE_CHECKPOINT = 0x17;
 /** Exact Rust Account header/consensus sidecar, one per bilateral Account. */
@@ -192,22 +194,15 @@ export const keyFrame = (height: number): Buffer => Buffer.concat([Buffer.from([
 
 export const keySnapshotManifest = (height: number): Buffer => Buffer.concat([Buffer.from([KEY_SNAPSHOT_MANIFEST]), encodeHeight(height)]);
 
-export const keyRuntimeOutputRow = (height: number, outputIndex: number): Buffer => {
-  if (!Number.isSafeInteger(outputIndex) || outputIndex < 0 || outputIndex > 0xffff_ffff) {
-    throw new Error(`STORAGE_RUNTIME_OUTPUT_INDEX_INVALID:${String(outputIndex)}`);
-  }
-  const index = Buffer.allocUnsafe(4);
-  index.writeUInt32BE(outputIndex);
-  return Buffer.concat([Buffer.from([KEY_RUNTIME_OUTPUT_ROW]), encodeHeight(height), index]);
-};
+export const keyRuntimeOutputIndex = (height: number): Buffer =>
+  Buffer.concat([Buffer.from([KEY_RUNTIME_OUTPUT_INDEX]), encodeHeight(height)]);
 
-export const parseRuntimeOutputRowKey = (
-  key: Buffer,
-): Readonly<{ height: number; outputIndex: number }> => {
-  if (key.byteLength !== 13 || key[0] !== KEY_RUNTIME_OUTPUT_ROW) {
-    throw new Error(`STORAGE_RUNTIME_OUTPUT_KEY_INVALID:${key.toString('hex')}`);
-  }
-  return { height: decodeHeight(key), outputIndex: key.readUInt32BE(9) };
+/** A body lives at the height that first stored it and its position in that frame's outbox. */
+export const keyRuntimeOutputBody = (storedHeight: number, position: number): Buffer => {
+  const key = Buffer.alloc(13, KEY_RUNTIME_OUTPUT_BODY);
+  encodeHeight(storedHeight).copy(key, 1);
+  key.writeUInt32BE(position, 9);
+  return key;
 };
 
 export type EntityContextPayloadPathKind =

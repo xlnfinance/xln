@@ -45,7 +45,8 @@ import {
   KEY_HEAD,
   KEY_RUNTIME_MACHINE_LEAF,
   keyFrame,
-  keyRuntimeOutputRow,
+  keyRuntimeOutputBody,
+  keyRuntimeOutputIndex,
   keyEntityContextPayload,
   keyLiveEntity,
   keyLiveEntityField,
@@ -54,6 +55,7 @@ import {
   keySnapshotManifest,
   keySnapshotReplicaMeta,
 } from '../../../node/storage/keys';
+import { readRuntimeOutputIndex } from '../../../node/storage/wal/outbox-payload';
 import { validateStorageFrameRecordValue } from '../../../node/storage/schema/authoritative-schema';
 import { readHltWalFrames } from '../../../scripts/operations/hlt/replay/recording-wal';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
@@ -309,7 +311,8 @@ describe('storage frame journal retention', () => {
 
     // Direct WAL history still verifies every ordered output. Losing the ACK
     // row must reject, never turn a committed frame into incomplete history.
-    await getRuntimeWalDb(env).del(keyRuntimeOutputRow(3, 0));
+    const [ackRef] = (await readRuntimeOutputIndex(getRuntimeWalDb(env), 3))!.refs;
+    await getRuntimeWalDb(env).del(keyRuntimeOutputBody(ackRef!.storedHeight, ackRef!.position));
     await expect(readPersistedAccountFrameHistoryRecords(env, user, hub, 10)).rejects.toThrow(
       'STORAGE_RUNTIME_OUTPUT_ROW_MISSING:3:0',
     );
@@ -1317,7 +1320,7 @@ describe('storage frame journal retention', () => {
     expect(rawFrame.runtimeOutputsDigest).toMatch(/^0x[0-9a-f]{64}$/);
     expect(await readRawOrNull(
       getRuntimeWalDb(env),
-      keyRuntimeOutputRow(rawFrame.height, 0),
+      keyRuntimeOutputIndex(rawFrame.height),
     )).toBeTruthy();
     for (const replicaId of rawFrame.entityContextRefs?.keys() ?? []) {
       expect(await readRawOrNull(

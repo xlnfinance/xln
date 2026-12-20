@@ -210,6 +210,7 @@ export const prepareBoundedStorageValueMutation = async (
 ): Promise<Readonly<{
   puts: readonly BoundedStorageRow[];
   dels: readonly Buffer[];
+  removedBytes: number;
 }>> => {
   const previous = await prepareBoundedStorageDelete(db, ownerKey);
   const puts = encodedValue === null
@@ -217,7 +218,7 @@ export const prepareBoundedStorageValueMutation = async (
     : prepareBoundedStorageValueRows(ownerKey, encodedValue);
   const replacementKeys = new Set(puts.map(row => row.key.toString('hex')));
   const dels = (previous?.keys ?? []).filter(key => !replacementKeys.has(key.toString('hex')));
-  return { puts, dels };
+  return { puts, dels, removedBytes: previous?.removedBytes ?? 0 };
 };
 
 /**

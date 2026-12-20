@@ -34,7 +34,7 @@ base and every frame and payload needed from that height through H.
 - `index.ts` writes the WAL and materialized graph, then publishes verified snapshots.
 - `database/lifecycle.ts` copies snapshot rows and applies retention limits.
 - `recovery/journal/replay.ts` selects a base and replays to the requested height.
-- `wal/outbox-payload.ts` currently stores the complete ordered outbox per frame.
+- `wal/outbox-payload.ts` stores each outbox body once and an ordered index of references per frame.
 - `history/` contains rebuildable read models.
 
 In `core/__tests__/storage/durability/`, `browser-wallet-restore-cadence.test.ts`

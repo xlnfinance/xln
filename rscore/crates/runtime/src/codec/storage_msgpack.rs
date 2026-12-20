@@ -126,12 +126,16 @@ impl<'a> Decoder<'a> {
             4 => u64::from(u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]])),
             _ => return Err(StorageMessagePackError::Container(bytes)),
         };
-        let value =
-            usize::try_from(value).map_err(|_| StorageMessagePackError::Container(usize::MAX))?;
-        if value > MAX_CONTAINER_ENTRIES {
-            return Err(StorageMessagePackError::Container(value));
+        usize::try_from(value).map_err(|_| StorageMessagePackError::Container(usize::MAX))
+    }
+
+    /// Byte payloads are bounded by the input. An array or map entry costs far
+    /// more memory than its one input byte, so its count has its own bound.
+    fn require_entries(length: usize) -> Result<(), StorageMessagePackError> {
+        if length > MAX_CONTAINER_ENTRIES {
+            return Err(StorageMessagePackError::Container(length));
         }
-        Ok(value)
+        Ok(())
     }
 
     fn string(&mut self, length: usize) -> Result<Value, StorageMessagePackError> {
@@ -142,6 +146,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn array(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
+        Self::require_entries(length)?;
         self.require_fits_input(length)?;
         let mut output = Vec::with_capacity(length);
         for _ in 0..length {
@@ -151,6 +156,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn map(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
+        Self::require_entries(length)?;
         // Each entry holds a key and a value: two markers minimum.
         self.require_fits_input(length.saturating_mul(2))?;
         let mut rows = Vec::with_capacity(length);

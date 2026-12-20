@@ -15,12 +15,13 @@ use super::entity_context::{
 };
 use super::frame::validate_runtime_frame;
 use super::keys::{
-    KEY_NATIVE_CHECKPOINT, frame_key, is_path_node_key, output_key, runtime_machine_leaf_prefix,
+    KEY_NATIVE_CHECKPOINT, frame_key, is_path_node_key, runtime_machine_leaf_prefix,
 };
 use super::types::{
     DurableRuntimeFrame, NativeRuntimeRecovery, RecoveredCheckpoint, RecoveredOutboxFrame,
     RecoveredWalFrame, RuntimeMachineLeafRow,
 };
+use crate::storage::outbox_index::{OutputIndex, output_body_key, read_output_index};
 
 impl NativeRuntimeStore {
     /// Read one already-durable frame for parity diagnostics.
@@ -190,15 +191,36 @@ impl NativeRuntimeStore {
         self.read_outputs(validated.output_count, &validated.output_digest, height)
     }
 
+    pub(super) fn read_output_index(
+        &mut self,
+        height: u64,
+    ) -> Result<Option<OutputIndex>, NativeStorageError> {
+        let database = &mut self.database;
+        read_output_index(
+            &mut |key| Ok(database.get(key).map(|value| value.to_vec())),
+            height,
+            self.output_index.as_ref(),
+        )
+    }
+
     fn read_outputs(
         &mut self,
         output_count: usize,
         expected_digest: &[u8; 32],
         height: u64,
     ) -> Result<Vec<Vec<u8>>, NativeStorageError> {
+        let index = self
+            .read_output_index(height)?
+            .ok_or_else(|| NativeStorageError::OutputIndex(format!("MISSING:{height}")))?;
+        if index.refs.len() != output_count {
+            return Err(NativeStorageError::FrameOutputCount {
+                frame: output_count,
+                rows: index.refs.len(),
+            });
+        }
         let mut rows = Vec::with_capacity(output_count);
-        for index in 0..output_count {
-            let bytes = self.required(&output_key(height, index)?)?;
+        for reference in &index.refs {
+            let bytes = self.required(&output_body_key(reference))?;
             validate_storage_row(&bytes)?;
             rows.push(bytes);
         }
