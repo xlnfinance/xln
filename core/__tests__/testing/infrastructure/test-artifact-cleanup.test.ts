@@ -16,6 +16,7 @@ import {
 } from '../../../scripts/e2e/harness/test-artifact-cleanup';
 import { parseRunWithTestCleanupArgs } from '../../../scripts/e2e/runners/run-with-test-cleanup';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
+import { safeStringify } from '../../../protocol/serialization';
 
 const makeTempWorkspace = (): string => mkdtempSync(join(tmpdir(), 'xln-test-artifacts-'));
 
@@ -27,7 +28,7 @@ const writeFile = (root: string, relativePath: string, body = 'x'): void => {
 
 // The parent treats existence as readiness. Publish only the complete PID record.
 const publishReady = (path: string, record: string): string => [
-  `const ready = ${JSON.stringify(path)};`,
+  `const ready = ${safeStringify(path)};`,
   `writeFileSync(ready + '.tmp', JSON.stringify(${record}));`,
   "renameSync(ready + '.tmp', ready);",
 ].join('\n');
