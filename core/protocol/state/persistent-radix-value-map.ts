@@ -458,7 +458,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     // Only branch slots select a candidate. The full leaf key also checks
     // every compressed prefix and the length, including on a miss.
     while (node?.kind === 'branch') {
-      const bit = node.path.length * bits;
+      const bit: number = node.path.length * bits;
       const byte = keyBytes[bit >>> 3];
       if (byte === undefined) return undefined;
       const slot = (byte >>> (8 - bits - (bit & 7))) & (radix - 1);

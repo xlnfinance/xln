@@ -12,7 +12,10 @@ const ALREADY_CANONICAL = Symbol.for('xln.binary-codec.canonical');
 const isAlreadyCanonical = (value: object): boolean =>
   (value as Record<symbol, unknown>)[ALREADY_CANONICAL] === true;
 
-const markCanonical = <T extends object>(value: T): T => {
+// Only canonicalizeBinaryPayload returns a reusable tree. The hex-projected
+// containers go straight to MessagePack and never need a preparation marker.
+const finishCanonical = (value: object, projectHex: boolean): object => {
+  if (projectHex) return value;
   Object.defineProperty(value, ALREADY_CANONICAL, {
     value: true,
     enumerable: false,
@@ -124,7 +127,8 @@ class CanonicalHexBytes {
   readonly bytes: Uint8Array;
 
   constructor(value: string) {
-    this.bytes = hexBytes(value);
+    // isCanonicalHexBytes has checked every digit and the even length.
+    this.bytes = Buffer.from(value.slice(2), 'hex');
   }
 }
 
@@ -133,18 +137,6 @@ const isCanonicalHexBytes = (value: string): boolean => {
     return false;
   }
   return CANONICAL_HEX_BYTES.test(value);
-};
-
-const hexBytes = (value: string): Uint8Array => {
-  const bytes = new Uint8Array((value.length - 2) / 2);
-  for (let index = 0; index < bytes.length; index += 1) {
-    const offset = 2 + index * 2;
-    const high = value.charCodeAt(offset);
-    const low = value.charCodeAt(offset + 1);
-    bytes[index] = ((high <= 57 ? high - 48 : high - 87) << 4)
-      | (low <= 57 ? low - 48 : low - 87);
-  }
-  return bytes;
 };
 
 const hexText = (bytes: Uint8Array): string => {
@@ -190,8 +182,9 @@ const projectBinaryObject = (value: object): unknown => {
   return projected;
 };
 
-const packBinaryValue = (value: unknown): Uint8Array =>
-  asBytes(msgpackCodec.pack(projectBinaryValue(value)));
+// Map and Set sort keys have already been projected during a direct encode.
+const packBinaryValue = (value: unknown, projected = false): Uint8Array =>
+  asBytes(msgpackCodec.pack(projected ? value : projectBinaryValue(value)));
 
 type BinaryPayloadValidator<T> = (value: unknown) => T;
 
@@ -210,8 +203,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
 const unsupported = (path: string, detail: string): never => {
   throw new Error(`XLN_BINARY_CODEC_UNSUPPORTED:path=${path}:detail=${detail}`);
 };
-
-const canonicalSortBytes = (value: unknown): Uint8Array => packBinaryValue(value);
 
 const canonicalize = (
   value: unknown,
@@ -295,7 +286,7 @@ const canonicalize = (
       }
       const names = Object.getOwnPropertyNames(value);
       if (names.length !== value.length + 1) return unsupported(path, 'array-extra-property');
-      return markCanonical(output);
+      return finishCanonical(output, projectHex);
     }
     if (value instanceof Map) {
       const entries = Array.from(value.entries()).map(([key, entryValue], index) => {
@@ -304,7 +295,7 @@ const canonicalize = (
         return {
           key: canonicalKey,
           value: canonicalValue,
-          keyBytes: canonicalSortBytes(canonicalKey),
+          keyBytes: packBinaryValue(canonicalKey, projectHex),
           valueBytes: undefined as Uint8Array | undefined,
         };
       });
@@ -314,19 +305,19 @@ const canonicalize = (
         // A Map normally has unique canonical scalar keys. Only pay to encode
         // entire values when two distinct host keys collapse to identical
         // canonical bytes and a deterministic tie-break is actually needed.
-        left.valueBytes ??= canonicalSortBytes(left.value);
-        right.valueBytes ??= canonicalSortBytes(right.value);
+        left.valueBytes ??= packBinaryValue(left.value, projectHex);
+        right.valueBytes ??= packBinaryValue(right.value, projectHex);
         return compareBytes(left.valueBytes, right.valueBytes);
       });
-      return markCanonical(new Map(entries.map(entry => [entry.key, entry.value])));
+      return finishCanonical(new Map(entries.map(entry => [entry.key, entry.value])), projectHex);
     }
     if (value instanceof Set) {
       const entries = Array.from(value.values()).map((entry, index) => {
         const canonical = canonicalize(entry, `${path}[${index}]`, stack, preserveUndefined, omitSymbolKeys, projectHex);
-        return { value: canonical, bytes: canonicalSortBytes(canonical) };
+        return { value: canonical, bytes: packBinaryValue(canonical, projectHex) };
       });
       entries.sort((left, right) => compareBytes(left.bytes, right.bytes));
-      return markCanonical(new Set(entries.map(entry => entry.value)));
+      return finishCanonical(new Set(entries.map(entry => entry.value)), projectHex);
     }
 
     const prototype = Object.getPrototypeOf(value);
@@ -347,7 +338,7 @@ const canonicalize = (
       }
       output[key] = canonicalize(descriptor.value, `${path}.${key}`, stack, preserveUndefined, omitSymbolKeys, projectHex);
     }
-    return markCanonical(output);
+    return finishCanonical(output, projectHex);
   } finally {
     stack.delete(value);
   }

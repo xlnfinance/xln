@@ -6,6 +6,7 @@ import {
   encodeBinaryPayload,
   encodeCanonicalConsensusBytes,
   packPreorderedBinaryPayload,
+  packTransportValue,
   withSharedBinaryProjection,
 } from '../../../protocol/serialization/binary-codec';
 
@@ -19,6 +20,38 @@ const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
  * bytes Bun produced before the pin, so Rust parity and stored hashes hold.
  */
 describe('binary codec byte form', () => {
+  test('canonical hex keeps the exact extension across all length boundaries', () => {
+    for (const [size, header] of [
+      [16, 'd848'], [17, 'c71148'], [255, 'c7ff48'], [256, 'c8010048'],
+      [65535, 'c8ffff48'], [65536, 'c90001000048'],
+    ] as const) {
+      const digits = '00123456789abcdeff'.repeat(Math.ceil(size / 9)).slice(0, size * 2);
+      const value = '0x' + digits;
+      const body = header + digits;
+      expect(hex(encodeCanonicalConsensusBytes(value))).toBe(body);
+      expect(hex(packTransportValue(value))).toBe(body);
+      const payload = encodeBinaryPayload(value);
+      expect(hex(payload)).toBe('03' + body);
+      expect(decodeBinaryPayload(payload)).toBe(value);
+    }
+    const prefix = '0x' + 'ab'.repeat(15);
+    for (const text of [prefix, prefix + 'c', prefix + 'CD', prefix + 'zz', '0X' + 'ab'.repeat(16)]) {
+      expect(decodeBinaryPayload(encodeBinaryPayload(text))).toBe(text);
+    }
+  });
+
+  test('projected collection sort keys and equal-key tie breaks match separate preparation', () => {
+    const a = '0x' + '01'.repeat(32);
+    const b = '0x' + 'fe'.repeat(32);
+    const key = () => ({ ids: [a, b], tags: new Set([b, a]) });
+    const rows = new Map([[key(), { ids: [b] }], [key(), { ids: [a] }]]);
+    const reference = packPreorderedBinaryPayload(canonicalizeBinaryPayload(rows));
+    for (const ordered of [rows, new Map([...rows].reverse())]) {
+      expect(hex(encodeBinaryPayload(ordered))).toBe(hex(reference));
+      expect(hex(encodeCanonicalConsensusBytes(ordered))).toBe(hex(reference.subarray(1)));
+    }
+  });
+
   test('canonical preparation cannot change consensus bytes or long-hex projection', () => {
     const digest = `0x${'ab'.repeat(32)}`;
     const values = [
