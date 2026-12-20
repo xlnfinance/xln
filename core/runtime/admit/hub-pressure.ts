@@ -24,7 +24,7 @@ export const createHubAdmission = (env: RuntimeReplica) => {
 // Reuse the gossip index and probe local account maps, never scan all accounts.
 const hasHubAccount = (env: RuntimeReplica, runtimeId: string): boolean => {
   const routes = env.infrastructure?.verifiedProfileRoutes;
-  if (!routes?.size) return false;
+  if (!routes?.size || !env.gossip.getEntityIdsByRuntimeId) return false;
   for (const id of env.gossip.getEntityIdsByRuntimeId(runtimeId)) {
     if (routes.get(id)?.runtimeId !== runtimeId) continue;
     for (const replica of env.state.eReplicas.values()) {

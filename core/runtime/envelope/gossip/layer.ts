@@ -26,7 +26,8 @@ export interface GossipLayer {
   getProfile: (entityId: string) => Profile | undefined;
   /** O(1) direct transport lookup by authenticated Runtime id. */
   getProfileByRuntimeId: (runtimeId: string) => Profile | undefined;
-  getEntityIdsByRuntimeId: (runtimeId: string) => Iterable<string>;
+  /** Live transport index. Detached wallet views do not participate in peer admission. */
+  getEntityIdsByRuntimeId?: (runtimeId: string) => Iterable<string>;
   getProfiles: () => Profile[];
   getJurisdictions: () => JurisdictionGossipAnnouncement[];
   getHubs: () => Profile[];
