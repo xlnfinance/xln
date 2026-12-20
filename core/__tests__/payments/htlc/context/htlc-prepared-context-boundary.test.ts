@@ -42,7 +42,7 @@ describe('HTLC prepared Entity context boundary', () => {
       .toEqual({ version: 1, entries: [], originated: [] });
   });
 
-  test('rejects duplicate inbound bindings and noncanonical origin economics', () => {
+  test('requires exact inbound fields, positive terms and unique bindings', () => {
     const binding = {
       fromEntityId: id('1'), toEntityId: id('2'),
       domain: { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` },
@@ -50,8 +50,19 @@ describe('HTLC prepared Entity context boundary', () => {
       hashlock: id('6'), tokenId: 1, amount: 10n, timelock: 100n, revealBeforeHeight: 9,
     };
     const entry = { binding, outcome: { kind: 'reject', reason: 'insufficient_capacity' } };
+    const validate = (terms: unknown) => validateHtlcPreparedInfraContext({
+      version: 1, entries: [{ ...entry, binding: terms }], originated: [],
+    });
+    const { amount, ...missing } = binding;
+    expect(() => validate(missing)).toThrow('HTLC_PREPARED_BINDING_FIELDS_INVALID');
+    expect(() => validate({ ...binding, extra: amount })).toThrow('HTLC_PREPARED_BINDING_FIELDS_INVALID');
+    expect(() => validate({ ...binding, amount: 0n })).toThrow('HTLC_PREPARED_AMOUNT_INVALID');
+    expect(() => validate({ ...binding, timelock: 0n })).toThrow('HTLC_PREPARED_TIMELOCK_INVALID');
     expect(() => validateHtlcPreparedInfraContext({ version: 1, entries: [entry, entry], originated: [] }))
       .toThrow('HTLC_PREPARED_BINDING_DUPLICATE');
+  });
+
+  test('rejects noncanonical origin economics', () => {
     expect(() => validateHtlcPreparedInfraContext({
       version: 1,
       entries: [],
