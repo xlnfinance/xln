@@ -15,6 +15,7 @@ import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/ba
 import { readStorageFrameRecord } from '../../../node/storage';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { safeStringify } from '../../../protocol/serialization';
+import { storageOverlayRecordKey } from '../../../protocol/state/overlay';
 import { createTestJReplica } from '../../helpers/j-replica';
 
 test('verified financial WAL replay leaves no historic storage marks in the next no-account frame', async () => {
@@ -100,6 +101,9 @@ test('verified financial WAL replay leaves no historic storage marks in the next
     expect(financialFrame?.materializedState).toBe(false);
     expect(financialFrame?.touchedAccounts.length).toBeGreaterThan(0);
     expect(env.infrastructure?.currentStorageOverlayMarks?.size).toBe(0);
+    const pendingAccounts = [...(env.overlay?.values() ?? [])]
+      .filter(record => record.family === 'account').map(storageOverlayRecordKey).sort();
+    expect(pendingAccounts.length).toBeGreaterThan(0);
     const expectedHash = computeCanonicalStateHashFromEnv(env);
     const accountRoot = account(env).currentFrame.accountStateRoot;
     await closeRuntimeDb(env);
@@ -115,12 +119,15 @@ test('verified financial WAL replay leaves no historic storage marks in the next
     expect(replayMeta.replayedFrameCount).toBeGreaterThan(0);
     const retainedMarks = [...(recovered.infrastructure?.currentStorageOverlayMarks?.values() ?? [])];
     const pendingMaterialization = [...(recovered.overlay?.values() ?? [])];
-    expect(pendingMaterialization.some(record => record.family === 'account')).toBe(true);
+    expect(pendingMaterialization.filter(record => record.family === 'account').map(storageOverlayRecordKey).sort())
+      .toEqual(pendingAccounts);
 
     enqueueRuntimeInput(recovered, { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] });
     await processRuntime(recovered, []);
     const next = await readStorageFrameRecord(getRuntimeWalDb(recovered), recovered.state.height);
     const journal = await readPersistedFrameJournal(recovered, recovered.state.height);
+    expect(next?.materializedState).toBe(true);
+    expect(recovered.overlay?.size).toBe(0);
     expect(journal?.runtimeInput.entityInputs).toEqual([]);
     expect(balance(recovered)).toBe(10n);
     expect(account(recovered).currentFrame.accountStateRoot).toBe(accountRoot);

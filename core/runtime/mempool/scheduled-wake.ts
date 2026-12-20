@@ -251,6 +251,9 @@ export const getNextScheduledWakeTimestamp = (env: RuntimeReplica): number | nul
   peekValidDeadline(env)?.dueAt ?? null;
 
 export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): EntityInput[] => {
+  const next = peekValidDeadline(env);
+  if (!next || next.dueAt > now) return [];
+
   const inputs: EntityInput[] = [];
   const queued = new Set((env.runtimeMempool?.entityInputs ?? [])
     .filter(input => input.leaderTimeoutVote || input.entityTxs?.some(tx => tx.type === 'scheduledWake'))

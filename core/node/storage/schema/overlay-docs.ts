@@ -33,14 +33,30 @@ const addBookRef = (target: Map<string, StorageBookRef>, entityId: string, pairI
   target.set(docRefKey(ref), ref);
 };
 
+const accumulatedOverlay = (env: RuntimeReplica): Map<string, RuntimeOverlayRecord> => {
+  if (!(env.overlay instanceof Map)) env.overlay = new Map();
+  return env.overlay;
+};
+
 export const mergeOverlayRecordsIntoEnv = (
   env: RuntimeReplica,
   records: readonly RuntimeOverlayRecord[],
 ): RuntimeOverlayRecord[] => {
-  const overlay = env.overlay instanceof Map ? env.overlay : new Map<string, RuntimeOverlayRecord>();
+  const overlay = accumulatedOverlay(env);
   for (const record of records) overlay.set(storageOverlayRecordKey(record), { ...record });
-  env.overlay = overlay;
   return Array.from(overlay.values(), record => ({ ...record }));
+};
+
+/** Capture diagnostics at the same boundary as the checkpoint, before any async writes. */
+export const prepareStorageOverlay = (env: RuntimeReplica, materialize: boolean, verbose: boolean) => {
+  const overlay = accumulatedOverlay(env);
+  const overlayRecords = materialize ? mergeOverlayRecordsIntoEnv(env, []) : [];
+  if (!verbose) return { overlayRecords };
+  let dels = 0;
+  for (const record of overlay.values()) {
+    if (record.family === 'book' && record.deleted === true) dels++;
+  }
+  return { overlayRecords, overlayStats: { puts: overlay.size, dels } };
 };
 
 export const buildBookDeletionsFromOverlay = (
