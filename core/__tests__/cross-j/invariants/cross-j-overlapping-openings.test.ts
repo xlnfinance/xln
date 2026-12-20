@@ -226,6 +226,23 @@ const clear = (orderId: string): EntityTx =>
 const extendCredit = (counterpartyEntityId: string, amount = 5n): EntityTx =>
   ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount } });
 
+const restart = async (side: ReturnType<typeof makeRuntime>) => {
+  const prior = side.env;
+  const expected = computeCanonicalStateHashFromEnv(prior);
+  try {
+    await persistRestoredEnvToDB(prior);
+  } finally {
+    await closeRuntimeDb(prior);
+    await closeInfraDb(prior);
+  }
+  const recovered = await loadEnvFromStorageByReplay(prior.runtimeId, prior.runtimeSeed, undefined, { readOnly: true });
+  if (!recovered) throw new Error('CROSS_J_RESTORE_MISSING');
+  side.env = side.target.env = side.source.env = recovered.env;
+  expect(computeCanonicalStateHashFromEnv(side.env)).toBe(expected);
+  side.env.scenarioMode = true;
+  side.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
+};
+
 test.each([
   'repay', 'within-limit', 'overpay', 'missing-refusal', 'mixed', 'partial', 'recovered', 'recovered-partial', 'worker',
 ] as const)('RC13 target policy, %s', async mode => {
@@ -287,22 +304,6 @@ test.each([
     }
     const signedSource = source.pendingFrame!.stateHash;
     const signedTarget = pending.pendingFrame!.stateHash;
-    const restart = async (side: typeof hub) => {
-      const prior = side.env;
-      const expected = computeCanonicalStateHashFromEnv(prior);
-      try {
-        await persistRestoredEnvToDB(prior);
-      } finally {
-        await closeRuntimeDb(prior);
-        await closeInfraDb(prior);
-      }
-      const recovered = await loadEnvFromStorageByReplay(prior.runtimeId, prior.runtimeSeed, undefined, { readOnly: true });
-      if (!recovered) throw new Error('CREDIT_REPAYMENT_RESTORE_MISSING');
-      side.env = side.target.env = side.source.env = recovered.env;
-      expect(computeCanonicalStateHashFromEnv(side.env)).toBe(expected);
-      side.env.scenarioMode = true;
-      side.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
-    };
     const restartPeers = async () => {
       await restart(hub);
       if (restoreBoth) await restart(user);
@@ -502,11 +503,12 @@ test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %
 
 const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
 type Lane = ReturnType<typeof createWire>['lanes'][number];
-const dispatch = (lane: Lane, ready = true) => {
+const dispatch = (lane: Lane, ready: boolean | 'pair-only' = true) => {
   const envelopes: RuntimeEntityInputsEnvelope[] = [];
   lane.from.infrastructure!.directEntityInputsDispatch = (target, envelope) => {
     envelopes.push(signRuntimeEntityInputsEnvelope(lane.from, target, envelope));
-    return ready ? deliveryAccepted() : deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_RECIPIENT_NOT_READY' });
+    const accepted = ready === 'pair-only' ? !!envelope.atomicCrossJurisdictionPair : ready;
+    return accepted ? deliveryAccepted() : deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_RECIPIENT_NOT_READY' });
   };
   const pending = [...lane.from.pendingNetworkOutputs ?? [], ...lane.queue.splice(0)];
   const rows = buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, pending));
@@ -729,8 +731,11 @@ const incidentCount = (...sides: { env: RuntimeReplica }[]) =>
   sides.map(({ env }) => env.infrastructure?.securityIncidents?.size ?? 0);
 
 /** One order is open and the Hub's close pair for it waits in the returned lane. */
-const closeInFlight = async (beforeClose: (wire: ReturnType<typeof createWire>, sides: ReturnType<typeof setup>) => Promise<RoutedEntityInput[]>) => {
-  const sides = setup(0, AMOUNT, ['first']);
+const closeInFlight = async (
+  beforeClose: (wire: ReturnType<typeof createWire>, sides: ReturnType<typeof setup>) => Promise<RoutedEntityInput[]>,
+  userSeed?: string,
+) => {
+  const sides = setup(0, AMOUNT, ['first'], userSeed ? { userSeed } : {});
   const { hub, user } = sides;
   const wire = createWire(hub.env, user.env);
   const lane = (from: RuntimeReplica, to: RuntimeReplica) => wire.lanes.find(l => l.from === from && l.to === to)!;
@@ -746,22 +751,72 @@ const closeInFlight = async (beforeClose: (wire: ReturnType<typeof createWire>, 
 
 // The user's own Account work shares a Runtime frame with the Hub's close pair. Its successor proposal
 // would repeat one leg's ACK: three carriers of two legs in one source frame, which no Hub admits.
-test('a user Account command behind a close pair leaves one ACK per leg', async () => {
-  const { hub, user, run, settle, outbound, inbound } = await closeInFlight(async () => []);
-  await run(user.env, [
+test.each(['immediate', 'reconnect', 'restart', 'partial'])('a user Account command behind a close pair leaves one ACK per leg, %s', async mode => {
+  const seed = mode === 'restart' || mode === 'partial' ? `close-restart-${process.pid}-${Date.now()}` : undefined;
+  const wire = await closeInFlight(async () => [], seed);
+  const { hub, user, outbound } = wire;
+  await wire.run(user.env, [
     ...receive(outbound, dispatchPair(outbound)),
     { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] },
   ]);
-  const envelopes = dispatch(inbound);
-  expect(envelopes.map(e => [e.atomicCrossJurisdictionPair?.phase, e.entityInputs.length, ackCarriers(e.entityInputs)]))
-    .toEqual([['ack', 2, 2], [undefined, 1, 0]]);
-  // The Hub takes everything that user frame sent in one frame of its own.
-  await run(hub.env, envelopes.flatMap(envelope => receive(inbound, envelope)));
-  await settle();
-  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
-  expect(uncommitted(hub, user)).toEqual([]);
-  expect(incidentCount(hub, user)).toEqual([0, 0]);
-});
+  try {
+    if (mode !== 'immediate') {
+      expect(dispatch(wire.inbound, false).map(e => e.atomicCrossJurisdictionPair?.phase)).toEqual(['ack']);
+      expect(user.env.pendingNetworkOutputs).toHaveLength(3);
+    }
+    if (mode === 'partial') {
+      await wire.run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
+      const [pair, deferred] = dispatch(wire.inbound, 'pair-only');
+      expect(pair!.atomicCrossJurisdictionPair?.phase).toBe('ack');
+      expect(deferred!.atomicCrossJurisdictionPair).toBeUndefined();
+      expect(user.env.pendingNetworkOutputs!.length).toBeGreaterThan(0);
+      await wire.run(hub.env, receive(wire.inbound, pair!));
+    }
+    if (seed) {
+      const pending = encodeBuffer(user.env.pendingNetworkOutputs);
+      await restart(user);
+      expect(encodeBuffer(user.env.pendingNetworkOutputs)).toEqual(pending);
+    }
+    const { run, lanes, settle } = seed ? createWire(hub.env, user.env) : wire;
+    const inbound = lanes.find(lane => lane.from === user.env && lane.to === hub.env)!;
+    if (mode !== 'immediate') {
+      await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
+      expect(ackCarriers(inbound.queue)).toBe(2);
+    }
+    const envelopes = dispatch(inbound);
+    expect(user.env.pendingNetworkOutputs).toEqual([]);
+    // The Hub takes the delayed pair and the successor together, before any further reconnect.
+    await run(hub.env, envelopes.flatMap(envelope => receive(inbound, envelope)));
+    await settle();
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    expect(uncommitted(hub, user)).toEqual([]);
+    expect(incidentCount(hub, user)).toEqual([0, 0]);
+    for (const [self, peer] of [[user.source, hub.source], [hub.source, user.source]] as const) {
+      const account = self.env.state.eReplicas.get(`${self.id}:${self.signer}`)!.state.accounts.get(peer.id)!;
+      expect(account.state.deltas.get(1)?.rightCreditLimit).toBe(5n);
+    }
+    if (mode !== 'partial') {
+      expect(envelopes.map(e => [e.atomicCrossJurisdictionPair?.phase, e.entityInputs.length, ackCarriers(e.entityInputs)]))
+        .toEqual([['ack', 2, 2], [undefined, 1, 0]]);
+    }
+    const heads = () => [hub.env, user.env].flatMap(env => [...env.state.eReplicas.values()].flatMap(({ state }) =>
+      [...state.accounts.values()].map(a => [a.currentHeight, a.currentFrame.stateHash])));
+    const settled = heads();
+    for (let i = 0; i < 2; i++) {
+      await run(user.env, createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
+      await run(hub.env, createProposeAccountsNowInputs(hub.env, user.env.runtimeId!));
+      await settle();
+      expect(heads()).toEqual(settled);
+      expect(uncommitted(hub, user)).toEqual([]);
+      expect(incidentCount(hub, user)).toEqual([0, 0]);
+    }
+  } finally {
+    if (seed) {
+      await closeRuntimeDb(user.env);
+      await closeInfraDb(user.env);
+    }
+  }
+}, 20_000);
 
 // A Hub signs its close pair once and sends it twice in one batch, the second time without the optional
 // bundled ACK. Both copies are valid Account input, so the user answers one pair and keeps running.
