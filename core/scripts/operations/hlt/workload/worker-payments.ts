@@ -49,7 +49,6 @@ import {
 } from '../lanes/lane-runtimes';
 import {
   connectRuntime,
-  directoryBytes,
   entryByLabel,
   exportReplayBaseSnapshotIfConfigured,
   persistReport,
@@ -57,7 +56,8 @@ import {
   resetHltProcessOpCounters,
   assertHltHubProcessIsolation,
   stopHltHubBackgroundIo,
-  resolveWalPath,
+  hubWalBytes,
+  hubWalPath,
   type ConnectedRuntime,
   type WorkerArgs,
 } from '../worker-runtime';
@@ -649,7 +649,7 @@ export const runPaymentProductionLoad = async (args: WorkerArgs): Promise<void> 
         users: setup.runtimes,
         walPath: selection.engine === 'rust'
           ? join(args.workDir, 'prod-mesh', label.toLowerCase(), 'rscore-native')
-          : resolveWalPath(join(args.workDir, 'prod-mesh', label.toLowerCase())),
+          : hubWalPath(args.workDir, label.toLowerCase()),
       } satisfies PaymentShard;
     }));
     shards.push(...built);
@@ -790,7 +790,7 @@ export const runPaymentProductionLoad = async (args: WorkerArgs): Promise<void> 
     // directory size: compaction may shrink physical files after a valid append.
     const walBytesBefore = rustMetricsBefore
       ? rustMetricsBefore.retainedWalBytes
-      : shards.reduce((total, shard) => total + directoryBytes(shard.walPath), 0);
+      : shards.reduce((total, shard) => total + hubWalBytes(shard.walPath), 0);
     const countersBefore = selection.engine === 'rust'
       ? [{
           height: rustMetricsBefore!.height,
@@ -1015,7 +1015,7 @@ export const runPaymentProductionLoad = async (args: WorkerArgs): Promise<void> 
     });
     const walBytesAfter = rustSettlement
       ? rustSettlement.metrics.retainedWalBytes
-      : shards.reduce((total, shard) => total + directoryBytes(shard.walPath), 0);
+      : shards.reduce((total, shard) => total + hubWalBytes(shard.walPath), 0);
     assertHltWalAdvanced(walBytesBefore, walBytesAfter, environment.hubWalSync);
     const reportInput = {
       schema: 'xln-hlt-payment-load-v1',

@@ -10,7 +10,8 @@ import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../../../node/orchestrator/mesh/mesh-common';
 import { appendFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Level } from 'level';
 import { readStorageHead } from '../../../node/storage';
@@ -39,6 +40,7 @@ import {
   acquireLocalTestPortLease,
   acquireLocalHltLaneLease,
   assertLocalTestPortsFree,
+  LOCAL_TEST_STACK_BASES,
   buildInheritedLocalTestLeaseEnv,
   stripAmbientLocalStackEnv,
 } from '../../e2e/harness/local-test-port-lease';
@@ -65,6 +67,18 @@ import { readBooleanEnv } from '../../../config/environment';
 import { safeStringify } from '../../../protocol/serialization';
 import { assertRustHubBinaryFresh } from '../../../node/orchestrator/process/hub-engine-plan';
 import { resetOwnedLocalRunRoot } from '../../e2e/harness/local-run-root';
+import {
+  awaitExternalLoad,
+  awaitRemoteStackReady,
+  copyRemoteStackFiles,
+  HLT_STACK_DIR_ENV,
+  openRemoteStackTunnel,
+  remoteStackFromEnv,
+  reportRemoteLoadDone,
+  STACK_PORT_BASE_ENV,
+  STACK_ROLE_ENV,
+  startRemoteStack,
+} from '../hlt/remote/remote-stack';
 import {
   decodeLoadFrame,
   decodeRuntimeManifestEntries,
@@ -231,8 +245,19 @@ if (standLock) {
 if (process.env['XLN_HLT_ENGINE'] === 'rust' && !standLock && !inheritedStandLock()) {
   throw new Error('NATIVE_H1_STAND_REQUIRED');
 }
+// A stack started for a generator on another machine takes the lane that generator already holds
+// there: a hub advertises its own port numbers and the tunnel must land on the same ones.
+const stackRole = process.env[STACK_ROLE_ENV] === 'stack';
+if (process.env[STACK_ROLE_ENV] !== undefined && !stackRole) {
+  throw new Error(`LOCAL_PROD_SMOKE_LOAD_ROLE_INVALID:${String(process.env[STACK_ROLE_ENV])}`);
+}
+const requestedStackPortBase = stackRole ? Number(process.env[STACK_PORT_BASE_ENV]) : null;
+if (requestedStackPortBase !== null && !(LOCAL_TEST_STACK_BASES as readonly number[]).includes(requestedStackPortBase)) {
+  throw new Error(`LOCAL_PROD_SMOKE_STACK_PORT_BASE_INVALID:${String(process.env[STACK_PORT_BASE_ENV])}`);
+}
 const localTestLease = await acquireLocalTestPortLease({
   requiredOffsets: [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 13, 14],
+  ...(requestedStackPortBase === null ? {} : { slotBases: [requestedStackPortBase], timeoutMs: 10_000 }),
 });
 const inheritedProcessEnv = stripAmbientLocalStackEnv(process.env);
 const hltUsers = Number(process.env['XLN_HLT_USERS'] || '0');
@@ -369,6 +394,17 @@ const hltEconomyArgs = (): string[] => {
   return ['--users', users, ...optional];
 };
 
+// One machine runs both halves unless `XLN_HLT_STACK_MACHINE` names another machine of the
+// caller's test environment. Then this process is the generator: it starts the stack there in the
+// `stack` role, which brings the hubs up and waits for the verdict.
+const remoteStack = stackRole
+  ? null
+  : remoteStackFromEnv(process.env, `${basename(workDir).slice(0, 60)}-${randomBytes(6).toString('hex')}`);
+const externalLoadWaitMs = Number(process.env['XLN_LOCAL_PROD_SMOKE_EXTERNAL_LOAD_WAIT_MS'] || '1800000');
+if (!Number.isSafeInteger(externalLoadWaitMs) || externalLoadWaitMs <= 0) {
+  throw new Error(`LOCAL_PROD_SMOKE_EXTERNAL_LOAD_WAIT_INVALID:${String(process.env['XLN_LOCAL_PROD_SMOKE_EXTERNAL_LOAD_WAIT_MS'])}`);
+}
+
 const restartNativeUsers = hltH1Only && process.env['XLN_HLT_ENGINE'] === 'rust' &&
   hltWorkloadMode === 'same' && process.env['XLN_HLT_DURATION_S'] === '20' &&
   process.env['XLN_LOCAL_PROD_SMOKE_AUTHORITY_RESTART'] === '1';
@@ -382,6 +418,10 @@ const runProductionSwapWorker = async (
   laneOffset = '0',
   restartProcessIds?: RestartProcessIds,
 ): Promise<void> => {
+  if (stackRole) {
+    await awaitExternalLoad(workDir, portBase, externalLoadWaitMs);
+    return;
+  }
   const worker = join(
     repoRoot,
     'core/scripts/operations/hlt/hlt.ts',
@@ -1507,7 +1547,66 @@ const waitForHealth = async (): Promise<HealthPayload> => {
   throw new Error(`LOCAL_PROD_SMOKE_HEALTH_TIMEOUT last=${JSON.stringify(last)}`);
 };
 
+/** Generator half: the stack's ports arrive through a tunnel, its WAL and verdict stay over there. */
+const runRemoteGenerator = async (stack: NonNullable<typeof remoteStack>): Promise<void> => {
+  // Only the TypeScript payments workload measures its hub where the hub lives.
+  if (
+    process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE'] !== '1'
+    || hltWorkloadMode !== 'payments'
+    || process.env['XLN_HLT_ENGINE'] === 'rust'
+  ) {
+    throw new Error(`LOCAL_PROD_SMOKE_REMOTE_STACK_WORKLOAD_UNSUPPORTED:${hltWorkloadMode || 'none'}`);
+  }
+  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim();
+  resetOwnedLocalRunRoot(workDir, repoRoot, 'local-prod-smoke');
+  let tunnel: Awaited<ReturnType<typeof openRemoteStackTunnel>> | null = null;
+  // The first failure is the run's result; whatever closing down adds to it is only logged.
+  const failures: unknown[] = [];
+  try {
+    // The stack waits as long as this generator may take.
+    startRemoteStack(stack, portBase, commit, {
+      ...process.env,
+      XLN_LOCAL_PROD_SMOKE_EXTERNAL_LOAD_WAIT_MS: String(externalLoadWaitMs),
+    });
+    recordStage('remote-stack:started', { portBase, stackWorkDir: stack.workDir, commit });
+    await awaitRemoteStackReady(stack, portBase, 300_000);
+    copyRemoteStackFiles(stack, workDir);
+    tunnel = await openRemoteStackTunnel(stack, [
+      rpcPort,
+      rpc2Port,
+      apiPort,
+      ...Array.from({ length: HUB_COUNT + 1 }, (_unused, index) => nodePortBase + index),
+    ]);
+    recordStage('remote-stack:attached', { portBase });
+    // The workload measures the hub WAL where it lives.
+    inheritedProcessEnv[HLT_STACK_DIR_ENV] = stack.workDir;
+    await runProductionSwapLoadSmoke();
+  } catch (cause) {
+    failures.push(cause);
+  }
+  try {
+    await tunnel?.close();
+  } catch (cause) {
+    failures.push(cause);
+  }
+  // Without a verdict the stack would hold its machine until its own timeout.
+  try {
+    reportRemoteLoadDone(stack, failures.length === 0);
+  } catch (cause) {
+    failures.push(cause);
+  }
+  for (const later of failures.slice(1)) {
+    console.error(`[local-prod-smoke] while closing the remote run: ${later instanceof Error ? later.message : String(later)}`);
+  }
+  if (failures.length > 0) throw failures[0];
+  console.log('[local-prod-smoke] green remote-generator');
+};
+
 const main = async (): Promise<void> => {
+  if (remoteStack) {
+    await runRemoteGenerator(remoteStack);
+    return;
+  }
   await assertPortsFree([
     rpcPort,
     rpc2Port,
