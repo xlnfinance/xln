@@ -295,6 +295,11 @@ describe('cross-jurisdiction hashledger swap', () => {
       sourceRuntimeId: env.runtimeId!,
     })).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_INVALID');
     expect(hubEnv.runtimeMempool?.entityInputs).toEqual([]);
+    const pendingBefore = structuredClone(env.runtimeMempool?.entityInputs ?? []);
+    // The frame would commit, but its decoder would refuse it after a restart.
+    await expect(submitCrossJurisdictionIntent(env, { ...result.route, fillSeq: 0 }))
+      .rejects.toThrow('CROSS_J_INTENT_ROUTE_INTENT_fillSeq');
+    expect(env.runtimeMempool?.entityInputs ?? []).toEqual(pendingBefore);
     registerVerifiedOwnerRoute(env, targetHub, targetHubSigner, addr('fe'));
     await expect(submitCrossJurisdictionIntent(env, result.route))
       .rejects.toThrow('OWNER_RUNTIME_MISMATCH');

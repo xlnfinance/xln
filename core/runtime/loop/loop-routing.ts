@@ -1,5 +1,6 @@
 import { createStructuredLogger } from '../../support/logger.ts';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id.ts';
+import { validateEntityTxs } from '../../entity/tx-validation/index.ts';
 import { validateStorageSafeValue } from '../../protocol/boundary-validation.ts';
 import { safeStringify } from '../../protocol/serialization';
 import {
@@ -180,7 +181,7 @@ const validateRuntimeInputAdmission = (
     importedSigners.set(entityId, signers);
   }
   runtimeInput.entityInputs.forEach((input, index) => {
-    validateStorageSafeValue(input.entityTxs, `RUNTIME_ENTITY_INPUT_${index}_TXS`);
+    if (input.entityTxs) validateEntityTxs(input.entityTxs, `RUNTIME_ENTITY_INPUT_${index}_TXS`);
     for (const tx of input.entityTxs ?? []) {
       assertScheduledWakeTxAuthorized(tx, false);
       assertProposeAccountsNowTxAuthorized(tx, false);
