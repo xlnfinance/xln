@@ -325,7 +325,24 @@ fn relay_openings(sent: &mut RuntimeApplyResult, recipient: &RuntimeReplica) -> 
 
 #[test]
 fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    target_repayment_case(
+        &credit_fixture(),
+        |result, _| result.replica,
+        |result, _| result.replica,
+    );
+}
+
+pub(crate) fn credit_fixture() -> Value {
+    serde_json::from_str(FIXTURE).unwrap()
+}
+
+/// Each side can resume from its own journal at the refusal boundary.
+/// Independent counterexamples and the in-memory replay stay outside those journals.
+pub(crate) fn target_repayment_case(
+    fixture: &Value,
+    mut user_step: impl FnMut(RuntimeApplyResult, bool) -> RuntimeReplica,
+    mut hub_step: impl FnMut(RuntimeApplyResult, bool) -> RuntimeReplica,
+) {
     let target = &fixture["frames"][1]["canonicalEntityInputs"][0];
     let hub_target = &fixture["frames"][2]["canonicalEntityInputs"][0];
     let payment = |from: &Value, to: &Value, amount: u32| {
@@ -343,27 +360,26 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
     }}]});
     let user = || {
         run(
-            runtime_from_initial(&fixture, "user").unwrap(),
+            runtime_from_initial(fixture, "user").unwrap(),
             std::slice::from_ref(&policy),
         )
-        .replica
     };
     let mut hub = run(
-        runtime_from_initial(&fixture, "hub").unwrap(),
+        runtime_from_initial(fixture, "hub").unwrap(),
         &[payment(hub_target, target, 900)],
     );
-    let before = user();
+    let before = user_step(user(), false);
     let initial = relay_openings(&mut hub, &before);
     let mut credited = run(before, &initial);
-    let replay = run(user(), &initial).replica;
+    let replay = run(user().replica, &initial).replica;
     let ack = relay_openings(&mut credited, &hub.replica);
-    let funded = run(hub.replica, &ack);
+    let funded = run(hub_step(hub, false), &ack);
     assert_eq!(funded.account_commits.len(), 1);
-    let mut opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
+    let mut opened = apply_fixture_frame(hub_step(funded, false), &fixture["frames"][0]).unwrap();
     let pair = relay_openings(&mut opened, &credited.replica);
     assert_eq!(pair.len(), 2);
     let roots = entity_roots(&credited.replica);
-    let mut refused = run(credited.replica, &pair);
+    let mut refused = run(user_step(credited, false), &pair);
     assert!(refused.account_commits.is_empty());
     assert!(refused.outputs.refused_source_context.is_some());
     assert_eq!(refused.outputs.entities.len(), 1);
@@ -382,22 +398,25 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
                 == 2
         })
         .expect("source");
-    let mut hub = opened.replica;
+    let mut hub = hub_step(opened, false);
     for height in [2, 3] {
         let rejection = relay_openings(&mut refused, &hub);
         assert_eq!(rejection.len(), 1);
         assert_eq!(rejection[0]["entityTxs"][0]["data"]["kind"], "dispute");
         // Try the signed payment before the refusal. LEFT still owns the
         // opening, so no account can make progress on that input alone.
-        let mut pay = run(refused.replica, &[payment(target, hub_target, 450)]);
+        let mut pay = run(
+            user_step(refused, true),
+            &[payment(target, hub_target, 450)],
+        );
         replay = assert_replay_matches_live(replay, &pay).unwrap();
         let repayment = relay_openings(&mut pay, &hub);
         assert_eq!(repayment.len(), 1);
         let premature = run(hub, &repayment);
         assert!(premature.account_commits.is_empty());
-        let holding = run(premature.replica, &rejection);
+        let holding = run(hub_step(premature, false), &rejection);
         assert!(holding.account_commits.is_empty());
-        let mut holding = holding.replica;
+        let mut holding = hub_step(holding, true);
         if height == 2 {
             for overpay in [false, true] {
                 let mut request = payment(target, hub_target, if overpay { 901 } else { 1 });
@@ -408,7 +427,7 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
                         .push(payment(target, hub_target, 899)["entityTxs"][0].clone());
                 }
                 let mut other = run(
-                    run(run(user(), &initial).replica, &pair).replica,
+                    run(run(user().replica, &initial).replica, &pair).replica,
                     &[request],
                 );
                 let messages = relay_openings(&mut other, &holding);
@@ -422,7 +441,7 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
                 );
                 let unchanged = run(holding, &messages);
                 assert!(unchanged.account_commits.is_empty());
-                holding = unchanged.replica;
+                holding = hub_step(unchanged, false);
             }
         }
         let mut retry = run(holding, &repayment);
@@ -431,7 +450,7 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
         let resend = relay_openings(&mut retry, &pay.replica);
         assert_eq!(resend.len(), 2);
         assert!(resend.contains(signed_source));
-        refused = run(pay.replica, &resend);
+        refused = run(user_step(pay, false), &resend);
         replay = assert_replay_matches_live(replay, &refused).unwrap();
         assert!(
             refused
@@ -439,7 +458,7 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
                 .iter()
                 .any(|commit| commit.state_hash == retry.account_commits[0].state_hash)
         );
-        hub = retry.replica;
+        hub = hub_step(retry, false);
         if height == 2 {
             assert_eq!(refused.account_commits.len(), 1);
             assert!(refused.outputs.refused_source_context.is_some());
@@ -452,4 +471,6 @@ fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments
     assert_eq!(acks.len(), 2);
     let final_hub = run(hub, &acks);
     assert_eq!(final_hub.account_commits.len(), 2);
+    user_step(refused, false);
+    hub_step(final_hub, false);
 }

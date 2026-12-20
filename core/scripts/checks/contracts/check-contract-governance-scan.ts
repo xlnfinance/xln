@@ -251,11 +251,17 @@ assertIncludes(
   'if (params.cooperative || params.sig.length == 0) revert E2();',
   `${accountPath}:registerWatchtowerCounterDispute`,
 );
-assertIncludes(
-  watchtowerRegistration,
-  'block.timestamp + lastResortWindowSeconds < account.disputeTimeout',
-  `${accountPath}:registerWatchtowerCounterDispute`,
-);
+const towerWindow = getFunctionBody(account, '_requireWatchtowerWindow', accountPath);
+assertIncludes(towerWindow, 'uint256 shared = duration / 2;', accountPath);
+assertIncludes(towerWindow, 'if (block.timestamp < end - (authorized < shared ? authorized : shared)) revert E2();', accountPath);
+for (const rule of [
+  'uint256 duration = account.disputeTimeout - account.disputeStartTimestamp;',
+  'if (lastResortWindowSeconds == 0 || lastResortWindowSeconds > duration) revert E2();',
+  '_requireWatchtowerWindow(account.disputeTimeout, duration, lastResortWindowSeconds);',
+  '_requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);',
+]) {
+  assertIncludes(watchtowerRegistration, rule, accountPath);
+}
 const watchtowerEntry = getFunctionBody(depository, 'watchtowerCounterDispute', depositoryPath);
 assertIncludes(watchtowerEntry, 'Court.registerWatchtowerCounterDispute(', `${depositoryPath}:watchtowerCounterDispute`);
 assertIncludes(watchtowerEntry, 'msg.sender,', `${depositoryPath}:watchtowerCounterDispute`);

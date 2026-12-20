@@ -225,6 +225,19 @@ bun run stand:run --reason xlnc-tests --timeout-ms 60000 -- \
   bun test tools/xlnc core/__tests__/payments/swap/xlnc-*.test.ts
 ```
 
+For the operator rehearsal, compile once as above, then use a fresh directory outside the checkout.
+
+```sh
+lab=$(mktemp -d)
+XLNC_REHEARSAL_DIR="$lab/operators" bun run xlnc:operators
+```
+
+The command runs the governance suite on an isolated Hardhat chain with accelerated time.
+It verifies 1 → 4 → 9 transitions and writes a manifest plus nine operator directories.
+Each directory contains public addresses and participation records. Preserve the printed manifest
+digest separately. The signatures are checked in memory. The transcript describes a simulated
+election and does not establish independence, availability or live consensus among Besu nodes.
+
 For release engineering, keep the local policy and independently authenticated finalized state outside
 the bundle. [The tests](../tools/xlnc/releases/release.test.ts) include the field layout. Archive names
 are `xlnc-node-VERSION.tar.gz` and `xlnc-react-VERSION.tar.gz`. Offline custodians sign the exact bytes

@@ -72,12 +72,12 @@ const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${nam
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
 const setup = (
   workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, cohost, targetLimit }: {
-    hubSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint;
+  { hubSeed, userSeed, cohost, targetLimit }: {
+    hubSeed?: string; userSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint;
   } = {},
 ) => {
   const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
-  const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user);
+  const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user ?? (userSeed ? makeEnv(userSeed) : undefined));
   if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
   // The target hub proposes payment to the target user. Put the hub on
   // LEFT so the user's later repayment cannot win a same-height collision.
@@ -129,16 +129,17 @@ const setup = (
       runtimeId: peerRuntimeId, runtimeSignerId: peer.signer, runtimeEncPubKey: '', lastUpdated: START,
     });
   }
-  if (hubSeed) {
+  for (const [env, seedName] of [[hub.env, hubSeed], [user.env, userSeed]] as const) {
+    if (!seedName) continue;
     // The restore path rederives owner keys from retained custody seeds, never from the test process's RAM.
-    const infra = hub.env.infrastructure!;
+    const infra = env.infrastructure!;
     infra.entityEncryptionPrivateKeys = new Map();
     infra.entityEncryptionSeeds = new Map();
-    for (const { entityId, state } of hub.env.state.eReplicas.values()) {
+    for (const { entityId, state } of env.state.eReplicas.values()) {
       const seed = `0x${'51'.repeat(64)}`;
       infra.entityEncryptionSeeds.set(entityId, seed);
       state.entityEncryptionPublicKey = provisionEntityEncryptionKey(
-        hub.env, entityId, deriveEntityEncryptionPrivateKey(getBytes(seed), entityId),
+        env, entityId, deriveEntityEncryptionPrivateKey(getBytes(seed), entityId),
       );
     }
   }
@@ -226,12 +227,15 @@ const extendCredit = (counterpartyEntityId: string, amount = 5n): EntityTx =>
   ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount } });
 
 test.each([
-  'repay', 'within-limit', 'overpay', 'missing-refusal', 'mixed', 'partial', 'recovered', 'worker',
+  'repay', 'within-limit', 'overpay', 'missing-refusal', 'mixed', 'partial', 'recovered', 'recovered-partial', 'worker',
 ] as const)('RC13 target policy, %s', async mode => {
+  const restoreBoth = mode === 'recovered-partial';
+  const restartSeed = `credit-restart-${process.pid}-${Date.now()}`;
   const targetLimit = mode === 'within-limit' ? 2n * AMOUNT : AMOUNT;
   const { hub, user } = setup(mode === 'worker' ? 1 : 0, AMOUNT, ['credit'], {
     targetLimit,
-    ...(mode === 'recovered' ? { hubSeed: `credit-restart-${process.pid}-${Date.now()}` } : {}),
+    ...(mode === 'recovered' || restoreBoth ? { hubSeed: restartSeed } : {}),
+    ...(restoreBoth ? { userSeed: `${restartSeed}-user` } : {}),
   });
   const replayUser = mode === 'partial' ? setup(0, AMOUNT, ['credit'], { targetLimit }).user.env : undefined;
   let { run, settle } = createWire(hub.env, user.env, mode === 'missing-refusal', replayUser);
@@ -283,8 +287,8 @@ test.each([
     }
     const signedSource = source.pendingFrame!.stateHash;
     const signedTarget = pending.pendingFrame!.stateHash;
-    if (mode === 'recovered') {
-      const prior = hub.env;
+    const restart = async (side: typeof hub) => {
+      const prior = side.env;
       const expected = computeCanonicalStateHashFromEnv(prior);
       try {
         await persistRestoredEnvToDB(prior);
@@ -294,13 +298,18 @@ test.each([
       }
       const recovered = await loadEnvFromStorageByReplay(prior.runtimeId, prior.runtimeSeed, undefined, { readOnly: true });
       if (!recovered) throw new Error('CREDIT_REPAYMENT_RESTORE_MISSING');
-      hub.env = hub.target.env = hub.source.env = recovered.env;
-      expect(computeCanonicalStateHashFromEnv(hub.env)).toBe(expected);
-      hub.env.scenarioMode = true;
-      hub.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
+      side.env = side.target.env = side.source.env = recovered.env;
+      expect(computeCanonicalStateHashFromEnv(side.env)).toBe(expected);
+      side.env.scenarioMode = true;
+      side.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
+    };
+    const restartPeers = async () => {
+      await restart(hub);
+      if (restoreBoth) await restart(user);
       ({ run, settle } = createWire(hub.env, user.env));
-    }
-    if (mode === 'partial') {
+    };
+    if (mode === 'recovered' || restoreBoth) await restartPeers();
+    if (mode === 'partial' || restoreBoth) {
       await pay(user.target, hub.target, AMOUNT / 2n);
       expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
       expect(targetAccount(hub.source, user.source).pendingFrame?.stateHash).toBe(signedSource);
@@ -311,6 +320,7 @@ test.each([
       const retry = targetAccount(hub.target, user.target);
       expect(retry.pendingFrame?.height).toBe(3);
       expect(retry.counterpartyDisputeProofNonce).toBe(retry.currentDisputeProofNonce! + 1);
+      if (restoreBoth) await restartPeers();
       await pay(user.target, hub.target, AMOUNT / 2n);
     } else {
       await pay(user.target, hub.target, mode === 'overpay' ? AMOUNT + 1n : AMOUNT);
@@ -333,9 +343,9 @@ test.each([
   } finally {
     await hub.authority?.close();
     await user.authority?.close();
-    if (mode === 'recovered') {
-      await closeRuntimeDb(hub.env);
-      await closeInfraDb(hub.env);
+    for (const side of restoreBoth ? [hub, user] : mode === 'recovered' ? [hub] : []) {
+      await closeRuntimeDb(side.env);
+      await closeInfraDb(side.env);
     }
   }
 }, 20_000);

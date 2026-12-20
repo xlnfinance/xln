@@ -18,8 +18,8 @@
 
 ## Release scope
 
-- TypeScript is the sole launch engine. Rust is a post-launch accelerator. Keep Rust work intact.
-  Restore Rust gates to `check` only after `bun run rscore:check` passes on that commit.
+- TypeScript is the sole launch engine. The owner requires Rust parity for the joint testnet release.
+  Run `bun run rscore:check` on the same commit and verify user and hub behavior in both engines.
 - Keep React `ui/` at `/ui/` and Svelte `frontend/` at `/app` active on one Runtime, watcher and store.
   Test Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both wallets and headless.
 - Organizations and custody are in v1. See the [product decisions](docs/owner-profile.md).
@@ -53,7 +53,9 @@
 
 - Changes to money, consensus, keys, contracts, recovery or network admission require independent
   reviews of the same committed SHA by fresh Claude, GLM through pi, Grok 4.7 XHigh through
-  cursor-agent and Kimi 3.1 Pro or newer through pi. All other changes require green tests. Honor additional requested reviews.
+  cursor-agent and Kimi 3.1 Pro or newer through pi. The joint release also requires
+  Gemini Neon XHigh and Astra on that SHA. Verify exact versions in provider receipts.
+  All other changes require green tests. Honor additional requested reviews.
 - Silence is never approval. Reproduce findings. After a second AMEND write invariants and
   counterexample tests before changing the implementation again. Follow the [review procedure
   and shared budget](docs/agent-workflow.md). Never redeem usage resets without explicit approval.

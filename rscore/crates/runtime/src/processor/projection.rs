@@ -845,7 +845,7 @@ pub(crate) fn project_durable_frame(
     let canonical_due = materialized_state
         || (canonical_period > 0 && (height == 1 || height.is_multiple_of(canonical_period)));
     let canonical_state = if canonical_due {
-        Some(canonical_state(&result)?)
+        Some(canonical_state(&result.replica)?)
     } else {
         None
     };
@@ -1423,14 +1423,13 @@ fn assert_certified_result(
     Ok(())
 }
 
-fn canonical_state(
-    result: &RuntimeApplyResult,
+pub(super) fn canonical_state(
+    replica: &crate::RuntimeReplica,
 ) -> Result<CanonicalStateCommitment, RuntimeFrameProjectionError> {
-    let mut entity_hashes = Vec::with_capacity(result.replica.state.e_replicas.len());
-    let mut stored_entity_hashes = Vec::with_capacity(result.replica.state.e_replicas.len());
-    for (entity_id, state) in &result.replica.state.e_replicas {
-        let live = result
-            .replica
+    let mut entity_hashes = Vec::with_capacity(replica.state.e_replicas.len());
+    let mut stored_entity_hashes = Vec::with_capacity(replica.state.e_replicas.len());
+    for (entity_id, state) in &replica.state.e_replicas {
+        let live = replica
             .e_replicas
             .get(entity_id)
             .ok_or(RuntimeFrameProjectionError::CertifiedFrameMissing)?;
@@ -1476,8 +1475,8 @@ fn canonical_state(
         });
     }
     let state_hash = compute_canonical_runtime_state_hash(
-        result.replica.state.height,
-        result.replica.state.timestamp,
+        replica.state.height,
+        replica.state.timestamp,
         &entity_hashes,
     )?;
     Ok(CanonicalStateCommitment {
@@ -1857,7 +1856,7 @@ mod settlement_rejection_tests {
                 continue;
             }
             // The journal stores this hash with a checkpoint only.
-            let state = super::canonical_state(&applied).expect("canonical state");
+            let state = super::canonical_state(&applied.replica).expect("canonical state");
             let actual = projected(applied, &routes, exact_replay);
             let frames = expected["entityFrames"].as_array().unwrap();
             assert_eq!(

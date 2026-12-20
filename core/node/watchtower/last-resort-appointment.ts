@@ -84,6 +84,8 @@ export type LastResortEntityContext = {
    * keyed by lowercase counterparty entity id.
    */
   watchtowerPairMinSequences?: Readonly<Record<string, number>>;
+  /** A session refresh may sign only the explicitly selected accounts. An empty set authorizes none. */
+  allowedCounterparties?: ReadonlySet<string>;
   /** Optional extra local derivation indices owned by this wallet for M-of-N board signing. */
   additionalSignerDerivationIndices?: readonly number[];
   /** Optional pre-collected M-of-N Hanko authorizing this counter-dispute appointment. */
@@ -408,6 +410,7 @@ export async function buildDelayedLastResortAppointments(
   const failures: LastResortAppointmentFailure[] = [];
   for (const entity of entities) {
     for (const [rawCounterpartyId, account] of entity.entityState.accounts.entries()) {
+      if (entity.allowedCounterparties && !entity.allowedCounterparties.has(lowerId(rawCounterpartyId))) continue;
       let upload: LastResortTowerAppointmentUpload | null;
       try {
         upload = await buildAccountLastResortAppointment(context, entity, rawCounterpartyId, account);

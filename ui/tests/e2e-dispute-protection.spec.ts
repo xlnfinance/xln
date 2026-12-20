@@ -39,18 +39,6 @@ test(
       await page.getByTestId('receipt-done').click();
       await expect.poll(async () => (await readState(page, hubId)).ownValue, WAIT).toBe('75000000');
       const stale = await signedDisputePage(page, hubId);
-      await fundFromHub(page, '25');
-      await expect
-        .poll(async () => {
-          const s = await readState(page, hubId);
-          return [s.ownValue, s.pending, s.mempool];
-        }, WAIT)
-        .toEqual([AMOUNT.toString(), false, 0]);
-      const latest = await signedDisputePage(page, hubId);
-      expect(latest.peerNonce).toBeGreaterThan(stale.nonce);
-      expect(latest.hash).not.toBe(stale.hash);
-      const before = await readState(page, hubId);
-      const contract = Depository__factory.connect(before.depository, provider);
       const tower = process.env['UI_E2E_TOWER_URL'];
       if (!tower) throw new Error('P6_TOWER_URL_MISSING');
       const healthResponse = await fetch(`${tower}/api/tower/healthz`);
@@ -63,6 +51,27 @@ test(
       await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', WAIT);
       await page.getByTestId('protection-appoint').click();
       await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      const accepted = page.getByTestId('watchtower-coverage-lastresort').locator('details');
+      await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(1, WAIT);
+
+      // Leave the appointment screen. The newer proof must reach the tower without a second click.
+      await page.getByRole('link', { name: 'Home' }).first().click();
+      await fundFromHub(page, '25');
+      await expect
+        .poll(async () => {
+          const s = await readState(page, hubId);
+          return [s.ownValue, s.pending, s.mempool];
+        }, WAIT)
+        .toEqual([AMOUNT.toString(), false, 0]);
+      const latest = await signedDisputePage(page, hubId);
+      expect(latest.peerNonce).toBeGreaterThan(stale.nonce);
+      expect(latest.hash).not.toBe(stale.hash);
+      const before = await readState(page, hubId);
+      const contract = Depository__factory.connect(before.depository, provider);
+      await page.getByTestId('home-sovereignty').click();
+      await expect(accepted.filter({ hasText: latest.hash })).toHaveCount(1, WAIT);
+      await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
       const ownerNonce = await provider.getTransactionCount(before.signerId);
       await page.close();

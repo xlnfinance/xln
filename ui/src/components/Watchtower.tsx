@@ -260,7 +260,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
         <span className="k">Accounts in the selected entity</span>
         <span className="v num">{accountCount.toLocaleString('en-US')}</span>
       </div>
-      <DisputeProtection towers={config.towers} seed={seed} />
+      <DisputeProtection towers={config.mode === 'tower' ? config.towers : []} seed={seed} />
       <PushNotifications towers={config.towers} seed={seed} />
       <button
         type="button"

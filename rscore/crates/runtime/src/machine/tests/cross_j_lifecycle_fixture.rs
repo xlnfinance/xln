@@ -277,10 +277,11 @@ fn single_entity_runtime(
         text(entity, "accountsRoot"),
         "initial serial Entity Account forest root",
     );
-    let accounts = ResidentConsensusEngine::restore(
+    // These seeds have no rows on disk yet. The first checkpoint must
+    // include even a sibling Account untouched by the first Runtime input.
+    let accounts = ResidentConsensusEngine::import_existing(
         EngineGeneration::from_bytes([0x22; 8]),
         1,
-        0,
         signing_key,
         signer_id.clone(),
         Arc::new(canonical_swap_market_policy()),

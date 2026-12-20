@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { buildTowerRequestUrl } from '../../core/node/storage/recovery/discovery/tower-http';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -80,8 +81,9 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		};
 		// Automatic backup may replace the displayed snapshot before discovery.
 		// Bind expectations to the exact bundle selected by this restore request.
+		const restoreUrl = buildTowerRequestUrl(tower, '/api/tower/restore', restoredPage.url());
 		const [response] = await Promise.all([
-			restoredPage.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/tower/restore'),
+			restoredPage.waitForResponse(response => response.request().method() === 'POST' && response.url() === restoreUrl),
 			restore(),
 		]);
 		if (!response.ok()) throw new Error(`TOWER_RESTORE_HTTP_${response.status()}`);

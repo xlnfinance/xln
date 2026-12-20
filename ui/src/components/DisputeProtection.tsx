@@ -1,36 +1,8 @@
-import { useEffect, useState } from 'react';
-import { getEmbeddedEnv } from '../runtime/adapter';
-import { peekXLN } from '../runtime/xln-loader';
-import { useApp } from '../runtime/store';
+import { syncProtection, useProtection } from '../runtime/protection-session';
 import { ErrorText } from './ErrorText';
-import { appointProtection, type ProtectionResult } from '../runtime/protection';
 
 export function DisputeProtection({ towers, seed }: { towers: string[]; seed: string | undefined }) {
-  const vault = useApp(state => state.activeVaultId);
-  const height = useApp(state => state.height);
-  const [result, setResult] = useState<ProtectionResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    setResult(null);
-    setError('');
-  }, [vault]);
-  const appoint = async (): Promise<void> => {
-    const xln = peekXLN();
-    const env = getEmbeddedEnv();
-    if (!xln || !env || !seed) return;
-    setBusy(true);
-    setError('');
-    setResult(null);
-    try {
-      setResult(await appointProtection(xln, env, seed, towers));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const receipts = result?.receipts.filter(row => towers.includes(row.url)) ?? [];
+  const { receipts, busy, errors } = useProtection();
   return (
     <section data-testid="watchtower-coverage-lastresort">
       <h3 className="caps" style={{ marginTop: 20 }}>
@@ -38,7 +10,8 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
       </h3>
       <p className="note">
         You have the first half of each response window to yourself. Your tower can help in the second half.
-        Update the appointment after account changes.
+        While this wallet stays unlocked, Appoint lets these towers receive updated proofs for accounts they accept.
+        New accounts and changes to your board or permissions require a new appointment.
       </p>
       <p className="note" data-testid="protection-state">
         {receipts.length
@@ -50,14 +23,14 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         className="btn quiet"
         type="button"
         disabled={busy || !seed || towers.length === 0}
-        onClick={() => void appoint()}
+        onClick={() => void syncProtection(towers)}
         data-testid="protection-appoint"
       >
         {busy ? 'Appointing…' : receipts.length ? 'Update account protection' : towers.length === 0 ? 'Appoint dispute protection · add a tower first' : 'Appoint dispute protection'}
       </button>
-      {error || result?.errors.length ? (
+      {errors.length ? (
         <div className="note st-dispute" role="alert">
-          <ErrorText message={error || (result?.errors.join(' · ') ?? '')} />
+          <ErrorText message={errors.join(' · ')} />
         </div>
       ) : null}
       {receipts.some(row => !row.automaticResponseEnabled) && <p className="note st-dispute" role="alert">Automatic dispute response is disabled on an appointed tower. Keep your wallet online.</p>}
@@ -81,12 +54,8 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
             <dd>{new Date(row.receipt.expiresAt ?? 0).toLocaleString()}</dd>
             <dt>Backup hash</dt>
             <dd className="mono">{row.receipt.bundleHash}</dd>
-            <dt>Freshness</dt>
-            <dd>
-              {height > row.receipt.height
-                ? 'Runtime has advanced. Update to include newer account proofs.'
-                : `Frame #${row.receipt.height}`}
-            </dd>
+            <dt>Accepted at frame</dt>
+            <dd>#{row.receipt.height}</dd>
           </dl>
         </details>
       ))}

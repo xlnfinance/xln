@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 import { expect } from 'chai';
 import hre from 'hardhat';
 import {
@@ -15,8 +18,8 @@ const founder = new ethers.Wallet(deriveHardhatPrivateKey(0));
 const DAY = 86400;
 const sign = (digest: string) => buildSingleSignerHanko(foundation, digest, founder.privateKey);
 
-async function setup() {
-  const registry = await deployEntityRegistry(founder.address);
+async function setup(recipient = founder.address) {
+  const registry = await deployEntityRegistry(recipient);
   const operator = ethers.Wallet.createRandom();
   const validator = ethers.Wallet.createRandom();
   const factory = await ethers.getContractFactory('XLNCGovernance');
@@ -58,12 +61,16 @@ async function proofs({ gov }: Deployment, old: Operator[], next: Operator[]) {
   );
   const votes = await Promise.all(voters.map(s => s.operator.signMessage(approval)));
   const signatures = await Promise.all(next.map(s => s.validator.signMessage(ready)));
-  return { after, votes, signatures };
+  return { after, votes, signatures, approval, ready, voters };
 }
 
-async function elect({ registry }: Deployment, size: number, authorize = sign) {
+async function elect(
+  { registry }: Deployment, size: number, authorize = sign,
+  keys: { address: string; privateKey: string }[] =
+    Array.from({ length: size }, (_, i) => new ethers.Wallet(deriveHardhatPrivateKey(i + 1))),
+) {
   const threshold = Math.ceil((2 * size) / 3);
-  const keys = Array.from({ length: size }, (_, i) => new ethers.Wallet(deriveHardhatPrivateKey(i + 1)));
+  expect(keys).to.have.length(size);
   const weights = keys.map(() => 1);
   const board = encodeBoard(
     threshold,
@@ -87,6 +94,44 @@ async function elect({ registry }: Deployment, size: number, authorize = sign) {
     );
 }
 
+// Public fields only. The per-seat records never receive wallets, transaction
+// inputs, signatures or complete RPC objects. Publish the manifest last.
+type SeatReport = {
+  id: number;
+  board: string;
+  operator: string;
+  validator: string;
+  stages: {
+    epoch: number;
+    seat: number;
+    boardVote: boolean;
+    operatorRole: 'quorum' | 'acceptance' | 'retained';
+    validatorReady: boolean;
+  }[];
+};
+
+async function publicRecord(path: string, record: object) {
+  const bytes = JSON.stringify(record, null, 2) + '\n';
+  await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function writeRehearsal(root: string, participants: SeatReport[], chain: object) {
+  if (!isAbsolute(root)) throw new Error('XLNC_REHEARSAL_ABSOLUTE_PATH_REQUIRED');
+  await mkdir(root, { mode: 0o700 });
+  const files = [];
+  for (const member of participants) {
+    const dir = 'operator-' + String(member.id).padStart(2, '0');
+    await mkdir(join(root, dir), { mode: 0o700 });
+    const file = dir + '/participation.json';
+    files.push({ file, sha256: await publicRecord(join(root, file), member) });
+  }
+  const digest = await publicRecord(join(root, 'manifest.json'), {
+    mode: 'hardhat-edr', chainId: 31337, simulatedTime: true, besuProcesses: 0, ...chain, files,
+  });
+  console.log('XLNC_OPERATORS_OK manifest.sha256=' + digest);
+}
+
 describe('XLNC Foundation authority', function () {
   it('starts with the explicit solo validator and a 10M gas budget', async function () {
     const { gov, validator } = await setup();
@@ -94,17 +139,42 @@ describe('XLNC Foundation authority', function () {
     expect(await gov.gasLimitAt(1)).to.equal(10_000_000n);
   });
   it('elects Boards 1/1, 3/4, 6/9 and changes the operating set only after a separate handover', async function () {
-    const d = await setup();
-    const { gov } = d;
+    expect(hre.config.networks.hardhat.type).to.equal('edr-simulated');
+    expect((await ethers.provider.getNetwork()).chainId).to.equal(31337n);
+    const board = Array.from({ length: 9 }, () => ethers.Wallet.createRandom());
+    const d = await setup(board[0].address);
+    const { gov, registry } = d;
+    const members: Operator[] = [d, ...grow([], 8)];
+    const participants: SeatReport[] = members.map(({ operator, validator }, index) => ({
+      id: index + 1, board: board[index].address,
+      operator: operator.address, validator: validator.address, stages: [],
+    }));
+    expect(new Set(participants.flatMap(p => [p.board, p.operator, p.validator])).size).to.equal(27);
+    const stages = [];
     let old: Operator[] = [d];
-    let authorize = sign;
+    let authorize = (digest: string) => buildSingleSignerHanko(foundation, digest, board[0].privateKey);
+    expect(await gov.getValidators()).to.deep.equal([d.validator.address]);
     for (const size of [4, 9]) {
-      const next = grow(old, size);
-      authorize = await elect(d, size, authorize);
+      const next = grow(members.slice(0, size), size);
+      authorize = await elect(d, size, authorize, board.slice(0, size));
       expect(await gov.getValidators()).to.deep.equal(old.map(s => s.validator.address));
       const list = await queue(d, next, authorize);
       await expect(gov.activate(list, 1, [], [])).to.be.revertedWithCustomError(gov, 'BadWindow');
-      const { after, votes, signatures } = await proofs(d, old, next);
+      const { digest, boardEpoch } = await gov.pending();
+      const { after, votes, signatures, approval, ready, voters } = await proofs(d, old, next);
+      const anchor = await ethers.provider.getBlock(Number(after));
+      if (!anchor?.hash) throw new Error('XLNC_CHALLENGE_BLOCK_MISSING');
+      const challenge = (server: boolean) => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
+        ['bytes32', 'uint256', 'bytes32', 'bool'], [digest, after, anchor.hash, server],
+      ));
+      expect(ethers.hexlify(approval)).to.equal(challenge(false));
+      expect(ethers.hexlify(ready)).to.equal(challenge(true));
+      for (const [i, voter] of voters.entries()) {
+        expect(ethers.verifyMessage(approval, votes[i])).to.equal(voter.operator.address);
+      }
+      for (const [i, seat] of next.entries()) {
+        expect(ethers.verifyMessage(ready, signatures[i])).to.equal(seat.validator.address);
+      }
       await expect(gov.activate(list, after, votes.slice(1), signatures)).to.be.revertedWithCustomError(
         gov,
         'BadApproval',
@@ -126,8 +196,35 @@ describe('XLNC Foundation authority', function () {
         gov.activate(list, after, votes, [signatures[1], ...signatures.slice(1)]),
       ).to.be.revertedWithCustomError(gov, 'BadApproval');
       const receipt = await (await gov.activate(list, after, votes, signatures)).wait();
-      expect(receipt!.gasUsed).to.be.lt(10_000_000n);
+      if (receipt?.status !== 1) throw new Error('XLNC_ACTIVATION_FAILED');
+      expect(receipt.gasUsed).to.be.lt(10_000_000n);
       expect(await gov.getValidators()).to.deep.equal(next.map(s => s.validator.address));
+      const epoch = stages.length + 1;
+      const events = await gov.queryFilter(gov.filters.Activated(), receipt.blockNumber, receipt.blockNumber);
+      expect(events).to.have.length(1);
+      expect(events[0].transactionHash).to.equal(receipt.hash);
+      expect(events[0].args.epoch).to.equal(BigInt(epoch));
+      expect(events[0].args.digest).to.equal(digest);
+      const threshold = Math.ceil(2 * size / 3);
+      for (const [seat, member] of next.entries()) {
+        const index = members.indexOf(member);
+        const p = participants[index];
+        const activated = await gov.seats(seat);
+        expect(activated.operator).to.equal(p.operator);
+        expect(activated.validator).to.equal(p.validator);
+        p.stages.push({
+          epoch, seat, boardVote: index < threshold, validatorReady: true,
+          operatorRole: !old.includes(member) ? 'acceptance' : voters.includes(member) ? 'quorum' : 'retained',
+        });
+      }
+      stages.push({
+        epoch, size, threshold, oldSize: old.length, oldQuorum: Math.ceil(2 * old.length / 3),
+        boardEpoch: Number(boardEpoch), boardHash: (await registry.entities(foundation)).currentBoardHash,
+        digest, challengeHeight: Number(after), challengeBlockHash: anchor.hash,
+        approvalChallenge: challenge(false), readinessChallenge: challenge(true),
+        activationHash: receipt.hash, activationHeight: receipt.blockNumber,
+        activationBlockHash: receipt.blockHash, gasUsed: receipt.gasUsed.toString(),
+      });
       await expect(gov.activate(list, after, votes, signatures)).to.be.revertedWithCustomError(gov, 'BadWindow');
       old = next;
     }
@@ -136,6 +233,11 @@ describe('XLNC Foundation authority', function () {
     await (await gov.publish(manifest, expiry, authorize(await gov.publicationHash(manifest, expiry)))).wait();
     expect((await gov.release()).sequence).to.equal(1n);
     expect(await gov.setEpoch()).to.equal(2n);
+    const root = process.env['XLNC_REHEARSAL_DIR'];
+    if (root !== undefined) await writeRehearsal(root, participants, {
+      registry: await registry.getAddress(), governance: await gov.getAddress(),
+      initialOperatorId: 1, stages,
+    });
   });
 
   it('requires the named operator to accept a rotated server even when the other three approve', async function () {

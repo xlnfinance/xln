@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { getEmbeddedEnv } from './adapter';
 import { getDesktopBridge } from './desktop';
-import { announceRecoveryChange, backUpToTowers } from './backup-records';
+import { checkProtectionScope, stopProtection, syncProtection } from './protection-session';
+import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from './backup-records';
 import { activeTowers, encryptTip } from './recovery';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
@@ -10,6 +11,21 @@ import { peekXLN } from './xln-loader';
 export function useRecoverySync(): void {
 	const vaultId = useApp(state => state.activeVaultId);
 	const seed = useApp(state => (vaultId ? state.sessionSeeds[vaultId] : undefined));
+	useEffect(() => {
+		// Synchronous invalidation also covers lock and unlock in a single render.
+		const unsubscribe = useApp.subscribe((next, previous) => {
+			if (next.sessionSeeds !== previous.sessionSeeds || next.activeVaultId !== previous.activeVaultId ||
+				next.activeEntityId !== previous.activeEntityId) stopProtection();
+		});
+		window.addEventListener(RECOVERY_CHANGED, checkProtectionScope);
+		const timer = setInterval(() => void syncProtection(), 5_000);
+		return () => {
+			unsubscribe();
+			clearInterval(timer);
+			window.removeEventListener(RECOVERY_CHANGED, checkProtectionScope);
+			stopProtection();
+		};
+	}, []);
 	useEffect(() => {
 		if (!vaultId || !seed) return;
 		let stopped = false;

@@ -517,7 +517,7 @@ describe('watchtower recovery full flow', () => {
     expect(upload.appointment.towerMode).toBe('delayed_last_resort');
     expect(upload.appointment.lastResortPayload?.proofNonce).toBe(9);
     expect(upload.appointment.lastResortPayload?.proofBodyHash).toBe(proofBodyHash);
-    expect(upload.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(10);
+    expect(upload.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(5);
     const encryptedRemedy = String(upload.appointment.lastResortPayload?.encryptedRemedy || '');
     expect(encryptedRemedy).not.toContain('counter_dispute_remedy');
     const remedy = JSON.parse(await decryptTowerPayloadWithWatchSeed(encryptedRemedy, watchSeed));
@@ -525,11 +525,11 @@ describe('watchtower recovery full flow', () => {
     expect(remedy.latestProof.counterentity).toBe(counterpartyId);
     expect(remedy.latestProof.finalNonce).toBe(9);
     expect(remedy.towerAddress).toBe(towerWallet.address.toLowerCase());
-    expect(remedy.lastResortWindowSeconds).toBe(10);
+    expect(remedy.lastResortWindowSeconds).toBe(5);
     expect(typeof remedy.ownerAuthorizationHanko).toBe('string');
     expect(remedy.ownerAuthorizationHanko.startsWith('0x')).toBe(true);
 
-    // Check 30s floor (100s window) and final-20% policy (300s window).
+    // Only the last half is shared. An odd second stays with the owner.
     const checkWindow = async (leftSec: number, rightSec: number, expectedSec: number) => {
       const sizedAccount = makeAccount(entityId, counterpartyId, watchSeed, jurisdiction);
       sizedAccount.state.disputeConfig = { leftResponseSeconds: leftSec, rightResponseSeconds: rightSec };
@@ -550,8 +550,9 @@ describe('watchtower recovery full flow', () => {
       expect(res.failures).toEqual([]);
       expect(res.uploads[0]?.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(expectedSec);
     };
-    await checkWindow(40, 60, 30);
-    await checkWindow(120, 180, 60);
+    await checkWindow(40, 60, 50);
+    await checkWindow(40, 61, 50);
+    await checkWindow(120, 180, 150);
   });
 
   test('standalone tower executes a builder-produced delayed last-resort remedy and exposes the action receipt', async () => {
@@ -674,7 +675,7 @@ describe('watchtower recovery full flow', () => {
     const initialProofbodyHash = `0x${'cc'.repeat(32)}`;
     const initialArguments = '0x1234';
     const counterArguments = '0x';
-    const disputeStartTimestamp = 1_234n;
+    const disputeStartTimestamp = 90n;
     const disputeTimeout = 100n;
     const startedByLeft = entityId.toLowerCase() < counterpartyId.toLowerCase();
     const starterInitialArgumentsCommitment = keccak256(abiCoder.encode(
@@ -702,9 +703,8 @@ describe('watchtower recovery full flow', () => {
       towerPrivateKey: towerWallet.privateKey,
       providerFactory: () => ({
         getBlockNumber: async () => 95,
-        // The signed account window is 4 + 6 = 10 seconds, so the 30s floor
-        // clamps lastResortWindowSeconds to the full 10s (t=90..100); t=98 is valid.
-        getBlock: async () => ({ timestamp: 98 }),
+        // S=90, T=100. Block 95 is the first shared second.
+        getBlock: async () => ({ timestamp: 95 }),
         call: async () => `0x${'00'.repeat(32)}`,
         getLogs: async () => {
           const event = disputeStartedInterface.encodeEventLog(

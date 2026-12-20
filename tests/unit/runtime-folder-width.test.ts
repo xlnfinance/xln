@@ -94,6 +94,8 @@ describe('repository source folder-width invariant', () => {
     addTypeScriptFiles(join(root, 'node_modules'), 11);
     addTypeScriptFiles(join(root, 'build'), 11);
     addTypeScriptFiles(join(root, '.archive'), 11);
+    addTypeScriptFiles(join(root, 'db-tmp', 'runtime'), 11);
+    addTypeScriptFiles(join(root, 'src', 'db-tmp'), 11);
     addTypeScriptFiles(join(root, 'reports'), 11);
     addTypeScriptFiles(join(root, 'reports-live'), 11);
     addTypeScriptFiles(join(root, 'src', 'build-tools'), 11);
@@ -106,6 +108,7 @@ describe('repository source folder-width invariant', () => {
       { path: 'rscore', files: 0 },
       { path: 'src', files: 0 },
       { path: 'src/build-tools', files: 11 },
+      { path: 'src/db-tmp', files: 11 },
       { path: 'src/target', files: 11 },
     ]);
   });

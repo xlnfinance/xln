@@ -6,7 +6,9 @@ The two release histories joined at `150b91053`. The remaining local histories j
 
 The owner reserved the first half of each response window for direct action. A tower may join in the last half, subject to a shorter delegation. Without a registered response, the starter can still close a reveal-free initial proof at timeout. The new timing rule limits the tower and does not extend the starter's deadline.
 
-The first integrated core run hit two timing failures. Both cases passed in focus after the timing updates. Use a new complete run for promotion. Earlier review comments remain evidence only. Neon reported no weekly allocation and the required six approvals are outstanding. Do not substitute an older model.
+Studio passed both React protection and restore scenarios, nine TypeScript credit cases and both Rust repayment tests. The isolated XLNC rehearsal on the production host completed both handovers with nine operator directories. Independent operators and live network timing remain outstanding. See the [verification log](completed-testnet-work.md).
+
+Four failures from the earlier core run involved obsolete timing and gas assertions and a generated test directory. The focused checks passed after correction. Use a new complete run for promotion. Earlier review comments remain evidence only. Neon reported no weekly allocation and the required six approvals are outstanding. Do not substitute an older model.
 
 ## Public baseline on 20 December 2026 at 13:52 UTC
 

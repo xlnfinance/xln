@@ -52,6 +52,7 @@ const EXCLUDED_REPOSITORY_PATHS: ReadonlySet<string> = new Set([
   'brainvault',
   'data/tmp',
   'db',
+  'db-tmp',
   'design/film',
   'frontend/.svelte-kit',
   'frontend/.svelte-kit-dev-http',

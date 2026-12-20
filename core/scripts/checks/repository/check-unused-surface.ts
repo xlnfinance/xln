@@ -22,6 +22,10 @@ type ExternalRuntimeConsumer = {
 };
 
 const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRuntimeConsumer[]>> = {
+  'core/node/watchtower/min-sequence.ts': [{
+    consumer: 'ui/src/runtime/protection.ts',
+    specifier: '@xln/core/node/watchtower/min-sequence',
+  }],
   'core/node/api/payments/command.ts': [{
     consumer: 'ui/src/runtime/financial/payments.ts',
     specifier: '@xln/core/node/api/payments/command',

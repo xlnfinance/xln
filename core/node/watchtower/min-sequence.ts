@@ -82,3 +82,18 @@ export async function readOnchainWatchtowerPairMinSequence(
     fetchFn,
   );
 }
+
+/** A board may rotate back to the same validators. Its activation epoch still changes. */
+export async function readOnchainBoardEpoch(
+  rpcUrl: string,
+  registry: string,
+  entityId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<number> {
+  if (!rpcUrl || !isAddress(registry) || !/^0x[0-9a-f]{64}$/i.test(entityId)) {
+    throw new Error('WATCHTOWER_BOARD_EPOCH_INPUT_INVALID');
+  }
+  return readSequenceWord(
+    rpcUrl, registry, id('boardEpochs(bytes32)').slice(0, 10) + entityId.slice(2), 'WATCHTOWER_BOARD_EPOCH', fetchFn,
+  );
+}

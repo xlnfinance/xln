@@ -35,12 +35,22 @@ A second device now displays the invited board’s local height, including zero,
 - Studio ran 90 Hardhat cases including both orientations, direct owner execution, no prior registration, board rotation and XLNC governance. Five Foundry dispute tests passed. Both RPC tests passed on a local chain with a real clock. [Boundary tests](../jurisdictions/test/dispute/Depository-part-2.ts) exercise the first shared second.
 - A production tower simulates dispute starts and counter-disputes before sending. A mined revert updates the pending record for that transaction. [Sweep tests](../core/__tests__/security/watchtower/watchtower-hardening.test.ts) check the gas override, failed simulation and receipt reconciliation.
 - [Recovery discovery](../core/node/storage/recovery/discovery/index.ts) limits concurrent tower reads and isolates unreadable candidates. The wallets share receipt verification against the signer advertised by the tower. Expired proof of retention does not discard an otherwise usable backup.
+- In React, [session consent](../ui/src/runtime/protection-session.ts) allows renewal for accepted pairs while the same vault stays unlocked. A changed board epoch or revocation requires new consent. Studio passed [offline protection after another payment](../ui/tests/e2e-dispute-protection.spec.ts) and [wallet restore](../ui/tests/e2e-tower-restore.spec.ts).
 
 ## Accounting and test infrastructure
 
-- The [cross-jurisdiction suite](../core/__tests__/cross-j/invariants/cross-j-overlapping-openings.test.ts) covers refusal of the target credit line and replay. The [Rust sequence](../rscore/crates/runtime/src/machine/tests/cross_j_pairs.rs) exercises partial repayments and redelivery. Its in-memory assertions do not establish recovery from disk.
+- The [cross-jurisdiction suite](../core/__tests__/cross-j/invariants/cross-j-overlapping-openings.test.ts) covers refusal of the target credit line and replay. Studio passed nine target-policy cases, including checkpoint restore on both sides before each half repayment. The [Rust sequence](../rscore/crates/runtime/src/machine/tests/cross_j_pairs.rs) exercises out-of-order delivery. [Native WAL replay](../rscore/crates/runtime/src/processor/tests/cross_j_wal.rs) reopened both stores twice and compared inputs, frame bytes, outputs, account roots and the canonical state commitment. Both Rust cases passed.
 - Reserve simulation accepts a 20-byte treasury address and its canonical account identity. XLNC base fee calculation uses the parent gas limit. Governance challenges require a live proposal and a block at or after its notice boundary.
 - The distributed load generator requires a named environment to contact a remote stack. The current parallel unit runner, checkout protections and isolated production tests remain in place.
+
+## XLNC operator rehearsal
+
+On 20 December an isolated checkout on the production host ran the [governance suite](../jurisdictions/test/governance/company/XLNCGovernance.test.ts)
+against Hardhat chain 31337. All nine cases passed. The two handovers used 3 of 4 and 6 of 9
+board approvals. A separate process checked nine public records, 27 distinct role addresses
+and the two activations against the manifest digest
+`f23b8dba13ac242ee657e0cc75a0992ccdd81d76653b7a79a89c94c6d025fd7d`.
+The rehearsal used simulated time. The four existing validator services remained active.
 
 ## Planning deliverables
 

@@ -4,7 +4,10 @@ import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/b
 import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
 import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
 import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
-import { acceptProtectionReceipt, resolveProtectedEntities } from './protection';
+import {
+  acceptProtectionReceipt, protectionAuthority, protectionUpdates, REAPPOINT,
+  resolveProtectedEntities, type ProtectionReceipt,
+} from './protection';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
 describe('acceptProtectionReceipt cryptographic signature binding', () => {
@@ -136,6 +139,7 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       const reactOk = await resolveProtectedEntities(env, seed, seq5Fetch);
       expect(reactOk.errors).toEqual([]);
       expect(reactOk.entities[0]?.watchtowerMinSequence).toBe(5);
+      expect(reactOk.entities[0]?.boardEpoch).toBe(5);
 
       // Truncated non-32-byte ABI return ('0x00') must fail closed instead of coercing to 0n.
       const truncatedFetch = (async () =>
@@ -244,4 +248,48 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   });
+});
+
+test('refresh selects changed proofs for accepted pairs on the same tower only', () => {
+  const peer = 'alice';
+  const url = 'https://appointed.example';
+  const signer = 'tower-signer';
+  const account = {
+    state: { disputeConfig: { leftResponseSeconds: 30, rightResponseSeconds: 40 } },
+    counterpartyDisputeProofNonce: 6, counterpartyDisputeProofBodyHash: 'hash',
+    counterpartyDisputeProofHanko: 'proof', counterpartyDisputeProofProposerIsLeft: true,
+  };
+  const entity = {
+    entityId: 'owner', chainId: 31337, registry: 'registry', rpcUrl: 'https://rpc.example',
+    depositoryAddress: 'depository', boardEpoch: 3, signerDerivationIndex: 1,
+    watchtowerMinSequence: 1, watchtowerPairMinSequences: { [peer]: 4 },
+    allowedCounterparties: new Set([peer, 'unapproved']),
+    entityState: {
+      accounts: new Map([[peer, account], ['unapproved', { ...account }]]),
+      config: { validators: ['owner'], threshold: 1n, shares: { owner: 1n } },
+    },
+  } as unknown as Parameters<typeof protectionAuthority>[0];
+  const accepted = {
+    url, entityId: 'owner', counterparty: peer, proofHash: 'hash', proofNonce: 6, proposerIsLeft: true,
+    authority: protectionAuthority(entity, peer, signer), receipt: { expiresAt: Date.now() + 60_000 },
+  } as ProtectionReceipt;
+  const updates = (change = {}, address = signer) =>
+    protectionUpdates([{ ...entity, ...change }], url, address, [accepted]);
+  expect(updates()).toEqual([]);
+  account.counterpartyDisputeProofNonce = 7;
+  expect(protectionUpdates([entity], url, signer, [])).toEqual([]);
+  expect(protectionUpdates([entity], 'https://different.example', signer, [accepted])).toEqual([]);
+  expect([...updates()[0]!.allowedCounterparties!]).toEqual([peer]);
+  account.counterpartyDisputeProofNonce = 6;
+  account.counterpartyDisputeProofBodyHash = 'replacement';
+  expect([...updates()[0]!.allowedCounterparties!]).toEqual([peer]);
+  // Both floors are below the proof nonce. Comparing only their maximum would miss a revocation.
+  for (const change of [
+    { watchtowerMinSequence: 2 }, { watchtowerPairMinSequences: { [peer]: 5 } },
+    { boardEpoch: 4 }, { chainId: 1 }, { registry: 'other' }, { depositoryAddress: 'other' },
+    { rpcUrl: 'https://other.example' }, { signerDerivationIndex: 2 }, { allowedCounterparties: new Set() },
+  ]) expect(() => updates(change)).toThrow(REAPPOINT);
+  expect(() => updates({}, 'replacement-tower')).toThrow(REAPPOINT);
+  account.state.disputeConfig.rightResponseSeconds++;
+  expect(() => updates()).toThrow(REAPPOINT);
 });

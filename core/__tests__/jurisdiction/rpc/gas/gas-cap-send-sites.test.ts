@@ -95,7 +95,7 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   [`${ADAPTER}/operations/foundation-token-listing.ts#foundationRegisterExternalToken#foundationRegisterExternalToken`]: [1, 'explicit'],
   // The watchtower signs with a wallet on the guarded provider. Both transformer
   // and plain counter-disputes also compute a capped gasLimit before sending.
-  'core/node/watchtower/action.ts#submitCounterDisputeTx#watchtowerCounterDispute': [2, 'guarded'],
+  'core/node/watchtower/action.ts#submitCounterDisputeTx#watchtowerCounterDispute': [1, 'guarded'],
   'core/node/watchtower/action.ts#publishPaymentSecrets#processBatch': [1, 'guarded'],
   'core/node/watchtower/action.ts#broadcastDirectReveals#revealSecret': [1, 'guarded'],
   'core/node/watchtower/action.ts#processBoardExpiryDisputeStart#watchtowerStartDispute': [1, 'guarded'],

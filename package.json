@@ -43,6 +43,7 @@
     "test-env:status": "bun tools/stand/test-env.ts",
     "xlnc:prototype": "bun tools/stand-lock.ts run --reason=xlnc-prototype --timeout-ms=60000 -- bun tools/xlnc/prototype.ts",
     "xlnc:solo": "bun tools/stand-lock.ts run --reason=xlnc-solo --timeout-ms=180000 -- bun --no-env-file tools/xlnc/governance/solo.ts",
+    "xlnc:operators": "bun --no-env-file tools/stand-lock.ts run --reason=xlnc-operators --timeout-ms=60000 -- bash tools/xlnc/governance/operators.sh",
     "test:e2e:notify": "bun run test:e2e:fast && bash ./scripts/notify.sh 'E2E fast passed' 'XLN Agent' || bash ./scripts/notify.sh 'E2E fast failed' 'XLN Agent' 'See report' 'Basso'",
     "test:e2e": "bun run test:e2e:fast",
     "test:e2e:monitor": "bun core/scripts/e2e/harness/e2e-fail-fast-monitor.ts",
