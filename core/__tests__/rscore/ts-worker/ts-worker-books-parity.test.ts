@@ -14,12 +14,14 @@ const neighbor = id('1').slice(0, -1) + 'f';
 const fixture = () => {
   const first = id('1');
   const second = id('2');
+  const reinserted = second.slice(0, -1) + 'b';
   const removed = id('3');
   const state = {
     paybook: {
       entries: new Map([
         [first, { hashlock: first, pendingFee: 2n, createdTimestamp: 1 }],
         [neighbor, { hashlock: neighbor, pendingFee: 7n, createdTimestamp: 1 }],
+        [reinserted, { hashlock: reinserted, createdTimestamp: 1 }],
         [removed, { hashlock: removed, createdTimestamp: 1 }],
       ]),
       feesEarned: 4n,
@@ -38,6 +40,8 @@ const fixture = () => {
   program.openSlot().deletePaybookEntry(state, removed);
   const other = second.slice(0, -1) + 'f';
   program.openSlot().putPaybookEntry(state, other, { hashlock: other, createdTimestamp: 2 });
+  program.openSlot().deletePaybookEntry(state, reinserted);
+  program.openSlot().putPaybookEntry(state, reinserted, { hashlock: reinserted, createdTimestamp: 3 });
   program.openSlot().deletePaybookEntry(state, second);
   program.openSlot().putPaybookEntry(state, second, { hashlock: second, createdTimestamp: 3 });
   program.openSlot().addPaybookFees(state, 2n);

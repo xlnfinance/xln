@@ -275,7 +275,8 @@ export type TsBookWorkerResult = Readonly<{
   workerIndex: number;
   slots: readonly Readonly<{
     physicalSlot: number;
-    changes: readonly (readonly [hashlock: string, entry: PaybookEntry | null])[];
+    deletes: readonly string[];
+    puts: readonly (readonly [hashlock: string, entry: PaybookEntry])[];
     feesEarned?: bigint;
   }>[];
 }>;

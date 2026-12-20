@@ -443,10 +443,8 @@ export class TsAccountWorkerCoordinator {
       for (const physicalSlot of activePhysicalSlots) {
         const result = fixedResults[physicalSlot];
         if (!result) throw new Error(`TS_BOOK_WORKER_RESULT_MISSING:${physicalSlot}`);
-        for (const [hashlock, entry] of result.changes) {
-          if (entry === null) state.paybook.entries.delete(hashlock);
-          else state.paybook.entries.set(hashlock, entry);
-        }
+        for (const hashlock of result.deletes) state.paybook.entries.delete(hashlock);
+        for (const [hashlock, entry] of result.puts) state.paybook.entries.set(hashlock, entry);
         if (result.feesEarned !== undefined) state.paybook.feesEarned = result.feesEarned;
       }
       return { activeSlots: activePhysicalSlots.length, workers: responses.length };

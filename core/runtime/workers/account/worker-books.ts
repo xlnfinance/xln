@@ -12,7 +12,8 @@ const reduceSlot = (slot: TsBookWorkerPayload['slots'][number]) => {
     throw new Error(`TS_BOOK_WORKER_PHYSICAL_SLOT_INVALID:${slot.physicalSlot}`);
   }
   // The intent writer already resolved reads and fee increments. All writes are absolute.
-  const changes = new Map<string, PaybookEntry | null>();
+  const puts = new Map<string, PaybookEntry>();
+  const deletes: string[] = [];
   let feesEarned: bigint | undefined;
   for (const intent of slot.intents) {
     if (intent.kind === 'paybookFeesSet') {
@@ -23,13 +24,17 @@ const reduceSlot = (slot: TsBookWorkerPayload['slots'][number]) => {
     if (paybookPhysicalSlot(intent.hashlock) !== slot.physicalSlot) {
       throw new Error(`TS_BOOK_WORKER_INTENT_SLOT_MISMATCH:${intent.hashlock}:${slot.physicalSlot}`);
     }
-    // A reinsertion takes a new position within this slot.
-    if (intent.kind === 'paybookSet' && changes.get(intent.hashlock) === null) changes.delete(intent.hashlock);
-    changes.set(intent.hashlock, intent.kind === 'paybookSet' ? intent.entry : null);
+    if (intent.kind === 'paybookSet') puts.set(intent.hashlock, intent.entry);
+    else {
+      // Retain deletion even on a later put so reinsertion moves the key.
+      puts.delete(intent.hashlock);
+      deletes.push(intent.hashlock);
+    }
   }
   return {
     physicalSlot: slot.physicalSlot,
-    changes: [...changes],
+    deletes,
+    puts: [...puts],
     ...(feesEarned === undefined ? {} : { feesEarned }),
   };
 };
