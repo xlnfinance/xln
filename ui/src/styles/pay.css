@@ -1,0 +1,105 @@
+.pay-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.25fr) minmax(345px, 1fr);
+	grid-template-areas: 'form source' 'form review';
+	grid-template-rows: auto 1fr;
+	gap: 18px 36px;
+	align-items: start;
+}
+.pay-grid > * { min-width: 0; }
+.pay-grid .pay-form { grid-area: form; gap: 16px; }
+.pay-source { grid-area: source; }
+.pay-review { grid-area: review; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.pay-heading, .pay-total > div {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.pay-heading h3, .pay-delivery legend { margin: 0; padding: 0; font-size: 16px; font-weight: 620; letter-spacing: -.02em; color: var(--display); }
+.pay-subhead { padding: 10px 10px 4px; }
+.pay-grid .note { line-height: 1.45; margin: 0; color: var(--ink-2); }
+.pay-source .note { margin-top: 8px; }
+.pay-source > button { margin-top: 8px; }
+.pay-switch {
+	display: inline-flex;
+	border-radius: 24px;
+	padding: 3px;
+	background: var(--surface-2);
+	box-shadow: inset 0 0 0 1px var(--line);
+}
+.pay-switch button {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 12px;
+	border-radius: 20px;
+	color: var(--ink-2);
+	font-size: 13px;
+	font-weight: 550;
+}
+.pay-switch button[aria-pressed=true] { background: var(--ink); color: var(--surface-solid); }
+.pay-switch button:disabled { opacity: .55; }
+.pay-delivery { min-width: 0; border: 0; margin: 6px 0 0; padding: 0; }
+.pay-methods { margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pay-method {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	cursor: pointer;
+	padding: 15px;
+	border: 1px solid var(--line-2);
+	background: var(--surface);
+	border-radius: 16px;
+}
+.pay-method > svg, .pay-check { flex-shrink: 0; }
+.pay-method input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.pay-method strong { display: block; font-size: 14px; font-weight: 600; }
+.pay-method small { display: block; margin-top: 3px; color: var(--ink-2); font-size: 12.5px; line-height: 1.35; }
+.pay-method:has(:disabled) { opacity: .58; cursor: default; }
+.pay-method:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
+.pay-method:has(:checked) { border-color: var(--accent); background: var(--accent-dim); }
+.pay-method .pay-check { margin-left: auto; }
+.pay-check {
+	width: 17px;
+	height: 17px;
+	border-radius: 50%;
+	display: inline-grid;
+	place-items: center;
+	border: 1px solid var(--line-2);
+}
+.pay-method:has(:checked) .pay-check, .pay-paths .active .pay-check {
+	background: var(--accent);
+	color: var(--surface-solid);
+	border-color: transparent;
+}
+.pay-grid .pay-routes { padding: 18px; }
+.pay-count { font-size: 12px; color: var(--ink-2); background: var(--surface-2); padding: 2px 6px; border-radius: 8px; }
+.pay-paths { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.pay-paths .pay-heading { padding-bottom: 4px; }
+.pay-paths .route-card { padding: 14px; gap: 9px; }
+.pay-path, .pay-stop { display: flex; align-items: center; gap: 8px; }
+.pay-path { flex-wrap: wrap; color: var(--display); font-size: 14px; font-weight: 600; }
+.pay-stop { min-width: 0; }
+.pay-stop > svg { color: var(--ink-3); flex-shrink: 0; }
+.pay-stop > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pay-paths .meta { margin-left: 25px; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
+.pay-grid .pay-stamp, .pay-grid .pay-empty { margin-top: 12px; font-size: 12px; }
+.pay-total { display: grid; gap: 10px; padding: 0 4px; font-variant-numeric: tabular-nums; font-size: 14px; overflow-wrap: anywhere; }
+.pay-total > div > :first-child { color: var(--ink-2); }
+.pay-total > div:last-of-type { border-top: 1px solid var(--line); padding-top: 12px; font-size: 16px; }
+@media (hover: hover) {
+	.pay-method:not(:has(:disabled)):hover, .pay-paths .route-card:not(:disabled):hover { border-color: var(--accent); }
+}
+@media (max-width: 1050px) {
+	.pay-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'source' 'form' 'review'; grid-template-rows: auto; }
+}
+@media (max-width: 560px) {
+	.pay-methods { gap: 8px; }
+	.pay-method { align-items: flex-start; flex-direction: column; gap: 8px; padding: 12px; }
+	.pay-method .pay-check { position: absolute; top: 12px; right: 12px; }
+	.pay-grid .pay-routes { padding: 14px; }
+	.pay-switch button { padding: 7px 10px; }
+}

@@ -270,6 +270,8 @@ type AppState = {
   tokenCatalog: TokenCatalogEntry[];
   setExternalWallet: (wallet: ExternalWallet | null) => void;
 
+  routeDiscovery: 'relay' | 'local';
+  setRouteDiscovery: (source: 'relay' | 'local') => void;
   selectedTokenId: TokenId;
   setSelectedTokenId: (tokenId: number) => void;
 
@@ -451,6 +453,8 @@ export const useApp = create<AppState>((set, get) => ({
       return { externalWallet: wallet, tokenCatalog: wallet?.catalog ?? [] };
     }),
 
+  routeDiscovery: 'relay',
+  setRouteDiscovery: routeDiscovery => set({ routeDiscovery }),
   selectedTokenId: asTokenId(1),
   setSelectedTokenId: tokenId => set({ selectedTokenId: asTokenId(tokenId) }),
 

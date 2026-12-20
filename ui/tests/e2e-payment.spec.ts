@@ -11,6 +11,7 @@
  *
  * Actions use real UI controls; recovery also reads committed evidence through the wallet adapter.
  */
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
@@ -60,6 +61,26 @@ async function readPaymentStarts(page: Page, entityId: string, fromHeight = 1) {
 }
 
 test.describe('wallet UI payment', () => {
+  test('the VPN demo returns an inert sample and keeps the draft intact', { tag: '@functional' }, async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('gate-learn').click();
+    await page.getByTestId('home-pay').click({ timeout: 30_000 });
+    await page.getByTestId('pay-amount').fill('7');
+    await page.getByTestId('pay-to').click();
+    await page.getByTestId('pay-service-vpn').click();
+    await expect(page.getByTestId('demo-vpn-download')).toHaveCount(0);
+    await page.getByTestId('demo-vpn-confirm').click();
+    const preview = page.getByTestId('demo-vpn-config');
+    await expect(preview).toContainText('Enabled = false');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('demo-vpn-download').click()]);
+    expect(file.suggestedFilename()).toBe('xln-vpn-demo.txt');
+    expect(await readFile(await file.path(), 'utf8')).toBe(await preview.textContent());
+    await page.getByTestId('sheet-close').click();
+    await expect(page.getByTestId('pay-amount')).toHaveValue('7');
+    await expect(page.getByTestId('pay-submit')).toBeDisabled();
+    await expect(page.getByTestId('payment-receipt')).toHaveCount(0);
+  });
+
   test('invalid amounts and recipients cannot admit a payment or retain a revoked quote', { tag: '@functional' }, async ({ page }) => {
     test.setTimeout(90_000);
     const wallet = await enterStack(page);
@@ -128,7 +149,30 @@ test.describe('wallet UI payment', () => {
       const submit = page.getByTestId('pay-submit');
       await page.getByTestId('pay-amount').fill(PAYMENT_AMOUNT);
       await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+      await expect(page.getByTestId('pay-source-relay')).toHaveAttribute('aria-pressed', 'true');
+      const best = page.getByTestId('pay-route-0');
+      await expect(best).toBeVisible();
+      await expect(best).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('radio', { name: /Instant/ })).toBeChecked();
+      await best.click();
+      await page.getByRole('button', { name: 'Use automatic' }).click();
+      await page.getByTestId('pay-source-local').click();
+      await expect(page.getByTestId('pay-source-local')).toHaveAttribute('aria-pressed', 'true');
+      // Local lookup requires an explicit saved ID instead of trusting a text handle.
+      await expect(submit).toBeDisabled();
+      await page.getByTestId('pay-to').click();
+      await page.getByTestId('pay-suggestion-H2').click();
+      await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+      await page.getByTestId('pay-source-relay').click();
+      await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
       await page.screenshot({ path: 'tests/test-results/ui-pay.png', fullPage: true });
+      const viewport = page.viewportSize();
+      if (!viewport) throw new Error('Expected a wallet viewport');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(best).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.screenshot({ path: 'tests/test-results/ui-pay-mobile.png', fullPage: true });
+      await page.setViewportSize(viewport);
       const quote = page.getByTestId('pay-quote');
       const senderText = await quote.getAttribute('data-sender-amount');
       const recipientText = await quote.getAttribute('data-recipient-amount');

@@ -42,81 +42,62 @@ type Props = {
   manualUnavailable: boolean;
   onSelect: (path: string | null) => void;
   decimals: TokenDecimals;
-  self: string;
+  symbol: string;
   nameOf: (entity: string) => string;
   instant: boolean;
   sending: boolean;
 };
 
-function measured(timing: RouteTiming) {
-  return formatSettlementDuration(timing.ms) + ' · ' + timing.samples + (timing.samples === 1 ? ' payment' : ' payments');
-}
-
 export function PaymentRoutes({
-  routes, timings, selected, manual, manualUnavailable, onSelect, decimals, self, nameOf, instant, sending,
+  routes, timings, selected, manual, manualUnavailable, onSelect, decimals, symbol, nameOf, instant, sending,
 }: Props) {
-  if (!routes.length) return null;
-  const timing = selected && timings.get(routeKey(selected));
+  const fastest = instant && routes[0] && timings.has(routeKey(routes[0]));
   return (
-    <>
-      <div className="kv">
-        <span className="k">{manual ? 'Manual route' : 'Route selection'}</span>
+    <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
+      <div className="pay-heading">
+        <h3>Routes <span className="pay-count">{routes.length}</span></h3>
         {manual ? (
           <button className="btn quiet sm" type="button" disabled={sending} onClick={() => onSelect(null)} data-testid="pay-route-auto">
             Use automatic
           </button>
-        ) : (
-          <span className="v" data-testid="pay-route-auto">
-            {timing ? 'Auto · Fastest measured' : 'Auto · Lowest fee'}
+        ) : routes.length > 0 && (
+          <span className="note" data-testid="pay-route-auto">
+            {fastest ? 'Auto · Fastest measured' : 'Auto · Lowest fee'}
           </span>
         )}
       </div>
-      {instant && !manualUnavailable && (
-        <details className="note" style={{ padding: '4px 0 8px' }}>
-          <summary data-testid="pay-route-timing" style={{ cursor: 'pointer' }}>
-            {timing ? 'Median settlement ' + measured(timing) : 'No recent settlement timing for this route'}
-          </summary>
-          <p style={{ margin: '6px 0' }}>
-            Time from sending to this wallet seeing final settlement. Based on up to seven successful instant
-            payments in 24 hours on the same path, network and asset. Automatic selection uses the lowest median,
-            then the lowest fee. With no measurements it uses the lowest fee. No test payments are sent.
-          </p>
-        </details>
-      )}
       {manualUnavailable && (
         <p className="note" role="alert">Your selected route is unavailable. Choose another route before paying.</p>
       )}
-      {(routes.length > 1 || manualUnavailable) && (
-        <details className="stack" style={{ gap: 6, padding: '8px 0 10px' }}>
-          <summary className="caps" data-testid="pay-route-options" style={{ cursor: 'pointer' }}>
-            Choose a route · {routes.length} available
-          </summary>
-          {routes.map((route, index) => {
-            const key = routeKey(route);
-            const duration = timings.get(key);
-            return (
-              <button key={key} data-testid={'pay-route-' + index} data-route-path={key}
-                data-latency-ms={duration?.ms ?? ''} data-latency-samples={duration?.samples ?? 0}
-                type="button" disabled={sending} aria-pressed={route === selected}
-                className={'route-card' + (route === selected ? ' active' : '')} onClick={() => onSelect(key)}>
-                <span className="hops" style={{ justifyContent: 'flex-start' }}>
-                  {route.path.map((hop, hopIndex) => (
-                    <span key={hop + hopIndex} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {hopIndex > 0 ? <Icon name="arrow" size={12} /> : null}
-                      <span className={'hop' + (hop === self ? ' me' : '')}>{nameOf(hop)}</span>
-                    </span>
-                  ))}
+      {routes.map((route, index) => {
+        const key = routeKey(route);
+        const duration = instant ? timings.get(key) : undefined;
+        const active = route === selected;
+        return (
+          <button key={key} data-testid={'pay-route-' + index} data-route-path={key}
+            data-latency-ms={duration?.ms ?? ''} data-latency-samples={duration?.samples ?? 0}
+            type="button" disabled={sending} aria-pressed={active}
+            className={'route-card' + (active ? ' active' : '')} onClick={() => onSelect(key)}>
+            <span className="pay-path">
+              <span className="pay-check">{active && <Icon name="check" size={12} />}</span>
+              {route.path.map((hop, i) => (
+                <span className="pay-stop" key={hop + i}>
+                  {i > 0 && <Icon name="arrow" size={14} />}
+                  <span title={hop}>{nameOf(hop)}</span>
                 </span>
-                {instant && <span className="note">{duration ? measured(duration) : 'No recent timing'}</span>}
-                <span className="meta" style={{ flexWrap: 'wrap' }}>
-                  <span>Fee {formatExactMoney(route.totalFee, decimals)}</span>
-                  <span>You send {formatExactMoney(route.senderAmount, decimals)}</span>
+              ))}
+            </span>
+            <span className="meta">
+              <span>{route.totalFee === 0n ? 'No fee' : 'Fee ' + formatExactMoney(route.totalFee, decimals) + ' ' + symbol}</span>
+              {duration ? (
+                <span data-testid="pay-route-timing" title={'Last 24 hours · ' + duration.samples + ' settled'}>
+                  Median {formatSettlementDuration(duration.ms)}
                 </span>
-              </button>
-            );
-          })}
-        </details>
-      )}
-    </>
+              ) : <span>{route.path.length === 2 ? 'Direct' : route.path.length === 3 ? '1 stop' : route.path.length - 2 + ' stops'}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </section>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useApp } from '../runtime/store';
 import { useNavigate } from 'react-router-dom';
 import type { AccountView, WalletView } from '../runtime/views';
 import { peekXLN } from '../runtime/xln-loader';
@@ -20,6 +21,7 @@ export function PaymentTopUp({
 	routeAccount: AccountView | null;
 }) {
 	const navigate = useNavigate();
+	const discovery = useApp(s => s.routeDiscovery);
 	const [selectedId, setSelectedId] = useState('');
 	const [quote, setQuote] = useState<{ key: string; route: PaymentRouteQuote } | null>(null);
 	const [quoteError, setQuoteError] = useState('');
@@ -32,7 +34,7 @@ export function PaymentTopUp({
 		accounts[0];
 	const selectedAccountId = account?.counterpartyId ?? '';
 	const hasRoute = Boolean(routeAccount);
-	const quoteKey = `${wallet.entityId}:${draft.to}:${draft.tokenId}:${draft.amount}:${draft.deliveryMode}:${selectedAccountId}`;
+	const quoteKey = `${discovery}:${wallet.entityId}:${draft.to}:${draft.tokenId}:${draft.amount}:${draft.deliveryMode}:${selectedAccountId}`;
 	useEffect(() => {
 		let cancelled = false;
 		setQuote(null);
@@ -44,6 +46,7 @@ export function PaymentTopUp({
 			tokenId: draft.tokenId,
 			amount: parseAmount(draft.amount, getTokenMeta(draft.tokenId).decimals),
 			fundingAccountId: selectedAccountId,
+			discovery,
 		})
 			.then(routes => {
 				if (cancelled) return;
@@ -65,6 +68,7 @@ export function PaymentTopUp({
 		draft.tokenId,
 		draft.amount,
 		draft.deliveryMode,
+		discovery,
 		quoteKey,
 	]);
 	const quotedAmount = routeAccount ? requiredAmount : quote?.key === quoteKey ? quote.route.senderAmount : null;
