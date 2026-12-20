@@ -426,6 +426,21 @@ describe('hlt payment population', () => {
     expect(plan.offeredOrderRatePerSecond).toBe(2000);
   });
 
+  test('a fixed payment population can offer headroom only at an exact cadence', () => {
+    const economy = {
+      users: 1_000, durationSeconds: 20, ratePerUserPerSecond: 1.25,
+      mix: { swap: 0, payment: 1 }, baseTokenId: 2, quoteTokenId: 1,
+      hubLabels: ['H1'], marketMakerLabels: ['MM'],
+    };
+    const plan = buildHltPlan(economy);
+    expect(plan.offeredPaymentRatePerSecond).toBe(1_250);
+    expect(plan.rounds * plan.cadenceMs).toBe(20_000);
+    expect(plan.rounds * plan.paymentLanes).toBe(25_000);
+    for (const change of [
+      { ratePerUserPerSecond: 1.2 }, { durationSeconds: 19 }, { users: 1_001 }, { mix: { swap: 1, payment: 1 } },
+    ]) expect(() => buildHltPlan({ ...economy, ...change })).toThrow('HLT_RATE_PER_USER_INVALID');
+  });
+
   test('payments-only uses the full population; swap-only does not invent payments', () => {
     const payments = buildHltPlan({
       users: 8,

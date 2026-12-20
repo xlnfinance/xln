@@ -337,7 +337,7 @@ const parseHltPlanArgs = (values: ReadonlyMap<string, string>, mode: string): Hl
   );
   return buildHltPlan({
     users: parsePositiveInteger(users, 'HLT_USERS_INVALID'),
-    ratePerUserPerSecond: parsePositiveInteger(values.get('--rate-per-user') ?? '1', 'HLT_RATE_PER_USER_INVALID'),
+    ratePerUserPerSecond: Number(values.get('--rate-per-user') ?? '1'),
     // Twenty seconds is the primary sustained HLT gate. The 60-second soak is
     // an explicit follow-up, so profiling iterations never inherit soak duration.
     durationSeconds: parsePositiveInteger(values.get('--duration-s') ?? '20', 'HLT_DURATION_INVALID'),
