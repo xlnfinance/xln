@@ -1718,7 +1718,6 @@ const {
   getHealthyHub: getHealthyHubChild,
 });
 const { handleHubApiRequest, handleHubAccountRequest } = createHubApiRoutes({
-  clientIp,
   host: args.host,
   getHubChildByEntityId,
   pollAllHubHealth,

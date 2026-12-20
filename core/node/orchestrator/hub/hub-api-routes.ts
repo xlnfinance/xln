@@ -1,9 +1,8 @@
 import { safeStringify } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
-import { fetchTextWithTimeout, hubProxyHeaders, hubResponseHeaders, readHubApiProxyTimeoutMs } from '../proxy';
+import { fetchTextWithTimeout, hubResponseHeaders, readHubApiProxyTimeoutMs } from '../proxy';
 
 type HubApiRouteDependencies = {
-  clientIp?: (request: Request) => string;
   host: string;
   getHubChildByEntityId: (entityId: string) => HubChild | null;
   pollAllHubHealth: () => Promise<void>;
@@ -84,7 +83,8 @@ export const createHubApiRoutes = (
     try {
       const { response, text } = await fetchTextWithTimeout(
         childUrl.toString(),
-        { method: 'GET', headers: hubProxyHeaders(request, dependencies.clientIp) },
+        // Only an operator reaches this route, and a public proxy marker would make the hub refuse it.
+        { method: 'GET' },
         readHubApiProxyTimeoutMs('/api/account/status'),
       );
       return new Response(text, {

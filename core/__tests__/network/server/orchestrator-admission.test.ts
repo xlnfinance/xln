@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { resolveRequestClientIp } from '../../../node/api/server/network/relay-direct';
 import { isLocalOperatorRequest } from '../../../node/api/server/health/redaction';
+import { createHubApiRoutes } from '../../../node/orchestrator/hub/hub-api-routes';
+import type { HubChild } from '../../../node/orchestrator/orchestrator-types';
 import { createOrchestratorAdmission } from '../../../node/orchestrator/server/http-admission';
 import { hubProxyHeaders, hubResponseHeaders } from '../../../node/orchestrator/proxy';
 
@@ -19,6 +21,29 @@ test('proxy carries only the selected peer and preserves public status and retry
   }
   const busy = new Response(null, { status: 429, headers: { 'Retry-After': '3' } });
   expect(hubResponseHeaders(busy)['retry-after']).toBe('3');
+});
+
+test('an authorized account status request reaches the hub as its local operator', async () => {
+  const hub = Bun.serve({
+    hostname: loopback,
+    port: 0,
+    fetch: (request, server) => new Response(null, {
+      status: isLocalOperatorRequest(request, server.requestIP(request)?.address ?? null) ? 200 : 403,
+    }),
+  });
+  try {
+    const { handleHubAccountRequest } = createHubApiRoutes({
+      host: loopback,
+      getHubChildByEntityId: () => ({ apiPort: hub.port }) as HubChild,
+      pollAllHubHealth: async () => {},
+      proxyHubApi: async () => new Response(null, { status: 500 }),
+    });
+    const request = make('192.0.2.4', '/api/hub/account-status?hubEntityId=0x01&counterpartyEntityId=0x02');
+    const response = await handleHubAccountRequest(request, new URL(request.url), {});
+    expect(response?.status).toBe(200);
+  } finally {
+    hub.stop(true);
+  }
 });
 
 test('pending recovery bodies stay bounded across windows without blocking API, RPC or operator', () => {
