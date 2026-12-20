@@ -377,7 +377,7 @@ pub fn hydrate_entity_graph(
                 &entity_id,
                 descriptor,
                 &mut used,
-            )?,,
+            )?,
         );
     }
     for tree in &trees {
