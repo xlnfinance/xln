@@ -143,34 +143,40 @@ describe('mainnet chain deployment wiring', () => {
     expect(pkg.scripts['deploy:mainnets']).toBe('bun run deploy:chains:mainnet');
   });
 
-  test('mainnet package commands require an explicit confirmation before selecting any deployment target', () => {
-    const root = mkdtempSync(join(tmpdir(), 'xln-matrix-confirm-'));
-    const contracts = join(root, 'jurisdictions');
-    try {
-      mkdirSync(contracts);
-      for (const [cwd, from] of [[root, repoRoot], [contracts, join(repoRoot, 'jurisdictions')]] as const) {
-        copyFileSync(join(from, 'package.json'), join(cwd, 'package.json'));
-      }
-      symlinkSync(join(repoRoot, 'jurisdictions/scripts'), join(contracts, 'scripts'), 'dir');
-      // An unknown selector ends at the first post-confirmation step, before RPC, secret or file I/O.
-      const run = (cwd: string, script: string, ...flags: string[]) => Bun.spawnSync(
-        [process.execPath, 'run', script, '--chain=confirmation-test', ...flags],
-        { cwd, env: { PATH: dirname(process.execPath) }, timeout: 10_000 },
-      );
-      for (const [cwd, script] of [[root, 'deploy:mainnets'], [root, 'deploy:chains:mainnet'], [contracts, 'deploy:chains:mainnet']] as const) {
-        const bare = run(cwd, script);
-        expect(bare.exitCode).toBe(1);
-        expect(bare.stderr.toString()).toContain('Error: Mainnet deployment requires --yes');
-        for (const flag of ['--dry-run', '--yes']) {
-          const explicit = run(cwd, script, flag);
-          expect(explicit.exitCode).toBe(1);
-          expect(explicit.stderr.toString()).toContain('Error: Unknown --chain=confirmation-test');
+  // Each CLI invocation owns its own deadline. A slow entry point must not consume another's budget.
+  for (const [directory, script] of [
+    ['.', 'deploy:mainnets'],
+    ['.', 'deploy:chains:mainnet'],
+    ['jurisdictions', 'deploy:chains:mainnet'],
+  ] as const) {
+    for (const flag of ['', '--dry-run', '--yes']) {
+      test(`mainnet confirmation guard for ${directory}/${script} ${flag || 'without flags'}`, () => {
+        const root = mkdtempSync(join(tmpdir(), 'xln-matrix-confirm-'));
+        const contracts = join(root, 'jurisdictions');
+        try {
+          mkdirSync(contracts);
+          for (const dir of ['.', 'jurisdictions']) {
+            copyFileSync(join(repoRoot, dir, 'package.json'), join(root, dir, 'package.json'));
+          }
+          symlinkSync(join(repoRoot, 'jurisdictions/scripts'), join(contracts, 'scripts'), 'dir');
+          // Stop at chain selection before any RPC, credential read or deployment.
+          const args = [process.execPath, 'run', script, '--chain=confirmation-test'];
+          if (flag) args.push(flag);
+          const result = Bun.spawnSync(args, {
+            cwd: join(root, directory),
+            env: { PATH: dirname(process.execPath) },
+            timeout: 4_000,
+          });
+          expect(result.exitCode).toBe(1);
+          expect(result.stderr.toString()).toContain(
+            flag ? 'Error: Unknown --chain=confirmation-test' : 'Error: Mainnet deployment requires --yes',
+          );
+        } finally {
+          rmSync(root, { recursive: true, force: true });
         }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+      });
     }
-  });
+  }
 
   test('canonical EVM deploy pins the configured stablecoin to tokenId 1 before publishing', () => {
     const script = readFileSync(join(repoRoot, 'jurisdictions/scripts/deploy-stack.cjs'), 'utf8');
