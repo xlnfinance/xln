@@ -210,6 +210,42 @@ test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted',
   expect(store.missedRelayTargets.has(id)).toBe(false);
 });
 
+test('offline destinations reclaim disconnected senders without displacing a live waiter', async () => {
+  const store = createRelayStore(SERVER_RUNTIME_ID);
+  const closed: number[] = [];
+  const socket = { send: () => 1, readyState: 1, close: (code?: number) => { closed.push(code ?? 0); } };
+  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: socket.send };
+  await relayRoute(config, socket, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  const sender = RUNTIME_A.toLowerCase();
+  const target = RUNTIME_B.toLowerCase();
+  const pending = store.missedRelayTargets;
+  const request = () => relayRoute(config, socket, {
+    type: 'entity_inputs', id: makeHelloNonce(), from: RUNTIME_A, fromEncryptionPubKey: KEY_A,
+    to: RUNTIME_B, payload: new Uint8Array([1]), encrypted: true, entityId: ENTITY_B, txs: 1,
+  });
+  pending.set('gone', new Set(['disconnected']));
+  for (let i = 1; i < 10_000; i++) pending.set(String(i), new Set([sender]));
+  await request();
+  expect(closed).toEqual([]);
+  expect(pending.size).toBe(10_000);
+  expect(pending.has('gone')).toBe(false);
+  expect(pending.get('1')).toEqual(new Set([sender]));
+  expect(pending.get(target)).toEqual(new Set([sender]));
+
+  pending.set(target, new Set(Array.from({ length: 256 }, (_, i) => 'gone-' + i)));
+  await request();
+  expect(closed).toEqual([]);
+  expect(pending.get(target)).toEqual(new Set([sender]));
+
+  pending.delete(target);
+  pending.set('also-live', new Set([sender]));
+  await request();
+  expect(closed).toEqual([1013]);
+  expect(pending.size).toBe(10_000);
+  expect(pending.get('1')).toEqual(new Set([sender]));
+  expect(pending.has(target)).toBe(false);
+});
+
 describe('relay-router gossip fanout', () => {
   test('rejects oversized gossip before signature verification and closes the session', async () => {
     const store = createRelayStore(SERVER_RUNTIME_ID);
