@@ -15,6 +15,10 @@ Independent external audit sign-off is optional. Required engineering reviews of
 changes follow [AGENTS.md](../AGENTS.md#review-and-external-models). See [mainnet.md](mainnet.md)
 for real-funds activation. Each capability needs cooperative and unilateral recovery evidence.
 
+First mainnet launch requires [independent XLNC acceptance](xlnc.md#acceptance-before-public-operation)
+in addition to the wallet and hosted service gates. A local four-process rehearsal establishes
+lab behavior only. Record the operator handovers, voted gas change and independent replay separately.
+
 ## Decision Snapshot
 
 | Item | Decision |

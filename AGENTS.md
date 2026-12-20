@@ -23,7 +23,8 @@
 - Keep React `ui/` at `/ui/` and Svelte `frontend/` at `/app` active on one Runtime, watcher and store.
   Test Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both wallets and headless.
 - Organizations and custody are in v1. See the [product decisions](docs/owner-profile.md).
-  Arrakis is cancelled. XLNC, Base, iOS, Electron and extensions are outside v1.
+  First mainnet launch also requires [separate XLNC acceptance](docs/xlnc.md#acceptance-before-public-operation).
+  Arrakis is cancelled. Base, iOS, Electron and extensions are outside v1.
 - Testnet uses test funds. A dedicated Sepolia signer, test ETH and current Sepolia contract
   deployment are delegated. Mainnet participation is open without arbitrary monetary caps.
   Only the owner approves the exact promotion and signs mainnet deployment and initial transactions.

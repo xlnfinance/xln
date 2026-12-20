@@ -5,7 +5,7 @@ The chain, genesis, registry, governance contract and class identify the investm
 Another registry's Entity 1 has its own treasury and voters. Hubs may quote both, with separate fills,
 settlement proofs and risks. Buying one class never silently buys a basket.
 
-**Status** — isolated engineering candidate outside the 0.2 wallet release. No sale, shared validator
+**Status** — separate network required for the first mainnet launch. Acceptance remains open. No sale, shared validator
 network, production update channel or authority to use real funds. The [four-process lab](xlnc-soft-mainnet.md)
 still uses its original fixed-limit binary. Never mix the two builds or genesis files.
 

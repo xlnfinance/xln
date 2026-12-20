@@ -73,8 +73,9 @@ test(
       expect(started.disputeHash).not.toBe(ZeroHash);
       expect(started.disputeCounterNonce).toBe(0n);
       const window = Number(stale.body.leftResponseSeconds) + Number(stale.body.rightResponseSeconds);
-      const lastResortSeconds = Math.ceil(window * 0.2);
-      await provider.send('evm_setNextBlockTimestamp', [Number(started.disputeTimeout) - lastResortSeconds + 1]);
+      const timeout = Number(started.disputeTimeout);
+      const registrationOpens = timeout - Math.floor(window / 2);
+      await provider.send('evm_setNextBlockTimestamp', [registrationOpens]);
       await provider.send('evm_mine', []);
       await expect
         .poll(async () => (await contract._accounts(key)).disputeCounterNonce, WAIT)
@@ -91,7 +92,15 @@ test(
       const counterReceipt = await provider.getTransactionReceipt(counter.transactionHash);
       expect(counterReceipt?.from.toLowerCase()).toBe(health.signerAddress.toLowerCase());
       expect(counterReceipt?.gasUsed).toBeLessThanOrEqual(5_000_000n);
-      await provider.send('evm_setNextBlockTimestamp', [Number(started.disputeTimeout) + 1]);
+      const registered = await provider.getBlock(counter.blockNumber);
+      if (!registered) throw new Error('P6_REGISTRATION_BLOCK_MISSING');
+      expect(registered.timestamp).toBeGreaterThanOrEqual(registrationOpens);
+      expect(registered.timestamp).toBeLessThan(timeout);
+
+      // This transfer is settled. No pending reveal extends the execution clock.
+      const ownerSeconds = Number(started.disputeStartedByLeft ? started.rightResponseSeconds : started.leftResponseSeconds);
+      const executionOpens = timeout + Math.ceil(ownerSeconds / 2);
+      await provider.send('evm_setNextBlockTimestamp', [executionOpens]);
       await provider.send('evm_mine', []);
       await expect
         .poll(async () => (await chainMoney(contract, wallet.entityId, hubId)).reserve, WAIT)
@@ -108,6 +117,9 @@ test(
       expect(finalizations[0]!.args.finalProofbodyHash).toBe(counter.args.proofbodyHash);
       expect(finalizations[0]!.args.finalization.sig).toBe('0x');
       const finalReceipt = await provider.getTransactionReceipt(finalizations[0]!.transactionHash);
+      const executed = await provider.getBlock(finalizations[0]!.blockNumber);
+      if (!executed) throw new Error('P6_EXECUTION_BLOCK_MISSING');
+      expect(executed.timestamp).toBeGreaterThanOrEqual(executionOpens);
       expect(finalReceipt?.from.toLowerCase()).toBe(health.signerAddress.toLowerCase());
       expect(finalReceipt?.gasUsed).toBeLessThanOrEqual(5_000_000n);
 

@@ -3,6 +3,16 @@
 [AGENTS.md](../AGENTS.md) owns execution and scope. [Deployment](deployment/deployment.md)
 defines promotion authority. [Mainnet acceptance](mainnet-acceptance-gate.md) defines evidence.
 
+## Launch and delegated dispute timing
+
+The first mainnet launch waits for XLNC as a separate network. See the [XLNC checklist](../todo.md#xlnc-full-node-acceptance).
+
+Until the midpoint of the signed dispute period only the owner may counter. In the second half
+the owner may still counter and an authorized tower may join. A shorter delegation narrows that
+interval. At timeout the starter may settle an uncontested state without outstanding evidence.
+A registered counter remains binding. Signed reveal deadlines and the selected response's execution
+window still apply. An odd second goes to the owner.
+
 ## Financial behavior
 
 Owner clarification, 2026-10-11: credit limits cap accepted unsecured risk;

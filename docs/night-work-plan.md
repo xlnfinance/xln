@@ -20,7 +20,10 @@ Use the [release checklist](../todo.md) for outstanding work. Verify a clean can
 
 For the public testnet use a fresh stand, retain the previous stand and verify its backup and rollback path. Keep keys and custody identity intact. Compare both served wallets, dashboard and backend with the candidate. Check deposits, transfers, both simulated jurisdictions and the separate XLNC devnet. Sepolia and mainnet are separate decisions.
 
-## XLNC · isolated candidate outside v1
+## XLNC · required for mainnet
+
+The owner requires separate XLNC acceptance before the first mainnet launch. Keep independent
+operators and replay evidence distinct from the shared-host test lab. Follow the [acceptance list](../todo.md#xlnc-full-node-acceptance).
 
 - Contract revision `c4ff92f7b916d121c1220bb95876c7e5af297ffb` passed eight governance cases. Keep the three-day minimum lifetime and the operator's explicit consent to a changed server key. Both have regression tests.
 - The contract-profile QBFT build passed header checks and the first solo run reached height 5 at 30 seconds. The [runbook](xlnc.md#reproduce-on-a-dedicated-test-host) includes reproduction commands. Use `xln-macs check --rev "$(git rev-parse HEAD)"` for the integrated candidate on Studio.
