@@ -54,19 +54,18 @@ export function accountScale(
   // A market quote may buy more units than the catalog price implies.
   // Clip only the drawn credit segment to keep it within the shared rail.
   const pool =
-    policy && policy.usdCreditLimitMinor !== null ? (policy.usdRemainingMinor ?? 0n) * 10n ** BigInt(precision) : null;
+    policy && policy.usdCreditLimitMinor !== null ? positive(policy.usdRemainingMinor ?? 0n) * 10n ** BigInt(precision) : null;
   const scaled = rows.map((row, i) => {
     const w = valueAt(weights, i);
     const parts = row.parts.map((amount, segment) => {
       const value = amount * w;
       return segment === 5 && pool !== null ? min(value, pool) : value;
     });
-    const rawCredit = valueAt(row.parts, 5) * w;
-    const clippedCredit = valueAt(parts, 5);
+    const nonCredit = positive(row.incoming - valueAt(row.parts, 5)) * w;
     return {
       parts,
       out: row.out * w,
-      incoming: positive(row.incoming * w - (rawCredit - clippedCredit)),
+      incoming: pool !== null ? min(row.incoming * w, nonCredit + pool) : row.incoming * w,
       signed: row.signed * w,
       ownLimit: row.ownLimit * w,
       peerLimit: row.peerLimit * w,

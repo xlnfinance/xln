@@ -1745,7 +1745,7 @@ test('Counterexample F: observer finality refreshes /api/health independently of
   }
 }, 25_000);
 
-test('Counterexample G: sparse historical anchor search probes downward across null Runtime heights', async () => {
+test.each([3, 10_000, 15_000, 2_000_000])('sparse historical anchor survives missing runtime heights up to %i', async height => {
   const r2rBatch = encodeJBatch(single('r2r'));
   const fx = await fixture(r2rBatch, 1201n, 10);
   const env = createEmptyEnv(seed);
@@ -1764,7 +1764,7 @@ test('Counterexample G: sparse historical anchor search probes downward across n
   state310.jHistoryFinality = { ...state310.jHistoryFinality!, finalizedThroughHeight: 310, tipBlockHash: chain.tipHash };
   state310.certifiedBoardState = { ...state310.certifiedBoardState!, finalizedJHeight: 310, finalizedJBlockHash: chain.tipHash };
 
-  env.state.height = 3;
+  env.state.height = height;
   env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state: state310 } as never);
   env.infrastructure = {
     liveJAdapters: new Map([
@@ -1784,11 +1784,23 @@ test('Counterexample G: sparse historical anchor search probes downward across n
     ]),
   };
 
+  let reads = 0;
   const page = await readReservePage(
     {
       env,
-      loadEntityState: async (_id: string, runtimeHeight: number) =>
-        runtimeHeight === 1 ? state200 : runtimeHeight === 2 ? null : state310,
+      ...(height === 2_000_000 ? { listCheckpoints: async () => [1_800_000, 2000, 0, height + 1, 19] } : {}),
+      loadEntityState: async (_id: string, runtimeHeight: number) => {
+        reads += 1;
+        if (height === 2_000_000) {
+          if (reads > 3) throw new Error('indexed anchor exceeded three reads');
+          return runtimeHeight === 2000 ? state200 : runtimeHeight === 1_800_000 ? state310 : null;
+        }
+        if (height === 3) return runtimeHeight === 1 ? state200 : runtimeHeight === 2 ? null : state310;
+        if (height === 15_000) return runtimeHeight === 2_000 ? state200 : runtimeHeight >= 12_001 ? state310 : null;
+        if (runtimeHeight === 1) return { ...state200, lastFinalizedJHeight: 0 };
+        if (runtimeHeight === 4_991) return state200;
+        return runtimeHeight > 5_000 ? state310 : null;
+      },
     },
     custodyEntityId,
     { fromHeight: 1, limit: 64 },
@@ -2380,6 +2392,42 @@ test('Astra 6.3 P1 #2: outbox reconciles reorged pending block on re-enqueue and
       outbox.db.query<{ delivered_at: number | null }, [string]>('SELECT delivered_at FROM reserve_outbox WHERE event_key = ?').get(prunedKey)
         ?.delivered_at,
     ).not.toBeNull();
+    // Delivered entry still rejects hanko rotation.
+    expect(() => outbox.enqueue({
+      ...entry50,
+      tag: { description: entry50.tag.description, hanko: '0x' + '2c'.repeat(65) },
+    })).toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
+    // Undelivered entry permits hanko replacement on board rotation for identical payment + description.
+    const rotEntry = {
+      ...entry50,
+      nonce: 1613n,
+      batchHash: computeBatchHankoHash(BigInt(chainId), depository, reserveExample.issuer, r2rBatch, 1613n),
+      txHash: id('rc9-rot-tx'),
+      blockNumber: 50,
+      tag: { description: 'Board rot | uid:usr_rot', hanko: '0x' + '3a'.repeat(65) },
+    };
+    const rotKey = outbox.enqueue(rotEntry);
+    const freshHanko = '0x' + '3b'.repeat(65);
+    expect(() => outbox.enqueue({ ...rotEntry, tag: { description: rotEntry.tag.description, hanko: freshHanko } }))
+      .toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
+    expect(outbox.enqueue({ ...rotEntry, replaceHanko: true, tag: { description: rotEntry.tag.description, hanko: freshHanko } })).toBe(rotKey);
+    expect(
+      outbox.db.query<{ tag_hanko: string }, [string]>('SELECT tag_hanko FROM reserve_outbox WHERE event_key = ?').get(rotKey)
+        ?.tag_hanko,
+    ).toBe(freshHanko);
+    outbox.db.run('UPDATE reserve_outbox SET last_error = ? WHERE event_key = ?', [
+      'HTTP_400:CUSTODY_RESERVE_TAG_SIGNATURE',
+      rotKey,
+    ]);
+    const refreshedHanko = '0x' + '3d'.repeat(65);
+    expect(outbox.enqueue({ ...rotEntry, tag: { description: rotEntry.tag.description, hanko: refreshedHanko } })).toBe(rotKey);
+    expect(
+      outbox.db.query<{ tag_hanko: string; last_error: string | null }, [string]>(
+        'SELECT tag_hanko, last_error FROM reserve_outbox WHERE event_key = ?',
+      ).get(rotKey),
+    ).toEqual({ tag_hanko: refreshedHanko, last_error: null });
+    expect(() => outbox.enqueue({ ...rotEntry, replaceHanko: true, tag: { description: 'Changed desc | uid:usr_rot', hanko: '0x' + '3c'.repeat(65) } }))
+      .toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
   } finally {
     outbox.close();
     rmSync(dir, { recursive: true, force: true });

@@ -98,6 +98,7 @@ pub struct SchedulerExecution {
 }
 
 pub struct CrontabExecutionContext<'a> {
+    pub owner_entity_id: [u8; 32],
     pub expected_proposer_signer_id: &'a str,
     pub now: u64,
     /// Committed HTLC locks whose timelock has passed, in (timelock, lockId)
@@ -387,6 +388,7 @@ pub fn execute_crontab(
     context: CrontabExecutionContext<'_>,
 ) -> Result<SchedulerExecution, SchedulerError> {
     let CrontabExecutionContext {
+        owner_entity_id,
         expected_proposer_signer_id,
         now,
         expired_htlc_locks,
@@ -519,6 +521,7 @@ pub fn execute_crontab(
                     )?);
                     if !dispute_broadcast_planned
                         && crate::j_batch::has_refused_sent_batch_ops(
+                            owner_entity_id,
                             now / 1_000,
                             j_batch_state,
                             dispute_views,
@@ -764,6 +767,7 @@ mod tests {
                     due_at: 1_000,
                 }]),
                 CrontabExecutionContext {
+                    owner_entity_id: [0u8; 32],
                     expected_proposer_signer_id: "HUB",
                     now: 1_000,
                     expired_htlc_locks: &[],
@@ -828,6 +832,7 @@ mod tests {
                 due_at: 1_000,
             }]),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "HUB",
                 now: 1_000,
                 expired_htlc_locks: &[],
@@ -865,6 +870,7 @@ mod tests {
                 due_at: 1_000,
             }]),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "HUB",
                 now: 1_000,
                 expired_htlc_locks: &[],
@@ -947,6 +953,7 @@ mod tests {
                 due_at: 1_000,
             }]),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "HUB",
                 now: 1_000,
                 expired_htlc_locks: &[],
@@ -1018,6 +1025,7 @@ mod tests {
                 due_at: 800,
             }]),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "HUB",
                 now: 1_000,
                 expired_htlc_locks: &expired,
@@ -1063,6 +1071,7 @@ mod tests {
                 due_at: 800,
             }]),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "HUB",
                 now: 1_000,
                 expired_htlc_locks: &expired,
@@ -1107,6 +1116,7 @@ mod tests {
             &state,
             &wake(jobs),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 10,
                 expired_htlc_locks: &[],
@@ -1142,6 +1152,7 @@ mod tests {
             &state,
             &wake(jobs),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 1_000,
                 expired_htlc_locks: &[],
@@ -1171,6 +1182,7 @@ mod tests {
             &state,
             &wake(jobs),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
                 expired_htlc_locks: &[],
@@ -1232,6 +1244,7 @@ mod tests {
                 jobs,
             },
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: PROPOSER,
                 now: NOW,
                 expired_htlc_locks: &[],
@@ -1280,6 +1293,7 @@ mod tests {
             &state,
             &wake(jobs),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
                 expired_htlc_locks: &[],
@@ -1346,6 +1360,7 @@ mod tests {
             &state,
             &wake(collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs")),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
                 expired_htlc_locks: &[],
@@ -1417,6 +1432,7 @@ mod tests {
             &state,
             &wake(collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs")),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
                 expired_htlc_locks: &[],
@@ -1476,6 +1492,7 @@ mod tests {
             &crontab,
             &wake(collect_due_scheduled_wake_jobs(&crontab, now, None).expect("due jobs")),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now,
                 expired_htlc_locks: &[],
@@ -1591,6 +1608,7 @@ mod tests {
             &state,
             &wake(jobs),
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 1_500,
                 expired_htlc_locks: &[],
@@ -1636,6 +1654,7 @@ mod tests {
             &state,
             &forged,
             CrontabExecutionContext {
+                owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
                 now: 1_000,
                 expired_htlc_locks: &[],

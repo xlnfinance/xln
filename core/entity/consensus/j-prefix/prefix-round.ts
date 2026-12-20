@@ -291,10 +291,7 @@ export const ensureLocalJPrefixAttestation = (
   const localValid = authoritySingleSigner
     ? hasCurrentRoundJPrefixAttestation(authorityWithExisting)
     : hasSignedCurrentRoundJPrefixAttestation(authorityWithExisting);
-  const sameRound =
-    existing !== undefined
-    && existing.targetEntityHeight === replica.state.height + 1
-    && existing.baseHeight === replica.state.lastFinalizedJHeight;
+  const sameRound = existing !== undefined && isCurrentJPrefixRound(authorityWithExisting);
   const existingLocal = localValid && sameRound
     ? existing.attestations.get(sourceValidatorId)
     : undefined;
@@ -373,6 +370,7 @@ import {
   hasDueLocalJPrefixAdvance,
   hasPendingLocalJEvent,
   hasSignedCurrentRoundJPrefixAttestation,
+  isCurrentJPrefixRound,
   mergeJPrefixAttestations,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import {

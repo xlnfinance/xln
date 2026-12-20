@@ -1,4 +1,5 @@
 import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/failure-taxonomy";
+import { getEntityLeaderState } from '../../consensus/leader';
 
 import { findAccountKey, normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
@@ -558,9 +559,9 @@ export const applySourceHubCrossJurisdictionFillProgress = (
       && route.sourceRegistryFillRatio === undefined
       && !route.pendingSourceRegistryReveal
     ) {
-      const firstValidator = newState.config.validators[0];
-      if (firstValidator) {
-        outputs.push({ entityId: newState.entityId, signerId: firstValidator, entityTxs: [] });
+      const wakeSigner = getEntityLeaderState(newState).activeValidatorId || newState.config.validators[0];
+      if (wakeSigner) {
+        outputs.push({ entityId: newState.entityId, signerId: wakeSigner, entityTxs: [] });
       }
     }
     addMessage(

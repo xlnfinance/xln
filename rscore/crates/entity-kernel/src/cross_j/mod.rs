@@ -769,12 +769,7 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                 let pull_id = field(route, "sourcePull")
                     .and_then(|pull| text(pull, "pullId"))
                     .map(str::to_string);
-                let needs_dispute = matches!(
-                    tx.kind,
-                    EntityTxKind::MaterializeCrossJurisdictionClear
-                        | EntityTxKind::CrossJurisdictionFillNotice
-                );
-                add(account, pull_id, Some(order_id.into()), needs_dispute);
+                add(account, pull_id, Some(order_id.into()), true);
             }
             EntityTxKind::CrossJurisdictionSalvage => {
                 let Some(route) = text(data, "routeId")
@@ -7524,6 +7519,34 @@ mod tests {
         .expect_err("payload proposer mismatch");
         assert!(error.to_string().contains("MATERIALIZE_PROPOSER_INVALID"));
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn request_cross_j_clear_requests_dispute_state() {
+        let mut state = EntityStateSlice::empty("0xhub", 1);
+        state.known_accounts.insert("0xuser".into());
+        let route = obj(vec![
+            (
+                "source",
+                obj(vec![
+                    ("entityId", string("0xuser")),
+                    ("counterpartyEntityId", string("0xhub")),
+                ]),
+            ),
+            ("sourcePull", obj(vec![("pullId", string("pull-1"))])),
+        ]);
+        let mut swaps = crate::EntityCanonicalCollection::empty();
+        swaps.insert("ord-1".into(), route).unwrap();
+        state.cross_jurisdiction_swaps = Some(swaps);
+        let tx = crate::CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::RequestCrossJurisdictionClear,
+            obj(vec![("orderId", string("ord-1"))]),
+        )
+        .unwrap();
+        let reqs = cross_jurisdiction_account_view_requests(&state, &[tx]).unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].account_id, "0xuser");
+        assert!(reqs[0].dispute);
     }
 }
 

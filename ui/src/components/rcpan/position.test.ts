@@ -175,3 +175,47 @@ test('mixed 6-decimal and 18-decimal accounts scale row signed, out, and incomin
   expect(scale.usd(scale.rows[0]!.out)).toBe('$4,000');
   expect(scale.usd(scale.rows[0]!.incoming)).toBe('$1,000');
 });
+
+test('accountScale matches row incoming and total incoming when inbound holds reduce capacity under pool clipping', () => {
+  const heldWeth = {
+    tokenId: 2,
+    collateral: 0n,
+    ondelta: 0n,
+    offdelta: 0n,
+    leftCreditLimit: 0n,
+    rightCreditLimit: 10n * 10n ** 18n,
+    leftAllowance: 0n,
+    leftHold: 0n,
+    rightAllowance: 0n,
+    rightHold: 7n * 10n ** 18n,
+  };
+  const tokens = [
+    { tokenId: 2, delta: heldWeth, derived: deriveDelta(heldWeth, true), signed: accountNetBalance(deriveDelta(heldWeth, true)) },
+  ];
+  const catalog = [
+    { tokenId: asTokenId(2), symbol: 'WETH', name: 'Wrapped Ether', decimals: asTokenDecimals(18) },
+  ];
+  const policy = {
+    usdCreditLimitMinor: 20_000_000_000n,
+    usdRemainingMinor: 20_000_000_000n,
+    usdUsedMinor: 0n,
+    maxQuoteAgeMs: 300_000,
+    maxRebalanceFeeBps: 50,
+    reduceOnly: false,
+    tokens: [{
+      tokenId: 2,
+      hardLimitMinor: null,
+      debtMinor: 0n,
+      peerCreditLimitMinor: 10n * 10n ** 18n,
+      additionalCreditMinor: 10n * 10n ** 18n,
+      availableReceiveMinor: 3n * 10n ** 18n,
+      quoteStatus: 'quoted' as const,
+      quoteUpdatedAt: 1_000,
+      usdMinor: 0n,
+    }],
+  };
+  const scale = accountScale(tokens, false, catalog, policy);
+  if (!scale) throw new Error('Expected held WETH scale');
+  expect(scale.usd(scale.rows[0]!.incoming)).toBe('$7,500');
+  expect(scale.usd(scale.total.incoming)).toBe('$7,500');
+});

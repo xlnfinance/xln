@@ -1041,6 +1041,82 @@ describe('Audit 66-item closing regressions', () => {
     } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc4');
   });
 
+  test('a solo checkpoint consumes only the first occurrence of a reused barrier', async () => {
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const barrier = createCheckpointBarrierRuntimeTx();
+    const tx = { type: 'noop', data: {} } as never;
+    const input = { runtimeTxs: [barrier], entityInputs: [] };
+    const mempool = { runtimeTxs: [barrier, tx, barrier], entityInputs: [], queuedAt: 1_000 };
+    const profile = {
+      metrics: { runtimeTxs: 0, entityInputs: 0, entityTxs: 0, jInputs: 0 },
+      mark: () => {},
+    } as never;
+    await prepareRuntimeFrameInput(env, {} as never, input, mempool, 1_000, createFrameExecutionState(), profile);
+    expect(mempool.runtimeTxs).toEqual([tx, barrier]);
+    expect(mempool.queuedAt).toBe(1_000);
+  });
+
+  test('RC9: prepareRuntimeFrameInput evicts purged observeJRange and preserves concurrent entity/j arrivals', async () => {
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const jurisdiction = {
+      chainId: 31337,
+      depositoryAddress: addrHex(0x95),
+      entityRegistryAddress: addrHex(0x96),
+      name: 'anvil',
+    };
+    const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
+    const txSelected = { type: 'noop', data: {} } as never;
+    const obsA = markLocalJAuthorityRuntimeTx({
+      type: 'observeJRange',
+      data: {
+        entityId: entityHex(0x91),
+        signerId: addrHex(0x92),
+        jurisdictionRef,
+        baseHeight: 0,
+        scannedThroughHeight: 5,
+        headers: [],
+        blocks: [],
+      },
+    } as never);
+    const barrier = createCheckpointBarrierRuntimeTx();
+    const eSelected = { entityId: entityHex(0x91), signerId: addrHex(0x92), entityTxs: [] } as never;
+    const eConcurrent = { entityId: entityHex(0x93), signerId: addrHex(0x94), entityTxs: [] } as never;
+    const jSelected = { kind: 'j' } as never;
+    const jConcurrent = { kind: 'j2' } as never;
+    const mempool = {
+      runtimeTxs: [txSelected, obsA, barrier],
+      entityInputs: [eSelected, eConcurrent],
+      jInputs: [jSelected, jConcurrent],
+      queuedAt: 1_000,
+    };
+    env.runtimeMempool = mempool;
+    env.state.eReplicas.set(`${entityHex(0x91)}:${addrHex(0x92)}`, {
+      entityId: entityHex(0x91),
+      signerId: addrHex(0x92),
+      state: {
+        entityId: entityHex(0x91),
+        height: 1,
+        lastFinalizedJHeight: 0,
+        config: {
+          jurisdiction,
+          validators: [addrHex(0x92)],
+          shares: { [addrHex(0x92)]: 1n },
+          threshold: 1n,
+        },
+      },
+      mempool: [],
+    } as never);
+    const input = { runtimeTxs: [txSelected], entityInputs: [eSelected], jInputs: [jSelected] };
+    // Simulate reorg purge after selection while a stale reference remains queued ahead of barrier.
+    enqueueJHistoryRewindForReplicaKeys(env, 4, entityHex(0x97), [`${entityHex(0x91)}:${addrHex(0x92)}`]);
+    mempool.runtimeTxs.splice(1, 0, obsA);
+    const profile = { metrics: { runtimeTxs: 0, entityInputs: 0, entityTxs: 0, jInputs: 0 }, mark: () => {} } as never;
+    await prepareRuntimeFrameInput(env, { maxEntityTxsPerFrame: 0, maxEntityInputsPerFrame: 0 } as never, input, mempool, 1_000, createFrameExecutionState(), profile);
+    expect(mempool.runtimeTxs).toEqual([barrier]);
+    expect(mempool.entityInputs).toEqual([eConcurrent]);
+    expect(mempool.jInputs).toEqual([jConcurrent]);
+  });
+
   test('RC5: prepareRuntimeFrameInput drains only included runtimeTxs when a checkpointBarrier arrives mid-frame', async () => {
     const env = createEmptyEnv(TEST_MNEMONIC);
     const txA = { type: 'noop', data: {} } as never;

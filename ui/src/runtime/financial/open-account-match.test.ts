@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { entityTxOpensAccount } from './open-account-match';
-import { resolveOpeningUsdCreditLimitMinor } from './hub-opening';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { asTokenId } from '@xln/core/protocol/units';
+import { signableAmount } from '../format';
+import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from './hub-opening';
 import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } from '@xln/core/account/credit-policy/types';
 
 const hub = `0x${'ab'.repeat(32)}`;
@@ -47,8 +50,35 @@ test('RC4: custom sub-cent opening credit never silently upgrades to $50,000 USD
   })).toBe(1n);
   expect(resolveOpeningUsdCreditLimitMinor({
     useDefaults: false,
+    creditAmount: 0n,
+    decimals: 6,
+    usdMicrosPerUnit: 1_000_000n,
+  })).toBe(0n);
+  expect(resolveOpeningUsdCreditLimitMinor({
+    useDefaults: false,
     creditAmount: 100n,
     decimals: 18,
     usdMicrosPerUnit: null,
   })).toBeNull();
+});
+
+test.each([
+  ['50000', true, true, true],
+  ['50000.00', true, true, true],
+  ['50000.00', false, true, false],
+  ['49999.99', true, false, false],
+  ['50000.0000001', true, false, false],
+] as const)('opening credit %s, multi-asset selected=%s', (text, selected, eligible, expected) => {
+  const amount = signableAmount(text, { decimals: asTokenDecimals(6), verified: true });
+  const scope = openingAssetScope(amount, 50_000_000_000n, selected);
+  expect(scope).toEqual({ eligible, useDefaults: expected });
+  if (amount === null) return;
+  const txs = buildVerifiedHubOpeningTxs({
+    hubEntityId: hub,
+    primaryTokenId: asTokenId(1),
+    primaryCreditAmount: amount,
+    extendMultiAssetDefaults: scope.useDefaults,
+    disputeConfig: { leftResponseSeconds: 3600, rightResponseSeconds: 86400 },
+  });
+  expect(txs.some(tx => tx.type === 'extendCredit')).toBe(expected);
 });

@@ -244,6 +244,7 @@ fn drop_refused_ops_from_batch(
 
 /// Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses.
 pub(crate) fn has_refused_sent_batch_ops(
+    owner: [u8; 32],
     now_sec: u64,
     j_batch_state: Option<&JBatchState>,
     dispute_views: &std::collections::BTreeMap<
@@ -258,7 +259,6 @@ pub(crate) fn has_refused_sent_batch_ops(
         return false;
     }
     let view = |peer: &[u8; 32]| dispute_views.get(&encode_hex_prefixed(peer));
-    let view_pair = |a: &[u8; 32], b: &[u8; 32]| view(a).or_else(|| view(b));
     // An in-flight sentBatch may still be mined before a local DisputeStarted
     // placeholder lands on chain, so require observedOnChain == true.
     let in_dispute = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>| {
@@ -291,19 +291,17 @@ pub(crate) fn has_refused_sent_batch_ops(
     {
         return true;
     }
-    if sent
-        .batch
-        .settlements
-        .iter()
-        .any(|op| !settles(view_pair(&op.left_entity, &op.right_entity), op.nonce))
-    {
+    if sent.batch.settlements.iter().any(|op| {
+        peer_of(owner, op.left_entity, op.right_entity)
+            .is_some_and(|peer| !settles(view(&peer), op.nonce))
+    }) {
         return true;
     }
     sent.batch.reserve_to_collateral.iter().any(|deposit| {
-        deposit
-            .pairs
-            .iter()
-            .any(|pair| in_dispute(view_pair(&deposit.receiving_entity, &pair.entity)))
+        deposit.pairs.iter().any(|pair| {
+            peer_of(owner, deposit.receiving_entity, pair.entity)
+                .is_some_and(|peer| in_dispute(view(&peer)))
+        })
     })
 }
 
@@ -651,6 +649,7 @@ mod tests {
                 .is_some()
         );
         assert!(!has_refused_sent_batch_ops(
+            owner,
             50,
             missing_view_state.j_batch_state.as_ref(),
             &std::collections::BTreeMap::new(),
@@ -666,6 +665,7 @@ mod tests {
         view.dispute = Some(dispute);
         views.insert(encode_hex_prefixed(&peer), view);
         assert!(has_refused_sent_batch_ops(
+            owner,
             50,
             finalized_state.j_batch_state.as_ref(),
             &dispute_views,
@@ -680,5 +680,67 @@ mod tests {
                 .sent_batch
                 .is_none()
         );
+    }
+
+    #[test]
+    fn has_refused_sent_batch_ops_ignores_third_party_settlement_and_r2c() {
+        use std::collections::BTreeMap;
+        let owner = [0x10; 32];
+        let a = [0x21; 32];
+        let b = [0x22; 32];
+        let sent_batch = JBatch {
+            settlements: vec![crate::j_batch::Settlement {
+                left_entity: a,
+                right_entity: b,
+                diffs: Vec::new(),
+                forgive_debts: Vec::new(),
+                sig: Vec::new(),
+                nonce: U256::from(1),
+            }],
+            reserve_to_collateral: vec![crate::j_batch::ReserveToCollateral {
+                receiving_entity: a,
+                token_id: U256::from(1),
+                pairs: vec![crate::j_batch::EntityAmount {
+                    entity: b,
+                    amount: U256::from(10),
+                }],
+            }],
+            ..Default::default()
+        };
+        let mut state = EntityStateSlice::empty(encode_hex_prefixed(&owner), 1);
+        state.j_batch_state = Some(JBatchState {
+            sent_batch: Some(crate::j_batch::SentJBatch {
+                batch: sent_batch,
+                batch_hash: [0x33; 32],
+                encoded_batch: vec![],
+                entity_nonce: 1,
+                first_submitted_at: 1,
+                last_submitted_at: 1,
+                submit_attempts: 1,
+                fee_overrides: None,
+                transaction_hash: None,
+                last_failure: None,
+                terminal_failure: None,
+            }),
+            status: crate::j_batch::JBatchStatus::Sent,
+            ..Default::default()
+        });
+        let dispute_views = BTreeMap::from([(
+            encode_hex_prefixed(&a),
+            xln_rscore_batch::ResidentAccountDisputeView {
+                j_nonce: 5,
+                active_dispute: Some(xln_rscore_protocol::CanonicalValue::Object(vec![(
+                    "observedOnChain".into(),
+                    xln_rscore_protocol::CanonicalValue::Bool(true),
+                )])),
+                ..crate::local_financial::test_fixtures::dispute_view()
+            },
+        )]);
+        assert!(!has_refused_sent_batch_ops(
+            owner,
+            50,
+            state.j_batch_state.as_ref(),
+            &dispute_views,
+        ));
     }
 }

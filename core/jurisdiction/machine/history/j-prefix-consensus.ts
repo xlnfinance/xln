@@ -466,7 +466,7 @@ export const buildLocalJPrefixAttestation = (
   return { ...unsigned, signature: signAccountFrame(env, unsigned.validatorId, hashJPrefixAttestation(unsigned)) };
 };
 
-const isCurrentJPrefixRound = (replica: EntityReplica): boolean => {
+export const isCurrentJPrefixRound = (replica: EntityReplica): boolean => {
   const round = replica.jPrefixRound;
   if (!round) return false;
   return (

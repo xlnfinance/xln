@@ -555,30 +555,43 @@ impl CreditState {
                 );
             }
         }
+        let mut default_books = shared_market.books.clone();
+        for pair in &shadowed_local_pairs {
+            default_books.remove(pair);
+        }
+        for (pair, book) in &local_books {
+            default_books.insert(*pair, book.clone());
+        }
+        let default_market = Arc::new(CreditMarket {
+            anchors: anchors.rows().to_vec(),
+            reference_id,
+            books: default_books,
+        });
         for (peer, row) in object(policies)? {
             let (policy, peer_quotes) = parse_policy(row, Some(anchors))?;
-            let mut market = CreditMarket {
-                anchors: anchors.rows().to_vec(),
-                reference_id,
-                books: if peer_quotes.is_empty() {
-                    shared_market.books.clone()
-                } else {
-                    peer_quotes
-                },
+            let market = if peer_quotes.is_empty() {
+                Arc::clone(&default_market)
+            } else {
+                let mut books = peer_quotes;
+                for pair in &shadowed_local_pairs {
+                    books.remove(pair);
+                }
+                for (pair, book) in &local_books {
+                    books.insert(*pair, book.clone());
+                }
+                Arc::new(CreditMarket {
+                    anchors: anchors.rows().to_vec(),
+                    reference_id,
+                    books,
+                })
             };
-            for pair in &shadowed_local_pairs {
-                market.books.remove(pair);
-            }
-            for (pair, book) in &local_books {
-                market.books.insert(*pair, book.clone());
-            }
             let entity = xln_rscore_engine::EntityId::parse(peer).map_err(|e| e.to_string())?;
             result.insert(
                 xln_rscore_batch::AccountId::from_bytes(*entity.as_bytes()),
                 Arc::new(CreditorContext {
                     policy,
                     timestamp: state.timestamp,
-                    market: Arc::new(market),
+                    market,
                 }),
             );
         }
@@ -944,5 +957,32 @@ mod tests {
             state.max_rebalance_fee_bps(&peer).unwrap(),
             DEFAULT_MAX_REBALANCE_FEE_BPS
         );
+    }
+
+    #[test]
+    fn contexts_share_default_market_arc_across_policies_without_peer_quotes() {
+        let peer_a = format!("0x{}", "a1".repeat(32));
+        let peer_b = format!("0x{}", "b2".repeat(32));
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let mut state = CreditState::default();
+        let policy = Value::Object(vec![(
+            "usdCreditLimitMinor".into(),
+            Value::BigInt(50_000_000_000u64.into()),
+        )]);
+        state.configure(&peer_a, &policy, 1_000, &anchors).unwrap();
+        state.configure(&peer_b, &policy, 1_000, &anchors).unwrap();
+        let mut slice = crate::EntityStateSlice::empty(format!("0x{}", "01".repeat(32)), 1);
+        slice.credit = state;
+        let contexts = slice.credit.contexts(&slice, &anchors).unwrap();
+        let id_a = xln_rscore_batch::AccountId::from_bytes([0xa1; 32]);
+        let id_b = xln_rscore_batch::AccountId::from_bytes([0xb2; 32]);
+        assert!(Arc::ptr_eq(
+            &contexts[&id_a].market,
+            &contexts[&id_b].market
+        ));
     }
 }

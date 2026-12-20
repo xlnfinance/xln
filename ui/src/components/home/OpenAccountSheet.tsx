@@ -11,14 +11,14 @@ import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
-import { buildVerifiedHubOpeningTxs, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
+import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
 import { useEffect, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { accountDisputeConfig, accountRoleEvidence, gossipProfile } from '../../runtime/financial/roles';
 import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
-import { parseAmount, shortId, amountInputText } from '../../runtime/format';
+import { parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -74,6 +74,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
   const hubCredit = isOperatorHub && verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
   const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
+  const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
   const candidates = [
     ...new Set([
       ...hubs.keys(),
@@ -143,7 +144,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         return;
       }
       if (verifiedHub) {
-        const useDefaults = isOperatorHub && extendAllAssets && hubCredit > 0n && creditAmount === hubCredit;
         const customUsdMinor = resolveOpeningUsdCreditLimitMinor({
           useDefaults,
           creditAmount,
@@ -298,8 +298,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             <span className="t">Extend shared $50,000 limit across all default hub assets</span>
             <input
               type="checkbox"
-              checked={extendAllAssets && hubCredit > 0n && creditText.trim() === amountInputText(hubCredit, meta.decimals)}
-              disabled={busy !== null || hubCredit <= 0n || creditText.trim() !== amountInputText(hubCredit, meta.decimals)}
+              checked={useDefaults}
+              disabled={busy !== null || !eligible}
               onChange={event => setExtendAllAssets(event.target.checked)}
               data-testid="open-multi-asset-defaults"
             />

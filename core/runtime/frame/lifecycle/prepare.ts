@@ -42,6 +42,23 @@ const applyJInputFrameCap = (input: RuntimeInput, mempool: RuntimeInput, timesta
 const countEntityTxs = (input: RuntimeInput): number =>
   input.entityInputs.reduce((sum, entityInput) => sum + (entityInput.entityTxs?.length ?? 0), 0);
 
+const drainSelectedOccurrences = <T>(
+  queued: readonly T[],
+  selectedItems: readonly T[],
+  dropExtra?: (item: T) => boolean,
+): T[] => {
+  const selected = new Map<T, number>();
+  for (const item of selectedItems) selected.set(item, (selected.get(item) ?? 0) + 1);
+  return queued.filter(item => {
+    const count = selected.get(item) ?? 0;
+    if (count > 0) {
+      selected.set(item, count - 1);
+      return false;
+    }
+    return dropExtra ? !dropExtra(item) : true;
+  });
+};
+
 export const prepareRuntimeFrameInput = async (
   env: RuntimeReplica,
   state: NonNullable<RuntimeReplica['infrastructure']>,
@@ -52,6 +69,7 @@ export const prepareRuntimeFrameInput = async (
   profile: RuntimeProcessProfile,
   deps: RuntimeFramePreparationDeps = {},
 ): Promise<{ hasInput: boolean; jEventPrioritized: boolean }> => {
+  const rawSelectedRuntimeTxs = input.runtimeTxs;
   if (input.runtimeTxs.some(isPurgedObserveJRangeRuntimeTx)) {
     input.runtimeTxs = input.runtimeTxs.filter(tx => !isPurgedObserveJRangeRuntimeTx(tx));
   }
@@ -64,14 +82,17 @@ export const prepareRuntimeFrameInput = async (
     input.runtimeTxs[0]?.type === 'checkpointBarrier' &&
     input.entityInputs.length === 0 &&
     (input.jInputs?.length ?? 0) === 0;
-  // Drain exactly the runtimeTx objects selected into this frame by identity so
-  // concurrent mid-mempool removals (e.g. reorg observeJRange purges) never drop
-  // newly appended runtimeTxs such as rewindJHistory or checkpointBarrier.
-  const selectedRuntimeTxs = new Set(input.runtimeTxs);
-  mempool.runtimeTxs = mempool.runtimeTxs.filter(tx => !selectedRuntimeTxs.has(tx));
+  // Drain exactly the occurrences selected into this frame by identity so
+  // concurrent mid-mempool arrivals or reused barriers stay intact, while
+  // purged observeJRange entries are always evicted so barriers cannot spin.
+  mempool.runtimeTxs = drainSelectedOccurrences(
+    mempool.runtimeTxs,
+    rawSelectedRuntimeTxs,
+    isPurgedObserveJRangeRuntimeTx,
+  );
   if (!isSoloCheckpointBarrier) {
-    mempool.entityInputs = [];
-    if (mempool.jInputs) mempool.jInputs = [];
+    mempool.entityInputs = drainSelectedOccurrences(mempool.entityInputs, input.entityInputs);
+    if (mempool.jInputs) mempool.jInputs = drainSelectedOccurrences(mempool.jInputs, input.jInputs ?? []);
   }
   if (
     mempool.runtimeTxs.length === 0 &&

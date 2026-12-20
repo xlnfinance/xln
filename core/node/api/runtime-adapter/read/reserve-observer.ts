@@ -188,48 +188,6 @@ const isValidAnchorState = (
   );
 };
 
-async function probeHighestEntityStateAtOrBelow(
-  loadEntityState: NonNullable<RuntimeAdapterResolveContext['loadEntityState']>,
-  entityId: string,
-  lo: number,
-  hi: number,
-): Promise<{ probe: number; state: EntityState | null }> {
-  if (hi - lo <= SPARSE_PROBE_LINEAR_LIMIT) {
-    for (let p = hi; p >= lo; p -= 1) {
-      const state = await loadEntityState(entityId, p);
-      if (state) return { probe: p, state };
-    }
-    return { probe: lo, state: null };
-  }
-  const atHi = await loadEntityState(entityId, hi);
-  if (atHi) return { probe: hi, state: atHi };
-  const atLo = await loadEntityState(entityId, lo);
-  if (atLo) {
-    let searchLo = lo + 1;
-    let searchHi = hi - 1;
-    let bestHeight = lo;
-    let bestState = atLo;
-    while (searchLo <= searchHi) {
-      const mid = searchLo + Math.floor((searchHi - searchLo) / 2);
-      const state = await loadEntityState(entityId, mid);
-      if (state) {
-        bestHeight = mid;
-        bestState = state;
-        searchLo = mid + 1;
-      } else {
-        searchHi = mid - 1;
-      }
-    }
-    return { probe: bestHeight, state: bestState };
-  }
-  const suffixStart = Math.max(lo, hi - SPARSE_PROBE_LINEAR_LIMIT + 1);
-  for (let p = hi - 1; p >= suffixStart; p -= 1) {
-    const state = await loadEntityState(entityId, p);
-    if (state) return { probe: p, state };
-  }
-  return { probe: lo, state: null };
-}
-
 async function findIntermediateAnchor(
   ctx: RuntimeAdapterResolveContext,
   entityId: string,
@@ -241,23 +199,45 @@ async function findIntermediateAnchor(
   const load = ctx.loadEntityState;
   if (!load || currentRuntimeHeight < 1) return null;
   let probes = 0;
-  const searchRange = async (rangeLo: number, rangeHi: number): Promise<EntityState | null> => {
+  const searchRange = async (rangeLo: number, rangeHi: number, checkpoints?: number[]): Promise<EntityState | null> => {
     if (rangeLo > rangeHi || probes >= INTERMEDIATE_ANCHOR_PROBE_BUDGET) return null;
     probes += 1;
     const mid = rangeLo + Math.floor((rangeHi - rangeLo) / 2);
-    const { probe, state } = await probeHighestEntityStateAtOrBelow(load, entityId, rangeLo, mid);
-    if (!state || state.lastFinalizedJHeight < startHeight) {
-      return mid < rangeHi ? searchRange(mid + 1, rangeHi) : null;
+    // Exact-height availability is sparse, so a miss says nothing about
+    // earlier checkpoints. Only a real J height can bound the other side.
+    const floor = checkpoints ? mid : Math.max(rangeLo, mid - SPARSE_PROBE_LINEAR_LIMIT + 1);
+    let probe = mid;
+    let state: EntityState | null = null;
+    for (; probe >= floor; probe -= 1) {
+      const height = checkpoints ? checkpoints[probe] : probe;
+      if (height === undefined) return null;
+      state = await load(entityId, height);
+      if (state) break;
+    }
+    if (!state) {
+      const later = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints) : null;
+      if (later || floor === rangeLo) return later;
+      return searchRange(rangeLo, floor - 1, checkpoints);
+    }
+    if (state.lastFinalizedJHeight < startHeight) {
+      return mid < rangeHi ? searchRange(mid + 1, rangeHi, checkpoints) : null;
     }
     if (state.lastFinalizedJHeight > startHeight + MAX_PROOF_DESCENDANTS) {
-      return probe > rangeLo ? searchRange(rangeLo, probe - 1) : null;
+      return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints) : null;
     }
-    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi) : null;
+    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints) : null;
     if (rightBest) return rightBest;
     if (isValidAnchorState(state, expected)) return state;
-    return probe > rangeLo ? searchRange(rangeLo, probe - 1) : null;
+    return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints) : null;
   };
-  const best = await searchRange(1, currentRuntimeHeight);
+  // Prefer persisted snapshots to walking holes in a pruned journal.
+  // Other heights may still be recoverable by replaying the WAL.
+  const checkpoints = (await ctx.listCheckpoints?.() ?? [])
+    .filter(h => Number.isSafeInteger(h) && h >= 1 && h <= currentRuntimeHeight)
+    .sort((a, b) => a - b);
+  const indexed = await searchRange(0, checkpoints.length - 1, checkpoints);
+  probes = 0;
+  const best = indexed ?? await searchRange(1, currentRuntimeHeight);
   return best ? detachRuntimeAdapterPayload(snapshotFromState(ctx, best, configuredHubIds)) : null;
 }
 

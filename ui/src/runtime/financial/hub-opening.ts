@@ -8,6 +8,13 @@ import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 
+// One decision drives both the checkbox and the opening batch. Formatting
+// differences such as trailing zeros must never change the assets granted.
+export function openingAssetScope(amount: bigint | null, hubCredit: bigint, selected: boolean) {
+  const eligible = hubCredit > 0n && amount === hubCredit;
+  return { eligible, useDefaults: eligible && selected };
+}
+
 export type VerifiedHubOpeningParams = Readonly<{
   hubEntityId: string;
   primaryTokenId: TokenId;
@@ -37,7 +44,7 @@ export function resolveOpeningUsdCreditLimitMinor(params: Readonly<{
   usdMicrosPerUnit: bigint | null;
 }>): bigint | null {
   if (params.useDefaults) return DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR;
-  if (params.usdMicrosPerUnit === null || params.usdMicrosPerUnit <= 0n || params.creditAmount <= 0n) {
+  if (params.usdMicrosPerUnit === null || params.usdMicrosPerUnit <= 0n || params.creditAmount < 0n) {
     return null;
   }
   const scale = 10n ** BigInt(params.decimals);

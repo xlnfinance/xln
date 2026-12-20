@@ -31,6 +31,7 @@ export type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 export type EnqueueReserveOutboxInput = {
   chainId: number; depository: string; payer: string; nonce: bigint; batchHash: string;
   txHash: string; blockNumber: number; encodedBatch: string; tag: ReserveAttribution;
+  replaceHanko?: boolean;
 };
 export type ReserveOutboxEntry = Readonly<EnqueueReserveOutboxInput & {
   eventKey: string; attempts: number; lastError: string | null; createdAt: number;
@@ -159,18 +160,37 @@ export class ReserveDepositOutbox {
         if (
           existing.batch_hash !== batchHash ||
           existing.encoded_batch !== encodedBatch ||
-          existing.tag_description !== input.tag.description ||
-          existing.tag_hanko !== hanko
+          existing.tag_description !== input.tag.description
         ) {
           throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
         }
-        if (existing.tx_hash !== txHash || existing.block_number !== input.blockNumber) {
-          if (existing.delivered_at !== null) {
+        if (existing.delivered_at !== null) {
+          if (
+            existing.tag_hanko !== hanko ||
+            existing.tx_hash !== txHash ||
+            existing.block_number !== input.blockNumber
+          ) {
             throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
           }
+          return eventKey;
+        }
+        if (existing.tag_hanko !== hanko) {
+          const canReplaceHanko =
+            input.replaceHanko === true ||
+            (existing.last_error ?? '').includes('CUSTODY_RESERVE_TAG_SIGNATURE');
+          if (!canReplaceHanko) {
+            throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
+          }
+        }
+        if (
+          existing.tx_hash !== txHash ||
+          existing.block_number !== input.blockNumber ||
+          existing.tag_hanko !== hanko
+        ) {
+          const nextLastError = existing.tag_hanko !== hanko ? null : existing.last_error;
           this.db.run(
-            'UPDATE reserve_outbox SET tx_hash = ?, block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
-            [txHash, input.blockNumber, eventKey],
+            'UPDATE reserve_outbox SET tx_hash = ?, block_number = ?, tag_hanko = ?, last_error = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+            [txHash, input.blockNumber, hanko, nextLastError, eventKey],
           );
         }
         return eventKey;
@@ -617,6 +637,7 @@ async function runSendReserveTagCli(argv: readonly string[] = process.argv.slice
         description: requireFlag(argv, '--description'),
         hanko: requireFlag(argv, '--hanko'),
       },
+      ...(argv.includes('--replace-hanko') ? { replaceHanko: true } : {}),
     };
   }
   const provider = new JsonRpcProvider(rpcUrl);

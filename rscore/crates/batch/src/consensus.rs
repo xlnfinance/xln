@@ -799,18 +799,8 @@ fn board_hanko_refresh_verdict(outcome: StandaloneInputOutcome) -> AccountInputV
         StandaloneInputOutcome::Applied { events } => {
             AccountInputVerdict::BoardHankoRefreshApplied { events }
         }
-        StandaloneInputOutcome::Withdrawn {
-            events,
-            evicted_txs,
-        } => {
-            if !evicted_txs.is_empty() {
-                standalone_dispute_verdict(StandaloneInputOutcome::Withdrawn {
-                    events,
-                    evicted_txs,
-                })
-            } else {
-                AccountInputVerdict::BoardHankoRefreshApplied { events }
-            }
+        StandaloneInputOutcome::Withdrawn { events, .. } => {
+            AccountInputVerdict::BoardHankoRefreshApplied { events }
         }
         StandaloneInputOutcome::Rejected { reason } => {
             AccountInputVerdict::BoardHankoRefreshRejected { reason }

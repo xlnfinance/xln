@@ -4263,11 +4263,13 @@ fn nested_credit_policy_conflict(
 /// conflicting row (including intra-batch conflicts even when `updated` starts empty).
 fn defer_rows_of_credit_policy_changes(
     state: &xln_rscore_entity_kernel::EntityStateSlice,
+    local_author: Option<&str>,
     work: &mut cross_j_commit_phase::CommitPhaseWorkSelection,
 ) -> Result<(), RuntimeMachineError> {
     let mut updated = BTreeSet::<String>::new();
     let mut deferred_signers = BTreeSet::<String>::new();
     let mut actions = Vec::<(usize, bool)>::new();
+    let local_signer = local_author.map(|s| s.trim().to_ascii_lowercase());
     for (index, item) in work.selected.iter().enumerate() {
         let decoded;
         let (txs, signer): (&[LocalEntityTx], _) = match item {
@@ -4281,7 +4283,7 @@ fn defer_rows_of_credit_policy_changes(
                 continue;
             }
             EntityPendingWork::LocalOpenAccount(_) => continue,
-            EntityPendingWork::LocalBatch { native, .. } => (native, None),
+            EntityPendingWork::LocalBatch { native, .. } => (native, local_signer.clone()),
             EntityPendingWork::ProposerMaterialized { native, .. } => {
                 (std::slice::from_ref(native.as_ref()), None)
             }
@@ -4574,7 +4576,11 @@ fn apply_entity_group(
             )?;
         }
         drop_stale_commands(&slot, &mut commit_phase_work)?;
-        defer_rows_of_credit_policy_changes(&slot.state.entity, &mut commit_phase_work)?;
+        defer_rows_of_credit_policy_changes(
+            &slot.state.entity,
+            local_author.as_deref(),
+            &mut commit_phase_work,
+        )?;
         loop {
             // Decided before the wire budget cuts the attempt, so live and replay pair the same attempts
             // with the same records.

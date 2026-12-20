@@ -2102,6 +2102,7 @@ fn orderbook_capacity(
     Ok(capacity)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn local_account_views(
     accounts: &mut ResidentConsensusEngine,
     state: &EntityStateSlice,
@@ -2109,6 +2110,7 @@ fn local_account_views(
     commits: &[OrderedAccountCommit],
     unsafe_frames: &[UnsafeAccountFrame],
     prior_mutations: &[(String, crate::AccountEnvelopeMutation)],
+    pre_stage1_outbound_locks: &BTreeMap<String, BTreeSet<String>>,
     context: &DeterministicContext,
 ) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
     let mut financial = Vec::new();
@@ -2257,7 +2259,14 @@ fn local_account_views(
     if requests.is_empty() {
         return Ok(BTreeMap::new());
     }
-    Ok(accounts
+    for (account, request) in &mut requests {
+        if let Some(pre_locks) = pre_stage1_outbound_locks.get(&account_text(*account)) {
+            request.htlc_lock_ids.extend(pre_locks.iter().cloned());
+            request.htlc_lock_ids.sort();
+            request.htlc_lock_ids.dedup();
+        }
+    }
+    let mut views: BTreeMap<String, LocalAccountFinancialView> = accounts
         .local_financial_views(requests)?
         .into_iter()
         .map(|(account_id, view)| {
@@ -2266,7 +2275,22 @@ fn local_account_views(
                 LocalAccountFinancialView::from(view),
             )
         })
-        .collect())
+        .collect();
+    for (peer, pre_locks) in pre_stage1_outbound_locks {
+        if let Some(view) = views.get_mut(peer) {
+            for lock_id in pre_locks {
+                if !view
+                    .htlc_locks
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case(lock_id))
+                {
+                    view.stage1_settled_outbound_lock_ids
+                        .insert(lock_id.clone());
+                }
+            }
+        }
+    }
+    Ok(views)
 }
 
 /// Later work of a frame reads each Account as the earlier work left it.
@@ -2859,6 +2883,7 @@ fn apply_scheduled_wake(
     } else {
         BTreeSet::new()
     };
+    let owner_entity_id = *account_id(&state.entity_id)?.as_bytes();
     let mut execution = execute_crontab(
         state
             .crontab
@@ -2866,6 +2891,7 @@ fn apply_scheduled_wake(
             .ok_or(ResidentEntityError::CrontabMissing)?,
         wake,
         CrontabExecutionContext {
+            owner_entity_id,
             expected_proposer_signer_id,
             now: state.timestamp,
             expired_htlc_locks: &expired_locks,
@@ -3109,36 +3135,64 @@ pub fn counterparty_board_activations(
 /// `accountInput` from that same counterparty: Stage-1 Account ingress runs
 /// against start-of-frame policy while inline TS applies txs sequentially.
 /// Ordering `[accountInput(P), setAccountCreditPolicy(P)]` remains valid.
-fn raw_action_account_input_conflict(
+fn check_action_credit_policy_conflict(
+    state: &EntityStateSlice,
     action: &xln_rscore_protocol::CanonicalValue,
-    updated: &BTreeSet<String>,
+    in_frame_proposals: &BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
+    updated: &mut BTreeSet<String>,
+    short_circuit: bool,
 ) -> Option<String> {
     let items = action.field("data")?.field("txs")?;
     let xln_rscore_protocol::CanonicalValue::Array(items) = items else {
         return None;
     };
+    let mut first_conflict = None;
     for item in items {
-        if item.text_field("type") != Some("accountInput") {
+        if item.text_field("type") == Some("accountInput") {
+            if let Some(raw) = item
+                .field("data")
+                .and_then(|d| d.text_field("fromEntityId"))
+            {
+                let peer = raw.trim().to_ascii_lowercase();
+                if updated.contains(&peer) && first_conflict.is_none() {
+                    if short_circuit {
+                        return Some(peer);
+                    }
+                    first_conflict = Some(peer);
+                }
+            }
             continue;
         }
-        let Some(raw) = item
-            .field("data")
-            .and_then(|d| d.text_field("fromEntityId"))
-        else {
-            continue;
-        };
-        let peer = raw.trim().to_ascii_lowercase();
-        if updated.contains(&peer) {
-            return Some(peer);
+        if let Some(kind_text) = item.text_field("type")
+            && let Ok(kind) = crate::EntityTxKind::parse(kind_text)
+            && let Some(data) = item.field("data")
+            && let Ok(canonical) =
+                crate::CanonicalEntityTx::from_frame_projection(kind, data.clone())
+            && let Ok(Some(decoded)) = crate::decode_local_entity_tx(&canonical)
+            && let Some(peer) = check_local_tx_credit_policy_conflict(
+                state,
+                &decoded,
+                in_frame_proposals,
+                updated,
+                short_circuit,
+            )
+            && first_conflict.is_none()
+        {
+            if short_circuit {
+                return Some(peer);
+            }
+            first_conflict = Some(peer);
         }
     }
-    None
+    first_conflict
 }
 
-pub fn local_tx_credit_policy_conflict(
+fn check_local_tx_credit_policy_conflict(
     state: &EntityStateSlice,
     tx: &crate::LocalEntityTx,
+    in_frame_proposals: &BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
     updated: &mut BTreeSet<String>,
+    short_circuit: bool,
 ) -> Option<String> {
     match tx {
         crate::LocalEntityTx::Financial(LocalEntityFinancialTx::SetAccountCreditPolicy {
@@ -3152,23 +3206,37 @@ pub fn local_tx_credit_policy_conflict(
             None
         }
         crate::LocalEntityTx::RuntimeOutput(output) => {
+            let mut first_conflict = None;
             for nested in &output.entity_txs {
                 if nested.kind == crate::EntityTxKind::AccountInput {
                     if let Some(raw) = nested.wire_data.text_field("fromEntityId") {
                         let peer = raw.trim().to_ascii_lowercase();
-                        if updated.contains(&peer) {
-                            return Some(peer);
+                        if updated.contains(&peer) && first_conflict.is_none() {
+                            if short_circuit {
+                                return Some(peer);
+                            }
+                            first_conflict = Some(peer);
                         }
                     }
                     continue;
                 }
                 if let Ok(Some(decoded)) = crate::decode_local_entity_tx(nested)
-                    && let Some(peer) = local_tx_credit_policy_conflict(state, &decoded, updated)
+                    && let Some(peer) = check_local_tx_credit_policy_conflict(
+                        state,
+                        &decoded,
+                        in_frame_proposals,
+                        updated,
+                        short_circuit,
+                    )
+                    && first_conflict.is_none()
                 {
-                    return Some(peer);
+                    if short_circuit {
+                        return Some(peer);
+                    }
+                    first_conflict = Some(peer);
                 }
             }
-            None
+            first_conflict
         }
         crate::LocalEntityTx::Control(control) => {
             let action = match control {
@@ -3180,24 +3248,29 @@ pub fn local_tx_credit_policy_conflict(
                         .proposals
                         .get(&vote.proposal_id)
                         .map(|proposal| &proposal.action)
+                        .or_else(|| in_frame_proposals.get(&vote.proposal_id))
                 }
                 _ => None,
             };
             let action = action?;
-            if let Some(peer) = raw_action_account_input_conflict(action, updated) {
-                return Some(peer);
-            }
-            if let Ok(approved) = crate::proposal::decode_approved_entity_txs(action) {
-                for nested in &approved {
-                    if let Some(peer) = local_tx_credit_policy_conflict(state, nested, updated) {
-                        return Some(peer);
-                    }
-                }
-            }
-            None
+            check_action_credit_policy_conflict(
+                state,
+                action,
+                in_frame_proposals,
+                updated,
+                short_circuit,
+            )
         }
         _ => None,
     }
+}
+
+pub fn local_tx_credit_policy_conflict(
+    state: &EntityStateSlice,
+    tx: &crate::LocalEntityTx,
+    updated: &mut BTreeSet<String>,
+) -> Option<String> {
+    check_local_tx_credit_policy_conflict(state, tx, &BTreeMap::new(), updated, true)
 }
 
 pub fn collect_local_credit_policy_counterparties(
@@ -3205,7 +3278,36 @@ pub fn collect_local_credit_policy_counterparties(
     tx: &crate::LocalEntityTx,
     out: &mut BTreeSet<String>,
 ) {
-    let _ = local_tx_credit_policy_conflict(state, tx, out);
+    let _ = check_local_tx_credit_policy_conflict(state, tx, &BTreeMap::new(), out, false);
+}
+
+fn record_in_frame_proposals(
+    tx: &crate::LocalEntityTx,
+    in_frame_proposals: &mut BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
+) {
+    match tx {
+        crate::LocalEntityTx::Control(crate::LocalEntityControlTx::Propose(proposal)) => {
+            if let Ok(action_hash) = crate::hash_entity_proposal_action(&proposal.action)
+                && let Ok(proposal_id) = crate::generate_entity_proposal_id(
+                    &action_hash,
+                    &proposal.proposer,
+                    &proposal.board_hash,
+                    proposal.board_epoch,
+                    &proposal.command_nonce,
+                )
+            {
+                in_frame_proposals.insert(proposal_id, proposal.action.clone());
+            }
+        }
+        crate::LocalEntityTx::RuntimeOutput(output) => {
+            for nested in &output.entity_txs {
+                if let Ok(Some(decoded)) = crate::decode_local_entity_tx(nested) {
+                    record_in_frame_proposals(&decoded, in_frame_proposals);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn refuse_counterparty_credit_policy_mix(
@@ -3213,6 +3315,7 @@ fn refuse_counterparty_credit_policy_mix(
     request: &ResidentEntityRequest,
 ) -> Result<(), ResidentEntityError> {
     let mut updated = BTreeSet::<String>::new();
+    let mut in_frame_proposals = BTreeMap::new();
     for operation in &request.operations {
         match operation {
             ResidentEntityOperation::AccountRange { start, len } => {
@@ -3228,13 +3331,18 @@ fn refuse_counterparty_credit_policy_mix(
             }
             ResidentEntityOperation::Local(local_txs) => {
                 for admitted in local_txs {
-                    if let Some(peer) =
-                        local_tx_credit_policy_conflict(state, &admitted.tx, &mut updated)
-                    {
+                    if let Some(peer) = check_local_tx_credit_policy_conflict(
+                        state,
+                        &admitted.tx,
+                        &in_frame_proposals,
+                        &mut updated,
+                        true,
+                    ) {
                         return Err(ResidentEntityError::OperationPlan(format!(
                             "COUNTERPARTY_CREDIT_POLICY_ACCOUNT_INPUT_MIXED:{peer}"
                         )));
                     }
+                    record_in_frame_proposals(&admitted.tx, &mut in_frame_proposals);
                 }
             }
         }
@@ -3979,6 +4087,7 @@ fn apply_resident_entity_round_core_attempt(
         &[],
         &[],
         &accumulated.account_envelope_mutations,
+        &pre_stage1_outbound_locks,
         context,
     )?;
     accumulated.project(&mut scheduled_views);
@@ -4181,6 +4290,7 @@ fn apply_resident_entity_round_core_attempt(
                     &commits,
                     &unsafe_frames,
                     &[],
+                    &pre_stage1_outbound_locks,
                     context,
                 )?;
                 accumulated.project(&mut views);
@@ -4309,6 +4419,7 @@ fn apply_resident_entity_round_core_attempt(
                     &[],
                     &[],
                     &accumulated.account_envelope_mutations,
+                    &pre_stage1_outbound_locks,
                     context,
                 )
                 .map_err(|error| match error {
@@ -4323,16 +4434,6 @@ fn apply_resident_entity_round_core_attempt(
                     error => error,
                 })?;
                 accumulated.project(&mut views);
-                for (peer, pre_locks) in &pre_stage1_outbound_locks {
-                    if let Some(view) = views.get_mut(peer) {
-                        for lock_id in pre_locks {
-                            if !view.htlc_locks.contains_key(lock_id) {
-                                view.stage1_settled_outbound_lock_ids
-                                    .insert(lock_id.clone());
-                            }
-                        }
-                    }
-                }
                 let phase_started = Instant::now();
                 let mut next = apply_entity_transitions(
                     state,
@@ -4379,7 +4480,16 @@ fn apply_resident_entity_round_core_attempt(
     }
     inbound.applied = ordered_applied;
     let forced_responses = forced_responses(&inbound.applied);
-    let final_views = local_account_views(accounts, &state, &[], &[], &[], &[], context)?;
+    let final_views = local_account_views(
+        accounts,
+        &state,
+        &[],
+        &[],
+        &[],
+        &[],
+        &BTreeMap::new(),
+        context,
+    )?;
     let phase_started = Instant::now();
     let final_transition = apply_entity_transitions(
         state,
@@ -4429,7 +4539,16 @@ fn apply_resident_entity_round_core_attempt(
             counterparty,
             &request.expected_proposer_signer_id,
         )?;
-        let views = local_account_views(accounts, &kernel.state, &[probe], &[], &[], &[], context)?;
+        let views = local_account_views(
+            accounts,
+            &kernel.state,
+            &[probe],
+            &[],
+            &[],
+            &[],
+            &BTreeMap::new(),
+            context,
+        )?;
         let queued_transition = kernel.proposal_work.iter().any(|work| {
             work.account_id == *counterparty
                 && work
@@ -4552,8 +4671,16 @@ fn apply_resident_entity_round_core_attempt(
         .chain(awaits_certification)
         .collect::<BTreeSet<_>>();
 
-    let mut lending_views =
-        local_account_views(accounts, &kernel.state, &[], &[], &[], &[], context)?;
+    let mut lending_views = local_account_views(
+        accounts,
+        &kernel.state,
+        &[],
+        &[],
+        &[],
+        &[],
+        &BTreeMap::new(),
+        context,
+    )?;
     project_frame_work(
         &mut lending_views,
         &kernel.account_envelope_mutations,
