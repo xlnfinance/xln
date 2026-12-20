@@ -101,3 +101,35 @@ test('queued bytes block new sends without evicting accepted work, then signal r
   b.release();
   expect(ready).toBe(1);
 });
+
+test('drain re-checks pool buffer after each wake and isolates throwing callbacks', () => {
+  const { connect } = relay();
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  const holder = connect();
+  const first = connect();
+  const second = connect();
+  const third = connect();
+  holder.noteBuffered(full + 1);
+  let wokeFirst = 0;
+  let wokeSecond = 0;
+  let wokeThird = 0;
+  first.whenWritable(() => {
+    wokeFirst++;
+    first.noteBuffered(full + 1);
+  });
+  second.whenWritable(() => {
+    wokeSecond++;
+    throw new Error('waiter-boom');
+  });
+  third.whenWritable(() => {
+    wokeThird++;
+  });
+
+  // First waiter immediately refills the pool above maxPayload; others stay queued.
+  holder.drain(0);
+  expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 0, 0]);
+
+  // Next drain throws from second waiter, yet third waiter still wakes.
+  expect(() => first.drain(0)).toThrow('waiter-boom');
+  expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 1, 1]);
+});

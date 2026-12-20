@@ -79,7 +79,15 @@ fi
 
 ANVIL_CHAIN_ARGS=(--mixed-mining)
 if [ -n "${ANVIL_MNEMONIC:-}" ]; then
-    ANVIL_CHAIN_ARGS+=(--mnemonic "$ANVIL_MNEMONIC")
+    ANVIL_CHAIN_ARGS+=(--accounts 0)
+    while IFS= read -r funded_account; do
+        [ -n "$funded_account" ] && ANVIL_CHAIN_ARGS+=(--fund-accounts "${funded_account}:10000")
+    done < <(bun -e '
+      import { getIndexedAccountPath, HDNodeWallet, Mnemonic } from "ethers";
+      const m = Mnemonic.fromPhrase(process.env.ANVIL_MNEMONIC ?? "");
+      for (let i = 0; i < 10; i++) console.log(HDNodeWallet.fromMnemonic(m, getIndexedAccountPath(i)).address);
+    ')
+    unset ANVIL_MNEMONIC
 fi
 
 # A private dispute stand can begin in the past while host authentication clocks

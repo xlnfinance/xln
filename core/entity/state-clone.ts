@@ -6,7 +6,6 @@ import {
 } from '../extensions/cross-j';
 import { cloneJBatch, type JBatchState } from '../jurisdiction/machine/batch';
 import { structuredCloneOrThrow } from '../protocol/serialization/structured-clone';
-import { copyEntityFrameEvents } from './frame-events';
 import { forkCrossJurisdictionBookAdmissionIndex } from '../extensions/cross-j/orderbook';
 import {
   commitEntityAccountCandidate,
@@ -235,7 +234,6 @@ export const createEntityFrameCandidateState = (
       source.orderbookExt,
     );
   }
-  copyEntityFrameEvents(source, candidate);
   installGrowingEntityCollections(candidate, source);
   forkCrossJurisdictionBookAdmissionIndex(source, candidate);
   return candidate;

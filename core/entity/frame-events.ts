@@ -35,17 +35,6 @@ export const clearEntityFrameEvents = (state: EntityState): void => {
   if (events) events.length = 0;
 };
 
-export const copyEntityFrameEvents = (
-  source: EntityState,
-  target: EntityState,
-): void => {
-  const events =
-    (source as EntityStateWithFrameEvents)[ENTITY_FRAME_EVENT_COLLECTOR];
-  if (!events) return;
-  (target as EntityStateWithFrameEvents)[ENTITY_FRAME_EVENT_COLLECTOR] =
-    structuredClone(events);
-};
-
 /**
  * Record a signed frame event without retaining an ever-growing log in state.
  *

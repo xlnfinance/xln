@@ -1888,7 +1888,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const url = new URL(request.url);
     const pathname = url.pathname;
     const peer = resolveSocketPeerAddress(serverRef, request);
-    if (request.method === 'GET' && request.headers.get('upgrade') === 'websocket' && pathname === '/relay') {
+    if (request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket' && pathname === '/relay') {
       const slot = reserveRelayUpgrade(relayStore, request, peer);
       if (slot instanceof Response) return slot;
       let upgraded = false;

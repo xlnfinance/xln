@@ -1261,4 +1261,104 @@ describe('Watchtower hardening', () => {
       readOnchainWatchtowerPairMinSequence('http://127.0.0.1:8545', REGISTRY, WATCHED, COUNTER, badFetch),
     ).rejects.toThrow('WATCHTOWER_PAIR_MIN_SEQUENCE_RESULT_INVALID');
   });
+
+  test('H5 standalone watchtower rate-limits rapid PUT writes with HTTP 429', async () => {
+    const { startStandaloneWatchtowerServer } = await import('../../../node/watchtower/standalone-server');
+    const dir = mkdtempSync(join(tmpdir(), 'xln-wt-ratelimit-'));
+    const server = startStandaloneWatchtowerServer({
+      host: '127.0.0.1',
+      port: 0,
+      towerId: 'tower-rate-limit',
+      dbPath: join(dir, 'tower.level'),
+      towerPrivateKey: Wallet.createRandom().privateKey,
+      maxWritesPerMinute: 2,
+      rateLimitLoopback: true,
+    });
+    try {
+      const url = `http://127.0.0.1:${server.server.port}/api/tower/appointment`;
+      const sendPut = () =>
+        fetch(url, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+      expect((await sendPut()).status).not.toBe(429);
+      expect((await sendPut()).status).not.toBe(429);
+      const third = await sendPut();
+      expect(third.status).toBe(429);
+      expect(third.headers.get('access-control-allow-origin')).toBe('*');
+      expect(third.headers.get('retry-after')).toBe('60');
+      expect(await third.json()).toEqual({ ok: false, error: 'TOWER_RATE_LIMITED' });
+    } finally {
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('H5b write rate limiter evicts least-recently-used IPs and gates push and complaint writes', async () => {
+    const { createWriteRateLimiter, startStandaloneWatchtowerServer } = await import(
+      '../../../node/watchtower/standalone-server'
+    );
+    const limiter = createWriteRateLimiter(2, true, 2);
+    expect(limiter.allow('198.51.100.1')).toBe(true);
+    expect(limiter.allow('198.51.100.2')).toBe(true);
+    // Touch .1 again (reaches cap and refreshes its recency ahead of .2).
+    expect(limiter.allow('198.51.100.1')).toBe(true);
+    expect(limiter.allow('198.51.100.1')).toBe(false);
+    // Adding .3 must evict .2 (LRU), NOT .1 (still actively hitting).
+    expect(limiter.allow('198.51.100.3')).toBe(true);
+    expect(limiter.allow('198.51.100.1')).toBe(false);
+
+    const prevComplaints = process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'];
+    process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'] = '1';
+    const dir = mkdtempSync(join(tmpdir(), 'xln-wt-rl-push-'));
+    const server = startStandaloneWatchtowerServer({
+      host: '127.0.0.1',
+      port: 0,
+      towerId: 'tower-rate-limit-all-writes',
+      dbPath: join(dir, 'tower.level'),
+      pushDbPath: join(dir, 'push.sqlite'),
+      enablePushWake: true,
+      towerPrivateKey: Wallet.createRandom().privateKey,
+      maxWritesPerMinute: 1,
+      rateLimitLoopback: true,
+    });
+    try {
+      const base = `http://127.0.0.1:${server.server.port}`;
+      const complaintFirst = await fetch(`${base}/api/recovery/complaint`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(complaintFirst.status).not.toBe(429);
+      const complaintSecond = await fetch(`${base}/api/recovery/complaint`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(complaintSecond.status).toBe(429);
+      expect(complaintSecond.headers.get('access-control-allow-origin')).toBe('*');
+
+      const pushRegister = await fetch(`${base}/api/push/register`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(pushRegister.status).toBe(429);
+      expect(pushRegister.headers.get('access-control-allow-origin')).toBe('*');
+
+      const pushUnregister = await fetch(`${base}/api/push/unregister`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(pushUnregister.status).toBe(429);
+      expect(pushUnregister.headers.get('access-control-allow-origin')).toBe('*');
+    } finally {
+      if (prevComplaints === undefined) delete process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'];
+      else process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'] = prevComplaints;
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

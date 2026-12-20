@@ -73,4 +73,21 @@ test('while the journal cannot be followed the service takes no new work, says w
     expect(await post(name)).toEqual([503, 'JOURNAL_STOPPED']);
   // Cancelling only frees money inside this ledger.
   expect((await post('cancel'))[0]).not.toBe(503);
+
+  // /api/reserve-deposit rejects non-JSON bodies before buffering a large proof payload.
+  const badContentType = await fetch(`${origin}/api/reserve-deposit`, {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: 'x'.repeat(20_000),
+  });
+  expect([badContentType.status, (await badContentType.json()).error]).toEqual([415, 'CUSTODY_JSON_REQUIRED']);
+
+  // /api/qr rejects non-GET methods and caches repeated SVGs.
+  const qrPost = await fetch(`${origin}/api/qr?data=hello`, { method: 'POST' });
+  expect([qrPost.status, (await qrPost.json()).error]).toEqual([405, 'METHOD_NOT_ALLOWED']);
+  const qrFirst = await fetch(`${origin}/api/qr?data=hello-cache`);
+  const qrSecond = await fetch(`${origin}/api/qr?data=hello-cache`);
+  expect(qrFirst.status).toBe(200);
+  expect(qrSecond.status).toBe(200);
+  expect(await qrSecond.text()).toBe(await qrFirst.text());
 }, 20_000);

@@ -26,19 +26,31 @@ export { readPushWakeRegistrationRecords };
 const pushPublicKey = (): string => String(import.meta.env['VITE_XLN_WEB_PUSH_PUBLIC_KEY'] || '').trim();
 export const pushDeviceAvailable = (): boolean => canRequestPushWakeDeviceToken(pushPublicKey());
 
+const PUSH_REQUEST_TIMEOUT_MS = 10_000;
+
 async function request(
   tower: string,
   path: '/api/push/register' | '/api/push/unregister',
   body: unknown,
 ): Promise<void> {
-  const response = await fetch(buildWatchtowerPushRequestUrl(tower, path), {
-    method: path.endsWith('/register') ? 'PUT' : 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const payload: unknown = await response.json();
-  if (!response.ok || !payload || typeof payload !== 'object' || !('ok' in payload) || payload.ok !== true)
-    throw new Error(`Notification registration failed: HTTP ${response.status}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PUSH_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(buildWatchtowerPushRequestUrl(tower, path), {
+      method: path.endsWith('/register') ? 'PUT' : 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const payload: unknown = await response.json().catch((err: unknown) => {
+      if (controller.signal.aborted) throw err;
+      return null;
+    });
+    if (!response.ok || !payload || typeof payload !== 'object' || !('ok' in payload) || payload.ok !== true)
+      throw new Error(`Notification registration failed: HTTP ${response.status}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function enablePush(seed: string, entityId: string, towers: string[]): Promise<void> {

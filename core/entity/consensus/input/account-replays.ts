@@ -1,5 +1,5 @@
 import { isValidEntityId } from '../../../protocol/identity';
-import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+import { assertBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import { txFingerprint } from '../../../protocol/state/tx-multiset';
 import type { EntityTx } from '../../../types/entity-tx';
 
@@ -25,7 +25,7 @@ export class AccountInputReplayIndex {
     if (defer && previous === undefined) {
       // Preserve the codec's data/descriptor checks before ingress cloning.
       // Only projection, packing and hashing can wait until a possible retry.
-      canonicalizeBinaryPayload(data, { omitSymbolKeys: true });
+      assertBinaryPayload(data, { omitSymbolKeys: true });
       this.#bySender.set(key, tx);
       return true;
     }

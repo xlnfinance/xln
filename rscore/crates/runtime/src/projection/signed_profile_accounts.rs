@@ -204,21 +204,20 @@ pub fn apply_accounts(
             .cmp(&a.liquidity)
             .then(a.peer.cmp(&b.peer))
             .then_with(|| {
-                a.token
-                    .parse::<u16>()
-                    .unwrap()
-                    .cmp(&b.token.parse::<u16>().unwrap())
+                (a.token.parse::<u64>().ok(), &a.token)
+                    .cmp(&(b.token.parse::<u64>().ok(), &b.token))
             })
     });
     let public = json!(public);
     let prefix = |count: usize| {
         let mut result = accounts.clone();
         for extra in extras.iter().take(count) {
-            let row = result
+            if let Some(row) = result
                 .iter_mut()
                 .find(|row| row["counterpartyId"] == extra.peer)
-                .expect("selected peer");
-            row["tokenCapacities"][&extra.token] = extra.capacity.clone();
+            {
+                row["tokenCapacities"][&extra.token] = extra.capacity.clone();
+            }
         }
         json!(result)
     };
@@ -258,4 +257,56 @@ pub fn apply_accounts(
         set_accounts(descriptor, &candidate, &public)?;
     }
     Ok((candidate, public))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_accounts_sorts_tokens_above_u16_max_without_panicking() {
+        let peer_bytes = [0x22_u8; 32];
+        let peer_id = AccountId::from_bytes(peer_bytes);
+        let peer_hex = format!("0x{}", hex::encode(peer_bytes));
+        let mut descriptor = canonical_value_from_tagged_json(&json!({
+            "accounts": [],
+            "publicAccounts": [],
+        }))
+        .unwrap();
+        let row = canonical_value_from_tagged_json(&json!({
+            "counterpartyId": peer_hex,
+            "domain": "evm",
+            "ranked": [
+                {
+                    "token": 1,
+                    "liquidity": { "__xlnType": "BigInt", "value": "10" },
+                    "capacity": {
+                        "inCapacity": { "__xlnType": "BigInt", "value": "10" },
+                        "outCapacity": { "__xlnType": "BigInt", "value": "0" }
+                    }
+                },
+                {
+                    "token": 70000,
+                    "liquidity": { "__xlnType": "BigInt", "value": "10" },
+                    "capacity": {
+                        "inCapacity": { "__xlnType": "BigInt", "value": "10" },
+                        "outCapacity": { "__xlnType": "BigInt", "value": "0" }
+                    }
+                },
+                {
+                    "token": 2,
+                    "liquidity": { "__xlnType": "BigInt", "value": "10" },
+                    "capacity": {
+                        "inCapacity": { "__xlnType": "BigInt", "value": "10" },
+                        "outCapacity": { "__xlnType": "BigInt", "value": "0" }
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+        let (candidate, _) = apply_accounts(&mut descriptor, vec![(peer_id, row)]).unwrap();
+        let caps = candidate[0]["tokenCapacities"].as_object().unwrap();
+        assert!(caps.contains_key("2"));
+        assert!(caps.contains_key("70000"));
+    }
 }

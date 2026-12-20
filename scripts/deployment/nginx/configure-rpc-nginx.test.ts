@@ -59,3 +59,19 @@ test('rejects ambiguous ownership, conflicting locations, direct-chain routing a
     'NGINX_RPC_CONFLICTING_COMPRESSION',
   );
 });
+
+test('bounds short HTTP requests per IP below the shared short-request ceiling', async () => {
+  const zones = await Bun.file(new URL('./edge-zones.conf', import.meta.url)).text();
+  const server = await Bun.file(new URL('./edge-server.conf', import.meta.url)).text();
+  expect(zones).toContain('map $xln_service $xln_short_ip');
+  expect(zones).toContain('limit_conn_zone $xln_short_ip zone=xln_short_ip_open:8m;');
+  const sharedMatch = server.match(/limit_conn xln_request_open (\d+);/);
+  const perIpMatch = server.match(/limit_conn xln_short_ip_open (\d+);/);
+  expect(sharedMatch).not.toBeNull();
+  expect(perIpMatch).not.toBeNull();
+  const sharedCap = Number(sharedMatch?.[1]);
+  const perIpCap = Number(perIpMatch?.[1]);
+  expect(perIpCap).toBeGreaterThan(0);
+  expect(perIpCap).toBeLessThanOrEqual(64);
+  expect(perIpCap).toBeLessThan(sharedCap);
+});

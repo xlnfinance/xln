@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { createEmptyEnv } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { localOutputIncludedIn, retireAppliedLocalOutputs } from '../../../runtime/delivery/local-outbox';
@@ -29,6 +31,25 @@ const output = (targetByte: string): RoutedEntityInput => ({
   signerId: `0x${'33'.repeat(20)}`,
   sourceRuntimeFrame: { height: 7, timestamp: 9_000 },
   entityTxs: [],
+});
+
+test('WAL outbox and each body match portable SHA-256 for ordered, repeated and empty rows', () => {
+  const word = (n: number) => {
+    const bytes = new Uint8Array(4);
+    new DataView(bytes.buffer).setUint32(0, n);
+    return bytes;
+  };
+  for (const rows of [[], [output('1a')], [output('1b'), output('1a'), output('1b')]]) {
+    const { commitment, index } = prepareRuntimeOutputRows(7, rows);
+    const expected = sha256.create().update(new TextEncoder().encode('xln.runtime.outbox.v1'));
+    expected.update(word(rows.length));
+    for (const [i, row] of rows.entries()) {
+      const bytes = encodeBuffer(row, { omitSymbolKeys: true });
+      expect(index.refs[i]?.hash).toEqual(Buffer.from(sha256(bytes)));
+      expected.update(word(bytes.length)).update(bytes);
+    }
+    expect(commitment.digest).toBe('0x' + Buffer.from(expected.digest()).toString('hex'));
+  }
 });
 
 test('recovery replay requires the exact ordered committed outbox bytes', () => {

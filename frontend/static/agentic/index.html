@@ -4,97 +4,403 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; script-src 'sha256-HNc4kFKCWrfo5qUsqoACLIe4Pu539pNJzPcOTBUYSxA='; style-src 'sha256-niVZXb6DmwYhPKKp/C9IakLlxc8qwePnfoK6qp0ON0E='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; script-src 'sha256-+ZysrlfKSo83uZDeYXshKjv8ywzCWbv9WxpDvImp7u4='; style-src 'sha256-ZbSpgxdXnJVfnkPTsCAvzWWmy676SioaZFDyAGE8vMQ='; base-uri 'none'; form-action 'none'">
 <title>XLN · Agentic dashboard</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1018;--panel:#111925;--line:#273448;--muted:#a0afc5;--blue:#87beff;--green:#65e3bb;--amber:#ffcb7e;--red:#ff9696}
+:root{
+  color-scheme:dark;
+  --bg:#070b11;
+  --panel:#0d1420;
+  --panel-hi:#121c2c;
+  --line:#1e2c42;
+  --line-hi:#2d4263;
+  --text:#eef4ff;
+  --muted:#8fa2be;
+  --blue:#6cb6ff;
+  --green:#3ee0a8;
+  --amber:#ffc46b;
+  --red:#ff7b86;
+  --violet:#b695ff;
+  --cyan:#5ce1e6;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:#edf3ff;font:15px/1.55 system-ui,sans-serif}
-main{width:min(1130px,94%);margin:auto;padding:24px 0 50px}
+body{
+  margin:0;
+  background:radial-gradient(1200px 520px at 18% -8%,#10203a 0%,rgba(7,11,17,0) 60%),var(--bg);
+  color:var(--text);
+  font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+main{width:min(1220px,94%);margin:0 auto;padding:22px 0 56px}
 header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-header{border-bottom:1px solid var(--line);padding-bottom:18px}
-header b{font:bold 23px monospace;letter-spacing:.05em}
-a{color:var(--blue);text-underline-offset:4px}
-nav a{font-size:13px;text-decoration:none}
-nav a:hover{text-decoration:underline}
-button,input{border:1px solid #3c506d;border-radius:7px;background:#172335;color:inherit;font:inherit;font-size:14px;padding:7px 13px;max-width:100%}
-button{cursor:pointer}button:hover{border-color:var(--blue)}button:disabled{opacity:.6}
-h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.045em}h2{font-size:17px;letter-spacing:-.02em}
-.intro{margin:28px 0 22px}
-small,p,dt,footer{color:var(--muted);font-size:13px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px}
+header b{font:700 20px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;display:flex;align-items:center;gap:8px}
+header b .sep{color:var(--green)}
+header b .tag{font:600 10px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);border:1px solid var(--line-hi);background:var(--panel-hi);padding:4px 7px;border-radius:999px}
+a{color:var(--blue);text-underline-offset:3px}
+nav{gap:16px}
+nav a{font-size:13px;color:var(--muted);text-decoration:none;transition:color .15s}
+nav a:hover{color:var(--text)}
+button,input{
+  border:1px solid var(--line-hi);
+  border-radius:8px;
+  background:var(--panel-hi);
+  color:var(--text);
+  font:inherit;
+  font-size:13px;
+  padding:7px 12px;
+  max-width:100%;
+  transition:border-color .15s,background .15s,color .15s;
+}
+input{min-width:220px;background:#0a1019}
+input:focus,button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+button{cursor:pointer;font-weight:500}
+button:hover{border-color:var(--blue);background:#172438}
+button:disabled{opacity:.55;cursor:wait}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,3.2vw,34px);letter-spacing:-.035em;line-height:1.12}
+h2{font-size:15px;font-weight:650;letter-spacing:-.015em}
+.intro{margin:22px 0 18px;align-items:flex-end}
+.intro p{margin-top:5px}
+small,p,dt,footer{color:var(--muted);font-size:12.5px}
+.ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}.info{color:var(--blue)}.muted{color:var(--muted)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}
+.dot.ok{background:var(--green);box-shadow:0 0 8px rgba(62,224,168,.65)}
+.dot.warn{background:var(--amber);box-shadow:0 0 8px rgba(255,196,107,.55)}
+.dot.bad{background:var(--red);box-shadow:0 0 8px rgba(255,123,134,.6)}
+.dot.info{background:var(--blue)}
+
+/* 5-stage readiness strip */
+#pipeline{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.stage{
+  border:1px solid var(--line);
+  background:linear-gradient(180deg,var(--panel-hi) 0%,var(--panel) 100%);
+  border-radius:12px;
+  padding:12px 14px;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+}
+.stage.ok{border-color:rgba(62,224,168,.35)}
+.stage.warn{border-color:rgba(255,196,107,.35)}
+.stage.bad{border-color:rgba(255,123,134,.4)}
+.stage-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.stage-val{font-size:15px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage-sub{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat-dots{display:flex;align-items:center;gap:5px;margin-top:1px}
+.seat-dot{width:8px;height:8px;border-radius:50%;background:#26344a;border:1px solid #3a4f70}
+.seat-dot.agree{background:var(--green);border-color:var(--green);box-shadow:0 0 6px rgba(62,224,168,.6)}
+.seat-dot.amend,.seat-dot.invalid{background:var(--red);border-color:var(--red)}
+.seat-dot.expired{background:var(--amber);border-color:var(--amber)}
+
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-section{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:20px;min-width:0;overflow-wrap:anywhere}
+section{
+  border:1px solid var(--line);
+  background:var(--panel);
+  border-radius:14px;
+  padding:18px 20px;
+  min-width:0;
+  overflow-wrap:anywhere;
+}
 section.wide{grid-column:1/-1}
-#activity dl{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-#activity dl div{display:block;padding-bottom:0}
-#activity dd{text-align:left;font-size:22px;color:var(--blue);max-width:100%}
-#activity strong:empty{display:none}
-#branch strong{font-family:ui-monospace,monospace;letter-spacing:0}
-strong{display:block;font-size:24px;letter-spacing:-.025em;margin:12px 0 2px}
-strong,dd,button{font-variant-numeric:tabular-nums}
-dl{margin:13px 0 0}
-dl div,li{border-top:1px solid var(--line);padding:9px 0}
-dl div{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
-dd{margin:0;text-align:right;font:14px/1.5 ui-monospace,monospace}
-.ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+strong{display:block;font-size:22px;font-weight:700;letter-spacing:-.025em;margin:10px 0 3px;line-height:1.2}
+#branch strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.01em}
+strong,dd,button,.kpi-num{font-variant-numeric:tabular-nums}
+dl{margin:12px 0 0}
+dl div{border-top:1px solid var(--line);padding:8px 0;display:flex;justify-content:space-between;align-items:baseline;gap:14px}
+dd{margin:0;text-align:right;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text)}
+
+.node-strip{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
+.node-pill{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:4px 9px;border-radius:999px;
+  font:600 11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:#0a1019;border:1px solid var(--line-hi);color:var(--text);
+}
+.node-pill.ok{border-color:rgba(62,224,168,.4);color:#c7f9e7}
+.node-pill.bad{border-color:rgba(255,123,134,.45);color:#ffd1d5}
+.node-pill.warn{border-color:rgba(255,196,107,.4);color:#ffe7be}
+
 .donut-wrap{display:flex;align-items:center;gap:14px;margin:12px 0 4px;flex-wrap:wrap}
 .donut-legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--muted)}
 .donut-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
-#tasks{margin:12px 0 0;padding:0;list-style:none;max-height:380px;overflow:auto}
-li small{display:block;color:var(--blue)}
-footer{padding:18px 0}
-@media(max-width:700px){.grid{grid-template-columns:1fr}section{padding:16px}nav{gap:10px}main{padding-top:14px}dd{max-width:63%}}
+
+/* Commit activity */
+#activity-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 14px}
+.vel-box{border:1px solid var(--line);background:#0a1019;border-radius:10px;padding:10px 14px;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.vel-box span{font-size:12px;color:var(--muted)}
+.vel-box b{font:700 20px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--blue);font-variant-numeric:tabular-nums}
+.commit-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.commit-item{
+  border-top:1px solid var(--line);
+  padding:8px 0;
+  display:grid;
+  grid-template-columns:76px minmax(0,1fr) 136px;
+  gap:10px;
+  align-items:baseline;
+  font-size:12.5px;
+}
+.commit-sha{font:600 12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;text-decoration:none}
+.commit-sha:hover{text-decoration:underline}
+.commit-msg{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.commit-time{color:var(--muted);font:11.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;text-align:right;white-space:nowrap}
+
+/* Open Work Mission Control */
+.work-header{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.kpi-line{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
+.kpi-num{font-size:28px;font-weight:800;letter-spacing:-.04em;color:var(--green);line-height:1}
+.kpi-sub{font-size:13px;color:var(--muted)}
+.kpi-links{font-size:12px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+
+.progress-track{
+  width:100%;height:12px;border-radius:999px;
+  background:#0a1019;border:1px solid var(--line);
+  overflow:hidden;display:flex;margin-bottom:8px;
+}
+.prog-seg{height:100%;transition:width .25s ease}
+.prog-done{background:var(--green)}
+.prog-p0{background:var(--red)}
+.prog-p1{background:var(--amber)}
+.prog-p2{background:var(--blue)}
+.prog-legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12px;color:var(--muted);margin-bottom:16px}
+.prog-legend span{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.swatch{width:9px;height:9px;border-radius:3px;display:inline-block}
+.swatch.done{background:var(--green)}
+.swatch.p0{background:var(--red)}
+.swatch.p1{background:var(--amber)}
+.swatch.p2{background:var(--blue)}
+
+.controls{display:flex;flex-direction:column;gap:10px;margin-bottom:14px;padding:12px;border-radius:10px;background:#090e17;border:1px solid var(--line)}
+.ctrl-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pill-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill-label{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600;margin-right:2px}
+.pill-btn{
+  padding:5px 10px;font-size:12px;font-weight:600;border-radius:999px;
+  border:1px solid var(--line-hi);background:var(--panel);color:var(--muted);
+  display:inline-flex;align-items:center;gap:5px;
+}
+.pill-btn:hover{color:var(--text);border-color:var(--blue)}
+.pill-btn.active{background:#192b44;border-color:var(--blue);color:var(--text)}
+.pill-btn.tier-0.active{background:rgba(255,123,134,.14);border-color:var(--red);color:#ffd5d9}
+.pill-btn.tier-1.active{background:rgba(255,196,107,.14);border-color:var(--amber);color:#ffe8c2}
+.pill-btn.tier-2.active{background:rgba(108,182,255,.14);border-color:var(--blue);color:#d7ebff}
+.pill-btn.own-antigravity.active{background:rgba(92,225,230,.14);border-color:var(--cyan);color:#d0f8fa}
+.pill-btn.own-codex.active{background:rgba(182,149,255,.16);border-color:var(--violet);color:#e6dcff}
+.pill-btn.own-neon.active{background:rgba(62,224,168,.14);border-color:var(--green);color:#cdfaed}
+.pill-btn.own-owner.active{background:rgba(255,196,107,.14);border-color:var(--amber);color:#ffe8c2}
+.pill-count{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.85}
+
+#tasks{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;max-height:680px;overflow:auto;padding-right:2px}
+.task-card{
+  border:1px solid var(--line);
+  border-left-width:3px;
+  border-radius:10px;
+  background:var(--panel-hi);
+  padding:11px 14px;
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  transition:border-color .15s,background .15s;
+}
+.task-card:hover{background:#152133;border-color:var(--line-hi)}
+.task-card.tier-0{border-left-color:var(--red)}
+.task-card.tier-1{border-left-color:var(--amber)}
+.task-card.tier-2{border-left-color:var(--blue)}
+.task-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.task-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.badge{
+  display:inline-flex;align-items:center;gap:4px;
+  font:700 10.5px/1 system-ui,sans-serif;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  padding:4px 7px;
+  border-radius:6px;
+  border:1px solid transparent;
+  white-space:nowrap;
+}
+.badge.tier-0{background:rgba(255,123,134,.14);border-color:rgba(255,123,134,.4);color:#ffadb4}
+.badge.tier-1{background:rgba(255,196,107,.13);border-color:rgba(255,196,107,.38);color:#ffd593}
+.badge.tier-2{background:rgba(108,182,255,.12);border-color:rgba(108,182,255,.35);color:#a9d3ff}
+.badge.group{background:#0a1019;border-color:var(--line-hi);color:var(--muted);text-transform:none;font-weight:600;letter-spacing:0}
+.badge.area{background:rgba(143,162,190,.09);border-color:rgba(143,162,190,.25);color:#b9c8de;text-transform:none;font-weight:600;letter-spacing:0}
+.owner-pill{
+  display:inline-flex;align-items:center;gap:5px;
+  font:600 11.5px/1 system-ui,sans-serif;
+  padding:4px 9px;border-radius:999px;
+  border:1px solid var(--line-hi);white-space:nowrap;
+}
+.owner-pill.antigravity{background:rgba(92,225,230,.12);border-color:rgba(92,225,230,.4);color:var(--cyan)}
+.owner-pill.codex{background:rgba(182,149,255,.13);border-color:rgba(182,149,255,.42);color:#d3beff}
+.owner-pill.neon{background:rgba(62,224,168,.12);border-color:rgba(62,224,168,.38);color:var(--green)}
+.owner-pill.owner{background:rgba(255,196,107,.12);border-color:rgba(255,196,107,.4);color:var(--amber)}
+.task-body{font-size:13.5px;line-height:1.5;color:#e5edf9}
+.task-body code{
+  font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:#09101a;border:1px solid #24354f;border-radius:4px;
+  padding:1px 5px;color:#b8dcff;
+}
+.task-empty{padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--line-hi);border-radius:10px;font-size:13px}
+
+footer{padding:18px 0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:20px}
+
+@media(max-width:980px){
+  #pipeline{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #pipeline .stage:last-child{grid-column:1/-1}
+}
+@media(max-width:720px){
+  .grid{grid-template-columns:1fr}
+  #pipeline{grid-template-columns:1fr}
+  #pipeline .stage:last-child{grid-column:auto}
+  #activity-stats{grid-template-columns:1fr}
+  .commit-item{grid-template-columns:68px minmax(0,1fr);gap:6px}
+  .commit-time{grid-column:1/-1;text-align:left}
+  section{padding:15px}
+  main{padding-top:14px}
+  input{min-width:0;width:100%}
+  dd{max-width:60%}
+}
 </style>
 </head>
 <body>
 <main>
-<header><b>XLN <span class="ok">/</span> Agentic</b><nav><a href="/api/health">Health ↗</a><a href="https://github.com/xlnfinance/xln/actions/workflows/build-and-test.yml">Actions ↗</a><a href="https://github.com/xlnfinance/xln">Repository ↗</a></nav></header>
-<div class="row intro"><div><h1>Release evidence</h1><p>Public testnet · Observations only. Release authorization is separate.</p></div><button id="refresh">↻ Refresh</button></div>
-<noscript>Enable JavaScript to request live observations.</noscript>
-<div class="grid">
-<section id="branch"><h2>GitHub main</h2><p>Requesting revision…</p></section>
-<section id="service"><h2>Public backend</h2><p>Requesting health…</p></section>
-<section id="gate"><h2>Preflight</h2></section>
-<section id="review"><h2>Advisory review</h2></section>
-<section id="activity" class="wide"><h2>Commit activity</h2></section>
-<section class="wide"><div class="row"><h2>Open work</h2><input id="filter" type="search" aria-label="Filter open work" placeholder="Filter open work"></div><p id="queue"></p><ul id="tasks"></ul></section>
+<header>
+  <b>XLN <span class="sep">/</span> Agentic <span class="tag">Mission Control</span></b>
+  <nav>
+    <a href="/ui/">React Wallet ↗</a>
+    <a href="/app">Svelte App ↗</a>
+    <a href="/api/health">Health JSON ↗</a>
+    <a href="https://github.com/xlnfinance/xln/actions/workflows/build-and-test.yml">Actions ↗</a>
+    <a href="https://github.com/xlnfinance/xln">GitHub ↗</a>
+  </nav>
+</header>
+
+<div class="row intro">
+  <div>
+    <h1>Release readiness</h1>
+    <p>Live public testnet telemetry, CI evidence, prioritized open work &amp; ownership lanes. Read-only — release authorization stays separate.</p>
+  </div>
+  <button id="refresh">↻ Refresh live data</button>
 </div>
-<footer>Health refreshes every 30 seconds. GitHub and published receipts refresh every 5 minutes. All timestamps are UTC. Missing readings stay unknown.</footer>
+
+<noscript>Enable JavaScript to request live observations.</noscript>
+
+<div id="pipeline" aria-label="Release readiness stages"></div>
+
+<div class="grid">
+  <section id="branch"><h2>GitHub main</h2><p>Requesting revision…</p></section>
+  <section id="service"><h2>Public backend</h2><p>Requesting health…</p></section>
+  <section id="gate"><h2>Preflight gate</h2></section>
+  <section id="review"><h2>Advisory review</h2></section>
+  <section id="activity" class="wide"><h2>Commit activity</h2></section>
+
+  <section class="wide" id="work-panel">
+    <div class="work-header">
+      <div>
+        <h2>Open work &amp; execution progress</h2>
+        <div class="kpi-line" id="queue-kpi">
+          <span class="kpi-num muted">—</span>
+          <span class="kpi-sub">Requesting checklist…</span>
+        </div>
+        <div class="kpi-links" id="queue"></div>
+      </div>
+      <input id="filter" type="search" aria-label="Filter open work" placeholder="Search tasks, areas, or owners…">
+    </div>
+
+    <div class="progress-track" id="progress-track" role="img" aria-label="Task completion and priority breakdown"></div>
+    <div class="prog-legend" id="progress-legend"></div>
+
+    <div class="controls">
+      <div class="ctrl-row">
+        <div class="pill-group" id="tier-tabs" role="tablist" aria-label="Filter by importance tier"></div>
+        <div class="pill-group" id="sort-tabs" role="group" aria-label="Sort open work"></div>
+      </div>
+      <div class="ctrl-row">
+        <div class="pill-group" id="owner-tabs" role="group" aria-label="Filter by responsible owner"></div>
+      </div>
+    </div>
+
+    <ul id="tasks"></ul>
+  </section>
+</div>
+
+<footer>
+  <span>Health refreshes every 30s · GitHub &amp; receipts every 5m · All timestamps UTC.</span>
+  <span>Missing readings remain unknown. Priority &amp; owner lanes are derived deterministically unless tagged in todo.md.</span>
+</footer>
 </main>
 <script>
 'use strict';
 const repo = 'xlnfinance/xln', api = 'https://api.github.com/repos/' + repo, web = 'https://github.com/' + repo;
 const day = 86400000;
 const seats = ['opus','grok','neon','astra'];
+const ownersMeta = {
+  antigravity: { label: 'Antigravity · Integrator', short: 'Antigravity', icon: '⚡' },
+  codex: { label: 'Codex · Core & Rust', short: 'Codex', icon: '◈' },
+  neon: { label: 'Neon · Wallets & UI', short: 'Neon', icon: '✦' },
+  owner: { label: 'Owner · Infra & Sign-off', short: 'Owner', icon: '🔑' },
+};
+const ownerOrder = ['antigravity','codex','neon','owner'];
+const tierMeta = [
+  { tier: 0, code: 'P0', label: 'P0 · Critical', short: 'P0 Critical' },
+  { tier: 1, code: 'P1', label: 'P1 · High', short: 'P1 High' },
+  { tier: 2, code: 'P2', label: 'P2 · Standard', short: 'P2 Standard' },
+];
 const sha = s => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s);
 const hash = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const date = n => new Date(n).toISOString().slice(0,19).replace('T',' ') + ' UTC';
+const shortTime = n => new Date(n).toISOString().slice(5,16).replace('T',' ') + 'Z';
 const by = id => document.getElementById(id);
+
 function element(tag, text, cls = '') {
   const node = document.createElement(tag);
-  node.className = cls;
-  node.textContent = text;
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null && text !== '') node.textContent = String(text);
   return node;
 }
-function link(label, url) {
-  const node = element('a', label);
+function link(label, url, cls = '') {
+  const node = element('a', label, cls);
   node.href = url;
   return node;
 }
-function panel(id, title, value, tone, note, rows = []) {
+function appendRichText(parent, rawText, head) {
+  const tokenRe = /\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`/g;
+  let last = 0, match;
+  while ((match = tokenRe.exec(rawText)) !== null) {
+    if (match.index > last) parent.append(rawText.slice(last, match.index));
+    if (match[1] !== undefined && match[2] !== undefined) {
+      const target = match[2];
+      const href = /^https:\/\//i.test(target) ? target
+        : head && !target.includes('..') && !target.startsWith('/') ? web + '/blob/' + head + '/' + target
+        : null;
+      if (href) parent.append(link(match[1], href));
+      else parent.append(match[1]);
+    } else if (match[3] !== undefined) {
+      parent.append(element('code', match[3]));
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < rawText.length) parent.append(rawText.slice(last));
+}
+function panel(id, title, value, tone, note, rows = [], extraNode = null) {
   const list = element('dl','');
   for (const [key, item, color] of rows) {
-    const row = element('div',''), data = element('dd','',color);
+    const row = element('div',''), data = element('dd','',color || '');
     data.append(item ?? 'Unknown');
     row.append(element('dt',key),data);
     list.append(row);
   }
-  by(id).replaceChildren(element('h2',title),element('strong',value,tone),element('p',note),list);
+  const nodes = [element('h2',title), element('strong',value,tone), element('p',note)];
+  if (extraNode) nodes.push(extraNode);
+  nodes.push(list);
+  by(id).replaceChildren(...nodes);
 }
+
 function healthReading(body, now) {
   if (!positive(body?.timestamp) || body.timestamp > now + 30000 || now - body.timestamp > 90000) return null;
-  const {source,hubs,coreOk,systemOk,timestamp} = body;
+  const {source,hubs,coreOk,systemOk,timestamp,custody,bootstrapTimeline} = body;
   const online = Array.isArray(hubs) && hubs.every(h => typeof h?.online === 'boolean')
     ? hubs.filter(h => h.online).length + ' / ' + hubs.length : null;
   const head = sha(source?.gitHead) ? source.gitHead : null;
@@ -102,8 +408,17 @@ function healthReading(body, now) {
   const code = typeof source?.codeHash === 'string' && /^[a-f0-9]{40}(-dirty)?$/.test(source.codeHash) ? source.codeHash : null;
   const dirty = typeof source?.dirty === 'boolean' ? source.dirty : null;
   const allOnline = online !== null && hubs.length > 0 && hubs.every(h => h.online);
-  return {timestamp,head,code,dirty,coreOk,systemOk,online,allOnline};
+  const custodyOk = typeof custody?.ok === 'boolean' ? custody.ok : null;
+  const height = Number.isSafeInteger(source?.height) ? source.height : null;
+  const pollMs = Number.isSafeInteger(bootstrapTimeline?.healthPoll?.actualMs) ? bootstrapTimeline.healthPoll.actualMs : null;
+  const backlog = Number.isSafeInteger(bootstrapTimeline?.backlog?.total) ? bootstrapTimeline.backlog.total : null;
+  const hubNames = Array.isArray(hubs)
+    ? hubs.filter(h => typeof h?.name === 'string' && typeof h?.online === 'boolean')
+      .map(h => ({ name: h.name, online: h.online, relay: h.selfRelayPresence === true }))
+    : [];
+  return {timestamp,head,code,dirty,coreOk,systemOk,online,allOnline,custodyOk,height,pollMs,backlog,hubNames};
 }
+
 function ciReading(body, head) {
   const runs = body?.workflow_runs;
   if (!sha(head) || !Array.isArray(runs) || !runs.length || runs.length !== body.total_count ||
@@ -118,11 +433,23 @@ function ciReading(body, head) {
   return {label:done ? r.conclusion : r.status.replace('_',' '),tone:done ? r.conclusion === 'success' ? 'ok' : 'bad' : 'warn',
     url:web + '/actions/runs/' + r.id, number:r.run_number, attempt:r.run_attempt};
 }
+
 function activity(commits, now) {
   const times = commits.map(c => Date.parse(c?.commit?.committer?.date));
   if (times.some(t => !Number.isFinite(t))) return null;
   return [1,6,24].map(h => times.filter(t => t <= now && t >= now-h*3600000).length);
 }
+
+function recentCommits(commits) {
+  if (!Array.isArray(commits)) return [];
+  return commits.slice(0, 6).map(c => {
+    const id = sha(c?.sha) ? c.sha : null;
+    const rawMsg = typeof c?.commit?.message === 'string' ? c.commit.message.split(/\r?\n/)[0].trim() : '';
+    const time = Date.parse(c?.commit?.committer?.date);
+    return id ? { sha: id, message: rawMsg || 'Commit', time: Number.isFinite(time) ? time : null } : null;
+  }).filter(Boolean);
+}
+
 function checklist(text) {
   if (typeof text !== 'string' || !/^# XLN /m.test(text)) return null;
   const result = [];
@@ -137,6 +464,111 @@ function checklist(text) {
   }
   return result;
 }
+
+function checklistProgress(todoText, completedDocText) {
+  const openItems = checklist(todoText);
+  if (!openItems) return null;
+  const openCount = openItems.length;
+  let doneInTodo = 0;
+  for (const line of todoText.split(/\r?\n/)) {
+    if (/^- \[[xX]\] .+/.test(line)) doneInTodo += 1;
+  }
+  let doneInLog = 0;
+  if (typeof completedDocText === 'string' && /^# Completed/m.test(completedDocText)) {
+    for (const line of completedDocText.split(/\r?\n/)) {
+      if (/^\| (?!Outcome\b|---)[^|]+\|/.test(line)) doneInLog += 1;
+      else if (/^- \S/.test(line)) doneInLog += 1;
+    }
+  }
+  const doneCount = doneInTodo + doneInLog;
+  const totalCount = doneCount + openCount;
+  const pct = totalCount > 0 ? Math.round((doneCount * 100) / totalCount) : null;
+  return { openCount, doneInTodo, doneInLog, doneCount, totalCount, pct };
+}
+
+function detectArea(group, title) {
+  const t = (group + ' ' + title).toLowerCase();
+  if (/xlnc|besu|2,880|525,600|relayers|issuer/.test(t)) return 'XLNC';
+  if (/custody|seed|ledger|hot-key|anvil/.test(t)) return 'Custody';
+  if (/svelte|react|browser|wallet|payment link|scan|paste/.test(t)) return 'Wallets';
+  if (/watchtower|backup|restore|brainvault/.test(t)) return 'Recovery';
+  if (/cross-jurisdiction|cross-j|swap|buyback/.test(t)) return 'Cross-J';
+  if (/board|2-of-2|revocation|rotation/.test(t)) return 'Governance';
+  if (/gate:|build-and-test|predeploy|mainnet|runbook|ci/.test(t)) return 'Release';
+  if (/usd|parity|flood-limit|profile/.test(t)) return 'Core';
+  return 'Testnet';
+}
+
+function classifyTask(item, index = 0) {
+  const group = String(item?.group || '');
+  const title = String(item?.title || '');
+  const lowerGroup = group.toLowerCase();
+  const lowerTitle = title.toLowerCase();
+
+  let tier = 2;
+  const explicitTier = /^\[P([012])\]\s*/i.exec(title);
+  if (explicitTier) {
+    tier = Number(explicitTier[1]);
+  } else if (
+    lowerGroup === 'next on main' ||
+    lowerGroup.startsWith('mainnet v1 blockers') ||
+    /gate:predeploy|gate:mainnet|build-and-test|full user and hub parity|integrator review/.test(lowerTitle)
+  ) {
+    tier = 0;
+  } else if (
+    lowerGroup.startsWith('xlnc') ||
+    /cross-jurisdiction|h2 replacement|watchtower|brainvault|2-of-2 board|custody\.seed|custody ledger|anvil|hot-key withdrawal|dispute/.test(lowerTitle)
+  ) {
+    tier = 1;
+  }
+
+  let ownerKey = 'codex';
+  const explicitOwner = /(?:^|\s)(?:@(antigravity|codex|neon|owner)|\[owner:\s*(antigravity|codex|neon|owner)\])/i.exec(title);
+  if (explicitOwner) {
+    ownerKey = (explicitOwner[1] || explicitOwner[2]).toLowerCase();
+  } else if (
+    /independent validator hosts|foundation board custody|future registry only|signs mainnet|owner sign-off/.test(lowerTitle)
+  ) {
+    ownerKey = 'owner';
+  } else if (
+    /gate:predeploy|gate:mainnet|build-and-test|integrator review|custody\.seed|custody ledger|anvil|hot-key withdrawal|h2 replacement|ops runbook|consecutive green/.test(lowerTitle)
+  ) {
+    ownerKey = 'antigravity';
+  } else if (
+    /svelte|both browsers|both wallets|payment link|buybacks through the wallet|profile format upgrade/.test(lowerTitle)
+  ) {
+    ownerKey = 'neon';
+  }
+
+  const meta = tierMeta[tier];
+  const owner = ownersMeta[ownerKey];
+  return {
+    group,
+    title,
+    index,
+    tier,
+    tierCode: meta.code,
+    tierLabel: meta.label,
+    ownerKey,
+    ownerLabel: owner.label,
+    ownerShort: owner.short,
+    ownerIcon: owner.icon,
+    area: detectArea(group, title),
+  };
+}
+
+function sortOpenTasks(tasks, mode = 'priority') {
+  const copy = tasks.slice();
+  if (mode === 'owner') {
+    copy.sort((a,b) => ownerOrder.indexOf(a.ownerKey) - ownerOrder.indexOf(b.ownerKey) || a.tier - b.tier || a.index - b.index);
+  } else if (mode === 'order') {
+    copy.sort((a,b) => a.index - b.index);
+  } else {
+    copy.sort((a,b) => a.tier - b.tier || a.index - b.index);
+  }
+  return copy;
+}
+
 function fresh(text, now) {
   const time = Date.parse(text);
   return Number.isFinite(time) && new Date(time).toISOString() === text && time <= now+30000 && now-time < day;
@@ -181,41 +613,256 @@ function reviewState(evidence) {
   const suffix = amend ? ' · Amend' : agrees < seats.length ? ' · Pending' : '';
   return {label:agrees+' / '+seats.length+' agree'+suffix, tone:amend?'bad':suffix?'warn':''};
 }
+function gateTone(gate) {
+  return gate?.failed ? 'bad' : gate?.scope === 'full' ? 'ok' : 'warn';
+}
+
 let health, project, working = false, reading = false;
+let activeTier = 'all', activeOwner = 'all', activeSort = 'priority';
+
+function renderPipeline() {
+  const h = health && health.timestamp >= Date.now()-90000 ? health : null;
+  const { head, ci, evidence } = project ?? {};
+  const gate = evidence?.gate;
+  const review = reviewState(evidence);
+  const wrong = h && (h.dirty === true || h.code?.endsWith('-dirty') || (h.head && h.code && h.head !== h.code));
+  const inSync = Boolean(h && !wrong && head && h.head && h.head === head);
+
+  const stageDefs = [
+    {
+      title: '1 · GitHub CI',
+      value: ci ? ci.label : 'Unknown',
+      tone: ci?.tone ?? 'warn',
+      sub: ci ? 'Run #' + ci.number + ' · main push' : head ? 'Tip ' + head.slice(0,8) : 'Awaiting GitHub',
+    },
+    {
+      title: '2 · Preflight Gate',
+      value: gate ? (gate.failed ? 'Failed' : gate.scope === 'full' ? 'Full passed' : 'Core passed') : 'Unknown',
+      tone: gateTone(gate),
+      sub: gate ? gate.results.filter(r=>r.passed).length + '/' + gate.total + ' stages · ' + gate.scope : 'No 24h receipt',
+    },
+    {
+      title: '3 · Quorum Votes',
+      value: review.label,
+      tone: review.tone || 'ok',
+      sub: 'opus · grok · neon · astra',
+      seats: evidence?.votes ?? seats.map(s => ({ seat: s, status: 'missing' })),
+    },
+    {
+      title: '4 · Testnet Mesh',
+      value: h ? (h.coreOk && h.systemOk && h.allOnline ? 'Healthy' : h.coreOk === false || h.systemOk === false ? 'Degraded' : 'Partial') : 'Unknown',
+      tone: h ? (h.coreOk && h.systemOk && h.allOnline ? 'ok' : h.coreOk === false || h.systemOk === false ? 'bad' : 'warn') : 'warn',
+      sub: h ? ('Hubs ' + (h.online ?? '?') + (h.custodyOk === true ? ' · Custody OK' : h.custodyOk === false ? ' · Custody FAIL' : '')) : 'Health stale',
+    },
+    {
+      title: '5 · Deploy Sync',
+      value: !h || !head ? 'Unknown' : wrong ? 'Dirty host' : inSync ? 'In sync' : 'Pending rollout',
+      tone: !h || !head ? 'warn' : wrong ? 'bad' : inSync ? 'ok' : 'warn',
+      sub: h?.head ? ('Live ' + h.head.slice(0,8) + (head && !inSync ? ' vs ' + head.slice(0,8) : '')) : 'No backend rev',
+    },
+  ];
+
+  const nodes = stageDefs.map(def => {
+    const card = element('div', '', 'stage ' + (def.tone || ''));
+    const top = element('div', '', 'stage-top');
+    top.append(element('span', def.title), element('span', '', 'dot ' + (def.tone || 'warn')));
+    card.append(top, element('div', def.value, 'stage-val ' + (def.tone || '')));
+    if (def.seats) {
+      const dots = element('div', '', 'seat-dots');
+      for (const v of def.seats) {
+        const sd = element('span', '', 'seat-dot ' + v.status);
+        sd.title = v.seat.toUpperCase() + ': ' + v.status;
+        dots.append(sd);
+      }
+      card.append(dots);
+    } else {
+      card.append(element('div', def.sub, 'stage-sub'));
+    }
+    return card;
+  });
+  by('pipeline').replaceChildren(...nodes);
+}
+
 function showHealth() {
   const h = health && health.timestamp >= Date.now()-90000 ? health : null;
-  if (!h) return panel('service','Public backend','Unknown','warn','Health unavailable or stale.');
+  if (!h) {
+    panel('service','Public backend','Unknown','warn','Health unavailable or stale.');
+    renderPipeline();
+    return;
+  }
   const state = v => v === true ? 'OK' : v === false ? 'Failed' : 'Unknown';
   const wrong = h.dirty === true || h.code?.endsWith('-dirty') || (h.head && h.code && h.head !== h.code);
   const tip = project?.head;
   const match = wrong ? 'Dirty or inconsistent' : !tip || !h.head || !h.code || h.dirty !== false ? 'Unknown' :
-    h.head === tip ? 'Matches main' : 'Different revision';
+    h.head === tip ? 'Matches main' : 'Behind main';
   const failed = h.systemOk === false || h.coreOk === false;
   const ok = h.systemOk === true && h.coreOk === true;
+  const strip = element('div', '', 'node-strip');
+  for (const hub of h.hubNames) {
+    const pill = element('span', '', 'node-pill ' + (hub.online ? 'ok' : 'bad'));
+    pill.append(element('span', '', 'dot ' + (hub.online ? 'ok' : 'bad')), hub.name + (hub.relay ? ' · R' : ''));
+    strip.append(pill);
+  }
+  if (h.custodyOk !== null) {
+    const cp = element('span', '', 'node-pill ' + (h.custodyOk ? 'ok' : 'bad'));
+    cp.append(element('span', '', 'dot ' + (h.custodyOk ? 'ok' : 'bad')), 'Custody');
+    strip.append(cp);
+  }
+  const rows = [
+    ['Core / system', state(h.coreOk) + ' / ' + state(h.systemOk)],
+    ['Hubs online', h.online, h.allOnline ? '' : 'warn'],
+    ['Runtime height', h.height !== null ? String(h.height) : null],
+    ['Queue / poll', (h.backlog !== null ? h.backlog + ' queued' : '?') + (h.pollMs !== null ? ' · ' + h.pollMs + ' ms' : '')],
+    ['Backend commit', h.head && link(h.head.slice(0,12), web + '/commit/' + h.head)],
+    ['Dirty worktree', h.dirty === null ? 'Unknown' : h.dirty ? 'Yes' : 'No'],
+    ['Code hash', h.code && h.code.slice(0,12) + h.code.slice(40)],
+    ['Source sync', match, wrong ? 'bad' : match === 'Matches main' ? 'ok' : 'warn'],
+  ];
   panel('service','Public backend',failed ? 'Health check failed' : ok ? 'Core & system OK' : 'Incomplete health',
     failed || wrong ? 'bad' : ok && match === 'Matches main' && h.allOnline ? 'ok' : 'warn', 'Measured ' + date(h.timestamp),
-    [['Core / system',state(h.coreOk)+' / '+state(h.systemOk)],['Hubs online',h.online,h.allOnline ? '' : 'warn'],
-    ['Dirty worktree',h.dirty === null ? 'Unknown' : h.dirty ? 'Yes' : 'No'],['Backend commit',h.head && link(h.head.slice(0,12),web+'/commit/'+h.head)],['Code hash',h.code && h.code.slice(0,12)+h.code.slice(40)],
-    ['Source',match,wrong ? 'bad' : match === 'Matches main' ? 'ok' : 'warn']]);
+    rows, strip.childNodes.length ? strip : null);
+  renderPipeline();
 }
+
+function makePill(label, count, cls, isActive, onClick) {
+  const btn = element('button', '', 'pill-btn ' + cls + (isActive ? ' active' : ''));
+  btn.type = 'button';
+  btn.append(label);
+  if (count !== null && count !== undefined) btn.append(element('span', String(count), 'pill-count'));
+  btn.onclick = onClick;
+  return btn;
+}
+
 function showQueue() {
-  const items = project?.items, query = by('filter').value.toLowerCase();
-  by('tasks').replaceChildren();
-  by('queue').replaceChildren('Checklist unavailable');
-  if (!items) return;
-  const shown = items.filter(i => (i.group+' '+i.title).toLowerCase().includes(query));
-  by('queue').replaceChildren(shown.length+' of '+items.length+' open checkboxes · ',
-    link('todo.md at '+project.head.slice(0,12),web+'/blob/'+project.head+'/todo.md'));
-  for (const item of shown) {
-    const li = element('li','');
-    li.append(element('small',item.group),item.title.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replaceAll(String.fromCharCode(96),''));
-    by('tasks').append(li);
+  const rawItems = project?.items;
+  const progress = project?.progress;
+  const query = by('filter').value.trim().toLowerCase();
+  const tasksEl = by('tasks');
+  tasksEl.replaceChildren();
+  by('progress-track').replaceChildren();
+  by('progress-legend').replaceChildren();
+  by('tier-tabs').replaceChildren();
+  by('sort-tabs').replaceChildren();
+  by('owner-tabs').replaceChildren();
+
+  if (!rawItems) {
+    by('queue-kpi').replaceChildren(element('span', '—', 'kpi-num muted'), element('span', 'Checklist unavailable', 'kpi-sub'));
+    by('queue').replaceChildren('Could not load todo.md from GitHub.');
+    return;
+  }
+
+  const classified = rawItems.map((item, i) => classifyTask(item, i));
+  const tierCounts = [0, 0, 0];
+  const ownerCounts = { antigravity: 0, codex: 0, neon: 0, owner: 0 };
+  for (const t of classified) {
+    tierCounts[t.tier] += 1;
+    ownerCounts[t.ownerKey] = (ownerCounts[t.ownerKey] || 0) + 1;
+  }
+
+  const doneCount = progress?.doneCount ?? 0;
+  const openCount = classified.length;
+  const totalCount = doneCount + openCount;
+  const pct = totalCount > 0 ? Math.round((doneCount * 100) / totalCount) : 0;
+
+  by('queue-kpi').replaceChildren(
+    element('span', pct + '%', 'kpi-num'),
+    element('span', doneCount + ' verified done · ' + openCount + ' open (' + totalCount + ' tracked)', 'kpi-sub'),
+  );
+  const links = ['Source: ', link('todo.md @ ' + project.head.slice(0,8), web + '/blob/' + project.head + '/todo.md')];
+  if (progress && progress.doneInLog > 0) {
+    links.push(' · ', link('completed-testnet-work.md (' + progress.doneInLog + ' verified)', web + '/blob/' + project.head + '/docs/completed-testnet-work.md'));
+  }
+  by('queue').replaceChildren(...links);
+
+  // Multi-segment completion + open priority bar
+  const segs = [
+    ['prog-done', doneCount, 'done', 'Done ' + doneCount + ' (' + pct + '%)'],
+    ['prog-p0', tierCounts[0], 'p0', 'P0 Critical ' + tierCounts[0]],
+    ['prog-p1', tierCounts[1], 'p1', 'P1 High ' + tierCounts[1]],
+    ['prog-p2', tierCounts[2], 'p2', 'P2 Standard ' + tierCounts[2]],
+  ];
+  for (const [cls, count, swatchCls, label] of segs) {
+    if (count > 0 && totalCount > 0) {
+      const seg = element('div', '', 'prog-seg ' + cls);
+      seg.style.width = ((count / totalCount) * 100).toFixed(2) + '%';
+      seg.title = label;
+      by('progress-track').append(seg);
+    }
+    const leg = element('span', '');
+    leg.append(element('i', '', 'swatch ' + swatchCls), label);
+    by('progress-legend').append(leg);
+  }
+
+  // Tier tabs
+  const tierGroup = by('tier-tabs');
+  tierGroup.append(element('span', 'Priority', 'pill-label'));
+  tierGroup.append(makePill('All', openCount, '', activeTier === 'all', () => { activeTier = 'all'; showQueue(); }));
+  for (const meta of tierMeta) {
+    tierGroup.append(makePill(meta.short, tierCounts[meta.tier], 'tier-' + meta.tier, activeTier === meta.tier, () => {
+      activeTier = meta.tier;
+      showQueue();
+    }));
+  }
+
+  // Sort buttons
+  const sortGroup = by('sort-tabs');
+  sortGroup.append(element('span', 'Sort', 'pill-label'));
+  for (const [mode, label] of [['priority', 'P0 → P2'], ['owner', 'By owner'], ['order', 'Doc order']]) {
+    sortGroup.append(makePill(label, null, '', activeSort === mode, () => {
+      activeSort = mode;
+      showQueue();
+    }));
+  }
+
+  // Owner pills
+  const ownerGroup = by('owner-tabs');
+  ownerGroup.append(element('span', 'Owner', 'pill-label'));
+  ownerGroup.append(makePill('All owners', openCount, '', activeOwner === 'all', () => { activeOwner = 'all'; showQueue(); }));
+  for (const key of ownerOrder) {
+    const meta = ownersMeta[key];
+    ownerGroup.append(makePill(meta.icon + ' ' + meta.short, ownerCounts[key], 'own-' + key, activeOwner === key, () => {
+      activeOwner = key;
+      showQueue();
+    }));
+  }
+
+  // Filter + Sort
+  const filtered = classified.filter(t => {
+    if (activeTier !== 'all' && t.tier !== activeTier) return false;
+    if (activeOwner !== 'all' && t.ownerKey !== activeOwner) return false;
+    if (!query) return true;
+    return (t.group + ' ' + t.title + ' ' + t.tierLabel + ' ' + t.ownerLabel + ' ' + t.area).toLowerCase().includes(query);
+  });
+  const sorted = sortOpenTasks(filtered, activeSort);
+
+  if (!sorted.length) {
+    tasksEl.append(element('li', 'No open tasks match the active filters.', 'task-empty'));
+    return;
+  }
+
+  for (const task of sorted) {
+    const card = element('li', '', 'task-card tier-' + task.tier);
+    const meta = element('div', '', 'task-meta');
+    const tags = element('div', '', 'task-tags');
+    tags.append(
+      element('span', task.tierLabel, 'badge tier-' + task.tier),
+      element('span', task.area, 'badge area'),
+      element('span', task.group, 'badge group'),
+    );
+    const ownerPill = element('span', task.ownerIcon + ' ' + task.ownerLabel, 'owner-pill ' + task.ownerKey);
+    meta.append(tags, ownerPill);
+
+    const body = element('div', '', 'task-body');
+    appendRichText(body, task.title, project.head);
+    card.append(meta, body);
+    tasksEl.append(card);
   }
 }
+
 function stageDonut(results) {
   const total = results.reduce((sum, r) => sum + r.durationMs, 0);
   if (!total) return null;
-  const palette = ['#65e3bb','#87beff','#ffcb7e','#b8a1ff','#7ce2e6','#f3a6d8','#9ed68b','#ffd59a','#a3c1ff','#e2b887'];
+  const palette = ['#3ee0a8','#6cb6ff','#ffc46b','#b695ff','#5ce1e6','#f3a6d8','#9ed68b','#ffd59a','#a3c1ff','#e2b887'];
   const ns = 'http://www.w3.org/2000/svg', size = 84, cx = 42, cy = 42, r = 32, circ = 2 * Math.PI * r;
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('width', String(size));
@@ -227,7 +874,7 @@ function stageDonut(results) {
   const legend = element('div', '', 'donut-legend');
   results.forEach((row, i) => {
     if (!row.durationMs) return;
-    const color = row.passed ? palette[i % palette.length] : '#ff9696';
+    const color = row.passed ? palette[i % palette.length] : '#ff7b86';
     const frac = row.durationMs / total;
     const seg = document.createElementNS(ns, 'circle');
     seg.setAttribute('cx', String(cx));
@@ -251,17 +898,48 @@ function stageDonut(results) {
   wrap.append(svg, legend);
   return wrap;
 }
-function gateTone(gate) {
-  return gate?.failed ? 'bad' : gate?.scope === 'full' ? 'ok' : 'warn';
+
+function showActivity(counts, sample, commits) {
+  const el = by('activity');
+  if (!counts) {
+    el.replaceChildren(element('h2', 'Commit activity'), element('strong', 'Unknown', 'warn'), element('p', 'No current commit sample.'));
+    return;
+  }
+  const stats = element('div', '');
+  stats.id = 'activity-stats';
+  const labels = ['Past hour', 'Past 6 hours', 'Past 24 hours'];
+  counts.forEach((value, i) => {
+    const box = element('div', '', 'vel-box');
+    box.append(element('span', labels[i]), element('b', String(value)));
+    stats.append(box);
+  });
+  const list = element('ul', '', 'commit-list');
+  for (const c of commits || []) {
+    const li = element('li', '', 'commit-item');
+    li.append(
+      link(c.sha.slice(0,8), web + '/commit/' + c.sha, 'commit-sha'),
+      element('span', c.message, 'commit-msg'),
+      element('span', c.time !== null ? shortTime(c.time) : '—', 'commit-time'),
+    );
+    list.append(li);
+  }
+  const children = [
+    element('h2', 'Commit activity'),
+    element('p', 'Sample of ' + sample + ' latest commits reachable from main, by committer time.'),
+    stats,
+  ];
+  if (list.childNodes.length) children.push(list);
+  el.replaceChildren(...children);
 }
+
 function showProject() {
-  const {head,ci,counts,sample,evidence,checked,committed} = project ?? {};
+  const {head,ci,counts,sample,commits,evidence,checked,committed} = project ?? {};
   panel('branch','GitHub main',head ? head.slice(0,12) : 'Unknown',head ? '' : 'warn',
     head ? 'Checked '+date(checked) : 'Revision unavailable or stale.',
     [['Revision',head && link('View commit ↗',web+'/commit/'+head)],['Committed',committed],['Workflow','build-and-test · push'],
      ['Run',ci && link('#'+ci.number+' · attempt '+ci.attempt,ci.url)],['CI result',ci?.label,ci?.tone ?? 'warn']]);
   const gate = evidence?.gate;
-  panel('gate','Preflight',gate ? (gate.failed ? 'Failed' : gate.scope === 'full' ? 'Passed' : 'Core only') : 'Unknown',
+  panel('gate','Preflight gate',gate ? (gate.failed ? 'Failed' : gate.scope === 'full' ? 'Passed' : 'Core only') : 'Unknown',
     gateTone(gate), gate ? gate.scope+' · finished '+date(gate.finishedAt) : 'No matching gate receipt from the last 24 hours.',
     gate ? [['Gate SHA-256',gate.sha256.slice(0,12)],['Receipt',link('evidence-v1.json ↗','/agentic/evidence-v1.json')],
       ['Stages passed',gate.results.filter(r=>r.passed).length+' / '+gate.total],
@@ -273,13 +951,16 @@ function showProject() {
   const review = reviewState(evidence);
   panel('review','Advisory review',review.label,review.tone,
     evidence ? 'Snapshot '+date(evidence.generatedAt) : 'No matching receipt from the last 24 hours.',
-    seats.map((s,i)=>[s.toUpperCase(),evidence?.votes[i]?.status ?? 'Unknown']));
-  panel('activity','Commit activity',counts ? '' : 'Unknown','',
-    counts ? 'Sample of '+sample+' latest commits reachable from main, by committer time.' : 'No current commit sample.',
-    counts ? counts.map((value,i)=>[['Past hour','Past 6 hours','Past 24 hours'][i],String(value)]) : []);
+    seats.map((s,i)=>{
+      const st = evidence?.votes[i]?.status ?? 'Unknown';
+      const tone = st === 'agree' ? 'ok' : st === 'amend' || st === 'invalid' ? 'bad' : 'warn';
+      return [s.toUpperCase(), st, tone];
+    }));
+  showActivity(counts, sample, commits);
   showQueue();
   showHealth();
 }
+
 async function request(url, raw = false) {
   try {
     const res = await fetch(url,{cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(12000)});
@@ -300,15 +981,26 @@ async function refreshProject() {
     const commits = await request(api+'/commits?sha=main&per_page=30');
     const head = commits?.[0]?.sha, tree = commits?.[0]?.commit?.tree?.sha;
     if (!Array.isArray(commits) || !sha(head) || !sha(tree)) { project = null; return; }
-    const [runs,todo,data] = await Promise.all([
+    const [runs,todo,completedDoc,data] = await Promise.all([
       request(api+'/actions/workflows/build-and-test.yml/runs?branch=main&event=push&head_sha='+head+'&per_page=100'),
       request('https://raw.githubusercontent.com/'+repo+'/'+head+'/todo.md',true),
+      request('https://raw.githubusercontent.com/'+repo+'/'+head+'/docs/completed-testnet-work.md',true),
       request('/agentic/evidence-v1.json').then(unpack)
     ]);
     const checked = Date.now();
     const time = Date.parse(commits[0].commit.committer?.date);
-    project = {head, checked, committed:Number.isFinite(time) ? date(time) : null, ci:ciReading(runs,head), counts:activity(commits,checked), sample:commits.length,
-      items:checklist(todo), evidence:receipt(data,head,tree,checked)};
+    project = {
+      head,
+      checked,
+      committed: Number.isFinite(time) ? date(time) : null,
+      ci: ciReading(runs,head),
+      counts: activity(commits,checked),
+      commits: recentCommits(commits),
+      sample: commits.length,
+      items: checklist(todo),
+      progress: checklistProgress(todo, completedDoc),
+      evidence: receipt(data,head,tree,checked),
+    };
   } catch { project = null; } finally {
     working = by('refresh').disabled = false;
     showProject();

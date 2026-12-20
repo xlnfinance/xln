@@ -76,52 +76,6 @@ export type PersistentRadixNodeChanges<K, V> = Readonly<{
 
 const radixLog = createStructuredLogger('persistent-radix');
 
-const radix16SlotAt = (keyBytes: Uint8Array, depth: number): number | undefined => {
-  const byte = keyBytes[depth >>> 1];
-  if (byte === undefined) return undefined;
-  return (depth & 1) === 0 ? byte >>> 4 : byte & 0x0f;
-};
-
-const radix16PathMatches = (
-  keyBytes: Uint8Array,
-  nodePath: readonly number[],
-  start: number,
-): boolean => {
-  for (let index = start; index < nodePath.length; index += 1) {
-    if (radix16SlotAt(keyBytes, index) !== nodePath[index]) return false;
-  }
-  return true;
-};
-
-const getLeafRadix16 = <K, V>(
-  node: ValueNode<K, V> | null,
-  keyBytes: Uint8Array,
-  matched = 0,
-): ValueLeaf<K, V> | undefined => {
-  if (!node || !radix16PathMatches(keyBytes, node.path, matched)) return undefined;
-  if (node.kind === 'leaf') return radixBytesEqual(node.keyBytes, keyBytes) ? node : undefined;
-  const slot = radix16SlotAt(keyBytes, node.path.length);
-  return slot === undefined
-    ? undefined
-    : getLeafRadix16(node.children[slot] ?? null, keyBytes, node.path.length + 1);
-};
-
-// Descent already matched every slot up to the parent's path plus the child
-// slot; only the child's compressed extension needs comparing.
-const getLeaf = <K, V>(
-  node: ValueNode<K, V> | null,
-  path: readonly number[],
-  keyBytes: Uint8Array,
-  matched = 0,
-): ValueLeaf<K, V> | undefined => {
-  if (!node || !radixPathStartsWith(path, node.path, matched)) return undefined;
-  if (node.kind === 'leaf') return radixBytesEqual(node.keyBytes, keyBytes) ? node : undefined;
-  const slot = path[node.path.length];
-  return slot === undefined
-    ? undefined
-    : getLeaf(node.children[slot] ?? null, path, keyBytes, node.path.length + 1);
-};
-
 const prefixNode = <K, V>(
   node: ValueNode<K, V> | null,
   prefix: readonly number[],
@@ -498,9 +452,19 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
 
   #lookupLeaf(key: K): ValueLeaf<K, V> | undefined {
     const keyBytes = this.#options.keyBytes(key);
-    return this.#options.radix === 16
-      ? getLeafRadix16(this.#root, keyBytes)
-      : getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes);
+    const { radix } = this.#options;
+    const bits = radix === 16 ? 4 : Math.log2(radix);
+    let node: ValueNode<K, V> | null = this.#root;
+    // Only branch slots select a candidate. The full leaf key also checks
+    // every compressed prefix and the length, including on a miss.
+    while (node?.kind === 'branch') {
+      const bit: number = node.path.length * bits;
+      const byte = keyBytes[bit >>> 3];
+      if (byte === undefined) return undefined;
+      const slot = (byte >>> (8 - bits - (bit & 7))) & (radix - 1);
+      node = node.children[slot] ?? null;
+    }
+    return node && radixBytesEqual(node.keyBytes, keyBytes) ? node : undefined;
   }
 
   get(key: K): V | undefined {

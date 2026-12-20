@@ -7,17 +7,19 @@ const cloneValue = (value: unknown, active: Set<object>, code: string): unknown 
   try {
     if (value instanceof Uint8Array) return Uint8Array.from(value);
     if (Array.isArray(value)) {
-      return Array.from({ length: value.length }, (_, index) =>
-        cloneValue(value[index], active, code));
+      const result = new Array<unknown>(value.length);
+      for (let i = 0; i < result.length; i++) result[i] = cloneValue(value[i], active, code);
+      return result;
     }
     if (value instanceof Map) {
-      return new Map(Array.from(value, ([key, entry]) => [
-        cloneValue(key, active, code),
-        cloneValue(entry, active, code),
-      ]));
+      const result = new Map();
+      for (const [key, entry] of value) result.set(cloneValue(key, active, code), cloneValue(entry, active, code));
+      return result;
     }
     if (value instanceof Set) {
-      return new Set(Array.from(value, entry => cloneValue(entry, active, code)));
+      const result = new Set();
+      for (const entry of value) result.add(cloneValue(entry, active, code));
+      return result;
     }
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
@@ -25,8 +27,8 @@ const cloneValue = (value: unknown, active: Set<object>, code: string): unknown 
     }
     const cloned = Object.create(prototype) as Record<string, unknown>;
     // Symbol-keyed process capabilities are deliberately not protocol bytes.
-    for (const [key, entry] of Object.entries(value)) {
-      cloned[key] = cloneValue(entry, active, code);
+    for (const key of Object.keys(value)) {
+      cloned[key] = cloneValue((value as Record<string, unknown>)[key], active, code);
     }
     return cloned;
   } finally {

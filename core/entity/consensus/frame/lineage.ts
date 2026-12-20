@@ -108,24 +108,24 @@ export const buildCertifiedEntityFrameLink = (
   if (!frameManifestEntry || frameManifestEntry.type !== 'entityFrame' || frameManifestEntry.hash !== frame.hash) {
     throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_INVALID:${frame.height}:${frame.hash}`);
   }
-  const cloned = cloneIsolatedProposedEntityFrame(frame);
-  const manifestHead = cloned.hashesToSign[0];
-  if (!manifestHead) {
-    throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_MISSING:${frame.height}:${frame.hash}`);
-  }
-  const signatures = [...(cloned.collectedSigs ?? new Map<string, string[]>())].map(([signerId, bundle]) => {
+  // A missing seat needs every co-signer's whole bundle. With one seat
+  // only the frame header is retained, so trim before copying the link.
+  const head = isSingleSignerBoard(postState.config) ? new Map<string, string[]>() : undefined;
+  for (const [signerId, bundle] of frame.collectedSigs) {
     const signature = bundle[0];
     if (!signature) {
       throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_SIGNATURE_MISSING:${frame.height}:${signerId}`);
     }
-    return [signerId, [signature]] as const;
-  });
-  // The head is the only committed frame a board keeps. A seat that missed the commit can
-  // certify its own Account and chain proofs only from every co-signer's whole bundle.
-  if (isSingleSignerBoard(postState.config)) {
-    cloned.hashesToSign = [{ ...manifestHead }];
-    cloned.collectedSigs = new Map(signatures.map(([signerId, bundle]) => [signerId, [...bundle]]));
-    if (cloned.hankos) cloned.hankos = cloned.hankos.slice(0, 1);
+    head?.set(signerId, [signature]);
+  }
+  const cloned = cloneIsolatedProposedEntityFrame(head ? {
+    ...frame,
+    hashesToSign: [frameManifestEntry],
+    collectedSigs: head,
+    ...(frame.hankos ? { hankos: frame.hankos.slice(0, 1) } : {}),
+  } : frame);
+  if (!cloned.hashesToSign[0]) {
+    throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_MISSING:${frame.height}:${frame.hash}`);
   }
   trustLocallyCertifiedEntityFrame(cloned);
   return { frame: cloned, postAuthority };

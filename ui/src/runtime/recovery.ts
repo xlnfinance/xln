@@ -115,18 +115,45 @@ export function towerRequestUrl(towerUrl: string, towerPath: string): string {
   return buildTowerRequestUrl(towerUrl, towerPath, window.location.href);
 }
 
+const TOWER_REQUEST_TIMEOUT_MS = 10_000;
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 
-export async function towerHealth(towerUrl: string): Promise<TowerHealth> {
-  const response = await fetch(towerRequestUrl(towerUrl, '/api/tower/healthz'), {
-    method: 'GET',
-    headers: { accept: 'application/json' },
-  }).catch((cause: unknown) => {
+const withFetchTimeout = async <T>(
+  url: string,
+  init: RequestInit,
+  read: (response: Response, signal: AbortSignal) => Promise<T>,
+  timeoutMs = TOWER_REQUEST_TIMEOUT_MS,
+): Promise<T> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    return await read(response, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+export async function towerHealth(towerUrl: string, timeoutMs = TOWER_REQUEST_TIMEOUT_MS): Promise<TowerHealth> {
+  const { response, payload } = await withFetchTimeout(
+    towerRequestUrl(towerUrl, '/api/tower/healthz'),
+    { method: 'GET', headers: { accept: 'application/json' } },
+    async (res, signal) => {
+      // Any other web server answers with a page, not with JSON: that is "not a tower", not a parser error.
+      const body = asRecord(
+        await res.json().catch((err: unknown) => {
+          if (signal.aborted) throw err;
+          return null;
+        }),
+      );
+      return { response: res, payload: body };
+    },
+    timeoutMs,
+  ).catch((cause: unknown) => {
     throw new Error(`BACKUP_TOWER_UNREACHABLE:${String(cause)}`);
   });
-  // Any other web server answers with a page, not with JSON: that is "not a tower", not a parser error.
-  const payload = asRecord(await response.json().catch(() => null));
   if (!response.ok || payload['ok'] !== true)
     throw new Error(`This address did not answer as a tower (HTTP ${response.status}).`);
   return {
@@ -147,15 +174,23 @@ export function recoveryLookupKey(xln: XLNModule, runtimeId: string, seed: strin
 }
 
 /** Ask the tower what it holds for us. `protecting` is the tower's own answer, never our optimism. */
-export async function readTowerCoverage(towerUrl: string, lookupKey: string): Promise<TowerCoverage> {
+export async function readTowerCoverage(
+  towerUrl: string,
+  lookupKey: string,
+  timeoutMs = TOWER_REQUEST_TIMEOUT_MS,
+): Promise<TowerCoverage> {
   const empty = { url: towerUrl, protecting: false, height: 0, storedBytes: 0, storedAt: 0 };
   try {
-    const response = await fetch(towerRequestUrl(towerUrl, '/api/recovery/discover'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ lookupKey }),
-    });
-    const payload = asRecord(await response.json());
+    const { response, payload } = await withFetchTimeout(
+      towerRequestUrl(towerUrl, '/api/recovery/discover'),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ lookupKey }),
+      },
+      async res => ({ response: res, payload: asRecord(await res.json()) }),
+      timeoutMs,
+    );
     if (!response.ok || payload['ok'] !== true) {
       if (payload['error'] === 'TOWER_BUNDLE_NOT_FOUND') return { ...empty, error: null };
       throw new Error(String(payload['error'] || `HTTP_${response.status}`));
@@ -305,14 +340,21 @@ export async function backupToTowers(
         const health = await towerHealth(url);
         requireBackupCapacity(bundleBytes, health.maxStoredBytesPerLookupKey);
         requireBackupTransportCapacity(new TextEncoder().encode(body).byteLength, health.maxAppointmentBytes);
-        const response = await fetch(towerRequestUrl(url, '/api/tower/appointment'), {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body,
-        });
-        const payload = asRecord(
-          await response.json().catch(() => {
-            throw new Error(`Recovery service returned an invalid response (HTTP ${response.status}).`);
+        const { response, payload } = await withFetchTimeout(
+          towerRequestUrl(url, '/api/tower/appointment'),
+          {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body,
+          },
+          async (res, signal) => ({
+            response: res,
+            payload: asRecord(
+              await res.json().catch((err: unknown) => {
+                if (signal.aborted) throw err;
+                throw new Error(`Recovery service returned an invalid response (HTTP ${res.status}).`);
+              }),
+            ),
           }),
         );
         if (!response.ok || payload['ok'] !== true)

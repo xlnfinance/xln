@@ -7,6 +7,7 @@ const HEX_BYTE_TEXT = Array.from(
 );
 
 type NativeHasherStatic = {
+  new (algorithm: string): { update(data: Uint8Array): unknown; digest(): Uint8Array };
   hash(algorithm: string, data: Uint8Array, encoding: 'hex'): string;
   hash(algorithm: string, data: Uint8Array): Uint8Array;
 };
@@ -20,6 +21,13 @@ const nativeHasher = ((): NativeHasherStatic | undefined => {
   const constructor: unknown = Reflect.get(bunRuntime, 'CryptoHasher');
   return isNativeHasherStatic(constructor) ? constructor : undefined;
 })();
+
+/** Incremental form for framed streams such as the ordered WAL outbox. */
+export const createIntegrityHasher = () =>
+  nativeHasher ? new nativeHasher(INTEGRITY_DIGEST_ALGORITHM_ID) : sha256.create();
+
+export const computeIntegrityBytes = (bytes: Uint8Array): Uint8Array =>
+  nativeHasher ? nativeHasher.hash(INTEGRITY_DIGEST_ALGORITHM_ID, bytes) : sha256(bytes);
 
 const integrityDigestToHex = (bytes: Uint8Array): string => {
   let output = '0x';

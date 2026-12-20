@@ -1,10 +1,50 @@
-import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { getJurisdictionStackId, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import type { ParsedXlnInvoice } from '#lib/utils/xlnInvoice.ts';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 import type { Delta, PaymentRoute, Profile as GossipProfile, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 
 import type { LocalAccountLike, LocalReplicaLike } from './../payment-routing';
 import { normalizeEntityId } from './../payment-routing';
 import { accountPaymentsFrozen } from '../account/account-dispute-view';
+
+export const FOREIGN_PAYMENT_LINK_ERROR =
+  'This payment link is for a different network. Switch networks, or ask for a link on yours.';
+
+export type PaymentLinkJurisdictionVerdict = 'accept' | 'hold' | 'reject';
+
+export function evaluatePaymentLinkJurisdiction(
+  invoice: Pick<ParsedXlnInvoice, 'jurisdictionId'>,
+  view: Pick<PaymentPanelView, 'viewFrameLoaded' | 'activeJurisdictionKeys'>,
+): PaymentLinkJurisdictionVerdict {
+  const target = String(invoice.jurisdictionId || '').trim().toLowerCase();
+  if (!target) return 'accept';
+  if (!view.viewFrameLoaded) return 'hold';
+  return view.activeJurisdictionKeys.some((key) => key.trim().toLowerCase() === target) ? 'accept' : 'reject';
+}
+
+function collectJurisdictionKeys(
+  jurisdiction: {
+    name?: string | null | undefined;
+    chainId?: string | number | null | undefined;
+    depositoryAddress?: string | null | undefined;
+    entityRegistryAddress?: string | null | undefined;
+  } | null | undefined,
+): string[] {
+  if (!jurisdiction) return [];
+  const keys = new Set<string>();
+  const name = String(jurisdiction.name || '').trim();
+  if (name) keys.add(name.toLowerCase());
+  const rawChainId = Number(jurisdiction.chainId);
+  if (Number.isSafeInteger(rawChainId) && rawChainId > 0) {
+    keys.add(String(rawChainId));
+    const dep = String(jurisdiction.depositoryAddress || '').trim().toLowerCase();
+    if (dep) {
+      keys.add(`${rawChainId}:${dep}`);
+      keys.add(getJurisdictionStackId({ chainId: rawChainId, depositoryAddress: dep }).toLowerCase());
+    }
+  }
+  return [...keys];
+}
 
 /** Payment suggestions use the canonical chain + Depository identity, never the display name. */
 export function paymentRecipientProfiles(profiles: readonly GossipProfile[], entityId: string): GossipProfile[] {
@@ -29,6 +69,8 @@ export type PaymentPanelView = {
   knownRecipientEntities: string[];
   blockedCounterpartyIds: Set<string>;
   networkGraph: PaymentRuntimeGraph | null;
+  viewFrameLoaded: boolean;
+  activeJurisdictionKeys: string[];
 };
 
 export const emptyPaymentPanelView = (): PaymentPanelView => ({
@@ -37,6 +79,8 @@ export const emptyPaymentPanelView = (): PaymentPanelView => ({
   knownRecipientEntities: [],
   blockedCounterpartyIds: new Set(),
   networkGraph: null,
+  viewFrameLoaded: false,
+  activeJurisdictionKeys: [],
 });
 
 type PaymentAccountSource = Pick<
@@ -143,12 +187,18 @@ export function buildPaymentPanelViewFromRuntimeView(input: {
     });
   }
 
+  const activeJurisdictionKeys = collectJurisdictionKeys(
+    active?.core?.config?.jurisdiction ?? active?.summary?.jurisdiction,
+  );
+
   return {
     replicaMap,
     profiles,
     knownRecipientEntities,
     blockedCounterpartyIds,
     networkGraph: input.networkGraph ?? null,
+    viewFrameLoaded: Boolean(active),
+    activeJurisdictionKeys,
   };
 }
 
@@ -201,11 +251,24 @@ export function buildPaymentPanelView(input: {
     .filter((option) => option && option !== self)
     .sort();
 
+  const activeJurisdictionKeys: string[] = [];
+  if (input.replicas instanceof Map) {
+    for (const [key, replica] of input.replicas.entries()) {
+      const [replicaEntityId] = String(key).split(':');
+      if (normalizeEntityId(replicaEntityId) !== self) continue;
+      for (const candidate of collectJurisdictionKeys(replica.state?.config?.jurisdiction)) {
+        if (!activeJurisdictionKeys.includes(candidate)) activeJurisdictionKeys.push(candidate);
+      }
+    }
+  }
+
   return {
     replicaMap,
     profiles,
     knownRecipientEntities,
     blockedCounterpartyIds: buildBlockedCounterparties(input.entityId, input.replicas),
     networkGraph: input.networkGraph ?? null,
+    viewFrameLoaded: replicaMap.size > 0,
+    activeJurisdictionKeys,
   };
 }

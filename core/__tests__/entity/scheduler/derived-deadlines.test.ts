@@ -92,6 +92,30 @@ describe('derived per-payment deadlines', () => {
     expect(ids(201)).toHaveLength(4);
   });
 
+  test('a held lock cannot hide an eligible tie or an earlier lock that becomes actionable', () => {
+    const base = state();
+    const account = base.accounts.get(id('a'));
+    const held = id('3');
+    const tied = id('6');
+    account.state.locks = new Map([
+      [held, { ...lock(held, 200n), hashlock: held }],
+      [tied, { ...lock(tied, 200n), hashlock: tied }],
+      ['lock-z', lock('lock-z', 100n)],
+    ]);
+    base.paybook.entries.clear();
+    base.paybook.entries.set(held, { hashlock: held, originated: true, outboundEntity: id('a') });
+    account.mempool.push({ type: 'htlc_resolve', data: { lockId: 'lock-z', outcome: 'error', reason: 'timeout' } });
+    expect(earliestDerivedDeadline(base)).toBe(200);
+    expect(collectDerivedDeadlines(base, 199)).toEqual([]);
+    expect(collectDerivedDeadlines(base, 200).map(deadline => deadline.id)).toEqual([
+      `htlc-timeout:${tied}`,
+      'htlc-timeout:lock-a',
+    ]);
+    account.mempool.length = 0;
+    expect(earliestDerivedDeadline(base)).toBe(100);
+    expect(collectDerivedDeadlines(base, 100).map(deadline => deadline.id)).toEqual(['htlc-timeout:lock-z']);
+  });
+
   test('carries the hook-shaped data the scheduler drains by', () => {
     const [timeout, ack] = collectDerivedDeadlines(state(), 200);
     expect(timeout).toEqual({

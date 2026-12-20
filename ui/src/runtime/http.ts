@@ -49,43 +49,47 @@ export async function readJson(response: Response): Promise<Record<string, unkno
 	}
 }
 
-/** POST a JSON body and return the parsed reply; throws with the server's error text. */
-export async function postJson(path: string, body: Record<string, unknown>, timeoutMs = 20_000, apiBase = resolveApiBase()): Promise<Record<string, unknown>> {
+async function fetchJsonChecked(
+	url: URL,
+	init: RequestInit,
+	timeoutMs: number,
+): Promise<Record<string, unknown>> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	let response: Response;
+	let result: Record<string, unknown>;
 	try {
-		response = await fetch(new URL(path, apiBase), {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(body),
-			signal: controller.signal,
-		});
+		response = await fetch(url, { ...init, signal: controller.signal });
+		result = await readJson(response);
 	} catch (error) {
-		const aborted = error instanceof DOMException && error.name === 'AbortError';
-		throw new Error(aborted ? `Request timed out after ${timeoutMs} ms` : NO_API);
+		const aborted = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+		if (aborted) throw new Error(`Request timed out after ${timeoutMs} ms`);
+		if (error instanceof Error && error.message === NO_API) throw error;
+		throw new Error(NO_API);
 	} finally {
 		clearTimeout(timer);
 	}
-	const result = await readJson(response);
 	if (!response.ok || result['success'] !== true) {
 		throw new Error(String(result['error'] || `Request failed (${response.status})`));
 	}
 	return result;
 }
 
-export async function getJson(path: string, params: Record<string, string>, apiBase = resolveApiBase()): Promise<Record<string, unknown>> {
+/** POST a JSON body and return the parsed reply; throws with the server's error text. */
+export async function postJson(path: string, body: Record<string, unknown>, timeoutMs = 20_000, apiBase = resolveApiBase()): Promise<Record<string, unknown>> {
+	return fetchJsonChecked(
+		new URL(path, apiBase),
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body),
+		},
+		timeoutMs,
+	);
+}
+
+export async function getJson(path: string, params: Record<string, string>, apiBase = resolveApiBase(), timeoutMs = 20_000): Promise<Record<string, unknown>> {
 	const url = new URL(path, apiBase);
 	for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-	let response: Response;
-	try {
-		response = await fetch(url, { cache: 'no-store' });
-	} catch {
-		throw new Error(NO_API);
-	}
-	const result = await readJson(response);
-	if (!response.ok || result['success'] !== true) {
-		throw new Error(String(result['error'] || `Request failed (${response.status})`));
-	}
-	return result;
+	return fetchJsonChecked(url, { cache: 'no-store' }, timeoutMs);
 }

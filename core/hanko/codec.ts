@@ -20,6 +20,7 @@ import {
   ECDSA_RECOVER_RESULT_BYTES,
   recoverAddressesBatch,
 } from '../protocol/crypto/crypto-pool';
+import { RecencyMemo } from '../support/collections/recency-memo';
 import { countOp } from '../support/performance/op-counters';
 
 // Wire type: tuple(bytes32[],bytes,tuple(bytes32,uint256[],uint256[],uint256,uint32,uint32,uint32)[],bytes[])
@@ -31,17 +32,9 @@ import { countOp } from '../support/performance/op-counters';
 // their ACK echoes. A 2048-entry clear-all cache repeatedly discarded the
 // same signatures mid-wave and paid secp recovery again. Keep a bounded
 // rolling working set large enough for several concurrent waves.
-const MEMO_MAX_ENTRIES = 16_384;
-const decodedEnvelopes = new Map<string, HankoEnvelope>();
-const recoveredSignatures = new Map<string, readonly HankoRecoveredSignature[]>();
-const memoSet = <T>(memo: Map<string, T>, key: string, value: T): T => {
-  if (memo.size >= MEMO_MAX_ENTRIES) {
-    const oldest = memo.keys().next();
-    if (!oldest.done) memo.delete(oldest.value);
-  }
-  memo.set(key, value);
-  return value;
-};
+const decodedEnvelopes = new RecencyMemo<string, HankoEnvelope>(8_192);
+const recoveredSignatures = new RecencyMemo<string, readonly HankoRecoveredSignature[]>(8_192);
+
 const freezeClaim = (claim: HankoWireClaim): HankoWireClaim => {
   Object.freeze(claim.entityIndexes);
   Object.freeze(claim.weights);
@@ -215,7 +208,7 @@ const decodeClaim = (value: unknown, index: number): HankoWireClaim => {
 export const decodeHankoEnvelope = (encoded: HankoString): HankoEnvelope => {
   const memoized = decodedEnvelopes.get(encoded);
   if (memoized) return memoized;
-  return memoSet(decodedEnvelopes, encoded, decodeHankoEnvelopeUncached(encoded));
+  return decodedEnvelopes.set(encoded, decodeHankoEnvelopeUncached(encoded));
 };
 
 const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
@@ -314,8 +307,9 @@ export const packHankoSignatures = (signatures: readonly Uint8Array[]): HankoHex
   return bytesToLowerHex(packed) as HankoHex;
 };
 
-export const unpackHankoSignatures = (packed: string): readonly HankoHex[] => {
-  const bytes = ethers.getBytes(asHex(packed, 'PACKED_SIGNATURES'));
+// Verification consumes bytes. Convert to text only at the public boundary.
+const unpackSignatureBytes = (packed: string): Uint8Array[] => {
+  const bytes = hexToBytes(asHex(packed, 'PACKED_SIGNATURES'));
   const count = signatureCount(bytes.length);
   if (count === 0) return [];
   const recoveryOffset = count * 64;
@@ -333,9 +327,12 @@ export const unpackHankoSignatures = (packed: string): readonly HankoHex[] => {
     signature.set(bytes.subarray(index * 64, (index + 1) * 64), 0);
     signature[64] = recovery;
     assertCanonicalSignature(signature, index);
-    return bytesToLowerHex(signature) as HankoHex;
+    return signature;
   });
 };
+
+export const unpackHankoSignatures = (packed: string): readonly HankoHex[] =>
+  unpackSignatureBytes(packed).map(signature => bytesToLowerHex(signature) as HankoHex);
 
 export const recoverHankoSignatures = (
   digest: string,
@@ -344,7 +341,7 @@ export const recoverHankoSignatures = (
   const key = `${digest}|${packed}`;
   const memoized = recoveredSignatures.get(key);
   if (memoized) return memoized;
-  return memoSet(recoveredSignatures, key, recoverHankoSignaturesUncached(digest, packed));
+  return recoveredSignatures.set(key, recoverHankoSignaturesUncached(digest, packed));
 };
 
 const recoverHankoSignaturesUncached = (
@@ -352,15 +349,14 @@ const recoverHankoSignaturesUncached = (
   packed: string,
 ): readonly HankoRecoveredSignature[] => {
   const canonicalDigest = asHankoBytes32(digest, 'DIGEST');
-  const digestBytes = ethers.getBytes(canonicalDigest);
+  const digestBytes = hexToBytes(canonicalDigest);
   const signerIds = new Set<string>();
-  return Object.freeze(unpackHankoSignatures(packed).map((signature, index) => {
-    const signatureBytes = ethers.getBytes(signature);
-    const recovery = signatureBytes[64];
+  return Object.freeze(unpackSignatureBytes(packed).map((signature, index) => {
+    const recovery = signature[64];
     const address = recovery === 27 || recovery === 28
       ? recoverAddressFromDigestSignature(
           digestBytes,
-          signatureBytes.slice(0, 64),
+          signature.slice(0, 64),
           recovery - 27,
         )
       : null;
@@ -370,7 +366,7 @@ const recoverHankoSignaturesUncached = (
     const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
     if (signerIds.has(signerEntityId)) invalidHanko(`HANKO_DUPLICATE_SIGNER:${signerEntityId}`);
     signerIds.add(signerEntityId);
-    return Object.freeze({ signerEntityId, signature });
+    return Object.freeze({ signerEntityId, signature: bytesToLowerHex(signature) as HankoHex });
   }));
 };
 
@@ -383,19 +379,19 @@ const recoverHankoSignaturesUncached = (
 export const primeRecoveredHankoSignatures = async (
   items: ReadonlyArray<Readonly<{ digest: string; hanko: string }>>,
 ): Promise<number> => {
-  type Planned = { key: string; signatures: readonly HankoHex[]; first: number };
+  type Planned = { key: string; signatures: Uint8Array[]; first: number };
   const planned: Planned[] = [];
   const seen = new Set<string>();
   let total = 0;
   for (const item of items) {
-    let signatures: readonly HankoHex[];
+    let signatures: Uint8Array[];
     try {
       const digest = asHankoBytes32(item.digest, 'DIGEST');
       const packed = decodeHankoEnvelope(item.hanko as HankoString).packedSignatures;
       const key = `${digest}|${packed}`;
       if (seen.has(key) || recoveredSignatures.has(key)) continue;
       seen.add(key);
-      signatures = unpackHankoSignatures(packed);
+      signatures = unpackSignatureBytes(packed);
       planned.push({ key, signatures, first: total });
     } catch {
       continue;
@@ -405,10 +401,9 @@ export const primeRecoveredHankoSignatures = async (
   if (total === 0) return 0;
   const records = new Uint8Array(total * ECDSA_RECOVER_RECORD_BYTES);
   for (const plan of planned) {
-    const digestBytes = ethers.getBytes(plan.key.slice(0, 66));
-    plan.signatures.forEach((signature, index) => {
+    const digestBytes = hexToBytes(plan.key.slice(0, 66));
+    plan.signatures.forEach((bytes, index) => {
       const base = (plan.first + index) * ECDSA_RECOVER_RECORD_BYTES;
-      const bytes = ethers.getBytes(signature);
       records.set(digestBytes, base);
       records.set(bytes.subarray(0, 64), base + 32);
       const recovery = bytes[64];
@@ -431,10 +426,10 @@ export const primeRecoveredHankoSignatures = async (
       const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
       if (signerIds.has(signerEntityId)) valid = false;
       signerIds.add(signerEntityId);
-      return Object.freeze({ signerEntityId, signature });
+      return Object.freeze({ signerEntityId, signature: bytesToLowerHex(signature) as HankoHex });
     });
     if (!valid) continue;
-    memoSet(recoveredSignatures, plan.key, Object.freeze(recovered));
+    recoveredSignatures.set(plan.key, Object.freeze(recovered));
     primed += 1;
   }
   countOp('hanko.prime.primed', primed);

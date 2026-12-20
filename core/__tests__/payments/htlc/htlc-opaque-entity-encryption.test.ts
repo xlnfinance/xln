@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { x25519 } from '@noble/curves/ed25519.js';
-import { getBytes } from 'ethers';
+import { getBytes, keccak256, solidityPacked } from 'ethers';
 import { createOnionEnvelopes, computeHtlcEnvelopeContextHash, unwrapEnvelope } from '../../../protocol/htlc/codec/envelope';
 import { assertOpaqueHtlcCiphertext, decryptOpaqueHtlcBytes, hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient';
 import { readFileSync } from 'node:fs';
@@ -12,6 +12,34 @@ const entity = (byte: string): string => `0x${byte.repeat(64)}`;
 const domain = { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
 
 describe('opaque Entity HTLC encryption', () => {
+  test('packs both uint256 context fields exactly across 64-bit boundaries', () => {
+    const base = {
+      fromEntityId: entity('a'), toEntityId: entity('b'), domain,
+      hashlock: entity('c'), tokenId: 1, amount: 10n, timelock: 100_000n, revealBeforeHeight: 100,
+    };
+    const word = 1n << 64n;
+    const limit = 1n << 256n;
+    const values = [
+      0n, word - 1n, word, word + 1n, 1n << 255n, limit - 1n,
+      0x0123456789abcdef_1032547698badcfe_1122334455667788_99aabbccddeeff00n,
+    ];
+    for (const field of ['amount', 'timelock'] as const) {
+      for (const value of values) {
+        const context = { ...base, [field]: value };
+        const bytes = solidityPacked(
+          ['string', 'bytes32', 'bytes32', 'uint64', 'bytes20', 'bytes32', 'uint64', 'uint256', 'uint256', 'uint64'],
+          ['xln:htlc-envelope-context:binary', base.fromEntityId, base.toEntityId, domain.chainId,
+            domain.depositoryAddress, base.hashlock, base.tokenId, context.amount, context.timelock, base.revealBeforeHeight],
+        );
+        expect(computeHtlcEnvelopeContextHash(context)).toBe(keccak256(bytes));
+      }
+      for (const value of [-1n, limit]) {
+        expect(() => computeHtlcEnvelopeContextHash({ ...base, [field]: value }))
+          .toThrow(`HTLC_CONTEXT_${field.toUpperCase()}_INVALID:${value}`);
+      }
+    }
+  });
+
   test('recreates exact ciphertext and domain-separates payment bindings', async () => {
     const sourceSecret = `0x${'21'.repeat(32)}`;
     const recipientSecret = `0x${'31'.repeat(32)}`;

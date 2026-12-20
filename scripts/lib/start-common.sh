@@ -88,7 +88,7 @@ xln_assert_port_available() {
     echo "XLN_START_PORT_SCAN_FAILED:port=${port}:status=${status}" >&2
     return 1
   fi
-  # Only the program is named: a command line can carry a secret (Anvil is started with its mnemonic).
+  # Only the program is named: a command line can carry a secret.
   local holders="" pid
   for pid in $pids; do holders="$holders$pid($(ps -o comm= -p "$pid" 2>/dev/null | tr -d '\n')),"; done
   echo "XLN_START_PORT_BUSY:port=${port}:holders=${holders} prefix=${prefix}" >&2

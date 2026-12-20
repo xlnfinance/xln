@@ -19,7 +19,12 @@ mod types;
 use thiserror::Error;
 
 #[cfg(test)]
-pub(crate) use bounded::physical_rows;
+pub(crate) use bounded::{
+    MAX_PHYSICAL_VALUE_BYTES, logical_length, owner_manifest, physical_keys_for_value,
+    physical_rows,
+};
+#[cfg(test)]
+pub(crate) use codec::validate_checkpoint_rows;
 pub use entity_context::{
     EntityContextPayloadDigest, EntityContextPayloadError, EntityContextPayloadKind,
     EntityContextPayloadRow, EntityContextPayloadRows,

@@ -35,12 +35,13 @@ export class RecencyMemo<K, V> {
     return this.get(key) !== undefined;
   }
 
-  set(key: K, value: V): void {
+  set(key: K, value: V): V {
     if (!this.#fresh.has(key) && this.#fresh.size >= this.#generationSize) {
       this.#stale = this.#fresh;
       this.#fresh = new Map();
     }
     this.#fresh.set(key, value);
+    return value;
   }
 
   delete(key: K): void {

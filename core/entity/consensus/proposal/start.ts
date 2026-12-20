@@ -734,7 +734,6 @@ const certifyEntityProposal = async (
   }
   const frame: EntityFrame = {
     ...frameBase,
-    events: structuredClone(applied.events),
     ...(jPrefixCertificate ? { jPrefixCertificate: structuredClone(jPrefixCertificate) } : {}),
     collectedSigs,
     ...(entityFrameHanko ? { hankos: [entityFrameHanko] } : {}),

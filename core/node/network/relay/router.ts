@@ -64,6 +64,7 @@ const PEER_ONLY_MESSAGE_TYPES = new Set([
 ]);
 const MAX_MISSED_RELAY_TARGETS = 10_000;
 const MAX_MISSED_SENDERS_PER_TARGET = 256;
+const MAX_MISSED_TARGETS_PER_SENDER = 256;
 
 // Relay reconnect republishes readiness for the sender's routes. Keep live
 // waiters, and reclaim abandoned entries without a disconnect-time table scan.
@@ -78,6 +79,13 @@ const recordMissedRelayTarget = (context: RelayRouteContext): void => {
   if (sender?.ws !== ws) return;
   const byTarget = store.missedRelayTargets;
   let senders = byTarget.get(targetKey);
+  if (senders?.has(senderKey)) {
+    (sender.waitingFor ??= new Set()).add(targetKey);
+    return;
+  }
+  if ((sender.waitingFor?.size ?? 0) >= MAX_MISSED_TARGETS_PER_SENDER && !sender.waitingFor?.has(targetKey)) {
+    return;
+  }
   if (!senders) {
     // Rotate one bounded bucket per new target under pressure. The next
     // registration will inspect a different bucket even if all senders stayed.
@@ -97,7 +105,6 @@ const recordMissedRelayTarget = (context: RelayRouteContext): void => {
     senders = new Set();
     byTarget.set(targetKey, senders);
   }
-  if (senders.has(senderKey)) return;
   if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET) {
     pruneDisconnected(store, senders);
     if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET) return;

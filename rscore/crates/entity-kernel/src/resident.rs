@@ -3555,17 +3555,23 @@ fn protect_lending_admission(
             let terms = book
                 .and_then(|b| b.terms.as_ref())
                 .and_then(|t| find(t, &key));
+            let max_ts = state.timestamp.max(frame.frame.timestamp);
             let reason = if book.is_some_and(|b| find(&b.savings, position_id).is_some()) {
                 Some("LENDING_POSITION_ALREADY_EXISTS")
-            } else if terms.is_none()
-                || number(terms.unwrap(), "expiresAt")?
-                    <= state.timestamp.max(frame.frame.timestamp)
-            {
-                Some("LENDING_BANK_TERMS_UNAVAILABLE")
-            } else if number(terms.unwrap(), "savingsInterestBps")? as i64 != *interest_bps {
-                Some("LENDING_SAVINGS_RATE_NOT_APPROVED")
             } else {
-                None
+                match terms {
+                    None => Some("LENDING_BANK_TERMS_UNAVAILABLE"),
+                    Some(terms_val) if number(terms_val, "expiresAt")? <= max_ts => {
+                        Some("LENDING_BANK_TERMS_UNAVAILABLE")
+                    }
+                    Some(terms_val)
+                        if i64::try_from(number(terms_val, "savingsInterestBps")?).ok()
+                            != Some(*interest_bps) =>
+                    {
+                        Some("LENDING_SAVINGS_RATE_NOT_APPROVED")
+                    }
+                    Some(_) => None,
+                }
             };
             if let Some(detail) = reason {
                 refused.entry(index).or_insert_with(|| detail.into());

@@ -852,3 +852,23 @@ fn retire_disputed_enforces_counterparty_token_kind_and_role_bindings() {
     assert_eq!(text(&book.loans[0].1, "status").unwrap(), "active");
     assert_eq!(text(&book.savings[0].1, "status").unwrap(), "disputed");
 }
+
+#[test]
+fn projection_returns_error_instead_of_panicking_on_malformed_updated_at() {
+    let book = LendingState {
+        loans: vec![(
+            "loan-bad".into(),
+            V::Object(vec![
+                ("loanId".into(), s("loan-bad")),
+                ("status".into(), s("repaid")),
+                ("principalAmount".into(), V::BigInt(100.into())),
+                ("borrowerEntityId".into(), s(PEER)),
+                ("updatedAt".into(), s("not-a-number")),
+            ]),
+        )],
+        ..LendingState::default()
+    };
+    let accounts = BTreeMap::new();
+    let result = projection::summarize_lending_state(Some(&book), 100, "", None, None, &accounts);
+    assert!(result.is_err());
+}

@@ -10,8 +10,11 @@ import { collectEvidence } from './collect';
 const html = readFileSync(new URL('../../frontend/static/agentic/index.html', import.meta.url), 'utf8');
 const script = html.split('<script>')[1]!.split('</script>')[0]!;
 const source = script.slice(0, script.indexOf("by('filter').oninput"));
-const { healthReading, ciReading, activity, checklist, receipt, unpack, reviewState, gateTone } = runInNewContext(
-  source + '\n({healthReading,ciReading,activity,checklist,receipt,unpack,reviewState,gateTone})',
+const {
+  healthReading, ciReading, activity, checklist, checklistProgress,
+  classifyTask, sortOpenTasks, receipt, unpack, reviewState, gateTone,
+} = runInNewContext(
+  source + '\n({healthReading,ciReading,activity,checklist,checklistProgress,classifyTask,sortOpenTasks,receipt,unpack,reviewState,gateTone})',
   { crypto: webcrypto, TextEncoder },
 );
 const head = 'a'.repeat(40);
@@ -85,6 +88,50 @@ test('future commits do not count and only open checklist lines are displayed', 
     { group: 'Next', title: '<img> second line' },
   ]);
   expect(checklist(null)).toBeNull();
+});
+
+test('tasks classify into three priority tiers, assign owners, sort P0 to P2 and report verified progress', () => {
+  const todo = [
+    '# XLN release checklist',
+    '## Testnet acceptance',
+    '- [ ] Reconcile three historical hub failures from December 6.',
+    '- [ ] Check the Svelte wallet payment link scan path.',
+    '- [ ] Recheck deferred cross-jurisdiction close and replay.',
+    '- [x] Completed checklist item.',
+    '## Next on main',
+    '- [ ] Run `bun run gate:predeploy` on clean source.',
+    '## XLNC full-node acceptance',
+    '- [ ] Before a shared network, agree on independent validator hosts.',
+  ].join('\n');
+  const completedDoc = [
+    '# Completed testnet work',
+    '| Outcome | Evidence |',
+    '|---|---|',
+    '| First verified outcome. | test |',
+    '| Second verified outcome. | test |',
+    '- Third verified bullet.',
+  ].join('\n');
+  const progress = checklistProgress(todo, completedDoc);
+  expect(progress).toEqual({
+    openCount: 5,
+    doneInTodo: 1,
+    doneInLog: 3,
+    doneCount: 4,
+    totalCount: 9,
+    pct: 44,
+  });
+  const tasks = checklist(todo).map((item: unknown, i: number) => classifyTask(item, i));
+  const sorted = sortOpenTasks(tasks, 'priority');
+  expect(sorted.map((t: { tierCode: string }) => t.tierCode)).toEqual(['P0', 'P1', 'P1', 'P2', 'P2']);
+  expect(sorted[0].ownerKey).toBe('antigravity');
+  expect(tasks.find((t: { title: string }) => t.title.includes('Svelte')).ownerKey).toBe('neon');
+  expect(tasks.find((t: { title: string }) => t.title.includes('independent validator')).ownerKey).toBe('owner');
+  expect(tasks.find((t: { title: string }) => t.title.includes('cross-jurisdiction')).ownerKey).toBe('codex');
+  expect(classifyTask({ group: 'Testnet', title: '[P0] @owner Urgent sign-off' }, 0)).toMatchObject({
+    tier: 0,
+    tierCode: 'P0',
+    ownerKey: 'owner',
+  });
 });
 
 test('a vote is one unambiguous seat receipt for the exact SHA, never a transcript', async () => {

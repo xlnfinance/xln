@@ -12,6 +12,7 @@
   } from '#lib/utils/xlnInvoice.ts';
 
   export let entityId: string;
+  export let jurisdictionId = '';
 
   let amount = '';
   let tokenId = 1;
@@ -43,7 +44,9 @@
   $: decimals = $xlnFunctions.isReady && $xlnFunctions.getKnownTokenIds().includes(tokenId)
     ? $xlnFunctions.getTokenInfo(tokenId).decimals : undefined;
   $: amountError = readInvoiceAmount(amount, decimals).error;
-  $: intent = amountError ? null : { targetEntityId: entityId, tokenId, amount, description };
+  $: intent = amountError
+    ? null
+    : { targetEntityId: entityId, tokenId, amount, description, ...(jurisdictionId ? { jurisdictionId } : {}) };
   $: walletHref = intent ? buildWalletPayHref(intent) : '';
   $: appLink = intent ? buildXlnInvoiceDeepLink(intent) : '';
 

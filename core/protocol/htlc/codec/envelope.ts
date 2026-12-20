@@ -58,19 +58,19 @@ const writeHex = (out: Uint8Array, offset: number, hex: string, length: number, 
   return offset + length;
 };
 
-const writeUint64 = (out: Uint8Array, offset: number, value: number, code: string): number => {
+const writeUint64 = (view: DataView, offset: number, value: number, code: string): number => {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${code}:${String(value)}`);
-  new DataView(out.buffer, out.byteOffset).setBigUint64(offset, BigInt(value));
+  view.setBigUint64(offset, BigInt(value), false);
   return offset + 8;
 };
 
-const writeUint256 = (out: Uint8Array, offset: number, value: bigint, code: string): number => {
+const writeUint256 = (view: DataView, offset: number, value: bigint, code: string): number => {
   if (value < 0n || value >= 1n << 256n) throw new Error(`${code}:${String(value)}`);
-  let remaining = value;
-  for (let index = 31; index >= 0; index -= 1) {
-    out[offset + index] = Number(remaining & 0xffn);
-    remaining >>= 8n;
-  }
+  // setBigUint64 writes the low 64 bits of each shifted word in big-endian order.
+  view.setBigUint64(offset, value >> 192n, false);
+  view.setBigUint64(offset + 8, value >> 128n, false);
+  view.setBigUint64(offset + 16, value >> 64n, false);
+  view.setBigUint64(offset + 24, value, false);
   return offset + 32;
 };
 
@@ -81,17 +81,18 @@ const writeUint256 = (out: Uint8Array, offset: number, value: bigint, code: stri
  */
 export const computeHtlcEnvelopeContextHash = (context: HtlcEnvelopeContext): string => {
   const out = new Uint8Array(CONTEXT_PREIMAGE_BYTES);
+  const view = new DataView(out.buffer);
   out.set(CONTEXT_DOMAIN, 0);
   let offset = CONTEXT_DOMAIN.length;
   offset = writeHex(out, offset, context.fromEntityId.toLowerCase(), 32, 'HTLC_CONTEXT_FROM_INVALID');
   offset = writeHex(out, offset, context.toEntityId.toLowerCase(), 32, 'HTLC_CONTEXT_TO_INVALID');
-  offset = writeUint64(out, offset, context.domain.chainId, 'HTLC_CONTEXT_CHAIN_INVALID');
+  offset = writeUint64(view, offset, context.domain.chainId, 'HTLC_CONTEXT_CHAIN_INVALID');
   offset = writeHex(out, offset, context.domain.depositoryAddress.toLowerCase(), 20, 'HTLC_CONTEXT_DEPOSITORY_INVALID');
   offset = writeHex(out, offset, context.hashlock.toLowerCase(), 32, 'HTLC_CONTEXT_HASHLOCK_INVALID');
-  offset = writeUint64(out, offset, context.tokenId, 'HTLC_CONTEXT_TOKEN_INVALID');
-  offset = writeUint256(out, offset, context.amount, 'HTLC_CONTEXT_AMOUNT_INVALID');
-  offset = writeUint256(out, offset, context.timelock, 'HTLC_CONTEXT_TIMELOCK_INVALID');
-  offset = writeUint64(out, offset, context.revealBeforeHeight, 'HTLC_CONTEXT_REVEAL_INVALID');
+  offset = writeUint64(view, offset, context.tokenId, 'HTLC_CONTEXT_TOKEN_INVALID');
+  offset = writeUint256(view, offset, context.amount, 'HTLC_CONTEXT_AMOUNT_INVALID');
+  offset = writeUint256(view, offset, context.timelock, 'HTLC_CONTEXT_TIMELOCK_INVALID');
+  offset = writeUint64(view, offset, context.revealBeforeHeight, 'HTLC_CONTEXT_REVEAL_INVALID');
   if (offset !== CONTEXT_PREIMAGE_BYTES) throw new Error('HTLC_CONTEXT_PREIMAGE_LENGTH');
   return keccakBytesHash(out);
 };

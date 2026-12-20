@@ -22,6 +22,33 @@ test('locked CONTROL can return only to the treasury in address or bytes32 form'
   expect(simulate(padded, address).reservesByToken.get(7)).toBe(4n);
   expect(simulate(address, issuer).issues).toHaveLength(1);
   expect(() => simulate(address, '0x1234')).toThrow('Invalid EntityId');
+
+  // First C collateral deposit before external C circulates succeeds; once external C circulates,
+  // every non-treasury outflow (r2c, r2r, r2e to non-treasury) is blocked with lockedControlReserve.
+  const firstDeposit = createEmptyBatch();
+  firstDeposit.reserveToCollateral.push({
+    tokenId: 7,
+    receivingEntity: issuer,
+    pairs: [{ entity: `0x${'22'.repeat(32)}`, amount: 5n }],
+  });
+  const unlocked = simulateDraftBatchReserveAvailability(issuer, new Map([[7, 9n]]), firstDeposit, undefined, undefined);
+  expect(unlocked.issues).toEqual([]);
+  expect(unlocked.reservesByToken.get(7)).toBe(4n);
+
+  const lockedCfg = { tokenIds: new Set([7]), treasuryEntityId: padded };
+  const lockedR2C = simulateDraftBatchReserveAvailability(
+    issuer, new Map([[7, 9n]]), firstDeposit, undefined, undefined, lockedCfg,
+  );
+  expect(lockedR2C.issues).toHaveLength(1);
+  expect(lockedR2C.issues[0]).toMatchObject({ opType: 'reserveToCollateral', lockedControlReserve: true });
+
+  const lockedR2R = createEmptyBatch();
+  lockedR2R.reserveToReserve.push({ receivingEntity: `0x${'22'.repeat(32)}`, tokenId: 7, amount: 5n });
+  const r2rResult = simulateDraftBatchReserveAvailability(
+    issuer, new Map([[7, 9n]]), lockedR2R, undefined, undefined, lockedCfg,
+  );
+  expect(r2rResult.issues).toHaveLength(1);
+  expect(r2rResult.issues[0]).toMatchObject({ opType: 'reserveToReserve', lockedControlReserve: true });
 });
 
 describe('settlement debt forgiveness', () => {

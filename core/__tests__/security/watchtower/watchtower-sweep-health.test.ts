@@ -190,6 +190,35 @@ test('the operator sweep uses the configured RPC allowlist', async () => {
   expect(await response.json()).toEqual({ ok: true, scanned: 1, submitted: 0, skipped: 1, errors: 0 });
 });
 
+test('idle last-resort appointment skips block-number and timestamp RPCs', async () => {
+  const methods: string[] = [];
+  const depository = Depository__factory.createInterface();
+  const idleAccount = depository.encodeFunctionResult('_accounts', [
+    0n, 0n, 0n, 0, 0, ZeroHash, ZeroHash, false, 0n, ZeroHash, false, ZeroHash, ZeroHash, ZeroHash, false,
+  ]);
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: async request => {
+      const body = deserializeTaggedJson(await request.text()) as { id: number; method: string };
+      methods.push(body.method);
+      if (body.method !== 'eth_call') throw new Error(`UNEXPECTED_IDLE_RPC:${body.method}`);
+      return new Response(safeStringify({ jsonrpc: '2.0', id: body.id, result: idleAccount }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  cleanups.push(() => { server.stop(true); });
+  const rpcUrl = `http://127.0.0.1:${server.port}/`;
+  const tower = startTower(rpcUrl, false);
+  await tower.store.upsertAppointment(await idleLastResortAppointment(rpcUrl, 'skip-block-reads'));
+
+  const response = await postOperatorSweep(tower);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+  expect(methods).toEqual(['eth_call']);
+});
+
 test('a sweep is unhealthy only when every item failed', async () => {
   const runSweeps = async (items: number, itemErrors: number) => {
     const sweep = startIntervalSweep({

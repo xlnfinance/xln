@@ -108,3 +108,18 @@ fn watcher_retired_financial_attempt_cannot_be_recreated_by_late_replacement() {
     );
     assert_eq!(*replica.durable.infrastructure(), before);
 }
+
+#[test]
+fn missing_minimum_bump_bps_returns_error_without_panicking() {
+    let (_, data, _) = ready();
+    let mut value = data.0.clone();
+    value["evidence"] = json!({
+        "kind": "evm-fee",
+        "minimumBumpBps": Value::Null,
+    });
+    let err = decode_replacement(&value).unwrap_err();
+    assert!(
+        err.to_string().contains("EVM_REPLACEMENT_BUMP"),
+        "unexpected error: {err}"
+    );
+}

@@ -70,35 +70,94 @@ export const ethereumHeaderHash = (header: Record<string, unknown>): string => {
   return ethers.keccak256(ethers.encodeRlp(fields)).toLowerCase();
 };
 
+type JurisdictionHeaderHashOptions = Readonly<{
+  contractMode?: boolean;
+  validators?: readonly string[];
+}>;
+
+const normalizeContractValidators = (validators: readonly string[] | undefined): Set<string> => {
+  if (!Array.isArray(validators) || validators.length === 0 || validators.length > 31) {
+    throw new Error('XLNC_HEADER_QBFT');
+  }
+  const normalized = new Set<string>();
+  for (const candidate of validators) {
+    const addr = String(candidate ?? '').toLowerCase();
+    if (!ethers.isHexString(addr, 20) || normalized.has(addr)) throw new Error('XLNC_HEADER_QBFT');
+    normalized.add(addr);
+  }
+  return normalized;
+};
+
+const xlncGasLimitValid = (raw: unknown, contractMode: boolean): boolean => {
+  if (typeof raw !== 'string') return false;
+  if (!contractMode) return raw === ethers.toQuantity(XLNC_GAS_LIMIT);
+  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(raw)) return false;
+  const gasLimit = BigInt(raw);
+  return gasLimit >= BigInt(XLNC_GAS_LIMIT) && gasLimit % 2n === 0n;
+};
+
 // The trusted jurisdiction selects the codec. A node's header cannot opt another chain into QBFT.
 // Besu BftBlockHashing commits the real round in the signed digest but zeroes it in the block ID.
 // The certified parent/anchor or pinned FULL node still owns validator membership and finality.
-export function jurisdictionHeaderHash(header: Record<string, unknown>, chainId?: number): string {
+export function jurisdictionHeaderHash(
+  header: Record<string, unknown>,
+  chainId?: number,
+  options?: JurisdictionHeaderHashOptions,
+): string {
   if (chainId !== XLNC_CHAIN_ID) return ethereumHeaderHash(header);
+  const contractMode = options?.contractMode === true;
   const extra = bytes(header['extraData'], 'extraData');
-  if (header['mixHash'] !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
-      header['gasLimit'] !== ethers.toQuantity(XLNC_GAS_LIMIT) || extra.length > 1026)
+  const maxExtraLen = contractMode ? 2 + 2300 * 2 : 1026;
+  if (
+    header['mixHash'] !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
+    !xlncGasLimitValid(header['gasLimit'], contractMode) ||
+    extra.length > maxExtraLen
+  ) {
     throw new Error('XLNC_HEADER_PROFILE');
+  }
   const data = ethers.decodeRlp(extra);
-  if (!Array.isArray(data) || data.length !== 5 || ethers.encodeRlp(data) !== extra)
+  if (!Array.isArray(data) || data.length !== 5 || ethers.encodeRlp(data) !== extra) {
     throw new Error('XLNC_HEADER_ENCODING');
-  const [vanity, validators, vote, round, seals] = data;
-  if (!ethers.isHexString(vanity, 32) || !Array.isArray(validators) || validators.length !== 4 ||
-      !validators.every(v => ethers.isHexString(v, 20)) || new Set(validators).size !== 4 ||
-      !Array.isArray(vote) || vote.length !== 0 || typeof round !== 'string' ||
-      !/^0x(?:[0-9a-f]{2}){0,4}$/.test(round) || round.startsWith('0x00') || !Array.isArray(seals))
+  }
+  const [vanity, headerValidators, vote, round, seals] = data;
+  if (
+    !ethers.isHexString(vanity, 32) ||
+    !Array.isArray(headerValidators) ||
+    !Array.isArray(vote) ||
+    vote.length !== 0 ||
+    typeof round !== 'string' ||
+    !/^0x(?:[0-9a-f]{2}){0,4}$/.test(round) ||
+    round.startsWith('0x00') ||
+    !Array.isArray(seals)
+  ) {
     throw new Error('XLNC_HEADER_QBFT');
+  }
+  let expectedValidators: Set<string>;
+  if (contractMode) {
+    if (headerValidators.length !== 0) throw new Error('XLNC_HEADER_QBFT');
+    expectedValidators = normalizeContractValidators(options?.validators);
+  } else {
+    if (
+      headerValidators.length !== 4 ||
+      !headerValidators.every(v => ethers.isHexString(v, 20)) ||
+      new Set(headerValidators).size !== 4
+    ) {
+      throw new Error('XLNC_HEADER_QBFT');
+    }
+    expectedValidators = new Set(headerValidators.map(v => String(v).toLowerCase()));
+  }
   if (header['number'] === '0x0' && round === '0x' && seals.length === 0) return ethereumHeaderHash(header);
-  if (seals.length < 3 || seals.length > 4) throw new Error('XLNC_HEADER_QUORUM');
+  const quorum = Math.ceil((2 * expectedValidators.size) / 3);
+  if (seals.length < quorum || seals.length > expectedValidators.size) throw new Error('XLNC_HEADER_QUORUM');
   const digest = (r: string) => ethereumHeaderHash({
-    ...header, extraData: ethers.encodeRlp([vanity, validators, vote, r, []]),
+    ...header, extraData: ethers.encodeRlp([vanity, headerValidators, vote, r, []]),
   });
   const signed = digest(round);
   const signers = new Set<string>();
   for (const seal of seals) {
     if (!ethers.isHexString(seal, 65)) throw new Error('XLNC_HEADER_SEAL');
     const signer = ethers.recoverAddress(signed, seal).toLowerCase();
-    if (signers.has(signer) || !validators.some(v => v === signer)) throw new Error('XLNC_HEADER_SIGNER');
+    if (signers.has(signer) || !expectedValidators.has(signer)) throw new Error('XLNC_HEADER_SIGNER');
     signers.add(signer);
   }
   return round === '0x' ? signed : digest('0x');

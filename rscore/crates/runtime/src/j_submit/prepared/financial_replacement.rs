@@ -118,13 +118,11 @@ pub fn apply_j_prepared_replacement(
         } else {
             old
         };
-        super::evm_fee::validate(
-            previous,
-            raw,
-            hash,
-            value["evidence"]["minimumBumpBps"].as_u64().unwrap(),
-        )
-        .map_err(|e| error(e.to_string()))?;
+        let min_bump_bps = value["evidence"]["minimumBumpBps"]
+            .as_u64()
+            .ok_or_else(|| error("EVM_REPLACEMENT_MINIMUM_BUMP_BPS_INVALID"))?;
+        super::evm_fee::validate(previous, raw, hash, min_bump_bps)
+            .map_err(|e| error(e.to_string()))?;
         if old == raw {
             return Ok(None);
         }

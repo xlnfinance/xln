@@ -3,6 +3,7 @@
  * Bridges between account-consensus and hanko.ts library
  */
 
+import { hexToBytes } from '../support/bytes/hex-bytes';
 import { countOp } from '../support/performance/op-counters';
 import type { ConsensusConfig, EntityState, JurisdictionConfig } from '../entity/types';
 import type { EntityRuntimeContext } from '../entity/runtime-context';
@@ -299,7 +300,7 @@ const toHankoSignature = (signatureHex: string): Uint8Array => {
   if (!/^0x[0-9a-fA-F]{130}$/.test(signatureHex)) {
     throw new Error('LOCAL_HANKO_SIGNATURE_INVALID');
   }
-  const signature = ethers.getBytes(signatureHex);
+  const signature = hexToBytes(signatureHex);
   const recovery = signature[64];
   if (recovery !== 0 && recovery !== 1) {
     throw new Error(`LOCAL_HANKO_RECOVERY_INVALID:${String(recovery)}`);

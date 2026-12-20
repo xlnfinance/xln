@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 
 import {
   buildPaymentPanelView,
-  paymentRecipientProfiles,
   buildPaymentPanelViewFromRuntimeView,
+  evaluatePaymentLinkJurisdiction,
+  FOREIGN_PAYMENT_LINK_ERROR,
+  paymentRecipientProfiles,
 } from '../../../frontend/src/lib/components/Entity/payments/payment-panel-view';
 import { hasCertifiedEntityEncryptionKey } from '../../../frontend/src/lib/components/Entity/payment-routing';
 import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
@@ -113,6 +115,83 @@ test('payment panel view projects payment routing state from runtime adapter fra
   expect((projected?.state as Record<string, unknown>).entityEncryptionPublicKey).toBeUndefined();
   expect(Object.keys(projected!.state)).toEqual(['accounts']);
   expect(projected?.state.accounts.get(HUB.toLowerCase())?.deltas.get(1)).toBe(delta);
+});
+
+test('payment links wait for the first view frame before judging network identity across URL, paste and scan', () => {
+  const emptyView = buildPaymentPanelViewFromRuntimeView({
+    entityId: SOURCE,
+    frame: null,
+  });
+  expect(emptyView.viewFrameLoaded).toBe(false);
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: 'Sepolia' }, emptyView)).toBe('hold');
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: '' }, emptyView)).toBe('accept');
+
+  const frameWithoutActive = buildPaymentPanelViewFromRuntimeView({
+    entityId: SOURCE,
+    frame: {
+      height: 1,
+      head: { latestHeight: 1 },
+      entities: [],
+      activeEntityId: SOURCE,
+      activeEntity: null,
+    } as never,
+  });
+  expect(frameWithoutActive.viewFrameLoaded).toBe(false);
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: 'Sepolia' }, frameWithoutActive)).toBe('hold');
+
+  const depository = `0x${'ab'.repeat(20)}`;
+  const registry = `0x${'cd'.repeat(20)}`;
+  const loadedView = buildPaymentPanelViewFromRuntimeView({
+    entityId: SOURCE,
+    frame: {
+      height: 7,
+      head: { latestHeight: 7 },
+      entities: [],
+      activeEntityId: SOURCE,
+      activeEntity: {
+        summary: {
+          entityId: SOURCE,
+          label: 'Source',
+          height: 7,
+          jurisdiction: {
+            name: 'Sepolia',
+            chainId: 11155111,
+            depositoryAddress: depository,
+            entityRegistryAddress: registry,
+          },
+        },
+        core: {
+          entityId: SOURCE,
+          signerId: SIGNER,
+          config: {
+            jurisdiction: {
+              name: 'Sepolia',
+              chainId: 11155111,
+              depositoryAddress: depository,
+              entityRegistryAddress: registry,
+            },
+          },
+        },
+        accounts: { items: [], nextCursor: null, totalItems: 0 },
+        books: { items: [], nextCursor: null },
+      },
+    } as never,
+  });
+  expect(loadedView.viewFrameLoaded).toBe(true);
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: 'Sepolia' }, loadedView)).toBe('accept');
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: `11155111:${depository}` }, loadedView)).toBe('accept');
+  expect(evaluatePaymentLinkJurisdiction({ jurisdictionId: 'Ethereum' }, loadedView)).toBe('reject');
+  expect(FOREIGN_PAYMENT_LINK_ERROR).toBe(
+    'This payment link is for a different network. Switch networks, or ask for a link on yours.',
+  );
+
+  const panelSource = readFileSync(
+    new URL('../../../frontend/src/lib/components/Entity/payments/PaymentPanel.svelte', import.meta.url),
+    'utf8',
+  );
+  expect(panelSource.match(/ingestParsedInvoice\(/g)?.length).toBeGreaterThanOrEqual(5);
+  expect(panelSource).toContain('if (heldInvoice && paymentView.viewFrameLoaded)');
+  expect(panelSource).toContain("evaluatePaymentLinkJurisdiction(importedInvoiceIntent, paymentView) !== 'accept'");
 });
 
 test('payment key coverage requires one certified Entity encryption key', () => {

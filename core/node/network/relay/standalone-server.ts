@@ -53,7 +53,7 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
     port: options.port,
     maxRequestBodySize: 1024 * 1024,
     fetch(request, serverRef) {
-      if (request.headers.get('upgrade') !== 'websocket') {
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('XLN relay websocket endpoint', { status: 200 });
       }
       const slot = reserveRelayUpgrade(store, request, serverRef.requestIP(request)?.address ?? null);
