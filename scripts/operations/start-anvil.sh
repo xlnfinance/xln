@@ -53,8 +53,8 @@ if [ "$RESET_REQUESTED" = "1" ] && [[ "$ANVIL_STATE" == /var/lib/xln/* ]] && [ "
     exit 1
 fi
 
-# Ensure foundry binaries are available
-export PATH="$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.foundry/bin:$PATH"
+# Keep the supervisor's pinned Anvil ahead of an older user installation.
+export PATH="$PATH:$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.foundry/bin"
 export TMPDIR="$ANVIL_TMPDIR"
 export FOUNDRY_DIR="$ANVIL_FOUNDRY_DIR"
 

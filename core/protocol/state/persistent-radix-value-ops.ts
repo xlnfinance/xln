@@ -279,7 +279,10 @@ const collapseFoldItems = <K, V>(
   });
   // Equal byte keys keep input order in a stable sort. Only the last write survives.
   items.sort((a, b) => compareBytes(a.keyBytes, b.keyBytes));
-  return items.filter((item, i) => i + 1 === items.length || !radixBytesEqual(item.keyBytes, items[i + 1]!.keyBytes));
+  return items.filter((item, i) => {
+    const next = items[i + 1];
+    return !next || !radixBytesEqual(item.keyBytes, next.keyBytes);
+  });
 };
 
 const prepareSortedFoldItems = <K, V>(

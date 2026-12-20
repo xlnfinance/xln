@@ -403,7 +403,7 @@ wait_for_anvil_state_checkpoint() {
 }
 
 ensure_production_foundry() {
-  local expected_version="${XLN_FOUNDRY_VERSION:-v1.7.1}"
+  local expected_version="${XLN_FOUNDRY_VERSION:-v1.10.1}"
   local expected_number="${expected_version#v}"
   export PATH="$HOME/.foundry/bin:$PATH"
 

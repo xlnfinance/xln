@@ -479,7 +479,7 @@ describe('production startup wiring', () => {
     expect(deploy).toContain('const raw = await Bun.stdin.text();');
     expect(deploy).not.toContain('const raw = process.argv[1] || "";');
     expect(deploy).not.toContain('truncate -s 0');
-    expect(deploy).toContain('local expected_version="${XLN_FOUNDRY_VERSION:-v1.7.1}"');
+    expect(deploy).toContain('local expected_version="${XLN_FOUNDRY_VERSION:-v1.10.1}"');
     expect(deploy).toContain('foundryup --install "$expected_version"');
     expect(deploy).toContain('pm2 stop "$service"');
     expect(deploy).toContain('FOUNDRY_UPGRADE_ANVIL_STOP_TIMEOUT');
