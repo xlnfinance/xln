@@ -1596,12 +1596,54 @@ const drainPostOrderbookAccountWork = async (
   );
 };
 
+const prepareOutboundAccountPreviews = async (
+  { context, currentEntityState, crossJSetupPhase }: EntityFrameWorkingSet,
+): Promise<ReadonlySet<string> | undefined> => {
+  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.authority-outbound');
+  const stage = context.env.accountAuthorityEntityStage;
+  if (!stage) return undefined;
+  const proposalAccountIds: string[] = [];
+  const forcedProposalAccountIds = new Set<string>();
+  if (!crossJSetupPhase) {
+    for (const [id, force] of context.proposableAccounts) {
+      proposalAccountIds.push(id);
+      if (force) forcedProposalAccountIds.add(id);
+    }
+  }
+  // Preserve a preview only when the local fold re-derived the worker leaves.
+  // Unclaimed accounts and inline proposals keep the normal write boundary.
+  const verifiedOutboundAccounts = RSCORE_CUTOVER_VERIFY && !crossJSetupPhase
+    && stage.hasPreparedAccountProposal
+    && stage === context.accountConsensusContext.accountAuthorityExecutionScope
+    ? new Set<string>()
+    : undefined;
+  await stage.prepareEntityAccountOutbound({
+    entityState: currentEntityState,
+    entityHeight: context.entityContext.height,
+    accounts: currentEntityState.accounts,
+    accountForWrite: accountId => {
+      const account = getEntityAccountForWrite(currentEntityState.accounts, accountId);
+      if (account) verifiedOutboundAccounts?.add(accountId);
+      return account;
+    },
+    proposalAccountIds,
+    ...(forcedProposalAccountIds.size ? { forcedProposalAccountIds } : {}),
+    timestamp: currentEntityState.timestamp,
+    jHeight: currentEntityState.lastFinalizedJHeight ?? 0,
+  });
+  // Keep only the candidate's digest. Clear the shared registry before a
+  // proposal check can reject this attempt and discard the candidate.
+  if (verifiedOutboundAccounts) {
+    for (const id of verifiedOutboundAccounts) forgetEngineAccountLeaf(currentEntityState.entityId, id);
+  }
+  return verifiedOutboundAccounts;
+};
+
 const applyPostEntityTxPhases = async (
   working: EntityFrameWorkingSet,
   initialState: EntityState,
 ): Promise<PostEntityTxPhases> => {
-  const { context, crossJSetupPhase, markFrameProfile } = working;
-  let currentEntityState = working.currentEntityState;
+  const { context, currentEntityState, crossJSetupPhase, markFrameProfile } = working;
   let resumeSamePairIds: readonly string[] = [];
   if (context.allSwapOffersCancelled.length > 0) {
     resumeSamePairIds = applyCommittedSwapCancelsToOrderbook(
@@ -1644,44 +1686,7 @@ const applyPostEntityTxPhases = async (
     currentEntityState,
     demandSavingsRenewals(currentEntityState).filter(work => work.triggerAt <= currentEntityState.timestamp),
   );
-  const proposalAccountIds = crossJSetupPhase ? [] : [...context.proposableAccounts.keys()];
-  const forcedProposalAccountIds = crossJSetupPhase
-    ? undefined
-    : new Set(
-        [...context.proposableAccounts]
-          .filter(([, force]) => force)
-          .map(([id]) => id),
-      );
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.authority-outbound');
-  const stage = context.env.accountAuthorityEntityStage;
-  // Preserve a preview only when the local fold re-derived the worker leaves.
-  // Unclaimed accounts and inline proposals keep the normal write boundary.
-  const verifiedOutboundAccounts = RSCORE_CUTOVER_VERIFY && !crossJSetupPhase
-    && stage?.hasPreparedAccountProposal
-    && stage === context.accountConsensusContext.accountAuthorityExecutionScope
-    ? new Set<string>()
-    : undefined;
-  await stage?.prepareEntityAccountOutbound({
-    entityState: currentEntityState,
-    entityHeight: context.entityContext.height,
-    accounts: currentEntityState.accounts,
-    accountForWrite: accountId => {
-      const account = getEntityAccountForWrite(currentEntityState.accounts, accountId);
-      if (account) verifiedOutboundAccounts?.add(accountId);
-      return account;
-    },
-    proposalAccountIds,
-    ...(forcedProposalAccountIds && forcedProposalAccountIds.size > 0
-      ? { forcedProposalAccountIds }
-      : {}),
-    timestamp: currentEntityState.timestamp,
-    jHeight: currentEntityState.lastFinalizedJHeight ?? 0,
-  });
-  // Keep only the candidate's digest. Clear the shared registry before a
-  // proposal check can reject this attempt and discard the candidate.
-  if (verifiedOutboundAccounts) {
-    for (const id of verifiedOutboundAccounts) forgetEngineAccountLeaf(currentEntityState.entityId, id);
-  }
+  const verifiedOutboundAccounts = await prepareOutboundAccountPreviews(working);
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.account-proposals');
   const accountsToProposeFramesCount = crossJSetupPhase
     ? 0
