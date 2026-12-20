@@ -1,5 +1,9 @@
 import signedTron from '../../../../../rscore/fixtures/tron-signed-call-v1.json';
-import { MAX_SUBMIT_FAILURE_MESSAGE_CHARS } from '../../../../runtime/command/submit-identity';
+import {
+  MAX_SUBMIT_FAILURE_MESSAGE_CHARS,
+  truncateSubmitFailureMessage,
+} from '../../../../runtime/command/submit-identity';
+import { decodeBinaryPayload, encodeBinaryPayload } from '../../../../protocol/serialization/binary-codec';
 import { describe, expect, test } from 'bun:test';
 
 import { applyRuntimeTx } from '../../../../runtime/tx/tx-handlers';
@@ -712,4 +716,14 @@ describe('durable validator-local J submit state', () => {
       .toThrow('J_SUBMIT_PENDING_ATTEMPT_ID_MISMATCH');
     expect(env.infrastructure?.pendingCommittedJOutbox).toEqual(before);
   });
+});
+
+test('a submit failure message reads back from the WAL exactly as it was committed', () => {
+  // Replay compares the stored text; half a surrogate pair came back as U+FFFD and stopped the restart.
+  for (const message of ['\uD800', `a${'\u{1F600}'.repeat(3_000)}`, '\u{1F600}'.repeat(3_000), 'revert \u{1F600}']) {
+    const bounded = truncateSubmitFailureMessage(message);
+    expect(bounded.length).toBeLessThanOrEqual(MAX_SUBMIT_FAILURE_MESSAGE_CHARS);
+    expect(decodeBinaryPayload(encodeBinaryPayload({ bounded }))).toEqual({ bounded });
+  }
+  expect(truncateSubmitFailureMessage('revert \u{1F600}')).toBe('revert \u{1F600}');
 });

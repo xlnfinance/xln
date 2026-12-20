@@ -1,5 +1,6 @@
 import { createStructuredLogger } from '../../support/logger.ts';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id.ts';
+import { validateStorageSafeValue } from '../../protocol/boundary-validation.ts';
 import { safeStringify } from '../../protocol/serialization';
 import {
   runtimeInputRequiresOutboxCapacity,
@@ -177,6 +178,8 @@ const validateRuntimeInputAdmission = (
     importedSigners.set(entityId, signers);
   }
   runtimeInput.entityInputs.forEach((input, index) => {
+    // An embedded wallet enqueues directly, without the wire decoder's check.
+    validateStorageSafeValue(input.entityTxs, `RUNTIME_ENTITY_INPUT_${index}_TXS`);
     for (const tx of input.entityTxs ?? []) {
       assertScheduledWakeTxAuthorized(tx, false);
       assertProposeAccountsNowTxAuthorized(tx, false);
