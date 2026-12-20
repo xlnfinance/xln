@@ -43,7 +43,7 @@ use crate::{
 mod cross_j_wal;
 mod lending_rejection;
 mod local_profile_publication;
-mod native_storage_chunks;
+mod storage_chunks;
 mod origin_empty_route;
 mod outbox_snapshot;
 mod profile_wire;
