@@ -32,6 +32,16 @@ export type HubPairHealth = {
   grantedByMe: string;
   grantedByPeer: string;
   ready: boolean;
+  /** Local observation of a committed, publicly pinned mesh Account. */
+  testnetLink?: {
+    stackId: string;
+    frameHash: string;
+    decimals: number;
+    collateral: string;
+    ondelta: string;
+    offdelta: string;
+    asOfMs: number;
+  };
 };
 
 type StageTiming = {

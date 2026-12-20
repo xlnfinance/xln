@@ -87,6 +87,9 @@
 .pay-stop > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pay-paths .meta { margin-left: 25px; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
 .pay-grid .pay-stamp, .pay-grid .pay-empty { margin-top: 12px; font-size: 12px; }
+.pay-link-capacity { display: grid; gap: 5px; padding: 8px 0; border-block: 1px solid var(--line); }
+.pay-paths .pay-link-capacity .meta { margin: 0; }
+.pay-link-capacity .note { font-size: 11.5px; }
 .pay-total { display: grid; gap: 10px; padding: 0 4px; font-variant-numeric: tabular-nums; font-size: 14px; overflow-wrap: anywhere; }
 .pay-total > div > :first-child { color: var(--ink-2); }
 .pay-total > div:last-of-type { border-top: 1px solid var(--line); padding-top: 12px; font-size: 16px; }

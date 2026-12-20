@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
 import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { loadHubDirectory } from '$lib/utils/onboarding/hub-directory';
+import { DeltaBar } from '../components/Bars';
+import { peekXLN } from '../runtime/xln-loader';
+import { resolveSiteBase } from '../runtime/http';
+import { HUB_SAMPLE_MS, hubSamples, type HubSample } from '../runtime/financial/route-capacity';
 import { Icon } from '../components/Icons';
 import { getAdapter } from '../runtime/adapter';
 import { formatExactMoney } from '../runtime/format';
@@ -34,7 +39,40 @@ export function useRouteTimings(routes: PaymentRouteQuote[], network: string, to
   return timings;
 }
 
+// Fetch the same public directory for every recipient. A local draft only reads it
+// after an explicit profile refresh. Expired measurements disappear without polling.
+function useHubSamples(stack: string, tokenId: number, decimals: number, local: boolean, revision: number) {
+  const [samples, setSamples] = useState<ReadonlyMap<string, HubSample>>(new Map());
+  useEffect(() => {
+    const runtime = peekXLN();
+    setSamples(new Map());
+    if (!runtime || !stack || tokenId !== 1 || (local && !revision)) return;
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(5_000)]);
+    let expiry: ReturnType<typeof setTimeout>;
+    void loadHubDirectory(resolveSiteBase(), signal).then(hubs => {
+      if (signal.aborted) return;
+      const next = hubSamples(hubs, stack, tokenId, decimals, runtime.deriveDelta);
+      if (!next.size) return;
+      setSamples(next);
+      const oldest = Math.min(...Array.from(next.values(), sample => sample.at));
+      expiry = setTimeout(() => setSamples(new Map()), Math.max(0, oldest + HUB_SAMPLE_MS - Date.now()));
+    }).catch(error => {
+      if (!cancel.signal.aborted) console.warn('Hub estimates unavailable', error);
+    });
+    return () => {
+      cancel.abort();
+      clearTimeout(expiry);
+    };
+  }, [stack, tokenId, decimals, local, revision]);
+  return samples;
+}
+
 type Props = {
+  testStack: string;
+  tokenId: number;
+  local: boolean;
+  revision: number;
   routes: PaymentRouteQuote[];
   timings: ReadonlyMap<string, RouteTiming>;
   selected: PaymentRouteQuote | undefined;
@@ -50,7 +88,9 @@ type Props = {
 
 export function PaymentRoutes({
   routes, timings, selected, manual, manualUnavailable, onSelect, decimals, symbol, nameOf, instant, sending,
+  testStack, tokenId, local, revision,
 }: Props) {
+  const samples = useHubSamples(testStack, tokenId, decimals, local, revision);
   const fastest = instant && routes[0] && timings.has(routeKey(routes[0]));
   return (
     <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
@@ -87,6 +127,20 @@ export function PaymentRoutes({
                 </span>
               ))}
             </span>
+            {route.hops.map(({ from, to }) => {
+              const sample = samples.get(from + '>' + to);
+              if (!sample) return null;
+              return (
+                <span key={from + to} className="pay-link-capacity" data-testid="pay-hub-capacity">
+                  <span className="meta">
+                    <span>{nameOf(from)} → {nameOf(to)}</span>
+                    <span>≈ {formatExactMoney(sample.derived.outCapacity, decimals)} {symbol}</span>
+                  </span>
+                  <DeltaBar derived={sample.derived} tokenId={tokenId} />
+                  <span className="note">Before holds · {new Date(sample.at).toLocaleTimeString()} · Δ rounded to 100</span>
+                </span>
+              );
+            })}
             <span className="meta">
               <span>{route.totalFee === 0n ? 'No fee' : 'Fee ' + formatExactMoney(route.totalFee, decimals) + ' ' + symbol}</span>
               {duration ? (

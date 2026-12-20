@@ -396,7 +396,8 @@ export function Pay() {
 	const payLabel = chosen && parsedAmount ? `Pay ${formatMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay';
 	const exact = (value: bigint) => formatExactMoney(value, meta.decimals) + ' ' + meta.symbol;
 	const testWallet = useApp(s => s.vaults.some(vault => vault.id === s.activeVaultId && vault.kind === 'test'));
-	const demo = testWallet && offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+	const testnet = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+	const demo = testWallet && testnet;
 	const showServices = !query && !validTarget && !invoice && (demo || hasPaymentServices);
 	const nameOf = (id: string): string => (id === self ? 'You' : displayEntityName(wallet.names, id));
 
@@ -674,7 +675,8 @@ export function Pay() {
 				</div>
 				<div className="pay-review">
 					<div className="card pay-routes">
-						<PaymentRoutes routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
+						<PaymentRoutes testStack={testnet ? invoiceIdentity : ''} tokenId={tokenId} local={local} revision={revision}
+							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
 							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
 							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
 						{!usable.length && (
