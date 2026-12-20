@@ -19,10 +19,10 @@ export type DeliveryOption = {
 
 /** Same four modes and default as the SvelteKit PaymentPanel, said in plain words. */
 export const DELIVERY_OPTIONS: readonly DeliveryOption[] = [
-	{ value: 'instant', label: 'Instant', description: 'The recipient must be online', recommended: true },
-	{ value: 'async', label: 'Async', description: 'The recipient may be offline' },
-	{ value: 'direct', label: 'Direct', description: 'Only through an account you share' },
-	{ value: 'trusted', label: 'Trusted', description: 'The hub holds the money on the way' },
+	{ value: 'instant', label: 'Instant', description: 'Both wallets online', recommended: true },
+	{ value: 'async', label: 'Async', description: 'Recipient can be offline' },
+	{ value: 'direct', label: 'Direct', description: 'Shared account only' },
+	{ value: 'trusted', label: 'Trusted', description: 'One fee-free hub holds funds' },
 ];
 
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/;
@@ -40,8 +40,14 @@ export async function quotePaymentRoutes(input: {
 	tokenId: number;
 	amount: bigint;
 	fundingAccountId?: string;
+	discovery?: 'relay' | 'local';
 }): Promise<PaymentRouteQuote[]> {
-	const response = await requireAdapter().read<RuntimeAdapterPaymentRoutesResponse>('payment-routes', {
+	const adapter = requireAdapter();
+	if (input.discovery === 'local' && adapter.mode !== 'embedded') {
+		throw new Error('Local search requires a wallet running on this device.');
+	}
+	const response = await adapter.read<RuntimeAdapterPaymentRoutesResponse>('payment-routes', {
+		...(input.discovery ? { discovery: input.discovery } : {}),
 		sourceEntityId: input.sourceEntityId,
 		targetEntityId: input.targetEntityId,
 		tokenId: input.tokenId,

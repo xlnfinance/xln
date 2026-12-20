@@ -7,6 +7,7 @@ import type { ManagedChild, ManagedIdentity } from './bootstrap/custody-bootstra
 import type { ChildFailureHistory } from './process/child-recovery-policy';
 import type { StorageHealth } from '../../support/storage-monitor';
 import type { AttachedRecord } from './j-select/operator-pair';
+import type { HubPairHealth } from './hub/node/hub-node-types';
 
 export type Args = {
   host: string;
@@ -172,17 +173,7 @@ export type HubHealthPayload = {
   };
   mesh?: {
     ready?: boolean;
-    pairs?: Array<{
-      counterpartyId: string;
-      counterpartyName: string;
-      hasAccount: boolean;
-      currentHeight: number;
-      pendingFrameHeight: number | null;
-      pendingFrameHash: string | null;
-      grantedByMe: string;
-      grantedByPeer: string;
-      ready: boolean;
-    }>;
+    pairs?: HubPairHealth[];
   };
   bootstrapProgress?: {
     active: boolean;

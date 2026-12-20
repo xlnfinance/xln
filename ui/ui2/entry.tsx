@@ -1,5 +1,4 @@
 import { mountWallet } from '../src/bootstrap';
-import { LedgerDashboard, LedgerEntrance, LedgerLayout } from './Ledger';
-import './ledger.css';
+import { LedgerDashboard, LedgerLayout } from './Ledger';
 
-mountWallet('ledger', { Dashboard: LedgerDashboard, Layout: LedgerLayout, Entrance: LedgerEntrance }, import.meta.env.MODE === 'ui2' ? import.meta.env.BASE_URL : '/ui2/');
+mountWallet('ledger', { Dashboard: LedgerDashboard, Layout: LedgerLayout }, import.meta.env.MODE === 'ui2' ? import.meta.env.BASE_URL : '/ui2/');

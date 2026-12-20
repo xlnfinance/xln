@@ -50,6 +50,7 @@ const QUERY_KEYS = [
   'eventNames',
   'sourceEntityId',
   'targetEntityId',
+  'discovery',
   'fundingAccountId',
   'tokenId',
   'amount',
@@ -132,6 +133,9 @@ function assertReadQuery(
   if (query['types'] !== undefined) validateStringList(query['types'], 'RADAPTER_REQUEST_QUERY_TYPES_INVALID');
   if (query['eventNames'] !== undefined) {
     validateStringList(query['eventNames'], 'RADAPTER_REQUEST_QUERY_EVENT_NAMES_INVALID');
+  }
+  if (query['discovery'] !== undefined && query['discovery'] !== 'relay' && query['discovery'] !== 'local') {
+    throw new Error('RADAPTER_REQUEST_QUERY_DISCOVERY_INVALID');
   }
   if (query['sortDir'] !== undefined && query['sortDir'] !== 'asc' && query['sortDir'] !== 'desc') {
     throw new Error('RADAPTER_REQUEST_QUERY_SORT_DIR_INVALID');

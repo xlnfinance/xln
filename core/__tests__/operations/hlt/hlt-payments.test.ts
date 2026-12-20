@@ -437,6 +437,7 @@ describe('hlt payment population', () => {
     expect(plan.rounds * plan.cadenceMs).toBe(20_000);
     expect(plan.rounds * plan.paymentLanes).toBe(25_000);
     for (const change of [
+      { ratePerUserPerSecond: 0, durationSeconds: 0 },
       { ratePerUserPerSecond: 1.2 }, { durationSeconds: 19 }, { users: 1_001 }, { mix: { swap: 1, payment: 1 } },
     ]) expect(() => buildHltPlan({ ...economy, ...change })).toThrow('HLT_RATE_PER_USER_INVALID');
   });

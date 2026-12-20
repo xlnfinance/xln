@@ -19,26 +19,9 @@
 }
 
 .rail-brand {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 4px 10px 22px;
+	margin: 4px 10px 22px;
 	color: var(--display);
-	font-weight: 700;
-	font-size: 17px;
-	letter-spacing: -0.02em;
-}
-
-.rail-mark {
-	width: 30px;
-	height: 30px;
-	border-radius: 9px;
-	background: linear-gradient(135deg, color-mix(in srgb, var(--accent-fill) 80%, #ffffff), var(--accent-fill));
-	display: grid;
-	place-items: center;
-	color: #fff;
 	flex: none;
-	box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .rail-item {
@@ -117,10 +100,9 @@
 	}
 
 	.rail-brand {
-		padding: 0 0 18px;
+		margin: 0 0 18px;
 	}
 
-	.rail-brand-name,
 	.rail-foot {
 		display: none;
 	}
@@ -1745,11 +1727,7 @@ textarea.input.boxed {
 }
 
 .gate-mark {
-	margin-bottom: 8px;
-	width: 44px;
-	height: 44px;
-	border-radius: 14px;
-	font-size: 20px;
+	color: var(--display);
 }
 
 .gate-title {
@@ -2335,16 +2313,6 @@ textarea.input.boxed {
 	margin-right: 6px;
 	vertical-align: -1px;
 }
-/* Mark: the lit layer glows when a frame commits (Logo lit=…). */
-.logo-lit {
-	filter: drop-shadow(0 0 5px var(--accent));
-	animation: logo-lit 900ms ease-out;
-}
-@keyframes logo-lit {
-	from { opacity: 0.2; }
-	to { opacity: 1; }
-}
-
 .gate-stack {
 	font-size: 12px;
 	margin: -6px 0 18px;

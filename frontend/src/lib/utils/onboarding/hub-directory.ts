@@ -11,6 +11,8 @@ export type HubDirectoryEntry = {
   jurisdictionName?: string;
   chainId?: number;
   depositoryAddress?: string;
+  /** Optional public testnet measurements. Never input to routing or accounting. */
+  links?: readonly unknown[];
   routing?: { peers: number; reachable: number; outCapacity: string; recommended: boolean };
 };
 
@@ -45,13 +47,14 @@ export function parseHubDirectory(payload: unknown): HubDirectoryEntry[] {
       ...(typeof jur['depositoryAddress'] === 'string' && /^0x[0-9a-f]{40}$/i.test(jur['depositoryAddress'])
         ? { depositoryAddress: jur['depositoryAddress'] } : {}),
       ...(routing ? { routing } : {}),
+      ...(online && raw['roleSource'] === 'operator-config' && Array.isArray(raw['links']) ? { links: raw['links'] } : {}),
     });
   }
   return hubs.sort((a, b) => Number(b.online) - Number(a.online));
 }
 
 export async function loadHubDirectory(apiBase: string, signal: AbortSignal): Promise<HubDirectoryEntry[]> {
-  const response = await fetch(new URL('/api/hubs?includeOffline=1', apiBase), { cache: 'no-store', signal });
+  const response = await fetch(new URL('/api/hubs?includeOffline=1', apiBase), { cache: 'no-store', referrerPolicy: 'no-referrer', signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return parseHubDirectory(await response.json());
 }

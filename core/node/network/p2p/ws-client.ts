@@ -151,7 +151,7 @@ export type RuntimeWsClientOptions = {
   /** Signs an envelope for sealed-box (relay) delivery; keyed sessions send unsigned. */
   signEnvelope?: (to: string, envelope: RuntimeEntityInputsEnvelope) => RuntimeEntityInputsEnvelope;
   onGossipRequest?: (from: string, payload: unknown) => Promise<void> | void;
-  onGossipResponse?: (from: string, payload: unknown) => Promise<void> | void;
+  onGossipResponse?: (from: string, payload: unknown, inReplyTo?: string) => Promise<void> | void;
   onGossipAnnounce?: (from: string, payload: unknown) => Promise<void> | void;
   onRecoveryBundleRequest?: (from: string, lookupKey: string) => Promise<unknown> | unknown;
   onOpen?: () => void;
@@ -924,7 +924,7 @@ export class RuntimeWsClient {
       return true;
     }
     if (msg.type === 'gossip_response' && msg.payload && msg.from) {
-      await this.options.onGossipResponse?.(msg.from, msg.payload);
+      await this.options.onGossipResponse?.(msg.from, msg.payload, msg.inReplyTo);
       return true;
     }
     if ((msg.type === 'gossip_announce' || msg.type === 'gossip_update') && msg.payload && msg.from) {
@@ -1069,10 +1069,10 @@ export class RuntimeWsClient {
     return sent;
   }
 
-  sendGossipRequest(to: string, payload: unknown): boolean {
+  sendGossipRequest(to: string, payload: unknown, id = makeMessageId()): boolean {
     return this.sendRaw({
       type: 'gossip_request',
-      id: makeMessageId(),
+      id,
       from: this.options.runtimeId,
       to,
       timestamp: this.nextMessageTimestamp(),

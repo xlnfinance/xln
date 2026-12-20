@@ -6,12 +6,14 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	unlinkSync,
 	writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
@@ -517,10 +519,40 @@ function ensureDesktopUrlScheme(plist: string): string {
 	return insertBeforeRootDictClose(plist, `${urlTypes}\n`);
 }
 
+// Render the same SVG used by the hosted wallet. macOS tints the bare mark in the menu.
+function buildMacIcons(destination: string, resources?: string): void {
+	const icon = readFileSync(path.join(UI_DIST, 'icon.svg'), 'utf8');
+	const mark = icon.match(/<path id="mark"[^>]+\/>/)?.[0];
+	if (!mark) throw new Error('XLN_MARK_MISSING');
+	mkdirSync(destination, { recursive: true });
+	const dir = mkdtempSync(path.join(tmpdir(), 'xln-icons-'));
+	try {
+		const svg = path.join(dir, 'icon.svg');
+		const render = (size: number, out: string) =>
+			run('sips', ['-s', 'format', 'png', '-z', String(size), String(size), svg, '--out', out], dir);
+		writeFileSync(svg, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${mark}</svg>`);
+		render(18, path.join(destination, 'TrayTemplate.png'));
+		render(36, path.join(destination, 'TrayTemplate@2x.png'));
+		if (!resources) return;
+		const set = path.join(dir, 'XLN.iconset');
+		mkdirSync(set);
+		// Leave the same optical margin as neighboring Dock icons.
+		writeFileSync(svg, icon.replace('-20 -20 140 140', '-36 -36 172 172'));
+		for (const size of [16, 32, 128, 256, 512]) {
+			render(size, path.join(set, `icon_${size}x${size}.png`));
+			render(size * 2, path.join(set, `icon_${size}x${size}@2x.png`));
+		}
+		run('iconutil', ['-c', 'icns', set, '-o', path.join(resources, 'XLN.icns')], dir);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 function updateDesktopInfoPlist(appPath: string, name: string, local: boolean): void {
 	const plistPath = path.join(appPath, 'Contents/Info.plist');
 	let plist = readFileSync(plistPath, 'utf8');
 	plist = setPlistString(plist, 'CFBundleName', name);
+	plist = setPlistString(plist, 'CFBundleIconFile', 'XLN.icns');
 	plist = setPlistString(plist, 'CFBundleDisplayName', name);
 	plist = setPlistString(plist, 'CFBundleIdentifier', local ? DESKTOP_BUNDLE_ID + '.testnet' : DESKTOP_BUNDLE_ID);
 	plist = setPlistString(plist, 'CFBundleShortVersionString', packageJsonVersion());
@@ -571,6 +603,7 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
 	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
+	buildMacIcons(path.join(resourcesApp, 'native/dist'), path.dirname(resourcesApp));
 	updateDesktopInfoPlist(appPath, name, local);
 	pruneGeneratedNoise(appPath);
 	if (local) {
@@ -671,6 +704,7 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	console.log('\nDesktop shell ready: native/desktop/main.cjs');
 	if (flags.has('--open') || flags.has('--smoke')) {
 		const appArtifact = packageArtifacts.find(artifact => artifact.kind === 'mac-app' || artifact.kind === 'mac-local-app') || null;
+		if (!appArtifact && process.platform === 'darwin') buildMacIcons(DIST_DIR);
 		const [command, commandArgs, cwd] = desktopLaunchCommand(appArtifact);
 		run(command, commandArgs, cwd, {
 			...process.env,

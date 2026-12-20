@@ -84,6 +84,7 @@ function sameExternalWallet(a: ExternalWallet | null, b: ExternalWallet | null):
 
 const VAULTS_KEY = 'xln-ui-vaults';
 const ACTIVE_VAULT_KEY = 'xln-ui-active-vault';
+const ROUTE_DISCOVERY_KEY = 'xln-ui-route-discovery';
 const THEME_KEY = 'xln-ui-theme';
 const DENSITY_KEY = 'xln-ui-density';
 const PRO_MODE_KEY = 'xln-ui-pro-mode';
@@ -270,6 +271,8 @@ type AppState = {
   tokenCatalog: TokenCatalogEntry[];
   setExternalWallet: (wallet: ExternalWallet | null) => void;
 
+  routeDiscovery: 'relay' | 'local';
+  setRouteDiscovery: (source: 'relay' | 'local') => void;
   selectedTokenId: TokenId;
   setSelectedTokenId: (tokenId: number) => void;
 
@@ -451,6 +454,11 @@ export const useApp = create<AppState>((set, get) => ({
       return { externalWallet: wallet, tokenCatalog: wallet?.catalog ?? [] };
     }),
 
+  routeDiscovery: getStoredItem(ROUTE_DISCOVERY_KEY) === 'local' ? 'local' : 'relay',
+  setRouteDiscovery: routeDiscovery => {
+    localStorage.setItem(ROUTE_DISCOVERY_KEY, routeDiscovery);
+    set({ routeDiscovery });
+  },
   selectedTokenId: asTokenId(1),
   setSelectedTokenId: tokenId => set({ selectedTokenId: asTokenId(tokenId) }),
 

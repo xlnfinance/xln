@@ -52,7 +52,7 @@ const J_REPLICA_REQUIRED_FIELDS: [&str; 7] = [
     "position",
     "stateRoot",
 ];
-const J_REPLICA_OPTIONAL_FIELDS: [&str; 10] = [
+const J_REPLICA_OPTIONAL_FIELDS: [&str; 11] = [
     "disputeReferences",
     "blockTimeMs",
     "blockReady",
@@ -63,6 +63,7 @@ const J_REPLICA_OPTIONAL_FIELDS: [&str; 10] = [
     "entityRegistryDeploymentBlock",
     "contracts",
     "tokenRegistry",
+    "usdReferenceTokens",
 ];
 const STORAGE_CONFIG_FIELDS: [&str; 7] = [
     "enabled",
@@ -767,6 +768,16 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
             crate::j_import::decode_token_registry(tokens)
                 .map_err(|_| RuntimeDurableEnvelopeError::JReplicaRow(index))?;
         }
+        if let Some(rows) = replica.get("usdReferenceTokens") {
+            // As in TS validateUsdReferenceTokens, validate the rows but retain the
+            // checkpoint's original order and address case for the Runtime root.
+            let jurisdiction = CanonicalValue::Object(vec![(
+                "usdReferenceTokens".into(),
+                canonical_value_from_tagged_json(rows)?,
+            )]);
+            xln_rscore_entity_kernel::usd_token_anchors_from_jurisdiction(Some(&jurisdiction))
+                .map_err(|_| RuntimeDurableEnvelopeError::JReplicaRow(index))?;
+        }
         let block_number = required(replica, "blockNumber")?;
         match canonical_value_from_tagged_json(block_number)? {
             xln_rscore_protocol::CanonicalValue::BigInt(value)
@@ -1030,6 +1041,47 @@ mod tests {
             },
             "jReplicas":[["Testnet",j("Testnet","1")],["Tron",j("Tron","2")]]
         })
+    }
+
+    #[test]
+    fn usd_reference_tokens_survive_checkpoint_without_reordering() {
+        let mut machine = fixture();
+        let rows = json!([
+            {"asset":"WETH","tokenId":2,"address":format!("0x{}", "Ab".repeat(20))},
+            {"asset":"USDC","tokenId":1,"address":format!("0x{}", "11".repeat(20))}
+        ]);
+        machine["jReplicas"][0][1]["usdReferenceTokens"] = rows.clone();
+        machine["jReplicas"][1][1]["usdReferenceTokens"] = json!([]);
+        let envelope = RuntimeDurableEnvelope::decode(&machine, [0; 32]).unwrap();
+        machine["jReplicas"] = project_durable_j_replicas(envelope.j_replicas());
+        let canonical = canonical_value_from_tagged_json(&machine).unwrap();
+        let bytes = crate::encode_storage_payload(&canonical).unwrap();
+        let checkpoint = crate::decode_storage_payload(&bytes).unwrap();
+        let restored = RuntimeDurableEnvelope::decode(&checkpoint, [0; 32]).unwrap();
+        assert_eq!(restored.j_replicas()[0][1]["usdReferenceTokens"], rows);
+        assert_eq!(restored.j_replicas()[1][1]["usdReferenceTokens"], json!([]));
+    }
+
+    #[test]
+    fn invalid_usd_reference_tokens_reject_the_j_replica() {
+        let mut machine = fixture();
+        let address = format!("0x{}", "ab".repeat(20));
+        let row = json!({"asset":"USDC","tokenId":1,"address":address});
+        for invalid in [
+            Value::Null,
+            json!([{"asset":"UNKNOWN","tokenId":1,"address":address}]),
+            json!([{"asset":"USDC","tokenId":4294967296_u64,"address":address}]),
+            json!([{"asset":"USDC","tokenId":1,"address":"0x00"}]),
+            json!([{"asset":"USDC","tokenId":1,"address":address,"extra":true}]),
+            json!([row, {"asset":"WETH","tokenId":1,"address":format!("0x{}", "11".repeat(20))}]),
+            json!([row, {"asset":"WETH","tokenId":2,"address":address}]),
+        ] {
+            machine["jReplicas"][0][1]["usdReferenceTokens"] = invalid;
+            assert!(matches!(
+                RuntimeDurableEnvelope::decode(&machine, [0; 32]),
+                Err(RuntimeDurableEnvelopeError::JReplicaRow(0))
+            ));
+        }
     }
 
     #[test]

@@ -1,12 +1,13 @@
 import { XlnLogin } from './components/XlnLogin';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell, type WalletLayoutProps } from './components/Shell';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
+import { LedgerEntrance } from '../ui2/Ledger';
 import { Gate } from './screens/Gate';
 import { invoiceLinkAfterGate } from './screens/invoice-checkout';
 
@@ -68,7 +69,6 @@ function HomeOrDesk() {
 export type WalletPresentation = {
   Dashboard: ComponentType;
   Layout: ComponentType<WalletLayoutProps>;
-  Entrance: ComponentType<{ children: ReactNode }>;
 };
 
 export default function App({ presentation }: { presentation?: WalletPresentation } = {}) {
@@ -105,11 +105,10 @@ function WalletApp({ presentation }: { presentation: WalletPresentation | undefi
   useEffect(startPaymentTerminal, []);
 
   const Dashboard = presentation?.Dashboard ?? HomeOrDesk;
-  const Entrance = presentation?.Entrance;
   if (!connected) {
     return (
       <>
-        {Entrance ? <Entrance><Gate /></Entrance> : <Gate />}
+        <LedgerEntrance><Gate /></LedgerEntrance>
         <Toasts />
       </>
     );

@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
 import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { loadHubDirectory } from '$lib/utils/onboarding/hub-directory';
+import { DeltaBar } from '../components/Bars';
+import { peekXLN } from '../runtime/xln-loader';
+import { resolveSiteBase } from '../runtime/http';
+import { HUB_SAMPLE_MS, hubSamples, type HubSample } from '../runtime/financial/route-capacity';
 import { Icon } from '../components/Icons';
 import { getAdapter } from '../runtime/adapter';
-import { formatExactMoney } from '../runtime/format';
+import { formatAmount, formatExactMoney } from '../runtime/format';
 import { formatSettlementDuration } from '../runtime/financial/payment-receipt-view';
 import { ROUTE_TIMINGS_KEY, routeKey, routeTimings, type RouteTiming } from '../runtime/financial/route-timings';
 
@@ -34,7 +39,40 @@ export function useRouteTimings(routes: PaymentRouteQuote[], network: string, to
   return timings;
 }
 
+// Fetch the same public directory for every recipient. A local draft only reads it
+// after an explicit profile refresh. Expired measurements disappear without polling.
+function useHubSamples(stack: string, tokenId: number, decimals: number, local: boolean, revision: number) {
+  const [samples, setSamples] = useState<ReadonlyMap<string, HubSample>>(new Map());
+  useEffect(() => {
+    const runtime = peekXLN();
+    setSamples(new Map());
+    if (!runtime || !stack || tokenId !== 1 || (local && !revision)) return;
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(5_000)]);
+    let expiry: ReturnType<typeof setTimeout>;
+    void loadHubDirectory(resolveSiteBase(), signal).then(hubs => {
+      if (signal.aborted) return;
+      const next = hubSamples(hubs, stack, tokenId, decimals, runtime.deriveDelta);
+      if (!next.size) return;
+      setSamples(next);
+      const oldest = Math.min(...Array.from(next.values(), sample => sample.at));
+      expiry = setTimeout(() => setSamples(new Map()), Math.max(0, oldest + HUB_SAMPLE_MS - Date.now()));
+    }).catch(error => {
+      if (!cancel.signal.aborted) console.warn('Hub estimates unavailable', error);
+    });
+    return () => {
+      cancel.abort();
+      clearTimeout(expiry);
+    };
+  }, [stack, tokenId, decimals, local, revision]);
+  return samples;
+}
+
 type Props = {
+  testStack: string;
+  tokenId: number;
+  local: boolean;
+  revision: number;
   routes: PaymentRouteQuote[];
   timings: ReadonlyMap<string, RouteTiming>;
   selected: PaymentRouteQuote | undefined;
@@ -42,81 +80,83 @@ type Props = {
   manualUnavailable: boolean;
   onSelect: (path: string | null) => void;
   decimals: TokenDecimals;
-  self: string;
+  symbol: string;
   nameOf: (entity: string) => string;
   instant: boolean;
   sending: boolean;
 };
 
-function measured(timing: RouteTiming) {
-  return formatSettlementDuration(timing.ms) + ' · ' + timing.samples + (timing.samples === 1 ? ' payment' : ' payments');
-}
-
 export function PaymentRoutes({
-  routes, timings, selected, manual, manualUnavailable, onSelect, decimals, self, nameOf, instant, sending,
+  routes, timings, selected, manual, manualUnavailable, onSelect, decimals, symbol, nameOf, instant, sending,
+  testStack, tokenId, local, revision,
 }: Props) {
-  if (!routes.length) return null;
-  const timing = selected && timings.get(routeKey(selected));
+  const samples = useHubSamples(testStack, tokenId, decimals, local, revision);
+  const sampleTime = Math.min(...routes.flatMap(route =>
+    route.hops.map(hop => samples.get(hop.from + '>' + hop.to)?.at ?? Infinity)));
+  const fastest = instant && routes[0] && timings.has(routeKey(routes[0]));
   return (
-    <>
-      <div className="kv">
-        <span className="k">{manual ? 'Manual route' : 'Route selection'}</span>
+    <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
+      <div className="pay-heading">
+        <h3>Routes <span className="pay-count">{routes.length}</span></h3>
         {manual ? (
           <button className="btn quiet sm" type="button" disabled={sending} onClick={() => onSelect(null)} data-testid="pay-route-auto">
             Use automatic
           </button>
-        ) : (
-          <span className="v" data-testid="pay-route-auto">
-            {timing ? 'Auto · Fastest measured' : 'Auto · Lowest fee'}
+        ) : routes.length > 0 && (
+          <span className="note" data-testid="pay-route-auto">
+            {fastest ? 'Auto · Fastest measured' : 'Auto · Lowest fee'}
           </span>
         )}
       </div>
-      {instant && !manualUnavailable && (
-        <details className="note" style={{ padding: '4px 0 8px' }}>
-          <summary data-testid="pay-route-timing" style={{ cursor: 'pointer' }}>
-            {timing ? 'Median settlement ' + measured(timing) : 'No recent settlement timing for this route'}
-          </summary>
-          <p style={{ margin: '6px 0' }}>
-            Time from sending to this wallet seeing final settlement. Based on up to seven successful instant
-            payments in 24 hours on the same path, network and asset. Automatic selection uses the lowest median,
-            then the lowest fee. With no measurements it uses the lowest fee. No test payments are sent.
-          </p>
-        </details>
-      )}
       {manualUnavailable && (
         <p className="note" role="alert">Your selected route is unavailable. Choose another route before paying.</p>
       )}
-      {(routes.length > 1 || manualUnavailable) && (
-        <details className="stack" style={{ gap: 6, padding: '8px 0 10px' }}>
-          <summary className="caps" data-testid="pay-route-options" style={{ cursor: 'pointer' }}>
-            Choose a route · {routes.length} available
-          </summary>
-          {routes.map((route, index) => {
-            const key = routeKey(route);
-            const duration = timings.get(key);
-            return (
-              <button key={key} data-testid={'pay-route-' + index} data-route-path={key}
-                data-latency-ms={duration?.ms ?? ''} data-latency-samples={duration?.samples ?? 0}
-                type="button" disabled={sending} aria-pressed={route === selected}
-                className={'route-card' + (route === selected ? ' active' : '')} onClick={() => onSelect(key)}>
-                <span className="hops" style={{ justifyContent: 'flex-start' }}>
-                  {route.path.map((hop, hopIndex) => (
-                    <span key={hop + hopIndex} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {hopIndex > 0 ? <Icon name="arrow" size={12} /> : null}
-                      <span className={'hop' + (hop === self ? ' me' : '')}>{nameOf(hop)}</span>
-                    </span>
-                  ))}
+      {routes.map((route, index) => {
+        const key = routeKey(route);
+        const duration = instant ? timings.get(key) : undefined;
+        const active = route === selected;
+        return (
+          <button key={key} data-testid={'pay-route-' + index} data-route-path={key}
+            data-latency-ms={duration?.ms ?? ''} data-latency-samples={duration?.samples ?? 0}
+            type="button" disabled={sending} aria-pressed={active}
+            className={'route-card' + (active ? ' active' : '')} onClick={() => onSelect(key)}>
+            <span className="pay-path">
+              <span className="pay-check">{active && <Icon name="check" size={12} />}</span>
+              {route.path.map((hop, i) => (
+                <span className="pay-stop" key={hop + i}>
+                  {i > 0 && <Icon name="arrow" size={14} />}
+                  <span title={hop}>{nameOf(hop)}</span>
                 </span>
-                {instant && <span className="note">{duration ? measured(duration) : 'No recent timing'}</span>}
-                <span className="meta" style={{ flexWrap: 'wrap' }}>
-                  <span>Fee {formatExactMoney(route.totalFee, decimals)}</span>
-                  <span>You send {formatExactMoney(route.senderAmount, decimals)}</span>
+              ))}
+            </span>
+            {route.hops.map(({ from, to }) => {
+              const sample = samples.get(from + '>' + to);
+              if (!sample) return null;
+              return (
+                <span key={from + to} className="pay-link-capacity" data-testid="pay-hub-capacity">
+                  <span>{nameOf(from)} → {nameOf(to)}</span>
+                  <DeltaBar derived={sample.derived} tokenId={tokenId} />
+                  <span>≈ {formatAmount(sample.derived.outCapacity, decimals)} {symbol}</span>
                 </span>
-              </button>
-            );
-          })}
-        </details>
+              );
+            })}
+            <span className="meta">
+              <span>{route.totalFee === 0n ? 'No fee' : 'Fee ' + formatExactMoney(route.totalFee, decimals) + ' ' + symbol}</span>
+              {duration ? (
+                <span data-testid="pay-route-timing" title={'Last 24 hours · ' + duration.samples + ' settled'}>
+                  Median {formatSettlementDuration(duration.ms)}
+                </span>
+              ) : <span>{route.path.length === 2 ? 'Direct' : route.path.length === 3 ? '1 stop' : route.path.length - 2 + ' stops'}</span>}
+            </span>
+          </button>
+        );
+      })}
+      {Number.isFinite(sampleTime) && (
+        <p className="note pay-stamp" data-testid="pay-sample-time">
+          Hub estimates at {new Date(sampleTime).toLocaleTimeString()}, before holds.
+          {' '}Off-chain balances rounded to the nearest 100 {symbol}.
+        </p>
       )}
-    </>
+    </section>
   );
 }

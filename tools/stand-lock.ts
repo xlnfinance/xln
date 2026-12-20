@@ -19,7 +19,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { withStandMetadata } from './stand/metadata';
+import { pidAlive, withStandMetadata } from './stand/metadata';
+import { standAgent, standQueueStatus, updateStandQueue, type StandWaiter } from './stand/queue';
 import { safeStringify } from '../core/protocol/serialization';
 
 export const STAND_LOCK_DIR_NAME = '.xln-stand-lock';
@@ -34,6 +35,7 @@ export const buildStandLockChildEnv = (
 
 export type StandLockHolder = Readonly<{
   pid: number;
+  agent?: string;
   reason: string;
   worktree: string;
   startedAt: string;
@@ -63,25 +65,13 @@ export const standLockCapacity = (env: NodeJS.ProcessEnv = process.env): number 
 
 const holderPath = (root: string, slot: number): string => join(root, `slot-${slot}`, 'holder.json');
 
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'EPERM') return true;
-      if (error.code === 'ESRCH') return false;
-    }
-    throw error;
-  }
-};
-
 export const readStandLockHolder = (root: string, slot: number): StandLockHolder | null => {
   const path = holderPath(root, slot);
   if (!existsSync(path)) return null;
   try {
     const value = JSON.parse(readFileSync(path, 'utf8'));
     if (!value || !Number.isSafeInteger(value.pid) || value.pid <= 0
+      || (value.agent !== undefined && typeof value.agent !== 'string')
       || typeof value.reason !== 'string' || typeof value.worktree !== 'string'
       || typeof value.token !== 'string' || !value.token
       || typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt))
@@ -182,7 +172,7 @@ const reapSlots = (root: string): number => {
 };
 
 export const reapStandLockSlots = (root: string): number =>
-  withStandMetadata(root, () => reapSlots(root));
+  withStandMetadata(root, () => updateStandQueue(root, () => reapSlots(root)));
 
 const claimSlot = (root: string, slot: number, holder: StandLockHolder): boolean => {
   try {
@@ -226,6 +216,29 @@ export const registerStandGroup = (grant: StandLockGrant, pid: number): void => 
 
 const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
+/** A repeat request from a holder goes behind agents arriving during its turn. */
+const takeTurn = (root: string, capacity: number, request: StandWaiter): number | 'wait' | 'busy' =>
+  updateStandQueue(root, (queue, now) => {
+    if (request.deadline && now >= request.deadline) return 'busy';
+    if (!queue.length || queue[0]?.id === request.id) {
+      for (let slot = 0; slot < capacity; slot += 1) {
+        if (existsSync(join(root, `slot-${slot}`))) continue;
+        queue.shift();
+        return slot;
+      }
+    }
+    if (!request.deadline) return 'busy';
+    const prior = queue.find(row => row.agent === request.agent);
+    if (prior) {
+      if (prior.id !== request.id) throw new Error(`STAND_LOCK_AGENT_ALREADY_WAITING:${request.agent}`);
+      return 'wait';
+    }
+    const active = new Set(Array.from({ length: capacity }, (_, slot) => readStandLockHolder(root, slot)?.agent));
+    const before = active.has(request.agent) ? -1 : queue.findIndex(row => active.has(row.agent));
+    queue.splice(before < 0 ? queue.length : before, 0, request);
+    return 'wait';
+  });
+
 /**
  * Wait for a free slot. A refused acquisition is a hard failure, never a quiet
  * "run anyway": two concurrent stands invalidate both runs, and a measurement
@@ -238,40 +251,45 @@ export const acquireStandLock = async (options: Readonly<{
   /** Tests pin their own directory; production always resolves the shared one. */
   root?: string;
 }>): Promise<StandLockGrant> => {
+  const pollMs = options.pollMs ?? 250;
+  if (!Number.isSafeInteger(options.waitMs) || options.waitMs < 0 || options.waitMs > 2_147_483_647
+    || !Number.isSafeInteger(pollMs) || pollMs < 1 || pollMs > 2_147_483_647) {
+    throw new Error('STAND_LOCK_WAIT_INVALID');
+  }
   const root = options.root ?? standLockRoot();
   assertCheckoutDrained(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const capacity = standLockCapacity();
   const token = randomUUID();
-  const holder: StandLockHolder = {
-    pid: process.pid,
-    reason: options.reason,
-    worktree: process.cwd(),
-    startedAt: new Date().toISOString(),
-    token,
+  const request: StandWaiter = {
+    id: randomUUID(), agent: standAgent(), pid: process.pid, reason: options.reason,
+    deadline: options.waitMs ? Date.now() + options.waitMs : 0,
   };
-  const deadline = Date.now() + options.waitMs;
   let announced = false;
   for (;;) {
     const claimed = withStandMetadata(root, () => {
       reapSlots(root);
-      for (let slot = 0; slot < capacity; slot += 1) {
-        if (claimSlot(root, slot, holder)) return { root, slot, token };
-      }
-      return null;
+      const slot = takeTurn(root, capacity, request);
+      if (typeof slot !== 'number') return slot;
+      const holder = {
+        agent: request.agent, pid: request.pid, reason: request.reason, worktree: process.cwd(),
+        startedAt: new Date().toISOString(), token,
+      };
+      if (!claimSlot(root, slot, holder)) throw new Error('STAND_LOCK_SLOT_CHANGED');
+      return { root, slot, token };
     });
-    if (claimed) return claimed;
-    if (Date.now() >= deadline) {
+    if (typeof claimed !== 'string') return claimed;
+    if (claimed === 'busy') {
       const busy = Array.from({ length: capacity }, (_unused, slot) => readStandLockHolder(root, slot))
         .map(entry => (entry ? `${entry.reason}@${entry.worktree}#${entry.pid}` : 'free'))
         .join(',');
       throw new Error(`STAND_LOCK_BUSY:capacity=${capacity}:holders=${busy}`);
     }
     if (!announced) {
-      console.log(`[stand-lock] waiting reason=${options.reason} capacity=${capacity}`);
+      console.log(`[stand-lock] waiting agent=${request.agent} reason=${options.reason} capacity=${capacity}`);
       announced = true;
     }
-    await sleep(options.pollMs ?? 2_000);
+    await sleep(Math.min(pollMs, Math.max(1, request.deadline - Date.now())));
   }
 };
 
@@ -290,10 +308,10 @@ export const standLockStatus = (rootOverride?: string): string => {
   const rows = Array.from({ length: capacity }, (_unused, slot) => {
     const holder = readStandLockHolder(root, slot);
     return holder
-      ? `slot-${slot} HELD pid=${holder.pid} since=${holder.startedAt} reason=${holder.reason} worktree=${holder.worktree}`
+      ? `slot-${slot} HELD pid=${holder.pid} since=${holder.startedAt} reason=${holder.reason} worktree=${holder.worktree} agent=${holder.agent ?? 'unknown'}`
       : existsSync(join(root, `slot-${slot}`)) ? `slot-${slot} BLOCKED unknown owner` : `slot-${slot} free`;
   });
-  return [`root=${root}`, `capacity=${capacity}`, ...rows].join('\n');
+  return [`root=${root}`, `capacity=${capacity}`, ...rows, ...standQueueStatus(root)].join('\n');
 };
 
 export const runStandCli = async (root: string): Promise<void> => {

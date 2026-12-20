@@ -7,7 +7,11 @@ import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import { parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
-import { DeltaBar, DeltaCaption } from '../components/Bars';
+import { DemoVpn } from '../components/DemoVpn';
+import { offersTestMoney } from '../runtime/financial/test-money';
+import { PaymentServices, hasPaymentServices } from '../components/PaymentServices';
+import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
+import '../styles/pay.css';
 import { Icon } from '../components/Icons';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
@@ -19,19 +23,19 @@ import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
 import { feeText, usdOf } from '../runtime/financial/prices';
-import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { useApp } from '../runtime/store';
-import { peekXLN } from '../runtime/xln-loader';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
-import { amountInputText, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
+import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
+import { displayEntityName, useWallet } from '../runtime/views';
 
 /** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
 const QUOTE_RETRY_MS = 1_000;
 const QUOTE_RETRY_MAX_MS = 30_000;
 const INVOICE_REFRESH_MS = 15_000;
+
+const deliveryIcons = { instant: 'bolt', async: 'activity', direct: 'link', trusted: 'bank' } as const;
 
 const looksLikeInvoice = (text: string): boolean => {
 	const value = text.trim();
@@ -64,13 +68,20 @@ export function Pay() {
 	const [deliveryMode, setDeliveryMode] = useState<PaymentDeliveryMode>(paymentMode(params.get('mode')));
 	const [description, setDescription] = useState(params.get('desc') ?? '');
 	const [noteOpen, setNoteOpen] = useState(Boolean(params.get('desc')));
-	const [modeOpen, setModeOpen] = useState(false);
-	const [routes, setRoutes] = useState<PaymentRouteQuote[] | null>(null);
+	const discovery = useApp(s => s.routeDiscovery);
+	const setDiscovery = useApp(s => s.setRouteDiscovery);
+	const local = discovery === 'local';
+	const embedded = getAdapter()?.mode === 'embedded';
+	const [refreshing, setRefreshing] = useState(false);
+	const [revision, setRevision] = useState(0);
+	const [quote, setQuote] = useState<{ key: string; routes: PaymentRouteQuote[]; at: Date } | null>(null);
+	const [fundingAccount, setFundingAccount] = useState('');
 	const [manualPath, setManualPath] = useState<string | null>(null);
 	const [routeError, setRouteError] = useState<string | null>(null);
 	const [quoting, setQuoting] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [largeArmed, setLargeArmed] = useState(false);
+	const [vpn, setVpn] = useState(false);
 	const [scanning, setScanning] = useState(false);
 	const [invoiceViaScan, setInvoiceViaScan] = useState(false);
 	const quoteSeq = useRef(0);
@@ -120,7 +131,6 @@ export function Pay() {
 					throw new Error('Invalid invoice amount.');
 				}
 				setDeliveryMode('instant');
-				setModeOpen(false);
 			}
 			setManualPath(null);
 			setHeldInvoice(null);
@@ -201,7 +211,7 @@ export function Pay() {
 		: null;
 	const activeHandle = invoice?.targetHandle ?? typedHandle;
 	useEffect(() => {
-		if (!activeHandle) {
+		if (!activeHandle || local) {
 			setHandleResolution(null);
 			return;
 		}
@@ -212,9 +222,9 @@ export function Pay() {
 		return () => {
 			cancelled = true;
 		};
-	}, [activeHandle, known]);
+	}, [activeHandle, known, local]);
 
-	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known, handleResolution);
+	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known, local ? null : handleResolution);
 	const descriptionLocked = invoice !== null && invoiceNote(invoice).locked;
 	const validTarget = Boolean(target);
 	const suggestions = useMemo(() => {
@@ -225,7 +235,7 @@ export function Pay() {
 	}, [known, query, validTarget]);
 
 	// Said only once nothing can match any more: a typed prefix still has suggestions, a name may still be looked up.
-	const lookedUp = !activeHandle || handleResolution?.handle === activeHandle;
+	const lookedUp = local || !activeHandle || handleResolution?.handle === activeHandle;
 	const unknownName = !validTarget && !ambiguous && lookedUp && !invoiceError && suggestions.length === 0
 		? invoice?.targetHandle ?? trimmedTo
 		: '';
@@ -239,15 +249,35 @@ export function Pay() {
 		[wallet.accounts, tokenId]);
 	const payMax = [...capacity.values()].reduce((max, value) => value > max ? value : max, 0n);
 	const capacityVersion = [...capacity].join('|');
+	const quoteKey = [self, target, tokenId, parsedAmount, discovery, invoiceIdentity, revision].join(':');
+	const routes = quote?.key === quoteKey ? quote.routes : null;
+	const refreshProfiles = async () => {
+		if (!local || !embedded || refreshing) return;
+		setRefreshing(true);
+		try {
+			if (await getEmbeddedEnv()?.infrastructure?.p2p?.refreshProfileDirectory()) {
+				setRevision(value => value + 1);
+				toast('Profiles refreshed');
+			} else toast('Could not refresh profiles. Using the saved list.', 'danger');
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error), 'danger');
+		} finally {
+			setRefreshing(false);
+		}
+	};
+
+	useEffect(() => {
+		setFundingAccount('');
+	}, [self, target, tokenId, invoiceIdentity]);
 
 	useEffect(() => {
 		setManualPath(null);
-	}, [self, target, tokenId, parsedAmount, deliveryMode]);
+	}, [self, target, tokenId, parsedAmount, deliveryMode, discovery, invoiceIdentity]);
 
 	useEffect(() => {
 		// Invalidate an in-flight quote even when the new draft cannot be quoted.
 		const seq = ++quoteSeq.current;
-		setRoutes(null);
+		setQuote(null);
 		setRouteError(null);
 		setQuoting(false);
 		if (!self || !validTarget || !parsedAmount) return;
@@ -260,21 +290,27 @@ export function Pay() {
 				timer = setTimeout(attempt, QUOTE_RETRY_MS);
 				return;
 			}
-			quotePaymentRoutes({ sourceEntityId: self, targetEntityId: target, tokenId, amount: parsedAmount })
+			quotePaymentRoutes({ sourceEntityId: self, targetEntityId: target, tokenId, amount: parsedAmount, discovery })
 				.then(found => {
 					if (seq !== quoteSeq.current) return;
 					setRouteError(null);
-					setRoutes(found);
+					setQuote({ key: quoteKey, routes: found, at: new Date() });
 					discoveringInvoice = false;
 					setQuoting(false);
 					retryDelayMs = QUOTE_RETRY_MS;
-					if (invoice) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
+					if (invoice && !local) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
 				})
 				.catch((error: unknown) => {
 					if (seq !== quoteSeq.current) return;
-					setRoutes(null);
+					setQuote(null);
 					// The graph search names raw entity ids; the person needs the reason, not the ids.
 					const notFound = (error as { code?: unknown }).code === 'E_NOT_FOUND';
+					if (local) {
+						setQuoting(false);
+						setRouteError(notFound ? 'No saved route for this amount. Refresh profiles or try a smaller amount.'
+							: error instanceof Error ? error.message : String(error));
+						return;
+					}
 					// A new payee's profile can arrive before the hub advertises the other side of the route.
 					// Retry only the quote, with bounded backoff. Never repeat a payment.
 					const retry = error as { retryable?: unknown; retryAfterMs?: unknown };
@@ -304,14 +340,14 @@ export function Pay() {
 			clearTimeout(timer);
 			quoteSeq.current += 1;
 		};
-	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice]);
+	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice, discovery, local, quoteKey]);
 
 	const eligible = useMemo(() => routes ? eligibleRoutes(routes, deliveryMode) : [], [routes, deliveryMode]);
 	const timings = useRouteTimings(eligible, deliveryMode === 'instant' ? invoiceIdentity : '', tokenId);
 	const usable = useMemo(() => invoiceRoutes(eligible, capacity, timings), [eligible, capacity, timings]);
 	const { selected, manualUnavailable } = routeSelection(usable, manualPath);
 	// Keep an indicative debit for top-up if every route lacks capacity.
-	const chosen = selected ?? usable[0] ?? eligible[0] ?? null;
+	const chosen = manualUnavailable ? null : selected ?? eligible[0] ?? null;
 	const chosenPath = chosen && routeKey(chosen);
 	const timing = selected && timings.get(routeKey(selected));
 	const modeError = routeModeError(chosen, deliveryMode);
@@ -321,11 +357,13 @@ export function Pay() {
 	const enoughCapacity = Boolean(chosen && firstHop && (capacity.get(firstHop) ?? 0n) >= chosen.senderAmount);
 	const isLargePay = Boolean(chosen && usdOf(tokenId, chosen.senderAmount) >= 1000);
 	const canPay = commandReady && validTarget && Boolean(wallet.signerId) && !sending && !quoting
-		&& enoughCapacity && !modeError && !manualUnavailable && Boolean(chosen && parsedAmount && chosen.recipientAmount === parsedAmount);
+		&& !refreshing && enoughCapacity && !modeError && !manualUnavailable && (!local || embedded)
+		&& Boolean(selected && parsedAmount && selected.recipientAmount === parsedAmount
+			&& selected.path[0] === self && selected.path.at(-1) === target);
 
 	useEffect(() => {
 		setLargeArmed(false);
-	}, [target, tokenId, amountText, chosenPath, chosen?.senderAmount, deliveryMode, description]);
+	}, [target, tokenId, amountText, chosenPath, chosen?.senderAmount, deliveryMode, description, discovery]);
 
 	const send = async (): Promise<void> => {
 		if (submissionStarted.current || !self || !wallet.signerId || !canPay || !chosen) return;
@@ -350,7 +388,7 @@ export function Pay() {
 				description: invoice && descriptionLocked ? invoiceNote(invoice).description : description,
 				route: chosen,
 			});
-			toast(`Payment submitted: ${formatMoney(chosen.recipientAmount, meta.decimals)} ${meta.symbol} to ${displayEntityName(wallet.names, target)}`);
+			toast(`Payment submitted: ${exact(chosen.recipientAmount)} to ${displayEntityName(wallet.names, target)}`);
 			navigate('/', { replace: Boolean(invoice) });
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error), 'danger');
@@ -360,7 +398,12 @@ export function Pay() {
 	};
 
 	// Cents are enough to decide; the fee row and the receipt keep the exact debit.
-	const payLabel = chosen && parsedAmount ? `Pay ${formatMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay';
+	const exact = (value: bigint) => formatExactMoney(value, meta.decimals) + ' ' + meta.symbol;
+	const payLabel = chosen && parsedAmount ? `Pay ${exact(chosen.senderAmount)}` : 'Pay';
+	const testWallet = useApp(s => s.vaults.some(vault => vault.id === s.activeVaultId && vault.kind === 'test'));
+	const testnet = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+	const demo = testWallet && testnet;
+	const showServices = !query && !validTarget && !invoice && (demo || hasPaymentServices);
 	const nameOf = (id: string): string => (id === self ? 'You' : displayEntityName(wallet.names, id));
 
 	return (
@@ -376,11 +419,32 @@ export function Pay() {
 				}
 			/>
 
-			<div className="two-col pay">
-				<div className="stack">
+			<div className="pay-grid">
+				<div className="pay-source">
+					<div className="pay-heading">
+						<h3>Find routes</h3>
+						<div className="pay-switch" role="group" aria-label="Route search">
+							<button type="button" data-testid="pay-source-relay" disabled={sending} aria-pressed={!local} onClick={() => setDiscovery('relay')}>
+								<Icon name="accounts" size={14} /> My relay
+							</button>
+							<button type="button" data-testid="pay-source-local" disabled={sending || !embedded} aria-pressed={local} onClick={() => setDiscovery('local')}>
+								<Icon name="eyeOff" size={14} /> Local
+							</button>
+						</div>
+					</div>
+					<p className="note">
+						{!embedded ? 'A remote wallet handles this search. Local search requires an on-device wallet.'
+							: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
+								: 'Your relay can see the recipient and amount while finding routes.'}
+					</p>
+					{local && embedded && <button className="btn quiet sm" type="button" data-testid="pay-refresh-profiles" onClick={refreshProfiles} disabled={sending || refreshing}>
+						<Icon name="refresh" size={13} /> {refreshing ? 'Refreshing…' : 'Refresh profiles without a recipient'}
+					</button>}
+				</div>
+				<div className="stack pay-form">
 					<div className="field">
 						<div className="field-head">
-							<span>To</span>
+							<span>Pay to</span>
 							{validTarget ? (
 								<span className="st-settled" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} data-testid="pay-resolved-badge">
 									<Icon name="check" size={12} />
@@ -390,7 +454,11 @@ export function Pay() {
 								<span className="st-pending">Looking for {activeHandle}…</span>
 							) : null}
 						</div>
-						<div className="picker">
+						<div className="picker" onBlur={event => {
+							if (!event.currentTarget.contains(event.relatedTarget)) setToFocused(false);
+						}} onKeyDown={event => {
+							if (event.key === 'Escape') setToFocused(false);
+						}}>
 							<input
 								className="input"
 								readOnly={checkout}
@@ -399,11 +467,13 @@ export function Pay() {
 									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
 									fontSize: 15,
 								}}
-								placeholder="Name, payment link or ID"
+								aria-label="Pay to"
+								placeholder={local ? 'Choose a saved profile or enter an ID' : 'Name, payment link or ID'}
 								value={toText}
 								spellCheck={false}
 								data-testid="pay-to"
 								onChange={event => {
+									setToFocused(true);
 									const value = event.target.value;
 									setToText(value);
 									setPickedEntityId(null);
@@ -413,18 +483,23 @@ export function Pay() {
 									if (looksLikeInvoice(value)) void applyInvoice(value);
 								}}
 								onFocus={() => setToFocused(true)}
-								onBlur={() => setToFocused(false)}
+								onClick={() => setToFocused(true)}
 							/>
-							{toFocused && suggestions.length > 0 && (
+							{!checkout && toFocused && (showServices || suggestions.length > 0) && (
 								<div className="picker-menu" data-testid="pay-recipient-options">
+									{showServices && <PaymentServices onDemoVpn={demo ? () => {
+										setToFocused(false);
+										setVpn(true);
+									} : undefined} />}
+									{showServices && suggestions.length > 0 && <div className="caps pay-subhead">People and hubs</div>}
 									{suggestions.map(entry => (
 										<button
 											key={entry.entityId}
 											type="button"
 											className="picker-option"
 											data-testid={`pay-suggestion-${entry.label || entry.entityId}`}
-											onMouseDown={event => {
-												event.preventDefault();
+											onMouseDown={event => event.preventDefault()}
+											onClick={() => {
 												setToText(entry.label || entry.entityId);
 												setPickedEntityId(entry.entityId);
 												setHandleResolution(null);
@@ -449,7 +524,9 @@ export function Pay() {
 									: 'Several entities share this name. Pick a recipient by entity ID.'}
 							</span>
 						) : null}
-						{unknownName ? (
+						{local && activeHandle && !validTarget ? (
+							<span className="note" role="status">Local search cannot verify a handle. Choose a saved profile by ID or paste the recipient’s ID.</span>
+						) : unknownName ? (
 							<span role="status" style={{ color: 'var(--dispute)', fontSize: 13 }} data-testid="pay-handle-unresolved">
 								No wallet found for “{unknownName}”. Ask for their payment link or ID.
 							</span>
@@ -535,11 +612,11 @@ export function Pay() {
 						<div className="field-head">
 							<span>Amount</span>
 							{!checkout && <button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => setAmountText(amountInputText(payMax, meta.decimals))}>
-								Up to {formatLimit(payMax, meta.decimals)} instantly
+								First hop up to {formatLimit(payMax, meta.decimals)}
 							</button>}
 						</div>
 						<div className="field-row">
-							<input className="input big" readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
+							<input className="input big" aria-label="Amount" readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
 							{checkout ? <span className="pill"><TokenIcon tokenId={tokenId} />{meta.symbol}</span> : <TokenPicker
 								tokenId={tokenId}
 								onChange={id => {
@@ -548,16 +625,7 @@ export function Pay() {
 								}}
 							/>}
 						</div>
-						{!checkout && parsedAmount && hopAccount && hopToken ? (
-							<div style={{ marginTop: 6 }}>
-								<div className="dcap" style={{ margin: '6px 0 5px' }}>
-									<span>Account with {hopAccount.label}</span>
-									<span>{formatMoney(hopToken.signed, meta.decimals)}</span>
-								</div>
-								<DeltaBar derived={hopToken.derived} tokenId={tokenId} />
-								<DeltaCaption derived={hopToken.derived} format={value => formatLimit(value, meta.decimals)} />
-							</div>
-						) : null}
+
 					</div>
 
 					{(!meta.verified || (checkout && !parsedAmount)) && (
@@ -570,128 +638,28 @@ export function Pay() {
 							Enter a positive amount.
 						</p>
 					)}
-					{quoting && !routeError && (
-						<p className="faint" style={{ fontSize: 12 }}>
-							Quoting routes…
-						</p>
-					)}
-					{routeError && validTarget && parsedAmount && <p style={{ color: 'var(--dispute)', fontSize: 13 }}>{routeError}</p>}
-					{routes && routes.length > 0 && eligible.length === 0 && (
-						<div className="card tight" style={{ borderColor: 'var(--dispute)' }}>
-							<p style={{ color: 'var(--dispute)', fontSize: 13, margin: '0 0 8px' }}>No route matches this delivery mode.</p>
-							<div className="mode-grid fade-in" role="radiogroup" aria-label="Delivery">
-								{DELIVERY_OPTIONS.map(option => (
-									<button
-										key={option.value}
-										type="button"
-										role="radio"
-										aria-checked={deliveryMode === option.value}
-										className={`mode-card${deliveryMode === option.value ? ' active' : ''}`}
-										onClick={() => setDeliveryMode(option.value)}
-									>
-										<span>{option.label}{option.recommended ? <span className="chip" style={{ marginLeft: 6 }}>Default</span> : null}</span>
-										<span className="d">{option.description}</span>
-									</button>
-								))}
-							</div>
-						</div>
-					)}
-
-					{chosen && (
-						<div className="card tight" data-testid="pay-quote" data-route-path={chosen.path.join(',')}
-							data-latency-ms={timing?.ms ?? ''} data-latency-samples={timing?.samples ?? 0} data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
-							{hopToken ? (
-								<p className="note mobile-only" style={{ margin: '0 0 8px' }}>
-									{hopToken.signed >= chosen.senderAmount
-										? 'Covered by your existing balance'
-										: hopToken.signed > 0n
-											? 'Uses balance + credit line'
-											: 'Uses your credit line · increases what you owe'}
-								</p>
-							) : null}
-							<div className="kv mobile-only">
-								<span className="k">Route</span>
-								<span className="hops">
-									{chosen.path.map((hop, index) => (
-										<span key={`${hop}-${index}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-											{index > 0 ? <Icon name="arrow" size={12} /> : null}
-											<span className={`hop${hop === self ? ' me' : ''}`}>{nameOf(hop)}</span>
-										</span>
-									))}
-								</span>
-							</div>
-							<div className="kv">
-								<span className="k">Fee</span>
-								<span className={`v ${chosen.totalFee === 0n ? 'st-settled' : 'num'}`} title={`${amountInputText(chosen.totalFee, meta.decimals)} ${meta.symbol}`}>
-									{feeText(tokenId, chosen.totalFee)}
-								</span>
-							</div>
-							{!checkout && <div className="kv">
-								<span className="k">Delivery</span>
-								<span className="v">
-									{DELIVERY_OPTIONS.find(option => option.value === deliveryMode)?.label}
-									<button type="button" className="btn quiet" style={{ marginLeft: 8 }} onClick={() => setModeOpen(value => !value)}>
-										Change
-									</button>
-								</span>
-							</div>}
-							{!checkout && modeOpen && (
-								<div className="mode-grid fade-in" role="radiogroup" aria-label="Delivery" style={{ padding: '6px 0 10px' }}>
-									{DELIVERY_OPTIONS.map(option => (
-										<button
-											key={option.value}
-											type="button"
-											role="radio"
-											aria-checked={deliveryMode === option.value}
-											className={`mode-card${deliveryMode === option.value ? ' active' : ''}`}
-											onClick={() => setDeliveryMode(option.value)}
-										>
-											<span>
-												{option.label}
-												{option.recommended ? (
-													<span className="chip" style={{ marginLeft: 6 }}>
-														Default
-													</span>
-												) : null}
+					{!checkout && (
+						<fieldset className="pay-delivery">
+							<legend>Delivery</legend>
+							<div className="pay-methods">
+								{DELIVERY_OPTIONS.map(option => {
+									const active = deliveryMode === option.value;
+									const available = !routes || eligibleRoutes(routes, option.value).length > 0;
+									return (
+										<label key={option.value} className="pay-method">
+											<input type="radio" name="delivery" value={option.value} checked={active}
+												disabled={sending || (!available && !active)} onChange={() => setDeliveryMode(option.value)} />
+											<Icon name={deliveryIcons[option.value]} size={18} />
+											<span><strong>{option.label}</strong>
+												<small>{available ? option.description : 'No matching route'}</small>
 											</span>
-											<span className="d">{option.description}</span>
-										</button>
-									))}
-								</div>
-							)}
-							<PaymentRoutes
-								routes={usable}
-								timings={timings}
-								selected={selected}
-								manual={Boolean(manualPath)}
-								manualUnavailable={manualUnavailable}
-								onSelect={setManualPath}
-								decimals={meta.decimals}
-								self={self}
-								nameOf={nameOf}
-								instant={deliveryMode === 'instant'}
-								sending={sending}
-							/>
-						</div>
+											<span className="pay-check">{active && <Icon name="check" size={12} />}</span>
+										</label>
+									);
+								})}
+							</div>
+						</fieldset>
 					)}
-					{modeError && <p style={{ color: 'var(--dispute)', fontSize: 12.5 }}>{modeError}</p>}
-					{validTarget && parsedAmount && !quoting && !enoughCapacity ? (
-						<PaymentTopUp
-							key={`${self}:${target}:${tokenId}`}
-							wallet={wallet}
-							draft={{
-								entityId: self,
-								to: target,
-								amount: amountInputText(parsedAmount, meta.decimals),
-								tokenId,
-								description,
-								deliveryMode,
-							}}
-							requiredAmount={chosen?.senderAmount ?? parsedAmount}
-							routeAccount={hopAccount}
-						/>
-					) : null}
-
 					{!checkout && <button type="button" className="btn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setNoteOpen(value => !value)}>
 						{noteOpen ? 'Note' : 'Add a note'} <Icon name={noteOpen ? 'chevronDown' : 'chevronRight'} size={13} />
 					</button>}
@@ -709,12 +677,50 @@ export function Pay() {
 							}} placeholder="What is this for?" data-testid="pay-note" />
 						</div>
 					)}
-
+				</div>
+				<div className="pay-review">
+					<div className="card pay-routes">
+						<PaymentRoutes testStack={testnet ? invoiceIdentity : ''} tokenId={tokenId} local={local} revision={revision}
+							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
+							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
+							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
+						{!usable.length && (
+							<p className="note pay-empty" role="status">
+								{!validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
+									: routeError || (quoting ? 'Finding routes…'
+										: routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
+											: 'No route has enough available balance and credit for this payment.')}
+							</p>
+						)}
+						{routes && quote && usable.length > 0 && (
+							<p className="note pay-stamp">Quoted {quote.at.toLocaleTimeString()} · Capacity can change.</p>
+						)}
+					</div>
+					{modeError && <p role="alert" className="note">{modeError}</p>}
+					{validTarget && parsedAmount && !quoting && !enoughCapacity && !manualUnavailable && !(routes?.length && !eligible.length) ? (
+						<PaymentTopUp
+							wallet={wallet} selectedId={fundingAccount} setSelectedId={setFundingAccount}
+							draft={{ entityId: self, to: target, amount: amountInputText(parsedAmount, meta.decimals), tokenId, description, deliveryMode }}
+							requiredAmount={chosen?.senderAmount ?? parsedAmount} routeAccount={hopAccount}
+						/>
+					) : null}
+					{chosen && (
+						<div className="pay-total" data-testid="pay-quote" data-route-path={chosen.path.join(',')}
+							data-latency-ms={timing?.ms ?? ''} data-latency-samples={timing?.samples ?? 0}
+							data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
+							<div><span>Recipient gets</span><span>{exact(chosen.recipientAmount)}</span></div>
+							<div><span>Route fee</span><span>{exact(chosen.totalFee)}</span></div>
+							<div><strong>You pay</strong><strong>{exact(chosen.senderAmount)}</strong></div>
+							{hopToken && hopToken.signed < chosen.senderAmount && <p className="note">
+								This payment uses your credit line with {nameOf(chosen.path[1] ?? target)}.
+							</p>}
+						</div>
+					)}
 					{isLargePay && chosen && parsedAmount ? (
 						<HoldConfirmButton
 							key={`${chosenPath}:${chosen.senderAmount}:${description}`}
 							holdMs={900}
-							className="btn primary"
+							className="btn primary pay-submit"
 							testId="pay-submit"
 							disabled={!canPay}
 							holdingLabel={`Holding · ${payLabel}`}
@@ -737,7 +743,7 @@ export function Pay() {
 					) : (
 						<button
 							type="button"
-							className="btn primary"
+							className="btn primary pay-submit"
 							data-testid="pay-submit"
 							disabled={!canPay}
 							onClick={() => void send()}
@@ -747,100 +753,10 @@ export function Pay() {
 						</button>
 					)}
 				</div>
-
-				<div className="aside desktop-only">
-					{chosen ? (
-						<div className="card">
-							<h3 className="caps">Route</h3>
-							<div className="tl">
-								{chosen.path.map((hop, index) => {
-									// pathfinding puts the forwarding fee on the edge leaving the node that charges it.
-									const fee = chosen.hops[index]?.fee ?? 0n;
-									return (
-										<div key={`${hop}-${index}`} className="ev done">
-											<div className="t">
-												{nameOf(hop)}
-												{wallet.hubs.has(hop) ? <span className="chip hub">hub</span> : null}
-											</div>
-											<div className="s">
-												{index === 0
-													? wallet.jurisdiction || 'sender'
-													: index === chosen.path.length - 1
-														? shortId(hop, 10, 6)
-														: `forwards the payment · fee ${feeText(tokenId, fee)}`}
-											</div>
-										</div>
-									);
-								})}
-							</div>
-						</div>
-					) : null}
-					{hopAccount && hopToken && chosen ? <BeforeAfter account={hopAccount} tokenId={tokenId} senderAmount={chosen.senderAmount} /> : null}
-				</div>
 			</div>
 
+			{demo && vpn && <DemoVpn onClose={() => setVpn(false)} />}
 			{scanning && <ScanSheet onClose={() => setScanning(false)} onDecode={onScan} />}
-		</div>
-	);
-}
-
-/**
- * The account with the first hop before and after this payment. "After" is the
- * canonical deriveDelta over the same delta with Δ moved by the sender debit, so
- * the user sees which components the payment consumes.
- */
-function BeforeAfter({ account, tokenId, senderAmount }: { account: AccountView; tokenId: number; senderAmount: bigint }) {
-	const xln = peekXLN();
-	const token = account.tokens.find(entry => entry.tokenId === tokenId);
-	if (!xln || !token) return null;
-	const meta = getTokenMeta(tokenId);
-	const money = (value: bigint): string => formatMoney(value, meta.decimals);
-	const shifted = { ...token.delta, offdelta: token.delta.offdelta + (account.isLeft ? -senderAmount : senderAmount) };
-	let after;
-	try {
-		after = xln.deriveDelta(shifted, account.isLeft);
-	} catch {
-		return null;
-	}
-	const signedAfter = accountNetBalance(after);
-	const collateralUsed = token.derived.outCollateral - after.outCollateral;
-	const creditUsed = token.derived.outOwnCredit - after.outOwnCredit;
-	const debtNetted = token.derived.outPeerCredit - after.outPeerCredit;
-	const parts = [
-		debtNetted > 0n ? `${money(debtNetted)} nets what ${account.label} owes you` : '',
-		collateralUsed > 0n ? `${money(collateralUsed)} is covered by collateral` : '',
-		creditUsed > 0n ? `${money(creditUsed)} goes on your credit line of ${money(token.derived.ownCreditLimit)}` : '',
-	].filter(Boolean);
-	return (
-		<div className="card">
-			<h3 className="caps">Your account with {account.label}</h3>
-			<div className="kv" style={{ paddingTop: 0 }}>
-				<span className="k">Before</span>
-				<span className="v num">
-					{money(token.signed)}{' '}
-					<span className="muted" style={{ fontWeight: 400 }}>
-						{token.signed >= 0n ? 'owes you' : 'you owe'}
-					</span>
-				</span>
-			</div>
-			<DeltaBar derived={token.derived} tokenId={tokenId} />
-			<DeltaCaption derived={token.derived} format={value => formatLimit(value, meta.decimals)} />
-			<div className="kv" style={{ marginTop: 14 }}>
-				<span className="k">After</span>
-				<span className="v num">
-					{money(signedAfter)}{' '}
-					<span className="muted" style={{ fontWeight: 400 }}>
-						{signedAfter >= 0n ? 'owes you' : 'you owe'}
-					</span>
-				</span>
-			</div>
-			<DeltaBar derived={after} tokenId={tokenId} />
-			<DeltaCaption derived={after} format={value => formatLimit(value, meta.decimals)} />
-			{parts.length > 0 ? (
-				<p className="note" style={{ marginTop: 14 }}>
-					{parts.join('. ')}. Nothing moves in the Jurisdiction.
-				</p>
-			) : null}
 		</div>
 	);
 }

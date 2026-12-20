@@ -76,6 +76,8 @@ export type RuntimeAdapterReadQuery = {
   eventNames?: string[] | string;
   sourceEntityId?: string;
   targetEntityId?: string;
+  /** Payment quote only. Local consults the Runtime's current graph without querying peers. */
+  discovery?: 'relay' | 'local';
   tokenId?: number;
   amount?: string;
   /** Read-only funding quote: relax only this first Account capacity. */

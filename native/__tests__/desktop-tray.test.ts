@@ -32,12 +32,12 @@ test('only a single absolute nonnegative safe integer can replace the unread cou
 });
 
 test('a stopped wallet takes priority over a pending payment notification until reopened', () => {
-	expect(trayStatus(2, false).title).toBe('XLN · 2');
+	expect(trayStatus(2, false).title).toBe('2');
 	const stopped = trayStatus(2, true);
-	expect(stopped.title).toBe('XLN · stopped');
+	expect(stopped.title).toBe('stopped');
 	expect(stopped.hint).toContain('unlock');
 	expect(stopped.payload).toBeNull();
-	expect(trayStatus(0, false)).toEqual({ title: 'XLN', hint: 'Open XLN', payload: null });
+	expect(trayStatus(0, false)).toEqual({ title: '', hint: 'Open XLN', payload: null });
 });
 
 test('quit needs one explicit confirmation, cancel preserves the wallet, OS shutdown takes priority', () => {

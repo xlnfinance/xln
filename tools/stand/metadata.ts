@@ -9,6 +9,19 @@ const native = dlopen(library, {
   flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
 });
 
+export const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'EPERM') return true;
+      if (error.code === 'ESRCH') return false;
+    }
+    throw error;
+  }
+};
+
 /** Serialize metadata changes, including reaping and publication. Never unlink
  * this inode: replacing it would let two callers lock different files. The OS
  * drops the advisory lock when a crashed process closes its descriptors. */

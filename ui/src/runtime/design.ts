@@ -23,18 +23,18 @@ export type DesignPrefs = {
 
 export const DESIGN_KEY = 'xln-ui-design';
 
-export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'sage', accentHex: '#0c5c3e', numbers: 'sans', risk: 'violet' };
+export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'mono', accentHex: '#0c5c3e', numbers: 'sans', risk: 'violet' };
 
 export const MATERIALS: Array<{ id: Material; title: string; hint: string }> = [
-	{ id: 'obsidian', title: 'Institutional', hint: 'Archival paper and crisp obsidian ink with forest emerald primary.' },
+	{ id: 'obsidian', title: 'Institutional', hint: 'Black and white on neutral glass.' },
 	{ id: 'bank', title: 'Private bank', hint: 'Warm linen paper and charcoal ledger contrast.' },
 	{ id: 'terminal', title: 'Terminal', hint: 'Graphite, phosphor green, numbers in mono everywhere.' },
 ];
 
 export const ACCENTS: Array<{ id: Accent; title: string; hint: string; swatch: string }> = [
-	{ id: 'sage', title: 'Forest Emerald', hint: 'Signature institutional emerald with high-contrast slate pairing.', swatch: '#0c5c3e' },
+	{ id: 'sage', title: 'Forest Emerald', hint: 'Deep green buttons and links.', swatch: '#0c5c3e' },
 	{ id: 'indigo', title: 'Indigo', hint: 'Buttons, links and the active tab in one calm indigo.', swatch: '#635bff' },
-	{ id: 'mono', title: 'Monochrome', hint: 'Ink on ink. The only colors left are the money.', swatch: '#0f1720' },
+	{ id: 'mono', title: 'Monochrome', hint: 'Black in light mode, white in dark mode.', swatch: '#0f1720' },
 	{ id: 'brass', title: 'Brass', hint: 'Muted reserve gold. Restrained metal accent.', swatch: '#c9a962' },
 	{ id: 'custom', title: 'Custom', hint: 'Any hex you like.', swatch: '' },
 ];

@@ -12,6 +12,7 @@ import './styles/fintech.css';
 import './styles/tour.css';
 import './styles/liquid-glass.css';
 import '@xln/frontend/lib/wallet-shells/skin.css';
+import '../ui2/ledger.css';
 
 export function mountWallet(shell: string, presentation?: WalletPresentation, basename = import.meta.env.BASE_URL): void {
   document.documentElement.dataset['walletShell'] = shell;

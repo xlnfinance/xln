@@ -105,7 +105,7 @@ export default defineConfig(({ command, mode }) => {
 				: {}),
 			fs: {
 				// brainvault workers, runtime types and shared frontend logic live one level up.
-				allow: ['..', ...(mode === 'ui2' ? [fileURLToPath(new URL('../frontend/static/img/dollar.jpg', import.meta.url))] : [])],
+				allow: ['..', fileURLToPath(new URL('../frontend/static/img/dollar.jpg', import.meta.url))],
 			},
 		},
 		preview: {

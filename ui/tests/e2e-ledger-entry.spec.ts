@@ -87,7 +87,7 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
     });
 
     await test.step('Sender pays 20 USDC with zero fee and receives a paid receipt', async () => {
-      await expect(sender.getByRole('button', { name: 'Up to 50.00 instantly' })).toBeVisible({ timeout: 25_000 });
+      await expect(sender.getByRole('button', { name: 'First hop up to 50.00' })).toBeVisible({ timeout: 25_000 });
       const quote = sender.getByTestId('pay-quote');
       await expect(quote).toHaveAttribute('data-route-path', new RegExp('^' + senderId + ',' + recipientId + '$', 'i'), { timeout: 25_000 });
       await recipientCpu.send('Emulation.setCPUThrottlingRate', { rate: 1 });

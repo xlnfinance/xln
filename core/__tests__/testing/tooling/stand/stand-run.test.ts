@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acquireStandLock, readStandLockHolder, standLockRoot } from '../../../../../tools/stand-lock';
+import {
+  acquireStandLock, readStandLockHolder, releaseStandLock, standLockRoot, standLockStatus,
+} from '../../../../../tools/stand-lock';
 import { runStandChild } from '../../../../../tools/stand/run';
 import { safeStringify } from '../../../../protocol/serialization';
 
@@ -46,7 +48,9 @@ test('independent competing processes never overlap slot ownership', async () =>
     await Bun.sleep(10);
     appendFileSync(${safeStringify(events)},'end '+process.pid+'\\n');
     releaseStandLock(grant);`;
-  const children = Array.from({ length: 12 }, () => Bun.spawn([process.execPath, '-e', source], { stdout: 'ignore', stderr: 'inherit' }));
+  const children = Array.from({ length: 12 }, (_, index) => Bun.spawn([process.execPath, '-e', source], {
+    env: { ...process.env, XLN_STAND_AGENT: `racer-${index}` }, stdout: 'ignore', stderr: 'inherit',
+  }));
   try {
     expect(await Promise.all(children.map(child => child.exited))).toEqual(Array(12).fill(0));
     const rows = readFileSync(events, 'utf8').trim().split('\n');
@@ -58,6 +62,31 @@ test('independent competing processes never overlap slot ownership', async () =>
   } finally {
     for (const child of children) if (child.exitCode === null) child.kill();
     await Promise.all(children.map(child => child.exited));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a waiter killed before its turn cannot hold up the next agent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-stand-dead-waiter-'));
+  const grant = await acquireStandLock({ root, reason: 'running', waitMs: 0 });
+  const modulePath = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const child = Bun.spawn([process.execPath, '-e', `
+    import {acquireStandLock} from ${safeStringify(modulePath)};
+    await acquireStandLock({root:${safeStringify(root)},reason:'waiting',waitMs:10000});
+  `], { env: { ...process.env, XLN_STAND_AGENT: 'waiting-child' }, stdout: 'ignore', stderr: 'inherit' });
+  try {
+    const deadline = Date.now() + 2_000;
+    while (!standLockStatus(root).includes('waiters=1') && Date.now() < deadline) await Bun.sleep(10);
+    expect(standLockStatus(root)).toContain('waiter-1 agent=waiting-child');
+    child.kill('SIGKILL');
+    await child.exited;
+    releaseStandLock(grant);
+    const next = await acquireStandLock({ root, reason: 'next', waitMs: 0 });
+    expect(standLockStatus(root)).toContain('waiters=0');
+    releaseStandLock(next);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await child.exited;
     rmSync(root, { recursive: true, force: true });
   }
 });

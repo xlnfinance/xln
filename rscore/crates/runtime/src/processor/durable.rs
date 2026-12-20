@@ -1067,9 +1067,20 @@ impl DurableRuntimeProcessor {
             // This FIFO read waits behind the prior commit without consuming
             // its completion report; process_with must still account for that
             // height exactly once when it drains the existing pipeline handle.
-            let previous = self.committer_call(|reply| {
+            let previous = match self.committer_call(|reply| {
                 CommitterCommand::ReadDurableFrame(previous_height, reply)
-            })??;
+            })? {
+                Err(DurableRuntimeProcessorError::Poisoned) => {
+                    // The failed commit precedes this read in the FIFO. Report its
+                    // original error without consuming successful replay results.
+                    let error = self
+                        .drain_in_flight(true)
+                        .err()
+                        .unwrap_or(DurableRuntimeProcessorError::Poisoned);
+                    return self.fail_stop(error);
+                }
+                result => result?,
+            };
             select_retained_replay_outbox(height, &previous, recorded_outbox)
                 .map_err(DurableRuntimeProcessorError::Projection)?
         } else {
@@ -1149,8 +1160,9 @@ impl DurableRuntimeProcessor {
                     barrier_wait_for_previous_commit = profiled_elapsed(wait_started);
                     drained = outcome;
                 }
-                Err(DurableRuntimeProcessorError::Transport(error)) => {
-                    deferred_publication = Some(DurableRuntimeProcessorError::Transport(error));
+                // Exact replay validates the durable outbox and never retries a socket.
+                Err(error @ DurableRuntimeProcessorError::Transport(_)) if !exact_replay => {
+                    deferred_publication = Some(error);
                 }
                 Err(error) => return self.fail_stop(error),
             }

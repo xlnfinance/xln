@@ -28,6 +28,9 @@ const candidateLog = createStructuredLogger('entity.account.candidate');
 export type AccountValueHash = (account: AccountReplica) => string;
 export type EntityAccountDirtyMutation = RadixFoldMutation<string, AccountReplica>;
 
+const compareAccountKeys = (left: EntityAccountDirtyMutation, right: EntityAccountDirtyMutation): number =>
+  left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+
 const ACCOUNT_RADIX = 16 as const;
 const ZERO_VALUE_HASH = `0x${'00'.repeat(32)}`;
 
@@ -205,17 +208,15 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
   foldDirty(
     mutations: Iterable<EntityAccountDirtyMutation>,
     reset = false,
-    seal = true,
   ): PersistentEntityAccountMap {
     const last = new Map<string, EntityAccountDirtyMutation>();
     for (const mutation of mutations) {
-      const entityId = mutation.key.trim().toLowerCase();
+      const entityId = normalizeAccountKey(mutation.key);
       last.set(entityId, mutation.kind === 'put'
         ? { kind: 'put', key: entityId, value: mutation.value }
         : { kind: 'delete', key: entityId });
     }
-    const ordered = [...last.values()].sort((left, right) =>
-      left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+    const ordered = [...last.values()].sort(compareAccountKeys);
     countOp('entity.accounts.foldDirty', ordered.length);
     const workBase = reset ? this.#work.emptied() : this.#work;
     let counts = reset ? emptyWorkCounts() : this.#workCounts;
@@ -225,6 +226,7 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
       const next = mutation.kind === 'put'
         ? classifyAccountWork(this.#ownerEntityId, mutation.key, mutation.value)
         : 0;
+      if ((previous ?? 0) === next) continue;
       workMutations.push(next === 0
         ? { kind: 'delete', key: mutation.key }
         : { kind: 'put', key: mutation.key, value: next });
@@ -235,15 +237,25 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
       };
     }
     return new PersistentEntityAccountMap(
-      // A snapshot fold hashes live shells without freezing them: the frame
-      // still attaches Hanko witnesses (local, uncommitted fields) after the
-      // state root, and any committed write drops the snapshot anyway.
-      this.#values.foldMutations(ordered, reset, seal ? undefined : value => value),
+      this.#values.foldMutations(ordered, reset),
       this.#work.foldMutations(workMutations, reset),
       counts,
       this.#ownerEntityId,
       this.#valueHash,
     );
+  }
+
+  /**
+   * Candidate keys are normalized and unique. Keep validation in commit order
+   * even for discarded previews, without building a temporary scheduler index.
+   */
+  previewRoot(mutations: EntityAccountDirtyMutation[], reset: boolean): string {
+    for (const mutation of mutations.sort(compareAccountKeys)) {
+      accountKeyBytes(mutation.key);
+      if (mutation.kind === 'put') classifyAccountWork(this.#ownerEntityId, mutation.key, mutation.value);
+    }
+    // Hanko witnesses still need writable shells after the root is signed.
+    return this.#values.foldMutations(mutations, reset, value => value).rootHash();
   }
 
   emptied(): PersistentEntityAccountMap {
@@ -345,11 +357,9 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   readonly #deleted = new Set<string>();
   #cleared = false;
   #active = true;
-  // Projection of the current shells; every write boundary drops it. Hashing
-  // the same candidate twice per frame (commitments + seal) must not re-hash
-  // every dirty Account leaf.
+  // Every write boundary drops both the sealed snapshot and the live root.
   #projection: PersistentEntityAccountMap | undefined;
-  #hashProjection: PersistentEntityAccountMap | undefined;
+  #previewRoot: string | undefined;
   // Operational conflict clock for speculative Account-machine jobs. It is
   // deliberately outside committed state: worker completion order must never
   // affect Entity bytes, while every claimed/replaced Account invalidates a
@@ -381,10 +391,8 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   }
 
   getForWrite(entityId: string): AccountReplica | undefined {
-    this.#requireActive();
+    this.dropCachedProjection();
     const key = normalizeAccountKey(entityId);
-    this.#projection = undefined;
-    this.#hashProjection = undefined;
     // A leaf the engine computed certifies bytes this caller is about to
     // change. Drop it here, at the one boundary every write passes through.
     forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
@@ -418,10 +426,8 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   }
 
   set(entityId: string, account: AccountReplica): this {
-    this.#requireActive();
+    this.dropCachedProjection();
     const key = normalizeAccountKey(entityId);
-    this.#projection = undefined;
-    this.#hashProjection = undefined;
     forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
     this.#deleted.delete(key);
     this.#shells.set(key, account);
@@ -431,11 +437,9 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   }
 
   delete(entityId: string): boolean {
-    this.#requireActive();
+    this.dropCachedProjection();
     const key = normalizeAccountKey(entityId);
     forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
-    this.#projection = undefined;
-    this.#hashProjection = undefined;
     const existed = this.has(key);
     this.#shells.delete(key);
     if (!this.#cleared && this.#base.has(key)) this.#deleted.add(key);
@@ -444,9 +448,7 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   }
 
   clear(): void {
-    this.#requireActive();
-    this.#projection = undefined;
-    this.#hashProjection = undefined;
+    this.dropCachedProjection();
     this.#shells.clear();
     this.#deleted.clear();
     this.#cleared = true;
@@ -487,21 +489,17 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
     for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
   }
 
-  /**
-   * Root of the live overlay. Folds the live shells without forking or
-   * freezing them; every committed write below drops this projection, so a
-   * cached leaf hash can never outlive the bytes it certified.
-   */
+  /** Keep only the digest until the next write. */
   rootHash(): string {
     this.#requireActive();
-    this.#hashProjection ??= this.#project('hash');
-    return this.#hashProjection.rootHash();
+    this.#previewRoot ??= this.#base.previewRoot(this.#mutations('hash'), this.#cleared);
+    return this.#previewRoot;
   }
 
   /** Sealed fold of the live shells for a nested candidate base. */
   snapshotCandidate(): PersistentEntityAccountMap {
     this.#requireActive();
-    this.#projection ??= this.#project('final');
+    this.#projection ??= this.#project();
     return this.#projection;
   }
 
@@ -509,7 +507,7 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   dropCachedProjection(): void {
     this.#requireActive();
     this.#projection = undefined;
-    this.#hashProjection = undefined;
+    this.#previewRoot = undefined;
   }
 
   getCertifiedBase(entityId: string): AccountReplica | undefined {
@@ -520,7 +518,7 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   sealCandidate(): PersistentEntityAccountMap {
     // Fold dirty Account shells into the Patricia base. Hash stays lazy until
     // `.hash` / `rootHash()` is read at the Entity state-root boundary.
-    const committed = this.#projection ?? this.#project('final');
+    const committed = this.#projection ?? this.#project();
     this.#active = false;
     candidateLog.debug('candidate.sealed', {
       base: this.#base.size,
@@ -590,9 +588,12 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
     };
   }
 
-  #project(mode: 'hash' | 'final'): PersistentEntityAccountMap {
+  #project(): PersistentEntityAccountMap {
     this.#requireActive();
-    // foldDirty sorts the combined set after normalizing the keys.
+    return this.#base.foldDirty(this.#mutations('final'), this.#cleared);
+  }
+
+  #mutations(mode: 'hash' | 'final'): EntityAccountDirtyMutation[] {
     const mutations: EntityAccountDirtyMutation[] = [];
     for (const key of this.#deleted) mutations.push({ kind: 'delete', key });
     for (const [entityId, account] of this.#shells) {
@@ -602,7 +603,7 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
     observePerfCount('entity.accountProjection.mutations', mutations.length);
     observePerfCount(`entity.accountProjection.${mode}`);
     countOp(`entity.accountProjection.${mode}`, mutations.length);
-    return this.#base.foldDirty(mutations, this.#cleared, mode !== 'hash');
+    return mutations;
   }
 
   #requireActive(): void {

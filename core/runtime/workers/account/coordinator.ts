@@ -37,7 +37,7 @@ import {
   paybookPhysicalSlot,
   type BookIntentSlot,
 } from '../../../entity/books/book-intents';
-import type { EntityState, PaybookEntry } from '../../../entity/types';
+import type { EntityState } from '../../../entity/types';
 import {
   aggregateWorkerPhaseResults,
   type ExpectedWorkerEffect,
@@ -412,27 +412,13 @@ export class TsAccountWorkerCoordinator {
       }
       const activePhysicalSlots = intentsBySlot.flatMap((intents, physicalSlot) =>
         intents.length === 0 ? [] : [physicalSlot]);
-      const entriesBySlot = Array.from(
-        { length: PAYBOOK_PHYSICAL_SLOT_COUNT },
-        () => [] as Array<readonly [string, PaybookEntry]>,
-      );
       const activeSet = new Set(activePhysicalSlots);
-      for (const [hashlock, entry] of state.paybook.entries) {
-        const physicalSlot = paybookPhysicalSlot(hashlock);
-        if (activeSet.has(physicalSlot)) entriesBySlot[physicalSlot]?.push([hashlock, entry]);
-      }
       const buckets = Array.from({ length: this.#workerCount }, () => [] as TsBookWorkerPayload['slots'][number][]);
       activePhysicalSlots.forEach((physicalSlot, activeIndex) => {
         const bucket = buckets[activeIndex % this.#workerCount];
         const intents = intentsBySlot[physicalSlot];
-        const entries = entriesBySlot[physicalSlot];
-        if (!bucket || !intents || !entries) throw new Error(`TS_BOOK_WORKER_BUCKET_MISSING:${physicalSlot}`);
-        bucket.push({
-          physicalSlot,
-          entries,
-          intents,
-          ...(physicalSlot === 0 ? { feesEarned: state.paybook.feesEarned } : {}),
-        });
+        if (!bucket || !intents) throw new Error(`TS_BOOK_WORKER_BUCKET_MISSING:${physicalSlot}`);
+        bucket.push({ physicalSlot, intents });
       });
       const pending = buckets.flatMap((workerSlots, workerIndex) => {
         if (workerSlots.length === 0) return [];
@@ -454,13 +440,11 @@ export class TsAccountWorkerCoordinator {
       }
       const missing = activePhysicalSlots.find(physicalSlot => fixedResults[physicalSlot] === undefined);
       if (missing !== undefined) throw new Error(`TS_BOOK_WORKER_RESULT_MISSING:${missing}`);
-      for (const hashlock of [...state.paybook.entries.keys()]) {
-        if (activeSet.has(paybookPhysicalSlot(hashlock))) state.paybook.entries.delete(hashlock);
-      }
       for (const physicalSlot of activePhysicalSlots) {
         const result = fixedResults[physicalSlot];
         if (!result) throw new Error(`TS_BOOK_WORKER_RESULT_MISSING:${physicalSlot}`);
-        for (const [hashlock, entry] of result.entries) state.paybook.entries.set(hashlock, entry);
+        for (const hashlock of result.deletes) state.paybook.entries.delete(hashlock);
+        for (const [hashlock, entry] of result.puts) state.paybook.entries.set(hashlock, entry);
         if (result.feesEarned !== undefined) state.paybook.feesEarned = result.feesEarned;
       }
       return { activeSlots: activePhysicalSlots.length, workers: responses.length };

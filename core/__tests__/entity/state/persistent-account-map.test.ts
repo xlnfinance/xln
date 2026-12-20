@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import type { AccountReplica } from '../../../types/account';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
+import { createDefaultDelta } from '../../../account/state/delta';
+import { ACCOUNT_WORK_REBALANCE } from '../../../entity/account/account-work-flags';
 import {
   PersistentAccountStateMap,
   requirePersistentAccountStateMap,
@@ -20,8 +22,8 @@ const id = (suffix: string): string => `0x${suffix.padStart(64, '0')}`;
 const LEFT = id('11');
 const RIGHT = id('22');
 
-const productionAccount = (): AccountReplica => {
-  const replica = makeAccount(LEFT, RIGHT);
+const productionAccount = (peer = RIGHT): AccountReplica => {
+  const replica = makeAccount(LEFT, peer);
   replica.pendingWithdrawals = PersistentAccountStateMap.fromEntries(
     'pendingWithdrawals',
     replica.pendingWithdrawals,
@@ -134,7 +136,7 @@ describe('PersistentEntityAccountMap', () => {
     expect(committed.rootHash()).not.toBe(base.rootHash());
   });
 
-  test('size does not hash; rootHash hashes only the dirty Account and seal reuses that projection', () => {
+  test('repeated previews hash the dirty Account once and sealing stays lazy', () => {
     const alice = id('1');
     let hashes = 0;
     const countedHash = (value: AccountReplica): string => {
@@ -148,11 +150,60 @@ describe('PersistentEntityAccountMap', () => {
 
     expect(overlay.size).toBe(1);
     expect(hashes).toBe(0);
-    overlay.rootHash();
+    const preview = overlay.rootHash();
+    expect(overlay.rootHash()).toBe(preview);
     expect(hashes).toBe(1);
-    // No write after the hash: seal commits the already hashed projection.
-    overlay.sealCandidate();
+    const sealed = overlay.sealCandidate();
     expect(hashes).toBe(1);
+    expect(sealed.rootHash()).toBe(preview);
+  });
+
+  test('dirty roots survive key normalization and agree with snapshots across deletion and reset', () => {
+    const peer = id('af');
+    const mixed = ` ${peer.toUpperCase()} `;
+    const base = PersistentEntityAccountMap.empty(LEFT, computeEntityAccountValueHash)
+      .updated(RIGHT, productionAccount());
+    const overlay = new EntityAccountCandidateMap(base);
+    const original = overlay.rootHash();
+    overlay.set(mixed, productionAccount(peer));
+    expect(overlay.rootHash()).not.toBe(original);
+    overlay.delete(RIGHT);
+    const single = overlay.rootHash();
+    expect(single).toBe(base.emptied().updated(peer, productionAccount(peer)).rootHash());
+
+    const shell = overlay.getForWrite(peer);
+    if (!shell) throw new Error('TEST_WRITE_SHELL_MISSING');
+    shell.currentHeight += 1;
+    expect(overlay.rootHash()).not.toBe(single);
+    shell.currentHeight -= 1;
+    overlay.dropCachedProjection();
+    expect(overlay.rootHash()).toBe(single);
+    expect(overlay.snapshotCandidate().rootHash()).toBe(single);
+
+    overlay.clear();
+    expect(overlay.rootHash()).toBe(base.emptied().rootHash());
+    const replacement = productionAccount(peer);
+    replacement.state.requestedRebalance = requirePersistentAccountStateMap(
+      replacement.state.requestedRebalance, 'requestedRebalance',
+    ).updated(1, 10n);
+    overlay.set(mixed, replacement);
+    const preview = overlay.rootHash();
+    const sealed = overlay.sealCandidate();
+    expect(sealed.rootHash()).toBe(preview);
+    expect([...sealed.workKeys(ACCOUNT_WORK_REBALANCE)]).toEqual([peer]);
+    expect(base.rootHash()).toBe(original);
+  });
+
+  test('a discarded preview checks scheduler inputs in the same order as sealing', () => {
+    const overlay = new EntityAccountCandidateMap(PersistentEntityAccountMap.empty(LEFT, computeEntityAccountValueHash));
+    for (const [peer, invalid] of [[id('af'), 65_537], [RIGHT, 65_536]] as const) {
+      const replica = productionAccount(peer);
+      replica.state.deltas = requirePersistentAccountStateMap(replica.state.deltas, 'deltas')
+        .updated(invalid, createDefaultDelta(invalid));
+      overlay.set(peer, replica);
+    }
+    expect(() => overlay.rootHash()).toThrow('ACCOUNT_TX_TOKEN_ID_INVALID:65536');
+    expect(() => overlay.sealCandidate()).toThrow('ACCOUNT_TX_TOKEN_ID_INVALID:65536');
   });
 
   test('post-witness snapshot is reused on seal and invalidated on the next write', () => {
@@ -384,11 +435,14 @@ describe('PersistentEntityAccountMap', () => {
     ));
     const shell = overlay.getForWrite(RIGHT);
     if (!shell) throw new Error('TEST_WRITE_SHELL_MISSING');
-    overlay.rootHash();
+    const previous = overlay.rootHash();
     shell.pendingFrame = { ...shell.currentFrame, height: 11, stateHash: `0x${'ab'.repeat(32)}` };
     overlay.dropCachedProjection();
+    const preview = overlay.rootHash();
+    expect(preview).toBe(previous);
     const committed = overlay.sealCandidate();
 
+    expect(committed.rootHash()).toBe(preview);
     expect(committed.get(RIGHT)?.pendingFrame?.height).toBe(11);
     expect(committed.get(RIGHT)?.pendingFrame?.stateHash).toBe(`0x${'ab'.repeat(32)}`);
   });

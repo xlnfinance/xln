@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { safeStringify } from '../../../protocol/serialization';
 import {
   buildPublicHubDiscoveryPayload,
   getDebugEntityEntries,
@@ -6,6 +7,9 @@ import {
   shareHubListing,
 } from '../../../node/orchestrator/hub/public-discovery';
 import { maybeHandleOrchestratorDebugApi } from '../../../node/orchestrator/debug-api';
+import { validateHubHealthPayload } from '../../../node/orchestrator/bootstrap/bootstrap-health-validation';
+import { roundTestnetOffdelta } from '../../../node/orchestrator/mesh/testnet-links';
+import { publicLocalHubHealth } from '../../../node/api/server/health/redaction';
 import type { HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 import { createRelayStore } from '../../../node/network/relay/store';
 import type { Profile } from '../../../entity/profile';
@@ -16,6 +20,7 @@ const TRON_HUB_ID = '0x' + 'bb'.repeat(32);
 
 const makeHubChild = (): HubChild => ({
   name: 'H1',
+  engine: 'typescript',
   region: 'local',
   seed: 'h1-seed',
   authSeed: 'h1-auth',
@@ -78,6 +83,89 @@ const jurisdictionNameOf = (entry: { metadata: Record<string, unknown> }): strin
 };
 
 describe('public discovery', () => {
+  test('rounds offdelta to 100 whole tokens with symmetric ties and exact large integers', () => {
+    for (const decimals of [0, 6, 18]) {
+      const step = 100n * 10n ** BigInt(decimals);
+      const start = step * (1n << 70n);
+      for (const sign of [1n, -1n]) {
+        expect(roundTestnetOffdelta(sign * (start + step / 2n - 1n), decimals)).toBe(sign * start);
+        expect(roundTestnetOffdelta(sign * (start + step / 2n), decimals)).toBe(sign * (start + step));
+      }
+    }
+  });
+
+  test('only matching public operator measurements on the same test stack reach the directory', () => {
+    const left = makeHubChild();
+    const right = makeHubChild();
+    const stackId = 'stack:31337:0x' + '12'.repeat(20);
+    const sample = {
+      stackId, decimals: 6, frameHash: '0x' + '42'.repeat(32), collateral: '150', ondelta: '19',
+      offdelta: '-100000000', asOfMs: 40_000,
+    };
+    for (const [child, id, peer, runtimeId] of [
+      [left, TESTNET_HUB_ID, TRON_HUB_ID, RUNTIME_ID],
+      [right, TRON_HUB_ID, TESTNET_HUB_ID, '0x' + '33'.repeat(20)],
+    ] as const) {
+      const primary = { ...child.lastInfo!.hubEntities![0]!, entityId: id };
+      child.lastInfo = { ...child.lastInfo, entityId: id, runtimeId, hubEntities: [primary] };
+      child.lastHealth = validateHubHealthPayload({
+        ...child.lastHealth, entityId: id, runtimeId, runtime: { halted: false },
+        mesh: { pairs: [{
+          counterpartyId: peer, counterpartyName: 'peer', hasAccount: true, currentHeight: 9, ready: true,
+          pendingFrameHeight: null, pendingFrameHash: null, grantedByMe: child === left ? '2' : '3',
+          grantedByPeer: child === left ? '3' : '2', testnetLink: { ...sample, asOfMs: child === left ? 40_000 : 41_000 },
+        }] },
+      });
+      expect(safeStringify(publicLocalHubHealth(child.lastHealth))).not.toContain('offdelta');
+    }
+    const relayStore = createRelayStore('testnet-links');
+    const list = (serverTime = 42_000) => buildPublicHubDiscoveryPayload({
+      hubChildren: [left, right], relayStore, defaultJurisdiction: null, serverTime,
+    }).hubs.flatMap(hub => hub.links ?? []);
+    const expected = {
+      tokenId: 1, decimals: 6, collateral: '150', ondelta: '19', offdelta: '-100000000',
+      leftCreditLimit: '3', rightCreditLimit: '2', asOfMs: 40_000,
+    };
+    expect(list()).toEqual([
+      { ...expected, counterpartyId: TRON_HUB_ID }, { ...expected, counterpartyId: TESTNET_HUB_ID },
+    ]);
+    const other = structuredClone({ lastInfo: left.lastInfo, lastHealth: left.lastHealth });
+    const third = '0x' + 'c7'.repeat(32);
+    other.lastInfo!.entityId = third;
+    other.lastInfo!.hubEntities![0]!.entityId = third;
+    other.lastHealth!.entityId = third;
+    const pairs = other.lastHealth!.mesh!.pairs!;
+    pairs.push(pairs[0]!);
+    expect(buildPublicHubDiscoveryPayload({
+      hubChildren: [{ ...left, ...other }, left, right], relayStore, defaultJurisdiction: null, serverTime: 42_000,
+    }).hubs.flatMap(hub => hub.links ?? [])).toEqual(list());
+    expect(list(71_000)).toEqual([]);
+    const reverse = right.lastHealth!.mesh!.pairs![0]!;
+    for (const invalid of [
+      { frameHash: '0x' + '00'.repeat(32) }, { stackId: 'stack:1:0x' + '12'.repeat(20) },
+      { decimals: 256 }, { ondelta: '9'.repeat(160) }, { offdelta: '-99999999' }, { leftHold: '7' },
+    ]) {
+      reverse.testnetLink = { ...sample, ...invalid };
+      expect(list()).toEqual([]);
+    }
+    reverse.testnetLink = sample;
+    reverse.currentHeight++;
+    expect(list()).toEqual([]);
+    reverse.currentHeight--;
+    for (const child of [left, right]) {
+      child.lastInfo!.hubEntities![0]!.chainId = 1;
+      child.lastHealth!.mesh!.pairs![0]!.testnetLink = { ...sample, stackId: stackId.replace('31337', '1') };
+      expect(list()).toEqual([]);
+    }
+    for (const child of [left, right]) {
+      child.lastInfo!.hubEntities![0]!.chainId = 31337;
+      child.lastHealth!.mesh!.pairs![0]!.testnetLink = sample;
+    }
+    expect(list()).toHaveLength(2);
+    delete reverse.testnetLink;
+    expect(list()).toEqual([]);
+  });
+
   test('the wallet directory keeps offline hubs visible without advertising them to routing clients', () => {
     const child = makeHubChild();
     child.proc = null;

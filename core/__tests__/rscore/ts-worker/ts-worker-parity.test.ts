@@ -4,6 +4,7 @@ import { replaceLocalDisputeDraft } from '../../../account/consensus/dispute/han
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { createDefaultDelta } from '../../../account/state/delta';
+import { MIN_MULTI_CLAIM_HEX_LENGTH, encodeHankoAbi } from '../../../hanko/abi';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { attachHankoWitnessesToState } from '../../../entity/consensus/input/hanko-witness';
 import { getEntityAccountForWrite, PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
@@ -528,6 +529,10 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       delays,
     });
     const digestHex = `0x${'77'.repeat(32)}`;
+    // The prefilter must admit even two empty ABI claim bodies. Actual Hanko
+    // validation below still requires signed, populated claims.
+    const empty = [parentEntityId, [], [], 0n, 0n, 0n, 0n] as const;
+    expect(encodeHankoAbi([[], '0x', [empty, empty], []]).length).toBe(MIN_MULTI_CLAIM_HEX_LENGTH);
     const nestedHanko = encodeSignedHanko({
       digest: digestHex,
       privateKeys: [ethers.getBytes(childKey)],

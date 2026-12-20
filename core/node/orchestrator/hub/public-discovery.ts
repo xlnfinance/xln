@@ -5,6 +5,7 @@ import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-
 import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
+import { attachTestnetLinks, type PublicTestnetLink } from '../mesh/testnet-links';
 
 export type PublicHubJurisdiction = {
   name: string;
@@ -27,6 +28,7 @@ export type PublicHubDiscoveryHub = {
   };
   lastUpdated: number;
   online: boolean;
+  links?: PublicTestnetLink[];
   routing?: {
     tokenId: number;
     peers: number;
@@ -194,6 +196,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
   };
 
   const operatorHubs = collectOperatorHubs(hubChildren, relayStore, defaultJurisdiction, serverTime);
+  attachTestnetLinks(operatorHubs, hubChildren, serverTime);
   operatorIds = new Set(operatorHubs.map(hub => hub.entityId.trim().toLowerCase()));
   const operatorRuntimeByStackKey = new Map<string, string>();
   for (const hub of operatorHubs) {

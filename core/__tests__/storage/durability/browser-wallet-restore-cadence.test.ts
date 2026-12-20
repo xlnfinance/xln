@@ -11,7 +11,7 @@ import {
   listPersistedCheckpointHeights, loadEnvFromStorageByReplay, readPersistedStorageHead, registerRuntimeFrameCommitCallback,
   handleInboundP2PEntityInput, hasRuntimeWork, registerRuntimePublishedCallback,
   resumeRuntimeAfterPersistenceQuiesce, setRuntimeDeliveryReady, startRuntimeLoop, stopRuntimeLoopAndWait,
-  validateRuntimeInputAdmission,
+  validateRuntimeInputAdmission, verifyRuntimeChain,
 } from '../../../runtime';
 import { BROWSER_RUNTIME_STORAGE_CONFIG, readRuntimeMetadata } from '../../../runtime/loop/loop-environment';
 import { generateHookPings } from '../../../runtime/loop/loop-work';
@@ -132,7 +132,7 @@ const restoreAfterPayments = async (
     await wal.put(keyFrame(live.height), encodeBuffer({ ...frame, frameHash: `0x${'00'.repeat(32)}` }));
     await closeRuntimeDb(env);
     await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow('STORAGE_RESTORE_FRAME_HASH_MISMATCH');
-    return { height: live.height, meta: null as unknown as ReplayMeta };
+    return { runtimeId, seed, height: live.height, meta: null as unknown as ReplayMeta };
   }
   const restored = await loadEnvFromDB(runtimeId, seed);
   if (!restored) throw new Error('RESTORE_CADENCE_RUNTIME_MISSING');
@@ -142,7 +142,7 @@ const restoreAfterPayments = async (
     expect(balance(restored)).toBe(live.balance);
     expect(pendingFrames(restored)).toBe(live.pending);
     await inspect?.(restored, user, hub);
-    return { height: live.height, meta: readRuntimeMetadata(restored, '__replayMeta') as ReplayMeta };
+    return { runtimeId, seed, height: live.height, meta: readRuntimeMetadata(restored, '__replayMeta') as ReplayMeta };
   } finally {
     await closeRuntimeDb(restored);
     await closeInfraDb(restored);
@@ -190,7 +190,7 @@ test('each historical height restores both sides of the Account and the exact or
   });
   const live: ReturnType<typeof observe>[] = [];
   const storage = { materializePeriodFrames: 3, snapshotPeriodFrames: 6, canonicalHashPeriodFrames: 1 };
-  await restoreAfterPayments(storage, 'pending-account-frame', async env => {
+  const { runtimeId, seed, height } = await restoreAfterPayments(storage, 'pending-account-frame', async env => {
     const head = await readPersistedStorageHead(env);
     if (!head) throw new Error('Missing storage head');
     const { latestHeight, latestMaterializedHeight: materialized, latestSnapshotHeight } = head;
@@ -221,6 +221,10 @@ test('each historical height restores both sides of the Account and the exact or
     expect(observe(env)).toEqual(live.at(-1)!);
     expect(await readPersistedStorageHead(env)).toEqual(head);
   }, env => live.push(observe(env)));
+  // Replay across every subsequent snapshot and materialization without rebasing.
+  expect(await verifyRuntimeChain(runtimeId, seed, { fromSnapshotHeight: 1 })).toMatchObject({
+    ok: true, selectedSnapshotHeight: 1, restoredHeight: height, latestHeight: height,
+  });
 }, 30_000);
 
 test('a restored browser runtime holds HTLC admission behind the j-catchup fence', async () => {

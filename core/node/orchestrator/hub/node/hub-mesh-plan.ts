@@ -1,6 +1,7 @@
 import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/config/dispute-config';
 import { committedAccountRoleEvidence } from '../../../../account/config/role-evidence';
 import type { EntityInput } from '../../../../entity/types';
+import { VALUELESS_CHAIN_IDS } from '../../../../jurisdiction/adapter/chain-ids';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { ConfiguredPeerIdentity, HubMeshPeer } from '../../mesh/hub-mesh-peers';
@@ -11,12 +12,13 @@ import {
   getCreditGrantedByEntity,
   getEntityReplicaById,
   HUB_MESH_TOKEN_ID,
-  hasAccount,
+  hasCommittedAccountState,
   hasPairMutualCredits,
   hasQueuedOpenAccount,
   isAccountWriteLaneIdle,
 } from '../../mesh/mesh-common';
 import type { VisibleHubProfile } from '../hub-visible-profiles';
+import { roundTestnetOffdelta } from '../../mesh/testnet-links';
 import type { HubBootstrapEntry, HubPairHealth } from './hub-node-types';
 import { tokenIdsForHubJurisdiction } from './token-catalog';
 
@@ -217,15 +219,31 @@ export const supportPeerProvisioningReady = (
   });
 });
 
-export const buildPairHealth = (env: RuntimeReplica, selfEntityId: string, peers: Array<{ name: string; entityId: string }>): HubPairHealth[] => {
+const testnetMeshToken = (env: RuntimeReplica, selfEntityId: string) => {
+  const state = getEntityReplicaById(env, selfEntityId)?.state;
+  const jurisdiction = state?.config.jurisdiction;
+  if (state?.entityId !== selfEntityId || state.profile.isHub !== true ||
+      !jurisdiction?.chainId || !VALUELESS_CHAIN_IDS.has(jurisdiction.chainId)) return;
+  const stackId = getJurisdictionIdentityRef(jurisdiction);
+  if (!stackId) return;
+  const matches = [...env.state.jReplicas.values()].filter(replica => getJurisdictionIdentityRef(replica) === stackId);
+  if (matches.length !== 1) return;
+  const tokens = matches[0]?.tokenRegistry?.filter(token => token.tokenId === HUB_MESH_TOKEN_ID);
+  const decimals = tokens?.[0]?.decimals;
+  if (tokens?.length !== 1 || decimals === undefined || !Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) return;
+  return { stackId, decimals, asOfMs: Date.now() };
+};
+
+export const buildPairHealth = (env: RuntimeReplica, selfEntityId: string, peers: ConfiguredPeerIdentity[]): HubPairHealth[] => {
+  const token = testnetMeshToken(env, selfEntityId);
   return peers.map(peer => {
     const account = getAccountReplica(env, selfEntityId, peer.entityId);
     const grantedByMe = account ? getCreditGrantedByEntity(account, selfEntityId, HUB_MESH_TOKEN_ID) : 0n;
     const grantedByPeer = account ? getCreditGrantedByEntity(account, peer.entityId, HUB_MESH_TOKEN_ID) : 0n;
-    return {
+    const pair: HubPairHealth = {
       counterpartyId: peer.entityId,
       counterpartyName: peer.name,
-      hasAccount: hasAccount(env, selfEntityId, peer.entityId),
+      hasAccount: account !== null,
       currentHeight: Number(account?.currentHeight ?? 0),
       pendingFrameHeight: account?.pendingFrame ? Number(account.pendingFrame.height) : null,
       pendingFrameHash: account?.pendingFrame?.stateHash ?? null,
@@ -234,5 +252,19 @@ export const buildPairHealth = (env: RuntimeReplica, selfEntityId: string, peers
       ready: account?.publicPinned === true &&
         hasPairMutualCredits(env, selfEntityId, peer.entityId, DEFAULT_ACCOUNT_TOKEN_IDS, getBootstrapCreditAmount),
     };
+    if (token && peer.jurisdictionRef === token.stackId && getJurisdictionIdentityRef(peer) === token.stackId &&
+        hasCommittedAccountState(account) && account.state.leftEntity < account.state.rightEntity &&
+        account.publicPinned === true && account.currentFrame.height === account.currentHeight &&
+        getJurisdictionIdentityRef(account.state.domain) === token.stackId) {
+      const delta = account.state.deltas.get(HUB_MESH_TOKEN_ID);
+      if (delta?.tokenId === HUB_MESH_TOKEN_ID) pair.testnetLink = {
+        ...token,
+        frameHash: account.currentFrame.stateHash,
+        collateral: delta.collateral.toString(),
+        ondelta: delta.ondelta.toString(),
+        offdelta: roundTestnetOffdelta(delta.offdelta, token.decimals).toString(),
+      };
+    }
+    return pair;
   });
 };

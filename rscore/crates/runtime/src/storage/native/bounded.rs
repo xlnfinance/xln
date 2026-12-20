@@ -31,6 +31,21 @@ pub(super) fn uses_generic_bounded_layout(key: &[u8]) -> bool {
     matches!(key.first(), Some(0x14 | 0x16 | 0x18 | 0x19))
 }
 
+pub(super) fn is_dedicated_field_chunk(key: &[u8]) -> bool {
+    matches!(
+        (key.first(), key.len()),
+        (Some(0x24), 70) | (Some(0x36), 38)
+    ) && super::valid_path_key(key)
+}
+
+fn owner_manifest(key: &[u8], value: &[u8]) -> Result<Option<Manifest>, NativeStorageError> {
+    // Indexed Account and Entity fields contain raw slices of one MessagePack value.
+    if is_dedicated_field_chunk(key) {
+        return Ok(None);
+    }
+    decode_manifest(value)
+}
+
 pub(crate) fn physical_rows(
     owner_key: &[u8],
     encoded: &[u8],
@@ -76,7 +91,7 @@ pub(super) fn previous_physical_keys(
         return Ok(Vec::new());
     };
     let mut keys = Vec::new();
-    if let Some(manifest) = decode_manifest(&owner_value)? {
+    if let Some(manifest) = owner_manifest(owner_key, &owner_value)? {
         for index in 0..manifest.chunk_count {
             let key = chunk_key(owner_key, index)?;
             if database.get(&key).is_none() {
@@ -127,7 +142,7 @@ pub(super) fn collapse(
     owner_key: &[u8],
     owner_value: &[u8],
 ) -> Result<Vec<u8>, NativeStorageError> {
-    let Some(manifest) = decode_manifest(owner_value)? else {
+    let Some(manifest) = owner_manifest(owner_key, owner_value)? else {
         return Ok(owner_value.to_vec());
     };
     if !uses_generic_bounded_layout(owner_key) {
@@ -247,11 +262,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_indexed_fields_treat_short_chunk_tails_as_raw_bytes() {
+        let tail = [0x03, 0xd9, 101];
+        for (tag, length) in [(0x24, 70), (0x36, 38)] {
+            let mut key = vec![1; length];
+            key[0] = tag;
+            key[length - 4..].copy_from_slice(&1_u32.to_be_bytes());
+            assert_eq!(owner_manifest(&key, &tail).expect("field chunk"), None);
+            assert!(owner_manifest(&key[..length - 4], &tail).is_err());
+            key[length - 5] = 0;
+            assert!(owner_manifest(&key, &tail).is_err());
+        }
+        assert!(owner_manifest(&[0x18; 65], &tail).is_err());
+    }
+
+    #[test]
     fn manifest_bytes_match_the_typescript_golden() {
         let mut owner = vec![0x18];
         owner.extend_from_slice(&[0; 64]);
         let rows = physical_rows(&owner, &vec![0x5a; 10_000]).expect("rows");
         assert_eq!(rows.len(), 3);
+        let manifest = owner_manifest(&owner, &rows[0].1).expect("owner");
+        assert_eq!(manifest.expect("manifest").chunk_count, 2);
         assert_eq!(
             hex(&rows[0].1),
             "03d4724095aa627974654c656e677468aa6368756e6b436f756e74a6646967657374a46b696e64a776657273696f6ecd271002c720482fa3eb87256b150eb851e6eb6e679eafb0151f8944f5e16e9cac6a67d424a67fac626f756e64656456616c756501",

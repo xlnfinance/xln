@@ -264,9 +264,7 @@ export type TsAccountWorkerPhasePayload =
 
 type TsBookWorkerSlot = Readonly<{
   physicalSlot: number;
-  entries: readonly (readonly [hashlock: string, entry: PaybookEntry])[];
   intents: readonly BookIntent[];
-  feesEarned?: bigint;
 }>;
 
 export type TsBookWorkerPayload = Readonly<{
@@ -277,7 +275,8 @@ export type TsBookWorkerResult = Readonly<{
   workerIndex: number;
   slots: readonly Readonly<{
     physicalSlot: number;
-    entries: readonly (readonly [hashlock: string, entry: PaybookEntry])[];
+    deletes: readonly string[];
+    puts: readonly (readonly [hashlock: string, entry: PaybookEntry])[];
     feesEarned?: bigint;
   }>[];
 }>;

@@ -3,6 +3,7 @@ import {
   paybookPhysicalSlot,
 } from '../../../entity/books/book-intents';
 import type { TsBookWorkerPayload, TsBookWorkerResult } from './protocol';
+import type { PaybookEntry } from '../../../entity/types';
 
 const reduceSlot = (slot: TsBookWorkerPayload['slots'][number]) => {
   if (!Number.isSafeInteger(slot.physicalSlot)
@@ -10,8 +11,10 @@ const reduceSlot = (slot: TsBookWorkerPayload['slots'][number]) => {
     || slot.physicalSlot >= PAYBOOK_PHYSICAL_SLOT_COUNT) {
     throw new Error(`TS_BOOK_WORKER_PHYSICAL_SLOT_INVALID:${slot.physicalSlot}`);
   }
-  const entries = new Map(slot.entries);
-  let feesEarned = slot.feesEarned;
+  // The intent writer already resolved reads and fee increments. All writes are absolute.
+  const puts = new Map<string, PaybookEntry>();
+  const deletes: string[] = [];
+  let feesEarned: bigint | undefined;
   for (const intent of slot.intents) {
     if (intent.kind === 'paybookFeesSet') {
       if (slot.physicalSlot !== 0) throw new Error('TS_BOOK_WORKER_FEES_SLOT_INVALID');
@@ -21,12 +24,17 @@ const reduceSlot = (slot: TsBookWorkerPayload['slots'][number]) => {
     if (paybookPhysicalSlot(intent.hashlock) !== slot.physicalSlot) {
       throw new Error(`TS_BOOK_WORKER_INTENT_SLOT_MISMATCH:${intent.hashlock}:${slot.physicalSlot}`);
     }
-    if (intent.kind === 'paybookSet') entries.set(intent.hashlock, intent.entry);
-    else entries.delete(intent.hashlock);
+    if (intent.kind === 'paybookSet') puts.set(intent.hashlock, intent.entry);
+    else {
+      // Retain deletion even on a later put so reinsertion moves the key.
+      puts.delete(intent.hashlock);
+      deletes.push(intent.hashlock);
+    }
   }
   return {
     physicalSlot: slot.physicalSlot,
-    entries: [...entries],
+    deletes,
+    puts: [...puts],
     ...(feesEarned === undefined ? {} : { feesEarned }),
   };
 };

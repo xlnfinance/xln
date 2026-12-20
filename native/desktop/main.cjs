@@ -419,7 +419,7 @@ function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), fals
 		}
 		if (isSmokeMode()) {
 			if (!walletTray || walletTray.isDestroyed()) return finishSmoke(1, 'XLN_TRAY_MISSING');
-			if (process.platform === 'darwin' && walletTray.getTitle() !== 'XLN') return finishSmoke(1, 'XLN_TRAY_TITLE_MISSING');
+			if (process.platform === 'darwin' && walletTray.getTitle() !== '') return finishSmoke(1, 'XLN_TRAY_UNEXPECTED_TITLE');
 			const contents = mainWindow.webContents;
 			showMainWindow();
 			mainWindow.close();
@@ -485,7 +485,9 @@ if (!gotLock) {
 		powerMonitor.on('shutdown', () => { quit.quitting = true; });
 		await startStaticServer();
 		walletTray = installWalletTray({
-			iconPath: path.join(WEB_DIR, 'favicon-32x32.png'),
+			iconPath: process.platform === 'darwin'
+				? path.join(ROOT, 'native/dist/TrayTemplate.png')
+				: path.join(WEB_DIR, 'favicon-32x32.png'),
 			baseUrl: serverBaseUrl, getWindow: () => mainWindow, showWallet: showMainWindow,
 			isExiting: () => quit.quitting || isSmokeMode(),
 		});
