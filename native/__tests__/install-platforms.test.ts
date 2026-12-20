@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { isMacRelease } from '../../frontend/src/lib/install/macos-release';
 
 import { INSTALL_CHANNELS, SECURITY_TRADEOFF_SURFACES } from '../../frontend/src/lib/install/platforms';
 
@@ -41,4 +42,36 @@ describe('install channel manifest', () => {
 		expect(extension?.tradeoff).toContain('Developer mode');
 		expect(extension?.tradeoff).toContain('Chrome Web Store');
 	});
+});
+
+test('macOS installation requires the exact versioned Apple Silicon release record', () => {
+	const release = {
+		channel: 'release',
+		version: '0.1.32', arch: 'arm64', teamId: 'A12B34C56D', sha: 'a'.repeat(40), sha256: 'b'.repeat(64),
+		url: 'https://github.com/xlnfinance/xln/releases/download/v0.1.32/xln-finance-0.1.32-mac-arm64-signed-notarized.zip',
+	};
+	expect(isMacRelease(release)).toBe(true);
+	expect(isMacRelease(null)).toBe(false);
+	expect(isMacRelease({})).toBe(false);
+	for (const invalid of [
+		{ version: '0.1.33' }, { version: '0.1.32/..' }, { arch: 'x64' },
+		{ teamId: 'invalid' }, { sha: '0' }, { sha256: 'g'.repeat(64) },
+		{ url: release.url + '?download' }, { url: release.url.replace('xlnfinance', 'another') },
+	]) {
+		expect(isMacRelease({ ...release, ...invalid })).toBe(false);
+	}
+});
+
+test('a testnet installer only accepts a same-origin download bound to the complete revision', () => {
+	const sha = 'd'.repeat(40);
+	const record = {
+		channel: 'testnet', version: '0.1.33', arch: 'arm64', sha, sha256: 'e'.repeat(64),
+		url: `/downloads/xln-testnet-${sha}-mac-arm64.zip`,
+	};
+	expect(isMacRelease(record)).toBe(true);
+	for (const invalid of [
+		{ channel: 'release' }, { teamId: 'ABCDEF1234' }, { sha: 'e'.repeat(40) },
+		{ url: 'https://xln.finance' + record.url }, { url: record.url + '?v=1' },
+	]) expect(isMacRelease({ ...record, ...invalid })).toBe(false);
+	expect(isMacRelease({})).toBe(false);
 });

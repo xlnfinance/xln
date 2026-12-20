@@ -16,7 +16,12 @@ describe('native build pipeline options', () => {
 	test('a broken macOS bundle cannot fall back to the development shell', () => {
 		const root = mkdtempSync(join(tmpdir(), 'xln-missing-executable-'));
 		try {
+			const bin = join(root, 'Contents/MacOS');
+			mkdirSync(bin, { recursive: true });
+			writeFileSync(join(bin, 'Electron'), '');
 			expect(() => desktopExecutable(root)).toThrow('DESKTOP_EXECUTABLE_MISSING');
+			writeFileSync(join(bin, 'XLN'), '');
+			expect(desktopExecutable(root)).toBe(join(bin, 'XLN'));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

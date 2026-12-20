@@ -418,6 +418,9 @@ function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), fals
 			sendDeepLink(url);
 		}
 		if (isSmokeMode()) {
+			if (process.platform === 'darwin' && ROOT === path.join(process.resourcesPath, 'app') && !app.isPackaged) {
+				return finishSmoke(1, 'XLN_DESKTOP_NOT_PACKAGED');
+			}
 			if (!walletTray || walletTray.isDestroyed()) return finishSmoke(1, 'XLN_TRAY_MISSING');
 			if (process.platform === 'darwin' && walletTray.getTitle() !== 'XLN') return finishSmoke(1, 'XLN_TRAY_TITLE_MISSING');
 			const contents = mainWindow.webContents;

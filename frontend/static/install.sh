@@ -1,26 +1,70 @@
 #!/bin/bash
-# XLN One-Liner Installer
-# Usage: curl -fsSL https://xln.finance/install.sh | bash
-set -e
+# Install the published Mac app in the current user's Applications folder.
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
 
-echo "🚀 Installing XLN..."
+fail() { printf 'XLN: %s\n' "$*" >&2; exit 1; }
+field() { plutil -extract "$1" raw -expect string -o - "$staging/release.json" 2>/dev/null; }
 
-# Check bun
-if ! command -v bun &> /dev/null; then
-    echo "📥 Installing bun..."
-    curl -fsSL https://bun.sh/install | bash
-    export PATH="$HOME/.bun/bin:$PATH"
-fi
+install_xln() {
+  [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]] ||
+    fail 'This installer requires an Apple Silicon Mac. Open https://xln.finance/ui/ for the web wallet.'
+  [[ $EUID != 0 ]] || fail 'Run as your normal account without sudo.'
+  mkdir -p "$HOME/Applications"
+  staging=$(mktemp -d "$HOME/Applications/.xln-install.XXXXXXXX") || fail 'Cannot create installation folder.'
+  trap 'rm -rf -- "$staging"' EXIT
 
-# Clone
-if [ -d "xln" ]; then
-    echo "📁 xln/ exists, pulling latest..."
-    cd xln && git pull
-else
-    git clone https://github.com/xlnfinance/xln.git
-    cd xln
-fi
+  local version sha arch digest team url expected signature channel name identifier app dest
+  local zip="$staging/wallet.zip"
+  local -a fetch=(curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10)
+  "${fetch[@]}" --max-time 30 -o "$staging/release.json" https://xln.finance/macos-release.json ||
+    fail 'No published Mac release is available. Open https://xln.finance/ui/ instead.'
+  channel=$(field channel) || fail 'No Mac release is available. Open https://xln.finance/ui/ instead.'
+  version=$(field version) && sha=$(field sha) && arch=$(field arch) && digest=$(field sha256) && url=$(field url) ||
+    fail 'Incomplete release information.'
+  [[ $version =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ && $arch == arm64 &&
+     $sha =~ ^[a-f0-9]{40}$ && $digest =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid release information.'
+  case "$channel" in
+    testnet)
+      name="XLN Testnet.app"
+      identifier=finance.xln.wallet.desktop.testnet
+      [[ "$url" == "/downloads/xln-testnet-$sha-mac-arm64.zip" ]] || fail 'Unexpected testnet download.'
+      expected="https://xln.finance$url"
+      printf 'Test funds only. No Apple Developer ID. macOS may block this app.\n'
+      ;;
+    release)
+      name="xln finance.app"
+      identifier=finance.xln.wallet.desktop
+      team=$(field teamId) && [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail 'Invalid Apple team.'
+      expected="https://github.com/xlnfinance/xln/releases/download/v$version/xln-finance-$version-mac-arm64-signed-notarized.zip"
+      [[ "$url" == "$expected" ]] || fail 'Unexpected download address.'
+      ;;
+    *) fail 'Unknown release channel.' ;;
+  esac
+  dest="$HOME/Applications/$name"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || fail "Already installed at $dest. No files changed."
+  printf 'Downloading %s (%s)\n' "$name" "$sha"
+  "${fetch[@]}" --max-time 900 -o "$zip" "$expected"
+  [[ "$(shasum -a 256 "$zip" | cut -d ' ' -f 1)" == "$digest" ]] || fail 'Download checksum mismatch.'
+  ditto -x -k "$zip" "$staging"
+  app="$staging/$name"
+  [[ -d "$app" && ! -L "$app" ]] || fail 'Missing application.'
+  codesign --verify --deep --strict "$app"
+  signature=$(codesign --display --verbose=4 "$app" 2>&1)
+  grep -Fxq "Identifier=$identifier" <<< "$signature" || fail 'Unexpected application identifier.'
+  [[ $(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist") == "$version" ]] ||
+    fail 'Unexpected application version.'
+  if [[ $channel == release ]]; then
+    grep -Fxq "TeamIdentifier=$team" <<< "$signature" || fail 'Unexpected developer.'
+    spctl --assess --type execute "$app"
+  else
+    grep -Fxq 'Signature=adhoc' <<< "$signature" || fail 'Unexpected testnet signature.'
+  fi
+  [[ ! -e "$dest" && ! -L "$dest" ]] || fail 'Another installation is present.'
+  mv -n "$app" "$HOME/Applications/"
+  [[ ! -e "$app" ]] || fail 'Could not install the app.'
+  printf 'Installed %s\n' "$dest"
+}
 
-# Run
-echo "🚀 Starting XLN..."
-bun run dev
+install_xln

@@ -8,6 +8,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	renameSync,
 	readFileSync,
 	rmSync,
 	unlinkSync,
@@ -42,6 +43,8 @@ const NATIVE_DIR = path.join(ROOT, 'native');
 const DIST_DIR = path.join(NATIVE_DIR, 'dist');
 const ARTIFACT_MANIFEST = path.join(DIST_DIR, 'native-artifacts.json');
 const APP_NAME = 'xln finance';
+// A main binary named Electron disables packaged-only behavior, including login settings.
+const DESKTOP_EXECUTABLE = 'XLN';
 const DESKTOP_BUNDLE_ID = 'finance.xln.wallet.desktop';
 
 function printHelp(): void {
@@ -522,6 +525,7 @@ function ensureDesktopUrlScheme(plist: string): string {
 function updateDesktopInfoPlist(appPath: string, name: string, local: boolean): void {
 	const plistPath = path.join(appPath, 'Contents/Info.plist');
 	let plist = readFileSync(plistPath, 'utf8');
+	plist = setPlistString(plist, 'CFBundleExecutable', DESKTOP_EXECUTABLE);
 	plist = setPlistString(plist, 'CFBundleName', name);
 	plist = setPlistString(plist, 'CFBundleDisplayName', name);
 	plist = setPlistString(plist, 'CFBundleIdentifier', local ? DESKTOP_BUNDLE_ID + '.testnet' : DESKTOP_BUNDLE_ID);
@@ -573,6 +577,8 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
 	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
+	const binaries = path.join(appPath, 'Contents/MacOS');
+	renameSync(path.join(binaries, 'Electron'), path.join(binaries, DESKTOP_EXECUTABLE));
 	updateDesktopInfoPlist(appPath, name, local);
 	pruneGeneratedNoise(appPath);
 	if (local) {
@@ -632,7 +638,7 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 }
 
 export function desktopExecutable(appPath: string): string {
-	const executable = path.join(appPath, 'Contents/MacOS/Electron');
+	const executable = path.join(appPath, 'Contents/MacOS', DESKTOP_EXECUTABLE);
 	if (!existsSync(executable)) throw new Error(`DESKTOP_EXECUTABLE_MISSING:${executable}`);
 	return executable;
 }

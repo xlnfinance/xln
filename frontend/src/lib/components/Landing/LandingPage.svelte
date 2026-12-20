@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MacDownload from '#lib/install/MacDownload.svelte';
   import './landing-page.css';
   import { getContext } from 'svelte';
   import type { Readable } from 'svelte/store';
@@ -32,6 +33,7 @@
             Classic wallet <span aria-hidden="true">→</span>
           </button>
         </div>
+        <MacDownload />
       </div>
       <aside class="first-payment" aria-labelledby="first-heading">
         <h2 id="first-heading">Your first payment</h2>

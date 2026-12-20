@@ -277,6 +277,8 @@
     "release:launcher:build": "bun scripts/release/build-xlnfinance-package.ts",
     "release:launcher:pack": "bun scripts/release/build-xlnfinance-package.ts --pack",
     "release:launcher:verify": "bun scripts/release/build-xlnfinance-package.ts --pack --smoke",
+    "release:mac:testnet": "bash scripts/release/pack-mac-testnet.sh",
+    "release:mac:download": "bun scripts/release/build-macos-download.ts",
     "release:manifest": "bun scripts/release/build-release-manifest.ts",
     "frozen-core:check": "bun tools/frozen-core.ts check",
     "frozen-core:tree": "bun tools/frozen-core.ts tree",
