@@ -2,7 +2,7 @@
 
 mod cancel;
 mod fill_ratio;
-mod market;
+pub(crate) mod market;
 mod net_authorization;
 mod offer;
 mod quantization;

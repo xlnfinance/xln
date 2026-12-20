@@ -12,7 +12,6 @@
  */
 
 import type { EntityState, EntityInput } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -27,7 +26,6 @@ export async function handleR2R(
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'r2r' }>,
   mutableFrameState = false,
-  env?: EntityRuntimeContext,
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> {
   const { toEntityId, tokenId, amount } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
@@ -39,7 +37,7 @@ export async function handleR2R(
     receivingEntity: toEntityId,
     tokenId,
     amount,
-  }, env);
+  });
   if (reserveIssue) {
     const msg = describeReserveIssue(reserveIssue);
     addMessage(newState, msg);

@@ -28,15 +28,8 @@ fn entry(secret: [u8; 32]) -> crate::PaybookEntry {
     }
 }
 
-#[test]
-fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
-    let state = EntityStateSlice::empty(hex(&[0x11; 32]), 130_000);
-    let mut paybook = PaybookChanges::default();
-    // The secrets arrive after the retained draft, in this same Entity frame.
-    for byte in [0x61, 0x62, 0x63] {
-        paybook.put(entry([byte; 32])).unwrap();
-    }
-    let body = ProofBody {
+fn payment_proof_body() -> ProofBody {
+    ProofBody {
         watch_seed: [0x33; 32],
         left_response_seconds: 10,
         right_response_seconds: 20,
@@ -70,7 +63,18 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
                 ])]),
             })
             .collect(),
-    };
+    }
+}
+
+#[test]
+fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
+    let state = EntityStateSlice::empty(hex(&[0x11; 32]), 130_000);
+    let mut paybook = PaybookChanges::default();
+    // The secrets arrive after the retained draft, in this same Entity frame.
+    for byte in [0x61, 0x62, 0x63] {
+        paybook.put(entry([byte; 32])).unwrap();
+    }
+    let body = payment_proof_body();
     let existing = ethabi::encode(&[Token::Array(vec![
         Token::Bytes(argument_tuple(&[(123.into(), 456.into())], &[])),
         Token::Bytes(Vec::new()),
@@ -343,4 +347,29 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
     let matched =
         started_exit_swap_arguments(&positive_body, &positive_view, [0x44; 20], false).unwrap();
     assert!(!matched.is_empty());
+}
+
+#[test]
+fn refresh_dispute_secret_arguments_sanitizes_oversized_existing_output() {
+    let state = EntityStateSlice::empty(hex(&[0x11; 32]), 130_000);
+    let body = payment_proof_body();
+    let peer = hex(&[0x22; 32]);
+    let fills = vec![(U256::one(), U256::one()); 1_100];
+    let existing = ethabi::encode(&[Token::Array(vec![
+        Token::Bytes(argument_tuple(&fills, &[])),
+        Token::Bytes(Vec::new()),
+        Token::Bytes(Vec::new()),
+    ])]);
+    assert!(existing.len() > MAX_ARGUMENT_BYTES);
+    let mut paybook = PaybookChanges::default();
+    // Neither retaining the draft nor trying to append a secret may leak an oversized argument.
+    for known in [false, true] {
+        if known {
+            paybook.put(entry([0x62; 32])).unwrap();
+        }
+        let refreshed =
+            refresh_dispute_secret_arguments(&body, &existing, &state, &paybook, &peer, [0x44; 20])
+                .unwrap();
+        assert!(refreshed.is_empty());
+    }
 }

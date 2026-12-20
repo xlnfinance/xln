@@ -42,6 +42,8 @@ pub struct EntityStorageProjection {
     pub crontab_state: Option<CanonicalValue>,
     pub j_batch_state: Option<CanonicalValue>,
     pub paybook: CanonicalValue,
+    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    pub credit: crate::CreditState,
     pub hub_rebalance_config: Option<CanonicalValue>,
     pub orderbook_hub_profile: Option<CanonicalValue>,
     pub orderbook_referrals: Option<CanonicalValue>,
@@ -65,7 +67,7 @@ pub struct EntityStorageProjection {
 
 impl EntityStorageProjection {
     /// Present permanent 0x36 fields in ascending immutable tag order.
-    pub fn scalar_fields(&self) -> impl Iterator<Item = (u8, &CanonicalValue)> {
+    pub fn scalar_fields(&self) -> impl Iterator<Item = (u8, CanonicalValue)> {
         [
             Some((1, &self.entity_id)),
             Some((2, &self.height)),
@@ -103,6 +105,13 @@ impl EntityStorageProjection {
         ]
         .into_iter()
         .flatten()
+        .map(|(tag, value)| (tag, value.clone()))
+        .chain(
+            [40, 41, 42]
+                .into_iter()
+                .zip(self.credit.storage_fields())
+                .filter_map(|(tag, value)| value.map(|value| (tag, value))),
+        )
     }
 }
 
@@ -268,6 +277,7 @@ pub fn project_entity_storage(
             "feesEarned".to_string(),
             CanonicalValue::BigInt(state.paybook.fees_earned.clone()),
         )]),
+        credit: state.credit.clone(),
         hub_rebalance_config: state.hub_rebalance_config.clone(),
         orderbook_hub_profile: orderbook.as_ref().map(|value| value.hub_profile.clone()),
         orderbook_referrals: orderbook.as_ref().map(|value| value.referrals.clone()),

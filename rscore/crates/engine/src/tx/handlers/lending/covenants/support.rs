@@ -154,6 +154,8 @@ pub(super) fn auth(a: &AccountReplica, tx: &AccountTx) -> String {
             "xln:borrow",
             d.chain_id(),
             format!("0x{}", hex::encode(d.depository_address().bytes())),
+            // Depository packs jNonce as (disputeEpoch << 40) | cooperativeSettlementSeq;
+            // shifting right by 40 binds authorization strictly to the dispute epoch.
             a.state().j_nonce() >> 40,
             id,
             hub,

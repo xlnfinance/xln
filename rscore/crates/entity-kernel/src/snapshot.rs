@@ -36,6 +36,8 @@ pub struct EntityStateSnapshot {
     pub known_accounts: BTreeSet<String>,
     pub paybook: PaybookState,
     pub crontab: Option<CrontabState>,
+    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    pub credit: crate::CreditState,
     pub hub_rebalance_config: Option<CanonicalValue>,
     pub orderbook: Option<OrderbookStateSnapshot>,
     pub orderbook_metadata: Option<OrderbookConsensusMetadata>,
@@ -534,6 +536,7 @@ pub fn restore_entity_state(
         known_accounts: snapshot.known_accounts.into(),
         paybook: snapshot.paybook,
         crontab: snapshot.crontab,
+        credit: snapshot.credit,
         hub_rebalance_config: snapshot.hub_rebalance_config,
         orderbook: snapshot
             .orderbook
@@ -581,6 +584,7 @@ pub fn capture_entity_state(
         known_accounts: state.known_accounts.iter().cloned().collect(),
         paybook: state.paybook.clone(),
         crontab: state.crontab.clone(),
+        credit: state.credit.clone(),
         hub_rebalance_config: state.hub_rebalance_config.clone(),
         orderbook: state
             .orderbook

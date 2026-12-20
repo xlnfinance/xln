@@ -44,16 +44,6 @@ const applyStartEvidenceBoundary = <T>(operation: () => T): T => {
   }
 };
 
-const applyStartEvidenceBoundaryAsync = async <T>(operation: () => Promise<T>): Promise<T> => {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof FailureDispositionError) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    throw haltRuntimeFailure('DISPUTE_START_EVIDENCE_INVALID', message, error);
-  }
-};
-
 const requireJBatchState = (state: EntityState): NonNullable<EntityState['jBatchState']> => {
   if (!state.jBatchState) {
     throw haltRuntimeFailure('DISPUTE_START_JBATCH_STATE_MISSING', 'DISPUTE_START_JBATCH_STATE_MISSING');
@@ -212,7 +202,7 @@ export const handleDisputeStart = async (
     () => resolveStartNonce(newState, account, counterpartyId, proof.proofBodyHash),
   );
   if (!nonce) return { newState, outputs };
-  const argumentsPair = await applyStartEvidenceBoundaryAsync(() => buildStarterArguments(
+  const argumentsPair = applyStartEvidenceBoundary(() => buildStarterArguments(
       newState,
       account,
       counterpartyId,

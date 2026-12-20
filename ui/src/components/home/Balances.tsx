@@ -1,3 +1,4 @@
+import { receiveLane } from '../../runtime/financial/receive-capacity';
 import { Bar } from '../Bars';
 import { AccountBalance } from './AccountBalance';
 import { Icon } from '../Icons';
@@ -168,7 +169,11 @@ export function TokenRow({
                       </span>
                     </span>
                   </div>
-                  <AccountBalance closed={account.dispute === 'closed'} disputed={account.disputed} token={token} symbol={meta.symbol} money={money} />
+                  <AccountBalance
+                    closed={account.dispute === 'closed'} disputed={account.disputed} token={token}
+                    receiveCapacity={receiveLane(token, account.creditorPolicy).incoming}
+                    symbol={meta.symbol} money={money}
+                  />
                 </button>
               );
             })}

@@ -281,6 +281,7 @@ mod tests {
                 settlement_auto_approvable: None,
                 queued_debits: Default::default(),
                 settlement_execution: Err("SETTLEMENT_WORKSPACE_MISSING".into()),
+                auto_rebalance: Vec::new(),
                 rebalance_active_quote: None,
                 submitted_rebalance_tokens: Vec::new(),
                 htlc_locks: BTreeMap::new(),

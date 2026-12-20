@@ -36,7 +36,9 @@ import {
 
 const DEPOSITORY_IFACE = Depository__factory.createInterface();
 const HANKO_BATCH_TOPIC = DEPOSITORY_IFACE.getEvent('HankoBatchProcessed').topicHash.toLowerCase();
-const PROCESS_BATCH_SELECTOR = DEPOSITORY_IFACE.getFunction('processBatch')!.selector.toLowerCase();
+const processBatch = DEPOSITORY_IFACE.getFunction('processBatch');
+if (!processBatch) throw new Error('DEPOSITORY_PROCESS_BATCH_ABI_MISSING');
+const PROCESS_BATCH_SELECTOR = processBatch.selector.toLowerCase();
 const MAX_PROOF_DESCENDANTS = 256;
 const HUB_ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
 const NON_ZERO_BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
@@ -179,7 +181,7 @@ async function findIntermediateAnchor(
   let hi = currentRuntimeHeight;
   let best: EntityState | null = null;
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
+    const mid = lo + Math.floor((hi - lo) / 2);
     let probe = mid;
     let state = await ctx.loadEntityState(entityId, probe);
     while (!state && probe > lo) {
@@ -266,9 +268,9 @@ export async function readReservePage(
     };
   });
   const latestAnchor = currentObserver.lastFinalizedJHeight;
-  if (latestAnchor === 0) return { observer: currentObserver, fromHeight: 0, toHeight: 0, items: [] };
-  if (rawFrom === latestAnchor + 1) return { observer: currentObserver, fromHeight: rawFrom, toHeight: latestAnchor, items: [] };
   if (rawFrom > latestAnchor + 1) throw new RuntimeAdapterError('E_BAD_QUERY', `CUSTODY_RESERVE_CURSOR_AHEAD:${rawFrom}:${latestAnchor}`);
+  if (latestAnchor === 0) return { observer: currentObserver, fromHeight: rawFrom, toHeight: 0, items: [] };
+  if (rawFrom === latestAnchor + 1) return { observer: currentObserver, fromHeight: rawFrom, toHeight: latestAnchor, items: [] };
   if (!send || !currentObserver.config.jurisdiction) throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_RPC_UNAVAILABLE', true);
 
   const startHeight = rawFrom === 0 ? 1 : rawFrom;
@@ -290,10 +292,16 @@ export async function readReservePage(
 
   const tipHeight = observer.lastFinalizedJHeight;
   const tipHash = observer.jHistoryFinality?.tipBlockHash;
-  if (!tipHash) throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_MISSING');
+  if (
+    observer.jHistoryFinality?.finalizedThroughHeight !== tipHeight ||
+    !isNonZeroBytes32Hex(tipHash)
+  ) {
+    throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_MISSING');
+  }
   const toHeight = Math.min(tipHeight, startHeight + limit - 1);
   const range = await readAuthenticatedReceiptRange(send, startHeight, tipHeight, [depository], { chainId });
-  if (range.headers.at(-1)?.jBlockHash.toLowerCase() !== tipHash.toLowerCase()) {
+  const rangeTip = range.headers.at(-1);
+  if (!rangeTip || rangeTip.jHeight !== tipHeight || rangeTip.jBlockHash.toLowerCase() !== tipHash.toLowerCase()) {
     throw new RuntimeAdapterError('E_INTERNAL', 'RESERVE_TIP_ANCHOR_MISMATCH');
   }
   const expectedHash = new Map(range.headers.map(h => [h.jHeight, h.jBlockHash.toLowerCase()]));
@@ -338,7 +346,14 @@ export async function readReservePage(
     }
     const direct = typeof tx.to === 'string' && tx.to.toLowerCase() === depository;
     if (!direct) continue;
-    if (!tx.input.toLowerCase().startsWith(PROCESS_BATCH_SELECTOR)) continue;
+    // A direct Depository tx emitting HankoBatchProcessed must carry full processBatch calldata;
+    // truncated '0x' input fails page read so the custody cursor never skips a confirmed deposit.
+    if (!tx.input || tx.input === '0x' || tx.input.length < 10) {
+      throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_TX_UNAVAILABLE:${log.transactionHash}`, true);
+    }
+    if (!tx.input.toLowerCase().startsWith(PROCESS_BATCH_SELECTOR)) {
+      throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_TX_UNAVAILABLE:${log.transactionHash}`, true);
+    }
     let encodedBatch: string;
     try { encodedBatch = String(DEPOSITORY_IFACE.decodeFunctionData('processBatch', tx.input)[1]).toLowerCase(); }
     catch { throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`); }

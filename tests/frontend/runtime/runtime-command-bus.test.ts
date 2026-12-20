@@ -786,8 +786,11 @@ test('credit and collateral configure forms submit RuntimeInput through shared c
   expect(configureSource).toContain('{submitRuntimeInput}');
   expect(accountWorkspaceSource).toContain('<AccountConfigurePanel');
   expect(accountWorkspaceSource).toContain('{submitRuntimeInput}');
-  expect(collateralSource).toContain('resolveProjectedCounterpartyPolicy');
-  expect(collateralSource).toContain('rebalanceFeePolicies');
+  const quote = readFileSync('frontend/src/lib/components/Entity/account/collateral-quote.ts', 'utf8');
+  expect(quote).toContain('rebalanceFeePolicies');
+  expect(collateralSource).toContain('readCollateralQuote(adapter, selection)');
+  expect(collateralSource).toContain('confirmedCollateralTx(approved.quote, fresh)');
+  expect(collateralSource).toContain('data-testid="collateral-confirm"');
   expect(resolverSource).toContain('const rebalanceFeePolicies = compactMapHead(doc.state.rebalanceFeePolicies, 100)');
   expect(resolverSource).toContain('if (rebalanceFeePolicies) compact.state.rebalanceFeePolicies = rebalanceFeePolicies');
 });

@@ -168,6 +168,56 @@ export const applyRuntimeTx = async (
   throw new Error(`RUNTIME_TX_UNKNOWN: ${(exhaustive as { type?: string }).type ?? 'unknown'}`);
 };
 
+const assertRewindDoesNotConflictSignedPrefix = (
+  replica: EntityReplica,
+  entityId: string,
+  signerId: string,
+  conflictingHeight: number,
+): void => {
+  const round = replica.jPrefixRound;
+  const ownAttestation = round?.attestations.get(signerId);
+  if (
+    round &&
+    ownAttestation &&
+    conflictingHeight > ownAttestation.baseHeight &&
+    conflictingHeight <= ownAttestation.scannedThroughHeight
+  ) {
+    throw new Error(
+      `J_HISTORY_SIGNED_PREFIX_REORG:entity=${entityId}:signer=${signerId}` +
+      `:roundHeight=${round.targetEntityHeight}:attestedThrough=${ownAttestation.scannedThroughHeight}` +
+      `:jHeight=${conflictingHeight}`,
+    );
+  }
+};
+
+const reconcileRewoundJPrefixRound = (
+  replica: EntityReplica,
+  signerId: string,
+  conflictingHeight: number,
+): void => {
+  const round = replica.jPrefixRound;
+  if (!round) return;
+  if (!round.attestations.has(signerId)) {
+    delete replica.jPrefixRound;
+    return;
+  }
+  const retainedAttestations = new Map(
+    Array.from(round.attestations.entries()).filter(
+      ([, attestation]) => attestation.scannedThroughHeight < conflictingHeight,
+    ),
+  );
+  const { certificate, ...roundWithoutCertificate } = round;
+  const retainedCertificate =
+    certificate && certificate.selected.scannedThroughHeight < conflictingHeight
+      ? certificate
+      : undefined;
+  replica.jPrefixRound = {
+    ...roundWithoutCertificate,
+    attestations: retainedAttestations,
+    ...(retainedCertificate ? { certificate: retainedCertificate } : {}),
+  };
+};
+
 const rewindJHistoryRuntimeTx = (
   env: RuntimeReplica,
   runtimeTx: Extract<RuntimeTx, { type: 'rewindJHistory' }>,
@@ -200,9 +250,16 @@ const rewindJHistoryRuntimeTx = (
       `:jHeight=${runtimeTx.data.conflictingHeight}`,
     );
   }
+  assertRewindDoesNotConflictSignedPrefix(
+    match.replica,
+    entityId,
+    signerId,
+    runtimeTx.data.conflictingHeight,
+  );
   const rewound = rewindValidatorJHistory(match.replica.state, match.replica.jHistory);
   if (rewound) match.replica.jHistory = rewound;
   else delete match.replica.jHistory;
+  reconcileRewoundJPrefixRound(match.replica, signerId, runtimeTx.data.conflictingHeight);
   return entityId;
 };
 

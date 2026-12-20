@@ -391,7 +391,12 @@ const buildOutboundOperations = (
   const genesisDocFor = (accountId: string, candidateAccount?: AccountAuthorityInputRequest['account']): Record<string, unknown> | undefined => {
     const preUpdateGenesis = batch.genesisAccounts?.get(accountId);
     if (preUpdateGenesis !== undefined) return projectPortableAccountDoc(preUpdateGenesis);
-    const live = candidateAccount ?? batch.entityState.accounts.get(accountId);
+    const sameBatchAdmission = batch.admissions.find(
+      req => normalizeEntityRef(req.account.proofHeader.toEntity) === accountId
+        && req.account.currentHeight === 0
+        && req.account.currentFrame.height === 0,
+    )?.account;
+    const live = candidateAccount ?? sameBatchAdmission ?? batch.entityState.accounts.get(accountId);
     if (live !== undefined && live.currentHeight === 0 && live.currentFrame.height === 0) {
       return projectPortableAccountDoc(live);
     }
@@ -413,16 +418,20 @@ const buildOutboundOperations = (
     const sortKey = batch.admissionCausalOrders?.[index] ?? (batch.envelopeUpdates.length + index);
     registerGenesisCandidate(accountId, 'tx', index, sortKey);
   });
+  const hasAnyCausalOrder =
+    batch.envelopeUpdates.some(item => item.causalOrder !== undefined)
+    || Boolean(batch.admissionCausalOrders?.some(order => order !== undefined));
   const envelopeUpdates = batch.envelopeUpdates.map((item, index) => {
     const accountId = normalizeEntityRef(item.accountId);
     const owner = earliestGenesisOp.get(accountId);
     const initialAccount = owner?.kind === 'envelope' && owner.index === index
       ? genesisDocFor(accountId)
       : undefined;
+    const causalOrder = hasAnyCausalOrder ? (item.causalOrder ?? index) : undefined;
     return {
       accountId,
       update: item.update,
-      ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
+      ...(causalOrder === undefined ? {} : { causalOrder }),
       ...(initialAccount === undefined ? {} : { initialAccount }),
     };
   });
@@ -436,7 +445,9 @@ const buildOutboundOperations = (
       ? genesisDocFor(accountId, request.account)
       : undefined;
     const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
-    const causalOrder = batch.admissionCausalOrders?.[index];
+    const causalOrder = hasAnyCausalOrder
+      ? (batch.admissionCausalOrders?.[index] ?? (batch.envelopeUpdates.length + index))
+      : undefined;
     return {
       accountId,
       txs: request.input.txs,

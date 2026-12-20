@@ -507,6 +507,7 @@ mod tests {
                     "eventHistoryRoot": word_text(0x77)
                 }
             }),
+            credit: Default::default(),
             carried_sections: Vec::new(),
         }
     }

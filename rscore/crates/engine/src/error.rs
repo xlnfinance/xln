@@ -297,6 +297,9 @@ impl ValidationRejection {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountRejection {
+    CreditPolicyDeferred {
+        message: String,
+    },
     Validation(ValidationRejection),
     ClosedForDispute {
         status: String,
@@ -360,6 +363,7 @@ impl AccountRejection {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Validation(_) => "ACCOUNT_TX_VALIDATION",
+            Self::CreditPolicyDeferred { .. } => "ACCOUNT_CREDIT_POLICY_DEFERRED",
             Self::ClosedForDispute { .. } => "ACCOUNT_CLOSED_FOR_DISPUTE",
             Self::SettlementSignedAccountFrozen { .. } | Self::JClaimSkipsSettlement { .. } => {
                 "SETTLEMENT_SIGNED_ACCOUNT_FROZEN"
@@ -387,9 +391,9 @@ impl AccountRejection {
             Self::HtlcLockCapacity { maximum } => {
                 format!("Too many active HTLC locks: max {maximum}")
             }
-            Self::ExposureCapacity { message } | Self::SettlementHankoNonce { message, .. } => {
-                message.clone()
-            }
+            Self::CreditPolicyDeferred { message }
+            | Self::ExposureCapacity { message }
+            | Self::SettlementHankoNonce { message, .. } => message.clone(),
             Self::JClaimSkipsSettlement { j_height, token_id } => {
                 format!("J_CLAIM_SKIPS_SETTLEMENT:jHeight={j_height}:token={token_id}")
             }

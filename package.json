@@ -167,6 +167,7 @@
     "build:static": "cd frontend && bun run build:static && echo '\u2705 Static build complete for GitHub Pages'",
     "build:deploy": "bun run build:static && echo '\ud83d\ude80 Ready for GitHub Pages deployment'",
     "native": "bun scripts/native/build-platforms.ts",
+    "rscore:live-pair": "bun run stand:run --reason xlnrs-live-pair --timeout-ms 180000 -- bun --no-env-file tools/checks/xlnrs-live-user-hub.ts",
     "rscore:fmt": "cargo fmt --manifest-path rscore/Cargo.toml --all -- --check",
     "rscore:clippy": "cargo clippy --manifest-path rscore/Cargo.toml --workspace --all-targets --all-features -- -D warnings",
     "rscore:test": "bun tools/checks/run-rscore-tests.ts",

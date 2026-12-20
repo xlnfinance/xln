@@ -6,10 +6,11 @@ import { expect, test } from 'bun:test';
 import {
   assertRustHubBinaryFresh,
   buildRustHubProcessPlan,
+  buildRustNodeProcessPlan,
   canonicalHubEngine,
   parseRustHubStatus,
 } from '../../../node/orchestrator/process/hub-engine-plan';
-import { buildRustHubGenesisConfig } from '../../../node/orchestrator/process/rust-hub-genesis';
+import { buildRustHubGenesisConfig, buildRustNodeGenesisConfig } from '../../../node/orchestrator/process/rust-hub-genesis';
 import { readPositiveIntegerEnv } from '../../../config/environment';
 import { buildPublicDirectWsUrl } from '../../../node/orchestrator/replica-import/runtime-import-manifest';
 import { safeStringify } from '../../../protocol/serialization';
@@ -205,6 +206,13 @@ test('Rust H1 process plan has no TS bootstrap/import/handoff path', () => {
     expect(plan.args).toContain('--runtime-seed-file');
     expect(plan.args).toContain('--entity-encryption-private-key-file');
     const managed = buildRustHubProcessPlan({ ...config, managedStdin: true });
+    const local = { ...config, name: 'U1', managedStdin: true } as const;
+    const user = buildRustNodeProcessPlan(local);
+    expect(user.args[user.args.indexOf('--name') + 1]).toBe('U1');
+    expect(user.args).toContain('--managed-stdin');
+    expect(() => buildRustHubProcessPlan(local)).toThrow('RUST_HUB_ROLE_INVALID');
+    expect(() => buildRustNodeProcessPlan({ ...local, directHost: '0.0.0.0' })).toThrow('RUST_NODE_LOCAL_MANAGED_REQUIRED');
+    expect(() => buildRustNodeProcessPlan({ ...local, name: '--api-bind' })).toThrow('RUST_NODE_NAME_INVALID');
     expect(managed.args).toContain('--managed-stdin');
     expect(managed.args).not.toContain('--runtime-seed-file');
     expect(managed.args).not.toContain('--entity-encryption-private-key-file');
@@ -301,7 +309,7 @@ test.each([
   { primaryJurisdictionOnly: false, nativeTron: true },
 ])('Rust H1 genesis preserves owner selection and explicit native receipt policy (%j)', ({ primaryJurisdictionOnly, nativeTron }) => {
   const address = (byte: string): string => `0x${byte.repeat(40)}`;
-  const genesis = buildRustHubGenesisConfig({
+  const input = {
     name: 'H1',
     runtimeId: address('1'),
     seed: 'native-genesis-test',
@@ -323,6 +331,7 @@ test.each([
             entityRegistry: address('5'),
             clauseEvaluator: address('6'),
           },
+          tokens: { USDC: { address: address('7'), tokenId: 1, decimals: 6 } },
           tokenRegistry: [
             {
               symbol: 'USDC',
@@ -366,10 +375,23 @@ test.each([
     }),
     rpcUrls: { 1: 'http://127.0.0.1:8545', 2: 'http://127.0.0.1:8546' },
     minFrameDelayMs: 5,
-  }) as {
-    machine: { runtimeId: string; activeJurisdiction: string; jReplicas: unknown[] };
-    entities: { signerLabel: string; entityProfile: { name: string; isHub: boolean } }[];
   };
+  const genesis = buildRustHubGenesisConfig(input);
+  const user = buildRustNodeGenesisConfig({ ...input, name: 'U1', role: 'user' });
+  expect(user.machine).toEqual(genesis.machine);
+  const refs = [{ asset: 'USDC', tokenId: 1, address: address('7') }];
+  expect(user.entities[0]?.entityAuthorityJurisdiction.usdReferenceTokens).toEqual(refs);
+  // The native J envelope holds the registry. Price authority belongs to the Entity.
+  expect(user.machine.jReplicas[0]?.[1]).not.toHaveProperty('usdReferenceTokens');
+  expect(user.entities[1]?.entityAuthorityJurisdiction.usdReferenceTokens).toBeUndefined();
+  const bad = input.jurisdictionsJson.replace(address('7'), address('8'));
+  expect(() => buildRustHubGenesisConfig({ ...input, jurisdictionsJson: bad })).toThrow('USD_REFERENCE_TOKEN_MISMATCH');
+  expect(user.entities).toHaveLength(genesis.entities.length);
+  for (const owner of user.entities) {
+    expect(owner.entityProfile).toMatchObject({ name: 'U1', isHub: false, entityKind: 'person', sectors: [] });
+  }
+  expect(() => buildRustNodeGenesisConfig({ ...input, role: 'user' })).toThrow('RUST_NODE_RESERVED_HUB_NAME');
+  expect(buildRustNodeGenesisConfig({ ...input, name: 'H2', role: 'hub' }).entities[0]?.entityProfile.isHub).toBe(true);
   expect(genesis.machine.runtimeId).toBe(address('1'));
   expect(genesis.machine.activeJurisdiction).toBe('Testnet');
   expect(genesis.machine.jReplicas).toHaveLength(primaryJurisdictionOnly ? 1 : 2);

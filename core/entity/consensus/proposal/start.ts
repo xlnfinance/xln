@@ -226,7 +226,9 @@ export const relayPreparedFrameIfReady = async (
   const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
     ? locked
     : (() => {
-        const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
+        const recovered =
+          selectPreparedFrameFromCertificate(env, workingReplica.state, certificate)?.frame
+          ?? selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
         if (recovered && recovered.hash === certificate.preparedFrameHash) {
           workingReplica.lockedFrame = recovered;
           return recovered;

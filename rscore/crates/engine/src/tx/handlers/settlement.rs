@@ -1429,6 +1429,8 @@ pub fn can_auto_approve_settlement_ops(
     }))
 }
 
+// Matches TS `deriveDelta` collateral/peer-credit partition over `total = ondelta + offdelta + shift`.
+// Both sides clamp at `[0, collateral]` for physical collateral and spill any excess into peer credit.
 fn side_collateral_and_peer_credit(
     collateral: &BigInt,
     ondelta: &BigInt,
@@ -1477,7 +1479,23 @@ pub fn can_auto_approve_settlement_workspace(
     if !can_auto_approve_settlement_ops(view.ops, view.last_modified_by_left, viewer_is_left)? {
         return Ok(false);
     }
+    if account.state().has_opaque_subcontracts() {
+        return Ok(false);
+    }
     let compiled = compile_ops(view.ops, view.last_modified_by_left)?;
+    let mut projected = account.clone();
+    if view.status != "submitted" {
+        let mut hold_released = BTreeMap::new();
+        plan_hold_release(&projected, &view, &mut hold_released)?;
+        publish_deltas(&mut projected, hold_released)?;
+    }
+    for diff in &compiled.diffs {
+        let delta = project_delta(&projected, diff)?;
+        projected
+            .state_mut()
+            .put_delta(delta)
+            .map_err(|error| error.to_string())?;
+    }
     let claims = account
         .state()
         .lending_claims()
@@ -1493,7 +1511,10 @@ pub fn can_auto_approve_settlement_workspace(
             .state()
             .delta_or_zero(diff.token_id)
             .map_err(|error| error.to_string())?;
-        let after = project_delta(account, diff)?;
+        let after = projected
+            .state()
+            .delta(diff.token_id)
+            .ok_or_else(|| format!("SETTLEMENT_PROJECTED_DELTA_MISSING:token={}", diff.token_id))?;
         let (before_coll, before_peer) = side_collateral_and_peer_credit(
             before.collateral(),
             before.ondelta(),
@@ -1511,25 +1532,7 @@ pub fn can_auto_approve_settlement_workspace(
         if after_coll < before_coll || after_peer > before_peer {
             return Ok(false);
         }
-        let peer_workspace_hold = if view.status == "submitted" {
-            zero.clone()
-        } else if viewer_is_left {
-            if diff.collateral < diff.ondelta {
-                &diff.ondelta - &diff.collateral
-            } else {
-                zero.clone()
-            }
-        } else if diff.ondelta < zero {
-            -&diff.ondelta
-        } else {
-            zero.clone()
-        };
-        let peer_total_hold = before.hold(peer_side);
-        let peer_non_workspace_hold = if peer_total_hold > &peer_workspace_hold {
-            peer_total_hold - &peer_workspace_hold
-        } else {
-            zero.clone()
-        };
+        let peer_non_workspace_hold = after.hold(peer_side).clone();
         let mut peer_lending_obligation = zero.clone();
         for (_, claim) in &claims {
             if claim.token_id == u32::from(diff.token_id.get())
@@ -1538,32 +1541,59 @@ pub fn can_auto_approve_settlement_workspace(
                 peer_lending_obligation += claim.maximum();
             }
         }
-        let obligations_to_us =
-            before.allowance(peer_side) + peer_non_workspace_hold + peer_lending_obligation;
+        let mut peer_swap_want_obligation = zero.clone();
+        for offer in account.state().swap_offers() {
+            if offer.cross_jurisdiction().is_none()
+                && offer.maker_is_left() == viewer_is_left
+                && offer.want_token_id() == u32::from(diff.token_id.get())
+            {
+                peer_swap_want_obligation += offer.quantized_want();
+            }
+        }
+        let obligations_to_us = before.allowance(peer_side)
+            + peer_non_workspace_hold
+            + peer_lending_obligation
+            + peer_swap_want_obligation;
         if obligations_to_us <= zero {
             continue;
         }
-        let shift = if viewer_is_left {
-            obligations_to_us
-        } else {
-            -obligations_to_us
-        };
-        let (before_ob_coll, before_ob_peer) = side_collateral_and_peer_credit(
-            before.collateral(),
-            before.ondelta(),
-            before.offdelta(),
-            viewer_is_left,
-            &shift,
-        );
-        let (after_ob_coll, after_ob_peer) = side_collateral_and_peer_credit(
-            after.collateral(),
-            after.ondelta(),
-            after.offdelta(),
-            viewer_is_left,
-            &shift,
-        );
-        if after_ob_coll < before_ob_coll || after_ob_peer > before_ob_peer {
-            return Ok(false);
+        // Check all piecewise breakpoints of side_collateral_and_peer_credit in
+        // (0, obligations_to_us] so an untaken resting swapOffer want can never
+        // mask an unsafe intermediate shift.
+        let d_before = before.ondelta() + before.offdelta();
+        let d_after = after.ondelta() + after.offdelta();
+        let mut breakpoints = vec![obligations_to_us.clone()];
+        let dir = if viewer_is_left { 1_i32 } else { -1_i32 };
+        for target in [
+            -&d_before,
+            before.collateral() - &d_before,
+            -&d_after,
+            after.collateral() - &d_after,
+        ] {
+            let s = target * dir;
+            if s > zero && s < obligations_to_us && !breakpoints.contains(&s) {
+                breakpoints.push(s);
+            }
+        }
+        for s in breakpoints {
+            let shift = if viewer_is_left { s } else { -s };
+            let (before_ob_coll, before_ob_peer) = side_collateral_and_peer_credit(
+                before.collateral(),
+                before.ondelta(),
+                before.offdelta(),
+                viewer_is_left,
+                &shift,
+            );
+            let (after_ob_coll, after_ob_peer) = side_collateral_and_peer_credit(
+                after.collateral(),
+                after.ondelta(),
+                after.offdelta(),
+                viewer_is_left,
+                &shift,
+            );
+            if after_ob_coll < before_ob_coll || after_ob_peer > before_ob_peer {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -2058,7 +2088,7 @@ fn plan_hold_add(
         let delta = planned_delta(account, planned, diff.token_id, "add")?;
         if delta.collateral() + &diff.collateral < BigInt::from(0) {
             return Err(format!(
-                "SETTLEMENT_COLLATERAL_INSUFFICIENT:token={}",
+                "SETTLEMENT_HOLD_COLLATERAL:token={}",
                 diff.token_id
             ));
         }

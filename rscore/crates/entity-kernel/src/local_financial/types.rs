@@ -250,6 +250,14 @@ impl AccountEnvelopeMutation {
         if let Some(active) = self.active() {
             view.active = active;
         }
+        if let Self::SetRebalancePolicy { token_id, policy } = self
+            && let Some(candidate) = view
+                .auto_rebalance
+                .iter_mut()
+                .find(|row| u32::from(row.token_id.get()) == *token_id)
+        {
+            candidate.shadow = Some(policy.clone());
+        }
         if let Some(dispute) = view.dispute.as_mut() {
             self.project_dispute(dispute);
         }
@@ -333,6 +341,10 @@ pub enum LocalEntityFinancialTx {
     RequestCredit(RequestCreditEntityTx),
     ResolveHtlcLock(ResolveHtlcLockEntityTx),
     QuoteBackedR2c(QuoteBackedR2cEntityTx),
+    SetAccountCreditPolicy {
+        counterparty: String,
+        data: xln_rscore_protocol::CanonicalValue,
+    },
     SetRebalancePolicy(SetRebalancePolicyEntityTx),
     SettleApprove(SettleApproveEntityTx),
     SettleExecute(SettleExecuteEntityTx),
@@ -357,6 +369,7 @@ pub struct LocalAccountFinancialView {
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
+    pub auto_rebalance: Vec<xln_rscore_engine::credit_policy::RebalanceCandidate>,
     pub rebalance_active_quote: Option<xln_rscore_protocol::CanonicalValue>,
     pub submitted_rebalance_tokens: Vec<u32>,
     pub htlc_locks: BTreeMap<String, xln_rscore_engine::HtlcLock>,
@@ -404,6 +417,7 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
             settlement_transition_pending: view.settlement_transition_pending,
             settlement_auto_approvable: view.settlement_auto_approvable,
             settlement_execution: view.settlement_execution,
+            auto_rebalance: view.auto_rebalance,
             rebalance_active_quote: view.rebalance_active_quote,
             submitted_rebalance_tokens: view.submitted_rebalance_tokens,
             htlc_locks: view.htlc_locks,

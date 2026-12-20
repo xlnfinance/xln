@@ -15,7 +15,7 @@ mod types;
 #[cfg(feature = "bench")]
 pub use benchmark::{OrderbookBenchmarkResult, run_orderbook_benchmark};
 pub use commitment::compute_book_commitment_hash;
-pub(crate) use matcher::apply_cross_jurisdiction_fill_deltas;
+pub(crate) use matcher::{apply_cross_jurisdiction_fill_deltas, cross_executable_qty_lots};
 pub use math::PRICE_SCALE as ORDERBOOK_PRICE_SCALE;
 pub use page::{BookPricePageEntrySnapshot, BookPricePageSnapshot};
 pub use policy::{

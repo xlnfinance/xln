@@ -410,8 +410,25 @@ fn decode_entity_collection(
         .map_err(ProcessError::from)
 }
 
+fn decode_credit_snapshot(
+    policies: &AbiValue,
+    placed_at: &AbiValue,
+    quotes: &AbiValue,
+) -> Result<xln_rscore_entity_kernel::CreditState, ProcessError> {
+    let field = |value: &AbiValue| match value {
+        AbiValue::Nil => Ok(None),
+        _ => crate::canonical::canonical_value(value).map(Some),
+    };
+    xln_rscore_entity_kernel::CreditState::from_storage(
+        field(policies)?.as_ref(),
+        field(placed_at)?.as_ref(),
+        field(quotes)?.as_ref(),
+    )
+    .map_err(ProcessError::EntityHead)
+}
+
 pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, ProcessError> {
-    let row = exact(tuple(value)?, 30, "entityStateSnapshot")?;
+    let row = exact(tuple(value)?, 33, "entityStateSnapshot")?;
     let mut reserves = BTreeMap::new();
     for value in tuple(&row[4])? {
         let entry = exact(tuple(value)?, 2, "entityReserve")?;
@@ -555,6 +572,7 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
         orderbook_metadata: decode_metadata(&row[8])?,
         expected_owned_sections,
         crontab: decode_crontab(&row[10])?,
+        credit: decode_credit_snapshot(&row[30], &row[31], &row[32])?,
         hub_rebalance_config: if matches!(row[12], AbiValue::Nil) {
             None
         } else {
@@ -796,6 +814,44 @@ mod prepared_context_wire_tests {
                 ..
             } if value == "canonical payment note"
         ));
+    }
+
+    #[test]
+    fn entity_bootstrap_requires_all_credit_slots_and_checks_their_types() {
+        let obsolete = tuple(vec![AbiValue::Nil; 30]);
+        assert!(matches!(
+            decode_entity_snapshot(&obsolete),
+            Err(ProcessError::Arity {
+                expected: 33,
+                actual: 30,
+                ..
+            })
+        ));
+        let absent = AbiValue::Nil;
+        let orders = tuple(vec![
+            AbiValue::Integer(8),
+            tuple(vec![tuple(vec![
+                AbiValue::Text("1/2".into()),
+                tuple(vec![
+                    AbiValue::Integer(8),
+                    tuple(vec![tuple(vec![
+                        AbiValue::Text("order-a".into()),
+                        tuple(vec![AbiValue::Integer(2), AbiValue::Text("99".into())]),
+                    ])]),
+                ]),
+            ])]),
+        ]);
+        let credit = decode_credit_snapshot(&absent, &orders, &absent).unwrap();
+        assert_eq!(
+            credit.storage_fields(),
+            [
+                None,
+                Some(crate::canonical::canonical_value(&orders).unwrap()),
+                None
+            ],
+        );
+        assert!(decode_credit_snapshot(&orders, &absent, &absent).is_err());
+        assert!(decode_credit_snapshot(&absent, &absent, &orders).is_err());
     }
 
     #[test]

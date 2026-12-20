@@ -1,8 +1,18 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { expect, test } from 'bun:test';
-import { quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandError } from './orderbook-quote';
+import { formatSwapFeePreview, quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandError } from './orderbook-quote';
 import type { BookView } from './orderbook';
+
+test('the ticket shows the signed fee cap and minimum down to one raw unit', () => {
+  expect(formatSwapFeePreview(10_001n, 1, asTokenDecimals(6))).toEqual({
+    bps: 1, maxFee: '0.000001', minNetReceive: '0.01',
+  });
+  expect(formatSwapFeePreview(9_999n, 1, asTokenDecimals(18))).toEqual({
+    bps: 1, maxFee: '0', minNetReceive: '0.000000000000009999',
+  });
+  expect(() => formatSwapFeePreview(10_000n, 10_000, asTokenDecimals(6))).toThrow('SWAP_NET_AUTH_MAX_FEE_INVALID');
+});
 
 const level = {
   size: 2n * 10n ** 18n,

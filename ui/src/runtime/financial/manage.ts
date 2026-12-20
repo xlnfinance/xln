@@ -7,9 +7,8 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
-import { effectiveRebalanceTerms } from '@xln/core/account/config/term-notice';
 import { rebalanceFeeFor, type RebalanceFeePolicy } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
-import type { BilateralRebalanceFeePolicy } from '@xln/core/types/finance/rebalance';
+export { counterpartyFeePolicy, buildRequestCollateralTx } from '@xln/frontend/lib/components/Entity/account/collateral-quote';
 import type { TokenCatalogEntry } from '../token-meta';
 import { tokenCatalogMeta } from './swap-assets/metadata';
 
@@ -22,32 +21,7 @@ type DisputeBatch = { disputeStarts: ReadonlyArray<Pick<JBatch['disputeStarts'][
 
 export type FeePolicy = RebalanceFeePolicy;
 
-/**
- * The counterparty's committed rebalance fee policy for a token. We are on one
- * side; the fee we pay is set by the other side's snapshot.
- */
-export function counterpartyFeePolicy(
-	doc: { currentFrame: { timestamp: number }; state: { rebalanceFeePolicies?: ReadonlyMap<number, BilateralRebalanceFeePolicy> } } | null | undefined,
-	isLeft: boolean,
-	tokenId: number,
-): FeePolicy | null {
-	const snapshot = doc?.state?.rebalanceFeePolicies?.get(tokenId)?.[isLeft ? 'right' : 'left'];
-	if (!snapshot || !doc) return null;
-	const policy = effectiveRebalanceTerms(snapshot, doc.currentFrame.timestamp);
-	return { policyVersion: policy.policyVersion, baseFee: policy.baseFee, gasFee: policy.gasFee, liquidityFeeBps: policy.liquidityFeeBps };
-}
-
 export const collateralFee = rebalanceFeeFor;
-
-export function buildRequestCollateralTx(counterpartyEntityId: string, tokenId: number, amount: bigint, policy: FeePolicy): EntityTx {
-	if (policy.baseFee < 0n || policy.gasFee < 0n || policy.liquidityFeeBps < 0n) throw new Error('The counterparty fee policy contains negative values');
-	const feeAmount = collateralFee(policy, amount);
-	if (feeAmount >= amount) throw new Error('The fee must be lower than the amount requested');
-	return {
-		type: 'requestCollateral',
-		data: { counterpartyEntityId, tokenId, amount, feeTokenId: tokenId, feeAmount, policyVersion: policy.policyVersion },
-	};
-}
 
 /** Adds a token lane with zero credit; "Extend credit" sets the line afterwards. */
 export function buildAddTokenTx(counterpartyEntityId: string, tokenId: number): EntityTx {

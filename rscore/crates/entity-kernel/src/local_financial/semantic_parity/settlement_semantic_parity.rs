@@ -236,6 +236,7 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
         settlement_auto_approvable: None,
         queued_debits: BTreeMap::new(),
         settlement_execution: settlement_execution(&view["settlementExecution"]),
+        auto_rebalance: Vec::new(),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),

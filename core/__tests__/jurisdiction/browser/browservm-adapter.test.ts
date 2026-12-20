@@ -354,10 +354,24 @@ describe('BrowserVM JAdapter boundary', () => {
     }
   }, 30_000);
 
+  test('BrowserVM exposes the block gas limit independently of the durable send budget', async () => {
+    const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
+    try {
+      expect((await adapter.provider.getBlock('latest'))?.gasLimit).toBe(200_000_000n);
+      const prepared = await adapter.prepareDurableTransaction(
+        ethers.getBytes(`0x${'51'.repeat(32)}`),
+        { to: adapter.addresses.depository, data: '0x', value: 0n },
+        async () => 'accepted',
+      );
+      expect(ethers.Transaction.from(prepared.rawTransaction).gasLimit).toBe(30_000_000n);
+    } finally { await adapter.close(); }
+  }, 30_000);
+
   test('mines a reverted signed tx like a real chain: hash returned, status-0 receipt, nonce consumed', async () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
     const browserVM = adapter.getBrowserVM();
-    if (!browserVM?.fundSignerWallet || !browserVM.getTransactionReceipt) {
+    const { BrowserVMProvider } = await import('../../../jurisdiction/adapter/browservm/browservm-provider');
+    if (!(browserVM instanceof BrowserVMProvider)) {
       throw new Error('BROWSERVM_SIGNED_TX_API_MISSING');
     }
     const wallet = new ethers.Wallet(
@@ -375,10 +389,20 @@ describe('BrowserVM JAdapter boundary', () => {
       });
       // Production registration reads a mined revert from its receipt
       // (status 0 -> mined-failure); BrowserVM threw instead.
-      const hash = await browserVM.executeSignedTx(await sign(0));
-      expect(browserVM.getTransactionReceipt(hash)?.status).toBe(0);
-      await expect(browserVM.executeSignedTx(await sign(0))).rejects.toThrow();
-      expect(browserVM.getTransactionReceipt(await browserVM.executeSignedTx(await sign(1)))?.status).toBe(0);
+      const before = await adapter.snapshot();
+      browserVM.beginJurisdictionBlock(1_700_000_000_000);
+      let second: string;
+      try {
+        const hash = await browserVM.executeSignedTx(await sign(0));
+        expect(browserVM.getTransactionReceipt(hash)?.status).toBe(0);
+        await expect(browserVM.executeSignedTx(await sign(0))).rejects.toThrow();
+        second = await browserVM.executeSignedTx(await sign(1));
+      } finally { browserVM.endJurisdictionBlock(); }
+      const failed = await adapter.provider.getTransactionReceipt(second);
+      expect(failed).toMatchObject({ status: 0, index: 1, logs: [] });
+      expect(failed?.type).toBe(browserVM.getTransactionReceipt(second)?.type);
+      await adapter.revert(before);
+      expect(await adapter.provider.getTransactionReceipt(second)).toBeNull();
     } finally {
       await adapter.close();
     }
@@ -448,6 +472,44 @@ describe('BrowserVM JAdapter boundary', () => {
       await adapter.close();
     }
   });
+
+  test('receipt log offsets exclude a replacement block at the same height', async () => {
+    const { BrowserVMProvider } = await import('../../../jurisdiction/adapter/browservm/browservm-provider');
+    const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
+    try {
+      const vm = adapter.getBrowserVM();
+      if (!(vm instanceof BrowserVMProvider)) throw new Error('BROWSERVM_PROVIDER_MISSING');
+      const register = (byte: string) => vm.registerNumberedEntitiesBatch([
+        encodeSingleSignerBoard(`0x${byte.repeat(20)}`),
+      ]);
+      const minePair = async (timestamp: number, first: string, second: string) => {
+        vm.beginJurisdictionBlock(timestamp);
+        try {
+          await register(first);
+          const { txHash } = await register(second);
+          return vm.getTransactionReceipt(txHash)!;
+        } finally { vm.endJurisdictionBlock(); }
+      };
+      const before = await adapter.snapshot();
+      const dropped = await minePair(1_700_000_000_000, '51', '52');
+      expect(vm.getBlockLogOffset(dropped)).toBeGreaterThan(0);
+      await adapter.revert(before);
+
+      // BrowserVM hashes the header before executing transactions. Change the header timestamp by a full second.
+      const current = await minePair(1_700_000_001_000, '53', '54');
+      expect(current.blockNumber).toBe(dropped.blockNumber);
+      expect(current.blockHash).not.toBe(dropped.blockHash);
+      expect(vm.getTransactionReceipt(dropped.transactionHash)).toBeNull();
+      expect(vm.getBlockLogOffset(dropped)).toBe(0);
+      const height = current.blockNumber;
+      const logs = vm.getLogs({ fromBlock: height, toBlock: height });
+      expect(logs.every(log => log.blockHash === current.blockHash)).toBe(true);
+      const indexes = logs.filter(log => log.transactionHash === current.transactionHash).map(log => log.logIndex);
+      expect(indexes[0]).toBeGreaterThan(0);
+      const receipt = await adapter.provider.getTransactionReceipt(current.transactionHash);
+      expect(receipt?.logs.map(log => log.index)).toEqual(indexes);
+    } finally { await adapter.close(); }
+  }, 30_000);
 
   test('reset removes receipt commitments beyond the fresh chain head', async () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });

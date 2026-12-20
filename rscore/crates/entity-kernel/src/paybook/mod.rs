@@ -1426,6 +1426,7 @@ mod key_tests {
             settlement_transition_pending: false,
             settlement_auto_approvable: None,
             settlement_execution: Err("not requested".into()),
+            auto_rebalance: Vec::new(),
             rebalance_active_quote: None,
             submitted_rebalance_tokens: Vec::new(),
             htlc_locks: BTreeMap::from([(lock.lock_id().to_string(), lock)]),

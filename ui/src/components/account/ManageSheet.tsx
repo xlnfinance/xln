@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
+import { confirmedCollateralTx, readCollateralQuote, type CollateralQuote } from '@xln/frontend/lib/components/Entity/account/collateral-quote';
+import { getAdapter, requireAdapter } from '../../runtime/adapter';
 import { LoadTestingPanel } from './load-testing/Panel';
 import { loadTestAllowed } from './load-testing/runtime';
 import { Icon } from '../Icons';
@@ -7,12 +11,11 @@ import { DisputeControls } from './DisputeControls';
 import { useSubmission } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
-import { formatMoney, parseAmount, amountInputText } from '../../runtime/format';
-import { getTokenMeta, knownTokenIds } from '../../runtime/token-meta';
+import { formatExactMoney, formatMoney, parseAmount, amountInputText } from '../../runtime/format';
+import { catalogForDepository, getTokenMeta, knownTokenIds } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
 import {
   buildAddTokenTx,
-  buildRequestCollateralTx,
   collateralFee,
   counterpartyFeePolicy,
   requestCreditFromHub,
@@ -61,7 +64,12 @@ export function ManageSheet({
     if (initialTokenId !== undefined) setTokenId(initialTokenId);
   }, [initialTokenId]);
 
-  const meta = getTokenMeta(tokenId);
+  const external = useApp(s => s.externalWallet);
+  const tokens = useApp(s => s.tokenCatalog);
+  const { chainId, depositoryAddress } = account.doc.state.domain;
+  const stack = getJurisdictionStackId(account.doc.state.domain);
+  const catalog = catalogForDepository(external, tokens, depositoryAddress, chainId);
+  const meta = getTokenMeta(tokenId, tab === 'collateral' ? catalog : tokens);
   const counterpartyId = account.counterpartyId;
   const laneTokenIds = new Set(account.tokens.map(token => token.tokenId));
   const addable = knownTokenIds().filter(id => !laneTokenIds.has(id));
@@ -97,7 +105,14 @@ export function ManageSheet({
   }, [tab, tokenId, amount, net, creditAmount, onPreviewChange]);
   useEffect(() => () => onPreviewChange?.(null), [onPreviewChange]);
 
-  const uncoveredPromise = account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n;
+  const [review, setReview] = useState<{ adapter: ReturnType<typeof requireAdapter>; quote: CollateralQuote } | null>(null);
+  const revision = useRef(0);
+  const tokenRow = account.tokens.find(token => token.tokenId === tokenId);
+  const uncoveredPromise = tokenRow?.derived.outPeerCredit ?? 0n;
+  const outCapacity = tokenRow?.derived.outCapacity ?? 0n;
+  const pendingRequest = account.doc.state.requestedRebalance.get(tokenId) ?? 0n;
+  const effectiveFee = review ? review.quote.fee : fee;
+  const feeExceedsCapacity = amount > 0n && effectiveFee > outCapacity;
   const coverAmount =
     policy && uncoveredPromise > 0n && collateralFee(policy, uncoveredPromise) < uncoveredPromise
       ? uncoveredPromise
@@ -114,6 +129,45 @@ export function ManageSheet({
     if (!wallet.signerId) throw new Error('No signer for this entity');
     return sendEntityTxs(wallet.entityId, wallet.signerId, txs);
   };
+
+  useLayoutEffect(() => {
+    setReview(null);
+    return () => { revision.current++; };
+  }, [tab, wallet.entityId, wallet.signerId, counterpartyId, stack, amountText, tokenId, meta.symbol,
+      meta.decimals, meta.verified, account.doc.currentFrame.height, account.disputed, pendingRequest, outCapacity, commandReady]);
+
+  const canQuote = !account.disputed && commandReady && meta.verified === true && Boolean(policy)
+    && amount > 0n && net > 0n && pendingRequest === 0n && !feeExceedsCapacity;
+
+  function reviewCollateral(approved: typeof review) {
+    if (!canQuote || busy) return;
+    void submit('manage', async () => {
+      const session = revision.current;
+      setReview(null);
+      const adapter = requireAdapter();
+      const { entityId, signerId } = wallet;
+      if (!signerId || (approved && approved.adapter !== adapter)) throw new Error('Reopen the account in the signing wallet.');
+      const fresh = await readCollateralQuote(adapter, {
+        entityId, signerId, counterpartyId, stack, tokenId, symbol: meta.symbol, decimals: meta.decimals, amount,
+      });
+      const active = useApp.getState();
+      const bound = catalogForDepository(active.externalWallet, active.tokenCatalog, depositoryAddress, chainId);
+      const current = getTokenMeta(tokenId, bound);
+      if (session !== revision.current || active.activeEntityId !== entityId || getAdapter() !== adapter ||
+          !active.commandReady || current.verified !== true || current.decimals !== fresh.decimals || current.symbol !== fresh.symbol)
+        throw new Error('Wallet or asset changed. Request a new quote.');
+      if (fresh.fee > outCapacity || fresh.net <= 0n)
+        throw new Error(`Upfront fee exceeds available capacity (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`);
+      if (!approved) {
+        setReview({ adapter, quote: fresh });
+        return;
+      }
+      const tx = confirmedCollateralTx(approved.quote, fresh);
+      await sendEntityTxs(entityId, signerId, [tx], { expectedAdapter: adapter });
+      toast(`Collateral request sent to ${account.label}`);
+      onClose();
+    });
+  }
 
   const proMode = useApp(s => s.proMode);
   const loadTestable = account.isHub && proMode && loadTestAllowed(account.doc);
@@ -146,7 +200,7 @@ export function ManageSheet({
             type="button"
             role="tab"
             aria-selected={tab === entry.id}
-            disabled={account.disputed && entry.id !== 'dispute'}
+            disabled={busy || (account.disputed && entry.id !== 'dispute')}
             className={tab === entry.id ? 'active' : ''}
             onClick={() => setTab(entry.id)}
             data-testid={`manage-tab-${entry.id}`}
@@ -182,6 +236,7 @@ export function ManageSheet({
                   key={token.tokenId}
                   type="button"
                   className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`}
+                  disabled={busy}
                   onClick={() => setTokenId(token.tokenId)}
                 >
                   <span className="t">{getTokenMeta(token.tokenId).symbol}</span>
@@ -206,6 +261,7 @@ export function ManageSheet({
                 inputMode="decimal"
                 value={amountText}
                 onChange={event => setAmountText(event.target.value)}
+                disabled={busy}
                 data-testid="collateral-amount"
               />
               <span className="muted">{meta.symbol}</span>
@@ -214,6 +270,7 @@ export function ManageSheet({
                   type="button"
                   className="btn quiet sm"
                   onClick={() => setAmountText(amountInputText(coverAmount, meta.decimals))}
+                  disabled={busy}
                   data-testid="collateral-cover-promise"
                 >
                   Cover the promise
@@ -221,54 +278,48 @@ export function ManageSheet({
               ) : null}
             </div>
           </div>
-          {policy ? (
-            <div style={{ marginBottom: 12 }}>
-              <div className="kv">
-                <span className="k">Fee schedule</span>
-                <span className="v num">
-                  {formatMoney(policy.baseFee + policy.gasFee, meta.decimals)} +{' '}
-                  {(Number(policy.liquidityFeeBps) / 100).toFixed(2)}%
-                </span>
-              </div>
-              {amount > 0n ? (
-                <>
-                  <div className="kv">
-                    <span className="k">Fee</span>
-                    <span className="v num">{formatMoney(fee, meta.decimals)}</span>
-                  </div>
-                  <div className="kv">
-                    <span className="k">Net collateral</span>
-                    <span className="v num st-settled">{formatMoney(net, meta.decimals)}</span>
-                  </div>
-                </>
-              ) : null}
+          {review ? (
+            <div className="card tight" data-testid="collateral-authorization-breakdown">
+              <strong>{account.label} · {review.quote.symbol} · v{review.quote.policyVersion}</strong>
+              <p className="note" style={{ overflowWrap: 'anywhere' }}>{review.quote.stack}</p>
+              <div className="kv"><span>Gross</span><b>{formatExactMoney(review.quote.amount, asTokenDecimals(review.quote.decimals))}</b></div>
+              <div className="kv"><span>Upfront fee</span><b data-testid="collateral-fee">{formatExactMoney(review.quote.fee, asTokenDecimals(review.quote.decimals))}</b></div>
+              <div className="kv"><span>Net requested</span><b data-testid="collateral-net">{formatExactMoney(review.quote.net, asTokenDecimals(review.quote.decimals))}</b></div>
+              <p className="note">The hub receives the fee when the request commits. Collateral arrives after the deposit confirms.</p>
             </div>
-          ) : (
-            <p className="note" style={{ color: 'var(--debt)' }}>
-              No fee policy published for {meta.symbol}.
-            </p>
-          )}
-          {excess > 0n && amount > 0n ? (
-            <p className="note" style={{ color: 'var(--debt)' }}>
-              {formatMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more (fee still charged now).
+          ) : !policy || meta.verified !== true ? (
+            <p className="note" role="status">Waiting for verified asset and hub fee terms.</p>
+          ) : null}
+          {pendingRequest > 0n ? (
+            <p className="note" role="status" style={{ color: 'var(--debt)' }}>
+              {`Pending hub deposit: ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} awaiting on-chain finality.`}
             </p>
           ) : null}
-          <button
-            type="button"
-            className="btn primary"
-            style={{ width: '100%' }}
-            disabled={account.disputed || busy || !commandReady || meta.verified !== true || !policy || amount <= 0n || net <= 0n}
-            onClick={() => {
-              if (meta.verified !== true) return;
-              if (!policy) return;
-              void run(`Collateral request sent to ${account.label}`, async () => {
-                await send([buildRequestCollateralTx(counterpartyId, tokenId, amount, policy)]);
-              });
-            }}
-            data-testid="collateral-request"
-          >
-            {busy ? 'Sending…' : 'Request collateral'}
-          </button>
+          {feeExceedsCapacity ? (
+            <p className="note" role="alert" style={{ color: 'var(--risk)' }}>
+              {`Upfront fee exceeds available capacity (${formatExactMoney(outCapacity, meta.decimals)} ${meta.symbol}).`}
+            </p>
+          ) : null}
+          {excess > 0n && amount > 0n ? (
+            <p className="note" style={{ color: 'var(--debt)' }}>
+              {formatExactMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more (fee still charged now).
+            </p>
+          ) : null}
+          {review ? (
+            <div className="field-row">
+              <button type="button" className="btn quiet" disabled={busy} onClick={() => setReview(null)}
+                data-testid="collateral-cancel">Cancel</button>
+              <button type="button" className="btn primary" disabled={busy || !canQuote}
+                onClick={() => reviewCollateral(review)} data-testid="collateral-confirm">
+                Confirm fee of {formatExactMoney(review.quote.fee, asTokenDecimals(review.quote.decimals))} {review.quote.symbol}
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn primary" style={{ width: '100%' }} disabled={busy || !canQuote}
+              onClick={() => reviewCollateral(null)} data-testid="collateral-request">
+              {busy ? 'Checking…' : 'Request hub quote'}
+            </button>
+          )}
         </div>
       ) : null}
 

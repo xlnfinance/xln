@@ -5,12 +5,14 @@ import type { AccountTokenView } from '../../runtime/views';
 /** Balance backing and payment limits are different quantities; both use canonical deriveDelta fields. */
 export function AccountBalance({
   token,
+  receiveCapacity,
   disputed,
   closed,
   symbol,
   money,
 }: {
   token: AccountTokenView;
+  receiveCapacity: bigint;
   disputed: boolean;
   closed: boolean;
   symbol: string;
@@ -63,7 +65,7 @@ export function AccountBalance({
         <span>
           Can receive now
           <strong className="num">
-            {money(disputed ? 0n : d.inCapacity)} {symbol}
+            {money(disputed ? 0n : receiveCapacity)} {symbol}
           </strong>
         </span>
       </div>

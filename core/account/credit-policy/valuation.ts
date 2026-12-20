@@ -1,4 +1,4 @@
-import { getSwapPairOrientation, getTokenInfo } from '../../account/utils';
+import { getSwapPairOrientation } from '../../account/utils';
 import {
   getBookOrder,
   getBookSideLevels,
@@ -6,18 +6,33 @@ import {
   ORDERBOOK_PRICE_SCALE,
   quoteAmountAtPriceForDecimals,
   type BookState,
+  type OrderbookExtState,
 } from '../../books/swap';
-import type { EntityState } from '../../entity/types';
+import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-config';
 import type { TokenUsdAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { entityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { asTokenId } from '../../protocol/units';
 import {
   DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS,
-  USD_CREDIT_MINOR_SCALE,
+  USD_CREDIT_MINOR_DECIMALS,
+  type AccountCreditorPolicyRecord,
   type AccountCreditorTokenValuation,
   type ObservedMarketQuoteBookRecord,
 } from './types';
 
+// Workers receive projected depth and reference tokens, never the whole Entity.
+export type CreditState = {
+  entityId: string;
+  timestamp: number;
+  config: { jurisdiction?: Pick<JurisdictionConfig, 'usdReferenceTokens'> };
+  accountCreditPolicies?: Readonly<Record<string, AccountCreditorPolicyRecord>>;
+  observedQuoteBooks?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>;
+  orderQuotePlacedAt?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  orderbookExt?: Pick<OrderbookExtState, 'pairDimensions' | 'books' | 'hubProfile'>;
+  localReferenceTokenId?: number;
+};
+
+export const USD_CREDIT_MINOR_SCALE = 10n ** BigInt(USD_CREDIT_MINOR_DECIMALS);
 const MAX_QUOTE_DEPTH_LEVELS = 64;
 
 type NormalizedQuoteOrder = Readonly<{
@@ -37,28 +52,27 @@ export const ceilDiv = (numerator: bigint, denominator: bigint): bigint => {
 const isUsdStableAnchor = (anchor: TokenUsdAnchor): anchor is Extract<TokenUsdAnchor, { kind: 'anchored' }> =>
   anchor.kind === 'anchored' && anchor.usdMicros === USD_CREDIT_MINOR_SCALE;
 
-const resolveTokenDecimals = (
-  entityState: EntityState,
-  tokenId: number,
-  pairId: string,
-  pairRole: 'base' | 'quote',
-): number => {
-  const dimensions = entityState.orderbookExt?.pairDimensions.get(pairId);
-  if (dimensions) {
-    return pairRole === 'base' ? dimensions.baseTokenDecimals : dimensions.quoteTokenDecimals;
-  }
-  const observed = entityState.observedQuoteBooks?.[pairId];
-  if (observed) {
-    return pairRole === 'base' ? observed.baseTokenDecimals : observed.quoteTokenDecimals;
-  }
-  const anchor = entityTokenUsdAnchors(entityState.config.jurisdiction)(asTokenId(tokenId));
-  if (anchor.kind === 'anchored') return anchor.decimals;
-  return getTokenInfo(tokenId).decimals;
+// Token IDs are local to each Depository. Every canonical reference asset
+// (USDC/WETH/USDT/TRX/SUN) is anchored in USD_REFERENCE_ASSET_TERMS, and
+// `setAccountCreditPolicy` is exclusively signed by the creditor board.
+export const validQuoteDecimals = (
+  jurisdiction: CreditState['config']['jurisdiction'],
+  pair: ReturnType<typeof getSwapPairOrientation>,
+  baseDecimals: number,
+  quoteDecimals: number,
+): boolean => {
+  const anchorOf = entityTokenUsdAnchors(jurisdiction);
+  const matches = (id: number, decimals: number): boolean => {
+    if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) return false;
+    const anchor = anchorOf(asTokenId(id));
+    return anchor.kind === 'unanchored' || anchor.decimals === decimals;
+  };
+  return matches(pair.baseTokenId, baseDecimals) && matches(pair.quoteTokenId, quoteDecimals);
 };
 
-const findUsdReferenceTokenId = (entityState: EntityState): number | null => {
+const findUsdReferenceTokenId = (entityState: CreditState): number | null => {
   const anchorOf = entityTokenUsdAnchors(entityState.config.jurisdiction);
-  const configuredRef = entityState.orderbookExt?.hubProfile.referenceTokenId;
+  const configuredRef = entityState.orderbookExt?.hubProfile?.referenceTokenId ?? entityState.localReferenceTokenId;
   if (configuredRef !== undefined && isUsdStableAnchor(anchorOf(asTokenId(configuredRef)))) {
     return configuredRef;
   }
@@ -231,7 +245,7 @@ const walkOrdersForQuoteToken = (
 };
 
 export const valueOwnOrderbookTokenUsdMinor = (
-  entityState: EntityState,
+  entityState: CreditState,
   tokenId: number,
   amount: bigint,
   maxQuoteAgeMs?: number,
@@ -259,26 +273,26 @@ export const valueOwnOrderbookTokenUsdMinor = (
   const pair = getSwapPairOrientation(tokenId, referenceTokenId);
   const localBook = entityState.orderbookExt?.books.get(pair.pairId);
   const observedBook = entityState.observedQuoteBooks?.[pair.pairId];
-  if (!localBook && !observedBook) {
-    return { usdMinor: null, status: 'missing_quote', quoteUpdatedAt: null };
-  }
   const side: 0 | 1 | null = tokenId === pair.baseTokenId
     ? 1
     : tokenId === pair.quoteTokenId && referenceTokenId === pair.baseTokenId
       ? 0
       : null;
-  if (side === null) {
+  const dimensions = localBook ? entityState.orderbookExt?.pairDimensions.get(pair.pairId) : observedBook;
+  if (side === null || !dimensions || !validQuoteDecimals(
+    entityState.config.jurisdiction, pair, dimensions.baseTokenDecimals, dimensions.quoteTokenDecimals,
+  )) {
     return { usdMinor: null, status: 'missing_quote', quoteUpdatedAt: null };
   }
   const orders = localBook
     ? readLocalBookOrders(localBook, entityState.orderQuotePlacedAt?.[pair.pairId], side)
-    : readObservedBookOrders(observedBook!, side);
+    : observedBook ? readObservedBookOrders(observedBook, side) : null;
+  if (!orders) return { usdMinor: null, status: 'missing_quote', quoteUpdatedAt: null };
   const debtorLower = counterpartyId.trim().toLowerCase();
-  const baseDecimals = resolveTokenDecimals(entityState, pair.baseTokenId, pair.pairId, 'base');
+  const { baseTokenDecimals: baseDecimals, quoteTokenDecimals: quoteDecimals } = dimensions;
   if (side === 1) {
     return walkOrdersForBaseToken(orders, debtorLower, amount, baseDecimals, entityState.timestamp, ageLimitMs);
   }
-  const quoteDecimals = resolveTokenDecimals(entityState, pair.quoteTokenId, pair.pairId, 'quote');
   return walkOrdersForQuoteToken(
     orders,
     debtorLower,

@@ -178,7 +178,7 @@ const applyInbound = async (
           }
         : {}),
     });
-    if (result.ok) jClaims.absorb(result.accountJClaimNodeChanges);
+    jClaims.absorb(result.accountJClaimNodeChanges);
     effects.push({ phase: 'inbound', order: item.order, accountId: item.accountId, result });
   }
   return effects;
@@ -198,7 +198,7 @@ const applyOutboundTxs = async (
       workspace.forWrite(item.accountId),
       { kind: 'enqueue', txs: [...item.txs] },
     );
-    if (result.ok) jClaims.absorb(result.accountJClaimNodeChanges);
+    jClaims.absorb(result.accountJClaimNodeChanges);
     effects.push({ phase: 'outbound-enqueue', order: item.order, accountId: item.accountId, result });
   }
   return effects;
@@ -230,16 +230,22 @@ const applyOutboundStage = async (
   type Step =
     | Readonly<{ kind: 'envelope'; sortKey: number; seq: number; item: TsAccountWorkerOutboundPayload['envelopeUpdates'][number] }>
     | Readonly<{ kind: 'tx'; sortKey: number; seq: number; txIndex: number; item: TsAccountWorkerOutboundPayload['txs'][number] }>;
+  const allCausalOrder =
+    input.envelopeUpdates.every(item => item.causalOrder !== undefined)
+    && input.txs.every(item => item.causalOrder !== undefined);
+  if (hasCausalOrder && !allCausalOrder) {
+    throw new Error('TS_ACCOUNT_WORKER_OUTBOUND_CAUSAL_ORDER_PARTIAL');
+  }
   const steps: Step[] = [
     ...input.envelopeUpdates.map((item, seq) => ({
       kind: 'envelope' as const,
-      sortKey: item.causalOrder ?? seq,
+      sortKey: item.causalOrder as number,
       seq,
       item,
     })),
     ...input.txs.map((item, txIndex) => ({
       kind: 'tx' as const,
-      sortKey: item.causalOrder ?? (input.envelopeUpdates.length + txIndex),
+      sortKey: item.causalOrder as number,
       seq: input.envelopeUpdates.length + txIndex,
       txIndex,
       item,
@@ -256,7 +262,7 @@ const applyOutboundStage = async (
         workspace.forWrite(step.item.accountId),
         { kind: 'enqueue', txs: [...step.item.txs] },
       );
-      if (result.ok) jClaims.absorb(result.accountJClaimNodeChanges);
+      jClaims.absorb(result.accountJClaimNodeChanges);
       effects[step.txIndex] = {
         phase: 'outbound-enqueue',
         order: step.item.order,

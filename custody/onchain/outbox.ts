@@ -159,19 +159,18 @@ export class ReserveDepositOutbox {
         if (
           existing.batch_hash !== batchHash ||
           existing.encoded_batch !== encodedBatch ||
-          existing.tx_hash !== txHash ||
           existing.tag_description !== input.tag.description ||
           existing.tag_hanko !== hanko
         ) {
           throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
         }
-        if (existing.block_number !== input.blockNumber) {
+        if (existing.tx_hash !== txHash || existing.block_number !== input.blockNumber) {
           if (existing.delivered_at !== null) {
             throw new Error('CUSTODY_OUTBOX_BINDING_CONFLICT');
           }
           this.db.run(
-            'UPDATE reserve_outbox SET block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
-            [input.blockNumber, eventKey],
+            'UPDATE reserve_outbox SET tx_hash = ?, block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+            [txHash, input.blockNumber, eventKey],
           );
         }
         return eventKey;
@@ -203,17 +202,24 @@ export class ReserveDepositOutbox {
     entry: ReserveOutboxEntry,
     tipHeight: number,
     rpcSend: RpcSend,
-  ): Promise<number | null> {
+  ): Promise<
+    | { kind: 'confirmed'; blockNumber: number }
+    | { kind: 'pending_finality'; blockNumber: number }
+    | { kind: 'unmatched' }
+  > {
     const raw = (await rpcSend('eth_getTransactionReceipt', [entry.txHash])) as {
       status?: unknown;
       blockNumber?: unknown;
       logs?: unknown;
     } | null;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.status !== '0x1') return null;
-    if (typeof raw.blockNumber !== 'string' || !/^0x[0-9a-fA-F]+$/.test(raw.blockNumber)) return null;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'unmatched' };
+    if (typeof raw.status !== 'string' || !/^0x[0-9a-fA-F]+$/.test(raw.status) || BigInt(raw.status) !== 1n) {
+      return { kind: 'unmatched' };
+    }
+    if (typeof raw.blockNumber !== 'string' || !/^0x[0-9a-fA-F]+$/.test(raw.blockNumber)) return { kind: 'unmatched' };
     const canonicalBlock = Number(BigInt(raw.blockNumber));
-    if (!Number.isSafeInteger(canonicalBlock) || canonicalBlock < 1 || canonicalBlock > tipHeight) return null;
-    if (!Array.isArray(raw.logs)) return null;
+    if (!Number.isSafeInteger(canonicalBlock) || canonicalBlock < 1) return { kind: 'unmatched' };
+    if (!Array.isArray(raw.logs)) return { kind: 'unmatched' };
     const expectedDep = entry.depository.toLowerCase();
     const expectedPayer = entry.payer.toLowerCase();
     const expectedBatchHash = entry.batchHash.toLowerCase();
@@ -228,12 +234,15 @@ export class ReserveDepositOutbox {
       if (typeof log.data !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(log.data)) return false;
       return BigInt(log.data) === entry.nonce;
     });
-    if (!matched || canonicalBlock === entry.blockNumber) return null;
-    this.db.run(
-      'UPDATE reserve_outbox SET block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
-      [canonicalBlock, entry.eventKey],
-    );
-    return canonicalBlock;
+    if (!matched) return { kind: 'unmatched' };
+    if (canonicalBlock !== entry.blockNumber) {
+      this.db.run(
+        'UPDATE reserve_outbox SET block_number = ? WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+        [canonicalBlock, entry.eventKey],
+      );
+    }
+    if (canonicalBlock > tipHeight) return { kind: 'pending_finality', blockNumber: canonicalBlock };
+    return { kind: 'confirmed', blockNumber: canonicalBlock };
   }
 
   async flush(
@@ -268,23 +277,91 @@ export class ReserveDepositOutbox {
         let effectiveBlock = entry.blockNumber;
         let reconcileRpcFailed = false;
         if (opts.tipHeight - effectiveBlock > MAX_PROOF_DESCENDANTS) {
-          let reconciled: number | null = null;
+          let reconciled:
+            | { kind: 'confirmed'; blockNumber: number }
+            | { kind: 'pending_finality'; blockNumber: number }
+            | { kind: 'unmatched' } = { kind: 'unmatched' };
           try {
             reconciled = await this.reconcileCanonicalInclusionBlock(entry, opts.tipHeight, opts.rpcSend);
           } catch {
             reconcileRpcFailed = true;
           }
-          if (reconciled !== null) effectiveBlock = reconciled;
+          if (reconciled.kind === 'pending_finality') {
+            this.db.run(
+              'UPDATE reserve_outbox SET last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+              [`CUSTODY_OUTBOX_AWAITING_FINALITY:${reconciled.blockNumber}:${opts.tipHeight}`, entry.eventKey],
+            );
+            continue;
+          }
+          if (reconciled.kind === 'confirmed') effectiveBlock = reconciled.blockNumber;
           if (opts.tipHeight - effectiveBlock > MAX_PROOF_DESCENDANTS) {
-            if (canExpire && !reconcileRpcFailed) {
-              const updated = this.db.run(
-                'UPDATE reserve_outbox SET failed_at = ?, last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
-                [Date.now(), `CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`, entry.eventKey],
-              );
-              if (Number(updated.changes) === 1) failed += 1;
-              continue;
+            const confirmedPastWindow = reconciled.kind === 'confirmed' && !reconcileRpcFailed;
+            const prunedDomainProbe = canExpire && !reconcileRpcFailed && reconciled.kind === 'unmatched';
+            if (confirmedPastWindow || prunedDomainProbe) {
+              // Inclusion is either positively confirmed past the 256-descendant proof
+              // window, or the finalized domain is confirmed while the sender RPC pruned
+              // the receipt: attempt late attribution via { eventKey, tag }. Custody
+              // accepts only transfers it already recorded; unknown keys stay retryable
+              // and never trigger terminal expiry during prunedDomainProbe.
+              let lateRes: Response;
+              try {
+                lateRes = await post(endpoint, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    eventKey: entry.eventKey,
+                    tag: entry.tag,
+                  }),
+                });
+              } catch (postError) {
+                if (prunedDomainProbe) {
+                  const msg = postError instanceof Error ? postError.message : String(postError);
+                  throw new Error(`CUSTODY_OUTBOX_UNMATCHED_RECEIPT:${effectiveBlock}:${opts.tipHeight}:${msg}`);
+                }
+                throw postError;
+              }
+              const body = (await lateRes.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
+              if (lateRes.status === 200 && body?.ok === true) {
+                const updated = this.db.run(
+                  'UPDATE reserve_outbox SET delivered_at = ?, last_error = NULL, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+                  [Date.now(), entry.eventKey],
+                );
+                if (Number(updated.changes) === 1) delivered += 1;
+                continue;
+              }
+              const errMsg = typeof body?.error === 'string'
+                ? body.error
+                : `HTTP_${lateRes.status}:${lateRes.status === 200 ? 'DELIVERY_REJECTED' : 'DELIVERY_FAILED'}`;
+              if (
+                confirmedPastWindow &&
+                lateRes.status === 400 &&
+                (errMsg.startsWith('CUSTODY_RESERVE_BEFORE_CUTOVER') ||
+                  errMsg.startsWith('CUSTODY_RESERVE_ALREADY_ASSIGNED') ||
+                  errMsg.startsWith('CUSTODY_RESERVE_CONFLICT'))
+              ) {
+                const updated = this.db.run(
+                  'UPDATE reserve_outbox SET failed_at = ?, last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+                  [Date.now(), errMsg, entry.eventKey],
+                );
+                if (Number(updated.changes) === 1) failed += 1;
+                continue;
+              }
+              if (prunedDomainProbe) {
+                throw new Error(`CUSTODY_OUTBOX_UNMATCHED_RECEIPT:${effectiveBlock}:${opts.tipHeight}:${errMsg}`);
+              }
+              throw new Error(errMsg);
             }
-            throw new Error(`CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`);
+            if (!canExpire && reconciled.kind !== 'confirmed') {
+              throw new Error(`CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`);
+            }
+            // Unmatched receipt or transient RPC failure is never proof the tag is
+            // undeliverable: throw so the outer catch records last_error, increments
+            // attempts, leaves failed_at = NULL, and reports failed += 1 for retry.
+            throw new Error(
+              reconcileRpcFailed
+                ? `CUSTODY_OUTBOX_EVIDENCE_EXPIRED:${effectiveBlock}:${opts.tipHeight}`
+                : `CUSTODY_OUTBOX_UNMATCHED_RECEIPT:${effectiveBlock}:${opts.tipHeight}`,
+            );
           }
         }
         let evidence: HankoReceiptEvidence;
@@ -299,14 +376,26 @@ export class ReserveDepositOutbox {
           );
         } catch (evidenceError) {
           if (effectiveBlock !== entry.blockNumber) throw evidenceError;
-          let reconciled: number | null = null;
+          let reconciled:
+            | { kind: 'confirmed'; blockNumber: number }
+            | { kind: 'pending_finality'; blockNumber: number }
+            | { kind: 'unmatched' };
           try {
             reconciled = await this.reconcileCanonicalInclusionBlock(entry, opts.tipHeight, opts.rpcSend);
           } catch {
             throw evidenceError;
           }
-          if (reconciled === null || opts.tipHeight - reconciled > MAX_PROOF_DESCENDANTS) throw evidenceError;
-          effectiveBlock = reconciled;
+          if (reconciled.kind === 'pending_finality') {
+            this.db.run(
+              'UPDATE reserve_outbox SET last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
+              [`CUSTODY_OUTBOX_AWAITING_FINALITY:${reconciled.blockNumber}:${opts.tipHeight}`, entry.eventKey],
+            );
+            continue;
+          }
+          if (reconciled.kind !== 'confirmed' || opts.tipHeight - reconciled.blockNumber > MAX_PROOF_DESCENDANTS) {
+            throw evidenceError;
+          }
+          effectiveBlock = reconciled.blockNumber;
           evidence = await buildReserveEvidence(
             effectiveBlock,
             entry.txHash,

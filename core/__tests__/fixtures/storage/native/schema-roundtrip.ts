@@ -17,9 +17,27 @@ const head: StorageHead = {
   epochMaxBytes: Number.MAX_SAFE_INTEGER, accountMerkleRadix: 16, epochReplayBytes: 0, retainedWalBytes: 0,
 };
 if (mode === 'emit') {
+  const peer = '0x' + 'bb'.repeat(32);
+  const maker = '0x' + 'cc'.repeat(32);
   const state: EntityState = {
     entityId, height: 0, timestamp: 100, nonces: new Map(), proposals: new Map(),
     pendingSelfContinuations: new Map([['0x' + '5f'.repeat(32), 2]]),
+    accountCreditPolicies: {
+      [peer]: {
+        usdCreditLimitMinor: '50000000000', tokenHardLimits: { '2': '1000000000000000000' },
+        updatedAt: 99, maxRebalanceFeeBps: 0,
+      },
+    },
+    // Long enough to exercise the indexed 0x36 chunk keys.
+    orderQuotePlacedAt: {
+      '1/2': Object.fromEntries(Array.from({ length: 180 }, (_, i) => [`${maker}:ask-${i}`, 95] as const)),
+    },
+    observedQuoteBooks: {
+      '1/2': {
+        pairId: '1/2', baseTokenDecimals: 18, quoteTokenDecimals: 6, bids: [],
+        asks: [{ orderId: `${maker}:ask-0`, ownerId: maker, priceTicks: '25000000', qtyLots: '1000000', placedAt: 95 }],
+      },
+    },
     config: { mode: 'proposer-based', threshold: 1n, validators: [signerId], shares: { [signerId]: 1n } },
     leaderState: { activeValidatorId: signerId, view: 0, changedAtHeight: 0 },
     reserves: new Map([[1, 123n]]), accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),

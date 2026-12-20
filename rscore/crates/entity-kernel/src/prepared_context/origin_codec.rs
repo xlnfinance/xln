@@ -10,6 +10,15 @@ fn text(output: &mut Vec<u8>, value: &str) -> Result<(), PreparedContextError> {
     Ok(())
 }
 
+fn is_canonical_hex_32(value: &str) -> bool {
+    value.strip_prefix("0x").is_some_and(|body| {
+        body.len() == 64
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    })
+}
+
 /// Encode a layer without introducing randomness or exposing its secret in context.
 pub fn encode_onion_layer(layer: &DecodedOnionLayer) -> Result<Vec<u8>, PreparedContextError> {
     let mut output = b"XLON\x02".to_vec();
@@ -20,16 +29,20 @@ pub fn encode_onion_layer(layer: &DecodedOnionLayer) -> Result<Vec<u8>, Prepared
             started_at_ms,
         } => {
             output.push(1);
-            let raw = secret
-                .strip_prefix("0x")
-                .filter(|value| value.len() == 64)
-                .ok_or(PreparedContextError::OnionInvalid { detail: "SECRET" })?;
+            if !is_canonical_hex_32(secret) {
+                return Err(PreparedContextError::OnionInvalid { detail: "SECRET" });
+            }
             let mut bytes = [0_u8; 32];
-            hex::decode_to_slice(raw, &mut bytes)
+            hex::decode_to_slice(&secret[2..], &mut bytes)
                 .map_err(|_| PreparedContextError::OnionInvalid { detail: "SECRET" })?;
             output.extend_from_slice(&bytes);
             output.push(u8::from(description.is_some()) | (u8::from(started_at_ms.is_some()) << 1));
             if let Some(description) = description {
+                if description.len() > MAX_ENTITY_HTLC_NOTE_BYTES {
+                    return Err(PreparedContextError::OnionInvalid {
+                        detail: "DESCRIPTION",
+                    });
+                }
                 text(&mut output, description)?;
             }
             if let Some(timestamp) = started_at_ms {
@@ -46,6 +59,9 @@ pub fn encode_onion_layer(layer: &DecodedOnionLayer) -> Result<Vec<u8>, Prepared
             inner_envelope,
             forward_amount,
         } => {
+            if !is_canonical_hex_32(next_hop) {
+                return Err(PreparedContextError::OnionInvalid { detail: "NEXT_HOP" });
+            }
             output.push(2);
             text(&mut output, next_hop)?;
             output.extend_from_slice(&uint256_bytes(forward_amount, "FORWARD_AMOUNT")?);

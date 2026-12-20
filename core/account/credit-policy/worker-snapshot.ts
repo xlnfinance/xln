@@ -1,8 +1,7 @@
+import { type CreditState, validQuoteDecimals } from './valuation';
 import type { AccountConsensusContext } from '../../account/consensus/context';
-import { getSwapPairOrientation, getTokenInfo } from '../../account/utils';
+import { getSwapPairOrientation } from '../../account/utils';
 import { getBookOrder, getBookSideLevels, type BookState } from '../../books/swap';
-import type { EntityState } from '../../entity/types';
-import { entityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import {
   requireArray,
   requireBoundaryInteger,
@@ -10,7 +9,6 @@ import {
   requireString,
 } from '../../protocol/boundary-validation';
 import type { UsdReferenceAsset, UsdReferenceToken } from '../../protocol/config/jurisdiction-config';
-import { asTokenId } from '../../protocol/units';
 import {
   creditorRiskTransitionError,
   resolveAccountMaxRebalanceFeeBps,
@@ -44,21 +42,6 @@ export type WorkerCreditorPolicySnapshot = Readonly<{
   quoteBooks?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>;
 }>;
 
-const resolveSnapshotTokenDecimals = (
-  entityState: EntityState,
-  tokenId: number,
-  pairId: string,
-  pairRole: 'base' | 'quote',
-): number => {
-  const dimensions = entityState.orderbookExt?.pairDimensions.get(pairId);
-  if (dimensions) {
-    return pairRole === 'base' ? dimensions.baseTokenDecimals : dimensions.quoteTokenDecimals;
-  }
-  const anchor = entityTokenUsdAnchors(entityState.config.jurisdiction)(asTokenId(tokenId));
-  if (anchor.kind === 'anchored') return anchor.decimals;
-  return getTokenInfo(tokenId).decimals;
-};
-
 const projectLocalBookSide = (
   book: BookState,
   pairPlacedAt: Readonly<Record<string, number>> | undefined,
@@ -81,46 +64,76 @@ const projectLocalBookSide = (
   return orders;
 };
 
-const projectWorkerQuoteBooks = (
-  entityState: EntityState,
-): Readonly<Record<string, ObservedMarketQuoteBookRecord>> | undefined => {
-  const books: Record<string, ObservedMarketQuoteBookRecord> = {
-    ...(entityState.observedQuoteBooks ?? {}),
-  };
+const projectLocalWorkerQuoteBooks = (
+  entityState: CreditState,
+): { valid: Record<string, ObservedMarketQuoteBookRecord>; shadowed: Set<string> } => {
+  const valid: Record<string, ObservedMarketQuoteBookRecord> = {};
+  const shadowed = new Set<string>();
   const localBooks = entityState.orderbookExt?.books;
-  if (localBooks) {
-    for (const [pairId, book] of localBooks.entries()) {
-      if (pairId.startsWith('cross:')) continue;
-      const parts = pairId.split('/');
-      if (parts.length !== 2) continue;
-      const [rawA, rawB] = parts.map(Number);
-      if (!rawA || !rawB || !Number.isSafeInteger(rawA) || !Number.isSafeInteger(rawB)) continue;
-      const pair = getSwapPairOrientation(rawA, rawB);
-      const placedAt = entityState.orderQuotePlacedAt?.[pairId];
-      books[pairId] = {
-        pairId,
-        baseTokenDecimals: resolveSnapshotTokenDecimals(entityState, pair.baseTokenId, pairId, 'base'),
-        quoteTokenDecimals: resolveSnapshotTokenDecimals(entityState, pair.quoteTokenId, pairId, 'quote'),
-        bids: projectLocalBookSide(book, placedAt, 0),
-        asks: projectLocalBookSide(book, placedAt, 1),
-      };
+  if (!localBooks) return { valid, shadowed };
+  for (const [pairId, book] of localBooks.entries()) {
+    if (pairId.startsWith('cross:')) continue;
+    const parts = pairId.split('/');
+    if (parts.length !== 2) continue;
+    const [rawA, rawB] = parts.map(Number);
+    if (!rawA || !rawB || !Number.isSafeInteger(rawA) || !Number.isSafeInteger(rawB)) continue;
+    const pair = getSwapPairOrientation(rawA, rawB);
+    const dimensions = entityState.orderbookExt?.pairDimensions.get(pairId);
+    // An unusable local market still shadows any observed book at this key.
+    shadowed.add(pairId);
+    if (!dimensions || !validQuoteDecimals(
+      entityState.config.jurisdiction, pair, dimensions.baseTokenDecimals, dimensions.quoteTokenDecimals,
+    )) {
+      continue;
+    }
+    const placedAt = entityState.orderQuotePlacedAt?.[pairId];
+    valid[pairId] = {
+      pairId,
+      baseTokenDecimals: dimensions.baseTokenDecimals,
+      quoteTokenDecimals: dimensions.quoteTokenDecimals,
+      bids: projectLocalBookSide(book, placedAt, 0),
+      asks: projectLocalBookSide(book, placedAt, 1),
+    };
+  }
+  return { valid, shadowed };
+};
+
+const mergeProjectedQuoteBooks = (
+  base: Readonly<Record<string, ObservedMarketQuoteBookRecord>> | undefined,
+  local: { valid: Record<string, ObservedMarketQuoteBookRecord>; shadowed: Set<string> },
+): Record<string, ObservedMarketQuoteBookRecord> => {
+  const merged: Record<string, ObservedMarketQuoteBookRecord> = {};
+  if (base) {
+    for (const [pairId, book] of Object.entries(base)) {
+      if (!local.shadowed.has(pairId)) merged[pairId] = book;
     }
   }
-  return Object.keys(books).length > 0 ? books : undefined;
+  return { ...merged, ...local.valid };
 };
 
 export const buildWorkerCreditorPolicySnapshot = (
-  entityState: EntityState,
+  entityState: CreditState,
 ): WorkerCreditorPolicySnapshot | undefined => {
   const rawPolicies = entityState.accountCreditPolicies;
   if (!rawPolicies || Object.keys(rawPolicies).length === 0) return undefined;
+  const local = projectLocalWorkerQuoteBooks(entityState);
   const policies: Record<string, AccountCreditorPolicyRecord> = {};
   for (const [counterpartyId, policy] of Object.entries(rawPolicies)) {
-    policies[counterpartyId.toLowerCase()] = policy;
+    const normalizedId = counterpartyId.toLowerCase();
+    if (policy.observedQuotes) {
+      const { observedQuotes: peerObserved, ...rest } = policy;
+      policies[normalizedId] = {
+        ...rest,
+        observedQuotes: mergeProjectedQuoteBooks(peerObserved, local),
+      };
+    } else {
+      policies[normalizedId] = policy;
+    }
   }
   const usdReferenceTokens = entityState.config.jurisdiction?.usdReferenceTokens;
-  const referenceTokenId = entityState.orderbookExt?.hubProfile.referenceTokenId;
-  const quoteBooks = projectWorkerQuoteBooks(entityState);
+  const referenceTokenId = entityState.orderbookExt?.hubProfile?.referenceTokenId ?? entityState.localReferenceTokenId;
+  const mergedQuotes = mergeProjectedQuoteBooks(entityState.observedQuoteBooks, local);
+  const quoteBooks = Object.keys(mergedQuotes).length > 0 ? mergedQuotes : undefined;
   return {
     policies,
     ...(usdReferenceTokens && usdReferenceTokens.length > 0 ? { usdReferenceTokens } : {}),
@@ -129,7 +142,11 @@ export const buildWorkerCreditorPolicySnapshot = (
   };
 };
 
-const decodePolicyRecord = (raw: unknown, code: string): AccountCreditorPolicyRecord => {
+const decodePolicyRecord = (
+  raw: unknown,
+  code: string,
+  usdReferenceTokens?: readonly UsdReferenceToken[],
+): AccountCreditorPolicyRecord => {
   const row = requireBoundaryRecord(raw, code);
   const rawLimit = row['usdCreditLimitMinor'];
   if (rawLimit !== null && (typeof rawLimit !== 'string' || !UINT_TEXT_RE.test(rawLimit))) {
@@ -155,11 +172,15 @@ const decodePolicyRecord = (raw: unknown, code: string): AccountCreditorPolicyRe
   if (maxRebalanceFeeBps !== undefined && maxRebalanceFeeBps > MAX_REBALANCE_FEE_BPS_LIMIT) {
     throw new Error(`${code}_REBALANCE_FEE_BPS_RANGE:${maxRebalanceFeeBps}`);
   }
+  const observedQuotes = row['observedQuotes'] === undefined
+    ? undefined
+    : decodeQuoteBooks(row['observedQuotes'], `${code}_OBSERVED_QUOTES`, usdReferenceTokens);
   return {
     usdCreditLimitMinor: rawLimit,
     ...(tokenHardLimits && Object.keys(tokenHardLimits).length > 0 ? { tokenHardLimits } : {}),
     ...(maxQuoteAgeMs !== undefined ? { maxQuoteAgeMs } : {}),
     ...(maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps } : {}),
+    ...(observedQuotes !== undefined ? { observedQuotes } : {}),
     updatedAt: requireBoundaryInteger(row['updatedAt'], `${code}_UPDATED_AT`, 0),
   };
 };
@@ -181,9 +202,12 @@ const decodeQuoteOrders = (raw: unknown, code: string): ObservedMarketQuoteOrder
     };
   });
 
+const CANONICAL_PAIR_KEY_RE = /^([1-9]\d*)\/([1-9]\d*)$/;
+
 const decodeQuoteBooks = (
   raw: unknown,
   code: string,
+  usdReferenceTokens?: readonly UsdReferenceToken[],
 ): Record<string, ObservedMarketQuoteBookRecord> => {
   const input = requireBoundaryRecord(raw, code);
   const books: Record<string, ObservedMarketQuoteBookRecord> = {};
@@ -191,17 +215,44 @@ const decodeQuoteBooks = (
     const row = requireBoundaryRecord(entry, `${code}_${pairKey}`);
     const pairId = requireString(row['pairId'], `${code}_${pairKey}_ID`);
     if (pairId !== pairKey) throw new Error(`${code}_${pairKey}_MISMATCH`);
+    const match = CANONICAL_PAIR_KEY_RE.exec(pairKey);
+    if (!match?.[1] || !match[2]) throw new Error(`${code}_${pairKey}_PAIR_INVALID`);
+    const firstId = Number(match[1]);
+    const secondId = Number(match[2]);
+    // Pair keys sort by ID, but decimal precision follows market orientation.
+    const pair = getSwapPairOrientation(firstId, secondId);
+    if (
+      !Number.isSafeInteger(firstId) ||
+      !Number.isSafeInteger(secondId) ||
+      firstId === secondId ||
+      pair.pairId !== pairKey
+    ) {
+      throw new Error(`${code}_${pairKey}_PAIR_NON_CANONICAL`);
+    }
     const baseTokenDecimals = requireBoundaryInteger(row['baseTokenDecimals'], `${code}_${pairKey}_BASE`, 0);
     const quoteTokenDecimals = requireBoundaryInteger(row['quoteTokenDecimals'], `${code}_${pairKey}_QUOTE`, 0);
     if (baseTokenDecimals > 255 || quoteTokenDecimals > 255) {
       throw new Error(`${code}_${pairKey}_DECIMALS`);
     }
+    if (!validQuoteDecimals(usdReferenceTokens ? { usdReferenceTokens } : undefined, pair, baseTokenDecimals, quoteTokenDecimals)) {
+      throw new Error(`${code}_${pairKey}_DECIMALS_MISMATCH`);
+    }
+    const bids = decodeQuoteOrders(row['bids'], `${code}_${pairKey}_BIDS`);
+    const asks = decodeQuoteOrders(row['asks'], `${code}_${pairKey}_ASKS`);
+    const seenOrderIds = new Set<string>();
+    for (const order of [...bids, ...asks]) {
+      const normalizedOrderId = order.orderId.trim().toLowerCase();
+      if (seenOrderIds.has(normalizedOrderId)) {
+        throw new Error(`${code}_${pairKey}_DUPLICATE_ORDER:${normalizedOrderId}`);
+      }
+      seenOrderIds.add(normalizedOrderId);
+    }
     books[pairKey] = {
       pairId,
       baseTokenDecimals,
       quoteTokenDecimals,
-      bids: decodeQuoteOrders(row['bids'], `${code}_${pairKey}_BIDS`),
-      asks: decodeQuoteOrders(row['asks'], `${code}_${pairKey}_ASKS`),
+      bids,
+      asks,
     };
   }
   return books;
@@ -213,13 +264,6 @@ export const decodeWorkerCreditorPolicySnapshot = (
 ): WorkerCreditorPolicySnapshot | undefined => {
   if (raw === undefined) return undefined;
   const input = requireBoundaryRecord(raw, code);
-  const rawPolicies = requireBoundaryRecord(input['policies'], `${code}_POLICIES`);
-  const policies: Record<string, AccountCreditorPolicyRecord> = {};
-  for (const [counterpartyId, policy] of Object.entries(rawPolicies)) {
-    const normalizedId = requireString(counterpartyId, `${code}_POLICY_KEY`).toLowerCase();
-    policies[normalizedId] = decodePolicyRecord(policy, `${code}_POLICY_${normalizedId}`);
-  }
-  if (Object.keys(policies).length === 0) throw new Error(`${code}_POLICIES_EMPTY`);
   const usdReferenceTokens = input['usdReferenceTokens'] === undefined
     ? undefined
     : requireArray(input['usdReferenceTokens'], `${code}_USD_TOKENS`).map((item, index) => {
@@ -232,12 +276,19 @@ export const decodeWorkerCreditorPolicySnapshot = (
           address: requireString(row['address'], `${code}_USD_TOKEN_${index}_ADDRESS`),
         };
       });
+  const rawPolicies = requireBoundaryRecord(input['policies'], `${code}_POLICIES`);
+  const policies: Record<string, AccountCreditorPolicyRecord> = {};
+  for (const [counterpartyId, policy] of Object.entries(rawPolicies)) {
+    const normalizedId = requireString(counterpartyId, `${code}_POLICY_KEY`).toLowerCase();
+    policies[normalizedId] = decodePolicyRecord(policy, `${code}_POLICY_${normalizedId}`, usdReferenceTokens);
+  }
+  if (Object.keys(policies).length === 0) throw new Error(`${code}_POLICIES_EMPTY`);
   const referenceTokenId = input['referenceTokenId'] === undefined
     ? undefined
     : requireBoundaryInteger(input['referenceTokenId'], `${code}_REF_TOKEN`, 1);
   const quoteBooks = input['quoteBooks'] === undefined
     ? undefined
-    : decodeQuoteBooks(input['quoteBooks'], `${code}_QUOTE_BOOKS`);
+    : decodeQuoteBooks(input['quoteBooks'], `${code}_QUOTE_BOOKS`, usdReferenceTokens);
   return {
     policies,
     ...(usdReferenceTokens ? { usdReferenceTokens } : {}),
@@ -251,26 +302,14 @@ export const createWorkerCreditorPolicyHooks = (
   timestamp: number,
   snapshot: WorkerCreditorPolicySnapshot,
 ): Pick<AccountConsensusContext, 'validateLocalCreditorRisk' | 'resolveMaxRebalanceFeeBps'> => {
-  const view = {
+  const view: CreditState = {
     entityId: ownerEntityId,
     timestamp,
-    config: {
-      jurisdiction: snapshot.usdReferenceTokens
-        ? { usdReferenceTokens: snapshot.usdReferenceTokens }
-        : undefined,
-    },
+    config: snapshot.usdReferenceTokens ? { jurisdiction: { usdReferenceTokens: snapshot.usdReferenceTokens } } : {},
     accountCreditPolicies: snapshot.policies,
     ...(snapshot.quoteBooks ? { observedQuoteBooks: snapshot.quoteBooks } : {}),
-    ...(snapshot.referenceTokenId !== undefined
-      ? {
-          orderbookExt: {
-            hubProfile: { referenceTokenId: snapshot.referenceTokenId },
-            books: new Map(),
-            pairDimensions: new Map(),
-          },
-        }
-      : {}),
-  } as unknown as EntityState;
+    ...(snapshot.referenceTokenId !== undefined ? { localReferenceTokenId: snapshot.referenceTokenId } : {}),
+  };
   const owner = ownerEntityId.toLowerCase();
   return {
     validateLocalCreditorRisk: (before, after) => {

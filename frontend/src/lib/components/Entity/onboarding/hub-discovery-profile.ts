@@ -2,7 +2,11 @@ import { isAccountsMapLike } from '../core/account-list-view';
 import type { AccountReadView, EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput, EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
-import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
+import {
+  DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
+  DEFAULT_MAX_REBALANCE_FEE_BPS,
+  type ObservedMarketQuoteBookRecord,
+} from '@xln/core/account/credit-policy/types';
 import { asTokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '#lib/utils/onboarding/onboardingPreferences.ts';
 import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
@@ -63,6 +67,9 @@ export type HubOpenAccountRuntimeInputRequest = {
   creditAmount: bigint;
   tokenId?: number;
   rebalancePolicy?: HubOpenAccountRebalancePolicy | null;
+  autoCollateral?: boolean;
+  extendMultiAssetDefaults?: boolean;
+  observedQuotes?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>;
 };
 
 export type DirectOpenAccountRuntimeInputRequest = {
@@ -167,7 +174,7 @@ export const isSameEntityId = (left: unknown, right: unknown): boolean => {
   return Boolean(leftId && rightId && leftId === rightId);
 };
 
-export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeInputRequest): RuntimeInput {
+export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): EntityTx[] {
   const sourceEntityId = normalizeHubEntityId(request.sourceEntityId);
   const signerId = String(request.signerId || '').trim();
   const hubEntityId = normalizeHubEntityId(request.hubEntityId);
@@ -184,6 +191,9 @@ export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeIn
   ) {
     throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${sourceEntityId}:${hubEntityId}`);
   }
+  if (request.committedRoles.get(hubEntityId) === false) {
+    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${hubEntityId}`);
+  }
   if (creditAmount <= 0n) throw new Error('Hub account credit amount must be positive.');
   if (!Number.isFinite(tokenId) || tokenId <= 0) throw new Error('Hub account token id must be positive.');
 
@@ -198,10 +208,16 @@ export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeIn
       ),
       creditAmount,
       tokenId,
-      ...(request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
+      ...(request.autoCollateral !== false && request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
     },
   }];
-  if (creditAmount === getHubOpeningCredit(asTokenId(tokenId))) {
+  const useDefaults = (
+    request.extendMultiAssetDefaults === true
+    || (request.extendMultiAssetDefaults !== false && request.hubRoleEvidence.source === 'operator-config')
+  )
+    && (DEFAULT_ACCOUNT_TOKEN_IDS as readonly number[]).includes(tokenId)
+    && creditAmount === getHubOpeningCredit(asTokenId(tokenId));
+  if (useDefaults) {
     for (const defaultTokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
       if (defaultTokenId === tokenId) continue;
       entityTxs.push({
@@ -213,21 +229,28 @@ export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeIn
         },
       });
     }
-    entityTxs.push({
-      type: 'setAccountCreditPolicy',
-      data: {
-        counterpartyEntityId: hubEntityId,
-        usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-        maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
-      },
-    });
   }
+  entityTxs.push({
+    type: 'setAccountCreditPolicy',
+    data: {
+      counterpartyEntityId: hubEntityId,
+      usdCreditLimitMinor: useDefaults ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR : null,
+      maxRebalanceFeeBps: request.autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
+      ...(request.observedQuotes && Object.keys(request.observedQuotes).length > 0
+        ? { observedQuotes: request.observedQuotes }
+        : {}),
+    },
+  });
+  return entityTxs;
+}
+
+export function buildHubOpenAccountRuntimeInput(request: HubOpenAccountRuntimeInputRequest): RuntimeInput {
   return {
     runtimeTxs: [],
     entityInputs: [{
-      entityId: sourceEntityId,
-      signerId,
-      entityTxs,
+      entityId: normalizeHubEntityId(request.sourceEntityId),
+      signerId: request.signerId.trim(),
+      entityTxs: buildHubOpeningTxs(request),
     }],
   };
 }
@@ -247,6 +270,10 @@ export function buildDirectOpenAccountRuntimeInput(request: DirectOpenAccountRun
     throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${sourceEntityId}:${targetEntityId}`);
   }
 
+  if (request.targetRoleEvidence.isHub && request.committedRoles.get(targetEntityId) === false) {
+    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${targetEntityId}`);
+  }
+
   return {
     runtimeTxs: [],
     entityInputs: [{
@@ -262,6 +289,10 @@ export function buildDirectOpenAccountRuntimeInput(request: DirectOpenAccountRun
           ),
           request.rebalancePolicy ?? null,
         ),
+        ...(request.targetRoleEvidence.isHub ? [{
+          type: 'setAccountCreditPolicy' as const,
+          data: { counterpartyEntityId: targetEntityId, usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 },
+        }] : []),
       ],
     }],
   };

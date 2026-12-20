@@ -1,4 +1,4 @@
-import { selectLocalVaultPreset } from './svelte-wallet';
+import { accountMoney, requestSvelteUsdc, selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { formatUnits, parseUnits } from 'ethers';
 import { deriveDelta } from '../../core/account/utils';
@@ -48,8 +48,8 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   const sourceId = await page.getByTestId('context-current').getAttribute('data-entity-id');
   if (!sourceId) throw new Error('CROSS_TUTORIAL_SOURCE_MISSING');
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
-  await page.getByRole('button', { name: 'Faucet', exact: true }).first().click();
-  await expect(page.getByTestId('account-preview').first()).toContainText('100');
+  await requestSvelteUsdc(page);
+  await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
   await page.getByTestId('wallet-tutorial').click();
   await page.getByTestId('tour-chapter').selectOption('cross');
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'cross');

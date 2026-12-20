@@ -42,6 +42,7 @@ import { custodyEntityPin } from '../../identity/pin';
 import {
   decodeVerifiedReserveTransfer,
   reserveAttributionDigest,
+  verifyRecordedReserveAttribution,
   verifyReserveAttribution,
 } from '../../onchain/attribution';
 import { fixture, reserveExample, single } from '../../onchain/attribution.fixture';
@@ -55,7 +56,7 @@ import {
   reserveCutoverHeight,
 } from '../../onchain/ledger';
 import { buildReserveEvidence, enqueueAndFlushReserveTag, ReserveDepositOutbox, type RpcSend } from '../../onchain/outbox';
-import { verifyHankoBatchReceipt } from '../../onchain/receipt';
+import { localAnchor, verifyHankoBatchReceipt } from '../../onchain/receipt';
 import { hankoReceiptFixture } from '../../onchain/receipt.fixture';
 import { CustodyStore } from '../../store';
 import { incomingStream } from '../../stream/incoming';
@@ -1486,14 +1487,38 @@ test('Counterexample D: outbox uses custody health anchor over ahead RPC head, c
     expect(deliveredRow?.failed_at).toBeNull();
 
     // Re-enqueuing an entry whose failed_at !== null throws CUSTODY_OUTBOX_ENTRY_TERMINATED.
+    // Late attribution of a confirmed pre-cutover batch returns 400 CUSTODY_RESERVE_BEFORE_CUTOVER -> terminal.
     const fx51 = await fixture(r2rBatch, 903n, 50);
+    const termTxHash = id('ce-d-term-tx');
+    const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+    const termRpcSend: RpcSend = async (method, params) => {
+      if (method === 'eth_getTransactionReceipt' && String(params[0]).toLowerCase() === termTxHash.toLowerCase()) {
+        return {
+          status: '0x1',
+          blockNumber: toQuantity(50),
+          logs: [{
+            address: depository,
+            topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx51.receipt.batchHash.toLowerCase()],
+            data: toBeHex(903n, 32),
+          }],
+        };
+      }
+      return rpcSend(method, params);
+    };
     const termEntry = {
       chainId, depository, payer: reserveExample.issuer, nonce: 903n,
-      batchHash: fx51.receipt.batchHash, txHash: id('ce-d-term-tx'), blockNumber: 50, encodedBatch: r2rBatch,
+      batchHash: fx51.receipt.batchHash, txHash: termTxHash, blockNumber: 50, encodedBatch: r2rBatch,
       tag: await fx51.sign(`Term | uid:${preUser}`),
     };
+    const termFetch = (async () =>
+      new Response(JSON.stringify({ ok: false, error: 'CUSTODY_RESERVE_BEFORE_CUTOVER' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
     outbox.enqueue(termEntry);
-    const expired = await outbox.flush(origin, { tipHeight: 307, tipConfirmedFinalized: true, chainId, depository, rpcSend });
+    const expired = await outbox.flush(origin, {
+      tipHeight: 307, tipConfirmedFinalized: true, chainId, depository, rpcSend: termRpcSend, fetchImpl: termFetch,
+    });
     expect(expired).toEqual({ delivered: 0, failed: 1 });
     expect(() => outbox.enqueue(termEntry)).toThrow('CUSTODY_OUTBOX_ENTRY_TERMINATED');
   } finally {
@@ -1890,15 +1915,71 @@ test('Counterexample H: outbox requires confirmed finality and matching domain b
       if (method === 'eth_getTransactionReceipt') return null;
       throw new Error(`unexpected rpc ${method}`);
     };
+    // 3a) Unmatched null receipt keeps BOTH entries pending (never sets failed_at on null).
     const multiResult = await enqueueAndFlushReserveTag({
       outboxPath: multiOutboxPath,
       custodyUrl: 'http://127.0.0.1:2',
       rpcSend: receiptNullRpc,
       fetchImpl: fetchChainB,
     });
-    expect(multiResult).toMatchObject({ delivered: 0, failed: 1, pendingCount: 1 });
-    expect(multiOutbox.pending().map(row => row.eventKey)).toEqual([keyMultiA]);
+    expect(multiResult).toMatchObject({ delivered: 0, failed: 1, pendingCount: 2 });
     const rowA = multiOutbox.db
+      .query<{ failed_at: number | null; attempts: number }, [string]>(
+        'SELECT failed_at, attempts FROM reserve_outbox WHERE event_key = ?',
+      )
+      .get(keyMultiA);
+    const rowBUnmatched = multiOutbox.db
+      .query<{ failed_at: number | null; last_error: string | null }, [string]>(
+        'SELECT failed_at, last_error FROM reserve_outbox WHERE event_key = ?',
+      )
+      .get(keyMultiB);
+    expect(rowA?.failed_at).toBeNull();
+    expect(rowA?.attempts).toBe(0);
+    expect(rowBUnmatched?.failed_at).toBeNull();
+    expect(rowBUnmatched?.last_error).toContain('CUSTODY_OUTBOX_UNMATCHED_RECEIPT');
+
+    // 3b) Confirmed inclusion past 256 blocks where Custody returns terminal 400 expires ONLY chainB.
+    const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+    const batchHashMultiB = computeBatchHankoHash(BigInt(chainB), depository, reserveExample.issuer, r2rBatch, 1303n);
+    const confirmedMultiBRpc: RpcSend = async (method, params) => {
+      if (method === 'eth_getTransactionReceipt' && String(params[0]).toLowerCase() === id('ce-h-tx-b').toLowerCase()) {
+        return {
+          status: '0x1',
+          blockNumber: toQuantity(50),
+          logs: [{
+            address: depository,
+            topics: [hankoTopic, reserveExample.issuer.toLowerCase(), batchHashMultiB.toLowerCase()],
+            data: toBeHex(1303n, 32),
+          }],
+        };
+      }
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const fetchChainBTerminal = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            custody: { lastFinalizedJHeight: 307, chainId: chainB, depository: depository.toLowerCase() },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'CUSTODY_RESERVE_BEFORE_CUTOVER' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const multiTerminal = await enqueueAndFlushReserveTag({
+      outboxPath: multiOutboxPath,
+      custodyUrl: 'http://127.0.0.1:2',
+      rpcSend: confirmedMultiBRpc,
+      fetchImpl: fetchChainBTerminal,
+    });
+    expect(multiTerminal).toMatchObject({ delivered: 0, failed: 1, pendingCount: 1 });
+    expect(multiOutbox.pending().map(row => row.eventKey)).toEqual([keyMultiA]);
+    const rowAAfter = multiOutbox.db
       .query<{ failed_at: number | null; attempts: number }, [string]>(
         'SELECT failed_at, attempts FROM reserve_outbox WHERE event_key = ?',
       )
@@ -1908,10 +1989,10 @@ test('Counterexample H: outbox requires confirmed finality and matching domain b
         'SELECT failed_at, last_error FROM reserve_outbox WHERE event_key = ?',
       )
       .get(keyMultiB);
-    expect(rowA?.failed_at).toBeNull();
-    expect(rowA?.attempts).toBe(0);
+    expect(rowAAfter?.failed_at).toBeNull();
+    expect(rowAAfter?.attempts).toBe(0);
     expect(rowB?.failed_at).not.toBeNull();
-    expect(rowB?.last_error).toContain('CUSTODY_OUTBOX_EVIDENCE_EXPIRED');
+    expect(rowB?.last_error).toContain('CUSTODY_RESERVE_BEFORE_CUTOVER');
   } finally {
     outbox.close();
     multiOutbox.close();
@@ -2398,7 +2479,9 @@ test('Astra 6.3 P1 #4: readReservePage validates tx hash/index, skips non-proces
   state.certifiedBoardState = { ...state.certifiedBoardState!, finalizedJHeight: 11, finalizedJBlockHash: chain.tipHash };
   env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state } as never);
 
-  let mode: 'bad-hash' | 'bad-index' | 'ok' = 'bad-hash';
+  let mode: 'bad-hash' | 'bad-index' | 'bad-selector' | 'non-direct' | 'ok' = 'bad-hash';
+  const originalTx10To = chain.txs.get(tx10.toLowerCase())!.to;
+  const originalTx10Input = chain.txs.get(tx10.toLowerCase())!.input;
   env.infrastructure = {
     liveJAdapters: new Map([
       [
@@ -2414,6 +2497,12 @@ test('Astra 6.3 P1 #4: readReservePage validates tx hash/index, skips non-proces
                 if (!full) return null;
                 if (key === tx11.toLowerCase() && mode === 'bad-hash') return { ...full, hash: id('wrong-tx-hash') };
                 if (key === tx11.toLowerCase() && mode === 'bad-index') return { ...full, transactionIndex: toQuantity(1) };
+                if (key === tx10.toLowerCase() && mode === 'bad-selector') {
+                  return { ...full, to: originalTx10To, input: '0xdeadbeef' + '00'.repeat(32) };
+                }
+                if (key === tx10.toLowerCase() && mode === 'non-direct') {
+                  return { ...full, to: id('router-contract').slice(0, 42), input: originalTx10Input };
+                }
                 return full;
               }
               throw new Error(`unexpected rpc ${method}`);
@@ -2433,7 +2522,12 @@ test('Astra 6.3 P1 #4: readReservePage validates tx hash/index, skips non-proces
     message: expect.stringContaining('CUSTODY_RESERVE_TX_UNAVAILABLE'),
     retryable: true,
   });
-  mode = 'ok';
+  mode = 'bad-selector';
+  await expect(readReservePage({ env }, custodyEntityId, { fromHeight: 10 })).rejects.toMatchObject({
+    message: expect.stringContaining('CUSTODY_RESERVE_TX_UNAVAILABLE'),
+    retryable: true,
+  });
+  mode = 'non-direct';
   const page = await readReservePage({ env }, custodyEntityId, { fromHeight: 10, limit: 64 });
   expect(page.toHeight).toBe(11);
   expect(page.items).toHaveLength(1);
@@ -2458,4 +2552,350 @@ test('Astra 6.3 P1 #4: readReservePage validates tx hash/index, skips non-proces
     await client.close();
     wsServer.stop(true);
   }
+});
+
+test('counterexample: creditWaitingInTxn and assignDeposit enforce reserve cutover while allowing external deposits', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-cutover-credit-'));
+  const dbPath = join(dir, 'custody.sqlite');
+  try {
+    const store = new CustodyStore(dbPath, { requireReserveCutover: true });
+    const userId = store.openWalletSession(walletA, 'sess-cutover-guard').userId;
+    const asset = XLN_ASSETS.find(a => a.tokenId === 2)!;
+    const minAmount = 10n ** BigInt(asset.decimals);
+
+    // Unpinned cutover: reserve deposit waits, external deposit credits immediately.
+    const reservePre = {
+      chainId, depository, payer: reserveExample.issuer, receivingEntity: custodyEntityId,
+      batchHash: id('cutover-pre-batch'), nonce: '1', kind: 'r2r' as const, hubEntityId: null,
+    };
+    const db = (store as unknown as { db: { run(sql: string, params: readonly unknown[]): unknown } }).db;
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES ('res-pre', ?, 2, ?, 'pre', ?, NULL, 95, ?, 0, 1)`,
+      [userId, minAmount.toString(), reserveExample.issuer, JSON.stringify(reservePre)],
+    );
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES ('ext-1', ?, 2, ?, 'ext', ?, ?, NULL, 95, NULL, 0, 2)`,
+      [userId, minAmount.toString(), walletA, id('ext-1-hashlock')],
+    );
+    store.creditWaitingDeposits();
+    expect(store.getBalanceAmount(userId, 2)).toBe(minAmount);
+
+    // Pin cutover at height 100: height 95 reserve stays blocked; height 101 reserve credits.
+    ensureReserveCutoverHeight(store, 100);
+    store.creditWaitingDeposits();
+    expect(store.getBalanceAmount(userId, 2)).toBe(minAmount);
+
+    const reservePost = { ...reservePre, batchHash: id('cutover-post-batch'), nonce: '2' };
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES ('res-post', ?, 2, ?, 'post', ?, NULL, 101, ?, 0, 3)`,
+      [userId, minAmount.toString(), reserveExample.issuer, JSON.stringify(reservePost)],
+    );
+    store.creditWaitingDeposits();
+    expect(store.getBalanceAmount(userId, 2)).toBe(minAmount * 2n);
+
+    // assignDeposit must reject assigning a pre-cutover reserve row.
+    const unassignedPre = { ...reservePre, batchHash: id('cutover-unassigned-pre'), nonce: '3' };
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES ('res-unassigned-pre', NULL, 2, ?, 'unassigned-pre', ?, NULL, 100, ?, 0, 4)`,
+      [minAmount.toString(), reserveExample.issuer, JSON.stringify(unassignedPre)],
+    );
+    expect(() => store.assignDeposit('res-unassigned-pre', userId)).toThrow('CUSTODY_RESERVE_BEFORE_CUTOVER');
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('counterexample: outbox keeps pending_finality entry alive when canonical reorg inclusion exceeds tipHeight', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-outbox-finality-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const outbox = new ReserveDepositOutbox(outboxPath);
+  try {
+    const encoded = encodeJBatch(single('r2r'));
+    const fx = await fixture(encoded, 991n, 10);
+    const txHash = id('outbox-reorg-tx');
+    const eventKey = outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 991n,
+      batchHash: fx.receipt.batchHash, txHash, blockNumber: 10, encodedBatch: encoded,
+      tag: await fx.sign('Reorg | uid:usr_reorg'),
+    });
+    const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+    const rpcSend: RpcSend = async (method) => {
+      if (method === 'eth_getTransactionReceipt') {
+        return {
+          status: '0x1',
+          blockNumber: toQuantity(305),
+          logs: [{
+            address: depository,
+            topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx.receipt.batchHash.toLowerCase()],
+            data: toBeHex(991n, 32),
+          }],
+        };
+      }
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const res = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      rpcSend,
+    });
+    expect(res).toEqual({ delivered: 0, failed: 0 });
+    expect(outbox.pending().map(entry => [entry.eventKey, entry.blockNumber])).toEqual([[eventKey, 305]]);
+  } finally {
+    outbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('counterexample: verifyRecordedReserveAttribution checks full multi-hub hubEntityIds allowlist', async () => {
+  const r2cBatch = encodedR2c(hubB);
+  const fx = await fixture(r2cBatch, 992n, 20);
+  const env = createEmptyEnv(seed);
+  const tag = await fx.sign('MultiHub | uid:usr_multihub');
+  const recorded = {
+    eventKey: 'recorded-multihub-992',
+    stackKey: localAnchor(fx.context.observerState).stackKey,
+    chainId,
+    height: 20,
+    depository,
+    payer: reserveExample.issuer,
+    receivingEntity: custodyEntityId,
+    batchHash: fx.receipt.batchHash,
+    nonce: 992n,
+    kind: 'r2c' as const,
+    hubEntityId: hubB,
+  };
+  const verified = await verifyRecordedReserveAttribution(recorded, tag, {
+    ...withHubAllowlist(fx.context, [hubEntityId, hubB]),
+    env,
+  });
+  expect(verified.userId).toBe('usr_multihub');
+  await expect(verifyRecordedReserveAttribution({ ...recorded, hubEntityId: hubC }, tag, {
+    ...withHubAllowlist(fx.context, [hubEntityId, hubB]),
+    env,
+  })).rejects.toThrow('CUSTODY_RESERVE_OBSERVER');
+});
+
+test('counterexample: outbox delivers late { eventKey, tag } past 256 blocks and keeps RPC null unmatched pending', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-outbox-late-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const outbox = new ReserveDepositOutbox(outboxPath);
+  try {
+    const encoded = encodeJBatch(single('r2r'));
+    const fx = await fixture(encoded, 993n, 10);
+    const txHash = id('outbox-late-tx');
+    const tag = await fx.sign('Late | uid:usr_late');
+    const eventKey = outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 993n,
+      batchHash: fx.receipt.batchHash, txHash, blockNumber: 10, encodedBatch: encoded, tag,
+    });
+    const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+    const sentPayloads: unknown[] = [];
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+
+    // 1) Unfinalized tip + RPC returns null receipt past 256 blocks: never POST, keep pending.
+    const unfinalizedNullRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: false,
+      chainId,
+      depository,
+      fetchImpl: mockFetch,
+      rpcSend: async () => null,
+    });
+    expect(unfinalizedNullRes).toEqual({ delivered: 0, failed: 1 });
+    expect(outbox.pending().map(entry => entry.eventKey)).toEqual([eventKey]);
+    expect(sentPayloads).toEqual([]);
+
+    // 2) Confirmed finalized domain + pruned RPC (null) + Custody 400 NOT_RECORDED:
+    // attempts { eventKey, tag } and keeps pending (failed_at = NULL) for retry.
+    const notRecordedRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      fetchImpl: Object.assign(
+        async (_url: string | URL | Request, init?: RequestInit) => {
+          sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
+          return new Response(JSON.stringify({ ok: false, error: 'CUSTODY_RESERVE_NOT_RECORDED' }), {
+            status: 400, headers: { 'content-type': 'application/json' },
+          });
+        },
+        { preconnect: () => {} },
+      ) as typeof fetch,
+      rpcSend: async () => null,
+    });
+    expect(notRecordedRes).toEqual({ delivered: 0, failed: 1 });
+    expect(outbox.pending().map(entry => entry.eventKey)).toEqual([eventKey]);
+    expect(sentPayloads).toEqual([{ eventKey, tag }]);
+
+    // 3) Confirmed finalized domain + pruned RPC (null) + Custody 200 { ok: true }:
+    // delivers late attribution even when sender RPC pruned the receipt.
+    sentPayloads.length = 0;
+    const prunedDeliveredRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      fetchImpl: mockFetch,
+      rpcSend: async () => null,
+    });
+    expect(prunedDeliveredRes).toEqual({ delivered: 1, failed: 0 });
+    expect(outbox.pending()).toEqual([]);
+    expect(sentPayloads).toEqual([{ eventKey, tag }]);
+
+    // 4) Re-enqueue fresh row and verify confirmed receipt path still POSTs { eventKey, tag }.
+    sentPayloads.length = 0;
+    const fx2 = await fixture(encoded, 995n, 10);
+    const txHash2 = id('outbox-late-tx-2');
+    const tag2 = await fx2.sign('Late2 | uid:usr_late_2');
+    const eventKey2 = outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 995n,
+      batchHash: fx2.receipt.batchHash, txHash: txHash2, blockNumber: 10, encodedBatch: encoded, tag: tag2,
+    });
+    const confirmedRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      fetchImpl: mockFetch,
+      rpcSend: async (method) => {
+        if (method === 'eth_getTransactionReceipt') {
+          return {
+            status: '0x1',
+            blockNumber: toQuantity(10),
+            logs: [{
+              address: depository,
+              topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx2.receipt.batchHash.toLowerCase()],
+              data: toBeHex(995n, 32),
+            }],
+          };
+        }
+        throw new Error(`unexpected rpc ${method}`);
+      },
+    });
+    expect(confirmedRes).toEqual({ delivered: 1, failed: 0 });
+    expect(outbox.pending()).toEqual([]);
+    expect(sentPayloads).toEqual([{ eventKey: eventKey2, tag: tag2 }]);
+  } finally {
+    outbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('counterexample: outbox permits reorg txHash replacement for identical batch and rejects non-JSON HTTP 200 late ack', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-outbox-rc3-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const outbox = new ReserveDepositOutbox(outboxPath);
+  try {
+    const encoded = encodeJBatch(single('r2r'));
+    const fx = await fixture(encoded, 994n, 10);
+    const txHashA = id('outbox-reorg-tx-a');
+    const txHashB = id('outbox-reorg-tx-b');
+    const tag = await fx.sign('Reorg | uid:usr_reorg');
+    const eventKey = outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 994n,
+      batchHash: fx.receipt.batchHash, txHash: txHashA, blockNumber: 10, encodedBatch: encoded, tag,
+    });
+    // Replacing txHash for the exact same (batchHash, encodedBatch, tag) updates locator on pending entry.
+    expect(outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 994n,
+      batchHash: fx.receipt.batchHash, txHash: txHashB, blockNumber: 12, encodedBatch: encoded, tag,
+    })).toBe(eventKey);
+    expect(outbox.pending()[0]).toMatchObject({ eventKey, txHash: txHashB, blockNumber: 12 });
+
+    const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+    const seenTxQueries: string[] = [];
+    const rpcSend = async (method: string, params: unknown[]) => {
+      if (method === 'eth_getTransactionReceipt') {
+        seenTxQueries.push(String(params[0]).toLowerCase());
+        return {
+          status: '0x1',
+          blockNumber: toQuantity(12),
+          logs: [{
+            address: depository,
+            topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx.receipt.batchHash.toLowerCase()],
+            data: toBeHex(994n, 32),
+          }],
+        };
+      }
+      throw new Error(`unexpected rpc ${method}`);
+    };
+
+    // HTTP 200 HTML maintenance page must NOT mark delivered_at.
+    const htmlRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      rpcSend,
+      fetchImpl: Object.assign(
+        async () => new Response('<html>maintenance</html>', {
+          status: 200, headers: { 'content-type': 'text/html' },
+        }),
+        { preconnect: () => {} },
+      ) as typeof fetch,
+    });
+    expect(htmlRes).toEqual({ delivered: 0, failed: 1 });
+    expect(outbox.pending()).toHaveLength(1);
+    expect(seenTxQueries).toEqual([txHashB.toLowerCase()]);
+
+    // Subsequent HTTP 200 { ok: true } marks delivered.
+    const okRes = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      rpcSend,
+      fetchImpl: Object.assign(
+        async () => new Response(JSON.stringify({ ok: true }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        }),
+        { preconnect: () => {} },
+      ) as typeof fetch,
+    });
+    expect(okRes).toEqual({ delivered: 1, failed: 0 });
+    expect(outbox.pending()).toEqual([]);
+
+    // Once delivered, changing txHash is a binding conflict.
+    expect(() => outbox.enqueue({
+      chainId, depository, payer: reserveExample.issuer, nonce: 994n,
+      batchHash: fx.receipt.batchHash, txHash: txHashA, blockNumber: 12, encodedBatch: encoded, tag,
+    })).toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
+  } finally {
+    outbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RC4: verifyRecordedReserveAttribution rejects observer behind recorded.height', async () => {
+  const encoded = encodeJBatch(single('r2r'));
+  const fx = await fixture(encoded, 996n, 20);
+  const tag = await fx.sign('Height | uid:usr_lag');
+  const env = createEmptyEnv('test test test test test test test test test test test junk');
+  const recorded = {
+    eventKey: `j:${chainId}:${depository}:996`,
+    stackKey: fx.context.observerState.certifiedBoardState!.stackKey,
+    chainId,
+    height: 120,
+    depository,
+    payer: reserveExample.issuer,
+    receivingEntity: custodyEntityId,
+    batchHash: fx.receipt.batchHash,
+    nonce: 996n,
+    kind: 'r2r' as const,
+    hubEntityId: null,
+  };
+  await expect(verifyRecordedReserveAttribution(recorded, tag, {
+    ...fx.context,
+    env,
+  })).rejects.toThrow('CUSTODY_RESERVE_OBSERVER');
 });

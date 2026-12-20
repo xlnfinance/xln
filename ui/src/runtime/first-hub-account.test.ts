@@ -177,6 +177,6 @@ test('the first hub Account extends the default 50,000 USD multi-asset credit li
   expect(txs[3]!.data).toMatchObject({
     counterpartyEntityId: hubId,
     usdCreditLimitMinor: 50_000_000_000n,
-    maxRebalanceFeeBps: 50,
+    maxRebalanceFeeBps: 0,
   });
 });

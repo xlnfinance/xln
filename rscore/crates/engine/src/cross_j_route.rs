@@ -211,15 +211,29 @@ pub fn canonical_source_is_base(route: &CanonicalValue) -> Result<bool, String> 
     let target_stack = parse_stack(target_j)?;
     let source_token = required_u32(source, "tokenId")?;
     let target_token = required_u32(target, "tokenId")?;
+    let (_, _, source_is_base) =
+        canonical_market_assets(&source_stack, source_token, &target_stack, target_token);
+    Ok(source_is_base)
+}
+
+/// TS `deriveCanonicalCrossJurisdictionMarketForLegs` uses liquidity, then lexical
+/// asset keys. Book ownership separately compares numeric chain IDs.
+pub fn canonical_market_assets(
+    source_stack: &(u64, String),
+    source_token: u32,
+    target_stack: &(u64, String),
+    target_token: u32,
+) -> (String, String, bool) {
     let source_key = format!("stack:{}:{}:{source_token}", source_stack.0, source_stack.1);
     let target_key = format!("stack:{}:{}:{target_token}", target_stack.0, target_stack.1);
     let source_liquid = is_canonical_liquid_token(source_token);
     let target_liquid = is_canonical_liquid_token(target_token);
-    Ok(if source_liquid != target_liquid {
+    let source_is_base = if source_liquid != target_liquid {
         !source_liquid
     } else {
         source_key <= target_key
-    })
+    };
+    (source_key, target_key, source_is_base)
 }
 
 pub fn canonical_book_and_venue(route: &CanonicalValue) -> Result<(String, String), String> {
@@ -245,9 +259,8 @@ pub fn canonical_book_and_venue(route: &CanonicalValue) -> Result<(String, Strin
     };
     let source_token = required_u32(source, "tokenId")?;
     let target_token = required_u32(target, "tokenId")?;
-    let source_key = format!("stack:{}:{}:{source_token}", source_stack.0, source_stack.1);
-    let target_key = format!("stack:{}:{}:{target_token}", target_stack.0, target_stack.1);
-    let source_is_base = canonical_source_is_base(route)?;
+    let (source_key, target_key, source_is_base) =
+        canonical_market_assets(&source_stack, source_token, &target_stack, target_token);
     let (base, quote) = if source_is_base {
         (source_key, target_key)
     } else {

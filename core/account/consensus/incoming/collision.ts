@@ -1,10 +1,16 @@
-import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import { isCreditRefusableAccountTx } from '../dispute/deadline-policy';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { isLeftEntity } from '../../utils';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
-import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
+import type {
+  AccountCommittedFrame,
+  AccountFailedDirectPayment,
+  AccountFailedHtlcLock,
+  HandleAccountInputResult,
+} from '../types';
 import { accountInputApplied, rejectAccountInput } from '../result';
 import { countOp } from '../../../support/performance/op-counters';
 import { computeFrameHash } from '../frame/hash';
@@ -164,6 +170,43 @@ export const rollbackPendingFrame = (account: AccountReplica, events: string[]):
   delete account.pendingFrame;
   delete account.pendingAccountInput;
   account.rollbackCount += 1;
+};
+
+/** Drop peer-refused credit intents while restoring any non-credit txs to the head of mempool. */
+export const evictRefusedPendingFrame = (
+  account: AccountReplica,
+  events: string[],
+  reason: string,
+): {
+  failedDirectPayments: AccountFailedDirectPayment[];
+  failedHtlcLocks: AccountFailedHtlcLock[];
+} => {
+  const failedDirectPayments: AccountFailedDirectPayment[] = [];
+  const failedHtlcLocks: AccountFailedHtlcLock[] = [];
+  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks };
+  const { height, accountTxs } = account.pendingFrame;
+  const restoredTxs: AccountTx[] = [];
+  for (const tx of accountTxs) {
+    if (tx.type === 'direct_payment') {
+      failedDirectPayments.push({ data: tx.data, reason });
+    } else if (tx.type === 'htlc_lock') {
+      failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
+    } else if (!isCreditRefusableAccountTx(tx)) {
+      restoredTxs.push(tx);
+    }
+  }
+  const restoredCount = restoredTxs.length > 0 ? prependUniqueMempoolTxs(account, restoredTxs) : 0;
+  const evictedCount = failedDirectPayments.length + failedHtlcLocks.length;
+  events.push(
+    restoredCount > 0
+      ? `🚫 REFUSED: Discarded our frame ${height}, evicted ${evictedCount} credit tx(s), restored ${restoredCount} tx(s) to mempool`
+      : `🚫 REFUSED: Discarded our frame ${height}, evicted ${accountTxs.length} tx(s)`,
+  );
+  delete account.pendingFrame;
+  delete account.pendingAccountInput;
+  delete account.lastRollbackFrameHash;
+  account.rollbackCount += 1;
+  return { failedDirectPayments, failedHtlcLocks };
 };
 
 export const applySameHeightIncomingFrameRollback = (

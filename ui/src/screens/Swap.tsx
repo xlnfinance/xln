@@ -15,6 +15,7 @@ import {
   swapPriceBandError,
   useOrderbook,
 } from '../runtime/financial/orderbook';
+import { formatSwapFeePreview } from '../runtime/financial/orderbook-quote';
 import { crossBookMarket } from '../runtime/financial/cross-book';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { gossipProfile } from '../runtime/financial/roles';
@@ -31,10 +32,10 @@ import {
   jurisdictionRef,
   liveCrossOrders,
   planSwap,
-  readAccountState,
+  readSwapAccount,
   submitSwapPlan,
 } from '../runtime/financial/swap';
-import { PRICE_DECIMALS, amountInputText, formatAmount, formatMoney, formatLimit, parseAmount } from '../runtime/format';
+import { PRICE_DECIMALS, amountInputText, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { openSwapOffers, useWallet } from '../runtime/views';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
@@ -127,23 +128,24 @@ export function Swap() {
   );
   const [targetHubId, setTargetHubId] = useState('');
   const targetHub = targetHubs.find(summary => normalizeId(summary.entityId) === targetHubId) ?? targetHubs[0] ?? null;
-  const [targetAccount, setTargetAccount] = useState<AccountState | null | undefined>(undefined);
+  const [targetDoc, setTargetDoc] = useState<Awaited<ReturnType<typeof readSwapAccount>>>();
+  const targetAccount = targetDoc?.state;
   const [targetAccountError, setTargetAccountError] = useState('');
   useEffect(() => {
-    setTargetAccount(undefined);
+    setTargetDoc(undefined);
     setTargetAccountError('');
   }, [mode, targetEntity?.entityId, targetHub?.entityId]);
 
   useEffect(() => {
     if (mode !== 'cross' || !targetEntity || !targetHub) {
-      setTargetAccount(undefined);
+      setTargetDoc(undefined);
       return;
     }
     let cancelled = false;
     setTargetAccountError('');
-    readAccountState(targetEntity.entityId, targetHub.entityId)
-      .then(state => {
-        if (!cancelled) setTargetAccount(state);
+    readSwapAccount(targetEntity.entityId, targetHub.entityId)
+      .then(doc => {
+        if (!cancelled) setTargetDoc(doc);
       })
       .catch((error: unknown) => {
         if (!cancelled) setTargetAccountError(error instanceof Error ? error.message : String(error));
@@ -325,14 +327,15 @@ export function Swap() {
     }
   }, [xln, sameToken, giveTokenId, wantTokenId, parsedGive, parsedWant, atLimit, dimensions]);
 
-  const feeBps = useMemo(() => {
-    if (!hub || mode !== 'same') return null;
+  const swapFee = useMemo(() => {
+    if (!hub || !prepared || mode !== 'same') return null;
     try {
-      return hubTakerFeeBps(hub.counterpartyId, wallet.summaries);
+      const bps = hubTakerFeeBps(hub.counterpartyId, wallet.summaries);
+      return formatSwapFeePreview(prepared.effectiveWant, bps, wantMeta.decimals);
     } catch {
       return null;
     }
-  }, [hub, mode, wallet.summaries]);
+  }, [hub, mode, prepared, wallet.summaries, wantMeta.decimals]);
 
   const overCapacity = Boolean(prepared && prepared.effectiveGive > giveSpendable);
 
@@ -352,7 +355,8 @@ export function Swap() {
       : (hub?.tokens.find(token => token.tokenId === wantTokenId)?.derived.inCapacity ?? 0n);
   const inboundReady = receiveRequired > 0n && receiveCapacity >= receiveRequired;
   const roomText = proMode ? ` · room ${formatLimit(receiveCapacity, wantMeta.decimals)}` : '';
-  const receivingAccount = mode === 'cross' ? targetAccount : hub?.doc.state;
+  const receivingDoc = mode === 'cross' ? targetDoc : hub?.doc;
+  const receivingAccount = receivingDoc?.state;
   const receivingOwnerId = mode === 'cross' ? targetEntity?.entityId : wallet.entityId;
   const receivingHubId = mode === 'cross' ? targetHub?.entityId : hub?.counterpartyId;
   const receivingHubLabel = mode === 'cross' ? targetHub?.label : hub?.label;
@@ -380,12 +384,8 @@ export function Swap() {
     }
   }, [xln, prepared, receivingOwnerId, receivingHubId, receivingAccount, mode, wantTokenId]);
   const receivingFeePolicy =
-    receivingAccount && receivingOwnerId && receivingHubId && xln
-      ? counterpartyFeePolicy(
-          { state: receivingAccount, currentFrame: { timestamp: wallet.frame?.activeEntity?.core?.timestamp ?? 0 } },
-          xln.isLeftEntity(receivingOwnerId, receivingHubId),
-          wantTokenId,
-        )
+    receivingDoc && receivingOwnerId && receivingHubId && xln
+      ? counterpartyFeePolicy(receivingDoc, xln.isLeftEntity(receivingOwnerId, receivingHubId), wantTokenId)
       : null;
 
   // Asset pickers invalidate an explicit pair-specific limit; Flip intentionally preserves both swapped amounts.
@@ -413,6 +413,7 @@ export function Swap() {
   };
   const marketError = (): string | null => {
     if (mode !== 'same' || !prepared) return null;
+    if (hub && !swapFee) return 'Waiting for a valid hub swap fee.';
     const error = swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog));
     if (!error) return swapPriceBandError(book, prepared.priceTicks);
     return book.minTradeSize === null ? error : `${error} ${minimumAtPrice(prepared.priceTicks)}`;
@@ -908,10 +909,20 @@ export function Swap() {
               {mode === 'same' && (
                 <div className="kv">
                   <span className="k">Hub fee</span>
-                  <span className={`v num ${feeBps === null ? 'st-pending' : ''}`} data-testid="swap-hub-fee" data-fee-bps={feeBps}>
-                    {feeBps === null
-                      ? 'not published yet'
-                      : `${feeBps / 100}% · up to ${formatAmount((prepared.effectiveWant * BigInt(feeBps) + 9_999n) / 10_000n, wantMeta.decimals, wantMeta.decimals)} ${wantMeta.symbol}`}
+                  <span className={`v num ${swapFee ? '' : 'st-pending'}`} data-testid="swap-hub-fee" data-fee-bps={swapFee?.bps}>
+                    {swapFee ? (
+                      <>
+                        {swapFee.bps / 100}% · up to <span data-testid="swap-max-fee">{swapFee.maxFee} {wantMeta.symbol}</span>
+                      </>
+                    ) : 'unavailable'}
+                  </span>
+                </div>
+              )}
+              {swapFee && (
+                <div className="kv">
+                  <span className="k">Minimum after swap fee</span>
+                  <span className="v num" data-testid="swap-min-net-receive">
+                    {swapFee.minNetReceive} {wantMeta.symbol}
                   </span>
                 </div>
               )}

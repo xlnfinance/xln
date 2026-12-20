@@ -35,10 +35,16 @@ const SUBPROCESS_STDIO_TEST_FILES = [
   'print-dev-links.test.ts',
 ];
 
-// These contracts execute the real Playwright CLI. Keep their original test
-// deadlines, but do not inherit resources retained by the financial unit suite.
-// Discovery resolves package paths from cwd, so this process must run at ROOT.
+// Startup, quiescence and the 25/100ms proxy window measure real deadlines.
+// Run these, Git subprocesses and Playwright discovery before the parallel pool saturates
+// the host. Keep each original deadline and resolve package paths at ROOT.
 const ROOT_SUBPROCESS_TEST_FILES = [
+  'dev-startup-hardening.test.ts',
+  'operations/production/rollout-safety.test.ts',
+  'operations/qa/changed.test.ts',
+  'orchestrator/process/node-runtime-quiesce.test.ts',
+  'orchestrator/http/orchestrator-proxy-security.test.ts',
+  'testing/runner/e2e-managed-process.test.ts',
   'operations/health/prod-startup-wiring-part-2.test.ts',
   'testing/qa/playwright-target-discovery.test.ts',
   'testing/qa/qa-test-categories.test.ts',

@@ -52,9 +52,6 @@ pub(crate) struct OrderbookEffects {
     pub routed_entity_outputs: Vec<LocalEntityOutput>,
     pub cross_jurisdiction_fills: Vec<crate::cross_j::CrossJurisdictionBookFill>,
     pub matched_swaps: u64,
-    // Pair-job scratch only: a preview without committed progress cannot
-    // leave a resolving lock in the live book after this matching pass.
-    absorbed_cross_offers: Vec<(String, String)>,
 }
 
 type MakerOverrides = BTreeMap<(String, String), MakerDisposition>;
@@ -113,6 +110,7 @@ pub(crate) struct PreparedOrderbookStage {
     effects: OrderbookEffects,
     effect_slots: Vec<Option<OrderbookEffects>>,
     jobs: Vec<OrderbookPairJob>,
+    cancelled_pairs: BTreeSet<String>,
 }
 
 pub(crate) struct ValidatedOrderbookStage {
@@ -121,6 +119,41 @@ pub(crate) struct ValidatedOrderbookStage {
 }
 
 impl PreparedOrderbookStage {
+    pub(crate) fn previous_prices(
+        &self,
+        current_state: &OrderbookState,
+    ) -> crate::credit_policy::PreviousPrices {
+        let mut map: crate::credit_policy::PreviousPrices = self
+            .jobs
+            .iter()
+            .flat_map(|job| {
+                job.pair_ids.iter().map(move |key| {
+                    let prices = job
+                        .state
+                        .books
+                        .get(key)
+                        .into_iter()
+                        .flat_map(|book| &book.orders)
+                        .map(|(id, order)| (id.clone(), order.price_ticks.clone()))
+                        .collect();
+                    (key.clone(), prices)
+                })
+            })
+            .collect();
+        for key in &self.cancelled_pairs {
+            map.entry(key.clone()).or_insert_with(|| {
+                current_state
+                    .books
+                    .get(key)
+                    .into_iter()
+                    .flat_map(|book| &book.orders)
+                    .map(|(id, order)| (id.clone(), order.price_ticks.clone()))
+                    .collect()
+            });
+        }
+        map
+    }
+
     pub(crate) fn take_jobs(&mut self) -> Vec<OrderbookPairJob> {
         std::mem::take(&mut self.jobs)
     }
@@ -215,11 +248,6 @@ impl OrderbookPairJob {
             }
             effects.push((*ordinal, resumed));
         }
-        for (_, command_effects) in &mut effects {
-            for key in command_effects.absorbed_cross_offers.drain(..) {
-                self.state.resolving_offers.remove(&key);
-            }
-        }
         if let Some((books, pair_by_order)) = published_cross_book {
             self.state.books = books;
             self.state.pair_by_order = pair_by_order;
@@ -285,7 +313,7 @@ fn split_order_id(value: &str) -> Result<(String, String), EntityKernelError> {
     Ok((account.to_string(), offer.to_string()))
 }
 
-fn cross_executable_qty_lots(
+pub(crate) fn cross_executable_qty_lots(
     market: &crate::cross_j::CrossJurisdictionMarket,
     base_amount: &BigInt,
     quote_amount: &BigInt,
@@ -653,6 +681,7 @@ fn apply_cancel_requests(
     state: &mut OrderbookState,
     deltas: &[SameJOutputDelta],
     effects: &mut OrderbookEffects,
+    cancelled_pairs: &mut BTreeSet<String>,
 ) -> Result<(), EntityKernelError> {
     for delta in deltas {
         let SameJOutputDelta::CancelRequest {
@@ -668,7 +697,9 @@ fn apply_cancel_requests(
         {
             continue;
         }
-        remove_committed(state, account_id, offer_id)?;
+        if let Some(pair) = remove_committed(state, account_id, offer_id)? {
+            cancelled_pairs.insert(pair);
+        }
         queue_cancel(
             state,
             effects,
@@ -838,14 +869,35 @@ fn band_bounds(anchor: &BigInt) -> (BigInt, BigInt) {
     (min_allowed, anchor + offset)
 }
 
-fn band_anchor(book: &BookState, policy: &PairPolicy, has_explicit_policy: bool) -> Option<BigInt> {
-    match (book.best_bid(), book.best_ask()) {
-        (Some(bid), Some(ask)) => Some((bid + ask) / BigInt::from(2)),
-        (_, _) if has_explicit_policy => Some(policy.mid_price_ticks.clone()),
-        (Some(bid), None) => Some(bid.clone()),
-        (None, Some(ask)) => Some(ask.clone()),
-        (None, None) => None,
-    }
+fn band_anchor(
+    book: &BookState,
+    state: &OrderbookState,
+    overrides: &MakerOverrides,
+    now_ms: u64,
+    policy: &PairPolicy,
+    has_explicit_policy: bool,
+) -> Result<Option<BigInt>, EntityKernelError> {
+    let (best_bid, best_ask) = super::book::best_eligible_top(book, &mut |order| {
+        classify_maker(
+            &state.offers,
+            &state.resolving_offers,
+            overrides,
+            now_ms,
+            order,
+        )
+    })?;
+    Ok(
+        match (
+            best_bid.map(|o| o.price_ticks),
+            best_ask.map(|o| o.price_ticks),
+        ) {
+            (Some(bid), Some(ask)) => Some((bid + ask) / BigInt::from(2)),
+            (_, _) if has_explicit_policy => Some(policy.mid_price_ticks.clone()),
+            (Some(bid), None) => Some(bid),
+            (None, Some(ask)) => Some(ask),
+            (None, None) => None,
+        },
+    )
 }
 
 /// Stable price re-order of one index range. Equal prices keep their index
@@ -906,7 +958,8 @@ fn sweep_pair(
     let Some(book) = state.books.get(pair_id) else {
         return Ok(());
     };
-    let Some(anchor) = band_anchor(book, policy, has_explicit_policy) else {
+    let Some(anchor) = band_anchor(book, state, overrides, now_ms, policy, has_explicit_policy)?
+    else {
         return Ok(());
     };
     let (min, max) = band_bounds(&anchor);
@@ -1028,47 +1081,26 @@ fn process_cross_jurisdiction_events(
         let execution_base =
             base_amount_from_lots(market.dimensions.base_token_decimals, &filled_lots);
         let execution_quote = quote_amount_from_weighted_lots(market.dimensions, &weighted_cost);
-        let remaining_base = &market.base_amount - &execution_base;
-        let remaining_quote = &market.quote_amount - &execution_quote;
-        let unmatchable_remainder =
-            cross_executable_qty_lots(&market, &remaining_base, &remaining_quote)?
-                == BigInt::from(0);
         let (execution_source, execution_target) = if market.side == Side::Ask {
             (execution_base, execution_quote)
         } else {
             (execution_quote, execution_base)
         };
-        *net_by_asset
-            .entry(market.source_asset_key)
-            .or_insert_with(|| BigInt::from(0)) -= &execution_source;
-        *net_by_asset
-            .entry(market.target_asset_key)
-            .or_insert_with(|| BigInt::from(0)) += &execution_target;
-        // TS `aggregateCrossTrades`: an IOC/FOK taker cancels its remainder.
-        let target_remaining = if market.side == Side::Ask {
-            &remaining_quote
-        } else {
-            &remaining_base
-        };
-        let cancel_remainder = (order_id == taker_order_id && cancel_taker_remainder)
-            || (unmatchable_remainder && target_remaining > &BigInt::from(0));
-        match crate::cross_j::build_cross_jurisdiction_book_fill(
+        let fill = crate::cross_j::build_cross_jurisdiction_book_fill(
             &offer_id,
             route.clone(),
-            execution_source,
-            execution_target,
-            cancel_remainder,
-        )? {
-            Some(fill) => effects.cross_jurisdiction_fills.push(fill),
-            // TS `planCrossFills`: an absorbed sub-step fill still cancels the remainder.
-            None if cancel_remainder => effects.cross_jurisdiction_fills.push(
-                crate::cross_j::build_cross_jurisdiction_cancel_fill(&offer_id, route.clone())?,
-            ),
-            // Keep TS's within-pass suspension against stale route amounts,
-            // then release at the pair-job boundary. No fill/cancel exists
-            // that could otherwise release this order on a later frame.
-            None => effects.absorbed_cross_offers.push(key.clone()),
-        }
+            &market,
+            &execution_source,
+            &execution_target,
+            order_id == taker_order_id && cancel_taker_remainder,
+        )?;
+        *net_by_asset
+            .entry(market.source_asset_key)
+            .or_insert_with(|| BigInt::from(0)) -= execution_source;
+        *net_by_asset
+            .entry(market.target_asset_key)
+            .or_insert_with(|| BigInt::from(0)) += execution_target;
+        effects.cross_jurisdiction_fills.push(fill);
         state.resolving_offers.insert(key);
         mark_order_suspended_in_cache(state, &account_id, &offer_id);
     }
@@ -1534,7 +1566,14 @@ fn prepare_offer(
         None
     } else {
         match state.books.get(&materialized.pair_id) {
-            Some(book) => band_anchor(book, &policy, has_explicit_policy),
+            Some(book) => band_anchor(
+                book,
+                state,
+                execution.overrides,
+                execution.now_ms,
+                &policy,
+                has_explicit_policy,
+            )?,
             None => has_explicit_policy.then(|| policy.mid_price_ticks.clone()),
         }
     };
@@ -1906,7 +1945,8 @@ pub(crate) fn prepare_orderbook_outputs(
     apply_final_offer_index(state, deltas, entity_id);
     let mut resume_pairs = BTreeSet::new();
     let suppressed = apply_removes(state, deltas, &mut resume_pairs)?;
-    apply_cancel_requests(state, deltas, &mut effects)?;
+    let mut cancelled_pairs = BTreeSet::new();
+    apply_cancel_requests(state, deltas, &mut effects, &mut cancelled_pairs)?;
     let upserts = sorted_upserts(deltas, entity_id)?;
     let mut effect_slots = (0..upserts.len())
         .map(|_| None)
@@ -2053,6 +2093,7 @@ pub(crate) fn prepare_orderbook_outputs(
         effects,
         effect_slots,
         jobs: group_capacity_jobs(jobs),
+        cancelled_pairs,
     })
 }
 

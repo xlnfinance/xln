@@ -2,6 +2,14 @@ import { expect, type Page } from '@playwright/test';
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { deriveDelta } from '../../core/account/utils';
 
+// Credit lines are sorted by capacity. The first faucet can be WETH.
+export async function requestSvelteUsdc(page: Page): Promise<void> {
+  const usdc = page.getByTestId('account-preview').locator('.delta-row-stack').filter({
+    has: page.getByText('USDC', { exact: true }),
+  });
+  await usdc.getByRole('button', { name: 'Faucet', exact: true }).click();
+}
+
 export async function accountMoney(page: Page) {
   const owner = await page.getByTestId('context-current').getAttribute('data-entity-id');
   if (!owner) throw new Error('SVELTE_OWNER_MISSING');

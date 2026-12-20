@@ -151,7 +151,7 @@ test(
     }, wallet.entityId);
 
     expect(requests).toHaveLength(5);
-    expect([499_850_000, 500_000_000]).toContain(finalOwned);
+    expect(finalOwned, 'the opening account never authorized a paid top-up').toBe(500_000_000);
     expect(consensusWarnings).toEqual([]);
     expect(errors).toEqual([]);
   },

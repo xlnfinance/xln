@@ -99,17 +99,17 @@ export class BookBranchMap<Value> implements Map<string, Value> {
       root = root.#base;
     }
     const emitted = new Set<string>();
-    const isVisibleAbove = (key: string, fromIndex: number): boolean => {
-      for (let index = fromIndex; index >= 0; index -= 1) {
+    const isVisibleFromTop = (key: string): boolean => {
+      for (let index = 0; index < layers.length; index += 1) {
         const layer = layers[index];
         if (!layer) continue;
         if (layer.#deleted.has(key)) return false;
         if (layer.#changes.has(key)) return true;
       }
-      return true;
+      return root.has(key);
     };
     for (const key of root.keys()) {
-      if (isVisibleAbove(key, layers.length - 1)) {
+      if (isVisibleFromTop(key)) {
         emitted.add(key);
         yield key;
       }
@@ -118,7 +118,7 @@ export class BookBranchMap<Value> implements Map<string, Value> {
       const layer = layers[index];
       if (!layer) continue;
       for (const key of layer.#changes.keys()) {
-        if (!emitted.has(key) && isVisibleAbove(key, index - 1)) {
+        if (!emitted.has(key) && isVisibleFromTop(key)) {
           emitted.add(key);
           yield key;
         }

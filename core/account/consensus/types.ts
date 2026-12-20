@@ -88,14 +88,22 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   committedFrames?: AccountCommittedFrame[];
   /** The peer refused our pending frame, so this input removed it. */
   pendingFrameWithdrawn?: true;
+  /** Evicted local intents from a peer credit-policy refusal (never re-queued). */
+  failedDirectPayments?: AccountFailedDirectPayment[];
+  failedHtlcLocks?: AccountFailedHtlcLock[];
 }>;
 
-export type HandleAccountInputRejected = Readonly<{
-  ok: false;
-  disposition: 'rejected';
-  rejection: HandleAccountInputRejection;
-  events: string[];
-}>;
+export type HandleAccountInputRejected = Readonly<
+  Pick<
+    HandleAccountInputApplied,
+    'committedFrames' | 'candidateEffects' | 'accountJClaimNodeChanges' | 'timedOutHashlocks'
+  > & {
+    ok: false;
+    disposition: 'rejected';
+    rejection: HandleAccountInputRejection;
+    events: string[];
+  }
+>;
 
 export type HandleAccountInputDispute = Readonly<
   Pick<

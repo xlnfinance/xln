@@ -18,9 +18,13 @@ type Props = {
 
 export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefresh, onClose, onSave }: Props) {
   const [initial] = useState(limits);
-  const [fields, setFields] = useState(() => limitFields(initial, catalog, decimals));
+  const [initialFields] = useState(() => limitFields(initial, catalog, decimals));
+  const [fields, setFields] = useState(initialFields);
   const { busy, submit } = useSubmission<'limits'>();
   const changed = !sameLimits(initial, limits);
+  const dirty = fields.usd !== initialFields.usd
+    || fields.feePercent !== initialFields.feePercent
+    || catalog.some(meta => (fields.tokens[meta.tokenId] ?? '') !== (initialFields.tokens[meta.tokenId] ?? ''));
   const count = Object.keys(initial.tokenHardLimits).length;
   let next: Limits | null = null;
   let error = '';
@@ -106,7 +110,7 @@ export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefres
         <p className="note">Includes gas. Set to zero to turn off.</p>
         <p className="note">At the limit or without a fresh quote, new debt is blocked. Repayment stays open.</p>
         {changed && <p role="alert">Limits changed. Reopen to review.</p>}
-        {fields.usd && error && <p role="alert">{error}</p>}
+        {(dirty || Boolean(fields.usd)) && error && <p role="alert">{error}</p>}
         {refresh ? (
           <button
             type="button"

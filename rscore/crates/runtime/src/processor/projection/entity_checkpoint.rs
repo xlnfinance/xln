@@ -26,7 +26,7 @@ const FIELD_CHUNK_BYTES: usize = MAX_FIELD_BYTES - 1;
 // leaves a stale imported value beside a newer signed Entity root.
 const OWNED_FIELD_TAGS: &[u8] = &[
     1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 29, 34, 35,
-    36, 37, 38, 39,
+    36, 37, 38, 39, 40, 41, 42,
 ];
 const OWNED_TREE_TAGS: &[u8] = &[1, 3, 4, 5, 6, 7, 8, 9];
 const ORDERBOOK_GRAPH_TAGS: &[u8] = &[0x23, 0x2d, 0x2e];
@@ -93,10 +93,7 @@ pub(crate) fn prepare_entity_checkpoint(
         let bytes = encode_canonical_storage(empty)?;
         fields.insert(4, write_field(&mut mutations, owner, 4, bytes)?);
     }
-    let mut projected_fields = storage
-        .scalar_fields()
-        .map(|(tag, value)| (tag, value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    let mut projected_fields = storage.scalar_fields().collect::<BTreeMap<_, _>>();
     let certified_head = replica.entity_consensus.certified_frame_head.as_ref();
     match (state.entity.height, certified_head) {
         (0, None) | (1.., Some(_)) => {}

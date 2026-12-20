@@ -40,12 +40,14 @@ export const applyCrossJurisdictionExecutionProgress = (
 ): void => {
   const source = data.cumulativeExecutionSourceAmount;
   const target = data.cumulativeExecutionTargetAmount;
-  if (
-    source < (route.executionSourceAmount ?? 0n) ||
-    target < (route.executionTargetAmount ?? 0n) ||
-    source > route.source.amount ||
-    target > route.target.amount
-  ) throw new Error(`CROSS_J_EXECUTION_PROGRESS_INVALID:${route.orderId}`);
+  const priorSource = route.executionSourceAmount ?? 0n;
+  const priorTarget = route.executionTargetAmount ?? 0n;
+  const invalid = data.cancelRemainder
+    ? source < priorSource || target < priorTarget
+    : source <= priorSource || target <= priorTarget;
+  if (invalid || source > route.source.amount || target > route.target.amount) {
+    throw new Error(`CROSS_J_EXECUTION_PROGRESS_INVALID:${route.orderId}`);
+  }
   route.executionSourceAmount = source;
   route.executionTargetAmount = target;
 };

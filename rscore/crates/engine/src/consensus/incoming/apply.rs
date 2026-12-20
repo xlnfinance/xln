@@ -29,11 +29,12 @@ use super::types::{
 
 use super::deadline::{
     ACCOUNT_NETWORK_ALLOWANCE_MS, incoming_deadline_violation, is_clock_refusable,
+    is_credit_refusable,
 };
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
 use super::refused_frame::{
-    committed_body, is_below_refusal, is_pending_below_own_proof, refuse_stale_frame,
-    withdraw_refused_frame,
+    committed_body, has_signed_settlement, is_below_refusal, is_pending_below_own_proof,
+    refuse_stale_frame, withdraw_refused_frame,
 };
 
 /// `MAX_ACCOUNT_FRAME_TXS` (core/account/consensus/frame/hash.ts), which is
@@ -877,6 +878,7 @@ pub fn apply_incoming_frame_after_precheck(
         &[],
         &context,
         true,
+        None,
     )?;
     let WindowExecution {
         mut candidate,
@@ -916,6 +918,57 @@ pub fn apply_incoming_frame_after_precheck(
         .map(|transformer| proof_body_hash(&candidate, transformer))
         .transpose()?;
     let effect_preview = account.preview_consensus_effects(&consensus_effects)?;
+    // Refuse a local credit breach with a signed proof on the unchanged state
+    // so the sender can withdraw its pending frame without starting a dispute.
+    if let Some(policy) = &account.creditor
+        && let Some(message) = policy.transition_error(account.replica(), &candidate)?
+    {
+        let can_refuse = account.current_height() > 0
+            && !has_signed_settlement(account)?
+            && expected_proof_body_hash.is_some()
+            && dispute.is_some()
+            && frame.txs.iter().any(is_credit_refusable)
+            && !frame
+                .txs
+                .iter()
+                .any(crate::tx::handlers::settlement::is_settlement_hanko);
+        if can_refuse {
+            if let Some(reason) = counterparty_dispute_requirement_error(
+                expected_proof_body_hash.as_ref(),
+                effect_preview.counterparty,
+                candidate.state().j_nonce(),
+                dispute.as_ref(),
+                None,
+            ) {
+                return disputed(frame, frame_hanko, reason);
+            }
+            return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), message);
+        }
+        let own_rank = effect_preview.local.map_or((0, false), DisputeDraft::rank);
+        let unproven = collides
+            && dispute
+                .as_ref()
+                .is_none_or(|proof| proof.rank() <= own_rank);
+        let requirement = if unproven {
+            let nonce = effect_preview.local.map(|own| own.nonce.to_string());
+            Some(format!(
+                "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce={}",
+                nonce.as_deref().unwrap_or("undefined")
+            ))
+        } else {
+            counterparty_dispute_requirement_error(
+                expected_proof_body_hash.as_ref(),
+                effect_preview.counterparty,
+                candidate.state().j_nonce(),
+                dispute.as_ref(),
+                effect_preview.local,
+            )
+        };
+        if let Some(reason) = requirement {
+            return disputed(frame, frame_hanko, reason);
+        }
+        return Ok(rejected(message));
+    }
     // The peer holds our Hanko on the pending frame that this one replaces, and
     // on every older state. Equal proof bodies are no excuse: LEFT could copy our
     // reveal with a proof no higher than the old state, then dispute with it.

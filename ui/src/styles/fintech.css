@@ -212,9 +212,32 @@
 	font-weight: 650;
 }
 
-.unified-capacity-metric.right .sw {
-	margin-right: 0;
-	margin-left: 4px;
+.unified-capacity-metric.right {
+	margin-left: auto;
+	font-size: 11px;
+}
+
+.capacity-breakdown > summary {
+	display: block;
+	width: 100%;
+	list-style: none;
+	cursor: pointer;
+}
+
+.capacity-breakdown > summary::before,
+.rcpan-security-strip:empty {
+	display: none;
+}
+
+.capacity-breakdown .rcpan-scale::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background:
+		repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), currentColor calc(10% - 1px) 10%) top / 100% 65% no-repeat,
+		repeating-linear-gradient(90deg, transparent 0 calc(1% - 1px), currentColor calc(1% - 1px) 1%) top / 100% 25% no-repeat;
+	opacity: 0.4;
+	pointer-events: none;
 }
 
 .rcpan-tag {
@@ -228,12 +251,6 @@
 	border-radius: var(--radius-pill);
 	border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
 	background: var(--accent-dim);
-}
-
-.rcpan-tag.simple {
-	color: var(--ink-2);
-	border-color: var(--line);
-	background: transparent;
 }
 
 .rcpan-scale {

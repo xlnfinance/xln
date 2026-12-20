@@ -860,6 +860,8 @@ fn http_snapshot(
                     && state.entity.orderbook.is_some(),
                 "jurisdictionName": jurisdiction_name,
                 "chainId": chain_id,
+                "depositoryAddress": jurisdiction.map(|j| canonical_string(j, "depositoryAddress")).transpose()?,
+                "entityRegistryAddress": jurisdiction.map(|j| canonical_string(j, "entityRegistryAddress")).transpose()?,
             }))
         })
         .collect::<Result<Vec<_>, String>>()?;

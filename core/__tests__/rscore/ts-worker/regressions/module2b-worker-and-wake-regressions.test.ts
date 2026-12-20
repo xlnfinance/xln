@@ -39,6 +39,25 @@ const baseAckInput = () => ({
 });
 
 describe('Board 7.1: sharded worker boundary tracks genesis accounts inside a batch', () => {
+  test('rejects a second outbound genesis across transactions and envelope updates before any mutation', () => {
+    const worker = makeWorkerState();
+    const root = worker.accounts.rootHash();
+    const shell = { accountId: NEW_PEER, initialAccount: { marker: 'outbound-genesis' } };
+    expect(() => decodeWorkerPhasePayload(worker, {
+      phase: 'outbound',
+      frameId: 'duplicate-genesis',
+      needShardRoot: false,
+      prepareAttempt: true,
+      timestamp: 1_000,
+      jHeight: 1,
+      txs: [{ ...shell, order: 0, txs: [] }],
+      envelopeUpdates: [{ ...shell, update: { type: 'setRebalancePolicy', tokenId: 1, policy: null } }],
+      proposals: [],
+    })).toThrow('TS_ACCOUNT_WORKER_OUTBOUND_GENESIS_DUPLICATE');
+    expect(worker.accounts.rootHash()).toBe(root);
+    expect(worker.accounts.has(NEW_PEER)).toBe(false);
+  });
+
   test('accepts two inbound genesis inputs for the same new peer in one frame', () => {
     const worker = makeWorkerState();
     const decoded = decodeWorkerPhasePayload(worker, {

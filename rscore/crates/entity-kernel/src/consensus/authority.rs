@@ -98,6 +98,9 @@ pub struct EntityTokenUsdAnchors {
 }
 
 impl EntityTokenUsdAnchors {
+    pub(crate) fn rows(&self) -> &[xln_rscore_protocol::TokenUsdAnchor] {
+        &self.anchors
+    }
     pub const fn empty() -> Self {
         Self {
             anchors: Vec::new(),

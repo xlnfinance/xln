@@ -10,6 +10,9 @@ impl AccountState {
             .map(|(k, v)| Ok((decode_raw_text_key(k)?, v.clone())))
             .collect()
     }
+    pub fn has_opaque_subcontracts(&self) -> bool {
+        self.subcontracts.root_hash() != self.carried.subcontracts_root
+    }
     pub fn subcontract_node_records(&self) -> Vec<PersistentNodeRecord<LendingCovenant>> {
         self.subcontracts.node_records()
     }

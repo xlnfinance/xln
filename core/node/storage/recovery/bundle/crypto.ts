@@ -35,6 +35,8 @@ const toOwnedArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
   return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
 };
 
+// Per docs/owner-profile.md (2026-12-20): pre-0.2 uses one canonical schema and
+// clean-slate testnet with one canonical KDF.
 const normalizeRecoverySeed = (runtimeSeed: string): string => {
   const candidate = runtimeSeed.normalize('NFKD').trim().toLowerCase().replace(/\s+/g, ' ');
   return bip39.validateMnemonic(candidate) ? candidate : runtimeSeed;

@@ -91,20 +91,11 @@ pub(crate) fn renewals(
     let Some(book) = &state.lending else {
         return Ok(Vec::new());
     };
-    let mut queued = BTreeSet::new();
     let mut candidates = Vec::new();
-    for (_, v) in &book.savings {
-        if text(v, "status")? == "queued" {
-            queued.insert((text(v, "lenderEntityId")?, number(v, "tokenId")?));
-        }
-    }
     for (_, v) in &book.savings {
         let peer = text(v, "lenderEntityId")?;
         let token = number(v, "tokenId")?;
-        if text(v, "termId")? != "demand"
-            || text(v, "status")? != "open"
-            || queued.contains(&(peer, token))
-        {
+        if text(v, "termId")? != "demand" || text(v, "status")? != "open" {
             continue;
         }
         let view = views

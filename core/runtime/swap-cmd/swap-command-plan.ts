@@ -376,15 +376,7 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
 
   const target = input.target ? requireParty(input.target, 'TARGET') : null;
   if (!target) throw rejectFailure('SWAP_COMMAND_TARGET_REQUIRED');
-  const unquantizedCrossWantCeiling = preparedOrder.unspentGiveAmount > 0n
-    ? (preparedOrder.effectiveWant * input.giveAmount + preparedOrder.effectiveGive - 1n)
-      / preparedOrder.effectiveGive
-    : preparedOrder.effectiveWant;
-  if (
-    input.maxFee !== 0n ||
-    input.minNetReceive < preparedOrder.effectiveWant ||
-    input.minNetReceive > unquantizedCrossWantCeiling
-  ) {
+  if (input.maxFee !== 0n || input.minNetReceive !== preparedOrder.effectiveWant) {
     throw rejectFailure('SWAP_COMMAND_CROSS_J_NET_AUTHORIZATION_INVALID');
   }
   if (source.jurisdiction === target.jurisdiction) {

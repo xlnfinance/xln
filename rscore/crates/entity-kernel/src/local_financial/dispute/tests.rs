@@ -906,3 +906,39 @@ fn a_payment_that_may_still_be_revealed_holds_the_dispute_open() {
         }
     }
 }
+
+#[test]
+fn start_ignores_uncommitted_pending_frame_and_matches_ts_purity() {
+    let mut plain = Case::new(1_000)
+        .with_known_payment()
+        .peer_signed(1, false)
+        .preparing(ready());
+    let mut with_pending = Case::new(1_000)
+        .with_known_payment()
+        .peer_signed(1, false)
+        .preparing(ready());
+    with_pending.view.pending_dispute = Some(xln_rscore_engine::DisputeDraft {
+        hanko: None,
+        hash: [0x88; 32],
+        nonce: 2,
+        proposer_is_left: true,
+        proof_body_hash: [0x99; 32],
+    });
+    with_pending.view.post_pending = Some(xln_rscore_batch::PostPendingDisputeView {
+        proof_body: with_pending.view.proof_body.clone(),
+        payment_hashlocks: vec![hex(&[0xaa; 32])],
+        swap_offers: Vec::new(),
+        mempool_swap_fills: BTreeMap::new(),
+    });
+    plain.start().expect("plain start");
+    with_pending.start().expect("start with pending frame");
+    let a = &plain.batch().dispute_starts[0];
+    let b = &with_pending.batch().dispute_starts[0];
+    assert!(a.starter_counter_arguments.is_empty());
+    assert_eq!(a.starter_counter_proof_commitment, ZERO_WORD);
+    assert_eq!(b.starter_counter_arguments, a.starter_counter_arguments);
+    assert_eq!(
+        b.starter_counter_proof_commitment,
+        a.starter_counter_proof_commitment
+    );
+}

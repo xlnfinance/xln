@@ -361,7 +361,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     ),
   r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),
   e2r: (_env, state, tx, options) => handleE2R(state, tx, options?.mutableFrameState),
-  r2r: (env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState, env),
+  r2r: (_env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState),
   j_broadcast: handleJBroadcastEntityTx,
   entityRegistryTransfer: (env, state, tx, options) =>
     handleEntityRegistryTransfer(state, tx, env, options?.mutableFrameState),
@@ -431,7 +431,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     handleCrossJurisdictionBookOrderRemovedEntityTx(env, state, tx, options),
   placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest(state, tx, options),
   proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
-  r2e: (env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState, env),
+  r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),
   prepareDispute: (env, state, tx, options) =>
     handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState),
   disputeStart: (env, state, tx, options) =>

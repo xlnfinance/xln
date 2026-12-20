@@ -14,6 +14,7 @@
     "scripts/**/*.ts",
     "cli/scripts/agent-payments/*.ts",
     "tools/*.ts",
+    "tools/checks/xlnrs-live-user-hub.ts",
     "tools/advisor/kaizen.ts",
     "tools/agentic-dashboard/publish.ts",
     "tools/**/*.test.ts",

@@ -1,6 +1,6 @@
-import { deriveDelta } from '../../account/utils';
+import { deriveDelta, getSwapPairOrientation } from '../../account/utils';
 import { accountLendingRisk } from '../../account/validation/lending-risk';
-import type { EntityState } from '../../entity/types';
+import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-config';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import type { AccountReplica } from '../../types/account';
 import {
@@ -15,9 +15,10 @@ import {
   type ObservedMarketQuoteBookRecord,
   type ObservedMarketQuoteOrderRecord,
 } from './types';
-import { valueOwnOrderbookTokenUsdMinor } from './valuation';
+import { type CreditState, validQuoteDecimals, valueOwnOrderbookTokenUsdMinor } from './valuation';
 
 const CANONICAL_TOKEN_KEY_RE = /^(?:[1-9]\d*)$/;
+const CANONICAL_PAIR_KEY_RE = /^([1-9]\d*)\/([1-9]\d*)$/;
 const UINT_TEXT_RE = /^(?:0|[1-9]\d*)$/;
 const MAX_OBSERVED_ORDERS_PER_SIDE = 64;
 
@@ -88,8 +89,36 @@ const normalizeObservedOrders = (
   });
 };
 
+const validateObservedPairDecimals = (
+  pairKey: string,
+  baseTokenDecimals: number,
+  quoteTokenDecimals: number,
+  jurisdiction?: Pick<JurisdictionConfig, 'usdReferenceTokens'>,
+): void => {
+  const match = CANONICAL_PAIR_KEY_RE.exec(pairKey);
+  if (!match?.[1] || !match[2]) {
+    throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_BOOK_INVALID:${pairKey}`);
+  }
+  const firstId = Number(match[1]);
+  const secondId = Number(match[2]);
+  // Pair keys sort by ID, but decimal precision follows market orientation.
+  const pair = getSwapPairOrientation(firstId, secondId);
+  if (
+    !Number.isSafeInteger(firstId) ||
+    !Number.isSafeInteger(secondId) ||
+    firstId === secondId ||
+    pair.pairId !== pairKey
+  ) {
+    throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_PAIR_NON_CANONICAL:${pairKey}`);
+  }
+  if (!validQuoteDecimals(jurisdiction, pair, baseTokenDecimals, quoteTokenDecimals)) {
+    throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_DECIMALS_MISMATCH:${pairKey}`);
+  }
+};
+
 export const normalizeObservedQuoteBooks = (
   raw: Readonly<Record<string, ObservedMarketQuoteBookRecord>>,
+  jurisdiction?: Pick<JurisdictionConfig, 'usdReferenceTokens'>,
 ): Record<string, ObservedMarketQuoteBookRecord> => {
   const result: Record<string, ObservedMarketQuoteBookRecord> = {};
   for (const [pairKey, book] of Object.entries(raw)) {
@@ -107,12 +136,23 @@ export const normalizeObservedQuoteBooks = (
     ) {
       throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_BOOK_INVALID:${pairKey}`);
     }
+    validateObservedPairDecimals(pairKey, book.baseTokenDecimals, book.quoteTokenDecimals, jurisdiction);
+    const bids = normalizeObservedOrders(book.bids, pairKey);
+    const asks = normalizeObservedOrders(book.asks, pairKey);
+    const seenOrderIds = new Set<string>();
+    for (const order of [...bids, ...asks]) {
+      const normalizedOrderId = order.orderId.trim().toLowerCase();
+      if (seenOrderIds.has(normalizedOrderId)) {
+        throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_DUPLICATE_ORDER:${pairKey}:${normalizedOrderId}`);
+      }
+      seenOrderIds.add(normalizedOrderId);
+    }
     result[pairKey] = {
       pairId: book.pairId,
       baseTokenDecimals: book.baseTokenDecimals,
       quoteTokenDecimals: book.quoteTokenDecimals,
-      bids: normalizeObservedOrders(book.bids, pairKey),
-      asks: normalizeObservedOrders(book.asks, pairKey),
+      bids,
+      asks,
     };
   }
   return result;
@@ -121,6 +161,7 @@ export const normalizeObservedQuoteBooks = (
 export const normalizeAccountCreditPolicyRecord = (
   policy: AccountCreditorPolicy,
   updatedAt: number,
+  observedQuotes?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>,
 ): AccountCreditorPolicyRecord => {
   if (policy.usdCreditLimitMinor !== null && (typeof policy.usdCreditLimitMinor !== 'bigint' || policy.usdCreditLimitMinor < 0n)) {
     throw rejectFailure(
@@ -160,12 +201,22 @@ export const normalizeAccountCreditPolicyRecord = (
     ...(tokenHardLimits ? { tokenHardLimits } : {}),
     ...(policy.maxQuoteAgeMs !== undefined ? { maxQuoteAgeMs: policy.maxQuoteAgeMs } : {}),
     ...(policy.maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps: policy.maxRebalanceFeeBps } : {}),
+    ...(observedQuotes && Object.keys(observedQuotes).length > 0 ? { observedQuotes } : {}),
     updatedAt,
   };
 };
 
+const effectiveCreditStateForCounterparty = (
+  entityState: CreditState,
+  counterpartyId: string,
+): CreditState => {
+  const peerObserved = entityState.accountCreditPolicies?.[counterpartyId.toLowerCase()]?.observedQuotes;
+  if (!peerObserved) return entityState;
+  return { ...entityState, observedQuoteBooks: peerObserved };
+};
+
 export const readAccountCreditorPolicy = (
-  entityState: EntityState,
+  entityState: CreditState,
   counterpartyId: string,
 ): AccountCreditorPolicy | null => {
   const record = entityState.accountCreditPolicies?.[counterpartyId.toLowerCase()];
@@ -186,7 +237,7 @@ export const readAccountCreditorPolicy = (
 };
 
 export const resolveAccountMaxRebalanceFeeBps = (
-  entityState: EntityState | undefined,
+  entityState: CreditState | undefined,
   counterpartyId: string,
 ): number => {
   if (!entityState) return DEFAULT_MAX_REBALANCE_FEE_BPS;
@@ -202,27 +253,25 @@ const evaluatePolicyStatus = (
   if (tokens.some(token => token.hardLimitMinor !== null && token.debtMinor > token.hardLimitMinor)) {
     return 'over_token_hard_limit';
   }
-  if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'stale_quote')) {
-    return 'stale_quote';
-  }
-  if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'missing_quote')) {
-    return 'missing_quote';
-  }
-  if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'insufficient_quote_depth')) {
-    return 'insufficient_quote_depth';
-  }
-  if (
-    policy.usdCreditLimitMinor !== null &&
-    usdUsedMinor !== null &&
-    usdUsedMinor > policy.usdCreditLimitMinor
-  ) {
-    return 'over_usd_limit';
+  if (policy.usdCreditLimitMinor !== null) {
+    if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'stale_quote')) {
+      return 'stale_quote';
+    }
+    if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'missing_quote')) {
+      return 'missing_quote';
+    }
+    if (tokens.some(token => token.debtMinor > 0n && token.quoteStatus === 'insufficient_quote_depth')) {
+      return 'insufficient_quote_depth';
+    }
+    if (usdUsedMinor !== null && usdUsedMinor > policy.usdCreditLimitMinor) {
+      return 'over_usd_limit';
+    }
   }
   return 'ok';
 };
 
 const maxAdditionalTokenCredit = (
-  entityState: EntityState,
+  entityState: CreditState,
   counterparty: string,
   tokenId: number,
   debtMinor: bigint,
@@ -240,7 +289,7 @@ const maxAdditionalTokenCredit = (
   if (fits(protocolCap)) return protocolCap;
   let low = 0n;
   let high = protocolCap;
-  for (let step = 0; step < 64 && high - low > 1n; step += 1) {
+  for (let step = 0; step < 256 && high - low > 1n; step += 1) {
     const mid = (low + high) / 2n;
     if (fits(mid)) low = mid;
     else high = mid;
@@ -254,7 +303,7 @@ type RawCreditorTokenRow = AccountCreditorTokenUsage & {
 };
 
 const collectRawCreditorTokenRows = (
-  entityState: EntityState,
+  entityState: CreditState,
   account: AccountReplica,
   counterparty: string,
   creditorIsLeft: boolean,
@@ -319,7 +368,7 @@ const collectRawCreditorTokenRows = (
 };
 
 export const evaluateAccountCreditorPolicy = (
-  entityState: EntityState,
+  entityState: CreditState & { accounts: Pick<ReadonlyMap<string, AccountReplica>, 'get'> },
   counterpartyId: string,
   accountOverride?: AccountReplica,
 ): AccountCreditorEvaluation => {
@@ -347,10 +396,11 @@ export const evaluateAccountCreditorPolicy = (
     };
   }
 
+  const valuationState = effectiveCreditStateForCounterparty(entityState, counterparty);
   const creditorIsLeft = account.state.leftEntity.toLowerCase() === entityId;
   const effectiveMaxQuoteAgeMs = maxQuoteAgeMs ?? DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS;
   const { rawTokens, unquotable, totalUsd } = collectRawCreditorTokenRows(
-    entityState,
+    valuationState,
     account,
     counterparty,
     creditorIsLeft,
@@ -366,14 +416,16 @@ export const evaluateAccountCreditorPolicy = (
 
   const tokens: AccountCreditorTokenUsage[] = rawTokens.map(entry => {
     const { riskFreeReceive, hardClampedHeadroom, ...base } = entry;
-    const additionalCreditMinor = policy !== null && policy.usdCreditLimitMinor !== null
-      ? (reduceOnly || usdRemainingMinor === null || usdRemainingMinor <= 0n
-          ? 0n
-          : maxAdditionalTokenCredit(
-              entityState, counterparty, base.tokenId, base.debtMinor,
-              base.usdMinor, hardClampedHeadroom, usdRemainingMinor, effectiveMaxQuoteAgeMs,
-            ))
-      : hardClampedHeadroom;
+    const additionalCreditMinor = reduceOnly
+      ? 0n
+      : policy !== null && policy.usdCreditLimitMinor !== null
+        ? (usdRemainingMinor === null || usdRemainingMinor <= 0n
+            ? 0n
+            : maxAdditionalTokenCredit(
+                valuationState, counterparty, base.tokenId, base.debtMinor,
+                base.usdMinor, hardClampedHeadroom, usdRemainingMinor, effectiveMaxQuoteAgeMs,
+              ))
+        : hardClampedHeadroom;
     return { ...base, additionalCreditMinor, availableReceiveMinor: riskFreeReceive + additionalCreditMinor };
   });
 
@@ -391,7 +443,7 @@ const peerCreditLimitOf = (account: AccountReplica, tokenId: number, creditorIsL
 };
 
 export const creditorRiskTransitionError = (
-  entityState: EntityState,
+  entityState: CreditState,
   counterpartyId: string,
   beforeAccount: AccountReplica,
   afterAccount: AccountReplica,
@@ -437,14 +489,32 @@ export const creditorRiskTransitionError = (
 
   if (!anyGrows) return undefined;
 
+  // Portfolio-wide reduceOnly: if any token was already above its configured
+  // hard cap before this transition OR remains above it after, block new debt
+  // growth on every other token too (prevents A=101->100, B=0->1000 bypass).
+  const beforeEntries = Array.from(beforeRisk.entries()).sort(([leftId], [rightId]) => leftId - rightId);
+  for (const [tokenId, beforeTokenRisk] of beforeEntries) {
+    const hardCap = policy.tokenHardLimits?.[tokenId];
+    if (hardCap !== undefined && beforeTokenRisk[debtorSide] > hardCap) {
+      return `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:risk=${beforeTokenRisk[debtorSide]}:limit=${hardCap}`;
+    }
+  }
+  for (const [tokenId, afterTokenRisk] of afterEntries) {
+    const hardCap = policy.tokenHardLimits?.[tokenId];
+    if (hardCap !== undefined && afterTokenRisk[debtorSide] > hardCap) {
+      return `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:risk=${afterTokenRisk[debtorSide]}:limit=${hardCap}`;
+    }
+  }
+
   if (policy.usdCreditLimitMinor !== null) {
+    const valuationState = effectiveCreditStateForCounterparty(entityState, counterpartyId);
     const effectiveMaxQuoteAgeMs = policy.maxQuoteAgeMs ?? DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS;
     let totalUsdMinor = 0n;
     for (const [tokenId, afterTokenRisk] of afterEntries) {
       const afterDebt = afterTokenRisk[debtorSide];
       if (afterDebt <= 0n) continue;
       const valuation = valueOwnOrderbookTokenUsdMinor(
-        entityState,
+        valuationState,
         tokenId,
         afterDebt,
         effectiveMaxQuoteAgeMs,

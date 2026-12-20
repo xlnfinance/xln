@@ -1,3 +1,4 @@
+import { receiveLane } from './receive-capacity';
 import type { AccountView, PlaceRow, TokenTotals } from '../views';
 import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { accountFunds } from '@xln/frontend/lib/utils/ui/accountBalance';
@@ -12,7 +13,7 @@ export function walletTokenTotals({
 }: {
   onchain: PlaceRow[];
   reserves: PlaceRow[];
-  accounts: Pick<AccountView, 'tokens' | 'dispute'>[];
+  accounts: Pick<AccountView, 'tokens' | 'dispute' | 'creditorPolicy'>[];
   jurisdiction: string;
   debtTotals: NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core']['debtTotals'];
 }): TokenTotals[] {
@@ -52,7 +53,7 @@ export function walletTokenTotals({
           owed -= inOwnCredit;
           if (!frozen) {
             sendCapacity += token.derived.outCapacity;
-            receiveCapacity += token.derived.inCapacity;
+            receiveCapacity += receiveLane(token, account.creditorPolicy).incoming;
           }
         }
       }

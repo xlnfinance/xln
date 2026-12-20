@@ -7,10 +7,6 @@ type SemanticEvidence =
       evidence: readonly [string, ...string[]];
     }>
   | Readonly<{
-      semanticEvidence: 'refused-native';
-      evidence: readonly [string, ...string[]];
-    }>
-  | Readonly<{
       semanticEvidence: 'missing';
     }>;
 
@@ -45,14 +41,6 @@ const coveredEntity = <K extends EntityTx['type']>(
   evidence: readonly [string, ...string[]],
 ): EntityTxSemanticCatalogEntry<K> => ({
   layer: 'entity', type, productionPath, semanticEvidence: 'covered', evidence,
-});
-
-const refusedNativeEntity = <K extends EntityTx['type']>(
-  type: K,
-  productionPath: string,
-  evidence: readonly [string, ...string[]],
-): EntityTxSemanticCatalogEntry<K> => ({
-  layer: 'entity', type, productionPath, semanticEvidence: 'refused-native', evidence,
 });
 
 const ACCOUNT_BALANCE_EVIDENCE = [
@@ -234,7 +222,11 @@ export const ENTITY_TX_SEMANTIC_CATALOG = [
   coveredEntity('resolveHtlcLock', 'core/entity/tx/handlers/htlc/direct.ts', ENTITY_SAME_J_FINANCIAL_EVIDENCE),
   coveredEntity('runtimeOutput', 'core/entity/consensus/frame/application.ts#applyRuntimeOutput', ENTITY_ROUTING_SEMANTIC_EVIDENCE),
   coveredEntity('scheduledWake', 'core/entity/tx/handlers/system/scheduled-wake.ts', MIXED_REPLAY_EVIDENCE),
-  refusedNativeEntity('setAccountCreditPolicy', 'core/entity/tx/handlers/account/lifecycle/admin.ts', ['rscore/crates/runtime/tests/entity_tx_wire_vectors.rs', 'rscore/crates/runtime/src/checkpoint/entity_checkpoint.rs', 'core/__tests__/account/credit-policy/usd-credit-policy.test.ts']),
+  coveredEntity('setAccountCreditPolicy', 'core/entity/tx/handlers/account/lifecycle/admin.ts', [
+    'rscore/crates/entity-kernel/src/local_financial/semantic_parity/same_j_semantic_parity.rs',
+    'rscore/crates/engine/tests/account_consensus/credit_policy.rs',
+    'rscore/crates/engine/src/credit_policy/tests.rs',
+    'rscore/crates/runtime/tests/entity_tx_wire_vectors.rs', 'rscore/crates/runtime/src/checkpoint/entity_checkpoint.rs', 'core/__tests__/account/credit-policy/usd-credit-policy.test.ts']),
   coveredEntity('setHubConfig', 'core/entity/tx/handlers/account/lifecycle/admin.ts', ENTITY_CONTROL_SEMANTIC_EVIDENCE),
   coveredEntity('setRebalancePolicy', 'core/entity/tx/handlers/account/lifecycle/admin.ts', ENTITY_SAME_J_FINANCIAL_EVIDENCE),
   coveredEntity('settle_approve', 'core/entity/tx/handlers/payments/settle.ts', ENTITY_SETTLEMENT_SEMANTIC_EVIDENCE),

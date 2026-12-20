@@ -143,6 +143,22 @@ export const buildRustHubProcessPlan = (config: RustHubProcessConfig): RustHubPr
   if (config.name.trim().toUpperCase() !== 'H1') {
     throw new Error(`RUST_HUB_ROLE_INVALID:${config.name}`);
   }
+  return nativePlan(config, 'H1');
+};
+
+// A standalone process owns its own genesis, routes and database. This path
+// never selects a new production executor inside the TS mesh.
+export const buildRustNodeProcessPlan = (
+  config: RustHubProcessConfig & { managedStdin: true },
+): RustHubProcessPlan => {
+  if (config.managedStdin !== true || config.apiHost !== '127.0.0.1' || config.directHost !== '127.0.0.1') {
+    throw new Error('RUST_NODE_LOCAL_MANAGED_REQUIRED');
+  }
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(config.name)) throw new Error('RUST_NODE_NAME_INVALID');
+  return nativePlan(config, config.name);
+};
+
+function nativePlan(config: RustHubProcessConfig, name: string): RustHubProcessPlan {
   positivePort(config.apiPort, 'API_PORT');
   positivePort(config.directPort, 'DIRECT_PORT');
   if (config.apiHost === config.directHost && config.apiPort === config.directPort) {
@@ -163,7 +179,7 @@ export const buildRustHubProcessPlan = (config: RustHubProcessConfig): RustHubPr
     nativeDb,
     args: [
       'live',
-      '--name', 'H1',
+      '--name', name,
       '--api-bind', `${config.apiHost}:${String(config.apiPort)}`,
       '--api-port', String(config.apiPort),
       '--db-path', resolve(config.dbPath),
@@ -183,7 +199,7 @@ export const buildRustHubProcessPlan = (config: RustHubProcessConfig): RustHubPr
       '--metrics-ms', String(config.metricsMs ?? 1_000),
     ],
   };
-};
+}
 
 export type RustHubStatus = Readonly<{
   status: 'ready' | 'metrics';

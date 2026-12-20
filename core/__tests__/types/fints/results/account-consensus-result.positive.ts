@@ -17,7 +17,7 @@ type Expect<T extends true> = T;
 type AppliedHasNoRejection = Expect<Equal<keyof HandleAccountInputApplied & 'rejection', never>>;
 type AppliedHasNoSuccessAlias = Expect<Equal<keyof HandleAccountInputApplied & 'success', never>>;
 type RejectedHasNoResponse = Expect<Equal<keyof HandleAccountInputRejected & 'response', never>>;
-type RejectedHasNoCommitted = Expect<Equal<keyof HandleAccountInputRejected & 'committedFrames', never>>;
+type RejectedHasNoHashesToSign = Expect<Equal<keyof HandleAccountInputRejected & 'hashesToSign', never>>;
 type DisputeHasNoRejection = Expect<Equal<keyof HandleAccountInputDispute & 'rejection', never>>;
 type ProposedHasNoError = Expect<Equal<keyof ProposeAccountFrameProposed & 'error', never>>;
 type IdleHasNoAccountInput = Expect<Equal<keyof ProposeAccountFrameIdle & 'accountInput', never>>;
@@ -62,7 +62,7 @@ export const fintsPositiveAccountConsensusResult = (): {
     AppliedHasNoRejection,
     AppliedHasNoSuccessAlias,
     RejectedHasNoResponse,
-    RejectedHasNoCommitted,
+    RejectedHasNoHashesToSign,
     DisputeHasNoRejection,
     ProposedHasNoError,
     IdleHasNoAccountInput,

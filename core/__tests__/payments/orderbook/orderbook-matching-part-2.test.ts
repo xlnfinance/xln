@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
-import { commitBookOverlay, setBookPageTree } from '../../../books/swap/book-overlay';
+import { commitBookOverlay } from '../../../books/swap/book-overlay';
 
 import {
   getStaticSwapTokenDimensions,
@@ -709,9 +709,9 @@ describe('orderbook matching execution mapping', () => {
       accountId: MAKER_ACCOUNT,
       createdHeight: 1,
       giveTokenId: 2,
-      giveAmount: lot,
+      giveAmount: 2n * lot,
       wantTokenId: 5,
-      wantAmount: (lot * 10_000n) / 10_000n,
+      wantAmount: 2n * lot,
       timeInForce: 0,
       priceTicks: 10_000n,
     };
@@ -730,12 +730,12 @@ describe('orderbook matching execution mapping', () => {
       priceTicks: 10_000n,
     };
 
-    let corruptedBook = createBook({
+    const empty = createBook({
       bucketWidthTicks: 10_000n,
       maxOrders: 10_000,
       stpPolicy: 1,
     });
-    corruptedBook = applyCommand(corruptedBook, {
+    const resting = commitBookOverlay(applyCommand(empty, {
       kind: 0,
       ownerId: MAKER_ENTITY,
       orderId: MAKER_ACCOUNT + ':maker-ask',
@@ -743,22 +743,18 @@ describe('orderbook matching execution mapping', () => {
       tif: 0,
       postOnly: false,
       priceTicks: 10_000n,
-      qtyLots: 1n,
-    }).state;
-    const pageKey = { priceTicks: 10_000n, pageSequence: 0 };
-    const page = corruptedBook.askPages.get(pageKey);
-    expect(page).toBeDefined();
-    if (!page || !page.slots[0]) throw new Error('expected canonical ask page');
-    const slots = [...page.slots];
-    slots[0] = { ...page.slots[0], orderId: 'corrupt-page-order' };
-    setBookPageTree(corruptedBook, 1, corruptedBook.askPages.updated(pageKey, { ...page, slots }));
+      qtyLots: 2n,
+    }).state);
+    // A malformed id would fail during best-ask discovery. Keep the page
+    // valid and drop only the index needed to reduce the two-lot maker.
+    const corruptedBook = { ...resting, orders: empty.orders };
 
     const entityState = {
       config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [MAKER_ACCOUNT, makeAccountMachine([makerOffer])],
-        [TAKER_ACCOUNT, makeAccountMachine([])],
+        [TAKER_ACCOUNT, makeAccountMachine([takerOffer])],
       ]),
       orderbookExt: {
         hubProfile: {
@@ -783,7 +779,7 @@ describe('orderbook matching execution mapping', () => {
     } as any;
 
     expect(() => processCommittedOrderbookSwaps(entityState, [takerOffer] as any)).toThrow(
-      /ORDERBOOK_PAIR_COMMAND_FAILED/,
+      /ORDERBOOK_PAIR_COMMAND_FAILED: pair=2\/5 .*error=BOOK_ORDER_INDEX_MISSING:/,
     );
   });
 

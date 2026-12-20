@@ -2112,16 +2112,13 @@ export class BrowserVMProvider {
     this.log(`🔊 [BrowserVM] emitEvents ENTRY: raw logs=${logs.length}, callbacks=${this.eventCallbacks.size}`);
     const receipt = this.txReceipts.get(transactionHash);
     if (!receipt) throw new Error(`BROWSERVM_EVENT_RECEIPT_MISSING:${transactionHash}`);
-    const blockLogOffset = this.canonicalReceiptsAt(receipt.blockNumber)
-      .filter(candidate => Number(candidate.transactionIndex) < receipt.transactionIndex)
-      .reduce((count, candidate) => count + candidate.logs.length, 0);
     const decoded = decodeBrowserVmEvents(
       logs,
       this.eventCarriers(),
       this.blockHeight,
       this.blockHash,
       transactionHash,
-      blockLogOffset,
+      this.getBlockLogOffset(receipt),
     );
     const events = await Promise.all(decoded.map(event => resolveDisputeLogReferences(event, async target =>
       this.getLogs(disputeReferenceFilter(target, this.getDepositoryAddress())))));
@@ -2379,6 +2376,10 @@ export class BrowserVMProvider {
     return this.blockHeight;
   }
 
+  getBlockGasLimit(): bigint {
+    return BLOCK_GAS_LIMIT;
+  }
+
   /**
    * Build a new block header for the current J-block.
    * Used to give EVM contracts correct block.number/timestamp.
@@ -2389,7 +2390,7 @@ export class BrowserVMProvider {
       parentHash: hexToBytes(this.blockHash as `0x${string}`),
       number: BigInt(nextHeight),
       timestamp: BigInt(unixMsToUnixSFloor(toUnixMs(timestampMs))),
-      gasLimit: BLOCK_GAS_LIMIT,
+      gasLimit: this.getBlockGasLimit(),
       baseFeePerGas: 1n, // Low base fee for simnet
     };
     const block = createBlock({ header: headerData }, { common: this.common });
@@ -2430,6 +2431,22 @@ export class BrowserVMProvider {
   /** Get transaction receipt by hash (for ethers compatibility) */
   getTransactionReceipt(txHash: string): BrowserVmStoredReceipt | null {
     return this.txReceipts.get(txHash) ?? null;
+  }
+
+  /** Stored indexes are receipt-local. Ethers and emitted events count all earlier logs in the block. */
+  getBlockLogOffset(receipt: BrowserVmStoredReceipt): number {
+    if (receipt.transactionIndex === 0) return 0;
+    let offset = 0;
+    for (const prior of this.txReceipts.values()) {
+      if (
+        prior.blockNumber === receipt.blockNumber &&
+        prior.blockHash === receipt.blockHash &&
+        prior.transactionIndex < receipt.transactionIndex
+      ) {
+        offset += prior.logs.length;
+      }
+    }
+    return offset;
   }
 
   getLogs(filter?: {

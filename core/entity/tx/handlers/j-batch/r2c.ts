@@ -203,7 +203,7 @@ export async function handleR2C(
     counterparty: counterpartyId,
     tokenId,
     amount,
-  }, env);
+  });
   if (reserveIssue) {
     r2cLog.debug('reserve.admission_failed', {
       entity: shortId(entityState.entityId),

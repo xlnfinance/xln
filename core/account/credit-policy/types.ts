@@ -1,25 +1,8 @@
 export const USD_CREDIT_MINOR_DECIMALS = 6 as const;
-export const USD_CREDIT_MINOR_SCALE = 1_000_000n;
 export const DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR = 50_000_000_000n;
 export const DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS = 300_000 as const;
 export const DEFAULT_MAX_REBALANCE_FEE_BPS = 50 as const;
 export const MAX_REBALANCE_FEE_BPS_LIMIT = 10_000 as const;
-
-export type ObservedMarketQuoteOrder = Readonly<{
-  orderId: string;
-  ownerId: string;
-  priceTicks: bigint;
-  qtyLots: bigint;
-  placedAt: number;
-}>;
-
-export type ObservedMarketQuoteBook = Readonly<{
-  pairId: string;
-  baseTokenDecimals: number;
-  quoteTokenDecimals: number;
-  bids: readonly ObservedMarketQuoteOrder[];
-  asks: readonly ObservedMarketQuoteOrder[];
-}>;
 
 /** Storage-safe JSON/msgpack representation of one resting order in an observed quote book. */
 export type ObservedMarketQuoteOrderRecord = Readonly<{
@@ -52,6 +35,7 @@ export type AccountCreditorPolicyRecord = Readonly<{
   tokenHardLimits?: Readonly<Record<string, string>>;
   maxQuoteAgeMs?: number;
   maxRebalanceFeeBps?: number;
+  observedQuotes?: Readonly<Record<string, ObservedMarketQuoteBookRecord>>;
   updatedAt: number;
 }>;
 
@@ -64,7 +48,7 @@ export type AccountCreditorPolicyStatus =
   | 'missing_quote'
   | 'insufficient_quote_depth';
 
-export type AccountCreditorQuoteStatus =
+type AccountCreditorQuoteStatus =
   | 'usd_anchor'
   | 'quoted'
   | 'missing_quote'

@@ -436,7 +436,7 @@ const validateStorageAccountCreditPolicies = (value: unknown, code: string): voi
     requireExactBoundaryKeys(
       policy,
       ['usdCreditLimitMinor', 'updatedAt'],
-      ['tokenHardLimits', 'maxQuoteAgeMs', 'maxRebalanceFeeBps'],
+      ['tokenHardLimits', 'maxQuoteAgeMs', 'maxRebalanceFeeBps', 'observedQuotes'],
       `${code}_FIELDS`,
     );
     const usdLimit = policy['usdCreditLimitMinor'];
@@ -461,6 +461,7 @@ const validateStorageAccountCreditPolicies = (value: unknown, code: string): voi
         }
       }
     }
+    validateStorageObservedQuoteBooks(policy['observedQuotes'], `${code}_OBSERVED_QUOTE_BOOKS`);
   }
 };
 

@@ -294,10 +294,15 @@ export const handleSetAccountCreditPolicyEntityTx = (
     maxRebalanceFeeBps,
     observedQuotes,
   } = entityTx.data;
+  const previousRecord = entityState.accountCreditPolicies?.[counterpartyId];
   const previousPolicy = readAccountCreditorPolicy(entityState, counterpartyId);
   const resolvedFeeBps = maxRebalanceFeeBps !== undefined
     ? maxRebalanceFeeBps
     : previousPolicy?.maxRebalanceFeeBps;
+  const normalizedQuotes = observedQuotes !== undefined
+    ? normalizeObservedQuoteBooks(observedQuotes, entityState.config.jurisdiction)
+    : undefined;
+  const resolvedQuotes = normalizedQuotes ?? previousRecord?.observedQuotes;
   const record = normalizeAccountCreditPolicyRecord(
     {
       usdCreditLimitMinor,
@@ -306,21 +311,13 @@ export const handleSetAccountCreditPolicyEntityTx = (
       ...(resolvedFeeBps !== undefined ? { maxRebalanceFeeBps: resolvedFeeBps } : {}),
     },
     entityState.timestamp,
+    resolvedQuotes,
   );
-  const normalizedQuotes = observedQuotes !== undefined
-    ? normalizeObservedQuoteBooks(observedQuotes)
-    : undefined;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   newState.accountCreditPolicies = {
     ...(newState.accountCreditPolicies ?? {}),
     [counterpartyId]: record,
   };
-  if (normalizedQuotes) {
-    newState.observedQuoteBooks = {
-      ...(newState.observedQuoteBooks ?? {}),
-      ...normalizedQuotes,
-    };
-  }
   addMessage(
     newState,
     `Credit policy updated for ${counterpartyId.slice(-4)}: usdLimit=${record.usdCreditLimitMinor ?? 'none'}`,

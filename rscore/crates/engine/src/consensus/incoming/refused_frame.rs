@@ -26,7 +26,7 @@ use crate::tx::handlers::settlement::{is_settlement_hanko, signed_settlement_tok
 use crate::{CounterpartyDispute, Side};
 
 use super::apply::{IncomingOutcome, ReceiverClock, rejected};
-use super::deadline::{ACCOUNT_NETWORK_ALLOWANCE_MS, is_clock_refusable};
+use super::deadline::{ACCOUNT_NETWORK_ALLOWANCE_MS, is_clock_refusable, is_credit_refusable};
 use super::types::StandaloneInputOutcome;
 
 /// `REFUSED_FRAME_MIN_AGE_MS`: a refused frame younger than this by its signer's
@@ -44,7 +44,7 @@ pub(super) fn committed_body(account: &AccountConsensus) -> Result<Option<[u8; 3
 
 /// A settlement Hanko in a frame or in the workspace reserves its nonce: with H
 /// signed above it the peer would settle and then dispute with the old balances.
-fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
+pub(super) fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
     let in_frame = account
         .pending()
         .is_some_and(|pending| pending.frame.txs.iter().any(is_settlement_hanko));
@@ -147,9 +147,15 @@ pub(super) fn withdraw_refused_frame(
         return Ok(None);
     };
     let clock_refusable = !frame.txs.is_empty() && frame.txs.iter().all(is_clock_refusable);
+    let credit_refusable = frame.txs.iter().any(is_credit_refusable);
+    let below_own = is_pending_below_own_proof(account);
+    let pending_nonce = account
+        .pending()
+        .and_then(|pending| pending.proposal_dispute.as_ref())
+        .map(|proof| proof.nonce);
     // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
-    // RIGHT refuses only clock-priced frames of LEFT.
-    if (account.replica().owner_side() == Side::Left && !clock_refusable)
+    // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
+    if (account.replica().owner_side() == Side::Left && !clock_refusable && !credit_refusable)
         || has_signed_settlement(account)?
         || proof.nonce != account.dispute().map_or(0, |own| own.nonce) + 1
         || committed_body(account)? != Some(proof.proof_body_hash)
@@ -157,10 +163,7 @@ pub(super) fn withdraw_refused_frame(
         return Ok(None);
     }
     let fresh_until = frame.timestamp.saturating_add(REFUSED_FRAME_MIN_AGE_MS);
-    if clock_refusable
-        && !is_pending_below_own_proof(account)
-        && clock.entity_timestamp < fresh_until
-    {
+    if clock_refusable && !below_own && clock.entity_timestamp < fresh_until {
         let event = format!(
             "⏳ Frame {} refused while fresh: the clocks disagree, waiting for the next resend",
             frame.height
@@ -169,11 +172,40 @@ pub(super) fn withdraw_refused_frame(
             events: vec![event],
         }));
     }
+    let own_nonce = account.dispute().map_or(0, |own| own.nonce);
+    let retried_after_refusal = account.counterparty_dispute().is_some_and(|cp| {
+        account.last_rollback_frame_hash() == Some(&cp.hash) && cp.nonce + 1 == own_nonce
+    });
     account.store_counterparty_dispute(proof.clone());
+    if !clock_refusable
+        && !below_own
+        && credit_refusable
+        && pending_nonce.is_none_or(|nonce| proof.nonce > nonce)
+    {
+        if account.replica().owner_side() == Side::Left || retried_after_refusal {
+            let Some((height, evicted_txs)) = account.evict_refused_pending() else {
+                return Ok(None);
+            };
+            let events = vec![format!(
+                "🚫 REFUSED: Discarded our frame {height}, evicted {} tx(s)",
+                evicted_txs.len()
+            )];
+            return Ok(Some(StandaloneInputOutcome::Withdrawn {
+                events,
+                evicted_txs,
+            }));
+        }
+        // RIGHT can hit is_below_refusal once when an older copy bumped LEFT's nonce.
+        // Roll back once to re-sign at proof.nonce + 1; a second refusal evicts.
+        account.note_rollback_winner(proof.hash);
+    }
     let events = account
         .rollback_pending()?
         .map(|rolled_back| rolled_back.event())
         .into_iter()
         .collect();
-    Ok(Some(StandaloneInputOutcome::Withdrawn { events }))
+    Ok(Some(StandaloneInputOutcome::Withdrawn {
+        events,
+        evicted_txs: Vec::new(),
+    }))
 }

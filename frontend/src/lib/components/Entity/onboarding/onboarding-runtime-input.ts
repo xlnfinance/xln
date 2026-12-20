@@ -1,12 +1,11 @@
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import {
-  defaultAccountDisputeConfigForRoleEvidence,
   type AccountRoleEvidence,
   type AccountRoleEvidenceSource,
 } from '@xln/core/account/config/dispute-config';
 
 import { normalizeEntityId } from '../../../utils/identity/entityReplica';
-import type { HubOpenAccountRebalancePolicy } from './hub-discovery-profile';
+import { buildHubOpeningTxs, type HubOpenAccountRebalancePolicy, type HubOpenAccountRuntimeInputRequest } from './hub-discovery-profile';
 
 export type OnboardingRuntimeTarget = {
   entityId: string;
@@ -51,6 +50,9 @@ export type BuildOnboardingHubOpenInputRequest = {
   creditAmount: bigint;
   tokenId?: number;
   rebalancePolicy?: HubOpenAccountRebalancePolicy | null;
+  autoCollateral?: boolean;
+  extendMultiAssetDefaults?: boolean;
+  observedQuotesByHub?: ReadonlyMap<string, HubOpenAccountRuntimeInputRequest['observedQuotes']>;
 };
 
 export type CommittedAutoJoinCount = {
@@ -199,29 +201,35 @@ export function buildOnboardingHubOpenRuntimeInput(
     entityInputs: [{
       entityId: target.entityId,
       signerId: target.signerId,
-      entityTxs: hubEntityIds.map((hubEntityId) => ({
-        type: 'openAccount' as const,
-        data: {
-          targetEntityId: hubEntityId,
-          disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-            targetRoleEvidence,
-            (() => {
-              const evidence = hubRoleEvidence.get(hubEntityId);
-              if (!evidence) throw new Error(`Onboarding hub role missing: ${hubEntityId}`);
-              if (normalizeEntityId(evidence.entityId) !== hubEntityId || evidence.isHub !== true) {
-                throw new Error(`Onboarding hub role invalid: ${hubEntityId}`);
-              }
-              // Nobody picked this hub: a stranger's own signature never earns an automatic credit line.
-              if (evidence.source === 'verified-gossip-profile') throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
-              return evidence;
-            })(),
-            committedRoles,
-          ),
+      entityTxs: hubEntityIds.flatMap((hubEntityId) => {
+        const evidence = hubRoleEvidence.get(hubEntityId);
+        if (!evidence) throw new Error(`Onboarding hub role missing: ${hubEntityId}`);
+        if (normalizeEntityId(evidence.entityId) !== hubEntityId || evidence.isHub !== true) {
+          throw new Error(`Onboarding hub role invalid: ${hubEntityId}`);
+        }
+        if (committedRoles.get(hubEntityId) === false) {
+          throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${hubEntityId}`);
+        }
+        // A committed Hub role alone does not identify this site's operator.
+        if (evidence.source !== 'operator-config') throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
+        const observedQuotes = request.observedQuotesByHub?.get(hubEntityId);
+        return buildHubOpeningTxs({
+          sourceEntityId: target.entityId,
+          signerId: target.signerId,
+          hubEntityId,
+          sourceRoleEvidence: targetRoleEvidence,
+          hubRoleEvidence: evidence,
+          committedRoles,
           creditAmount,
           tokenId,
-          ...(request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
-        },
-      })),
+          autoCollateral: request.autoCollateral === true,
+          extendMultiAssetDefaults: request.extendMultiAssetDefaults !== false,
+          ...(request.autoCollateral === true && request.rebalancePolicy
+      ? { rebalancePolicy: request.rebalancePolicy }
+      : {}),
+          ...(observedQuotes ? { observedQuotes } : {}),
+        });
+      }),
     }],
   };
 }

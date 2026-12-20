@@ -39,6 +39,7 @@ import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from './identity/pin';
 import {
   advanceReserveCursorHeight,
+  attributeRecordedReservePayment,
   bindReserveObserverDomain,
   ensureReserveCutoverHeight,
   ingestReservePayment,
@@ -1089,26 +1090,61 @@ const server = Bun.serve({
       }
       try {
         const payload: unknown = await req.json();
-        const result = await ingestReservePayment(
-          store,
-          async payer => {
-            const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, payer, hubIdsArg);
-            observeFinalizedJHeight(obs);
-            if (!hasValidFinalizedAnchor(obs.observerState)) {
-              throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_NOT_READY', true);
-            }
-            bindReserveObserverDomain(store, obs.observerState);
-            const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
-            if (pin.pinnedNow) {
-              custodyLog.info('reserve.cutover_pinned', {
-                cutoverHeight: pin.cutoverHeight,
-                source: 'reserve-deposit',
-              });
-            }
-            return applyHubAllowlist(obs);
-          },
-          payload,
-        );
+        const resolveObs = async (payer?: string) => {
+          const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, payer, hubIdsArg);
+          observeFinalizedJHeight(obs);
+          if (!hasValidFinalizedAnchor(obs.observerState)) {
+            throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_NOT_READY', true);
+          }
+          bindReserveObserverDomain(store, obs.observerState);
+          const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
+          if (pin.pinnedNow) {
+            custodyLog.info('reserve.cutover_pinned', {
+              cutoverHeight: pin.cutoverHeight,
+              source: 'reserve-deposit',
+            });
+          }
+          return applyHubAllowlist(obs);
+        };
+        if (
+          payload !== null &&
+          typeof payload === 'object' &&
+          !Array.isArray(payload) &&
+          Object.hasOwn(payload, 'eventKey')
+        ) {
+          const rec = payload as Record<string, unknown>;
+          const eventKey = typeof rec['eventKey'] === 'string' ? rec['eventKey'] : '';
+          const tag = rec['tag'] as { description?: unknown; hanko?: unknown } | undefined;
+          if (
+            !eventKey ||
+            !tag ||
+            typeof tag !== 'object' ||
+            typeof tag.description !== 'string' ||
+            typeof tag.hanko !== 'string'
+          ) {
+            throw new Error('CUSTODY_RESERVE_PAYLOAD_INVALID');
+          }
+          const obs = await resolveObs();
+          await attributeRecordedReservePayment(store, obs, eventKey, {
+            description: tag.description,
+            hanko: tag.hanko,
+          });
+          store.claimTaggedPendingDeposits();
+          store.creditWaitingDeposits();
+          const row = store.db
+            .query<{ user_id: string | null; credited: number; rail: string | null }, [string]>(
+              `SELECT user_id, credited, json_extract(reserve_transfer, '$.kind') AS rail
+               FROM deposits WHERE event_key = ?`,
+            )
+            .get(eventKey);
+          if (!row || (row.rail !== 'r2r' && row.rail !== 'r2c')) {
+            throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
+          }
+          const credited = row.credited === 1;
+          const status = credited ? 'credited' : row.user_id !== null ? 'held' : 'pending';
+          return json({ ok: true, eventKey, rail: row.rail, status, userId: row.user_id, credited });
+        }
+        const result = await ingestReservePayment(store, resolveObs, payload);
         return json(result);
       } catch (error) {
         const status = error instanceof RuntimeAdapterError && error.retryable ? 503 : 400;

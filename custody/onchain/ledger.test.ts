@@ -150,3 +150,31 @@ test('10.2 attributeRecordedReservePayment attributes stored r2r and r2c deposit
     }
   }
 });
+
+test('openWalletSession notifies sessionLogoutListeners for evicted tokens and attributeRecordedReservePayment rejects non-decimal nonce records', async () => {
+  const store = new CustodyStore(':memory:');
+  try {
+    const runtimeAddr = '0x' + '63'.repeat(20);
+    const first = store.openWalletSession(runtimeAddr, 'tok-first');
+    let evictedCount = 0;
+    store.onSessionDeleted(first.token, () => {
+      evictedCount += 1;
+    });
+    store.openWalletSession(runtimeAddr, 'tok-second');
+    expect(evictedCount).toBe(1);
+
+    const { transfer, sign, context } = await reserveDepositFixture(first.userId, 'r2r', 23n);
+    expect(recordReserveTransfer(store, transfer)).toBe(true);
+    const row = store.db
+      .query<{ reserve_transfer: string }, [string]>('SELECT reserve_transfer FROM deposits WHERE event_key=?')
+      .get(transfer.eventKey);
+    const corrupted = JSON.stringify({ ...JSON.parse(row!.reserve_transfer), nonce: '' });
+    store.db.run('UPDATE deposits SET reserve_transfer=? WHERE event_key=?', [corrupted, transfer.eventKey]);
+    const lateTag = await sign(`late-tag | uid:${first.userId}`);
+    await expect(
+      attributeRecordedReservePayment(store, context, transfer.eventKey, lateTag),
+    ).rejects.toThrow('CUSTODY_RESERVE_RECORD_INVALID');
+  } finally {
+    store.close();
+  }
+});

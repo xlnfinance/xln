@@ -653,3 +653,111 @@ test('an opening frame holds nothing a clock can refuse, so an offline peer can 
   expect(accountOf(guest, hub).state.rebalanceFeePolicies?.size).toBeGreaterThan(0);
   expectConverged(net);
 });
+
+describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side user', ({ userIsLeft }) => {
+  const DEBT_PAY = 20_101n; // Spends user's 20_001n collateral in openNet plus 100n debt.
+
+  test('refuses over-cap micro-debt without dispute or requeue, survives duplicate delivery, and settles repayment', async () => {
+    const net = await openNet(userIsLeft);
+    const { env, hub, user } = net;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 100n, tokenHardLimits: { 1: 1_000n } },
+    }], START), START);
+    await settle(net, await pay(net, user, hub, DEBT_PAY, START + 1), START + 1);
+    const paid = accountOf(hub, user).currentFrame;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
+    }], START + 2), START + 2);
+    restart(hub, user);
+    restart(user, hub);
+    const sent = await pay(net, user, hub, 1n, START + 3);
+    const refused = await deliver(net, sent, START + 4);
+    expect(refusals(refused)).toHaveLength(1);
+    expect(await deliver(net, sent, START + 5)).toEqual(refused);
+    expect(accountOf(hub, user).currentFrame.stateHash).toBe(paid.stateHash);
+    // Repeated refusal + withdrawal must evict the over-cap intent without re-queueing
+    // (RIGHT retries once in case LEFT answered an earlier nonce via isBelowRefusal).
+    await settle(net, refused, START + 6);
+    expect(accountOf(user, hub).pendingFrame).toBeUndefined();
+    expect(accountOf(user, hub).mempool).toEqual([]);
+    expect(accountOf(user, hub).currentFrame.stateHash).toBe(paid.stateHash);
+    await settle(net, await pay(net, hub, user, 100n, START + 7), START + 7);
+    expect(heights(net)).toEqual([paid.height + 1, paid.height + 1]);
+    expectConverged(net);
+  });
+
+  test('refuses over-cap HTLC lock without requeue and clears pending state', async () => {
+    const net = await openNet(userIsLeft);
+    const { env, hub, user } = net;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 100n, tokenHardLimits: { 1: 1_000n } },
+    }], START), START);
+    await settle(net, await pay(net, user, hub, DEBT_PAY, START + 1), START + 1);
+    const paid = accountOf(hub, user).currentFrame;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
+    }], START + 2), START + 2);
+    const locked = await propose(net, user, hub, [await lockTx([user, hub], TIMELOCK, 1n)], START + 3);
+    const refused = await deliver(net, locked, START + 4);
+    expect(refusals(refused)).toHaveLength(1);
+    await settle(net, refused, START + 5);
+    expect(accountOf(user, hub).pendingFrame).toBeUndefined();
+    expect(accountOf(user, hub).mempool).toEqual([]);
+    expect(accountOf(user, hub).currentFrame.stateHash).toBe(paid.stateHash);
+    expectConverged(net);
+  });
+
+  test('preserves a committed ACK when the bundled proposal is rejected by the local credit policy', async () => {
+    const net = await openNet(userIsLeft);
+    const { env, hub, user } = net;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 100n, tokenHardLimits: { 1: 1_000n } },
+    }], START), START);
+    await settle(net, await pay(net, user, hub, DEBT_PAY, START + 1), START + 1);
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
+    }], START + 2), START + 2);
+    const repayment = await pay(net, hub, user, 100n, START + 3);
+    const userAttempt = await pay(net, user, hub, 1n, START + 3);
+    // Deliver both in opposite orders so collision + bundled ack_frame both fire cleanly.
+    const hubWave = userIsLeft ? await deliver(net, userAttempt, START + 4) : await deliver(net, repayment, START + 4);
+    await settle(net, userIsLeft ? [...repayment, ...hubWave] : [...userAttempt, ...hubWave], START + 5);
+    expectConverged(net);
+    expect(accountOf(hub, user).currentHeight).toBe(accountOf(user, hub).currentHeight);
+  });
+
+  test('mixed frame breaching local credit policy evicts only credit tx and preserves add_delta', async () => {
+    const net = await openNet(userIsLeft);
+    const { env, hub, user } = net;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 100n, tokenHardLimits: { 1: 1_000n } },
+    }], START), START);
+    await settle(net, await pay(net, user, hub, DEBT_PAY, START + 1), START + 1);
+    const paid = accountOf(hub, user).currentFrame;
+    await settle(net, await local(env, hub, [{
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
+    }], START + 2), START + 2);
+    const addDeltaTx: AccountTx = { type: 'add_delta', data: { tokenId: 2 } };
+    const overCapPay: AccountTx = {
+      type: 'direct_payment',
+      data: { tokenId: 1, amount: 1n, route: [hub.id], fromEntityId: user.id, toEntityId: hub.id, deliveryMode: 'direct' },
+    };
+    const mixed = await propose(net, user, hub, [addDeltaTx, overCapPay], START + 3);
+    const refused = await deliver(net, mixed, START + 4);
+    expect(refusals(refused)).toHaveLength(1);
+    await settle(net, refused, START + 5);
+    expect(accountOf(user, hub).state.deltas.has(2)).toBe(true);
+    expect(accountOf(hub, user).state.deltas.has(2)).toBe(true);
+    expect(accountOf(user, hub).currentHeight).toBeGreaterThan(paid.height);
+    expect(accountOf(user, hub).mempool).toEqual([]);
+    expectConverged(net);
+  });
+});

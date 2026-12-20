@@ -96,7 +96,12 @@ export const expectDeliveryDrained = async (page: Page, expect: typeof Playwrigh
 /** A tapped level sets only the price: the side comes from Flip and the amount from the spendable limit. */
 export async function ticketAtBestLevel(page: Page, side: 'ask' | 'bid'): Promise<void> {
   const picker = page.locator('.field-row').filter({ has: page.getByTestId('swap-give') }).getByRole('button');
-  if (!(await picker.innerText()).includes(side === 'ask' ? 'USDC' : 'WETH')) await page.getByTestId('swap-flip').click();
+  // The book may be live before the jurisdiction catalog resolves. A placeholder
+  // symbol must never decide which side of a trade to submit.
+  const desired = side === 'ask' ? 'USDC' : 'WETH';
+  await picker.filter({ hasText: /USDC|WETH/ }).waitFor({ state: 'visible' });
+  if (!(await picker.innerText()).includes(desired)) await page.getByTestId('swap-flip').click();
+  await picker.filter({ hasText: desired }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: /^Up to / }).click();
   const rows = page.getByTestId('orderbook').locator('visible=true').first().getByTestId(`book-row-${side}`);
   await (side === 'ask' ? rows.last() : rows.first()).click();

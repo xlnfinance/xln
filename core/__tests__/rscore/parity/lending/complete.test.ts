@@ -7,7 +7,7 @@ import {
 } from '../../../../../rscore/fixtures/entity-kernel/lending';
 import { executeLendingServicingVectors } from '../../../../../rscore/fixtures/entity-kernel/lending-servicing';
 
-// Pin the exact pre-existing oracle bytes while Rust generates its TS oracle at test time.
+// Pin the exact oracle bytes while Rust generates its TS oracle at test time.
 const oracleDigest = (value: unknown): string =>
   new Bun.CryptoHasher('sha256').update(`${safeStringify(value, 2)}\n`).digest('hex');
 
@@ -18,17 +18,39 @@ test('production TS lending edges reproduce the Rust differential oracle', async
 });
 
 test('production TS bank commands, lifecycle and snapshots reproduce the Rust oracle', async () => {
-  // ABI 41 appends pendingSelfContinuations. All seven lending snapshots have none.
   const vectors = await executeLendingBookVectors();
   expect(vectors.snapshots).toHaveLength(7);
+  // Rust decodes credit policies, quote timestamps and observed books at slots 30–32.
+  for (const snapshot of vectors.snapshots) {
+    if (!snapshot || typeof snapshot !== 'object' || !('wire' in snapshot) || !Array.isArray(snapshot.wire)) {
+      throw new Error('Missing lending snapshot wire');
+    }
+    expect(snapshot.wire).toHaveLength(33);
+    expect(snapshot.wire.slice(30)).toEqual([null, null, null]);
+  }
   expect(oracleDigest(vectors)).toBe(
-    '9446bc238c542b23cc24dab7bd62e64d03ac41d784eff1004c34e8f3eb5405e4',
+    '2377cff7a5a9bc77db9d39fd2854b676f96bcfafe663d1a185e91861ba837c8c',
   );
 });
 
 test('production TS withdrawal, renewal, finality and API projections reproduce the Rust oracle', async () => {
-  expect(oracleDigest(await executeLendingServicingVectors())).toBe(
-    'd2eff8757d6a43bf6b17cdc801b28b4cf2e884acfa3dd6ced609cc54eb416b6f',
+  const vectors = await executeLendingServicingVectors();
+  expect(vectors.cases).toHaveLength(20);
+  // Both terms pay the queued position. Only the open demand sibling can renew.
+  const payout = [{ tx: { type: 'lending_close_payout', data: { positionId: 'lend-1111111111111111' } } }];
+  expect(vectors.cases.find(row => row.name === '1d-queued-sibling')).toMatchObject({
+    withdrawals: payout,
+    renewals: [],
+  });
+  expect(vectors.cases.find(row => row.name === 'demand-queued-sibling')).toMatchObject({
+    withdrawals: payout,
+    renewals: [{
+      triggerAt: 500 + 31_536_000_000 - 86_400_000,
+      tx: { type: 'lending_rate', data: { positionId: 'lend-2222222222222222', interestBps: 100 } },
+    }],
+  });
+  expect(oracleDigest(vectors)).toBe(
+    '4f6189d53d9cc0b5afc11afb89f84bf2ba5d616cc6f06c2f2af4ed8891efa0c5',
   );
 });
 

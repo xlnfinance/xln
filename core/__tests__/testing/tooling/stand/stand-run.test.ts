@@ -64,12 +64,12 @@ test('independent competing processes never overlap slot ownership', async () =>
 
 
 // A private CLI entry point keeps nested lease tests off the account's real slot.
-const isolatedCli = (dir: string): string => {
+const isolatedCli = (dir: string, root = join(dir, '.xln-stand-lock')): string => {
   const modulePath = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
   const file = join(dir, 'stand-cli.ts');
   writeFileSync(file, `import {runStandCli} from ${safeStringify(modulePath)};
     export {readStandLockHolder,STAND_LOCK_TOKEN_ENV} from ${safeStringify(modulePath)};
-    export const standLockRoot=()=>${safeStringify(join(dir, '.xln-stand-lock'))};
+    export const standLockRoot=()=>${safeStringify(root)};
     if(import.meta.main) await runStandCli(standLockRoot());`);
   return file;
 };
@@ -187,9 +187,11 @@ test('a checkout with an occupied old slot cannot start a second stand', () => {
   }
 });
 
+// Keep the simulated host slot separate from the old checkout slot. HOME
+// overrides deliberately cannot isolate the real OS account's stand.
 test('fresh empty prior slot blocks while abandoned empty prior slot (>60s) allows acquisition', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'xln-stand-empty-prior-'));
-  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const cli = isolatedCli(cwd, join(cwd, 'host-slot'));
   try {
     expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
     const slot = join(cwd, '.xln-stand-lock', 'slot-0');
@@ -212,7 +214,7 @@ test('corrupt holder metadata still blocks after 60s and git failures fail close
   const cwd = mkdtempSync(join(tmpdir(), 'xln-stand-corrupt-'));
   const nonRepo = mkdtempSync(join(tmpdir(), 'xln-stand-nonrepo-'));
   const fakeBin = mkdtempSync(join(tmpdir(), 'xln-stand-fakegit-'));
-  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const cli = isolatedCli(cwd, join(cwd, 'host-slot'));
   try {
     expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
     const slot = join(cwd, '.xln-stand-lock', 'slot-0');

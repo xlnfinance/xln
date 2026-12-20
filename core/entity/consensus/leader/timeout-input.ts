@@ -24,7 +24,7 @@ import { cloneEntityBftQC } from './bft-votes';
 import { effectiveProposalView } from './bft-round';
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
-import { resolvePendingBoardHandoverAuthorityReplica } from '../proposal/policy';
+import { isHandoverLeaderCertificateValid, resolvePendingBoardHandoverAuthorityReplica } from '../proposal/policy';
 
 const broadcastLocalTimeoutVote = (
   context: ApplyEntityInputContext,
@@ -129,7 +129,8 @@ const installLeaderCertificate = (
     existingCertificate &&
     existingCertificate.targetHeight === vote.targetHeight &&
     existingCertificate.toView >= vote.toView &&
-    authorityState.config === workingReplica.state.config
+    (authorityState.config === workingReplica.state.config ||
+      isHandoverLeaderCertificateValid(env, authorityState, existingCertificate))
   ) {
     return null;
   }

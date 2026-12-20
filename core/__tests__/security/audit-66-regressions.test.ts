@@ -15,18 +15,43 @@ import { encodeAccountStateValue } from '../../account/commitment/account-state-
 import { requantizeSwapNetAuthorization } from '../../account/swap/swap-net-authorization';
 import { buildCarriedBoardRegistry } from '../../jurisdiction/machine/state-anchor/proven-values-root';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
+import { markLocalJAuthorityRuntimeTx } from '../../jurisdiction/machine/registration-evidence';
 import {
   applySignerEntityExternalWalletDelta,
   applySignerEntityExternalWalletSnapshot,
 } from '../../entity/auth/signer-wallet';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../runtime';
+import { applyRuntimeTx } from '../../runtime/tx/tx-handlers';
 import { createCheckpointBarrierRuntimeTx } from '../../runtime/checkpoint/barrier';
+import { prepareRuntimeFrameInput } from '../../runtime/frame/lifecycle/prepare';
+import { buildStarterArguments } from '../../entity/tx/handlers/dispute/start-evidence';
+import { buildAccountProofBodyFromJurisdictions } from '../../account/consensus/helpers';
+import { getEntityConfigBoardHash } from '../../hanko/signing';
+import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
+import { recordValidatorJHistory } from '../../jurisdiction/machine/local-history';
+import { readErc20TokenInfo } from '../../jurisdiction/adapter/rpc/rpc-reads';
 import { createRuntimeStorageCommitApi } from '../../node/storage/commit/commit';
 import { assertAccountLendingCovenants } from '../../protocol/dispute/lending-covenant';
 import { hasRefusedSentBatchOps, scrubRefusedSentBatch } from '../../entity/tx/dispute-finalize-guards';
 import { initJBatch } from '../../jurisdiction/machine/batch';
 import { PersistentEntityAccountMap } from '../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../entity/consensus/state-root';
+import { BookBranchMap } from '../../books/swap/book-overlay';
+import { applyCommand, createBook, getBestAsk, getBestBid } from '../../books/swap/core';
+import { PathFinder } from '../../pathfinding/pathfinding';
+import type { AccountEdge, NetworkGraph } from '../../pathfinding/graph';
+import { createDefaultDelta } from '../../account/state/delta';
+import { requirePersistentAccountStateMap } from '../../account/state/persistent-state-map';
+import { createSettlementWorkspaceHash } from '../../account/tx/handlers/settlement/transition';
+import { validateProposalTransactions } from '../../account/consensus/proposal/transactions';
+import { canAutoApproveWorkspace } from '../../entity/tx/handlers/payments/settle';
+import { buildMppChallengeHeader, encodeMppJson, parseMppChallengeHeader } from '../../protocol/payments/mpp';
+import { encodeOnionLayer } from '../../protocol/htlc/codec/onion';
+import { committedAvailableOutboundCapacity, localAvailableOutboundCapacity } from '../../books/pay/outbound-capacity';
+import { selectProposableEntityTxs } from '../../entity/consensus/proposal/policy';
+import { enqueueJHistoryRewindForReplicaKeys } from '../../jurisdiction/adapter/events/history-rewind';
+import { applyCrossJurisdictionExecutionProgress } from '../../extensions/cross-j/fill-notice';
+import { makeAccount } from '../helpers/cross-j';
 import type { EntityState } from '../../entity/types';
 import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/bundle/types';
 
@@ -345,5 +370,708 @@ describe('Audit 66-item closing regressions', () => {
         allowances: [],
       }]]),
     } as never)).toThrow('ACCOUNT_SUBCONTRACT_ADDRESS_INVALID');
+  });
+
+  test('BookBranchMap.keys() respects newest layer precedence across delete -> set -> delete chains', () => {
+    const base = new Map<string, number>([['a', 1], ['b', 2]]);
+    const layer1 = new BookBranchMap(base);
+    layer1.delete('a');
+    const layer2 = new BookBranchMap(layer1);
+    layer2.set('a', 10);
+    layer2.set('c', 3);
+    const layer3 = new BookBranchMap(layer2);
+    layer3.delete('a');
+    layer3.delete('b');
+
+    expect([...layer3.keys()]).toEqual(['c']);
+    expect([...layer3.entries()]).toEqual([['c', 3]]);
+  });
+
+  test('PathFinder prunes dead-end 0-fee hub cliques via reverse reachability while preserving visited-set and fee-slack routes', () => {
+    const graph: NetworkGraph = {
+      nodes: new Set(),
+      edges: new Map(),
+      accountCapacities: new Map(),
+    };
+    const addNode = (_g: NetworkGraph, node: string): void => {
+      graph.nodes.add(node);
+    };
+    const addEdge = (_g: NetworkGraph, edge: Omit<AccountEdge, 'disabled'>): void => {
+      const list = graph.edges.get(edge.from) ?? [];
+      list.push({ ...edge, disabled: false });
+      graph.edges.set(edge.from, list);
+    };
+    const source = entityHex(0x01);
+    const target = entityHex(0x02);
+    const hubA = entityHex(0x10);
+    const hubB = entityHex(0x11);
+    const hubC = entityHex(0x12);
+    const hubMid = entityHex(0x13);
+    const hubExit = entityHex(0x14);
+    for (const node of [source, target, hubA, hubB, hubC, hubMid, hubExit]) addNode(graph, node);
+
+    // Dead-end 20-hub 0-fee clique attached to source: reverse BFS must prune it in 0 pops.
+    const deadHubs = Array.from({ length: 20 }, (_, index) => entityHex(0x30 + index));
+    for (const dead of deadHubs) {
+      addNode(graph, dead);
+      addEdge(graph, { from: source, to: dead, tokenId: 1, capacity: 1_000_000n, baseFee: 0n, feePPM: 0 });
+    }
+    for (const from of deadHubs) {
+      for (const to of deadHubs) {
+        if (from !== to) {
+          addEdge(graph, { from, to, tokenId: 1, capacity: 1_000_000n, baseFee: 0n, feePPM: 0 });
+        }
+      }
+    }
+
+    // Two cheaper prefixes into hubMid fail downstream:
+    // 1) source -> hubExit -> hubMid (0 fee) loops at hubExit when trying hubMid -> hubExit -> target.
+    // 2) source -> hubA -> hubMid (1 base fee, tight capacity 100_010) lacks slack for hubExit's 1_000 ppm fee (100).
+    // 3) source -> hubB -> hubC -> hubMid (5 base fee, high capacity 200_000) succeeds through hubMid -> hubExit -> target!
+    addEdge(graph, { from: source, to: hubExit, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubExit, to: hubMid, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: source, to: hubA, tokenId: 1, capacity: 100_010n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubA, to: hubMid, tokenId: 1, capacity: 100_010n, baseFee: 1n, feePPM: 0 });
+    addEdge(graph, { from: source, to: hubB, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubB, to: hubC, tokenId: 1, capacity: 200_000n, baseFee: 2n, feePPM: 0 });
+    addEdge(graph, { from: hubC, to: hubMid, tokenId: 1, capacity: 200_000n, baseFee: 3n, feePPM: 0 });
+    addEdge(graph, { from: hubMid, to: hubExit, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 0 });
+    addEdge(graph, { from: hubExit, to: target, tokenId: 1, capacity: 200_000n, baseFee: 0n, feePPM: 1_000 });
+
+    const finder = new PathFinder(graph);
+    const routes = finder.findRoutes(source, target, 100_000n, 1, 10);
+    expect(routes.some(route => route.path.join(',') === [source, hubB, hubC, hubMid, hubExit, target].join(','))).toBe(true);
+  });
+
+  test('canAutoApproveWorkspace blocks peer c2r that undercollateralizes resting local-maker swapOffer proceeds', () => {
+    const left = entityHex(0x11);
+    const right = entityHex(0x22);
+    const account = makeAccount(left, right);
+    account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas').updated(2, {
+      ...createDefaultDelta(2),
+      collateral: 100n,
+      ondelta: 100n,
+      offdelta: 0n,
+      leftCreditLimit: 1_000n,
+      rightCreditLimit: 1_000n,
+    });
+    account.state.swapOffers = requirePersistentAccountStateMap(account.state.swapOffers, 'swapOffers').updated('offer-1', {
+      offerId: 'offer-1',
+      giveTokenId: 1,
+      giveTokenDecimals: 6,
+      giveAmount: 80n,
+      wantTokenId: 2,
+      wantTokenDecimals: 6,
+      wantAmount: 80n,
+      maxFee: 0n,
+      minNetReceive: 80n,
+      priceTicks: 1_000_000n,
+      makerIsLeft: false,
+      createdHeight: 1,
+      quantizedGive: 80n,
+      quantizedWant: 80n,
+    });
+
+    const buildC2R = (amount: bigint) => {
+      const base = {
+        revision: 1,
+        ops: [{ type: 'c2r' as const, tokenId: 2, amount }],
+        lastModifiedByLeft: true,
+        executorIsLeft: true,
+        status: 'awaiting_counterparty' as const,
+        createdAt: 1_000,
+        lastUpdatedAt: 1_000,
+      };
+      return { ...base, workspaceHash: createSettlementWorkspaceHash(account.state, base) };
+    };
+
+    // Withdrawing 50n leaves only 50n collateral to cover 80n resting swap want proceeds -> must refuse auto-approve.
+    expect(canAutoApproveWorkspace(buildC2R(50n), false, account)).toBe(false);
+    // Withdrawing 20n keeps all 80n resting swap want proceeds collateral-backed -> safe to auto-approve.
+    expect(canAutoApproveWorkspace(buildC2R(20n), false, account)).toBe(true);
+  });
+
+  test('2.3 getBestBid and getBestAsk skip suspended and inactive makers', () => {
+    let book = createBook({ bucketWidthTicks: 10n, maxOrders: 100, stpPolicy: 1 });
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'ask-suspended',
+      ownerId: entityHex(0x01),
+      side: 1,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 100n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'ask-eligible',
+      ownerId: entityHex(0x04),
+      side: 1,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 115n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'bid-suspended',
+      ownerId: entityHex(0x02),
+      side: 0,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 95n,
+      qtyLots: 10n,
+    }).state;
+    book = applyCommand(book, {
+      kind: 0,
+      orderId: 'bid-eligible',
+      ownerId: entityHex(0x03),
+      side: 0,
+      tif: 0,
+      postOnly: false,
+      priceTicks: 80n,
+      qtyLots: 10n,
+    }).state;
+
+    expect(getBestBid(book)).toBe(95n);
+    expect(getBestBid(book, { suspendedOrderIds: new Set(['bid-suspended']) })).toBe(80n);
+    expect(getBestAsk(book)).toBe(100n);
+    expect(
+      getBestAsk(book, {
+        makerDisposition: maker => (maker.orderId === 'ask-suspended' ? 'cancel' : 'eligible'),
+      }),
+    ).toBe(115n);
+  });
+
+  test('MPP challenge parser normalizes mixed-case standard auth-params, rejects duplicate extension keys, and onion codec enforces canonical 32-byte nextHop', () => {
+    const req = encodeMppJson({ amount: '10', currency: 'USD' });
+    const parsed = parseMppChallengeHeader(
+      `Payment ID="chal-1", Realm="api.example.com", Method="evm", Intent="charge", Request="${req}", X-Custom="ok"`,
+    );
+    expect(parsed.id).toBe('chal-1');
+    expect(parsed.realm).toBe('api.example.com');
+    expect(parsed.extensions).toEqual({ 'X-Custom': 'ok' });
+
+    expect(() =>
+      buildMppChallengeHeader({
+        ...parsed,
+        extensions: { 'x-tier': 'a', 'X-Tier': 'b' },
+      }),
+    ).toThrow('MPP_CHALLENGE_EXTENSION_DUPLICATE');
+
+    expect(() =>
+      encodeOnionLayer({
+        nextHop: 'not-a-bytes32-entity-id',
+        forwardAmount: '100',
+        innerEnvelope: { version: 'xln-htlc-mr-v1', ciphertext: 'AAAA' },
+      }),
+    ).toThrow('HTLC_ONION_NEXT_HOP_INVALID');
+
+    expect(() =>
+      encodeOnionLayer({
+        finalRecipient: true,
+        secret: entityHex(0x77),
+        description: 'x'.repeat(257),
+      }),
+    ).toThrow('HTLC_ONION_DESCRIPTION_TOO_LONG');
+  });
+
+  test('validateProposalTransactions evicts stale settle_transition(clear) instead of halting Account proposal generation', async () => {
+    const left = entityHex(0x11);
+    const right = entityHex(0x22);
+    const account = makeAccount(left, right);
+    const base = {
+      revision: 1,
+      ops: [{ type: 'r2r' as const, tokenId: 1, amount: 5n }],
+      lastModifiedByLeft: true,
+      executorIsLeft: true,
+      status: 'awaiting_counterparty' as const,
+      createdAt: 1_000,
+      lastUpdatedAt: 1_000,
+      settlementHash: entityHex(0x99),
+    };
+    const workspaceHash = createSettlementWorkspaceHash(account.state, base);
+    account.state.settlementWorkspace = { ...base, workspaceHash };
+    const clearTx = {
+      type: 'settle_transition' as const,
+      data: { kind: 'clear' as const, revision: 1, workspaceHash },
+    };
+
+    const outcome = await validateProposalTransactions({
+      consensusContext: { jurisdictions: { jReplicas: new Map() } } as never,
+      account,
+      proposalWindow: [clearTx],
+      frameTimestamp: 2_000,
+      frameJHeight: 0,
+      jClaimNodeStore: new Map(),
+    });
+    expect(outcome.validTxs).toHaveLength(0);
+    expect(outcome.txsToRemove).toHaveLength(1);
+    expect(outcome.droppedTransactions[0]?.disposition).toBe('removed');
+  });
+
+  test('RC2 PathFinder does not let 64 under-slack cheap prefixes starve the feasible 65th route', () => {
+    const graph: NetworkGraph = { nodes: new Set(), edges: new Map(), accountCapacities: new Map() };
+    const addEdge = (edge: Omit<AccountEdge, 'disabled'>) => {
+      graph.nodes.add(edge.from);
+      graph.nodes.add(edge.to);
+      const list = graph.edges.get(edge.from) ?? [];
+      list.push({ ...edge, disabled: false });
+      graph.edges.set(edge.from, list);
+    };
+    const source = entityHex(0x01);
+    const target = entityHex(0x02);
+    const hub = entityHex(0x99);
+    for (let i = 0; i < 64; i += 1) {
+      const c = entityHex(0x40 + i);
+      addEdge({ from: source, to: c, tokenId: 1, capacity: 100n, baseFee: 0n, feePPM: 0 });
+      addEdge({ from: c, to: hub, tokenId: 1, capacity: 100n, baseFee: 1n, feePPM: 0 });
+    }
+    const detour = entityHex(0x88);
+    addEdge({ from: source, to: detour, tokenId: 1, capacity: 500n, baseFee: 0n, feePPM: 0 });
+    addEdge({ from: detour, to: hub, tokenId: 1, capacity: 500n, baseFee: 10n, feePPM: 0 });
+    addEdge({ from: hub, to: target, tokenId: 1, capacity: 500n, baseFee: 5n, feePPM: 0 });
+
+    const routes = new PathFinder(graph).findRoutes(source, target, 100n, 1, 5);
+    expect(routes.some(r => r.path.join(',') === [source, detour, hub, target].join(','))).toBe(true);
+  });
+
+  test('RC2 checkpointBarrier waits for earlier queued runtimeTxs before executing solo', async () => {
+    const env = createEmptyEnv('rc2-barrier-fifo');
+    env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: false } };
+    env.quietRuntimeLogs = true;
+    env.scenarioMode = true;
+    const seed = 'rc2-barrier-fifo-seed';
+    const signerId = deriveSignerAddressSync(seed, '1').toLowerCase();
+    registerSignerKey(seed, signerId, deriveSignerKeySync(seed, '1'));
+    const dep = '0x0000000000000000000000000000000000000001';
+    env.state.jReplicas.set('test-j', {
+      name: 'test-j',
+      chainId: 31337,
+      contracts: { depository: dep },
+      lastBlockNumber: 0,
+    } as never);
+    enqueueRuntimeInput(env, {
+      runtimeTxs: [
+        markLocalJAuthorityRuntimeTx({
+          type: 'advanceJWatcherCursor',
+          data: {
+            depositoryAddress: dep,
+            chainId: 31337,
+            blockNumber: 1,
+          },
+        }),
+        createCheckpointBarrierRuntimeTx(),
+        createCheckpointBarrierRuntimeTx(),
+      ],
+      entityInputs: [],
+    });
+    // Run frame 1: must execute the earlier tx and keep both barriers queued.
+    await processRuntime(env);
+    expect(env.state.height).toBe(1);
+    expect(env.runtimeMempool?.runtimeTxs).toHaveLength(2);
+    expect(env.runtimeMempool?.runtimeTxs.every(tx => tx.type === 'checkpointBarrier')).toBe(true);
+
+    // Run frame 2: first barrier executes solo.
+    await processRuntime(env);
+    expect(env.state.height).toBe(2);
+    expect(env.runtimeMempool?.runtimeTxs).toHaveLength(1);
+
+    // Run frame 3: second barrier executes solo.
+    await processRuntime(env);
+    expect(env.state.height).toBe(3);
+    expect(env.runtimeMempool?.runtimeTxs).toHaveLength(0);
+  });
+
+  test('RC3 disputeStart starter arguments ignore uncommitted pendingFrame state', () => {
+    const left = entityHex(0x11);
+    const right = entityHex(0x22);
+    const signerId = addrHex(0x01);
+    const state = makeEntityState(left, signerId);
+    const baseAccount = makeAccount(left, right);
+    const withPending = makeAccount(left, right);
+    withPending.pendingFrame = {
+      height: 9,
+      timestamp: 100_000,
+      prevFrameHash: ethers.ZeroHash,
+      stateHash: entityHex(0x99),
+      accountTxs: [],
+    } as never;
+    withPending.pendingAccountInput = {
+      proposal: {
+        disputeHanko: {
+          proofNonce: 9,
+          proposerIsLeft: true,
+          proofBodyHash: entityHex(0x88),
+        },
+      },
+    } as never;
+    const env = createEmptyEnv('rc3-dispute-purity');
+    env.state.jReplicas.set('rc3-dispute-j', {
+      name: 'rc3-dispute-j',
+      chainId: baseAccount.state.domain.chainId,
+      contracts: {
+        depository: baseAccount.state.domain.depositoryAddress,
+        entityRegistry: addrHex(0xe3),
+        account: addrHex(0xac),
+        court: addrHex(0xc3),
+        hankoVerifier: addrHex(0xb3),
+        clauseEvaluator: addrHex(0xce),
+      },
+      lastBlockNumber: 1,
+    } as never);
+    const realProofBodyHash = buildAccountProofBodyFromJurisdictions(env.state, baseAccount).proofBodyHash;
+    const cleanArgs = buildStarterArguments(state, baseAccount, right, realProofBodyHash, undefined, env);
+    const pendingArgs = buildStarterArguments(state, withPending, right, realProofBodyHash, undefined, env);
+    expect(pendingArgs).toEqual(cleanArgs);
+    expect(pendingArgs.starterCounterArguments).toBe('0x');
+    expect(pendingArgs.starterCounterProofCommitment).toBe(ethers.ZeroHash);
+  });
+
+  test('RC3 rewindJHistory fails closed on conflicting signed jPrefixRound and preserves non-conflicting own attestation', async () => {
+    const env = createEmptyEnv('rc3-jprefix-rewind');
+    env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: false } };
+    const seed = 'rc3-jprefix-rewind-seed';
+    const signerId = deriveSignerAddressSync(seed, '1').toLowerCase();
+    const peerSigner = deriveSignerAddressSync(seed, '2').toLowerCase();
+    const entityId = entityHex(0x31);
+    const jurisdiction = {
+      name: 'rc3-j',
+      chainId: 31337,
+      depositoryAddress: addrHex(0xd1),
+      entityRegistryAddress: addrHex(0xe1),
+      courtAddress: addrHex(0xc1),
+      clauseEvaluatorAddress: addrHex(0xa1),
+      hankoVerifierAddress: addrHex(0xb1),
+    };
+    const state = {
+      ...makeEntityState(entityId, signerId),
+      config: {
+        mode: 'proposer-based' as const,
+        threshold: 2n,
+        validators: [signerId, peerSigner],
+        shares: { [signerId]: 1n, [peerSigner]: 1n },
+        jurisdiction,
+      },
+    };
+    const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
+    const blockHash = (h: number) => ethers.keccak256(ethers.toUtf8Bytes(`rc3-block-${h}`));
+    const jHistory = recordValidatorJHistory(undefined, {
+      jurisdictionRef,
+      scannedThroughHeight: 12,
+      tipBlockHash: blockHash(12),
+      headers: [10, 11, 12].map(jHeight => ({ jHeight, jBlockHash: blockHash(jHeight) })),
+      blocks: [],
+    });
+    const ownAtt = {
+      jurisdictionRef,
+      baseHeight: 0,
+      scannedThroughHeight: 10,
+      tipBlockHash: blockHash(10),
+      eventHistoryRoot: ethers.ZeroHash,
+      rangeHash: ethers.ZeroHash,
+      blocks: [],
+      headers: [],
+      signerId,
+      signature: '0x01',
+    };
+    const peerAtt = { ...ownAtt, scannedThroughHeight: 12, tipBlockHash: blockHash(12), signerId: peerSigner, signature: '0x02' };
+    const replica = {
+      entityId,
+      signerId,
+      entityEncPubKey: '',
+      state,
+      mempool: [],
+      isProposer: true,
+      jHistory,
+      jPrefixRound: {
+        targetEntityHeight: 1,
+        parentFrameHash: 'genesis',
+        jurisdictionRef,
+        baseHeight: 0,
+        attestations: new Map([[signerId, ownAtt], [peerSigner, peerAtt]]),
+        certificate: { selected: { scannedThroughHeight: 12 } },
+      },
+    };
+    env.state.eReplicas.set(`${entityId}:${signerId}`, replica as never);
+
+    await expect(applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({
+      type: 'rewindJHistory',
+      data: {
+        entityId,
+        signerId,
+        jurisdictionRef,
+        conflictingHeight: 10,
+        conflictingBlockHash: entityHex(0xfe),
+      },
+    }))).rejects.toThrow('J_HISTORY_SIGNED_PREFIX_REORG');
+    expect(replica.jPrefixRound?.attestations.has(signerId)).toBe(true);
+    expect(replica.jHistory?.scannedThroughHeight).toBe(12);
+
+    await applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({
+      type: 'rewindJHistory',
+      data: {
+        entityId,
+        signerId,
+        jurisdictionRef,
+        conflictingHeight: 11,
+        conflictingBlockHash: entityHex(0xff),
+      },
+    }));
+    expect(replica.jPrefixRound?.attestations.has(signerId)).toBe(true);
+    expect(replica.jPrefixRound?.attestations.has(peerSigner)).toBe(false);
+    expect(replica.jPrefixRound?.certificate).toBeUndefined();
+  });
+
+  test('RC3 authenticated token registry pins ERC-20 metadata eth_call to EIP-1898 blockHash', async () => {
+    const tokenAddr = addrHex(0x77);
+    const blockHash = entityHex(0xab);
+    const seenTags: unknown[] = [];
+    const iface = new ethers.Interface([
+      'function symbol() view returns (string)',
+      'function name() view returns (string)',
+      'function decimals() view returns (uint8)',
+    ]);
+    const sendRpc = async (method: string, params: unknown[]) => {
+      if (method !== 'eth_call') throw new Error(`unexpected rpc ${method}`);
+      seenTags.push(params[1]);
+      const data = String((params[0] as { data?: string }).data ?? '');
+      if (data === iface.encodeFunctionData('symbol')) return iface.encodeFunctionResult('symbol', ['USDC']);
+      if (data === iface.encodeFunctionData('name')) return iface.encodeFunctionResult('name', ['USD Coin']);
+      if (data === iface.encodeFunctionData('decimals')) return iface.encodeFunctionResult('decimals', [6]);
+      throw new Error(`unexpected call data ${data}`);
+    };
+    const info = await readErc20TokenInfo({} as never, 1, tokenAddr, 0n, { sendRpc, blockHash });
+    expect(info.decimals).toBe(6);
+    expect(seenTags).toEqual([{ blockHash }, { blockHash }, { blockHash }]);
+
+    const failingSendRpc = async (method: string, params: unknown[]) => {
+      if (method !== 'eth_call') throw new Error(`unexpected rpc ${method}`);
+      const data = String((params[0] as { data?: string }).data ?? '');
+      if (data === iface.encodeFunctionData('decimals')) throw new Error('block not found');
+      return iface.encodeFunctionResult(data === iface.encodeFunctionData('symbol') ? 'symbol' : 'name', ['X']);
+    };
+    await expect(
+      readErc20TokenInfo({} as never, 1, tokenAddr, 0n, { sendRpc: failingSendRpc, blockHash }),
+    ).rejects.toThrow('TOKEN_METADATA_UNAVAILABLE');
+  });
+
+  test('RC4: PathFinder reverse pruning checks outgoing capacity before forwarding fee', () => {
+    const s = entityHex(0x01);
+    const a = entityHex(0x02);
+    const b = entityHex(0x03);
+    const t = entityHex(0x04);
+    const mkEdge = (from: string, to: string, capacity: bigint, baseFee: bigint): AccountEdge => ({
+      from, to, tokenId: 1, capacity, baseFee, feePPM: 0, disabled: false,
+    });
+    const graph: NetworkGraph = {
+      nodes: new Set([s, a, b, t]),
+      edges: new Map([
+        [s, [mkEdge(s, a, 200n, 0n)]],
+        [a, [mkEdge(a, b, 100n, 1n)]],
+        [b, [mkEdge(b, t, 100n, 0n)]],
+      ]),
+      accountCapacities: new Map(),
+    };
+    const routes = new PathFinder(graph).findRoutes(s, t, 100n, 1);
+    expect(routes).toHaveLength(1);
+    expect(routes[0]!.path).toEqual([s, a, b, t]);
+    expect(routes[0]!.totalAmount).toBe(101n);
+    expect(routes[0]!.totalFee).toBe(1n);
+  });
+
+  test('RC4: outbound capacity matches committed lock by hashlock without double-deducting paybook entry', () => {
+    const selfId = entityHex(0x11);
+    const peerId = entityHex(0x22);
+    const hashlock = entityHex(0xaa);
+    const account = makeAccount(selfId, peerId);
+    const delta = createDefaultDelta(1);
+    delta.offdelta = 0n;
+    delta.rightCreditLimit = 100n;
+    delta.leftCreditLimit = 100n;
+    delta.leftHold = 40n;
+    account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas').updated(1, delta);
+    account.state.locks = requirePersistentAccountStateMap(account.state.locks, 'locks').updated('different-map-key', {
+      lockId: 'different-map-key',
+      hashlock,
+      timelock: 100_000n,
+      revealBeforeHeight: 50,
+      amount: 40n,
+      tokenId: 1,
+      senderIsLeft: true,
+      createdHeight: 1,
+      createdTimestamp: 1_000,
+    });
+    const state = makeEntityState(selfId, addrHex(0x01));
+    state.accounts = PersistentEntityAccountMap.fromEntries([[peerId, account]], selfId, computeEntityAccountValueHash);
+    state.paybook.entries.set(hashlock, {
+      hashlock,
+      tokenId: 1,
+      amount: 40n,
+      senderLockAmount: 40n,
+      originated: true,
+      outboundEntity: peerId,
+      outboundSettled: false,
+      createdAt: 1_000,
+    } as never);
+    expect(committedAvailableOutboundCapacity(state, peerId, 1)).toBe(60n);
+    expect(localAvailableOutboundCapacity(state, peerId, 1)).toBe(60n);
+  });
+
+  test('RC4: HTLC proposal selection preserves env.gossip method receiver', async () => {
+    const hop1 = entityHex(0x22);
+    const hop2 = entityHex(0x33);
+    const target = entityHex(0x44);
+    const signerId = addrHex(0x01);
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const draftState = makeEntityState(entityHex(0x11), signerId);
+    const selfId = await getEntityConfigBoardHash(env, draftState.config);
+    const account = makeAccount(selfId, hop1);
+    const delta = createDefaultDelta(1);
+    delta.leftCreditLimit = 1_000n;
+    delta.rightCreditLimit = 1_000n;
+    account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas').updated(1, delta);
+    const state = makeEntityState(selfId, signerId);
+    state.accounts = PersistentEntityAccountMap.fromEntries([[hop1, account]], selfId, computeEntityAccountValueHash);
+    const profiles = new Map<string, never>();
+    let calls = 0;
+    env.gossip = {
+      profiles,
+      getProfile(id: string) {
+        calls += 1;
+        return this.profiles.get(id);
+      },
+    } as never;
+    const mempool = [{
+      type: 'htlcPayment' as const,
+      data: {
+        amount: 50n,
+        maxSenderDebit: 60n,
+        tokenId: 1,
+        route: [selfId, hop1, hop2, target],
+        targetEntityId: target,
+      },
+    }];
+    const selected = await selectProposableEntityTxs(env, state, mempool as never);
+    expect(calls).toBeGreaterThan(0);
+    expect(selected.txs.length).toBe(1);
+  });
+
+  test('RC4: history rewind evicts conflicting queued observeJRange for carried replica', () => {
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const entityId = entityHex(0x51);
+    const signerId = addrHex(0x52);
+    const replicaKey = `${entityId}:${signerId}`;
+    const state = makeEntityState(entityId, signerId);
+    const jurisdictionRef = getJEventJurisdictionRef(state.config.jurisdiction!);
+    state.lastFinalizedJHeight = 100;
+    state.lastFinalizedJBlockHash = entityHex(0x10);
+    state.jEventHistoryRoot = entityHex(0x20);
+    state.jHistoryFinality = {
+      jurisdictionRef,
+      finalizedThroughHeight: 100,
+      tipBlockHash: entityHex(0x10),
+      eventHistoryRoot: entityHex(0x20),
+    };
+    const replica = {
+      entityId,
+      signerId,
+      state,
+      mempool: [],
+      isProposer: true,
+      jHistory: {
+        jurisdictionRef,
+        scannedThroughHeight: 100,
+        scannedThroughBlockHash: entityHex(0x10),
+        blocks: new Map(),
+      },
+    };
+    env.state.eReplicas.set(replicaKey, replica as never);
+    env.infrastructure = {
+      ...env.infrastructure,
+      carriedJScanTips: new Map([[replicaKey, { height: 110, blockHash: entityHex(0x11) }]]),
+    } as never;
+    env.runtimeMempool.runtimeTxs = [
+      markLocalJAuthorityRuntimeTx({
+        type: 'observeJRange',
+        data: {
+          entityId,
+          signerId,
+          jurisdictionRef,
+          fromHeight: 101,
+          scannedThroughHeight: 108,
+          scannedThroughBlockHash: entityHex(0x12),
+          events: [],
+        } as never,
+      }),
+    ];
+    enqueueJHistoryRewindForReplicaKeys(env, 105, entityHex(0x13), [replicaKey]);
+    expect(env.runtimeMempool.runtimeTxs).toEqual([]);
+  });
+
+  test('RC4: applyCrossJurisdictionExecutionProgress rejects non-advancing or out-of-range execution', () => {
+    const route = {
+      orderId: 'order-rc4',
+      source: { amount: 1_000n },
+      target: { amount: 1_000n },
+      executionSourceAmount: 10n,
+      executionTargetAmount: 10n,
+      filledSourceAmount: 10n,
+      filledTargetAmount: 10n,
+    } as never;
+    expect(() => applyCrossJurisdictionExecutionProgress(route, {
+      orderId: 'order-rc4',
+      fillSeq: 2,
+      cumulativeFillRatio: 1,
+      cumulativeExecutionSourceAmount: 10n,
+      cumulativeExecutionTargetAmount: 20n,
+    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc4');
+    expect(() => applyCrossJurisdictionExecutionProgress(route, {
+      orderId: 'order-rc4',
+      fillSeq: 2,
+      cumulativeFillRatio: 65_535,
+      cumulativeExecutionSourceAmount: 1_001n,
+      cumulativeExecutionTargetAmount: 20n,
+    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc4');
+  });
+
+  test('RC5: prepareRuntimeFrameInput drains only included runtimeTxs when a checkpointBarrier arrives mid-frame', async () => {
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const txA = { type: 'noop', data: {} } as never;
+    const barrier = createCheckpointBarrierRuntimeTx();
+    const input = { runtimeTxs: [txA], entityInputs: [] };
+    const mempool = { runtimeTxs: [txA, barrier], entityInputs: [] };
+    const frame = {
+      inputDrained: false,
+      inputForRequeue: undefined,
+    } as never;
+    const profile = {
+      metrics: { runtimeTxs: 0, entityInputs: 0, entityTxs: 0, jInputs: 0 },
+      mark: () => {},
+    } as never;
+    await prepareRuntimeFrameInput(env, { maxEntityTxsPerFrame: 0, maxEntityInputsPerFrame: 0 } as never, input, mempool, 1_000, frame, profile);
+    expect(mempool.runtimeTxs).toEqual([barrier]);
+    expect((frame as { inputDrained: boolean }).inputDrained).toBe(false);
+  });
+
+  test('RC5: PathFinder binary min-heap handles wide equal-cost fan-in rapidly', () => {
+    const source = entityHex(0x01);
+    const target = entityHex(0x99);
+    const edges = new Map<string, AccountEdge[]>();
+    const nodes = new Set<string>([source, target]);
+    const sourceEdges: AccountEdge[] = [];
+    for (let i = 1; i <= 2_000; i += 1) {
+      const hub = `0x${i.toString(16).padStart(64, '0')}`;
+      nodes.add(hub);
+      sourceEdges.push({ from: source, to: hub, tokenId: 1, capacity: 1_000n, baseFee: 0n, feePPM: 0, disabled: false });
+      edges.set(hub, [{ from: hub, to: target, tokenId: 1, capacity: 1_000n, baseFee: 0n, feePPM: 0, disabled: false }]);
+    }
+    edges.set(source, sourceEdges);
+    const graph: NetworkGraph = { nodes, edges, accountCapacities: new Map() };
+    const started = performance.now();
+    const routes = new PathFinder(graph).findRoutes(source, target, 100n, 1, 1);
+    expect(routes).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

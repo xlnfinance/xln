@@ -23,8 +23,8 @@ const WATCHTOWER_COUNTER_DISPUTE_SIGNATURE: &[u8] = b"watchtowerCounterDispute(b
 const EIP_7825_GAS_CAP: u64 = 1 << 24;
 /// TIP-1010: Tempo mainnet and Moderato.
 const TEMPO_GAS_CAP: u64 = 30_000_000;
-/// XLNC has no separate rule: one transaction may fill the genesis block limit.
-const XLNC_GAS_CAP: u64 = 6_000_000;
+/// Matches XLNC_GAS_LIMIT in core/jurisdiction/adapter/chain-ids.ts.
+const XLNC_GAS_CAP: u64 = 10_000_000;
 /// What Account admission lets one signed clause body cost at finalization.
 const CLAUSE_FINALIZATION_GAS: u32 = 5_000_000;
 

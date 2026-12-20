@@ -28,7 +28,7 @@ describe('shared transaction semantic parity catalog', () => {
   test('points only to existing production and semantic-evidence files', () => {
     for (const entry of TX_SEMANTIC_CATALOG) {
       expect(existsSync(join(repositoryRoot, sourceFile(entry.productionPath))), entry.productionPath).toBeTrue();
-      if (entry.semanticEvidence === 'covered' || entry.semanticEvidence === 'refused-native') {
+      if (entry.semanticEvidence === 'covered') {
         expect(entry.evidence.length).toBeGreaterThan(0);
         for (const evidence of entry.evidence) {
           expect(existsSync(join(repositoryRoot, evidence)), evidence).toBeTrue();

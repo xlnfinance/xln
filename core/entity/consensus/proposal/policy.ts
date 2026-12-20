@@ -1,4 +1,5 @@
 import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
+import { hasSignedSettlement } from '../../../account/consensus/incoming/refused-frame';
 import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
 import {
   committedAvailableOutboundCapacity,
@@ -179,6 +180,8 @@ const DISPUTE_RECOVERY_TX_TYPES = new Set<EntityTx['type']>([
   'disputeStart',
   'disputeFinalize',
   'crossJurisdictionForceSiblingDispute',
+  'settle_execute',
+  'settle_reject',
 ]);
 
 const MAX_PENDING_FRAME_DEFERRAL_MS = 5_000;
@@ -198,14 +201,19 @@ const resolveHtlcEstimatedDebit = (
   if (!Array.isArray(route) || route.length < 2) return undefined;
   if (route.length === 2) return amount;
   const ceilingDebit = typeof maxSenderDebit === 'bigint' && maxSenderDebit >= amount ? maxSenderDebit : amount;
-  const getProfile = env.gossip?.getProfile;
-  if (!getProfile) return ceilingDebit;
+  const gossip = env.gossip;
+  if (typeof gossip?.getProfile !== 'function') return ceilingDebit;
   const profilesById = new Map<string, Profile>();
   for (const hopId of route) {
     if (typeof hopId !== 'string' || !hopId) return undefined;
     const normalizedHop = hopId.toLowerCase();
     if (profilesById.has(normalizedHop)) continue;
-    const profile = getProfile(normalizedHop);
+    let profile: Profile | undefined;
+    try {
+      profile = gossip.getProfile(normalizedHop);
+    } catch {
+      return ceilingDebit;
+    }
     if (!profile) return ceilingDebit;
     profilesById.set(normalizedHop, profile);
   }
@@ -365,7 +373,9 @@ const evaluateCandidateLocalCapacity = (
     const pendingFrameStalled = typeof account?.pendingFrame?.timestamp === 'number'
       && account.pendingFrame.timestamp > 0
       && proposalTimestamp - account.pendingFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS;
-    const localAccountReady = account !== undefined && canProcessAccountTxForDisputeStatus(account.status);
+    const localAccountReady = account !== undefined
+      && canProcessAccountTxForDisputeStatus(account.status)
+      && !hasSignedSettlement(account);
     if (
       localAccountReady
       && !authorHasDisputeEscape
@@ -421,8 +431,10 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       recordSelectedVote(state, tx, stagedProposalVotes);
       continue;
     }
-    const authorHasDisputeEscape = authorKey !== null
-      && (lastDisputeEscapeIndexByAuthor.get(authorKey) ?? -1) > index;
+    const authorHasDisputeEscape =
+      containsDisputeRecoveryTx(state, tx)
+      || effectiveTxs.some(effective => containsDisputeRecoveryTx(state, effective))
+      || (authorKey !== null && (lastDisputeEscapeIndexByAuthor.get(authorKey) ?? -1) >= index);
     const { shouldDefer, committedByKey } = evaluateCandidateLocalCapacity(
       state,
       totals,

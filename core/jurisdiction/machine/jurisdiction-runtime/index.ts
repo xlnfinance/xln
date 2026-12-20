@@ -101,7 +101,7 @@ export type EntityTokenUsdAnchors = (tokenId: TokenId) => TokenUsdAnchor;
  * chain to different heights still build the same frame; a validator's live
  * registry never reaches a frame output through this function.
  */
-export const entityTokenUsdAnchors = (jurisdiction: JurisdictionConfig | undefined): EntityTokenUsdAnchors => {
+export const entityTokenUsdAnchors = (jurisdiction: Pick<JurisdictionConfig, 'usdReferenceTokens'> | undefined): EntityTokenUsdAnchors => {
   const referenceTokens = jurisdiction?.usdReferenceTokens;
   return tokenId => resolveTokenUsdAnchor(referenceTokens, tokenId);
 };

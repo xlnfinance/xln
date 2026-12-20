@@ -22,7 +22,7 @@ import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
 import { REFUSED_FRAME_MIN_AGE_MS } from '../constants';
 import { accountInputProposal } from '../flush';
-import { isClockRefusableAccountTx } from '../dispute/deadline-policy';
+import { isClockRefusableAccountTx, isCreditRefusableAccountTx } from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
   replaceLocalDisputeDraft,
@@ -32,13 +32,13 @@ import {
 import { buildAccountProofBodyFromJurisdictions, getAccountStateDomain, type AccountJurisdictionView } from '../helpers';
 import { accountInputApplied, rejectAccountInput } from '../result';
 import type { HandleAccountInputResult } from '../types';
-import { rollbackPendingFrame } from './collision';
+import { evictRefusedPendingFrame, rollbackPendingFrame } from './collision';
 
 /**
  * A settlement Hanko in a frame or in the workspace reserves its nonce: with H
  * signed above it the peer would settle and then dispute with the old balances.
  */
-const hasSignedSettlement = (account: AccountReplica): boolean =>
+export const hasSignedSettlement = (account: AccountReplica): boolean =>
   account.state.settlementWorkspace?.nonceAtSign !== undefined
   || Boolean(account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko'));
 
@@ -136,21 +136,58 @@ export const withdrawRefusedFrame = (
   const pending = account.pendingFrame;
   if (!pending) return undefined;
   const clockRefusable = pending.accountTxs.length > 0 && pending.accountTxs.every(isClockRefusableAccountTx);
+  const creditRefusable = pending.accountTxs.some(isCreditRefusableAccountTx);
+  const belowOwn = isPendingBelowOwnProof(account);
+  const pendingNonce = account.pendingAccountInput
+    ? accountInputProposal(account.pendingAccountInput)?.disputeHanko?.proofNonce
+    : undefined;
   // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
-  // RIGHT refuses only clock-priced frames of LEFT.
+  // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (
-    (localIsLeft && !clockRefusable)
+    (localIsLeft && !clockRefusable && !creditRefusable)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(jurisdictions, account).proofBodyHash.toLowerCase()
   ) return undefined;
-  if (clockRefusable && !isPendingBelowOwnProof(account) && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
+  if (clockRefusable && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }
+  const ownNonce = Number(account.currentDisputeProofNonce ?? 0);
+  const retriedAfterRefusal =
+    Boolean(account.lastRollbackFrameHash)
+    && account.lastRollbackFrameHash?.toLowerCase() === account.counterpartyDisputeHash?.toLowerCase()
+    && Number(account.counterpartyDisputeProofNonce ?? 0) + 1 === ownNonce;
   storeCounterpartyDisputeHanko(account, proof);
+  // Deadline 'stale' refusals exist exclusively on isolated isClockRefusableAccountTx
+  // frames (deadline-policy.ts), and isBelowRefusal never fires on LEFT. So any
+  // non-clock, non-belowOwn refusal matching a pending credit-refusable tx is a
+  // local creditor-policy refusal whose proof supersedes pendingNonce.
+  if (
+    !clockRefusable
+    && !belowOwn
+    && creditRefusable
+    && (pendingNonce === undefined || proof.nonce > pendingNonce)
+  ) {
+    if (localIsLeft || retriedAfterRefusal) {
+      const { failedDirectPayments, failedHtlcLocks } = evictRefusedPendingFrame(
+        account,
+        events,
+        'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
+      );
+      return accountInputApplied({
+        events,
+        pendingFrameWithdrawn: true,
+        ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
+        ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
+      });
+    }
+    // RIGHT can hit isBelowRefusal once when an older copy bumped LEFT's nonce.
+    // Roll back once to re-sign at proof.nonce + 1; a second refusal evicts.
+    account.lastRollbackFrameHash = proof.hash;
+  }
   rollbackPendingFrame(account, events);
   return accountInputApplied({ events, pendingFrameWithdrawn: true });
 };

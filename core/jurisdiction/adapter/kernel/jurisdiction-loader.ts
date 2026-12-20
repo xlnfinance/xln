@@ -163,7 +163,7 @@ const decodeListedTokenIds = (value: unknown, code: string): number[] => {
  * asset the contract is. Only a key that names a protocol reference asset with
  * that asset's decimals becomes a row; the contract's symbol is never asked.
  */
-const decodeUsdReferenceTokens = (value: unknown, code: string): UsdReferenceToken[] =>
+export const decodeUsdReferenceTokens = (value: unknown, code: string): UsdReferenceToken[] =>
   normalizeUsdReferenceTokens(Object.entries(requireBoundaryRecord(value, code)).flatMap(([asset, raw]) => {
     if (!isUsdReferenceAsset(asset)) return [];
     const token = requireBoundaryRecord(raw, `${code}_${asset}`);

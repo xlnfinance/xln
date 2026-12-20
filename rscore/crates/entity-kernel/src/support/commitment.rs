@@ -553,6 +553,17 @@ pub fn compute_entity_owned_sections(
     if let Some(config) = &state.hub_rebalance_config {
         values.push(("hubRebalanceConfig", config.clone()));
     }
+    let [credit_policies, order_quote_placed_at, observed_quote_books] =
+        state.credit.storage_fields();
+    if let Some(policies) = credit_policies {
+        values.push(("accountCreditPolicies", policies));
+    }
+    if let Some(placed_at) = order_quote_placed_at {
+        values.push(("orderQuotePlacedAt", placed_at));
+    }
+    if let Some(quotes) = observed_quote_books {
+        values.push(("observedQuoteBooks", quotes));
+    }
     for (field, collection) in [
         (
             "deferredAccountProposals",

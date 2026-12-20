@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { accountMoney, openSvelteWallet } from './svelte-wallet';
+import { accountMoney, openSvelteWallet, requestSvelteUsdc } from './svelte-wallet';
 
 test('Svelte pays another wallet with exact quoted debit and survives reload', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
   const recipientContext = await browser.newContext({ baseURL });
@@ -9,7 +9,7 @@ test('Svelte pays another wallet with exact quoted debit and survives reload', {
   try {
     await openSvelteWallet(page);
     await openSvelteWallet(recipient);
-    await page.getByRole('button', { name: 'Faucet', exact: true }).first().click();
+    await requestSvelteUsdc(page);
     await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
     const target = await accountMoney(recipient);
     await recipient.getByRole('button', { name: 'Receive', exact: true }).click();

@@ -11,6 +11,7 @@ import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/t
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import { createStructuredLogger } from '../../../support/logger';
 import {
+  adaptiveWatchtowerDelayMs,
   createSweepHealthTracker,
   createSerialLock,
   startIntervalSweep,
@@ -234,3 +235,81 @@ test('one appointment whose RPC the tower refuses does not make the tower unheal
   expect(later.status).toBe(200);
   expect(await later.json()).toMatchObject({ ok: true, sweep: { healthy: true, consecutiveFailures: 0, itemErrors: 1 } });
 }, 30_000);
+
+test('adaptiveWatchtowerDelayMs guarantees two sweeps inside short last-resort windows', () => {
+  expect(adaptiveWatchtowerDelayMs(30_000, null)).toBe(30_000);
+  expect(adaptiveWatchtowerDelayMs(30_000, 60)).toBe(30_000);
+  expect(adaptiveWatchtowerDelayMs(30_000, 30)).toBe(15_000);
+  expect(adaptiveWatchtowerDelayMs(30_000, 10)).toBe(5_000);
+  expect(adaptiveWatchtowerDelayMs(30_000, 1)).toBe(1_000);
+});
+
+test('RC4: completing sweep never clobbers an earlier rearm deadline scheduled mid-sweep', async () => {
+  const times: number[] = [];
+  let releaseFirstRun: (() => void) | null = null;
+  let firstRunEntered: (() => void) | null = null;
+  const firstRunStarted = new Promise<void>(resolve => { firstRunEntered = resolve; });
+  let delay = 1_000;
+  let firstRun = true;
+  const sweep = startIntervalSweep({
+    intervalMs: 5_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.rearm'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => delay,
+    run: async () => {
+      times.push(Date.now());
+      if (firstRun) {
+        firstRun = false;
+        firstRunEntered?.();
+        await new Promise<void>(resolve => { releaseFirstRun = resolve; });
+      }
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  // Wait for sweep #1 to enter (triggered by initial rearm at delay=1_000ms).
+  await firstRunStarted;
+  // Schedule an urgent rearm (delay=1_000ms) while sweep #1 runs.
+  delay = 1_000;
+  sweep.rearm();
+  await Bun.sleep(50);
+  // Switch delay to 5_000ms and let sweep #1 finish. The earlier 1_000ms rearm MUST survive.
+  delay = 5_000;
+  releaseFirstRun?.();
+  await Bun.sleep(1_350);
+  sweep.close();
+  expect(times.length).toBeGreaterThanOrEqual(2);
+});
+
+test('RC5: adaptive watchtower scheduling runs overdue sweep promptly relative to sweep start time', async () => {
+  const completions: number[] = [];
+  const starts: number[] = [];
+  let first = true;
+  const sweep = startIntervalSweep({
+    intervalMs: 5_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.cadence'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => 1_000,
+    run: async () => {
+      starts.push(Date.now());
+      if (first) {
+        first = false;
+        // Exceed the 1_000ms cadence so the next sweep is immediately overdue.
+        await Bun.sleep(1_150);
+      }
+      completions.push(Date.now());
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  await Bun.sleep(1_050);
+  // Give sweep #1 time to finish (1_150ms) and sweep #2 to start promptly (<350ms later, not 1_000ms later).
+  await Bun.sleep(1_450);
+  sweep.close();
+  expect(starts.length).toBeGreaterThanOrEqual(2);
+  expect(starts[1]! - completions[0]!).toBeLessThan(350);
+});

@@ -189,6 +189,8 @@ pub enum AccountInputVerdict {
         events: Vec<String>,
         /// The proof refused our pending frame, so nothing waits for an answer.
         pending_frame_withdrawn: bool,
+        failed_direct_payments: Vec<(AccountTx, String)>,
+        failed_htlc_locks: Vec<FailedHtlcLockRow>,
     },
     DisputeRejected {
         reason: String,
@@ -322,7 +324,7 @@ pub struct DroppedRow {
     pub disposition: Disposition,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct FailedHtlcLockRow {
     pub hashlock: [u8; 32],
     pub lock_id: String,
@@ -330,7 +332,7 @@ pub struct FailedHtlcLockRow {
     pub upstream_resolution: Option<UpstreamHtlcResolutionRow>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct UpstreamHtlcResolutionRow {
     pub account_id: AccountId,
     pub lock_id: String,
@@ -522,8 +524,11 @@ pub(crate) fn response_directive(
         AccountInputVerdict::AckCommitted { .. } if pure_ack => {
             Some(AccountResponseObligation::NONE)
         }
-        AccountInputVerdict::AckFrameApplied { frame, .. } => {
-            response_directive(account, false, frame)
+        AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            response_directive(account, false, frame).or_else(|| {
+                matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+                    .then_some(AccountResponseObligation::NONE)
+            })
         }
         _ => None,
     }
@@ -752,11 +757,37 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
         StandaloneInputOutcome::Applied { events } => AccountInputVerdict::DisputeApplied {
             events,
             pending_frame_withdrawn: false,
+            failed_direct_payments: Vec::new(),
+            failed_htlc_locks: Vec::new(),
         },
-        StandaloneInputOutcome::Withdrawn { events } => AccountInputVerdict::DisputeApplied {
+        StandaloneInputOutcome::Withdrawn {
             events,
-            pending_frame_withdrawn: true,
-        },
+            evicted_txs,
+        } => {
+            let reason = "ACCOUNT_CREDIT_POLICY_PEER_REFUSED".to_string();
+            let mut failed_direct_payments = Vec::new();
+            let mut failed_htlc_locks = Vec::new();
+            for tx in evicted_txs {
+                match tx {
+                    AccountTx::DirectPayment { .. } => {
+                        failed_direct_payments.push((tx, reason.clone()));
+                    }
+                    AccountTx::HtlcLock(lock) => failed_htlc_locks.push(FailedHtlcLockRow {
+                        hashlock: *lock.hashlock.bytes(),
+                        lock_id: lock.lock_id,
+                        reason: reason.clone(),
+                        upstream_resolution: None,
+                    }),
+                    _ => {}
+                }
+            }
+            AccountInputVerdict::DisputeApplied {
+                events,
+                pending_frame_withdrawn: true,
+                failed_direct_payments,
+                failed_htlc_locks,
+            }
+        }
         StandaloneInputOutcome::Rejected { reason } => {
             AccountInputVerdict::DisputeRejected { reason }
         }
@@ -765,9 +796,21 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
 
 fn board_hanko_refresh_verdict(outcome: StandaloneInputOutcome) -> AccountInputVerdict {
     match outcome {
-        StandaloneInputOutcome::Applied { events }
-        | StandaloneInputOutcome::Withdrawn { events } => {
+        StandaloneInputOutcome::Applied { events } => {
             AccountInputVerdict::BoardHankoRefreshApplied { events }
+        }
+        StandaloneInputOutcome::Withdrawn {
+            events,
+            evicted_txs,
+        } => {
+            if !evicted_txs.is_empty() {
+                standalone_dispute_verdict(StandaloneInputOutcome::Withdrawn {
+                    events,
+                    evicted_txs,
+                })
+            } else {
+                AccountInputVerdict::BoardHankoRefreshApplied { events }
+            }
         }
         StandaloneInputOutcome::Rejected { reason } => {
             AccountInputVerdict::BoardHankoRefreshRejected { reason }

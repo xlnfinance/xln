@@ -316,7 +316,81 @@ fn commit_book_stage(
             })?,
         None => kernel.state.paybook.entries.clone(),
     };
-    finish_orderbook_stage(kernel, prepared, orderbook_results, scheduled_commands)?;
+    let local_hub = kernel.state.entity_id.trim().to_ascii_lowercase();
+    fn obj_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
+        let CanonicalValue::Object(fields) = value else {
+            return None;
+        };
+        fields
+            .iter()
+            .find_map(|(key, item)| (key == name).then_some(item))
+    }
+    fn text_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+        match obj_field(value, name)? {
+            CanonicalValue::String(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+    let cross_j_source_accounts = kernel
+        .state
+        .cross_jurisdiction_book_admissions
+        .as_ref()
+        .map(|admissions| {
+            admissions
+                .keyed_values()
+                .filter_map(|(_, admission)| {
+                    let route = obj_field(admission, "route")?;
+                    let source = obj_field(route, "source")?;
+                    let hub = text_field(source, "counterpartyEntityId")?;
+                    if !hub.trim().eq_ignore_ascii_case(&local_hub) {
+                        return None;
+                    }
+                    let user = text_field(source, "entityId")?.trim().to_ascii_lowercase();
+                    kernel.state.known_accounts.contains(&user).then_some(user)
+                })
+                .collect::<BTreeSet<_>>()
+        })
+        .unwrap_or_default();
+    let cross_j_views = if cross_j_source_accounts.is_empty() {
+        None
+    } else {
+        let mut views = accounts
+            .local_financial_views(
+                cross_j_source_accounts
+                    .iter()
+                    .map(|account| {
+                        Ok((
+                            account_id(account)?,
+                            xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                                dispute: true,
+                                ..Default::default()
+                            },
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, ResidentEntityError>>()?,
+            )?
+            .into_iter()
+            .map(|(account, view)| {
+                (
+                    account_text(account),
+                    crate::local_financial::LocalAccountFinancialView::from(view),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (account, mutation) in &kernel.account_envelope_mutations {
+            if let Some(view) = views.get_mut(account) {
+                mutation.project(view);
+            }
+        }
+        Some(views)
+    };
+    finish_orderbook_stage(
+        kernel,
+        prepared,
+        orderbook_results,
+        scheduled_commands,
+        cross_j_views.as_ref(),
+    )?;
     kernel.state.paybook.entries = updated;
     Ok(())
 }
@@ -396,7 +470,17 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
             Some(("BoardHankoRefreshRejected", reason.clone()))
         }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
-            rejected_inbound_verdict(ack).or_else(|| rejected_inbound_verdict(frame))
+            // Preserve a committed ACK strictly when its bundled proposal half
+            // is rejected; any other error or internal Fault aborts the row.
+            if let Some(err) = rejected_inbound_verdict(ack) {
+                return Some(err);
+            }
+            if matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+                && matches!(frame.as_ref(), AccountInputVerdict::FrameRejected { .. })
+            {
+                return None;
+            }
+            rejected_inbound_verdict(frame)
         }
         AccountInputVerdict::FrameCommitted { .. }
         | AccountInputVerdict::FrameCollisionIgnored { .. }
@@ -951,6 +1035,8 @@ fn local_financial_view_requests(
 > {
     #[derive(Default)]
     struct RequestedView {
+        auto_rebalance_at: Option<u64>,
+        rebalance_policy_tokens: Vec<u32>,
         token_ids: BTreeSet<xln_rscore_engine::TokenId>,
         htlc_lock_ids: BTreeSet<String>,
         pull_ids: BTreeSet<String>,
@@ -960,6 +1046,26 @@ fn local_financial_view_requests(
     let mut requested = BTreeMap::<AccountId, RequestedView>::new();
     for tx in txs {
         match tx {
+            LocalEntityFinancialTx::SetRebalancePolicy(tx)
+                if state.hub_rebalance_config.is_none()
+                    && state.known_accounts.contains(&tx.counterparty_entity_id) =>
+            {
+                let view = requested
+                    .entry(account_id(&tx.counterparty_entity_id)?)
+                    .or_default();
+                view.auto_rebalance_at = Some(state.timestamp);
+                view.rebalance_policy_tokens
+                    .push(u32::from(tx.token_id.get()));
+            }
+            LocalEntityFinancialTx::SetAccountCreditPolicy { counterparty, .. }
+                if state.hub_rebalance_config.is_none()
+                    && state.known_accounts.contains(counterparty) =>
+            {
+                requested
+                    .entry(account_id(counterparty)?)
+                    .or_default()
+                    .auto_rebalance_at = Some(state.timestamp);
+            }
             LocalEntityFinancialTx::CrossJurisdictionForceSiblingDispute(tx) => {
                 let counterparty = crate::cross_j::force_sibling_dispute_counterparty(
                     state,
@@ -1186,6 +1292,8 @@ fn local_financial_view_requests(
             (
                 account_id,
                 xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                    auto_rebalance_at: request.auto_rebalance_at,
+                    rebalance_policy_tokens: request.rebalance_policy_tokens,
                     token_ids: request.token_ids.into_iter().collect(),
                     htlc_lock_ids: request.htlc_lock_ids.into_iter().collect(),
                     pull_ids: request.pull_ids.into_iter().collect(),
@@ -1541,9 +1649,17 @@ fn collect_verdict_certification(
             collect_verdict_certification(
                 account_id, ack, events, hashes, presigned, collisions, position,
             )?;
-            collect_verdict_certification(
-                account_id, frame, events, hashes, presigned, collisions, position,
-            )?;
+            if matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+                && let AccountInputVerdict::FrameRejected { reason } = frame.as_ref()
+            {
+                events.push(EntityFrameEvent::Status {
+                    message: format!("❌ Rejected bundled account frame: {reason}"),
+                });
+            } else {
+                collect_verdict_certification(
+                    account_id, frame, events, hashes, presigned, collisions, position,
+                )?;
+            }
         }
         _ => {}
     }
@@ -1729,7 +1845,9 @@ fn account_input_succeeded(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. } => true,
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
-            account_input_succeeded(ack) && account_input_succeeded(frame)
+            (account_input_succeeded(ack) && account_input_succeeded(frame))
+                || (matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+                    && matches!(frame.as_ref(), AccountInputVerdict::FrameRejected { .. }))
         }
         AccountInputVerdict::FrameDisputeRequired { .. }
         | AccountInputVerdict::FrameRejected { .. }
@@ -1967,6 +2085,7 @@ fn local_account_views(
     local_txs: &[crate::AdmittedLocalEntityTx],
     commits: &[OrderedAccountCommit],
     unsafe_frames: &[UnsafeAccountFrame],
+    prior_mutations: &[(String, crate::AccountEnvelopeMutation)],
     context: &DeterministicContext,
 ) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
     let mut financial = Vec::new();
@@ -1983,6 +2102,22 @@ fn local_account_views(
         )?;
     }
     let mut requests = local_financial_view_requests(state, &financial, commits, context)?;
+    // Earlier local operations can introduce a shadow token before the
+    // Account worker receives its first envelope write in the outbound stage.
+    for (id, view) in &mut requests {
+        if view.auto_rebalance_at.is_none() || prior_mutations.is_empty() {
+            continue;
+        }
+        let account = account_text(*id);
+        for (peer, mutation) in prior_mutations {
+            if peer == &account
+                && let crate::AccountEnvelopeMutation::SetRebalancePolicy { token_id, .. } =
+                    mutation
+            {
+                view.rebalance_policy_tokens.push(*token_id);
+            }
+        }
+    }
     if let Some(book) = &state.lending {
         use crate::lendbook::state::{number, text};
         for (_, position) in &book.savings {
@@ -2746,77 +2881,112 @@ fn apply_scheduled_wake(
     })
 }
 
-/// Resolve only hashlocks that an Account worker actually removed. Forwarded
-/// failures become one later batched Account wave; originated failures end at
-/// Entity. No Paybook route is enumerated and no route closure is copied.
+fn collect_failed_intents(
+    state: &mut EntityStateSlice,
+    account_id_val: AccountId,
+    failed_direct_payments: &[(AccountTx, String)],
+    failed_htlc_locks: &[xln_rscore_batch::FailedHtlcLockRow],
+    outputs: &mut Vec<EntityKernelOutput>,
+    followups: &mut Vec<FailedHtlcFollowup>,
+) -> Result<(), ResidentEntityError> {
+    for (tx, reason) in failed_direct_payments {
+        if let AccountTx::DirectPayment {
+            token_id,
+            amount,
+            route,
+            to_entity_id,
+            ..
+        } = tx
+        {
+            outputs.push(EntityKernelOutput::PaymentFailed {
+                entity_id: state.entity_id.clone(),
+                target_entity_id: route.last().unwrap_or(to_entity_id).clone(),
+                token_id: token_id.get(),
+                amount: amount.clone(),
+                reason: reason.clone(),
+            });
+        }
+    }
+    for failed in failed_htlc_locks {
+        let hashlock = hex_prefixed(&failed.hashlock);
+        if failed.lock_id != hashlock {
+            return Err(ResidentEntityError::Entity(EntityKernelError::htlc(
+                "PAYBOOK_FAILED_LOCK_ID_MISMATCH",
+            )));
+        }
+        let Some(route) = paybook_entry(state, &hashlock)?.cloned() else {
+            continue;
+        };
+        let outbound_account = account_text(account_id_val);
+        if route.outbound_entity.as_deref() != Some(outbound_account.as_str()) {
+            return Err(ResidentEntityError::Entity(EntityKernelError::htlc(
+                "PAYBOOK_FAILED_OUTBOUND_ACCOUNT_MISMATCH",
+            )));
+        }
+        if let Some(inbound_entity) = route.inbound_entity.as_ref() {
+            let reason = format!("forward_failed:{}", failed.reason);
+            followups.push(FailedHtlcFollowup {
+                failed_account_id: account_id_val,
+                hashlock: failed.hashlock,
+                upstream_account_id: account_id(inbound_entity)?,
+                tx: AccountTx::HtlcResolve(HtlcResolveTx {
+                    lock_id: hashlock.clone(),
+                    outcome: HtlcResolveOutcome::Error {
+                        reason: Some(reason.clone()),
+                    },
+                }),
+                reason,
+            });
+            terminate_route(state, &hashlock)?;
+            continue;
+        }
+        terminate_route(state, &hashlock)?;
+        outputs.push(EntityKernelOutput::HtlcFailed {
+            entity_id: state.entity_id.clone(),
+            hashlock: hashlock.clone(),
+            lock_id: Some(hashlock),
+            reason: failed.reason.clone(),
+            description: route.description,
+        });
+    }
+    Ok(())
+}
+
+/// Resolve only hashlocks that an Account worker actually removed (either
+/// pre-signing during proposal or via peer credit-policy refusal withdrawal).
 fn failed_proposal_followups(
     state: &mut EntityStateSlice,
+    inbound: &[xln_rscore_batch::AccountInputResult],
     outbound: &PreparedEntityOutbound,
     outputs: &mut Vec<EntityKernelOutput>,
 ) -> Result<Vec<FailedHtlcFollowup>, ResidentEntityError> {
     let mut followups = Vec::new();
+    for row in inbound {
+        if let AccountInputVerdict::DisputeApplied {
+            failed_direct_payments,
+            failed_htlc_locks,
+            ..
+        } = &row.verdict
+        {
+            collect_failed_intents(
+                state,
+                row.account_id,
+                failed_direct_payments,
+                failed_htlc_locks,
+                outputs,
+                &mut followups,
+            )?;
+        }
+    }
     for proposal in outbound.proposals() {
-        for (tx, reason) in &proposal.failed_direct_payments {
-            if let AccountTx::DirectPayment {
-                token_id,
-                amount,
-                route,
-                to_entity_id,
-                ..
-            } = tx
-            {
-                outputs.push(EntityKernelOutput::PaymentFailed {
-                    entity_id: state.entity_id.clone(),
-                    target_entity_id: route.last().unwrap_or(to_entity_id).clone(),
-                    token_id: token_id.get(),
-                    amount: amount.clone(),
-                    reason: reason.clone(),
-                });
-            }
-        }
-
-        for failed in &proposal.failed_htlc_locks {
-            let hashlock = hex_prefixed(&failed.hashlock);
-            if failed.lock_id != hashlock {
-                return Err(ResidentEntityError::Entity(EntityKernelError::htlc(
-                    "PAYBOOK_FAILED_LOCK_ID_MISMATCH",
-                )));
-            }
-            let Some(route) = paybook_entry(state, &hashlock)?.cloned() else {
-                continue;
-            };
-            let outbound_account = account_text(proposal.account_id);
-            if route.outbound_entity.as_deref() != Some(outbound_account.as_str()) {
-                return Err(ResidentEntityError::Entity(EntityKernelError::htlc(
-                    "PAYBOOK_FAILED_OUTBOUND_ACCOUNT_MISMATCH",
-                )));
-            }
-            if let Some(inbound_entity) = route.inbound_entity.as_ref() {
-                let reason = format!("forward_failed:{}", failed.reason);
-                followups.push(FailedHtlcFollowup {
-                    failed_account_id: proposal.account_id,
-                    hashlock: failed.hashlock,
-                    upstream_account_id: account_id(inbound_entity)?,
-                    tx: AccountTx::HtlcResolve(HtlcResolveTx {
-                        lock_id: hashlock.clone(),
-                        outcome: HtlcResolveOutcome::Error {
-                            reason: Some(reason.clone()),
-                        },
-                    }),
-                    reason,
-                });
-                terminate_route(state, &hashlock)?;
-                continue;
-            }
-            terminate_route(state, &hashlock)?;
-            outputs.push(EntityKernelOutput::HtlcFailed {
-                entity_id: state.entity_id.clone(),
-                hashlock: hashlock.clone(),
-                lock_id: Some(hashlock),
-                reason: failed.reason.clone(),
-                description: route.description,
-            });
-        }
+        collect_failed_intents(
+            state,
+            proposal.account_id,
+            &proposal.failed_direct_payments,
+            &proposal.failed_htlc_locks,
+            outputs,
+            &mut followups,
+        )?;
     }
     Ok(followups)
 }
@@ -3316,6 +3486,15 @@ fn apply_resident_entity_round_core_attempt(
     // plan controls only the later Entity fold: local/book work intentionally
     // observes the final Stage-1 Account candidates.
     let phase_started = Instant::now();
+    let creditor_anchors =
+        crate::EntityTokenUsdAnchors::from_authority(request.entity_authority.as_ref())
+            .map_err(|error| EntityKernelError::output(error.to_string()))?;
+    accounts.set_credit_contexts(
+        state
+            .credit
+            .contexts(&state, &creditor_anchors)
+            .map_err(EntityKernelError::output)?,
+    );
     let inbound = accounts.entity_inbound_unsealed(
         EntityInboundRequest {
             owner_entity_id,
@@ -3604,8 +3783,15 @@ fn apply_resident_entity_round_core_attempt(
         &mut scheduled_local_txs,
         manual_broadcast_in_input,
     );
-    let mut scheduled_views =
-        local_account_views(accounts, &state, &scheduled_local_txs, &[], &[], context)?;
+    let mut scheduled_views = local_account_views(
+        accounts,
+        &state,
+        &scheduled_local_txs,
+        &[],
+        &[],
+        &accumulated.account_envelope_mutations,
+        context,
+    )?;
     accumulated.project(&mut scheduled_views);
     let phase_started = Instant::now();
     let mut scheduled_transition = apply_entity_transitions(
@@ -3763,8 +3949,15 @@ fn apply_resident_entity_round_core_attempt(
                 for account in &created_accounts {
                     state.known_accounts.insert(account.clone());
                 }
-                let mut views =
-                    local_account_views(accounts, &state, &[], &commits, &unsafe_frames, context)?;
+                let mut views = local_account_views(
+                    accounts,
+                    &state,
+                    &[],
+                    &commits,
+                    &unsafe_frames,
+                    &[],
+                    context,
+                )?;
                 accumulated.project(&mut views);
                 commits_micros = commits_micros.saturating_add(phase_started.elapsed().as_micros());
                 let empty_created_accounts = BTreeSet::new();
@@ -3884,20 +4077,26 @@ fn apply_resident_entity_round_core_attempt(
                 // Planning validates sender-selected route IDs before the reducer.
                 // Preserve the owning operation so only that command is evicted;
                 // storage and malformed committed-state errors remain fail-stop.
-                let mut views =
-                    local_account_views(accounts, &state, &local_txs, &[], &[], context).map_err(
-                        |error| match error {
-                            ResidentEntityError::Entity(EntityKernelError::RejectedEntityTx {
-                                kind,
-                                detail,
-                            }) => ResidentEntityError::LocalCommandRejected {
-                                operation_index,
-                                kind,
-                                detail,
-                            },
-                            error => error,
-                        },
-                    )?;
+                let mut views = local_account_views(
+                    accounts,
+                    &state,
+                    &local_txs,
+                    &[],
+                    &[],
+                    &accumulated.account_envelope_mutations,
+                    context,
+                )
+                .map_err(|error| match error {
+                    ResidentEntityError::Entity(EntityKernelError::RejectedEntityTx {
+                        kind,
+                        detail,
+                    }) => ResidentEntityError::LocalCommandRejected {
+                        operation_index,
+                        kind,
+                        detail,
+                    },
+                    error => error,
+                })?;
                 accumulated.project(&mut views);
                 let phase_started = Instant::now();
                 let mut next = apply_entity_transitions(
@@ -3945,7 +4144,7 @@ fn apply_resident_entity_round_core_attempt(
     }
     inbound.applied = ordered_applied;
     let forced_responses = forced_responses(&inbound.applied);
-    let final_views = local_account_views(accounts, &state, &[], &[], &[], context)?;
+    let final_views = local_account_views(accounts, &state, &[], &[], &[], &[], context)?;
     let phase_started = Instant::now();
     let final_transition = apply_entity_transitions(
         state,
@@ -3995,7 +4194,7 @@ fn apply_resident_entity_round_core_attempt(
             counterparty,
             &request.expected_proposer_signer_id,
         )?;
-        let views = local_account_views(accounts, &kernel.state, &[probe], &[], &[], context)?;
+        let views = local_account_views(accounts, &kernel.state, &[probe], &[], &[], &[], context)?;
         let queued_transition = kernel.proposal_work.iter().any(|work| {
             work.account_id == *counterparty
                 && work
@@ -4118,7 +4317,8 @@ fn apply_resident_entity_round_core_attempt(
         .chain(awaits_certification)
         .collect::<BTreeSet<_>>();
 
-    let mut lending_views = local_account_views(accounts, &kernel.state, &[], &[], &[], context)?;
+    let mut lending_views =
+        local_account_views(accounts, &kernel.state, &[], &[], &[], &[], context)?;
     project_frame_work(
         &mut lending_views,
         &kernel.account_envelope_mutations,
@@ -4293,6 +4493,13 @@ fn apply_resident_entity_round_core_attempt(
     let prepare_outbound_micros = prepare_outbound_started.elapsed().as_micros();
     let worklist_micros = phase_started.elapsed().as_micros();
     let phase_started = Instant::now();
+    accounts.set_credit_contexts(
+        kernel
+            .state
+            .credit
+            .contexts(&kernel.state, &creditor_anchors)
+            .map_err(EntityKernelError::output)?,
+    );
     let prepared = accounts
         .prepare_entity_outbound(EntityOutboundRequest {
             owner_entity_id,
@@ -4346,7 +4553,12 @@ fn apply_resident_entity_round_core_attempt(
             error => ResidentEntityError::Account(error),
         })?;
     let failed_routes_started = Instant::now();
-    let followups = failed_proposal_followups(&mut kernel.state, &prepared, &mut kernel.outputs)?;
+    let followups = failed_proposal_followups(
+        &mut kernel.state,
+        &inbound.applied,
+        &prepared,
+        &mut kernel.outputs,
+    )?;
     let failed_followups = followups.len();
     let failed_routes_micros = failed_routes_started.elapsed().as_micros();
     let outbound = accounts.finish_entity_outbound(prepared, followups)?;
@@ -5302,5 +5514,83 @@ mod tests {
                 && entry.kind == HashType::Dispute
                 && entry.context.ends_with(":ack-dispute")
         }));
+    }
+
+    #[test]
+    fn ack_frame_preserves_committed_ack_when_bundled_frame_is_rejected() {
+        let ack_ok = AccountInputVerdict::AckCommitted {
+            height: 5,
+            state_hash: [0x11; 32],
+            events: Vec::new(),
+            committed_frame: Box::new(xln_rscore_batch::CommittedFrameEvidence {
+                frame: xln_rscore_engine::AccountFrame {
+                    height: 5,
+                    timestamp: 1,
+                    j_height: 0,
+                    txs: Vec::new(),
+                    prev_frame_hash: hex_prefixed(&[0; 32]),
+                    account_state_root: [0; 32],
+                },
+                state_hash: [0x11; 32],
+                domain: AccountDomain::new(
+                    1,
+                    DepositoryAddress::parse(&format!("0x{}", "00".repeat(20)))
+                        .expect("depository"),
+                )
+                .expect("domain"),
+                outputs_by_tx: Vec::new(),
+                committed_via_new_frame: false,
+            }),
+        };
+        let bundled_rejected = AccountInputVerdict::AckFrameApplied {
+            ack: Box::new(ack_ok.clone()),
+            frame: Box::new(AccountInputVerdict::FrameRejected {
+                reason: "LOCAL_CREDIT".into(),
+            }),
+        };
+        assert_eq!(rejected_inbound_verdict(&bundled_rejected), None);
+        assert!(account_input_succeeded(&bundled_rejected));
+        let bundled_fault = AccountInputVerdict::AckFrameApplied {
+            ack: Box::new(ack_ok.clone()),
+            frame: Box::new(AccountInputVerdict::Failed("BOOM".into())),
+        };
+        assert_eq!(
+            rejected_inbound_verdict(&bundled_fault),
+            Some(("Failed", "BOOM".into()))
+        );
+        assert!(!account_input_succeeded(&bundled_fault));
+        let bundled_dispute = AccountInputVerdict::AckFrameApplied {
+            ack: Box::new(ack_ok),
+            frame: Box::new(AccountInputVerdict::FrameDisputeRequired {
+                reason: "BAD_NONCE".into(),
+                signed_frame: xln_rscore_engine::SignedIncomingFrame {
+                    frame: xln_rscore_engine::AccountFrame {
+                        height: 6,
+                        timestamp: 1,
+                        j_height: 0,
+                        txs: Vec::new(),
+                        prev_frame_hash: hex_prefixed(&[0x11; 32]),
+                        account_state_root: [0; 32],
+                    },
+                    state_hash: [0x22; 32],
+                    frame_hanko: Vec::new(),
+                },
+                evidence_secrets: Vec::new(),
+            }),
+        };
+        assert!(!account_input_succeeded(&bundled_dispute));
+        let ack_rejected = AccountInputVerdict::AckFrameApplied {
+            ack: Box::new(AccountInputVerdict::AckRejected {
+                reason: "BAD_ACK".into(),
+            }),
+            frame: Box::new(AccountInputVerdict::FrameRejected {
+                reason: "LOCAL_CREDIT".into(),
+            }),
+        };
+        assert_eq!(
+            rejected_inbound_verdict(&ack_rejected),
+            Some(("AckRejected", "BAD_ACK".into()))
+        );
+        assert!(!account_input_succeeded(&ack_rejected));
     }
 }

@@ -217,6 +217,8 @@ fn the_transaction_gas_cap_is_the_typescript_table() {
         (4_217, 500_000_000, 30_000_000),
         (42_431, 500_000_000, 30_000_000),
         (391_337, 6_000_000, 6_000_000),
+        (391_337, 10_000_000, 10_000_000),
+        (391_337, 30_000_000, 10_000_000),
         // An unlisted chain is held to its block and to nothing lower.
         (31_337, 60_000_000, 60_000_000),
         (31_337, 8_000_000, 8_000_000),
@@ -251,7 +253,8 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
         });
     let ethereum = (1_u64, 60_000_000_u64);
     let tempo = (42_431, 500_000_000);
-    let xlnc = (391_337, 6_000_000);
+    let xlnc = (391_337, 10_000_000);
+    let smaller_xlnc = (391_337, 6_000_000);
     let small_block = (31_337, 8_000_000);
     let polygon = (137, 30_000_000);
     // (finalization, chain, estimate, EVM limit at 20% headroom, TRON limit)
@@ -302,11 +305,16 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
             31_200_000,
         ),
         (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_002),
-        // An ordinary batch is capped too: 5.2M + 20% does not fit a 6M XLNC block.
-        (None, xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
-        (None, xlnc, 4_000_000, Ok(4_800_000), 4_800_000),
-        (None, xlnc, 6_000_001, over_cap(), 7_200_002),
-        (Some(&plain), xlnc, 7_000_000, over_cap(), 8_400_000),
+        // The current XLNC profile allows estimates above the former 6M limit.
+        (None, xlnc, 7_000_000, Ok(8_400_000), 8_400_000),
+        (None, xlnc, 9_000_000, Ok(10_000_000), 10_800_000),
+        (None, xlnc, 10_000_000, Ok(10_000_000), 12_000_000),
+        (None, xlnc, 10_000_001, over_cap(), 12_000_002),
+        // A smaller observed block still limits both ordinary and dispute batches.
+        (None, smaller_xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
+        (None, smaller_xlnc, 4_000_000, Ok(4_800_000), 4_800_000),
+        (None, smaller_xlnc, 6_000_001, over_cap(), 7_200_002),
+        (Some(&plain), smaller_xlnc, 7_000_000, over_cap(), 8_400_000),
         (
             Some(&clauses),
             small_block,
@@ -414,6 +422,15 @@ fn watchtower_transformer_counter_dispute_uses_capped_protocol_budget() {
     assert_eq!(
         call_gas_limit(&transformer, U256::zero(), 12_000, None),
         Ok((1_u64 << 24).into())
+    );
+    let profile_cap = transaction_gas_cap(391_337, 10_000_000.into()).unwrap();
+    assert_eq!(
+        call_gas_limit(&transformer, 7_000_000.into(), 12_000, Some(profile_cap)),
+        Ok(10_000_000.into())
+    );
+    assert_eq!(
+        call_gas_limit(&plain, 7_000_000.into(), 12_000, Some(profile_cap)),
+        Ok(8_400_000.into())
     );
     // XLNC caps even when eth_estimateGas exceeds the block gas limit.
     assert_eq!(

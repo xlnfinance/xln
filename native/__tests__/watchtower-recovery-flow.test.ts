@@ -517,7 +517,7 @@ describe('watchtower recovery full flow', () => {
     expect(upload.appointment.towerMode).toBe('delayed_last_resort');
     expect(upload.appointment.lastResortPayload?.proofNonce).toBe(9);
     expect(upload.appointment.lastResortPayload?.proofBodyHash).toBe(proofBodyHash);
-    expect(upload.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(2);
+    expect(upload.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(10);
     const encryptedRemedy = String(upload.appointment.lastResortPayload?.encryptedRemedy || '');
     expect(encryptedRemedy).not.toContain('counter_dispute_remedy');
     const remedy = JSON.parse(await decryptTowerPayloadWithWatchSeed(encryptedRemedy, watchSeed));
@@ -525,9 +525,33 @@ describe('watchtower recovery full flow', () => {
     expect(remedy.latestProof.counterentity).toBe(counterpartyId);
     expect(remedy.latestProof.finalNonce).toBe(9);
     expect(remedy.towerAddress).toBe(towerWallet.address.toLowerCase());
-    expect(remedy.lastResortWindowSeconds).toBe(2);
+    expect(remedy.lastResortWindowSeconds).toBe(10);
     expect(typeof remedy.ownerAuthorizationHanko).toBe('string');
     expect(remedy.ownerAuthorizationHanko.startsWith('0x')).toBe(true);
+
+    // Check 30s floor (100s window) and final-20% policy (300s window).
+    const checkWindow = async (leftSec: number, rightSec: number, expectedSec: number) => {
+      const sizedAccount = makeAccount(entityId, counterpartyId, watchSeed, jurisdiction);
+      sizedAccount.state.disputeConfig = { leftResponseSeconds: leftSec, rightResponseSeconds: rightSec };
+      sizedAccount.counterpartyDisputeProofNonce = 9;
+      sizedAccount.counterpartyDisputeProofProposerIsLeft = counterpartyId.toLowerCase() < entityId.toLowerCase();
+      sizedAccount.counterpartyDisputeProofBodyHash = canonicalProofBodyHashOf(env, sizedAccount);
+      sizedAccount.counterpartyDisputeProofHanko = proofHanko;
+      replica!.state = createEntityFrameCandidateState(replica!.state);
+      putEntityAccountCandidate(replica!.state.accounts, counterpartyId, sizedAccount);
+      replica!.state = commitEntityFrameCandidateState(replica!.state);
+      const res = await buildDelayedLastResortAppointmentsForTower(
+        runtime,
+        env,
+        { url: 'http://tower.test', towerMode: 'delayed_last_resort', enabled: true },
+        towerWallet.address.toLowerCase(),
+        encryptedBundle,
+      );
+      expect(res.failures).toEqual([]);
+      expect(res.uploads[0]?.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(expectedSec);
+    };
+    await checkWindow(40, 60, 30);
+    await checkWindow(120, 180, 60);
   });
 
   test('standalone tower executes a builder-produced delayed last-resort remedy and exposes the action receipt', async () => {
@@ -678,9 +702,8 @@ describe('watchtower recovery full flow', () => {
       towerPrivateKey: towerWallet.privateKey,
       providerFactory: () => ({
         getBlockNumber: async () => 95,
-        // The signed account window is 4 + 6 seconds and this appointment owns
-        // only the final two-second last-resort slice: t=98 is the first valid
-        // submission time for the absolute t=100 dispute deadline.
+        // The signed account window is 4 + 6 = 10 seconds, so the 30s floor
+        // clamps lastResortWindowSeconds to the full 10s (t=90..100); t=98 is valid.
         getBlock: async () => ({ timestamp: 98 }),
         call: async () => `0x${'00'.repeat(32)}`,
         getLogs: async () => {

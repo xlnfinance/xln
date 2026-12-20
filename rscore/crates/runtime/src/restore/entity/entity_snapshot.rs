@@ -11,7 +11,7 @@ use xln_rscore_entity_kernel::{
     compute_entity_owned_sections,
 };
 
-use crate::{EntityCheckpointError, canonical_value_from_tagged_json, entity_checkpoint_crontab};
+use crate::{EntityCheckpointError, canonical_value_from_tagged_json};
 
 use super::entity_graph::HydratedEntityGraph;
 use super::orderbook_graph::HydratedOrderbook;
@@ -475,13 +475,6 @@ fn entity_collection(
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))
 }
 
-fn wrap_core(core: Value) -> Value {
-    Value::Object(Map::from_iter([(
-        "state".into(),
-        Value::Object(Map::from_iter([("core".into(), core)])),
-    )]))
-}
-
 pub fn entity_snapshot_from_graph(
     graph: &HydratedEntityGraph,
     known_accounts: BTreeSet<String>,
@@ -602,7 +595,8 @@ pub fn entity_snapshot_from_graph(
             )?,
         )
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))?,
-        crontab: entity_checkpoint_crontab(&wrap_core(graph.core.clone()))?,
+        crontab: crate::entity_checkpoint::crontab_from_core(core)?,
+        credit: graph.credit.clone(),
         hub_rebalance_config: core
             .get("hubRebalanceConfig")
             .map(canonical_value_from_tagged_json)
@@ -665,6 +659,7 @@ pub fn entity_snapshot_from_graph(
         known_accounts: state.known_accounts.iter().cloned().collect(),
         paybook: state.paybook,
         crontab: state.crontab,
+        credit: state.credit,
         hub_rebalance_config: state.hub_rebalance_config,
         orderbook: orderbook.map(|value| value.snapshot),
         orderbook_metadata: state.orderbook_metadata,

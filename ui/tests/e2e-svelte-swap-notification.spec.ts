@@ -1,4 +1,4 @@
-import { selectLocalVaultPreset } from './svelte-wallet';
+import { requestSvelteUsdc, selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { deriveDelta } from '../../core/account/utils';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -32,7 +32,7 @@ for (const width of [1280, 390]) test(`Svelte swap completion leaves the form us
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
-  await page.getByRole('button', { name: 'Faucet', exact: true }).first().click();
+  await requestSvelteUsdc(page);
   await expect.poll(async () => (await money(page)).usdc.toString()).toBe('100000000');
   await page.getByTestId('account-workspace-tab-swap').click();
   const ask = page.getByTestId('orderbook-ask-row').last();

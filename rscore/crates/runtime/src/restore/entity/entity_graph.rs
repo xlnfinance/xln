@@ -9,8 +9,7 @@ use xln_rscore_entity_kernel::EntityConsensusSection;
 
 use crate::{
     EntityCheckpointError, EntityCheckpointProjectionMetadata, EntityFieldProjectionDescriptor,
-    EntityTreeProjectionDescriptor, StorageMessagePackError, carried_entity_checkpoint_sections,
-    decode_storage_payload,
+    EntityTreeProjectionDescriptor, StorageMessagePackError, decode_storage_payload,
 };
 
 use super::entity_tree::{EntityTreeRestoreError, hydrate_entity_tree};
@@ -37,6 +36,7 @@ pub struct HydratedEntityGraph {
     pub core: Value,
     /// Non-E+A consensus sections carried verbatim through Runtime replay.
     pub carried_sections: Vec<EntityConsensusSection>,
+    pub(crate) credit: xln_rscore_entity_kernel::CreditState,
 }
 
 type FieldDescriptor = EntityFieldProjectionDescriptor;
@@ -256,13 +256,6 @@ fn read_field(
     decode_storage_payload(&bytes).map_err(Into::into)
 }
 
-fn wrap_core(core: Value) -> Value {
-    Value::Object(Map::from_iter([(
-        "state".into(),
-        Value::Object(Map::from_iter([("core".into(), core)])),
-    )]))
-}
-
 fn parse_entity_manifest(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
 ) -> Result<ParsedEntityManifest, EntityGraphRestoreError> {
@@ -395,12 +388,13 @@ pub fn hydrate_entity_graph(
     if actual_entity_rows != used {
         return Err(invalid("UNREACHABLE_OR_FOREIGN_ROWS"));
     }
-    let core = Value::Object(core);
-    let carried_sections = carried_entity_checkpoint_sections(&wrap_core(core.clone()))?;
+    let (carried_sections, credit) =
+        crate::entity_checkpoint::decode_entity_checkpoint_core(&core)?;
     Ok(HydratedEntityGraph {
         entity_id,
-        core,
+        core: Value::Object(core),
         carried_sections,
+        credit,
     })
 }
 

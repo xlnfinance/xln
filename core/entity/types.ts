@@ -409,8 +409,8 @@ export interface EntityState {
 
   // Entity-local bilateral creditor USD credit ceiling policies, per-order
   // resting quote timestamps, and observed non-debtor quote books for clients
-  // without an orderbook. Persisted in Entity storage, excluded from bilateral
-  // Account roots and Entity consensus roots.
+  // without an orderbook. Persisted in Entity storage and committed in
+  // ENTITY_STATE_ROOT_FIELDS, excluded from bilateral AccountStateRoot.
   accountCreditPolicies?: Record<string, AccountCreditorPolicyRecord>;
   orderQuotePlacedAt?: Record<string, Record<string, number>>;
   observedQuoteBooks?: Record<string, ObservedMarketQuoteBookRecord>;

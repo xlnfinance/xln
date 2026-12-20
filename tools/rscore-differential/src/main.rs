@@ -392,6 +392,7 @@ fn verdict_value(verdict: &AccountVerdict) -> AbiValue {
         AccountVerdict::Applied => values_tuple(vec![AbiValue::Text("applied".into())]),
         AccountVerdict::Rejected(rejection) => {
             let kind = match rejection {
+                AccountRejection::CreditPolicyDeferred { .. } => "credit_policy_deferred",
                 AccountRejection::Validation(_) => "validation",
                 AccountRejection::ClosedForDispute { .. } => "account_closed_for_dispute",
                 AccountRejection::SettlementSignedAccountFrozen { .. }
@@ -417,6 +418,22 @@ fn verdict_value(verdict: &AccountVerdict) -> AbiValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_credit_preserves_its_own_reason_and_code() {
+        let verdict = AccountVerdict::Rejected(AccountRejection::CreditPolicyDeferred {
+            message: "missing_quote".into(),
+        });
+        assert_eq!(
+            verdict_value(&verdict),
+            values_tuple(vec![
+                AbiValue::Text("rejected".into()),
+                AbiValue::Text("credit_policy_deferred".into()),
+                AbiValue::Text("ACCOUNT_CREDIT_POLICY_DEFERRED".into()),
+                AbiValue::Text("missing_quote".into()),
+            ]),
+        );
+    }
 
     #[test]
     fn closed_for_dispute_verdict_uses_the_canonical_typescript_label() {

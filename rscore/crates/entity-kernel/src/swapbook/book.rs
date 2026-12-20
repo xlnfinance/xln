@@ -495,6 +495,9 @@ where
         }
         apply_fill(state, &maker, taker, &remaining, &fill, &price, events)?;
         remaining -= &fill;
+        if fill < maker.qty_lots {
+            break;
+        }
     }
     Ok(MatchResult {
         remaining,
@@ -686,19 +689,15 @@ where
     Ok(None)
 }
 
-/// TS `resumeCrossedBook`: only the best *eligible* bid and ask decide whether
-/// the book is still crossed, and the newer of the two is the taker. A
-/// suspended order already has a queued resolve; picking it from the raw top
-/// of book traded it again and halted on a second resolve for the same offer.
-fn crossed_taker<F>(
+pub(crate) fn best_eligible_top<F>(
     state: &BookState,
     classify: &mut F,
-) -> Result<Option<BookOrder>, EntityKernelError>
+) -> Result<(Option<BookOrder>, Option<BookOrder>), EntityKernelError>
 where
     F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
 {
-    let (bid, ask) = if let Some(cache) = &state.matcher_cache {
-        (
+    if let Some(cache) = &state.matcher_cache {
+        Ok((
             best_eligible_order(state, cache.eligible_bids.values(), &mut |order| {
                 cache
                     .dispositions
@@ -713,13 +712,27 @@ where
                     .copied()
                     .ok_or_else(|| EntityKernelError::orderbook("BOOK_MATCHER_CACHE_MISSING"))
             })?,
-        )
+        ))
     } else {
-        (
+        Ok((
             best_eligible_order(state, state.bids.values(), classify)?,
             best_eligible_order(state, state.asks.values(), classify)?,
-        )
-    };
+        ))
+    }
+}
+
+/// TS `resumeCrossedBook`: only the best *eligible* bid and ask decide whether
+/// the book is still crossed, and the newer of the two is the taker. A
+/// suspended order already has a queued resolve; picking it from the raw top
+/// of book traded it again and halted on a second resolve for the same offer.
+fn crossed_taker<F>(
+    state: &BookState,
+    classify: &mut F,
+) -> Result<Option<BookOrder>, EntityKernelError>
+where
+    F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
+{
+    let (bid, ask) = best_eligible_top(state, classify)?;
     let (Some(bid), Some(ask)) = (bid, ask) else {
         return Ok(None);
     };

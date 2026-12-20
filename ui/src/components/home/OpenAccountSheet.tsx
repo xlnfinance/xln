@@ -7,12 +7,11 @@ import {
   loadHubDirectory,
   type HubDirectoryEntry,
 } from '@xln/frontend/lib/utils/onboarding/hub-directory';
-import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
-import {
-  DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
-} from '@xln/core/account/credit-policy/types';
+import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
-import { buildVerifiedHubOpeningTxs, fetchRelayObservedQuoteBooks } from '../../runtime/financial/hub-opening';
+import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
+import { buildVerifiedHubOpeningTxs, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
 import { useEffect, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
@@ -58,7 +57,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const verifiedHub = target?.isHub === true;
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [policy] = useState(readSavedCollateralPolicy);
-  const [autoCollateral, setAutoCollateral] = useState(policy.mode === 'autopilot');
+  const [autoCollateral, setAutoCollateral] = useState(false);
   const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
   const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
@@ -133,8 +132,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         throw new Error('Counterparty profile changed. Check its role and network before opening.');
       }
       const disputeConfig = accountDisputeConfig(pair);
-      const observedQuotes = verifiedHub && env
-        ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), targetId)
+      const observedQuotes = verifiedHub
+        ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction))
         : undefined;
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
         toast('An account with this counterparty is already open or being opened.');
@@ -143,12 +142,12 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       }
       if (verifiedHub) {
         const useDefaults = typedCredit === null;
-        const customUsdMinor = useDefaults || !hasTokenUsdRate(selectedTokenId)
-          ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR
-          : (() => {
-              const unitUsd = (creditAmount * getTokenUsdMicros(selectedTokenId)) / (10n ** BigInt(meta.decimals));
-              return unitUsd > DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR ? unitUsd : DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR;
-            })();
+        const customUsdMinor = resolveOpeningUsdCreditLimitMinor({
+          useDefaults,
+          creditAmount,
+          decimals: meta.decimals,
+          usdMicrosPerUnit: hasTokenUsdRate(selectedTokenId) ? getTokenUsdMicros(selectedTokenId) : null,
+        });
         await sendEntityTxs(
           wallet.entityId,
           wallet.signerId,
@@ -160,6 +159,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             disputeConfig,
             rebalancePolicy,
             usdCreditLimitMinor: customUsdMinor,
+            maxRebalanceFeeBps: autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
             ...(observedQuotes ? { observedQuotes } : {}),
           }),
         );
@@ -184,6 +184,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
 
   const chooseTarget = (id: string): void => {
     setTargetId(id);
+    setAutoCollateral(false);
     setTypedCredit(null);
   };
 
@@ -292,10 +293,11 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       {verifiedHub ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
-            <span className="t">Automatic collateral from the hub</span>
+            <span className="t">Allow automatic collateral fees below 0.5% on this account</span>
             <input
               type="checkbox"
               checked={autoCollateral}
+              disabled={busy !== null}
               onChange={event => setAutoCollateral(event.target.checked)}
               data-testid="open-auto-collateral"
             />
@@ -326,8 +328,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
                 />
               </div>
               <p className="note">
-                When what the hub owes you passes the soft limit, it locks collateral for you (up to the hard limit) and
-                charges at most this fee per top-up. Amounts are in {meta.symbol}.
+                The hub can receive an upfront fee without a separate confirmation for each automatic request.
+                The 0.5% limit includes gas and applies to all assets. These extra limits are in {meta.symbol}.
               </p>
             </div>
           ) : null}

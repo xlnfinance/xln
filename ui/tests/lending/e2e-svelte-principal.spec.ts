@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { accountMoney } from '../svelte-wallet';
+import { accountMoney, requestSvelteUsdc } from '../svelte-wallet';
 import { setBankPolicy } from './bank-policy';
 
 
@@ -12,7 +12,7 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await page.getByTestId('hub-discovery-card').filter({ hasText: 'H1' }).getByTestId('hub-connect-button').click();
   await expect(page.getByTestId('account-preview').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Faucet', exact: true }).first().click();
+  await requestSvelteUsdc(page);
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
   const ids = await accountMoney(page);
   await setBankPolicy(page, ids, { termId: '1d', savingsInterestBps: 100, loanInterestBps: 100, maxPrincipal: 2_000_000n });

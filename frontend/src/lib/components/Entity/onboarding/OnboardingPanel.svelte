@@ -8,7 +8,10 @@
 import { asTokenId } from "@xln/core/protocol/units";
   import { onMount } from 'svelte';
   import { createEventDispatcher } from 'svelte';
-  import { resolveConfiguredApiBase, submitRuntimeInput, xlnFunctions } from '../../../stores/xlnStore';
+  import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
+  import { fetchRelayObservedQuoteBooks } from '../../Trading/observed-quote-books';
+  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
+  import { resolveConfiguredApiBase, resolveRelayUrls, submitRuntimeInput, xlnFunctions } from '../../../stores/xlnStore';
   import {
     activeRuntime,
     buildRuntimeRecoveryConfigForMode,
@@ -73,6 +76,7 @@ import { asTokenId } from "@xln/core/protocol/units";
 
   let termsAccepted = true;
   let displayName = '';
+  let autoCollateral = false;
   let softLimitUsd = 500;
   let hardLimitUsd = 10_000;
   let maxFeeUsd = 15;
@@ -464,10 +468,7 @@ import { asTokenId } from "@xln/core/protocol/units";
   function targetJurisdictionMatches(target: OnboardingTarget, candidate: OnboardingHubCandidate): boolean {
     const targetKey = String(target.jurisdictionKey || '').trim();
     const candidateKey = String(candidate.jurisdictionKey || hubDiscoveryJurisdictionKey(candidate.jurisdiction)).trim();
-    if (targetKey && candidateKey) return targetKey === candidateKey;
-    const targetName = String(target.jurisdiction || '').trim().toLowerCase();
-    const candidateName = String(candidate.jurisdiction || '').trim().toLowerCase();
-    return Boolean(targetName && candidateName && targetName === candidateName);
+    return Boolean(parseJurisdictionStackIdentity(targetKey) && targetKey === candidateKey);
   }
 
   function hasProjectedCounterpartyAccount(targetEntityId: string, counterpartyEntityId: string): boolean {
@@ -496,13 +497,8 @@ import { asTokenId } from "@xln/core/protocol/units";
   ): AccountRoleEvidence {
     const normalized = normalizeEntityId(entityId);
     const committed = runtimeProjection.committedRolesByEntityId[normalized];
-    if (typeof committed === 'boolean') {
-      if (!committed) throw new Error(`ONBOARDING_HUB_COMMITTED_ROLE_CONFLICT:${normalized}`);
-      return { entityId: normalized, isHub: true, source: 'committed-profile' };
-    }
-    if (source !== 'verified-gossip-profile' && source !== 'operator-config') {
-      throw new Error(`ONBOARDING_HUB_ROLE_SOURCE_INVALID:${normalized}:${String(source)}`);
-    }
+    if (committed === false) throw new Error(`ONBOARDING_HUB_COMMITTED_ROLE_CONFLICT:${normalized}`);
+    if (source !== 'operator-config') throw new Error(`ONBOARDING_HUB_ROLE_SOURCE_INVALID:${normalized}`);
     return { entityId: normalized, isHub: true, source };
   }
 
@@ -528,7 +524,7 @@ import { asTokenId } from "@xln/core/protocol/units";
     };
 
     for (const candidate of runtimeProjection.hubCandidates || []) {
-      if (candidate.isHub !== true) continue;
+      if (candidate.isHub !== true || candidate.roleSource !== 'operator-config') continue;
       if (!targetJurisdictionMatches(target, candidate)) continue;
       add(candidate.entityId, candidate.roleSource);
     }
@@ -557,9 +553,8 @@ import { asTokenId } from "@xln/core/protocol/units";
         if (!normalized || normalized === normalizeEntityId(target.entityId)) continue;
         const jurisdiction = hub.metadata.jurisdiction?.name ?? '';
         const jurisdictionKey = hubDiscoveryJurisdictionKey(hub.metadata.jurisdiction);
+        if (hub.roleSource !== 'operator-config') continue;
         const evidence = authenticatedHubEvidence(normalized, hub.roleSource);
-        // Anyone may list a hub; only the site operator's own receive an automatic credit line.
-        if (evidence.source === 'verified-gossip-profile') continue;
         const candidate: OnboardingHubCandidate = {
           entityId: hub.entityId,
           isHub: true,
@@ -683,18 +678,36 @@ import { asTokenId } from "@xln/core/protocol/units";
       };
     };
 
-    const rebalancePolicy = getOpenAccountRebalancePolicyData(asTokenId(1));
-    if (!rebalancePolicy) return { joined: 0, required: false };
+    const rebalancePolicy = autoCollateral ? getOpenAccountRebalancePolicyData(asTokenId(1)) : null;
+    if (autoCollateral && !rebalancePolicy) throw new Error('Review the automatic collateral limits.');
 
+    const { runtimeId, mode } = $runtimeControllerHandle;
     const selection = await waitForCandidates();
     if (!selection.required) return { joined: 0, required: false };
     const readyCandidates = selection.hubEntityIds
       .filter((hubId) => !hasProjectedCounterpartyAccount(target.entityId, hubId));
 
+    const ref = target.jurisdictionKey || '';
+    const relay = resolveRelayUrls()[0];
+    const observedQuotesByHub = new Map(await Promise.all(readyCandidates.map(async id => {
+      const hubId = normalizeEntityId(id);
+      return [hubId, await fetchRelayObservedQuoteBooks(relay, hubId, ref)] as const;
+    })));
+    const sameTarget = getRuntimeOnboardingTargets().some(current =>
+      current.entityId === target.entityId && current.signerId === target.signerId &&
+      current.jurisdictionKey === ref && current.isHub === target.isHub);
+    if (!sameTarget || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
+        readyCandidates.some(id => hasProjectedCounterpartyAccount(target.entityId, id)) ||
+        readyCandidates.some(id => runtimeProjection.committedRolesByEntityId[normalizeEntityId(id)] === false)) {
+      throw new Error('Wallet or hub selection changed. Review setup again.');
+    }
+
     const creditAmount = getHubOpeningCredit(asTokenId(1));
     await submitRuntimeInput(buildOnboardingHubOpenRuntimeInput({
       target,
       hubEntityIds: readyCandidates,
+      extendMultiAssetDefaults: true,
+      observedQuotesByHub,
       hubRoleEvidenceByEntityId: Object.fromEntries(readyCandidates.map((hubEntityId) => {
         const evidence = selection.roleEvidenceByEntityId[normalizeEntityId(hubEntityId)];
         if (!evidence) throw new Error(`ONBOARDING_HUB_ROLE_MISSING:${hubEntityId}`);
@@ -703,6 +716,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       committedRolesByEntityId: runtimeProjection.committedRolesByEntityId,
       creditAmount,
       tokenId: 1,
+      autoCollateral,
       rebalancePolicy,
     }));
 
@@ -759,7 +773,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       }
 
       const policyData = writeSavedCollateralPolicy({
-        mode: 'autopilot',
+        mode: autoCollateral ? 'autopilot' : 'manual',
         softLimitUsd: toUsdInt(softLimitUsd, defaultSoftLimitUsd),
         hardLimitUsd: toUsdInt(hardLimitUsd, defaultHardLimitUsd),
         maxFeeUsd: toUsdInt(maxFeeUsd, defaultMaxFeeUsd),
@@ -862,6 +876,11 @@ import { asTokenId } from "@xln/core/protocol/units";
         <h3>Default limits</h3>
         <p>These values are used when new hub accounts are opened.</p>
       </div>
+      <label>
+        <input type="checkbox" bind:checked={autoCollateral} disabled={submitting} data-testid="onboarding-auto-collateral" />
+        Allow automatic upfront fees below 0.5% including gas for all assets on the hubs opened during setup.
+        Each automatic request can charge you without another confirmation.
+      </label>
       <div class="policy-grid">
         <label class="policy-field">
           <span class="form-label">Soft limit (USD)</span>

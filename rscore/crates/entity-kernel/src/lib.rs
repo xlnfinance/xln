@@ -14,8 +14,11 @@ mod command;
 #[path = "support/commitment.rs"]
 mod commitment;
 mod consensus;
+#[path = "account/credit_policy.rs"]
+mod credit_policy;
 #[path = "account/credit_request.rs"]
 mod credit_request;
+pub use credit_policy::CreditState;
 mod cross_j;
 #[path = "support/debt.rs"]
 mod debt;
@@ -118,17 +121,21 @@ pub use external_wallet::{
     canonical_external_wallet, decode_canonical_external_wallet,
 };
 pub use j_batch::{
-    JBatch, JBatchError, JBatchState, JBatchStatus, SealedJBatch, SentJBatch, canonical_j_batch,
-    canonical_j_batch_state, decode_canonical_j_batch, decode_canonical_j_batch_state,
-    decode_j_batch, decode_proof_body, encode_j_batch, encode_proof_body, proof_body_from_engine,
-    proof_body_from_j_event, proof_body_hash,
+    DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation, JBatch,
+    JBatchError, JBatchState, JBatchStatus, LockedOwnControl, SealedJBatch, SentJBatch,
+    canonical_j_batch, canonical_j_batch_state, decode_canonical_j_batch,
+    decode_canonical_j_batch_state, decode_j_batch, decode_proof_body, encode_j_batch,
+    encode_proof_body, proof_body_from_engine, proof_body_from_j_event, proof_body_hash,
+    simulate_draft_batch_reserve_availability,
+    simulate_draft_batch_reserve_availability_with_control,
 };
 pub use j_events::{
     CanonicalJEventBlock, EMPTY_J_HISTORY_ROOT, EntityJEventIngress, FinalizedJEventBatch,
     JClaimIngress, JEventClaimQueued, JHistoryStorageAnchor, JReserveUpdate,
-    apply_finalized_j_event_batches, apply_j_history_anchor, canonical_j_event_blocks,
-    canonical_j_event_range_hash, fold_j_history_root, j_event_range_digest,
-    j_history_anchor_claim_digest, j_history_anchor_root, project_finalized_j_event_batch,
+    apply_finalized_j_event_batches, apply_j_history_anchor_with_account_conditions,
+    canonical_j_event_blocks, canonical_j_event_range_hash, fold_j_history_root,
+    j_event_range_digest, j_history_anchor_claim_digest, j_history_anchor_root,
+    project_finalized_j_event_batch,
 };
 pub use kernel::apply_entity_kernel;
 pub use lendbook::{

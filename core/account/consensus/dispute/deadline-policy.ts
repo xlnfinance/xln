@@ -224,6 +224,14 @@ const isClockPricedAccountTx = (tx: AccountTx): boolean =>
 export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
   isClockPricedAccountTx(tx) || tx.type === 'rebalance_policy';
 
+/**
+ * Pure risk-increasing proposals a peer may refuse under its local USD credit
+ * policy without starting a dispute. Narrowed to types with full eviction
+ * cleanup (`failedDirectPayments` and `failedHtlcLocks`).
+ */
+export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
+  tx.type === 'direct_payment' || tx.type === 'htlc_lock';
+
 const inspectClockPricedTx = (
   tx: AccountTx,
   frame: AccountFrame,

@@ -1051,7 +1051,8 @@ describe('production startup wiring', () => {
     expect(jurisdictionImport).toContain('const resolveInitialBlockNumber = async (');
     expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_UNAVAILABLE');
     expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_INVALID');
-    expect(jurisdictionImport).toContain('blockNumber: (await resolveInitialBlockNumber(adapter, request)).toString()');
+    expect(jurisdictionImport).toContain('blockNumber: (await resolveInitialBlockNumber(adapter, request, entityRegistryDeploymentBlock)).toString()');
+    expect(jurisdictionImport).toContain('Math.max(0, entityRegistryDeploymentBlock - 1)');
     expect(jadapterTypes).toContain('getCurrentBlockNumber?(): Promise<number>;');
     expect(jadapterTypes).toContain('getFinalityDepth?(): number;');
     expect(rpcAdapter).toContain('const readCurrentBlockNumber = async (): Promise<number> =>');

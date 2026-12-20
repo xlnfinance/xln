@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
-    CrontabState, CrontabTaskMethod, CrontabTaskParam, CrontabTaskState, EntityConsensusSection,
-    EntityKernelError, ScheduledHook, ScheduledHookKind, ScheduledHookMap,
+    CreditState, CrontabState, CrontabTaskMethod, CrontabTaskParam, CrontabTaskState,
+    EntityConsensusSection, EntityKernelError, ScheduledHook, ScheduledHookKind, ScheduledHookMap,
     collection_commitment as entity_collection_commitment, compute_entity_section_digest,
     is_entity_owned_consensus_field,
 };
@@ -52,6 +52,9 @@ const CONSENSUS_FIELDS: &[&str] = &[
     "crossJurisdictionBookAdmissions",
     "hubRebalanceConfig",
     "lending",
+    "accountCreditPolicies",
+    "orderQuotePlacedAt",
+    "observedQuoteBooks",
 ];
 
 // Exact mirror of `StorageEntityCoreDoc`. `accounts` live in their own tree,
@@ -100,9 +103,6 @@ const STORAGE_ONLY_FIELDS: &[&str] = &[
     "orderbookHubProfile",
     "orderbookPairDimensions",
     "orderbookReferrals",
-    "accountCreditPolicies",
-    "orderQuotePlacedAt",
-    "observedQuoteBooks",
 ];
 const COLLECTION_FIELDS: &[&str] = &[
     "deferredAccountProposals",
@@ -263,6 +263,12 @@ pub fn entity_checkpoint_crontab(
         field(field(replica, "state", "replica")?, "core", "replica.state")?,
         "replica.state.core",
     )?;
+    crontab_from_core(core)
+}
+
+pub(crate) fn crontab_from_core(
+    core: &Map<String, Value>,
+) -> Result<Option<CrontabState>, EntityCheckpointError> {
     let Some(raw) = core.get("crontabState") else {
         return Ok(None);
     };
@@ -381,18 +387,21 @@ pub fn carried_entity_checkpoint_sections(
     replica: &Value,
 ) -> Result<Vec<EntityConsensusSection>, EntityCheckpointError> {
     let core = field(field(replica, "state", "replica")?, "core", "replica.state")?;
-    let core = object(core, "replica.state.core")?;
+    let (sections, _) = decode_entity_checkpoint_core(object(core, "replica.state.core")?)?;
+    Ok(sections)
+}
+
+/// Validate E+A-owned credit records in the same pass as section admission.
+/// Keep typed local data separate from the authenticated section list.
+pub(crate) fn decode_entity_checkpoint_core(
+    core: &Map<String, Value>,
+) -> Result<(Vec<EntityConsensusSection>, CreditState), EntityCheckpointError> {
     let mut sections = BTreeMap::<String, EntityConsensusSection>::new();
     for (name, raw) in core {
         if !STORAGE_CORE_FIELDS.contains(&name.as_str()) {
             return Err(EntityCheckpointError::Invalid(format!(
                 "UNKNOWN_STORAGE_FIELD:{name}"
             )));
-        }
-        if name == "accountCreditPolicies" && !raw.as_object().is_some_and(Map::is_empty) {
-            return Err(EntityCheckpointError::Invalid(
-                "UNSUPPORTED_LOCAL_CREDIT_POLICY:accountCreditPolicies".into(),
-            ));
         }
         if is_entity_owned_consensus_field(name) || STORAGE_ONLY_FIELDS.contains(&name.as_str()) {
             continue;
@@ -417,7 +426,18 @@ pub fn carried_entity_checkpoint_sections(
             },
         );
     }
-    Ok(sections.into_values().collect())
+    let read = |name: &str| {
+        core.get(name)
+            .map(canonical_value_from_tagged_json)
+            .transpose()
+    };
+    let credit = CreditState::from_storage(
+        read("accountCreditPolicies")?.as_ref(),
+        read("orderQuotePlacedAt")?.as_ref(),
+        read("observedQuoteBooks")?.as_ref(),
+    )
+    .map_err(EntityCheckpointError::Invalid)?;
+    Ok((sections.into_values().collect(), credit))
 }
 
 #[cfg(test)]
@@ -454,11 +474,11 @@ mod tests {
 
     #[test]
     fn consensus_allowlist_matches_typescript_field_count() {
-        assert_eq!(CONSENSUS_FIELDS.len(), 32);
+        assert_eq!(CONSENSUS_FIELDS.len(), 35);
     }
 
     #[test]
-    fn configured_account_credit_policies_fail_closed_on_native_import() {
+    fn local_credit_is_validated_but_never_carried_as_consensus() {
         let empty = json!({"state":{"core":{
             "accountCreditPolicies": {},
             "nonces": {"__xlnType":"Map","value":[]}
@@ -470,6 +490,17 @@ mod tests {
             1
         );
 
+        let (_, explicit_empty) =
+            super::decode_entity_checkpoint_core(empty["state"]["core"].as_object().unwrap())
+                .unwrap();
+        assert_eq!(
+            explicit_empty.storage_fields(),
+            [
+                Some(xln_rscore_protocol::CanonicalValue::Object(Vec::new())),
+                None,
+                None
+            ]
+        );
         let configured = json!({"state":{"core":{
             "accountCreditPolicies": {
                 "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
@@ -478,10 +509,24 @@ mod tests {
                 }
             }
         }}});
-        assert!(matches!(
-            carried_entity_checkpoint_sections(&configured),
-            Err(EntityCheckpointError::Invalid(message))
-                if message == "UNSUPPORTED_LOCAL_CREDIT_POLICY:accountCreditPolicies"
-        ));
+        assert!(
+            carried_entity_checkpoint_sections(&configured)
+                .unwrap()
+                .is_empty()
+        );
+        let mut unknown = configured;
+        let records = unknown["state"]["core"]["accountCreditPolicies"]
+            .as_object_mut()
+            .unwrap();
+        records.values_mut().next().unwrap()["unrecognized"] = json!(true);
+        assert!(carried_entity_checkpoint_sections(&unknown).is_err());
+        for invalid in [
+            json!({"accountCreditPolicies": []}),
+            json!({"orderQuotePlacedAt": {"1/2": {"order": 0}}}),
+            json!({"observedQuoteBooks": {"1/2": {"pairId": "1/2"}}}),
+        ] {
+            let replica = json!({"state":{"core":invalid}});
+            assert!(carried_entity_checkpoint_sections(&replica).is_err());
+        }
     }
 }

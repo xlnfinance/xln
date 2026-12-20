@@ -179,7 +179,8 @@ export const processSameCommandEvents = (
     return;
   }
   const profile = pass.ext.hubProfile;
-  if (isAuthorizedUsdReferenceAsk(profile, offer)) {
+  const accepted = trades.length > 0 || result.events.some(event => event.type === 'ACK');
+  if (accepted && isAuthorizedUsdReferenceAsk(profile, offer)) {
     // The accepted command and price reference commit in the same Entity
     // frame. User/cross quotes and trades never enter this branch, so a tiny
     // wash trade cannot move the $6.5m cross-j risk boundary.

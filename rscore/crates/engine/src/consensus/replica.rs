@@ -330,6 +330,9 @@ impl PendingFrame {
 
 #[derive(Clone)]
 pub struct AccountConsensus {
+    // A per-execution local policy, refreshed by the Entity before admission.
+    // Not part of a signed Account or its checkpoint.
+    pub(crate) creditor: Option<Arc<crate::credit_policy::CreditorContext>>,
     replica: AccountReplica,
     mempool: Vec<AccountTx>,
     pending: Option<PendingFrame>,
@@ -385,8 +388,16 @@ pub(crate) struct ConsensusProofPreview<'a> {
 }
 
 impl AccountConsensus {
+    pub fn set_creditor_context(
+        &mut self,
+        context: Option<Arc<crate::credit_policy::CreditorContext>>,
+    ) {
+        self.creditor = context;
+    }
+
     pub fn new(replica: AccountReplica) -> Self {
         Self {
+            creditor: None,
             replica,
             mempool: Vec::new(),
             pending: None,
@@ -908,7 +919,8 @@ impl AccountConsensus {
     /// changes sides or the peer has already signed at this nonce or higher.
     fn needs_dispute_proof(&self, body: [u8; 32], proposer_is_left: bool, j_nonce: u64) -> bool {
         self.dispute.as_ref().is_none_or(|draft| {
-            draft.proof_body_hash != body
+            draft.hanko.is_none()
+                || draft.proof_body_hash != body
                 || draft.proposer_is_left != proposer_is_left
                 || draft.nonce <= j_nonce
                 || self
@@ -939,6 +951,9 @@ impl AccountConsensus {
             return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
         }
         let nonce = self.minimum_safe_settlement_nonce(j_nonce);
+        if !is_executable_account_nonce(nonce) {
+            return Err(StateError::NonceExhausted(nonce));
+        }
         let identity = self.replica.state().identity();
         let draft = DisputeDraft::unsigned(identity, proof_body_hash, nonce, proposer_is_left);
         self.replace_dispute_draft(draft.clone(), nonce + 1);
@@ -1100,6 +1115,32 @@ impl AccountConsensus {
             restored: count,
             proposed,
         }))
+    }
+
+    /// Discard peer-refused credit intents while restoring any non-credit txs
+    /// to the front of the mempool.
+    pub(crate) fn evict_refused_pending(&mut self) -> Option<(u64, Vec<AccountTx>)> {
+        let pending = self.pending.take()?;
+        let mut evicted = Vec::new();
+        let mut restored = Vec::new();
+        for tx in pending.frame.txs {
+            if super::incoming::deadline::is_credit_refusable(&tx) {
+                evicted.push(tx);
+            } else {
+                let duplicate = is_deduplicated_on_restore(&tx)
+                    && (self.mempool.iter().any(|queued| queued == &tx)
+                        || restored.iter().any(|queued| queued == &tx));
+                if !duplicate {
+                    restored.push(tx);
+                }
+            }
+        }
+        if !restored.is_empty() {
+            let _ = self.restore_mempool_front(restored);
+        }
+        self.last_rollback_frame_hash = None;
+        self.rollback_count = (self.rollback_count + 1).max(1);
+        Some((pending.frame.height, evicted))
     }
 
     pub const fn dispute(&self) -> Option<&DisputeDraft> {
@@ -1663,6 +1704,7 @@ impl AccountConsensus {
             "accountConsensus:checkpointRestore",
         )?;
         let mut account = Self {
+            creditor: None,
             replica,
             mempool,
             pending: None,
@@ -1783,6 +1825,7 @@ fn replay_pending(
         &[],
         &context,
         true,
+        None,
     )?;
     if applied.len() != pending.frame.txs.len() {
         return Err(StateError::CheckpointRestore(format!(

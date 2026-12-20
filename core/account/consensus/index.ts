@@ -59,7 +59,7 @@ import type {
   AccountJClaimNodeChanges,
   AccountJClaimNodeStore,
 } from '../../types/finance/account-j-claims';
-import type { AccountInputSecurityContext } from './dispute/deadline-policy';
+import { isCreditRefusableAccountTx, type AccountInputSecurityContext } from './dispute/deadline-policy';
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from './flush';
 import { handleBoardHankoRefresh } from './incoming/board-hanko-refresh';
 import { handleImmediatePredecessorAck, handlePendingAckFrame } from './incoming/ack-commit';
@@ -80,7 +80,7 @@ import {
 } from './incoming/replay';
 import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccountAckTarget } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
-import { refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
+import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
 import {
   accountInputApplied,
   disputeIncomingFrame,
@@ -331,17 +331,53 @@ const getIncomingFrameDisputeHankoError = (
   );
 };
 
-async function validateIncomingFrameOnDraft(
+const evaluateIncomingLocalCreditorPolicy = (
   context: AccountConsensusContext,
   account: AccountReplica,
+  validatedMachine: AccountReplica,
   input: AccountInput,
   receivedFrame: AccountFrame,
   proposerIsLeft: boolean,
-  frameJHeight: number,
-  events: string[],
+  localProofBodyHash: string,
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
-  accountJClaimNodeStore: AccountJClaimNodeStore,
-  securityContext: AccountInputSecurityContext,
+  events: string[],
+): { kind: 'refuse'; result: HandleAccountInputResult } | { kind: 'reject'; reason: string } | undefined => {
+  const creditorError = context.validateLocalCreditorRisk?.(account, validatedMachine);
+  if (!creditorError) return undefined;
+  const canRefuseCreditFrame =
+    account.currentHeight > 0
+    && !hasSignedSettlement(account)
+    && validatedCounterpartyDisputeHanko !== undefined
+    && receivedFrame.accountTxs.some(isCreditRefusableAccountTx)
+    && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko');
+  if (canRefuseCreditFrame) {
+    // Check counterparty proof binding without requiring it to supersede our own
+    // earlier refusal draft, so exact redeliveries repeat the refusal idempotently.
+    const cpHankoError = getDisputeHankoRequirementError(
+      localProofBodyHash,
+      account.counterpartyDisputeProofBodyHash,
+      account.counterpartyDisputeProofNonce,
+      Number(account.state.jNonce ?? 0),
+      validatedCounterpartyDisputeHanko,
+      undefined,
+      account.counterpartyDisputeProofProposerIsLeft,
+    );
+    if (cpHankoError) return { kind: 'refuse', result: accountInputValidationRejected(cpHankoError, events) };
+    return {
+      kind: 'refuse',
+      result: refuseStaleFrame(
+        context, account, input, proposerIsLeft, validatedCounterpartyDisputeHanko, creditorError, events,
+      ),
+    };
+  }
+  return { kind: 'reject', reason: creditorError };
+};
+
+async function validateIncomingFrameOnDraft(
+  context: AccountConsensusContext, account: AccountReplica, input: AccountInput,
+  receivedFrame: AccountFrame, proposerIsLeft: boolean, frameJHeight: number,
+  events: string[], validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
+  accountJClaimNodeStore: AccountJClaimNodeStore, securityContext: AccountInputSecurityContext,
 ): Promise<IncomingFrameValidationResult> {
   // Frame body hash was already verified against the signed stateHash in preflight.
   const transition = timePerfPhase(
@@ -397,6 +433,11 @@ async function validateIncomingFrameOnDraft(
       () => buildAccountProofBodyFromJurisdictions(context, validatedMachine),
     );
     const localProofBodyHash = proofResult.proofBodyHash;
+    const creditorPolicy = evaluateIncomingLocalCreditorPolicy(
+      context, account, validatedMachine, input, receivedFrame,
+      proposerIsLeft, localProofBodyHash, validatedCounterpartyDisputeHanko, events,
+    );
+    if (creditorPolicy?.kind === 'refuse') return { kind: 'return', result: creditorPolicy.result };
     const frameHankoError = getIncomingFrameDisputeHankoError(
       validatedMachine,
       localProofBodyHash,
@@ -405,11 +446,10 @@ async function validateIncomingFrameOnDraft(
     if (frameHankoError) {
       return { kind: 'return', result: accountInputValidationRejected(frameHankoError, events) };
     }
-    const creditorError = context.validateLocalCreditorRisk?.(account, validatedMachine);
-    if (creditorError) {
+    if (creditorPolicy?.kind === 'reject') {
       return {
         kind: 'return',
-        result: rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorError, events),
+        result: rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorPolicy.reason, events),
       };
     }
 
@@ -573,6 +613,7 @@ function buildIncomingAckFrameMaterial(
   const localNonce = Number(account.currentDisputeProofNonce ?? 0);
   const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
   const proofChanged =
+    !account.currentDisputeProofHanko ||
     ackProofResult.proofBodyHash.toLowerCase() !== account.currentDisputeProofBodyHash?.toLowerCase() ||
     account.currentDisputeProofProposerIsLeft !== proposerIsLeft ||
     localNonce <= Number(account.state.jNonce ?? 0) ||
@@ -901,8 +942,7 @@ const finishAccountInput = (
   session: AccountInputSession,
   result: HandleAccountInputResult,
 ): HandleAccountInputResult => {
-  if (!result.ok) {
-    if (result.disposition !== 'dispute') return result;
+  if (!result.ok && result.disposition === 'dispute') {
     // The Account leaf hashes this evidence, so the stage that owns the Account
     // writes it. A later Entity write was lost on a worker Hub: its root then
     // differed from the same frame replayed without workers.

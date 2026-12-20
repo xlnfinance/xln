@@ -519,11 +519,11 @@ fn committed_pull_close(
     }
 }
 
-/// TS `withCrossJurisdictionFillProgress` after `validateCrossJurisdictionFillProgress`
-/// for the ratio-only exact fraction `ratio / 65535`: both legs claim exactly
-/// `floor(total * ratio / 65535)`.
+/// The book and source Hub use the same TS fill-progress rule. An equal
+/// ratio may advance only when both cumulative execution amounts increase.
 pub(super) fn with_fill_progress(
     route: &mut CanonicalValue,
+    data: &CanonicalValue,
     next_seq: u64,
     ratio: u64,
     updated_at: u64,
@@ -543,8 +543,9 @@ pub(super) fn with_fill_progress(
             format!("FILL_RATIO_RANGE:{ratio}"),
         ));
     }
-    let (previous_ratio, previous_source, previous_target) = committed_fill(route, kind)?;
-    if ratio <= previous_ratio {
+    let (previous_ratio, previous_source, previous_target) =
+        super::committed_fill_amounts(route, kind)?;
+    if ratio < previous_ratio {
         return Err(committed_invalid(
             prefix,
             format!("FILL_RATIO:{previous_ratio}:{ratio}"),
@@ -557,11 +558,46 @@ pub(super) fn with_fill_progress(
     if source_total <= BigInt::from(0) || target_total <= BigInt::from(0) {
         return Err(committed_invalid(prefix, "ROUTE_AMOUNT_NON_POSITIVE"));
     }
-    let numerator = BigInt::from(ratio);
-    let denominator = BigInt::from(MAX_FILL_RATIO);
+    let executed_source = required_bigint(data, "cumulativeExecutionSourceAmount", kind)?;
+    let executed_target = required_bigint(data, "cumulativeExecutionTargetAmount", kind)?;
+    let prior_source =
+        bigint(route, "executionSourceAmount").unwrap_or_else(|| previous_source.clone());
+    let prior_target =
+        bigint(route, "executionTargetAmount").unwrap_or_else(|| previous_target.clone());
+    if executed_source <= prior_source
+        || executed_target <= prior_target
+        || executed_source > source_total
+        || executed_target > target_total
+    {
+        return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
+    }
+    let natural_ratio = super::exact_fill_ratio_to_u16(&executed_target, &target_total);
+    let natural_num = BigInt::from(natural_ratio);
+    let natural_den = BigInt::from(MAX_FILL_RATIO);
+    let stepped = natural_ratio > previous_ratio
+        && scaled_amount(&source_total, &natural_num, &natural_den) > previous_source
+        && scaled_amount(&target_total, &natural_num, &natural_den) > previous_target;
+    let expected_ratio = if stepped {
+        natural_ratio
+    } else {
+        previous_ratio
+    };
+    if ratio != expected_ratio {
+        return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
+    }
+    let sub_step = ratio == previous_ratio;
+    // An existing exact fraction need not equal its uint16 projection.
+    let (numerator, denominator) = if sub_step && field(route, "fillNumerator").is_some() {
+        (
+            required_bigint(route, "fillNumerator", kind)?,
+            required_bigint(route, "fillDenominator", kind)?,
+        )
+    } else {
+        (BigInt::from(ratio), BigInt::from(MAX_FILL_RATIO))
+    };
     let cumulative_source = scaled_amount(&source_total, &numerator, &denominator);
     let cumulative_target = scaled_amount(&target_total, &numerator, &denominator);
-    if cumulative_source <= previous_source || cumulative_target <= previous_target {
+    if !sub_step && (cumulative_source <= previous_source || cumulative_target <= previous_target) {
         return Err(committed_invalid(prefix, "NO_INCREMENTAL_AMOUNT"));
     }
     let ratio_number = number(ratio, kind, "FILL_RATIO")?;
@@ -604,44 +640,31 @@ pub(super) fn with_fill_progress(
         }),
     )?;
     set(route, "updatedAt", number(updated_at, kind, "TIMESTAMP")?)?;
-    Ok(())
-}
-
-pub(super) fn apply_execution_progress(
-    route: &mut CanonicalValue,
-    data: &CanonicalValue,
-    kind: EntityTxKind,
-) -> Result<(), EntityKernelError> {
-    let source = required_bigint(data, "cumulativeExecutionSourceAmount", kind)?;
-    let target = required_bigint(data, "cumulativeExecutionTargetAmount", kind)?;
-    let source_total = required_bigint(
-        required_field(route, "source", "cross_j_execution")?,
-        "amount",
-        kind,
-    )?;
-    let target_total = required_bigint(
-        required_field(route, "target", "cross_j_execution")?,
-        "amount",
-        kind,
-    )?;
-    if source < bigint(route, "executionSourceAmount").unwrap_or_default()
-        || target < bigint(route, "executionTargetAmount").unwrap_or_default()
-        || source > source_total
-        || target > target_total
-    {
-        return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
-    }
     set(
         route,
         "executionSourceAmount",
-        CanonicalValue::BigInt(source),
+        CanonicalValue::BigInt(executed_source),
     )?;
     set(
         route,
         "executionTargetAmount",
-        CanonicalValue::BigInt(target),
+        CanonicalValue::BigInt(executed_target),
     )?;
     Ok(())
+}
+
+pub(super) fn same_execution(
+    route: &CanonicalValue,
+    data: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<bool, EntityKernelError> {
+    let (_, claimed_source, claimed_target) = super::committed_fill_amounts(route, kind)?;
+    Ok(
+        Some(bigint(route, "executionSourceAmount").unwrap_or(claimed_source))
+            == bigint(data, "cumulativeExecutionSourceAmount")
+            && Some(bigint(route, "executionTargetAmount").unwrap_or(claimed_target))
+                == bigint(data, "cumulativeExecutionTargetAmount"),
+    )
 }
 
 /// Source-Hub view of Hub-internal fill progress (TS
@@ -710,12 +733,7 @@ pub(super) fn apply_source_hub_fill_progress(
     }
     // Equal sequence authenticates the same execution amounts, not just the
     // coarse ladder ratio. A conflicting peer retry is a typed rejection.
-    if incoming_seq == current_seq
-        && (Some(bigint(&route, "executionSourceAmount").unwrap_or_default())
-            != bigint(data, "cumulativeExecutionSourceAmount")
-            || Some(bigint(&route, "executionTargetAmount").unwrap_or_default())
-                != bigint(data, "cumulativeExecutionTargetAmount"))
-    {
+    if incoming_seq == current_seq && !same_execution(&route, data, kind)? {
         return Err(super::rejected(
             kind,
             format!("CROSS_J_EXECUTION_NOTICE_CONFLICT:{order_id}:{incoming_seq}"),
@@ -731,13 +749,13 @@ pub(super) fn apply_source_hub_fill_progress(
     } else {
         with_fill_progress(
             &mut route,
+            data,
             incoming_seq,
             ratio,
             state.timestamp,
             kind,
             "CROSS_J_FILL_PROGRESS_INVALID",
         )?;
-        apply_execution_progress(&mut route, data, kind)?;
         let (_, filled_source, filled_target) = committed_fill(&route, kind)?;
         let source_total =
             required_bigint(required_field(&route, "source", prefix)?, "amount", kind)?;

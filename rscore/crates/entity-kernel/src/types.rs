@@ -517,6 +517,8 @@ pub struct EntityStateSlice {
     pub known_accounts: KnownAccounts,
     pub paybook: PaybookState,
     pub crontab: Option<CrontabState>,
+    /// Local creditor terms and quotes survive restart outside both consensus roots.
+    pub credit: crate::CreditState,
     /// Exact committed hub configuration. Keeping the canonical value here
     /// makes restore and live commitment use the same bytes while the Entity
     /// kernel reads only the fields needed for native policy generation.
@@ -568,6 +570,7 @@ impl EntityStateSlice {
             // first frame; otherwise the first successful forwarded HTLC
             // cannot arm its secret-ACK timeout and fail-stops live H1.
             crontab: Some(CrontabState::default()),
+            credit: crate::CreditState::default(),
             hub_rebalance_config: None,
             orderbook: None,
             orderbook_metadata: None,

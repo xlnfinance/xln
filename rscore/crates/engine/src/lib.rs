@@ -12,6 +12,7 @@
 // side. Anything without a TypeScript twin says so in its own header.
 mod commitment;
 mod consensus;
+pub mod credit_policy;
 pub mod cross_j_route;
 mod crypto;
 mod dispute;

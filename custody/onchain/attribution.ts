@@ -175,6 +175,7 @@ export type VerifiedReserveDeposit = Awaited<ReturnType<typeof verifyReserveAttr
 export type RecordedReserveTransfer = Readonly<{
   eventKey: string;
   chainId: number;
+  height: number;
   depository: string;
   stackKey: string;
   payer: string;
@@ -194,11 +195,16 @@ export type RecordedReserveTransfer = Readonly<{
 export async function verifyRecordedReserveAttribution(
   recorded: RecordedReserveTransfer,
   { description, hanko }: ReserveAttribution,
-  { env, observerState, custodyEntityId, hubEntityId }: ReserveObserver & { env: EntityRuntimeContext },
+  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: EntityRuntimeContext },
 ): Promise<Readonly<{ userId: string; description: string; hanko: string }>> {
   const anchor = localAnchor(observerState);
   const receivingEntity = custodyEntityId.toLowerCase();
+  const hubs = allowedHubs(hubEntityId, hubEntityIds);
+  const hub = recorded.hubEntityId?.toLowerCase();
   if (
+    !Number.isInteger(recorded.height) ||
+    recorded.height <= 0 ||
+    anchor.height < recorded.height ||
     !isValidEntityId(receivingEntity) ||
     receivingEntity === ZeroHash ||
     observerState.entityId.toLowerCase() !== receivingEntity ||
@@ -206,7 +212,7 @@ export async function verifyRecordedReserveAttribution(
     recorded.stackKey.toLowerCase() !== anchor.stackKey.toLowerCase() ||
     recorded.chainId !== anchor.chainId ||
     recorded.depository.toLowerCase() !== anchor.depository.toLowerCase() ||
-    (recorded.kind === 'r2c' && recorded.hubEntityId?.toLowerCase() !== hubEntityId?.toLowerCase())
+    (recorded.kind === 'r2c' && (!hub || !isValidEntityId(hub) || hub === ZeroHash || hub === receivingEntity || !hubs.has(hub)))
   ) {
     throw new Error('CUSTODY_RESERVE_OBSERVER');
   }
@@ -226,7 +232,16 @@ export async function verifyRecordedReserveAttribution(
   );
   const proof = await verifyHankoForHash(hanko, digest, payer, env, { observerState, allowPreviousBoard: false });
   if (!proof.valid || proof.entityId !== payer) throw new Error('CUSTODY_RESERVE_TAG_SIGNATURE');
-  localAnchor(observerState);
+  const postAnchor = localAnchor(observerState);
+  if (
+    postAnchor.height < recorded.height ||
+    observerState.entityId.toLowerCase() !== receivingEntity ||
+    postAnchor.chainId !== anchor.chainId ||
+    postAnchor.depository.toLowerCase() !== anchor.depository.toLowerCase() ||
+    postAnchor.stackKey.toLowerCase() !== anchor.stackKey.toLowerCase()
+  ) {
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  }
   return { userId, description, hanko: hanko.toLowerCase() };
 }
 

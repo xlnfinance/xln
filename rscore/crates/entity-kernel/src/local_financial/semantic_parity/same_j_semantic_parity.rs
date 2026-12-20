@@ -81,6 +81,7 @@ fn account_view() -> LocalAccountFinancialView {
         settlement_auto_approvable: None,
         queued_debits: Default::default(),
         settlement_execution: Err("fixture has no settlement".into()),
+        auto_rebalance: Vec::new(),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
@@ -503,5 +504,154 @@ fn same_j_financial_entity_projections_match_typescript() {
             "{} complete ordered runtime effect payloads",
             expected.name
         );
+    }
+}
+
+#[test]
+fn credit_policy_configures_known_peers_only_and_is_restored_without_bilateral_effects() {
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V, TokenUsdAnchor};
+    let command = crate::CanonicalEntityTx::from_frame_projection(
+        crate::EntityTxKind::SetAccountCreditPolicy,
+        V::Object(vec![
+            ("counterpartyEntityId".into(), V::String(PEER.into())),
+            (
+                "usdCreditLimitMinor".into(),
+                V::BigInt(50_000_000_000u64.into()),
+            ),
+            (
+                "maxRebalanceFeeBps".into(),
+                V::Number(CanonicalNumber::from_u16(0)),
+            ),
+            (
+                "tokenHardLimits".into(),
+                V::Object(vec![("2".into(), V::BigInt(0.into()))]),
+            ),
+        ]),
+    )
+    .unwrap();
+    let decoded = decode_local_entity_financial_tx(&command).unwrap().unwrap();
+    let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+        token_id: 1,
+        decimals: 6,
+        usd_micros: 1_000_000,
+    }]);
+    for known in [false, true] {
+        let mut owner = state(known);
+        let result = apply_local_entity_financial_txs(
+            &mut owner,
+            &mut PaybookChanges::default(),
+            vec![decoded.clone()],
+            &DeterministicContext::hlt_default(),
+            &BTreeMap::new(),
+            None,
+            &anchors,
+            None,
+        );
+        if !known {
+            assert!(result.is_err());
+            assert_eq!(owner.credit, crate::CreditState::default());
+            continue;
+        }
+        let result = result.unwrap();
+        assert!(result.account_txs.is_empty() && result.envelope_mutations.is_empty());
+        let [policies, times, quotes] = owner.credit.storage_fields();
+        let restored =
+            crate::CreditState::from_storage(policies.as_ref(), times.as_ref(), quotes.as_ref())
+                .unwrap();
+        assert_eq!(restored, owner.credit);
+        let contexts = restored.contexts(&owner, &anchors).unwrap();
+        let peer = &contexts[&AccountId::from_bytes([0x22; 32])];
+        assert_eq!(
+            peer.policy.usd_limit_minor,
+            Some(BigInt::from(50_000_000_000u64))
+        );
+        assert_eq!(peer.policy.token_hard_limits[&2], BigInt::ZERO);
+        assert_eq!(peer.policy.max_rebalance_fee_bps, 0);
+        assert_eq!(peer.timestamp, owner.timestamp);
+    }
+}
+
+#[test]
+fn user_fee_opt_in_requests_once_and_hubs_never_request() {
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V};
+    let command = |bps: u16| LocalEntityFinancialTx::SetAccountCreditPolicy {
+        counterparty: PEER.into(),
+        data: V::Object(vec![
+            ("usdCreditLimitMinor".into(), V::Null),
+            (
+                "maxRebalanceFeeBps".into(),
+                V::Number(CanonicalNumber::from_u16(bps)),
+            ),
+        ]),
+    };
+    let candidate = xln_rscore_engine::credit_policy::RebalanceCandidate {
+        token_id: token(1),
+        amount: 500.into(),
+        fee: 1.into(),
+        policy_version: 1,
+        shadow: None,
+    };
+    let shadow = |soft: u32| {
+        LocalEntityFinancialTx::SetRebalancePolicy(SetRebalancePolicyEntityTx {
+            counterparty_entity_id: PEER.into(),
+            token_id: token(1),
+            r2c_request_soft_limit: soft.into(),
+            hard_limit: 10_000.into(),
+            max_acceptable_fee: 1.into(),
+        })
+    };
+    let apply = |owner: &mut EntityStateSlice, view: &LocalAccountFinancialView, txs| {
+        apply_local_entity_financial_txs(
+            owner,
+            &mut PaybookChanges::default(),
+            txs,
+            &DeterministicContext::hlt_default(),
+            &BTreeMap::from([(PEER.to_owned(), view.clone())]),
+            None,
+            &crate::EntityTokenUsdAnchors::empty(),
+            None,
+        )
+        .unwrap()
+    };
+    for commands in [
+        vec![shadow(500), command(21)],
+        vec![command(21), shadow(500)],
+    ] {
+        let mut owner = state(true);
+        let mut view = account_view();
+        view.auto_rebalance.push(candidate.clone());
+        apply(&mut owner, &view, vec![command(0)]);
+        let result = apply(&mut owner, &view, commands);
+        assert_eq!(result.account_txs.len(), 1);
+        assert_eq!(result.wake_targets, vec![OWNER.to_owned()]);
+    }
+    for (hub, staged, expected) in [(false, false, 1), (true, false, 0), (false, true, 0)] {
+        let mut owner = state(true);
+        owner.hub_rebalance_config = hub.then(|| V::Object(Vec::new()));
+        let mut view = account_view();
+        view.auto_rebalance.push(candidate.clone());
+        let blocked = apply(&mut owner, &view, vec![command(0), shadow(500)]);
+        assert!(blocked.account_txs.is_empty());
+        blocked.envelope_mutations[0].1.project(&mut view);
+        let expected_tx = view.auto_rebalance[0].request(21, None).unwrap().unwrap();
+        if staged {
+            view.stage(&expected_tx);
+        }
+        let off = apply(&mut owner, &view, vec![command(20)]);
+        assert!(off.account_txs.is_empty() && off.wake_targets.is_empty());
+        let restricted = apply(&mut owner, &view, vec![shadow(501), command(21)]);
+        assert!(restricted.account_txs.is_empty());
+        restricted.envelope_mutations[0].1.project(&mut view);
+        let on = apply(
+            &mut owner,
+            &view,
+            vec![command(21), shadow(500), command(21)],
+        );
+        assert_eq!(on.account_txs.len(), expected);
+        assert_eq!(on.wake_targets.len(), expected);
+        if expected == 1 {
+            assert_eq!(on.account_txs, vec![(PEER.into(), expected_tx)]);
+            assert_eq!(on.wake_targets, vec![OWNER.to_owned()]);
+        }
     }
 }

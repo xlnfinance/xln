@@ -37,7 +37,7 @@ test(
     const save = form.getByRole('button', { name: 'Save limits' });
     await edit.click();
     await expect(usd).toHaveValue('50000');
-    await expect(fee).toHaveValue('0.5');
+    await expect(fee).toHaveValue('0');
     await usd.fill('75');
     await fee.fill('0.25');
     await form.locator('summary').click();

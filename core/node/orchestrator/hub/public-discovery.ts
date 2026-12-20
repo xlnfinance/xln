@@ -2,6 +2,7 @@ import { normalizeRuntimeKey, type RelayStore } from '../../network/relay/store'
 import { compareStableText } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
 import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-config';
+import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
 
@@ -44,6 +45,15 @@ type RawHubJurisdiction = {
   entityRegistryAddress?: string | undefined;
 };
 
+const hubStackId = (jurisdiction: PublicHubJurisdiction | RawHubJurisdiction | undefined): string => {
+  if (!jurisdiction || jurisdiction.chainId === undefined || !jurisdiction.depositoryAddress) return '';
+  const stackId = getJurisdictionStackId({
+    chainId: jurisdiction.chainId,
+    depositoryAddress: jurisdiction.depositoryAddress,
+  });
+  return parseJurisdictionStackIdentity(stackId) ? stackId : '';
+};
+
 const buildJurisdictionMetadata = (jurisdiction: RawHubJurisdiction | undefined): { jurisdiction?: PublicHubJurisdiction } => {
   const name = String(jurisdiction?.name || '').trim();
   if (!name) return {};
@@ -55,6 +65,94 @@ const buildJurisdictionMetadata = (jurisdiction: RawHubJurisdiction | undefined)
       ...(jurisdiction?.entityRegistryAddress ? { entityRegistryAddress: jurisdiction.entityRegistryAddress } : {}),
     },
   };
+};
+
+const collectOperatorHubs = (
+  hubChildren: HubChild[],
+  relayStore: RelayStore,
+  defaultJurisdiction: PublicHubJurisdiction | null,
+  serverTime: number,
+): PublicHubDiscoveryHub[] =>
+  hubChildren.flatMap((child) => {
+    const entityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim();
+    const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '').trim();
+    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
+    const apiReachable = Boolean(child.lastInfo || child.lastHealth);
+    const online =
+      child.proc?.exitCode === null
+      && apiReachable
+      && Boolean(normalizedRuntimeId)
+      && (relayStore.clients.has(normalizedRuntimeId) || Boolean(directWsUrl));
+    const hubEntities = child.lastInfo?.hubEntities?.length
+      ? child.lastInfo.hubEntities
+      : [{
+        entityId,
+        name: child.name,
+        jurisdictionName: defaultJurisdiction?.name || '',
+        ...(defaultJurisdiction?.chainId !== undefined ? { chainId: defaultJurisdiction.chainId } : {}),
+        ...(defaultJurisdiction?.depositoryAddress ? { depositoryAddress: defaultJurisdiction.depositoryAddress } : {}),
+        ...(defaultJurisdiction?.entityRegistryAddress ? { entityRegistryAddress: defaultJurisdiction.entityRegistryAddress } : {}),
+      }];
+    return hubEntities
+      .map((entry) => {
+        const entryEntityId = String(entry?.entityId || '').trim();
+        if (!entryEntityId || entry?.isHub === false) return null;
+        return {
+          entityId: entryEntityId,
+          runtimeId: runtimeId || null,
+          name: String(entry?.name || child.name || entryEntityId).trim(),
+          bio: null,
+          website: null,
+          wsUrl: directWsUrl || null,
+          publicAccounts: [] as [],
+          metadata: {
+            isHub: true as const,
+            ...buildJurisdictionMetadata({
+              name: entry?.jurisdictionName,
+              chainId: entry.chainId,
+              depositoryAddress: entry.depositoryAddress,
+              entityRegistryAddress: entry.entityRegistryAddress,
+            }),
+          },
+          lastUpdated: serverTime,
+          online,
+          roleSource: 'operator-config' as const,
+        };
+      })
+      .filter((hub): hub is NonNullable<typeof hub> => Boolean(hub));
+  });
+
+const attachOfflineHubRouting = (
+  hubsByKey: Map<string, PublicHubDiscoveryHub>,
+  relayStore: RelayStore,
+  operatorIds: ReadonlySet<string>,
+  operatorRuntimeByStackKey: ReadonlyMap<string, string>,
+): void => {
+  const online = new Set(
+    [...hubsByKey.values()]
+      .filter(hub => hub.online && (hub.roleSource === 'operator-config' || !operatorIds.has(hub.entityId.trim().toLowerCase())))
+      .map(hub => hub.entityId.trim().toLowerCase()),
+  );
+  const profiles = Array.from(relayStore.gossipProfiles.values(), entry => entry.profile).filter(profile => {
+    if (profile?.metadata?.isHub !== true) return false;
+    const id = String(profile.entityId || '').trim().toLowerCase();
+    if (!operatorIds.has(id)) return true;
+    const normalizedJurisdiction = buildJurisdictionMetadata(profile.metadata?.jurisdiction as RawHubJurisdiction | undefined).jurisdiction;
+    const stack = hubStackId(normalizedJurisdiction);
+    const expectedRuntime = stack ? operatorRuntimeByStackKey.get(`${id}@${stack}`) : undefined;
+    return Boolean(expectedRuntime && normalizeRuntimeKey(profile.runtimeId) === expectedRuntime);
+  });
+  const reach = hubReach(profiles, online, HUB_MESH_TOKEN_ID, operatorIds);
+  for (const hub of hubsByKey.values()) {
+    const id = hub.entityId.trim().toLowerCase();
+    if (operatorIds.has(id) && hub.roleSource !== 'operator-config') continue;
+    const facts = reach.get(id);
+    if (facts) hub.routing = {
+      tokenId: HUB_MESH_TOKEN_ID, peers: facts.peers, reachable: facts.reachable,
+      outCapacity: facts.outCapacity.toString(), recommended: facts.recommended,
+    };
+  }
 };
 
 export const buildPublicHubDiscoveryPayload = (input: {
@@ -71,78 +169,51 @@ export const buildPublicHubDiscoveryPayload = (input: {
 } => {
   const { hubChildren, relayStore, defaultJurisdiction } = input;
   const serverTime = input.serverTime ?? Date.now();
-  const hubsByEntityId = new Map<string, PublicHubDiscoveryHub>();
+  const hubsByKey = new Map<string, PublicHubDiscoveryHub>();
+  let operatorIds = new Set<string>();
+  let operatorStackKeys = new Set<string>();
   const addHub = (hub: PublicHubDiscoveryHub): void => {
-    const key = String(hub.entityId || '').trim().toLowerCase();
-    if (!key || (!hub.online && !input.includeOffline)) return;
-    const existing = hubsByEntityId.get(key);
+    const id = String(hub.entityId || '').trim().toLowerCase();
+    if (!id || (!hub.online && !input.includeOffline)) return;
+    const stack = hubStackId(hub.metadata.jurisdiction);
+    // Operator HubChild owns its own (entityId, stack) slot and stackless id even when offline.
+    if (
+      hub.roleSource !== 'operator-config' &&
+      ((!stack && operatorIds.has(id)) || (stack && operatorStackKeys.has(`${id}@${stack}`)))
+    ) {
+      return;
+    }
+    const key = stack ? `${id}@${stack}` : id;
+    const existing = hubsByKey.get(key);
+    if (existing?.roleSource === 'operator-config' && hub.roleSource !== 'operator-config') return;
     if (!existing || (hub.online && !existing.online) ||
         (hub.online === existing.online && hub.metadata.jurisdiction && !existing.metadata.jurisdiction)) {
-      hubsByEntityId.set(key, hub);
+      hubsByKey.set(key, hub);
     }
   };
 
-  const operatorHubs = hubChildren
-    .flatMap((child) => {
-      const entityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim();
-      const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '').trim();
-      const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
-      const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
-      const apiReachable = Boolean(child.lastInfo || child.lastHealth);
-      const online =
-        child.proc?.exitCode === null
-        && apiReachable
-        && Boolean(normalizedRuntimeId)
-        && (relayStore.clients.has(normalizedRuntimeId) || Boolean(directWsUrl));
-      const hubEntities = child.lastInfo?.hubEntities?.length
-        ? child.lastInfo.hubEntities
-        : [{
-          entityId,
-          name: child.name,
-          jurisdictionName: defaultJurisdiction?.name || '',
-          ...(defaultJurisdiction?.chainId !== undefined ? { chainId: defaultJurisdiction.chainId } : {}),
-          ...(defaultJurisdiction?.depositoryAddress ? { depositoryAddress: defaultJurisdiction.depositoryAddress } : {}),
-          ...(defaultJurisdiction?.entityRegistryAddress ? { entityRegistryAddress: defaultJurisdiction.entityRegistryAddress } : {}),
-        }];
-      return hubEntities
-        .map((entry) => {
-          const entryEntityId = String(entry?.entityId || '').trim();
-          if (!entryEntityId) return null;
-          return {
-            entityId: entryEntityId,
-            runtimeId: runtimeId || null,
-            name: String(entry?.name || child.name || entryEntityId).trim(),
-            bio: null,
-            website: null,
-            wsUrl: directWsUrl || null,
-            publicAccounts: [] as [],
-            metadata: {
-              isHub: true as const,
-              ...buildJurisdictionMetadata({
-                name: entry?.jurisdictionName,
-                chainId: entry.chainId,
-                depositoryAddress: entry.depositoryAddress,
-                entityRegistryAddress: entry.entityRegistryAddress,
-              }),
-            },
-            lastUpdated: serverTime,
-            online,
-            roleSource: 'operator-config' as const,
-          };
-        })
-        .filter((hub): hub is NonNullable<typeof hub> => Boolean(hub));
-    });
-  const operatorIds = new Set(operatorHubs.map(hub => hub.entityId.toLowerCase()));
+  const operatorHubs = collectOperatorHubs(hubChildren, relayStore, defaultJurisdiction, serverTime);
+  operatorIds = new Set(operatorHubs.map(hub => hub.entityId.trim().toLowerCase()));
+  const operatorRuntimeByStackKey = new Map<string, string>();
+  for (const hub of operatorHubs) {
+    const id = hub.entityId.trim().toLowerCase();
+    const stack = hubStackId(hub.metadata.jurisdiction);
+    const runtime = normalizeRuntimeKey(hub.runtimeId);
+    if (id && stack) operatorRuntimeByStackKey.set(`${id}@${stack}`, runtime);
+  }
+  operatorStackKeys = new Set(operatorRuntimeByStackKey.keys());
   operatorHubs.forEach(addHub);
 
   for (const entry of relayStore.gossipProfiles.values()) {
     const profile = entry.profile;
     if (profile?.metadata?.isHub !== true) continue;
+    const profileId = String(profile.entityId || '').trim().toLowerCase();
+    if (!profileId) continue;
     const runtimeId = normalizeRuntimeKey(profile.runtimeId);
     const online = Boolean(runtimeId && relayStore.clients.has(runtimeId));
     const jurisdiction = profile.metadata?.jurisdiction as RawHubJurisdiction | undefined;
     addHub({
-      entityId: profile.entityId,
+      entityId: String(profile.entityId || '').trim(),
       runtimeId: runtimeId || profile.runtimeId || null,
       name: String(profile.metadata.hubName || profile.name || profile.entityId).trim(),
       bio: null,
@@ -155,23 +226,16 @@ export const buildPublicHubDiscoveryPayload = (input: {
       },
       lastUpdated: Number(profile.lastUpdated || entry.timestamp || serverTime),
       online,
-      roleSource: operatorIds.has(profile.entityId.toLowerCase()) ? 'operator-config' : 'verified-gossip-profile',
+      // Gossip never grants operator-config authority; HubChild is the sole source.
+      roleSource: 'verified-gossip-profile',
     });
   }
 
   if (input.includeOffline) {
-    const online = new Set([...hubsByEntityId].filter(([, hub]) => hub.online).map(([id]) => id));
-    const profiles = Array.from(relayStore.gossipProfiles.values(), entry => entry.profile);
-    for (const [id, facts] of hubReach(profiles, online, HUB_MESH_TOKEN_ID, operatorIds)) {
-      const hub = hubsByEntityId.get(id);
-      if (hub) hub.routing = {
-        tokenId: HUB_MESH_TOKEN_ID, peers: facts.peers, reachable: facts.reachable,
-        outCapacity: facts.outCapacity.toString(), recommended: facts.recommended,
-      };
-    }
+    attachOfflineHubRouting(hubsByKey, relayStore, operatorIds, operatorRuntimeByStackKey);
   }
   // Anyone may publish a hub under any name, so the operator's own come first.
-  const hubs = Array.from(hubsByEntityId.values())
+  const hubs = Array.from(hubsByKey.values())
     .sort((left, right) =>
       Number(right.roleSource === 'operator-config') - Number(left.roleSource === 'operator-config') ||
       compareStableText(String(left.metadata.jurisdiction?.name || ''), String(right.metadata.jurisdiction?.name || '')) ||
@@ -284,20 +348,21 @@ export const getDebugEntityEntries = (input: {
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;
+      const entryIsHub = entry?.isHub !== false;
       const key = entityId.toLowerCase();
       const existing = entities.get(key);
       entities.set(key, {
         entityId,
         runtimeId: normalizedRuntimeId || runtimeId || existing?.runtimeId,
         name: String(entry?.name || existing?.name || child.name || entityId).trim(),
-        isHub: true,
+        isHub: entryIsHub,
         online: existing?.online === true || online,
         lastUpdated: Math.max(existing?.lastUpdated || 0, serverTime),
         accounts: existing?.accounts || [],
         publicAccounts: existing?.publicAccounts || [],
         metadata: {
           ...(existing?.metadata || {}),
-          isHub: true,
+          isHub: entryIsHub,
           ...buildJurisdictionMetadata({
             name: entry?.jurisdictionName,
             chainId: entry?.chainId,

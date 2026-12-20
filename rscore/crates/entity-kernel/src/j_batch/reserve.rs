@@ -187,17 +187,26 @@ fn index_debt_queues(
         if !tokens.contains(&token_id) {
             continue;
         }
-        by_token
+        if by_token
             .entry(token_id)
             .or_default()
-            .entry(entry.current_debt_index)
-            .or_insert(DebtSlot {
-                creditor: entry.creditor.to_ascii_lowercase(),
-                created_seq: entry.created_seq.clone(),
-                remaining_amount: entry.remaining_amount.clone(),
-            });
+            .insert(
+                entry.current_debt_index,
+                DebtSlot {
+                    creditor: entry.creditor.to_ascii_lowercase(),
+                    created_seq: entry.created_seq.clone(),
+                    remaining_amount: entry.remaining_amount.clone(),
+                },
+            )
+            .is_some()
+        {
+            incomplete.insert(token_id);
+        }
     }
     for &token_id in tokens {
+        if incomplete.contains(&token_id) {
+            continue;
+        }
         let slots = by_token.remove(&token_id).unwrap_or_default();
         let total: BigInt = slots
             .values()
@@ -261,6 +270,8 @@ fn sweep(
     let paid = if let Some(queue) = queues.get_mut(&token_id) {
         sweep_queue(queue, &reserve)
     } else if incomplete.contains(&token_id) {
+        // Fail-closed: leaving full `outgoing_debt_by_token` intact ensures `spendable()`
+        // subtracts the entire debt from reserves AND disables debt-free flash spending.
         BigInt::from(0)
     } else {
         reserve.clone().min(debt.clone())

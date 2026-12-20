@@ -293,6 +293,27 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 &mut events,
                 &mut envelope_mutations,
             )?,
+            LocalEntityFinancialTx::SetAccountCreditPolicy { counterparty, data } => {
+                if !state.known_accounts.contains(&counterparty) {
+                    return Err(EntityKernelError::local(
+                        "setAccountCreditPolicy",
+                        "ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING",
+                    ));
+                }
+                let max_fee_bps = state
+                    .credit
+                    .configure(&counterparty, &data, state.timestamp, usd_anchors)
+                    .map_err(|detail| EntityKernelError::local("setAccountCreditPolicy", detail))?;
+                recheck_auto_rebalance(
+                    state,
+                    &counterparty,
+                    max_fee_bps,
+                    account_views,
+                    &envelope_mutations,
+                    &mut account_txs,
+                    &mut wake_targets,
+                )?;
+            }
             LocalEntityFinancialTx::SetRebalancePolicy(tx) => {
                 if state.known_accounts.contains(&tx.counterparty_entity_id) {
                     let policy = xln_rscore_protocol::CanonicalValue::Object(vec![
@@ -309,13 +330,27 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                             xln_rscore_protocol::CanonicalValue::BigInt(tx.max_acceptable_fee),
                         ),
                     ]);
+                    let peer = tx.counterparty_entity_id;
                     envelope_mutations.push((
-                        tx.counterparty_entity_id,
+                        peer.clone(),
                         AccountEnvelopeMutation::SetRebalancePolicy {
                             token_id: u32::from(tx.token_id.get()),
                             policy,
                         },
                     ));
+                    let max_fee_bps = state
+                        .credit
+                        .max_rebalance_fee_bps(&peer)
+                        .map_err(EntityKernelError::output)?;
+                    recheck_auto_rebalance(
+                        state,
+                        &peer,
+                        max_fee_bps,
+                        account_views,
+                        &envelope_mutations,
+                        &mut account_txs,
+                        &mut wake_targets,
+                    )?;
                 }
             }
             LocalEntityFinancialTx::SettleApprove(tx) => {
@@ -354,3 +389,49 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
 }
 
 pub(crate) use settlement::apply_committed_settlement_followup;
+
+fn recheck_auto_rebalance(
+    state: &EntityStateSlice,
+    peer: &str,
+    max_fee_bps: u16,
+    views: &BTreeMap<String, LocalAccountFinancialView>,
+    mutations: &[(String, AccountEnvelopeMutation)],
+    queued: &mut Vec<(String, AccountTx)>,
+    wake_targets: &mut Vec<String>,
+) -> Result<(), EntityKernelError> {
+    if state.hub_rebalance_config.is_some() || max_fee_bps == 0 {
+        return Ok(());
+    }
+    let Some(view) = views.get(peer) else {
+        return Ok(());
+    };
+    for candidate in &view.auto_rebalance {
+        let same_token = |tx: &AccountTx| matches!(tx, AccountTx::RequestCollateral { token_id, .. } if *token_id == candidate.token_id);
+        if view.staged.iter().any(same_token)
+            || queued
+                .iter()
+                .any(|(other, tx)| other == peer && same_token(tx))
+        {
+            continue;
+        }
+        let updated = mutations
+            .iter()
+            .rev()
+            .find_map(|(other, mutation)| match mutation {
+                AccountEnvelopeMutation::SetRebalancePolicy { token_id, policy }
+                    if other == peer && *token_id == u32::from(candidate.token_id.get()) =>
+                {
+                    Some(policy)
+                }
+                _ => None,
+            });
+        if let Some(request) = candidate
+            .request(max_fee_bps, updated)
+            .map_err(|error| EntityKernelError::output(error.to_string()))?
+        {
+            queued.push((peer.to_owned(), request));
+            wake_targets.push(state.entity_id.clone());
+        }
+    }
+    Ok(())
+}

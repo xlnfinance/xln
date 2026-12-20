@@ -1,3 +1,5 @@
+import { decodeUsdReferenceTokens } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { verifyUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { deriveManagedEntityIdentity } from '../daemon-control';
 import { assertRustEngineSingleSignerBoard } from './hub-engine-plan';
 import { canonicalEntitySeed } from '../../../runtime/registration/entity-creation';
@@ -44,8 +46,15 @@ const resolveRpcUrl = (raw: unknown, rpcUrls: Readonly<Record<number, string>>):
   return resolved;
 };
 
-export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<string, unknown> => {
+export const buildRustHubGenesisConfig = (input: RustHubGenesisInput) =>
+  buildRustNodeGenesisConfig({ ...input, role: 'hub' });
+
+export const buildRustNodeGenesisConfig = (input: RustHubGenesisInput & { role: 'hub' | 'user' }) => {
   const name = input.name.trim();
+  if (input.role !== 'hub' && input.role !== 'user') throw new Error('RUST_NODE_ROLE_INVALID');
+  const isHub = input.role === 'hub';
+  // The native CLI reserves H1 for its managed hub API.
+  if (!isHub && name.toUpperCase() === 'H1') throw new Error('RUST_NODE_RESERVED_HUB_NAME');
   if (!name || new TextEncoder().encode(name).byteLength > 256) {
     throw new Error('RUST_HUB_GENESIS_NAME_INVALID');
   }
@@ -65,16 +74,24 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
   if (!primary) throw new Error('RUST_HUB_GENESIS_PRIMARY_JURISDICTION_MISSING');
 
   const selected = input.primaryJurisdictionOnly ? [primary] : configured;
+  const references = new Map<string, ReturnType<typeof verifyUsdReferenceTokens>>();
   const jReplicas = selected.map(([key, value], index) => {
     const name = String(value.name || key).trim();
     if (!name) throw new Error(`RUST_HUB_GENESIS_JURISDICTION_NAME:${key}`);
     const chainId = requireSafePositive(value.chainId, `RUST_HUB_GENESIS_CHAIN_ID:${key}`);
     const blockTimeMs = requireSafePositive(value['blockTimeMs'], `RUST_HUB_GENESIS_BLOCK_TIME:${key}`);
     const contracts = requireBoundaryRecord(value.contracts, `RUST_HUB_GENESIS_CONTRACTS:${key}`);
-    const tokenRegistry = requirePersistedTokenRegistry(
+    const registry = requirePersistedTokenRegistry(
       value['tokenRegistry'],
       `RUST_HUB_GENESIS_TOKEN_REGISTRY:${key}`,
-    ).map(token => ({
+    );
+    // A token symbol alone is never an authority for a reference price.
+    const rows = value['tokens'] === undefined ? [] : verifyUsdReferenceTokens(
+      decodeUsdReferenceTokens(value['tokens'], `RUST_HUB_GENESIS_REFERENCES:${key}`),
+      registry.map(token => ({ ...token, externalTokenId: BigInt(token.externalTokenId) })),
+    );
+    if (rows.length) references.set(key, rows);
+    const tokenRegistry = registry.map(token => ({
       ...token,
       externalTokenId: { __xlnType: 'BigInt', value: token.externalTokenId },
     }));
@@ -115,6 +132,7 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
   // sovereign Entity whose quote authority and bootstrap peers were excluded.
   const owned = [primary, ...selected.filter(([key]) => key !== primaryKey)];
   const entities = owned.map(([key, value]) => {
+    const usdReferenceTokens = references.get(key);
     const jurisdictionName = String(value.name || key).trim();
     const signerLabel = key === primaryKey ? input.signerLabel : `${input.signerLabel}:${jurisdictionName}`;
     const identity = deriveManagedEntityIdentity({ name, seed: input.seed, signerLabel });
@@ -125,6 +143,7 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
       signerLabel,
       entityAuthorityJurisdiction: {
         name: jurisdictionName,
+        ...(usdReferenceTokens ? { usdReferenceTokens } : {}),
         address: resolveRpcUrl(value.rpc, input.rpcUrls),
         chainId: requireSafePositive(value.chainId, `RUST_HUB_GENESIS_CHAIN_ID:${key}`),
         depositoryAddress: requireAddress(contracts['depository'], `RUST_HUB_GENESIS_DEPOSITORY:${key}`),
@@ -133,9 +152,9 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
       },
       entityProfile: {
         name,
-        isHub: true,
-        entityKind: 'protocol',
-        sectors: ['finance', 'infrastructure'],
+        isHub,
+        entityKind: isHub ? 'protocol' : 'person',
+        sectors: isHub ? ['finance', 'infrastructure'] : [],
         avatar: '',
         bio: '',
         website: '',

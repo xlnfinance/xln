@@ -152,31 +152,32 @@ const enqueueTipRewind = (
   session: RpcWatcherSession,
   activeEnv: RuntimeReplica,
   services: RpcWatcherServices,
-  canonicalTipHash: string,
-  expectedTipHash: string,
+  conflictingHeight: number,
+  canonicalConflictHash: string,
+  expectedConflictHash: string,
   mismatchingReplicaKeys: string[],
   relevantLastFinalizedHeights: number[],
   emitWatcherDebug: EmitWatcherDebug,
 ): void => {
   session.pendingRewindReplicaKeys = enqueueJHistoryRewindForReplicaKeys(
     activeEnv,
-    session.lastSyncedBlock,
-    canonicalTipHash,
+    conflictingHeight,
+    canonicalConflictHash,
     mismatchingReplicaKeys,
     services.depositoryAddress,
     services.chainId,
   );
   if (session.pendingRewindReplicaKeys.length === 0) {
-    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${session.lastSyncedBlock}`);
+    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${conflictingHeight}`);
   }
   session.pendingBlocks.clear();
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   session.lastSyncedBlock = Math.max(0, Math.min(...relevantLastFinalizedHeights));
   emitWatcherDebug({
     event: 'j_watch_reorg_rewind_enqueued',
-    conflictingHeight: session.lastSyncedBlock,
-    expectedBlockHash: expectedTipHash,
-    canonicalBlockHash: canonicalTipHash,
+    conflictingHeight,
+    expectedBlockHash: expectedConflictHash,
+    canonicalBlockHash: canonicalConflictHash,
     rewindToHeight: session.lastSyncedBlock,
     replicaCount: session.pendingRewindReplicaKeys.length,
   });
@@ -694,14 +695,56 @@ const reconcileAuditedCanonicalTip = async (
   if (mismatchingReplicaKeys.length === 0) {
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${session.lastSyncedBlock}`);
   }
+  const relevantFinalizedHeights = audit.relevantReplicas.map(replica => Number(replica.state.lastFinalizedJHeight || 0));
+  const minFinalizedHeight = Math.max(0, Math.min(...relevantFinalizedHeights));
+  const expectedByHeight = new Map<number, string>();
+  const mismatchingReplicas = audit.relevantReplicaEntries.filter(([replicaKey]) => mismatchingReplicaKeys.includes(replicaKey));
+  for (const [, replica] of mismatchingReplicas) {
+    for (const [height, hash] of replica.jHistory?.blockHashes.entries() ?? []) {
+      if (height > minFinalizedHeight && height < session.lastSyncedBlock && hash) {
+        expectedByHeight.set(height, hash.toLowerCase());
+      }
+    }
+    for (const attestation of replica.jPrefixRound?.attestations.values() ?? []) {
+      for (const header of attestation.headers) {
+        if (header.jHeight > minFinalizedHeight && header.jHeight < session.lastSyncedBlock && header.jBlockHash) {
+          expectedByHeight.set(header.jHeight, header.jBlockHash.toLowerCase());
+        }
+      }
+    }
+  }
+  let conflictingHeight = session.lastSyncedBlock;
+  let canonicalConflictHash = canonicalTipHash;
+  let expectedConflictHash = expectedTipHash;
+  const probeHeights = [...expectedByHeight.keys()].sort((left, right) => left - right);
+  if (probeHeights.length > 0) {
+    const missingProbeHeights = probeHeights.filter(height => !canonicalHeaders.has(height));
+    const probeCanonical = new Map<number, string>(canonicalHeaders);
+    if (missingProbeHeights.length > 0) {
+      for (const header of await services.readBlockHeaders(missingProbeHeights)) {
+        probeCanonical.set(header.jHeight, header.jBlockHash);
+      }
+    }
+    for (const height of probeHeights) {
+      const canonicalAtHeight = probeCanonical.get(height);
+      const expectedAtHeight = expectedByHeight.get(height);
+      if (canonicalAtHeight && expectedAtHeight && canonicalAtHeight.toLowerCase() !== expectedAtHeight) {
+        conflictingHeight = height;
+        canonicalConflictHash = canonicalAtHeight;
+        expectedConflictHash = expectedAtHeight;
+        break;
+      }
+    }
+  }
   enqueueTipRewind(
     session,
     activeEnv,
     services,
-    canonicalTipHash,
-    expectedTipHash,
+    conflictingHeight,
+    canonicalConflictHash,
+    expectedConflictHash,
     mismatchingReplicaKeys,
-    audit.relevantReplicas.map(replica => Number(replica.state.lastFinalizedJHeight || 0)),
+    relevantFinalizedHeights,
     emitWatcherDebug,
   );
   return true;

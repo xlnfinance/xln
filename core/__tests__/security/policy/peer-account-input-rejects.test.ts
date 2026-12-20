@@ -164,11 +164,13 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     await expectTypedFrameRejection(account, crossOffer(route), 'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH');
   });
 
-  test('dispute Hanko: a standalone witness that exhausts the shared nonce is rejected before storage', async () => {
+  test.each([
+    { proofNonce: Number.MAX_SAFE_INTEGER - 1, reason: 'DISPUTE_HANKO_SHAPE_INVALID' },
+    { proofNonce: Number.MAX_SAFE_INTEGER - 2, reason: 'DISPUTE_HANKO_NONCE_SKIPS_AHEAD' },
+  ])('dispute Hanko: reject a standalone witness before storage ($reason)', async ({ proofNonce, reason }) => {
     const account = makeAccount(SELF, PEER);
     const body = `0x${'11'.repeat(32)}`;
     account.currentDisputeProofBodyHash = body;
-    const proofNonce = Number.MAX_SAFE_INTEGER - 1;
     const before = safeStringify(account);
     const result = await applyAccountInput(trustingContext('peer-exhausted-dispute'), account, {
       kind: 'dispute',
@@ -186,7 +188,7 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
       },
     });
     expect(accountInputPeerRejectionCode(result)).toBe('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID');
-    expect(accountInputFailureMessage(result)).toContain('DISPUTE_HANKO_NONCE_SKIPS_AHEAD');
+    expect(accountInputFailureMessage(result)).toContain(reason);
     expect(account.counterpartyDisputeProofNonce).toBeUndefined();
     expect(safeStringify(account)).toBe(before);
   });

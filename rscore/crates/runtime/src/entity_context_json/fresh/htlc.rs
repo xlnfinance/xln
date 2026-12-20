@@ -216,8 +216,14 @@ fn valid_direct_payment_reservation(
     if tx.route.is_empty() || tx.route.len() > 100 {
         return None;
     }
-    if tx.route.first().map(String::as_str) != Some(state_entity_id)
-        || tx.route.last() != Some(&tx.target_entity_id)
+    if !tx
+        .route
+        .first()
+        .is_some_and(|hop| hop.eq_ignore_ascii_case(state_entity_id))
+        || !tx
+            .route
+            .last()
+            .is_some_and(|hop| hop.eq_ignore_ascii_case(&tx.target_entity_id))
     {
         return None;
     }
@@ -228,20 +234,23 @@ fn valid_direct_payment_reservation(
         DeliveryMode::Trusted => {
             let gateway = tx.route.get(1)?;
             if tx.route.len() != 3
-                || tx.trusted_gateway_entity_id.as_ref() != Some(gateway)
-                || gateway == state_entity_id
-                || gateway == &tx.target_entity_id
+                || !tx
+                    .trusted_gateway_entity_id
+                    .as_ref()
+                    .is_some_and(|expected| expected.eq_ignore_ascii_case(gateway))
+                || gateway.eq_ignore_ascii_case(state_entity_id)
+                || gateway.eq_ignore_ascii_case(&tx.target_entity_id)
             {
                 return None;
             }
         }
         DeliveryMode::Direct => {}
     }
-    let next_hop = tx.route.get(1)?;
-    if !known_accounts.contains(next_hop) {
+    let next_hop = tx.route.get(1)?.to_ascii_lowercase();
+    if !known_accounts.contains(&next_hop) {
         return None;
     }
-    Some((next_hop.clone(), tx.token_id.get(), tx.amount.clone()))
+    Some((next_hop, tx.token_id.get(), tx.amount.clone()))
 }
 
 pub(super) fn materialize_inbound_htlc_context(
@@ -422,14 +431,11 @@ pub(super) fn materialize_inbound_htlc_context(
                     let Some(origin) = origins.and_then(|map| map.get(&tx.tx_hash)) else {
                         continue;
                     };
-                    if active_by_entity.get(&origin.next_hop_entity_id) != Some(&true) {
+                    let next_hop = origin.next_hop_entity_id.to_ascii_lowercase();
+                    if active_by_entity.get(&next_hop) != Some(&true) {
                         continue;
                     }
-                    (
-                        origin.next_hop_entity_id.clone(),
-                        origin.token_id,
-                        origin.sender_lock_amount.clone(),
-                    )
+                    (next_hop, origin.token_id, origin.sender_lock_amount.clone())
                 }
                 LocalEntityFinancialTx::DirectPayment(tx) => {
                     let Some(reservation) = valid_direct_payment_reservation(

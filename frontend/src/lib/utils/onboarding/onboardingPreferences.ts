@@ -210,5 +210,8 @@ import { isUnknownRecord, parseJsonUnknown, readJsonUnknown } from '../boundary/
 
 export const HUB_OPENING_CREDIT_USD = 50_000 as const;
 export const HUB_OPENING_CREDIT_USD_MINOR = 50_000_000_000n;
+export const NON_OPERATOR_HUB_OPENING_CREDIT_USD = 10_000 as const;
 
 export const getHubOpeningCredit = (tokenId: TokenId): bigint => usdToRawTokenAmount(HUB_OPENING_CREDIT_USD, tokenId);
+export const getNonOperatorHubOpeningCredit = (tokenId: TokenId): bigint =>
+  usdToRawTokenAmount(NON_OPERATOR_HUB_OPENING_CREDIT_USD, tokenId);

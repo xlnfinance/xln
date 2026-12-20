@@ -1,4 +1,5 @@
-import { formatLimit, formatUsd } from '../../runtime/format';
+import { receiveUsdBreakdown } from '../../runtime/financial/receive-capacity';
+import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
@@ -21,9 +22,7 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
   let outRoomUsd = 0;
   let outCollUsd = 0;
   let outRiskUsd = 0;
-  let inDebtUsd = 0;
-  let inCollUsd = 0;
-  let inRoomUsd = 0;
+  const inbound = receiveUsdBreakdown(wallet.accounts, usdOf, tokenId);
   let holdUsd = 0;
   let disputedCount = 0;
 
@@ -37,28 +36,20 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
       const d = entry.derived;
       // Holds and allowances consume the position nearest the notch first.
       const outRoom = d.outOwnCredit < d.outCapacity ? d.outOwnCredit : d.outCapacity;
-      const inRoom = d.inPeerCredit < d.inCapacity ? d.inPeerCredit : d.inCapacity;
       const out = d.outCapacity - outRoom;
-      const incoming = d.inCapacity - inRoom;
       outRoomUsd += usdOf(entry.tokenId, outRoom);
       outCollUsd += usdOf(entry.tokenId, out < d.outCollateral ? out : d.outCollateral);
       outRiskUsd += usdOf(entry.tokenId, out > d.outCollateral ? out - d.outCollateral : 0n);
-      inDebtUsd += usdOf(entry.tokenId, incoming > d.inCollateral ? incoming - d.inCollateral : 0n);
-      inCollUsd += usdOf(entry.tokenId, incoming < d.inCollateral ? incoming : d.inCollateral);
-      inRoomUsd += usdOf(entry.tokenId, inRoom);
       holdUsd += usdOf(entry.tokenId, d.outTotalHold + d.inTotalHold);
     }
   }
 
   return {
     sendUsd: outRoomUsd + outCollUsd + outRiskUsd,
-    receiveUsd: inDebtUsd + inCollUsd + inRoomUsd,
+    ...inbound,
     outRoomUsd,
     outCollUsd,
     outRiskUsd,
-    inDebtUsd,
-    inCollUsd,
-    inRoomUsd,
     holdUsd,
     disputedCount,
   };
@@ -67,12 +58,7 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
 const pct = (value: number, total: number): number =>
   total > 0 ? (value / total) * 100 : 0;
 
-/**
- * Luminous XLN RCPAN bilateral scale (−L_left ≤ Δ ≤ C + L_right): renders
- * outbound spendable capacity (credit room, collateral, at-risk) and inbound
- * receive capacity (debt, collateral, room) around a live illuminated Δ notch,
- * paired with a compact security-posture ribbon.
- */
+/** A single scale for spendable and receivable capacity. The notch marks the current split. */
 export function UnifiedCapacityBar({
   wallet,
   token,
@@ -95,7 +81,14 @@ export function UnifiedCapacityBar({
       ? `${formatLimit(tokenAmount, meta.decimals)} ${meta.symbol}`
       : formatUsd(usdValue);
 
-  const sendLabel = fmt(token?.sendCapacity, sendUsd);
+  const exact = (minor: bigint | undefined, usd: number) => meta && minor !== undefined
+    ? `${formatAmount(minor, meta.decimals, meta.decimals)} ${meta.symbol}`
+    : formatUsd(usd);
+  const sendLabel = exact(token?.sendCapacity, sendUsd);
+  const ownLabel = exact(token?.accountAvailable, wallet.usd.accountAvailable);
+  const unused = token ? token.sendCapacity - token.accountAvailable : undefined;
+  const unusedUsd = wallet.usd.sendCapacity - wallet.usd.accountAvailable;
+  const includesCredit = unused !== undefined ? unused > 0n : unusedUsd > 0;
   const receiveLabel = fmt(token?.receiveCapacity, receiveUsd);
   const securedLabel = fmt(token?.secured, token ? usdOf(token.tokenId, token.secured) : wallet.usd.secured);
   const riskUsd = token ? usdOf(token.tokenId, token.risk) : wallet.usd.risk;
@@ -123,75 +116,73 @@ export function UnifiedCapacityBar({
 
   return (
     <div className="unified-capacity rcpan-panel" data-testid="unified-capacity-bar">
-      <div className="unified-capacity-head">
-        <span className="unified-capacity-metric">
-          <i className="sw c-coll" />
-          Can send <strong className="num">{sendLabel}</strong>
-        </span>
-        {proMode ? (
-          <span
-            className="rcpan-tag"
-            title="Bilateral RCPAN state-channel capacity scale (−L_left ≤ Δ ≤ C + L_right)"
-            data-testid="rcpan-xray-tag"
-          >
-            RCPAN · Δ
+      <details className="capacity-breakdown">
+        <summary>
+          <span className="unified-capacity-head">
+            <span className="unified-capacity-metric" data-testid="home-send-capacity">
+              Send ↗ <strong className="num" data-testid="home-available">{sendLabel}</strong>
+            </span>
+            {proMode && <span className="rcpan-tag" data-testid="rcpan-xray-tag">RCPAN · Δ</span>}
+            <span className="unified-capacity-metric right">
+              ↙ Receive <strong className="num" data-testid="home-receive-capacity">{receiveLabel}</strong>
+            </span>
           </span>
-        ) : (
-          <span className="rcpan-tag simple" title="Instant send and receive balance capacity">
-            Payment capacity
+          <span className="rcpan-scale" aria-hidden="true">
+            {totalSpan > 0 ? (
+              <>
+                <span className="rcpan-half out" style={{ width: `${outHalfPct}%` }}>
+                  {rcpan.outRoomUsd > 0 ? (
+                    <span className="rc-seg rc-room" style={{ width: `${pct(rcpan.outRoomUsd, rcpan.sendUsd)}%` }} />
+                  ) : null}
+                  {rcpan.outCollUsd > 0 ? (
+                    <span className="rc-seg rc-coll" style={{ width: `${pct(rcpan.outCollUsd, rcpan.sendUsd)}%` }} />
+                  ) : null}
+                  {rcpan.outRiskUsd > 0 ? (
+                    <span className="rc-seg rc-risk" style={{ width: `${pct(rcpan.outRiskUsd, rcpan.sendUsd)}%` }} />
+                  ) : null}
+                </span>
+                <i className="rcpan-notch" aria-hidden />
+                <span className="rcpan-half in" style={{ width: `${inHalfPct}%` }}>
+                  {rcpan.inDebtUsd > 0 ? (
+                    <span className="rc-seg rc-debt" style={{ width: `${pct(rcpan.inDebtUsd, rcpan.receiveUsd)}%` }} />
+                  ) : null}
+                  {rcpan.inCollUsd > 0 ? (
+                    <span className="rc-seg rc-coll" style={{ width: `${pct(rcpan.inCollUsd, rcpan.receiveUsd)}%` }} />
+                  ) : null}
+                  {rcpan.inRoomUsd > 0 ? (
+                    <span className="rc-seg rc-room" style={{ width: `${pct(rcpan.inRoomUsd, rcpan.receiveUsd)}%` }} />
+                  ) : null}
+                </span>
+              </>
+            ) : (
+              <span className="rc-seg rc-empty" style={{ width: '100%' }} />
+            )}
           </span>
-        )}
-        <span className="unified-capacity-metric right">
-          Can receive <strong className="num">{receiveLabel}</strong>
-          <i className="sw c-room" />
-        </span>
-      </div>
-
-      <div
-        className="rcpan-scale"
-        role="img"
-        aria-label={`Can send ${sendLabel}, can receive ${receiveLabel}`}
-      >
-        {totalSpan > 0 ? (
-          <>
-            <div className="rcpan-half out" style={{ width: `${outHalfPct}%` }}>
-              {rcpan.outRoomUsd > 0 ? (
-                <span className="rc-seg rc-room" style={{ width: `${pct(rcpan.outRoomUsd, rcpan.sendUsd)}%` }} />
-              ) : null}
-              {rcpan.outCollUsd > 0 ? (
-                <span className="rc-seg rc-coll" style={{ width: `${pct(rcpan.outCollUsd, rcpan.sendUsd)}%` }} />
-              ) : null}
-              {rcpan.outRiskUsd > 0 ? (
-                <span className="rc-seg rc-risk" style={{ width: `${pct(rcpan.outRiskUsd, rcpan.sendUsd)}%` }} />
-              ) : null}
-            </div>
-            <i className="rcpan-notch" aria-hidden />
-            <div className="rcpan-half in" style={{ width: `${inHalfPct}%` }}>
-              {rcpan.inDebtUsd > 0 ? (
-                <span className="rc-seg rc-debt" style={{ width: `${pct(rcpan.inDebtUsd, rcpan.receiveUsd)}%` }} />
-              ) : null}
-              {rcpan.inCollUsd > 0 ? (
-                <span className="rc-seg rc-coll" style={{ width: `${pct(rcpan.inCollUsd, rcpan.receiveUsd)}%` }} />
-              ) : null}
-              {rcpan.inRoomUsd > 0 ? (
-                <span className="rc-seg rc-room" style={{ width: `${pct(rcpan.inRoomUsd, rcpan.receiveUsd)}%` }} />
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <span className="rc-seg rc-empty" style={{ width: '100%' }} />
-        )}
-      </div>
-
+          {includesCredit && <span className="note">Sending can use credit</span>}
+        </summary>
+        <div className="balance-sheet-strip" aria-label="Send breakdown">
+          <div className="bs-cell">
+            <span className="bs-k">Own funds</span>
+            <strong className="bs-v num" data-testid="home-own-funds">{ownLabel}</strong>
+          </div>
+          <div className="bs-cell">
+            <span className="bs-k">Unused credit</span>
+            <strong className="bs-v num" data-testid="home-credit">{exact(unused, unusedUsd)}</strong>
+          </div>
+        </div>
+        <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per account.</p>
+      </details>
       <div className="rcpan-security-strip" aria-label="Security posture">
-        <span className="sec-chip secured">
-          <i className="sw c-coll" />
-          {proMode ? 'Secured' : 'Backed in Jurisdiction'} <b className="num">{securedLabel}</b>
-        </span>
-        {riskUsd > 0 && proMode ? (
+        {((token?.secured ?? wallet.usd.secured) > 0 || proMode) && (
+          <span className="sec-chip secured">
+            <i className="sw c-coll" />
+            {proMode ? 'Secured' : 'Backed in Jurisdiction'} <b className="num">{securedLabel}</b>
+          </span>
+        )}
+        {riskUsd > 0 ? (
           <span className="sec-chip risk">
             <i className="sw c-risk" />
-            At risk <b className="num">{fmt(token?.risk, riskUsd)}</b>
+            Unsecured <b className="num" data-testid="home-credit-note">{fmt(token?.risk, riskUsd)}</b>
           </span>
         ) : null}
         {owedUsd > 0 ? (
@@ -228,19 +219,6 @@ export function UnifiedCapacityBar({
           </>
         ) : null}
       </div>
-      {riskUsd > 0 && !proMode ? (
-        <p className="note" data-testid="home-credit-note">
-          {fmt(token?.risk, riskUsd)} of your balance depends on others repaying you. No collateral covers this amount.
-        </p>
-      ) : null}
-      {!proMode && (
-        <details className="disclosure">
-          <summary>How do these limits work?</summary>
-          <p className="note">“Available to send” adds unused credit to your own available funds. Your balance excludes unused credit. You owe what you borrow.</p>
-          <p className="note">“Can receive” is room for incoming payments. A hub routes payments between wallets. The credit you give it limits how much it can owe you without collateral.</p>
-          <p className="note">“Backed in Jurisdiction” is the part covered by locked funds if the other side stops paying.</p>
-        </details>
-      )}
     </div>
   );
 }

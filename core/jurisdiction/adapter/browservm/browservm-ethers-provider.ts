@@ -27,30 +27,31 @@ const buildBrowserVmReceipt = (
   browserVM: BrowserVmEthersProviderTarget,
   hash: string,
 ): Record<string, unknown> | null => {
-  const receipt = browserVM.getTransactionReceipt?.(hash);
+  const receipt = browserVM.getTransactionReceipt(hash);
   if (!receipt) return null;
+  const blockLogOffset = browserVM.getBlockLogOffset(receipt);
   return {
     to: receipt.to,
     from: receipt.from,
     contractAddress: receipt.contractAddress,
     hash: receipt.transactionHash,
-    index: 0,
+    index: receipt.transactionIndex,
     blockHash: receipt.blockHash,
     blockNumber: receipt.blockNumber,
-    logsBloom: '0x',
+    logsBloom: receipt.logsBloom,
     gasUsed: receipt.gasUsed !== undefined ? BigInt(receipt.gasUsed) : BigInt(receipt.cumulativeGasUsed ?? 0),
     cumulativeGasUsed: BigInt(receipt.cumulativeGasUsed ?? receipt.gasUsed ?? 0),
     gasPrice: 1n,
     status: receipt.status,
-    type: 0,
-    logs: receipt.logs.map((log, index) => ({
-      transactionIndex: 0,
+    type: receipt.type,
+    logs: receipt.logs.map(log => ({
+      transactionIndex: receipt.transactionIndex,
       blockNumber: log.blockNumber,
       transactionHash: log.transactionHash,
       address: log.address,
       topics: log.topics,
       data: log.data,
-      logIndex: index,
+      logIndex: blockLogOffset + log.logIndex,
       blockHash: receipt.blockHash,
       removed: false,
     })),
@@ -66,7 +67,7 @@ const buildBrowserVmBlock = (browserVM: BrowserVmEthersProviderTarget): Record<s
     timestamp: unixMsToUnixSFloor(toUnixMs(browserVM.getBlockTimestamp?.() ?? 0)),
     nonce: '0x0000000000000000',
     difficulty: 0n,
-    gasLimit: 30000000n,
+    gasLimit: browserVM.getBlockGasLimit(),
     gasUsed: 0n,
     miner: '0x0000000000000000000000000000000000000000',
     extraData: '0x',

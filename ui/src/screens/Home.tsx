@@ -31,7 +31,7 @@ export function Home() {
   const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const navigate = useNavigate();
-  const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set());
+  const [expanded, setExpanded] = useState<ReadonlyMap<number, boolean>>(() => new Map());
   const [showZero, setShowZero] = useState(false);
   const [opening, setOpening] = useState(false);
   const [addingMoney, setAddingMoney] = useState(false);
@@ -153,14 +153,11 @@ export function Home() {
                   total={total}
                   wallet={wallet}
                   first={index === 0}
-                  open={!collapsed.has(total.tokenId)}
+                  open={expanded.get(total.tokenId) ?? proMode}
                   onToggle={() =>
-                    setCollapsed(previous => {
-                      const next = new Set(previous);
-                      if (next.has(total.tokenId)) next.delete(total.tokenId);
-                      else next.add(total.tokenId);
-                      return next;
-                    })
+                    setExpanded(previous =>
+                      new Map(previous).set(total.tokenId, !(previous.get(total.tokenId) ?? proMode))
+                    )
                   }
                   onAccount={id => navigate(`/accounts/${id}`)}
                 />

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { assertCrossJurisdictionSwapRoute } from '../../../extensions/cross-j/route-shape';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import { getCrossJurisdictionRouteRemainingAmounts } from '../../../extensions/cross-j/orderbook';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
 // Shared literal route/hash with Rust cross_j_route_hash_parity. The user's
@@ -28,6 +29,16 @@ const route = (): CrossJurisdictionSwapRoute => ({
 const SOURCE = 'stack:999:0x9999999999999999999999999999999999999999';
 const TARGET = 'stack:888:0x8888888888888888888888888888888888888888';
 const HASH = '0x791d0fcfccc414f5d5d28d129fb1a0573243e72cfb5ca69829f92b4c3c081069';
+
+test('market requires exact progress for each nonzero claim', () => {
+  const resting = { ...route(), status: 'resting' as const };
+  for (const name of ['claimedRatio', 'cumulativeFillRatio', 'filledSourceAmount', 'filledTargetAmount', 'sourceClaimed', 'targetClaimed']) {
+    const ratio = name.endsWith('Ratio');
+    expect(getCrossJurisdictionRouteRemainingAmounts({ ...resting, [name]: ratio ? 0 : 0n }).fillRatio).toBe(0);
+    expect(() => getCrossJurisdictionRouteRemainingAmounts({ ...resting, [name]: ratio ? 1 : 1n }))
+      .toThrow('CROSS_J_EXACT_FILL_RATIO_REQUIRED');
+  }
+});
 
 test('committed cross-j routes retain exact execution amounts at the boundary', () => {
   const committed = {

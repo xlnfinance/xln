@@ -3,14 +3,19 @@
   Compact sortable list with expandable details.
 -->
 <script lang="ts">
+  import { fetchRelayObservedQuoteBooks } from '../../Trading/observed-quote-books';
   import { onMount } from 'svelte';
-  import { resolveConfiguredApiBase } from '../../../stores/xlnStore';
+  import { resolveConfiguredApiBase, resolveRelayUrls } from '../../../stores/xlnStore';
   import { hubDirectoryLabel, loadHubDirectory, type HubDirectoryEntry } from '../../../utils/onboarding/hub-directory';
   import { asTokenId } from '@xln/core/protocol/units';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '../../../stores/errorLogStore';
   import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
-  import { getHubOpeningCredit, getOpenAccountRebalancePolicyData } from '#lib/utils/onboarding/onboardingPreferences.ts';
+  import {
+    getHubOpeningCredit,
+    getNonOperatorHubOpeningCredit,
+    getOpenAccountRebalancePolicyData,
+  } from '#lib/utils/onboarding/onboardingPreferences.ts';
   import {
     normalizeEntityId,
     requireSignerIdForEntity,
@@ -39,6 +44,7 @@
   // State
   let error = '';
   let connectingHubIds = new Set<string>();
+  let autoFor = '';
   let expandedHub: string | null = null;
 
   type Hub = HubDiscoveryHub;
@@ -129,6 +135,7 @@
         throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${entityId}:${selectedHub.entityId}`);
       }
       const currentEnv = actionRuntimeEnv;
+      const { runtimeId, mode } = $runtimeControllerHandle;
       if (!canOpenHubAccount) throw new Error(openAccountPermissionError || 'Open Account is not available');
       if (!submitRuntimeInput) throw new Error('Open Account command path is not connected');
       const entityJurisdiction = hubDiscoveryProjection.entityJurisdictionKey;
@@ -142,8 +149,13 @@
         || (currentEnv ? requireSignerIdForEntity(currentEnv, entityId, 'hub-connect') : '');
       if (!signerId) throw new Error('No signer available for hub account setup');
 
-      const creditAmount = getHubOpeningCredit(asTokenId(1));
-      const rebalancePolicy = getOpenAccountRebalancePolicyData(asTokenId(1));
+      const isOperatorHub = hub.roleSource === 'operator-config';
+      const autoCollateral = autoFor === entityId + ':' + hubId;
+      const creditAmount = isOperatorHub
+        ? getHubOpeningCredit(asTokenId(1))
+        : getNonOperatorHubOpeningCredit(asTokenId(1));
+      const rebalancePolicy = autoCollateral ? getOpenAccountRebalancePolicyData(asTokenId(1)) : null;
+      if (autoCollateral && !rebalancePolicy) throw new Error('Review the automatic collateral limits.');
       const normalizedSourceEntityId = normalizeHubEntityId(entityId);
       const sourceIsHub = hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId);
       if (typeof sourceIsHub !== 'boolean' || hub.metadata.isHub !== true) {
@@ -153,17 +165,30 @@
       // Preload signed gossip/runtime routing metadata first so the initial
       // openAccount does not sit in the local pending queue waiting for pubkey discovery.
       await requireHubReadyForOpenAccount(currentEnv, entityId, hub);
+      const observedQuotes = await fetchRelayObservedQuoteBooks(
+        resolveRelayUrls()[0],
+        hubId,
+        entityJurisdiction,
+      );
 
       if (lifetime.signal.aborted || discoveryKey !== hubDiscoveryProjection.discoveryKey) return;
       const latest = currentChoice();
       if (latest?.isConnected || latest?.isOpening) return;
       if (loading || !canOpenHubAccount || latest?.directory?.online === false ||
-          latest?.profile?.roleSource !== hub.roleSource ||
-          hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId) !== sourceIsHub) {
+          runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
+          latest?.profile?.roleSource !== hub.roleSource || latest?.profile?.metadata.isHub !== true ||
+          hubDiscoveryJurisdictionKey(latest?.profile?.metadata.jurisdiction) !== entityJurisdiction ||
+          (hubDiscoveryProjection.sourceSignerId && hubDiscoveryProjection.sourceSignerId !== signerId) ||
+          hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId) !== sourceIsHub ||
+          hubDiscoveryProjection.committedRoles.get(hubId) === false) {
         throw new Error('Hub availability changed. Refresh and try again.');
       }
 
+      if (autoCollateral !== (autoFor === entityId + ':' + hubId)) throw new Error('Collateral choice changed. Review it again.');
+      autoFor = '';
       await submitRuntimeInput(buildHubOpenAccountRuntimeInput({
+        autoCollateral,
+        ...(observedQuotes ? { observedQuotes } : {}),
         sourceEntityId: entityId,
         signerId,
         hubEntityId: hub.entityId,
@@ -180,6 +205,7 @@
         committedRoles: hubDiscoveryProjection.committedRoles,
         creditAmount,
         tokenId: 1,
+        extendMultiAssetDefaults: isOperatorHub,
         rebalancePolicy,
       }));
 
@@ -258,6 +284,11 @@
               {:else if hub.isOpening || connectingHubIds.has(normalizeEntityId(hub.entityId))}
                 <span class="connection-state opening"><span class="opening-icon"><RefreshCw size={12} /></span> Opening</span>
               {:else if entityId && canOpenHubAccount && profile && hub.directory?.online !== false}
+                <label>
+                  <input type="checkbox" checked={autoFor === entityId + ':' + normalizeEntityId(hub.entityId)}
+                    on:change={event => autoFor = event.currentTarget.checked ? entityId + ':' + normalizeEntityId(hub.entityId) : ''} />
+                  Allow automatic fees below 0.5% including gas on all assets without further confirmation
+                </label>
                 <button
                   class="btn-connect"
                   data-testid="hub-connect-button"

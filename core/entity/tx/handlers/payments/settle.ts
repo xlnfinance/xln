@@ -910,28 +910,53 @@ export function canAutoApproveWorkspace(
       return false;
     }
     const peerBefore = deriveDelta(beforeDelta, !iAmLeft);
-    const peerWorkspaceHold = workspace.status === 'submitted'
-      ? 0n
-      : iAmLeft
-        ? (diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n)
-        : (diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n);
-    const peerNonWorkspaceHold = peerBefore.outTotalHold > peerWorkspaceHold
-      ? peerBefore.outTotalHold - peerWorkspaceHold
-      : 0n;
-    let peerLendingObligation = 0n;
+    const peerNonWorkspaceHold = deriveDelta(afterDelta, !iAmLeft).outTotalHold;
+    let peerSubcontractObligation = 0n;
     for (const claim of account.state.subcontracts?.values() ?? []) {
-      if ('kind' in claim && claim.tokenId === diff.tokenId && claim.creditorIsLeft === iAmLeft) {
-        peerLendingObligation += lendingMaximumAmount(claim);
+      if ('kind' in claim) {
+        if (claim.tokenId === diff.tokenId && claim.creditorIsLeft === iAmLeft) {
+          peerSubcontractObligation += lendingMaximumAmount(claim);
+        }
       }
     }
-    const obligationsToUs = peerBefore.outAllowance + peerNonWorkspaceHold + peerLendingObligation;
+    let peerSwapWantObligation = 0n;
+    for (const offer of account.state.swapOffers.values()) {
+      if (!offer.crossJurisdiction && offer.makerIsLeft === iAmLeft && offer.wantTokenId === diff.tokenId) {
+        peerSwapWantObligation += offer.quantizedWant ?? offer.wantAmount;
+      }
+    }
+    const obligationsToUs =
+      peerBefore.outAllowance +
+      peerNonWorkspaceHold +
+      peerSubcontractObligation +
+      peerSwapWantObligation;
     if (obligationsToUs <= 0n) return true;
-    const shift = deriveTransferOffdeltaChange(!iAmLeft, obligationsToUs);
-    const beforeObligated = deriveDelta(beforeDelta, iAmLeft, shift);
-    const afterObligated = deriveDelta(afterDelta, iAmLeft, shift);
-    return (
-      afterObligated.outCollateral >= beforeObligated.outCollateral &&
-      afterObligated.outPeerCredit <= beforeObligated.outPeerCredit
-    );
+    // Check all piecewise breakpoints of deriveDelta in (0, obligationsToUs] so an
+    // untaken resting swapOffer want can never mask an unsafe intermediate shift.
+    const dBefore = beforeDelta.ondelta + beforeDelta.offdelta;
+    const dAfter = afterDelta.ondelta + afterDelta.offdelta;
+    const breakpoints = new Set<bigint>([obligationsToUs]);
+    const dir = iAmLeft ? 1n : -1n;
+    for (const target of [
+      -dBefore,
+      beforeDelta.collateral - dBefore,
+      -dAfter,
+      afterDelta.collateral - dAfter,
+    ]) {
+      const s = target * dir;
+      if (s > 0n && s < obligationsToUs) breakpoints.add(s);
+    }
+    for (const s of breakpoints) {
+      const shift = deriveTransferOffdeltaChange(!iAmLeft, s);
+      const beforeObligated = deriveDelta(beforeDelta, iAmLeft, shift);
+      const afterObligated = deriveDelta(afterDelta, iAmLeft, shift);
+      if (
+        afterObligated.outCollateral < beforeObligated.outCollateral ||
+        afterObligated.outPeerCredit > beforeObligated.outPeerCredit
+      ) {
+        return false;
+      }
+    }
+    return true;
   });
 }

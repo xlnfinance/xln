@@ -232,49 +232,6 @@ pub(super) fn own_arguments(
     )
 }
 
-/// Starter-side arguments & commitment for our unACKed `pendingFrame` branch (H1).
-pub(super) fn own_pending_arguments(
-    state: &EntityStateSlice,
-    dispute: &ResidentAccountDisputeView,
-    counterparty: &str,
-) -> Result<(Vec<u8>, [u8; 32]), EntityKernelError> {
-    let (Some(pending), Some(post_pending)) = (
-        dispute.pending_dispute.as_ref(),
-        dispute.post_pending.as_ref(),
-    ) else {
-        return Ok((Vec::new(), [0_u8; 32]));
-    };
-    let Ok(proof) = post_pending.proof_body.as_ref() else {
-        return Ok((Vec::new(), [0_u8; 32]));
-    };
-    let Ok(body) = crate::j_batch::proof_body_from_engine(proof.clone()) else {
-        return Ok((Vec::new(), [0_u8; 32]));
-    };
-    if !matches!(crate::j_batch::proof_body_hash(&body), Ok(hash) if hash == pending.proof_body_hash)
-    {
-        return Ok((Vec::new(), [0_u8; 32]));
-    }
-    let counter_args = build_own_arguments(
-        state,
-        dispute.owner_is_left,
-        &post_pending.swap_offers,
-        &post_pending.mempool_swap_fills,
-        &post_pending.payment_hashlocks,
-        proof,
-        counterparty,
-    )?;
-    if counter_args.is_empty() {
-        return Ok((Vec::new(), [0_u8; 32]));
-    }
-    let commitment: [u8; 32] = Keccak256::digest(ethabi::encode(&[
-        Token::Uint(U256::from(pending.nonce)),
-        Token::Bool(pending.proposer_is_left),
-        Token::FixedBytes(pending.proof_body_hash.to_vec()),
-    ]))
-    .into();
-    Ok((counter_args, commitment))
-}
-
 /// Preimages that the submitter's arguments reveal in the ClauseEvaluator
 /// clauses of the body the chain chose. Solidity reads malformed arguments as
 /// empty, so they reveal nothing here either.
@@ -375,15 +332,16 @@ pub(crate) fn refresh_dispute_secret_arguments(
             changed = true;
         }
     }
+    let sanitized_existing = sanitized(existing.to_vec());
     Ok(if changed {
         let refreshed = sanitized(ethabi::encode(&[Token::Array(clauses)]));
-        if refreshed.is_empty() && !existing.is_empty() {
-            existing.to_vec()
+        if refreshed.is_empty() && !sanitized_existing.is_empty() {
+            sanitized_existing
         } else {
             refreshed
         }
     } else {
-        existing.to_vec()
+        sanitized_existing
     })
 }
 

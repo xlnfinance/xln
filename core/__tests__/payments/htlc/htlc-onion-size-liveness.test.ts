@@ -55,3 +55,34 @@ test('MAX_HOPS opaque onion stays bounded and every Entity decrypts one layer', 
     encrypted = layer.innerEnvelope;
   }
 }, 30_000);
+
+test('createOnionEnvelopes normalizes mixed-case route entity IDs', async () => {
+  const lowerRoute = [bytes32(0xa1), bytes32(0xb2), bytes32(0xc3)];
+  const mixedRoute = lowerRoute.map(id => `0x${id.slice(2).toUpperCase()}`);
+  const privateKeys = new Map(lowerRoute.map((entityId, index) => [entityId, privateKeyAt(index)]));
+  const publicKeys = new Map([...privateKeys].map(([entityId, privateKey]) => [
+    entityId,
+    hex(x25519.getPublicKey(Uint8Array.from(privateKey.slice(2).match(/../g)!, value => Number.parseInt(value, 16)))),
+  ]));
+  const domain = { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
+  const domains = [domain, domain];
+  const forwards = new Map([[lowerRoute[1]!, 10n]]);
+  const timelock = BigInt(HTLC.MIN_TIMELOCK_DELTA_MS * 4);
+  const revealBeforeHeight = paymentRevealHeightDeltaBlocks(10_000) * 4;
+  const hashlock = bytes32(0x7_012);
+  const envelope = await createOnionEnvelopes(
+    mixedRoute, bytes32(0x7_013), publicKeys, domains, forwards,
+    undefined, 1,
+    { hashlock, tokenId: 1, senderLockAmount: 10n, timelock, revealBeforeHeight, blockTimeMs: 10_000 },
+    hopIndex => privateKeyAt(lowerRoute.length + hopIndex),
+  );
+  const firstHopPlain = decryptOpaqueHtlcBytes(
+    envelope, publicKeys.get(lowerRoute[1]!)!, privateKeys.get(lowerRoute[1]!)!,
+    computeHtlcEnvelopeContextHash({
+      fromEntityId: lowerRoute[0]!, toEntityId: lowerRoute[1]!, domain,
+      hashlock, tokenId: 1, amount: 10n, timelock, revealBeforeHeight,
+    }),
+  );
+  const firstLayer = decodeOnionLayer(firstHopPlain);
+  expect('nextHop' in firstLayer && firstLayer.nextHop.toLowerCase()).toBe(lowerRoute[2]!);
+});

@@ -116,7 +116,7 @@ test('one 50k pool is shared by independently usable lanes, with no doubled inco
   if (!scale) throw new Error('missing scale');
   expect(scale.usd(scale.total.incoming)).toBe('$49,900');
   for (const row of scale.rows) {
-    expect(row.incoming).toBe(49_900_000_000n);
+    expect(scale.usd(row.incoming)).toBe('$49,900');
     const g = geometry(row, scale.total);
     if (!g) throw new Error('missing geometry');
     expect(g.left + g.span <= g.max).toBe(true);
@@ -134,4 +134,44 @@ test('one 50k pool is shared by independently usable lanes, with no doubled inco
   expect(cappedPosition(debt, false, capped).incoming).toBe(35n);
   expect(cappedPosition(debt, false, { ...policy, reduceOnly: true }).incoming).toBe(35n);
   expect(cappedPosition(debt, true, policy).incoming).toBe(0n);
+});
+
+test('mixed 6-decimal and 18-decimal accounts scale row signed, out, and incoming amounts to USD', () => {
+  const usdcDebt = {
+    tokenId: 1,
+    collateral: 0n,
+    ondelta: 0n,
+    offdelta: -1_000_000_000n,
+    leftCreditLimit: 5_000_000_000n,
+    rightCreditLimit: 0n,
+    leftAllowance: 0n,
+    leftHold: 0n,
+    rightAllowance: 0n,
+    rightHold: 0n,
+  };
+  const wethIdle = {
+    tokenId: 2,
+    collateral: 10n ** 18n,
+    ondelta: 10n ** 18n,
+    offdelta: 0n,
+    leftCreditLimit: 0n,
+    rightCreditLimit: 0n,
+    leftAllowance: 0n,
+    leftHold: 0n,
+    rightAllowance: 0n,
+    rightHold: 0n,
+  };
+  const tokens = [
+    { tokenId: 1, delta: usdcDebt, derived: deriveDelta(usdcDebt, true), signed: accountNetBalance(deriveDelta(usdcDebt, true)) },
+    { tokenId: 2, delta: wethIdle, derived: deriveDelta(wethIdle, true), signed: accountNetBalance(deriveDelta(wethIdle, true)) },
+  ];
+  const catalog = [
+    { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
+    { tokenId: asTokenId(2), symbol: 'WETH', name: 'Wrapped Ether', decimals: asTokenDecimals(18) },
+  ];
+  const scale = accountScale(tokens, false, catalog);
+  if (!scale) throw new Error('Expected mixed-decimal scale');
+  expect(scale.usd(scale.rows[0]!.signed)).toBe('−$1,000');
+  expect(scale.usd(scale.rows[0]!.out)).toBe('$4,000');
+  expect(scale.usd(scale.rows[0]!.incoming)).toBe('$1,000');
 });

@@ -1,7 +1,6 @@
 import { getSignerAddress, signAccountFrame, verifyAccountSignature } from '../../account/crypto';
 import { deriveAccountWatchSeed, normalizeAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
 import { getBookOrder, getBookSideLevels } from '../../books/swap';
-import { getSwapPairOrientation, getTokenInfo } from '../../account/utils';
 import type { ObservedMarketQuoteBookRecord, ObservedMarketQuoteOrderRecord } from '../../account/credit-policy/types';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
@@ -389,6 +388,7 @@ const extractObservedQuotesFromLocalHub = (
   const replicas = [...(env.state?.eReplicas?.values() ?? [])];
   const hubReplica = replicas.find(replica => {
     const candidate = replica.state;
+    if (candidate.entityId.trim().toLowerCase() !== debtorLower) return false;
     if (!candidate.orderbookExt || candidate.orderbookExt.books.size === 0) return false;
     if (!candidate.config.jurisdiction) return false;
     return sameAccountStateDomain(accountStateDomainFromJurisdiction(candidate.config.jurisdiction), targetDomain);
@@ -427,17 +427,18 @@ const extractObservedQuotesFromLocalHub = (
     if (pairId.startsWith('cross:')) continue;
     const parts = pairId.split('/');
     if (parts.length !== 2) continue;
-    const [a, b] = parts.map(Number);
-    if (!a || !b || !Number.isSafeInteger(a) || !Number.isSafeInteger(b)) continue;
-    const { baseTokenId, quoteTokenId } = getSwapPairOrientation(a, b);
+    const a = Number(parts[0]);
+    const b = Number(parts[1]);
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b <= 0) continue;
     const dims = ext.pairDimensions.get(pairId);
+    if (!dims) continue;
     const bids = extractSide(pairId, book, 0);
     const asks = extractSide(pairId, book, 1);
     if (bids.length === 0 && asks.length === 0) continue;
     snapshot[pairId] = {
       pairId,
-      baseTokenDecimals: dims?.baseTokenDecimals ?? getTokenInfo(baseTokenId).decimals,
-      quoteTokenDecimals: dims?.quoteTokenDecimals ?? getTokenInfo(quoteTokenId).decimals,
+      baseTokenDecimals: dims.baseTokenDecimals,
+      quoteTokenDecimals: dims.quoteTokenDecimals,
       bids,
       asks,
     };

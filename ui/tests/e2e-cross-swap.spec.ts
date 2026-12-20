@@ -54,8 +54,11 @@ const readCross = (page: Page, parties: CrossParties, atHeight?: number) =>
         const isLeft = xln.isLeftEntity(entityId, counterpartyEntityId);
         const derived = delta ? xln.deriveDelta(delta, isLeft) : null;
         const policy = account.shadow.rebalance.policy.get(tokenId);
-        const tariff = account.state.rebalanceFeePolicies?.get(tokenId)?.[isLeft ? 'right' : 'left'];
-        if (!policy || !tariff) throw new Error(`Committed collateral policy unavailable: ${entityId}:${tokenId}`);
+        const snapshot = account.state.rebalanceFeePolicies?.get(tokenId)?.[isLeft ? 'right' : 'left'];
+        if (!policy || !snapshot) throw new Error(`Committed collateral policy unavailable: ${entityId}:${tokenId}`);
+        const tariff = snapshot.previous && account.currentFrame.timestamp < snapshot.effectiveAt
+          ? snapshot.previous
+          : snapshot;
         const capacity = xln.readAccountCapacity({
           account: account.state,
           ownerEntityId: entityId,

@@ -1,6 +1,6 @@
 import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { asTokenId } from '@xln/core/protocol/units';
-import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
@@ -19,7 +19,6 @@ import {
 } from './chain-catchup';
 import {
   getHubOpeningCredit,
-  getOpenAccountRebalancePolicyData,
   hydrateJurisdictionPolicyDefaults,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { sendRuntimeInput } from './commands';
@@ -33,7 +32,8 @@ import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
-import { buildVerifiedHubOpeningTxs, fetchRelayObservedQuoteBooks } from './financial/hub-opening';
+import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
+import { buildVerifiedHubOpeningTxs } from './financial/hub-opening';
 import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
@@ -296,10 +296,12 @@ export async function openFirstHubAccount(
     if (disputeConfig) {
       await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns));
       assertSessionOwned(owns);
-      const rebalancePolicy = getOpenAccountRebalancePolicyData(USDC);
-      const observedQuotes = getEmbeddedEnv()
-        ? await fetchRelayObservedQuoteBooks(stack.relayUrl, hub.entityId)
-        : undefined;
+      const rebalancePolicy = null;
+      const observedQuotes = await fetchRelayObservedQuoteBooks(
+        stack.relayUrl,
+        hub.entityId,
+        getJurisdictionIdentityRef(entityJurisdiction),
+      );
       assertSessionOwned(owns);
       // The user (or another tab) may have opened this Account while the
       // automatic open awaited the network; decide in the same turn as sending.

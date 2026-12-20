@@ -103,6 +103,8 @@ const borrowAuthorizationKey = (
   account: AccountReplica,
   data: Extract<AccountTx, { type: 'lending_borrow_request' }>['data'],
 ): string => `authorize:${keccakTextHash(safeStringify([
+  // Depository packs jNonce as (disputeEpoch << 40) | cooperativeSettlementSeq;
+  // shifting right by 40 binds authorization strictly to the dispute epoch.
   'xln:borrow', account.state.domain.chainId, account.state.domain.depositoryAddress,
   Number(BigInt(account.state.jNonce) >> 40n),
   data.requestId, data.hubEntityId, data.borrowerEntityId, data.tokenId,

@@ -68,6 +68,9 @@ type DisputeHankoDraft = {
   issue?: AccountBoardHankoRefreshMigration['reason'];
 };
 
+// Post-refusal ACKs (Audit 6.3) commit identical localBody === remoteBody with
+// localNonce !== remoteNonce; peer apply_board_hanko_refresh validates our tuple
+// (localHash, localBody, localNonce, localProposerIsLeft) against its counterparty_dispute.
 const exactBilateralDisputeHanko = (account: AccountReplica): DisputeHankoDraft => {
   if (!hasAnyDisputeHankoEvidence(account)) return {};
   const localHash = account.currentDisputeHash?.toLowerCase();

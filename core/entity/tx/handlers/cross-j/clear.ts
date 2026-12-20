@@ -119,6 +119,8 @@ const requestPureCancel = (
 ): CrossJurisdictionClearResult => {
   const { env, entityState, newState, outputs, accountTxs, orderId, cancelRemainder } = context;
   const account = accountId ? newState.accounts.get(accountId) : undefined;
+  // An inactive or disputed source Account cannot process off-chain `cross_pull_close`;
+  // defer here and let the L1 dispute settle the pull instead of queuing a dead tx.
   if (account && (account.status ?? 'active') !== 'active') {
     addMessage(newState, `🌉 Cross-j clear ${orderId} deferred: source Account ${accountId?.slice(-4) ?? ''} is not active`);
     return { newState, outputs, accountTxs };
@@ -379,6 +381,7 @@ const handleInactiveSourceAccountClear = (
   const sourceAccountId = findAccountKey(newState, storedBefore.source.entityId);
   const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
   if (!sourceAccount || (sourceAccount.status ?? 'active') === 'active') return null;
+  const { route: validatedRoute, accountId: validatedAccountId } = validateClearMaterialization(newState, entityTx);
   if (
     sourceAccount.status === 'disputed'
     && sourceAccount.activeDispute
@@ -387,7 +390,6 @@ const handleInactiveSourceAccountClear = (
     && !storedBefore.pendingSourceRegistryReveal
     && Math.floor(Number(newState.timestamp) / 1000) <= Number(storedBefore.sourcePull.deadline)
   ) {
-    const { route: validatedRoute, accountId: validatedAccountId } = validateClearMaterialization(newState, entityTx);
     if (validatedRoute.sourcePull) {
       const queued = queueHashLadderRevealRegistration(
         newState,

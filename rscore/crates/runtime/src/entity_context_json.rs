@@ -165,7 +165,7 @@ fn prepared_context(value: &Value) -> Result<PreparedContextRows, EntityContextJ
     )?;
     exact_version(context, "context")?;
     validate_context_identity(context)?;
-    array(
+    let profiles = array(
         required(context, "gossipProfiles", "context")?,
         "context.gossipProfiles",
     )?;
@@ -178,10 +178,38 @@ fn prepared_context(value: &Value) -> Result<PreparedContextRows, EntityContextJ
         "context.htlc",
     )?;
     exact_version(htlc, "context.htlc")?;
-    Ok((
-        prepared_entries(required(htlc, "entries", "context.htlc")?)?,
-        prepared_originated(required(htlc, "originated", "context.htlc")?)?,
-    ))
+    let entries = prepared_entries(required(htlc, "entries", "context.htlc")?)?;
+    let originated = prepared_originated(required(htlc, "originated", "context.htlc")?)?;
+    for payment in originated.values() {
+        for hop in payment
+            .route
+            .iter()
+            .skip(1)
+            .take(payment.route.len().saturating_sub(2))
+        {
+            let mut matching = profiles.iter().filter(|profile| {
+                profile
+                    .get("entityId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.eq_ignore_ascii_case(hop))
+            });
+            let Some(profile) = matching.next() else {
+                return Err(EntityContextJsonError::InvalidValue(format!(
+                    "context.htlc.originated.{}.intermediateProfileMissing",
+                    payment.tx_hash
+                )));
+            };
+            if matching.next().is_some()
+                || profile.get("metadata").and_then(|m| m.get("isHub")) != Some(&Value::Bool(true))
+            {
+                return Err(EntityContextJsonError::InvalidValue(format!(
+                    "context.htlc.originated.{}.intermediateNotHub",
+                    payment.tx_hash
+                )));
+            }
+        }
+    }
+    Ok((entries, originated))
 }
 
 fn validate_context_identity(context: &Map<String, Value>) -> Result<(), EntityContextJsonError> {

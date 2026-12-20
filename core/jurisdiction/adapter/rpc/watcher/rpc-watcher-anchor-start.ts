@@ -44,7 +44,7 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
     && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
-    && !state.jBatchState?.sentBatch && !state.jBatchState?.supersededBatches
+    && !state.jBatchState?.sentBatch && !(state.jBatchState?.supersededBatches?.length)
     && !(state.jBatchState && hasJBatchWork(state.jBatchState))
     && !state.entityRegistryActionState?.pending
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken) && !hasOpenCondition(state);
@@ -116,44 +116,78 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   for (const [, replica] of relevant) {
     if (await getEntityConfigBoardHash(env, replica.state.config) !== normalizeEntityRef(replica.state.entityId)) return false;
   }
+  const expectedReplicaKeys = new Set(relevant.map(([replicaKey]) => replicaKey));
   const [header] = await services.readBlockHeaders([request.safeToBlock]);
   if (!header || header.jHeight !== request.safeToBlock) {
     throw new Error(`J_ANCHOR_START_HEADER_MISSING:${request.safeToBlock}`);
   }
   const send = (method: string, params: unknown[]) => services.provider.send(method, params);
-  const starts: Array<{ replicaKey: string; replica: EntityReplica; start: Extract<JHistoryAnchorStart, { kind: 'anchor' }> }> = [];
+  const starts: Array<{
+    replicaKey: string;
+    replica: EntityReplica;
+    expectedAccountTokens: Map<string, Set<number>>;
+    start: Extract<JHistoryAnchorStart, { kind: 'anchor' }>;
+  }> = [];
   for (const [replicaKey, replica] of relevant) {
     const jurisdiction = replica.state.config.jurisdiction;
     if (!jurisdiction) throw new Error(`J_ANCHOR_START_JURISDICTION_MISSING:${replicaKey}`);
+    const accounts = new Map([...replica.state.accounts].map(([counterpartyId, account]) =>
+      [counterpartyId, [...account.state.deltas.keys()]]));
+    const expectedAccountTokens = new Map([...accounts].map(([counterpartyId, tokenIds]) =>
+      [counterpartyId, new Set(tokenIds)]));
     const start = await readJHistoryAnchorStartFromStorage({
       send,
       jurisdiction,
       entityId: replica.state.entityId,
       blockNumber: request.safeToBlock,
       authenticatedBlockHash: header.jBlockHash,
-      accounts: new Map([...replica.state.accounts].map(([counterpartyId, account]) =>
-        [counterpartyId, [...account.state.deltas.keys()]])),
+      accounts,
     });
     if (start.kind === 'history') {
       request.emitDebug({ event: 'j_watch_anchor_history', replica: replicaKey, reason: start.reason });
       return false;
     }
-    starts.push({ replicaKey, replica, start });
+    starts.push({ replicaKey, replica, expectedAccountTokens, start });
   }
   // Read-only up to here; the Runtime is touched only below.
+  // Complete all async board-hash checks before the final synchronous validation pass.
+  const boardHashes = new Map<string, string>();
+  for (const entry of starts) {
+    boardHashes.set(entry.replicaKey, await getEntityConfigBoardHash(env, entry.replica.state.config));
+  }
   if (request.isCancelled() || request.isPaused()) return true;
-  // Re-verify live replica eligibility after async eth_getProof reads so
-  // concurrent locks, pulls, jBatch drafts, or new accounts cannot race past
-  // the anchor precondition check.
+  // Final synchronous re-validation immediately before enqueueRuntimeInput so no
+  // awaited read can interleave with replica, board, or account delta changes.
+  const liveRelevantKeys = new Set(
+    [...env.state.eReplicas.entries()]
+      .filter(([, replica]) => isEntityReplicaRelevantToWatcher(env, replica, request.watcherReplica))
+      .map(([replicaKey]) => replicaKey),
+  );
+  if (
+    liveRelevantKeys.size !== expectedReplicaKeys.size
+    || [...expectedReplicaKeys].some((replicaKey) => !liveRelevantKeys.has(replicaKey))
+  ) {
+    request.emitDebug({ event: 'j_watch_anchor_stale_candidate', height: request.safeToBlock });
+    return false;
+  }
   const liveStarts: Array<{ replicaKey: string; replica: EntityReplica; start: Extract<JHistoryAnchorStart, { kind: 'anchor' }> }> = [];
   for (const entry of starts) {
     const liveReplica = env.state.eReplicas.get(entry.replicaKey);
+    const accountsUnchanged = liveReplica !== undefined
+      && liveReplica.state.accounts.size === entry.expectedAccountTokens.size
+      && [...entry.expectedAccountTokens].every(([counterpartyId, expectedTokens]) => {
+        const liveAccount = liveReplica.state.accounts.get(counterpartyId);
+        if (!liveAccount || liveAccount.state.deltas.size !== expectedTokens.size) return false;
+        return [...expectedTokens].every(tokenId => liveAccount.state.deltas.has(tokenId));
+      });
     if (
       !liveReplica
       || !isEntityReplicaRelevantToWatcher(env, liveReplica, request.watcherReplica)
       || !isAnchorCandidate(env, entry.replicaKey, liveReplica)
       || Number(liveReplica.state.lastFinalizedJHeight) >= request.safeToBlock
-      || liveReplica.state.accounts.size !== entry.replica.state.accounts.size
+      || !accountsUnchanged
+      || liveReplica.state.config !== entry.replica.state.config
+      || boardHashes.get(entry.replicaKey) !== normalizeEntityRef(liveReplica.state.entityId)
     ) {
       request.emitDebug({ event: 'j_watch_anchor_stale_candidate', height: request.safeToBlock, replica: entry.replicaKey });
       return false;

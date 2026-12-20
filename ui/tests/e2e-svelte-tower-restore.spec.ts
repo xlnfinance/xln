@@ -1,4 +1,4 @@
-import { selectLocalVaultPreset } from './svelte-wallet';
+import { requestSvelteUsdc, selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { deriveDelta } from '../../core/account/utils';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -62,7 +62,7 @@ test('Svelte restores 100 USDC on a new device and spends the recovered funds', 
     await page.getByRole('button', { name: /^Backup \+ disputer/ }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await page.getByRole('button', { name: 'Accounts', exact: true }).click();
-    await page.getByRole('button', { name: 'Faucet', exact: true }).first().click();
+    await requestSvelteUsdc(page);
     await expect.poll(async () => (await account(page)).owned, WAIT).toBe(100_000_000n);
     const before = await account(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();

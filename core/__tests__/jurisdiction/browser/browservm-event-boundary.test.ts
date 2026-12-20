@@ -97,8 +97,15 @@ test('two dispute transactions share a block with global event indexes and local
     const counterLog = logs.find(log => log.topics[0] === counterTopic)!;
     expect(adapter.depository.interface.parseLog(counterLog)!.args.proofbody).toBe('0x');
     expect(vm.getLogs({ topics: [counterTopic], fromBlock: height })[0]!.logIndex).toBe(counterLog.logIndex);
+    const providerLogs = await adapter.provider.getLogs({ fromBlock: height, toBlock: height });
     for (const hash of new Set(logs.map(log => log.transactionHash))) {
       const receipt = vm.getTransactionReceipt(hash)!;
+      const external = await adapter.provider.getTransactionReceipt(hash);
+      expect(external?.index).toBe(receipt.transactionIndex);
+      expect(external?.logsBloom).toBe(receipt.logsBloom);
+      expect(external?.logs.map(log => [log.transactionIndex, log.index])).toEqual(
+        providerLogs.filter(log => log.transactionHash === hash).map(log => [log.transactionIndex, log.index]),
+      );
       expect(receipt.logs.map(log => log.logIndex)).toEqual(receipt.logs.map((_, index) => index));
     }
   } finally { await adapter.close(); }

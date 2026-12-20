@@ -744,7 +744,9 @@ fn process_htlc_timeouts(
     ))
 }
 
-fn validate_set_account_credit_policy(tx: &CanonicalEntityTx) -> Result<(), EntityKernelError> {
+fn set_account_credit_policy(
+    tx: &CanonicalEntityTx,
+) -> Result<LocalEntityFinancialTx, EntityKernelError> {
     const KIND: &str = "setAccountCreditPolicy";
     let data = object(frame_data(tx, KIND)?, KIND)?;
     exact_fields(
@@ -758,7 +760,7 @@ fn validate_set_account_credit_policy(tx: &CanonicalEntityTx) -> Result<(), Enti
         ],
         KIND,
     )?;
-    let _counterparty_entity_id = entity_id(
+    let counterparty = entity_id(
         field(data, "counterpartyEntityId", KIND)?,
         KIND,
         "COUNTERPARTY_ENTITY_ID",
@@ -811,7 +813,10 @@ fn validate_set_account_credit_policy(tx: &CanonicalEntityTx) -> Result<(), Enti
     if let Some(value) = optional_field(data, "observedQuotes") {
         let _ = object(value, KIND)?;
     }
-    Ok(())
+    Ok(LocalEntityFinancialTx::SetAccountCreditPolicy {
+        counterparty,
+        data: CanonicalValue::Object(data.to_vec()),
+    })
 }
 
 fn set_rebalance_policy(
@@ -1061,10 +1066,7 @@ pub fn decode_local_entity_financial_tx(
         EntityTxKind::RequestCredit => request_credit(tx).map(Some),
         EntityTxKind::ResolveHtlcLock => resolve_htlc_lock(tx).map(Some),
         EntityTxKind::R2c => quote_backed_r2c(tx),
-        EntityTxKind::SetAccountCreditPolicy => {
-            validate_set_account_credit_policy(tx)?;
-            Ok(None)
-        }
+        EntityTxKind::SetAccountCreditPolicy => set_account_credit_policy(tx).map(Some),
         EntityTxKind::SetRebalancePolicy => set_rebalance_policy(tx).map(Some),
         EntityTxKind::SettleApprove => settle_approve(tx).map(Some),
         EntityTxKind::SettleExecute => settle_execute(tx).map(Some),

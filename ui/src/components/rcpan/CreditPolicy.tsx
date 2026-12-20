@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { USD_CREDIT_MINOR_DECIMALS, type AccountCreditorEvaluation } from '@xln/core/account/credit-policy/types';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
-import { fetchRelayObservedQuoteBooks } from '../../runtime/financial/hub-opening';
+import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
 import { relayUrlFor } from '../../runtime/hosted';
 import { resolveSiteBase } from '../../runtime/http';
 import { formatAmount } from '../../runtime/format';
@@ -25,7 +26,7 @@ const reason = {
   insufficient_quote_depth: 'Insufficient depth',
 };
 
-function configuredLimits(policy: AccountCreditorEvaluation): Limits {
+export function configuredLimits(policy: AccountCreditorEvaluation): Limits {
   const tokenHardLimits: Record<number, bigint> = {};
   for (const lane of policy.tokens) {
     if (lane.hardLimitMinor !== null) tokenHardLimits[lane.tokenId] = lane.hardLimitMinor;
@@ -35,6 +36,30 @@ function configuredLimits(policy: AccountCreditorEvaluation): Limits {
     maxRebalanceFeeBps: policy.maxRebalanceFeeBps,
     tokenHardLimits,
   };
+}
+
+export type CreditPolicyBaseline = Readonly<{
+  key: string;
+  entityId: string;
+  counterpartyId: string;
+  maxQuoteAgeMs: number | null;
+  limits: Limits;
+}>;
+
+export function isCreditPolicyChangedSinceOpen(
+  baseline: Omit<CreditPolicyBaseline, 'key'>,
+  current: AccountCreditorEvaluation,
+  expectedEntityId: string,
+  expectedCounterpartyId: string,
+): boolean {
+  return (
+    baseline.entityId !== expectedEntityId ||
+    baseline.counterpartyId !== expectedCounterpartyId ||
+    current.entityId !== expectedEntityId ||
+    current.counterpartyId !== expectedCounterpartyId ||
+    current.maxQuoteAgeMs !== baseline.maxQuoteAgeMs ||
+    !sameLimits(configuredLimits(current), baseline.limits)
+  );
 }
 
 export function CreditUsage({ policy }: { policy: AccountCreditorEvaluation }) {
@@ -75,6 +100,38 @@ export function CreditPolicy({
   const bound = catalogForDepository(external, catalog, depositoryAddress, chainId);
   const tokens = bound.filter(meta => account.tokens.some(t => t.tokenId === meta.tokenId));
   const limits = configuredLimits(policy);
+  const key = [
+    entityId,
+    signerId,
+    chainId,
+    depositoryAddress,
+    counterpartyId,
+    policy.entityId,
+    policy.counterpartyId,
+    ...tokens.map(t => t.tokenId + '/' + t.decimals),
+  ].join(':');
+  // Snapshot the policy as opened so background updates cannot bypass save() guards
+  // and silently overwrite newer limits with stale form state.
+  const baselineRef = useRef<CreditPolicyBaseline | null>(null);
+  const baselineChangedRef = useRef(false);
+  const policyRevisionRef = useRef(0);
+  if (baselineRef.current === null || baselineRef.current.key !== key) {
+    baselineRef.current = {
+      key,
+      entityId: policy.entityId,
+      counterpartyId: policy.counterpartyId,
+      maxQuoteAgeMs: policy.maxQuoteAgeMs,
+      limits,
+    };
+    baselineChangedRef.current = false;
+    policyRevisionRef.current += 1;
+  }
+  const baseline = baselineRef.current;
+  const baselineChanged = isCreditPolicyChangedSinceOpen(baseline, policy, entityId, counterpartyId);
+  if (baselineChanged && !baselineChangedRef.current) {
+    baselineChangedRef.current = true;
+    policyRevisionRef.current += 1;
+  }
 
   const open = useRef(true);
   useEffect(() => {
@@ -86,9 +143,16 @@ export function CreditPolicy({
     if (!adapter || getAdapter() !== adapter || useApp.getState().activeEntityId !== entityId) {
       throw new Error('Session changed. Reopen limits.');
     }
+    const opened = baseline;
+    const openedRevision = policyRevisionRef.current;
     const env = getEmbeddedEnv();
-    const observedQuotes = refresh && account.isHub && env
-      ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), counterpartyId)
+    const expectedJurisdictionRef = getJurisdictionIdentityRef({ chainId, depositoryAddress });
+    const observedQuotes = refresh && account.isHub
+      ? await fetchRelayObservedQuoteBooks(
+          relayUrlFor(resolveSiteBase()),
+          counterpartyId,
+          expectedJurisdictionRef,
+        )
       : undefined;
     if (refresh && !observedQuotes) throw new Error('No market quotes. Limits unchanged.');
     // Re-read after relay I/O. An old dialog must never overwrite newer limits.
@@ -100,11 +164,11 @@ export function CreditPolicy({
       getAdapter() !== adapter ||
       useApp.getState().activeEntityId !== entityId ||
       getEmbeddedEnv() !== env ||
+      policyRevisionRef.current !== openedRevision ||
+      baselineChangedRef.current ||
       !current ||
-      current.entityId !== entityId ||
-      current.counterpartyId !== counterpartyId ||
-      current.maxQuoteAgeMs !== policy.maxQuoteAgeMs ||
-      !sameLimits(configuredLimits(current), limits)
+      baselineRef.current?.key !== opened.key ||
+      isCreditPolicyChangedSinceOpen(opened, current, entityId, counterpartyId)
     ) {
       throw new Error('Account or limits changed. Reopen to review.');
     }
@@ -112,30 +176,22 @@ export function CreditPolicy({
       counterpartyEntityId: counterpartyId,
       ...next,
       ...(observedQuotes ? { observedQuotes } : {}),
-      ...(current.maxQuoteAgeMs === null ? {} : { maxQuoteAgeMs: current.maxQuoteAgeMs }),
+      ...(opened.maxQuoteAgeMs === null ? {} : { maxQuoteAgeMs: opened.maxQuoteAgeMs }),
     };
     await sendEntityTxs(entityId, signerId, [{ type: 'setAccountCreditPolicy', data }], { expectedAdapter: adapter });
     toast(refresh ? 'Market quotes submitted' : 'Credit limits submitted');
     close();
   }
 
-  const key = [
-    entityId,
-    signerId,
-    chainId,
-    depositoryAddress,
-    counterpartyId,
-    ...tokens.map(t => t.tokenId + '/' + t.decimals),
-  ].join(':');
   return (
     <CreditLimitForm
       key={key}
-      limits={limits}
+      limits={baseline.limits}
       catalog={tokens}
       decimals={decimals}
       onClose={close}
-      disabled={!ready || account.disputed || policy.entityId !== entityId || policy.counterpartyId !== counterpartyId}
-      canRefresh={account.isHub && Boolean(getEmbeddedEnv()) && policy.usdCreditLimitMinor !== null}
+      disabled={!ready || account.disputed || baselineChanged}
+      canRefresh={account.isHub && baseline.limits.usdCreditLimitMinor !== null && !baselineChanged}
       onSave={save}
     />
   );

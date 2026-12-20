@@ -134,3 +134,27 @@ fn mirrored_lane_uses_reverse_owners_fee_policy() {
     assert_eq!(edge(&edges, "b", "a").unwrap().ppm, 3000);
     assert_eq!(edge(&edges, "b", "a").unwrap().base, BigInt::from(11));
 }
+
+#[test]
+fn reverse_pruning_checks_outgoing_capacity_before_adding_forwarding_fee() {
+    let make_edge = |from: &str, to: &str, capacity: u64, base: u64| Edge {
+        from: from.into(),
+        to: to.into(),
+        capacity: BigInt::from(capacity),
+        base: BigInt::from(base),
+        ppm: 0,
+        to_is_hub: true,
+    };
+    let edges = vec![
+        make_edge("s", "a", 200, 0),
+        make_edge("a", "b", 100, 1),
+        make_edge("b", "t", 100, 0),
+    ];
+    let routes = search(&edges, "s", "t", &BigInt::from(100), None).unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].path, vec!["s", "a", "b", "t"]);
+    assert_eq!(
+        routes[0].amounts,
+        vec![BigInt::from(101), BigInt::from(100), BigInt::from(100)]
+    );
+}

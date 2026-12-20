@@ -67,11 +67,8 @@ export function BalancePanel({
   const visibleNet = cash + (places.accounts && token ? token.receivable + token.owed + (lending.get(token.tokenId) ?? 0n) : 0n);
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '0';
-  const amount = (field: 'sendCapacity' | 'accountAvailable' | 'inDispute' | 'awaitingRepayment') =>
+  const amount = (field: 'inDispute' | 'awaitingRepayment') =>
     token ? money(token[field]) : formatUsd(wallet.usd[field]);
-  const credit = token
-    ? money(token.sendCapacity - token.accountAvailable)
-    : formatUsd(wallet.usd.sendCapacity - wallet.usd.accountAvailable);
   const partial = usePartialBalance(wallet, places, token?.tokenId);
   const held = wallet.accounts.reduce(
     (sum, account) =>
@@ -105,27 +102,11 @@ export function BalancePanel({
               <HeroAmount text={meta ? formatAmount(visibleNet, meta.decimals, meta.decimals) : formatUsd(visibleUsd)} />
               {meta ? <span className="sym">{meta.symbol}</span> : null}
             </div>
-            {places.accounts && (
-              <div className="balance-sheet-strip" aria-label="Balance summary">
-                <div className="bs-cell" data-testid="home-send-capacity">
-                  <span className="bs-k">Available to send</span>
-                  <strong className="bs-v num" data-testid="home-available">{amount('sendCapacity')}</strong>
-                </div>
-                <div className="bs-cell">
-                  <span className="bs-k">Own funds</span>
-                  <strong className="bs-v num" data-testid="home-own-funds">{amount('accountAvailable')}</strong>
-                </div>
-                <div className="bs-cell">
-                  <span className="bs-k">Unused credit</span>
-                  <strong className="bs-v num" data-testid="home-credit">{credit}</strong>
-                </div>
-                {disputedCount > 0 && (
-                  <div className="bs-cell" data-testid="home-in-dispute">
-                    <span className="bs-k">In dispute</span>
-                    <strong className="bs-v num">{amount('inDispute')}</strong>
-                  </div>
-                )}
-              </div>
+            {places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
+            {places.accounts && disputedCount > 0 && (
+              <p className="note st-dispute" data-testid="home-in-dispute">
+                In dispute <strong className="num">{amount('inDispute')}</strong>
+              </p>
             )}
             {places.accounts && (token ?? wallet.usd).awaitingRepayment > 0 && (
               <p className="note" data-testid="home-awaiting-repayment">
@@ -158,7 +139,6 @@ export function BalancePanel({
             <span className="mobile-only">Add</span>
           </button>
         </WalletActions>
-        {loaded && places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
       </div>
       <div className="panel-foot">
         <span>

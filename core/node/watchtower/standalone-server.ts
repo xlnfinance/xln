@@ -27,6 +27,7 @@ import { createPushSender, type PushSenderConfig } from './push/sender';
 import { createStructuredLogger } from '../../support/logger';
 import { startParentLivenessWatch } from '../../support/process/parent-watch';
 import {
+  adaptiveWatchtowerDelayMs,
   createSerialLock,
   disabledIntervalSweep,
   startIntervalSweep,
@@ -114,6 +115,17 @@ const startLastResortSweep = (
   parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
   return startIntervalSweep({
     intervalMs,
+    resolveDelayMs: async () => {
+      const appointments = await store.listLatestLastResortAppointments();
+      let minWindowSeconds: number | null = null;
+      for (const appointment of appointments) {
+        const candidate = Number(appointment.lastResortPayload.lastResortWindowSeconds);
+        if (Number.isFinite(candidate) && candidate > 0) {
+          minWindowSeconds = minWindowSeconds === null ? candidate : Math.min(minWindowSeconds, candidate);
+        }
+      }
+      return adaptiveWatchtowerDelayMs(intervalMs, minWindowSeconds);
+    },
     lock,
     log: watchtowerLog,
     events: { complete: 'sweep.complete', failed: 'sweep.failed', errorsCode: 'WATCHTOWER_SWEEP_APPOINTMENT_ERRORS' },
@@ -234,9 +246,11 @@ const handlePublicTowerRoute = async (
   if (pathname === '/api/tower/appointment' && request.method === 'PUT') {
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
     // A sweeping tower refuses an RPC it would refuse on every later sweep.
-    return withCors(await handleTowerAppointment(request, store, enableLastResortAgent === true
+    const response = await handleTowerAppointment(request, store, enableLastResortAgent === true
       ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
-      : undefined));
+      : undefined);
+    if (response.ok) context.scheduler.rearm();
+    return withCors(response);
   }
   if (pathname === '/api/tower/board-expiry' && request.method === 'PUT') {
     const { enableLastResortAgent, allowedRpcUrls } = context.options;

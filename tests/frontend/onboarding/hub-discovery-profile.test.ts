@@ -15,6 +15,9 @@ import {
   hubHasPublishedRuntimeRoute,
   isSameEntityId,
 } from '../../../frontend/src/lib/components/Entity/onboarding/hub-discovery-profile';
+import { observedQuoteBook } from '../../../frontend/src/lib/components/Trading/observed-quote-books';
+import { getHubOpeningCredit } from '../../../frontend/src/lib/utils/onboarding/onboardingPreferences';
+import { asTokenId } from '../../../core/protocol/units';
 import { readFileSync } from 'node:fs';
 
 const SOURCE = `0x${'11'.repeat(32)}`;
@@ -149,7 +152,72 @@ test('hub open-account command builds an explicit RuntimeInput batch', () => {
         rebalancePolicy: REBALANCE_POLICY,
       },
     },
+    {
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: HUB.toLowerCase(), usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 },
+    },
   ]);
+});
+
+test('only the selected hub and chain-qualified depository supply opening credit prices', () => {
+  const ref = hubDiscoveryJurisdictionKey(JURISDICTION);
+  const source = { hubEntityId: HUB, jurisdictionRef: ref };
+  const quote = { ownerId: SOURCE, orderId: SOURCE + ':1', qtyLots: '5', placedAt: 10 };
+  const snapshot = {
+    pairId: '1/2', jurisdictionRef: ref, sources: [source], asks: [],
+    bids: [{ price: '2500', size: '5', total: '5', quotes: [quote] }],
+  };
+  for (const other of [
+    '', 'stack:' + JURISDICTION.depositoryAddress, ref.replace('31337', '1'), ref.replace('5555', 'aaaa'),
+  ]) {
+    expect(observedQuoteBook(snapshot, HUB, other)).toBeUndefined();
+    expect(observedQuoteBook({ ...snapshot, jurisdictionRef: other }, HUB, ref)).toBeUndefined();
+    expect(observedQuoteBook({ ...snapshot, sources: [{ ...source, jurisdictionRef: other }] }, HUB, ref)).toBeUndefined();
+  }
+  expect(observedQuoteBook(snapshot, SOURCE, ref)).toBeUndefined();
+  expect(observedQuoteBook({ ...snapshot, sources: [source, source] }, HUB, ref)).toBeUndefined();
+  const debtOrder = { ...quote, ownerId: HUB, orderId: HUB + ':1' };
+  const bids = [{ ...snapshot.bids[0]!, quotes: [debtOrder] }];
+  expect(observedQuoteBook({ ...snapshot, bids }, HUB, ref)).toBeUndefined();
+  const book = observedQuoteBook(snapshot, HUB, ref);
+  expect(book?.bids).toEqual([{ ...quote, priceTicks: '2500' }]);
+  const observedQuotes = { '1/2': book! };
+  const opening = buildHubOpenAccountRuntimeInput({
+    sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB, ...roleInputs(false),
+    creditAmount: getHubOpeningCredit(asTokenId(1)), observedQuotes,
+  });
+  expect(opening.entityInputs[0]?.entityTxs.at(-1)).toMatchObject({
+    type: 'setAccountCreditPolicy',
+    data: { counterpartyEntityId: HUB, maxRebalanceFeeBps: 0, observedQuotes },
+  });
+  // Direct observedQuoteBook boundary checks: invalid/empty hub, mixed-case ref, negative pair, extra keys, dup after #64
+  expect(observedQuoteBook({ ...snapshot, sources: [{ hubEntityId: '', jurisdictionRef: ref }] }, '', ref)).toBeUndefined();
+  expect(observedQuoteBook(snapshot, HUB, ref.toUpperCase())?.pairId).toBe('1/2');
+  expect(observedQuoteBook({ ...snapshot, pairId: '-1/2' }, HUB, ref)).toBeUndefined();
+  expect(observedQuoteBook({
+    ...snapshot,
+    bids: [{ price: '2500', size: '5', total: '5', quotes: [{ ...quote, extraField: 'drop-me' } as never] }],
+  }, HUB, ref)?.bids[0]).toEqual({ ...quote, priceTicks: '2500' });
+  const sixtyFiveWithDup = Array.from({ length: 65 }, (_, index) => ({
+    ...quote,
+    orderId: index === 64 ? `${SOURCE}:0` : `${SOURCE}:${index}`,
+  }));
+  expect(observedQuoteBook({
+    ...snapshot,
+    bids: [{ price: '2500', size: '65', total: '65', quotes: sixtyFiveWithDup }],
+  }, HUB, ref)).toBeUndefined();
+  // Explicit committedRoles.get(counterparty) === false veto in opening builders
+  expect(() => buildHubOpenAccountRuntimeInput({
+    sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB, ...roleInputs(false),
+    committedRoles: new Map([[SOURCE, false], [HUB, false]]),
+    creditAmount: 10_000n,
+  })).toThrow(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${HUB}`);
+  expect(() => buildDirectOpenAccountRuntimeInput({
+    sourceEntityId: SOURCE, signerId: SIGNER, targetEntityId: HUB,
+    sourceRoleEvidence: { entityId: SOURCE, isHub: false, source: 'committed-profile' },
+    targetRoleEvidence: { entityId: HUB, isHub: true, source: 'verified-gossip-profile' },
+    committedRoles: new Map([[SOURCE, false], [HUB, false]]),
+  })).toThrow(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${HUB}`);
 });
 
 test('hub open-account command signs one-hour defaults for a Hub source too', () => {
@@ -194,6 +262,10 @@ test('direct open-account command builds an explicit RuntimeInput batch', () => 
         disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
         rebalancePolicy: REBALANCE_POLICY,
       },
+    },
+    {
+      type: 'setAccountCreditPolicy',
+      data: { counterpartyEntityId: HUB.toLowerCase(), usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 },
     },
   ]);
 });
@@ -659,6 +731,8 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(source).toContain('export let submitRuntimeInput');
   expect(source).toContain('hubDiscoveryProjection.sourceSignerId');
   expect(source).toContain('ensureHubOpenAccountProfileReady({');
+  expect(source).toContain('await fetchRelayObservedQuoteBooks(');
+  expect(source).toContain('...(observedQuotes ? { observedQuotes } : {})');
   expect(source).toContain("import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore'");
   expect(source).toContain('adapterMode: $runtimeControllerHandle.mode');
   expect(source).toContain('authLevel: $runtimeControllerHandle.authLevel');
@@ -747,4 +821,48 @@ test('committed hub stays open in both live persistent Accounts and projected Ma
     });
     expect(projection.connectionByHubId.get(HUB)).toEqual({ isConnected: true, isOpening: false });
   }
+});
+
+test('RC4: verified-gossip-profile hubs do not receive $50k multi-asset defaults unless explicitly opted in', () => {
+  const defaultUsdc = getHubOpeningCredit(asTokenId(1));
+  const gossipDefault = buildHubOpenAccountRuntimeInput({
+    sourceEntityId: SOURCE,
+    signerId: SIGNER,
+    hubEntityId: HUB,
+    ...roleInputs(false),
+    creditAmount: defaultUsdc,
+    tokenId: 1,
+  });
+  expect(gossipDefault.entityInputs[0]?.entityTxs.map(tx => tx.type)).toEqual([
+    'openAccount',
+    'setAccountCreditPolicy',
+  ]);
+  expect(gossipDefault.entityInputs[0]?.entityTxs.at(-1)).toMatchObject({
+    type: 'setAccountCreditPolicy',
+    data: { counterpartyEntityId: HUB, usdCreditLimitMinor: null },
+  });
+
+  const operatorDefault = buildHubOpenAccountRuntimeInput({
+    sourceEntityId: SOURCE,
+    signerId: SIGNER,
+    hubEntityId: HUB,
+    sourceRoleEvidence: { entityId: SOURCE, isHub: false, source: 'committed-profile' },
+    hubRoleEvidence: { entityId: HUB, isHub: true, source: 'operator-config' },
+    committedRoles: new Map([[SOURCE, false]]),
+    creditAmount: defaultUsdc,
+    tokenId: 1,
+  });
+  expect(operatorDefault.entityInputs[0]?.entityTxs.some(tx => tx.type === 'extendCredit')).toBe(true);
+  const policyTx = operatorDefault.entityInputs[0]?.entityTxs.at(-1);
+  expect(policyTx?.type).toBe('setAccountCreditPolicy');
+  if (policyTx?.type === 'setAccountCreditPolicy') {
+    expect(policyTx.data.usdCreditLimitMinor).not.toBeNull();
+  }
+});
+
+test('RC5: non-operator hub discovery uses $10,000 single-token credit instead of $50,000', async () => {
+  const { getNonOperatorHubOpeningCredit } = await import('../../../frontend/src/lib/utils/onboarding/onboardingPreferences');
+  expect(getNonOperatorHubOpeningCredit(asTokenId(1))).toBe(10_000_000_000n);
+  const panel = readFileSync('frontend/src/lib/components/Entity/onboarding/HubDiscoveryPanel.svelte', 'utf8');
+  expect(panel).toContain('getNonOperatorHubOpeningCredit(asTokenId(1))');
 });

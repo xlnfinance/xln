@@ -1,7 +1,8 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { deriveSwapNetAuthorization } from '@xln/core/account/swap/swap-net-authorization';
 import { SWAP_CONSTANTS } from '@xln/core/config/constants';
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '@xln/core/books/swap/price-band';
-import { formatAmount } from '../format';
+import { amountInputText, formatAmount } from '../format';
 import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapLotScaleForDecimals,
@@ -10,6 +11,15 @@ import {
   type SwapTokenDimensions,
 } from '@xln/core/books/swap/types';
 import type { BookView } from './orderbook';
+
+export function formatSwapFeePreview(gross: bigint, bps: number, decimals: TokenDecimals) {
+  const { maxFee, minNetReceive } = deriveSwapNetAuthorization(gross, bps);
+  return {
+    bps,
+    maxFee: amountInputText(maxFee, decimals),
+    minNetReceive: amountInputText(minNetReceive, decimals),
+  };
+}
 
 /** Round the hub's quote minimum up to whole exact lots, then express it in the asset being paid. */
 export function smallestGiveAtPrice(priceTicks: bigint, dimensions: Required<SwapTokenDimensions>, minQuote = 0n): bigint {

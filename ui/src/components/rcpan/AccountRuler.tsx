@@ -228,7 +228,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
               summary={single && index === 0}
               row={shared || native}
               scale={shared && scale ? scale.total : native}
-              format={format}
+              format={shared && scale ? scale.usd : format}
               name={name}
               open={expanded}
               toggle={() => toggle(id)}

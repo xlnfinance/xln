@@ -53,9 +53,11 @@ pub enum StandaloneInputOutcome {
     Applied {
         events: Vec<String>,
     },
-    /// A refusal of the peer ended our pending frame; its work is queued again.
+    /// A refusal of the peer ended our pending frame; its work is queued again
+    /// unless `evicted_txs` lists credit-refused intents evicted without retry.
     Withdrawn {
         events: Vec<String>,
+        evicted_txs: Vec<crate::AccountTx>,
     },
     Rejected {
         reason: String,

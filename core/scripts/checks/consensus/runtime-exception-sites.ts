@@ -14,7 +14,7 @@ type Review = readonly [
 const preparedTests = 'jurisdiction/submission/recovery/j-submit-prepared-reconciliation';
 const importTests = 'orchestrator/recovery/runtime-import-external-side-effects';
 const reviews: readonly Review[] = [
-  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '178/51661762b2506d3e'],
+  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '179/b4937734e3adc302'],
   ['{frame/assertions,frame/lifecycle/start,observability/runtime-trace,observability/parity-evidence}.ts',
     'debug-assert', 'runtime/observability/parity-evidence', '10/19135c34181c397e'],
   ['frame/intake/discard.ts', 'debug-assert', 'runtime/commit/runtime-frame-atomicity', '1/09c76694103500b6'],
@@ -82,7 +82,7 @@ const reviews: readonly Review[] = [
   ['{recovery/j-adapter-restore,recovery/live-restore,recovery/restore-adapters}.ts',
     'fatal', importTests, '24/ac59ef21c5a9e2d4'],
   ['recovery/j-rpc-replace.ts', 'drop', 'runtime/lifecycle/j-rpc-replace', '12/e174a4105b84e52a'],
-  ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '27/95a427f11f754f20'],
+  ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '28/8ac9df25395f940b'],
   ['decode/runtime-tx.ts', 'drop/fatal', 'registration/invariants/entity-registry-action-flow', '1/e59b541e99bb84ba',
     site => site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['{decode/*,mempool/input-validation,j-submit/jurisdiction-import-request}.ts', 'drop/fatal',

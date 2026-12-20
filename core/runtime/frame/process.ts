@@ -122,12 +122,12 @@ const buildRuntimeFrameInput = (
   mempool: RuntimeInput,
 ): RuntimeInput => {
   const barrierIndex = mempool.runtimeTxs.findIndex(tx => tx.type === 'checkpointBarrier');
-  if (barrierIndex >= 0) {
-    const barrier = mempool.runtimeTxs[barrierIndex];
+  if (barrierIndex === 0) {
+    const barrier = mempool.runtimeTxs[0];
     if (barrier) {
-      // Remove only the barrier from `mempool`; remaining work stays queued for
-      // the next frame so the barrier validates and commits strictly solo.
-      mempool.runtimeTxs.splice(barrierIndex, 1);
+      // Run the barrier strictly solo only once all earlier runtimeTxs have executed.
+      // Draining happens solely in prepareRuntimeFrameInput so a built-and-abandoned
+      // candidate never drops queued transactions or the barrier itself.
       return { runtimeTxs: [barrier], entityInputs: [] };
     }
   }
@@ -146,8 +146,11 @@ const buildRuntimeFrameInput = (
     explicitKeys.add(key);
     return true;
   });
+  const runtimeTxs = barrierIndex > 0
+    ? mempool.runtimeTxs.slice(0, barrierIndex)
+    : [...mempool.runtimeTxs];
   const runtimeInput: RuntimeInput = {
-    runtimeTxs: [...mempool.runtimeTxs],
+    runtimeTxs,
     entityInputs: [...mempool.entityInputs, ...dedupedAutomaticInputs],
     ...(mempool.jInputs?.length ? { jInputs: [...mempool.jInputs] } : {}),
   };

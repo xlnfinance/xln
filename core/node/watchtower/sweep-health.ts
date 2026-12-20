@@ -52,11 +52,13 @@ export type IntervalSweep = {
   enabled: boolean;
   intervalMs: number;
   health: () => SweepHealthSnapshot;
+  rearm: () => void;
   close: () => void;
 };
 
 type IntervalSweepOptions = {
   intervalMs: number;
+  resolveDelayMs?: () => Promise<number>;
   lock: SerialLock;
   run: () => Promise<SweepOutcome>;
   prune: () => Promise<unknown>;
@@ -65,11 +67,29 @@ type IntervalSweepOptions = {
 };
 
 const SWEEP_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+const MIN_SWEEP_INTERVAL_MS = 1_000;
+
+/**
+ * Guarantees at least two sweep attempts inside the shortest active
+ * `lastResortWindowSeconds` while leaving the configured ceiling unchanged
+ * whenever every window is >= 2 * intervalMs.
+ */
+export const adaptiveWatchtowerDelayMs = (
+  baseIntervalMs: number,
+  minWindowSeconds: number | null,
+): number => {
+  const ceiling = Math.max(MIN_SWEEP_INTERVAL_MS, Math.floor(Number(baseIntervalMs)));
+  if (minWindowSeconds === null || !Number.isFinite(minWindowSeconds) || minWindowSeconds <= 0) {
+    return ceiling;
+  }
+  return Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(ceiling, Math.floor((minWindowSeconds * 1_000) / 2)));
+};
 
 export const disabledIntervalSweep = (intervalMs: number): IntervalSweep => ({
   enabled: false,
   intervalMs,
   health: createSweepHealthTracker().snapshot,
+  rearm: () => {},
   close: () => {},
 });
 
@@ -78,8 +98,28 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   const { events, log } = options;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let nextFireAt = Infinity;
   let nextPruneAt = Date.now() + SWEEP_PRUNE_INTERVAL_MS;
   const health = createSweepHealthTracker();
+
+  const resolveNextDelayMs = async (): Promise<number> => {
+    if (!options.resolveDelayMs) return options.intervalMs;
+    try {
+      const candidate = await options.resolveDelayMs();
+      if (!Number.isFinite(candidate)) return options.intervalMs;
+      return Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(options.intervalMs, Math.floor(candidate)));
+    } catch {
+      return options.intervalMs;
+    }
+  };
+
+  const arm = (delayMs: number): void => {
+    if (closed) return;
+    if (timer) clearTimeout(timer);
+    nextFireAt = Date.now() + delayMs;
+    timer = setTimeout(tick, delayMs);
+    timer.unref?.();
+  };
 
   const sweepOnce = async (): Promise<void> => {
     const now = Date.now();
@@ -104,6 +144,9 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
 
   const tick = async (): Promise<void> => {
     if (closed) return;
+    const sweepStartedAt = Date.now();
+    timer = null;
+    nextFireAt = Infinity;
     try {
       await options.lock(sweepOnce);
     } catch (error) {
@@ -112,20 +155,36 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       log.error(events.failed, { error: message });
     } finally {
       if (!closed) {
-        timer = setTimeout(tick, options.intervalMs);
-        timer.unref?.();
+        const cadenceMs = await resolveNextDelayMs();
+        const elapsedMs = Math.max(0, Date.now() - sweepStartedAt);
+        const remainingMs = Math.max(0, cadenceMs - elapsedMs);
+        if (!closed && (timer === null || Date.now() + remainingMs < nextFireAt)) {
+          arm(remainingMs);
+        }
       }
     }
   };
 
-  timer = setTimeout(tick, options.intervalMs);
-  timer.unref?.();
+  const rearm = (): void => {
+    if (closed || !options.resolveDelayMs) return;
+    void resolveNextDelayMs().then(delayMs => {
+      if (closed) return;
+      if (Date.now() + delayMs < nextFireAt) {
+        arm(delayMs);
+      }
+    });
+  };
+
+  arm(options.intervalMs);
+  rearm();
   return {
     enabled: true,
     intervalMs: options.intervalMs,
     health: health.snapshot,
+    rearm,
     close: () => {
       closed = true;
+      nextFireAt = Infinity;
       if (timer) clearTimeout(timer);
     },
   };

@@ -12,7 +12,7 @@ use crate::j_batch::{
 use crate::swapbook::SameJOutputDelta;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
 
-use super::dispute_arguments::{own_arguments, own_pending_arguments, sanitized};
+use super::dispute_arguments::{own_arguments, sanitized};
 use super::types::{
     AccountEnvelopeMutation, DisputeStartEntityTx, LocalAccountFinancialView,
     PrepareDisputeEntityTx,
@@ -536,8 +536,10 @@ pub(super) fn start(
         Some(value) => sanitized(bytes(value, KIND, "STARTER_ARGUMENTS").unwrap_or_default()),
         None => own_arguments(state, dispute, counterparty)?,
     };
-    let (starter_counter_arguments, starter_counter_proof_commitment) =
-        own_pending_arguments(state, dispute, counterparty)?;
+    // disputeStart signs only committed Account state; never bind an unACKed
+    // pendingFrame candidate (would diverge from TS start-evidence.ts and break
+    // RJEA purity).
+    let (starter_counter_arguments, starter_counter_proof_commitment) = (Vec::new(), ZERO_WORD);
     let proof = InitialDisputeProof {
         counterentity: entity_word(counterparty, KIND)?,
         nonce: U256::from(stored.nonce),

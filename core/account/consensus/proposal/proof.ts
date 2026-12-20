@@ -53,7 +53,8 @@ const buildDisputeProjection = (
     const nonceConsumed = localNonce <= Number(candidate.state.jNonce ?? 0);
     const nonceSuperseded = localNonce <= counterpartyNonce;
     const roleChanged = account.currentDisputeProofProposerIsLeft !== proposerIsLeft;
-    if (!bodyChanged && !nonceConsumed && !nonceSuperseded && !roleChanged) {
+    const uncertified = !account.currentDisputeProofHanko;
+    if (!bodyChanged && !nonceConsumed && !nonceSuperseded && !roleChanged && !uncertified) {
       return { proof, nonce: 0, proposerIsLeft };
     }
     const nonce = getMinimumSafeSettlementNonce(candidate);

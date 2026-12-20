@@ -262,7 +262,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private admissionRequests: AccountAuthorityInputRequest[] = [];
   private admissionCausalOrders: number[] = [];
   private outboundEventSeq = 0;
-  private readonly outboundGenesisAccounts = new Map<string, AccountReplica>();
+  private outboundGenesisAccounts = new Map<string, AccountReplica>();
   private readonly stagedTxs = new Map<string, AccountTx[]>();
   private envelopeUpdates: Array<Readonly<{
     accountId: string;
@@ -330,7 +330,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.admissionRequests = [];
     this.admissionCausalOrders = [];
     this.outboundEventSeq = 0;
-    this.outboundGenesisAccounts.clear();
+    this.outboundGenesisAccounts = new Map();
     this.stagedTxs.clear();
     this.envelopeUpdates = [];
     this.preparedProposalIds = [];

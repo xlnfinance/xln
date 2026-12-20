@@ -46,11 +46,12 @@ export function compatibleSwapHubs(sourceHubId: string, targetHubId: string, sum
 	return Boolean(sourceRuntime && sourceRuntime === targetRuntime);
 }
 
-export async function readAccountState(
+/** Keep the bilateral frame with its state so the receiving tariff uses its own notice clock. */
+export async function readSwapAccount(
 	entityId: string,
 	counterpartyId: string,
 	adapter: RuntimeAdapter = requireAdapter(),
-): Promise<AccountState | null> {
+): Promise<Pick<AccountReplica, 'state' | 'currentFrame'> | null> {
 	try {
 		const doc = await adapter.read<AccountReplica>(
 			`entity/${encodeURIComponent(normalizeId(entityId))}/account/${encodeURIComponent(normalizeId(counterpartyId))}`,
@@ -58,11 +59,19 @@ export async function readAccountState(
 		if (doc && (doc.status !== 'active' || doc.activeDispute)) {
 			throw new Error(`ACCOUNT_FROZEN:${counterpartyId}`);
 		}
-		return (doc?.state as AccountState | undefined) ?? null;
+		return doc ? { state: doc.state, currentFrame: doc.currentFrame } : null;
 	} catch (error) {
 		if (error instanceof Error && /E_NOT_FOUND|account not found/i.test(error.message)) return null;
 		throw error;
 	}
+}
+
+export async function readAccountState(
+	entityId: string,
+	counterpartyId: string,
+	adapter: RuntimeAdapter = requireAdapter(),
+): Promise<AccountState | null> {
+	return (await readSwapAccount(entityId, counterpartyId, adapter))?.state ?? null;
 }
 
 export type SwapPlanRequest = {

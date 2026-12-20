@@ -41,9 +41,10 @@ export function bindReserveObserverDomain(store: CustodyStore, observerState: En
   const recipient = observerState.entityId.toLowerCase();
   return store.db
     .transaction(() => {
+      const normalizedStack = anchor.stackKey.toLowerCase();
       store.bind('deposit_recipient', recipient);
-      store.bind('reserve_stack', anchor.stackKey);
-      return anchor.stackKey;
+      store.bind('reserve_stack', normalizedStack);
+      return normalizedStack;
     })
     .immediate();
 }
@@ -191,11 +192,15 @@ const parseRecordedReserveTransfer = (eventKey: string, rawJson: string): Record
   ) {
     throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
   }
-  const nonce = BigInt(String(parsed['nonce'] ?? ''));
-  if (nonce < 0n) throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  const rawNonce = parsed['nonce'];
+  if (typeof rawNonce !== 'string' || !/^\d+$/.test(rawNonce)) {
+    throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  }
+  const nonce = BigInt(rawNonce);
   return {
     eventKey,
     chainId,
+    height,
     depository: parsed['depository'].toLowerCase(),
     stackKey: parsed['stackKey'].toLowerCase(),
     payer: parsed['payer'].toLowerCase(),
@@ -267,6 +272,9 @@ export async function attributeRecordedReservePayment(
     .get(eventKey);
   if (!row?.reserve_transfer) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
   const recorded = parseRecordedReserveTransfer(eventKey, row.reserve_transfer);
+  if (recorded.height !== row.frame_height) {
+    throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  }
   store.requireBound('deposit_recipient', recorded.receivingEntity);
   store.requireBound('reserve_stack', recorded.stackKey);
   const verified = await verifyRecordedReserveAttribution(recorded, tag, observer);

@@ -48,7 +48,8 @@ const identity = () => ({
 });
 
 describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
-  test('restores exact TS book pages and round-trips a real Rust checkpoint', async () => {
+  test.each(['hub', 'user'])('restores a TS %s with credit terms and round-trips a Rust checkpoint', async role => {
+    const isHub = role === 'hub';
     const seed = `0x${'73'.repeat(32)}`;
     const signerLabel = '1';
     const signerAddress = deriveSignerAddressSync(seed, signerLabel);
@@ -61,79 +62,100 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
       [hashSelfContinuationTx({ type: 'j_abort_sent_batch', data: { reason: 'retry', requeueToCurrent: true } }), 2],
     ]);
 
-    const dimensions = getStaticSwapTokenDimensions(2, 1);
-    const lotScale = getSwapLotScaleForDecimals(dimensions.giveTokenDecimals);
-    const priceTicks = 25_000_000n;
-    const wantAmount = quoteAmountAtPriceForDecimals(
-      dimensions.giveTokenDecimals,
-      dimensions.wantTokenDecimals,
-      lotScale,
-      priceTicks,
-    );
-    const offer = (offerId: string): SwapOffer => ({
-      offerId,
-      giveTokenId: 2,
-      ...dimensions,
-      giveAmount: lotScale,
-      wantTokenId: 1,
-      wantAmount,
-      maxFee: 0n,
-      minNetReceive: wantAmount,
-      priceTicks,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === owner,
-      createdHeight: 1,
-      quantizedGive: lotScale,
-      quantizedWant: wantAmount,
-    });
-    account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [
-      ['offer-a', offer('offer-a')],
-      ['offer-c', offer('offer-c')],
-    ]);
     account.rollbackCount = 3;
-    state.accounts.set(counterparty, account);
-    state.profile = { ...state.profile, isHub: true };
+    state.profile = { ...state.profile, isHub };
     expect(state.hubRebalanceConfig).toBeUndefined();
 
-    let book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 32, stpPolicy: 1 });
-    for (const offerId of ['offer-a', 'hole', 'offer-c']) {
-      book = applyCommand(book, {
-        kind: 0,
-        ownerId: owner,
-        orderId: `${counterparty}:${offerId}`,
-        side: 1,
-        tif: 0,
-        postOnly: false,
-        priceTicks,
-        qtyLots: 1n,
-      }).state;
-    }
-    book = applyCommand(book, {
-      kind: 1,
-      ownerId: owner,
-      orderId: `${counterparty}:hole`,
-    }).state;
-    const ext = createOrderbookExtState({
-      entityId: owner,
-      name: 'Resident Hub',
-      spreadDistribution: {
-        makerBps: 0,
-        takerBps: 10_000,
-        hubBps: 0,
-        makerReferrerBps: 0,
-        takerReferrerBps: 0,
+    state.accountCreditPolicies = {
+      [counterparty]: {
+        usdCreditLimitMinor: '50000000000',
+        tokenHardLimits: { '2': '10000000000000000000' },
+        maxRebalanceFeeBps: 0,
+        updatedAt: state.timestamp,
       },
-      referenceTokenId: 1,
-      usdQuoteAuthorityEntityId: counterparty,
-      minTradeSize: 0n,
-      supportedPairs: ['1/2'],
-    });
-    replaceOrderbookPair(ext, '1/2', book);
-    ext.pairDimensions.set('1/2', {
-      baseTokenDecimals: dimensions.giveTokenDecimals,
-      quoteTokenDecimals: dimensions.wantTokenDecimals,
-    });
-    state.orderbookExt = ext;
+    };
+    if (isHub) {
+      const dimensions = getStaticSwapTokenDimensions(2, 1);
+      const lotScale = getSwapLotScaleForDecimals(dimensions.giveTokenDecimals);
+      const priceTicks = 25_000_000n;
+      const wantAmount = quoteAmountAtPriceForDecimals(
+        dimensions.giveTokenDecimals,
+        dimensions.wantTokenDecimals,
+        lotScale,
+        priceTicks,
+      );
+      const offer = (offerId: string): SwapOffer => ({
+        offerId,
+        giveTokenId: 2,
+        ...dimensions,
+        giveAmount: lotScale,
+        wantTokenId: 1,
+        wantAmount,
+        maxFee: 0n,
+        minNetReceive: wantAmount,
+        priceTicks,
+        timeInForce: 0,
+        makerIsLeft: account.state.leftEntity === owner,
+        createdHeight: 1,
+        quantizedGive: lotScale,
+        quantizedWant: wantAmount,
+      });
+      account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [
+        ['offer-a', offer('offer-a')],
+        ['offer-c', offer('offer-c')],
+      ]);
+      let book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 32, stpPolicy: 1 });
+      for (const offerId of ['offer-a', 'hole', 'offer-c']) {
+        book = applyCommand(book, {
+          kind: 0,
+          ownerId: owner,
+          orderId: `${counterparty}:${offerId}`,
+          side: 1,
+          tif: 0,
+          postOnly: false,
+          priceTicks,
+          qtyLots: 1n,
+        }).state;
+      }
+      book = applyCommand(book, {
+        kind: 1,
+        ownerId: owner,
+        orderId: `${counterparty}:hole`,
+      }).state;
+      const ext = createOrderbookExtState({
+        entityId: owner,
+        name: 'Resident Hub',
+        spreadDistribution: {
+          makerBps: 0,
+          takerBps: 10_000,
+          hubBps: 0,
+          makerReferrerBps: 0,
+          takerReferrerBps: 0,
+        },
+        referenceTokenId: 1,
+        usdQuoteAuthorityEntityId: counterparty,
+        minTradeSize: 0n,
+        supportedPairs: ['1/2'],
+      });
+      replaceOrderbookPair(ext, '1/2', book);
+      ext.pairDimensions.set('1/2', {
+        baseTokenDecimals: dimensions.giveTokenDecimals,
+        quoteTokenDecimals: dimensions.wantTokenDecimals,
+      });
+      state.orderbookExt = ext;
+      state.orderQuotePlacedAt = { '1/2': { [`${counterparty}:offer-a`]: 1, [`${counterparty}:offer-c`]: 1 } };
+    } else {
+      state.observedQuoteBooks = {
+        '1/2': {
+          pairId: '1/2',
+          baseTokenDecimals: 18,
+          quoteTokenDecimals: 6,
+          asks: [{ orderId: 'ask', ownerId: entity('ce'), priceTicks: '25000000', qtyLots: '5000000', placedAt: 1 }],
+          bids: [],
+        },
+      };
+    }
+    state.accounts.set(counterparty, account);
     state.crontabState = initCrontab();
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterparty}`,

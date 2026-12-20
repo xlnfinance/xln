@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import {
   applyCommand,
+  BookBranchMap,
   commitBookOverlay,
   computeBookCommitmentHash,
   createBook,
@@ -298,4 +299,23 @@ test('frame overlay accumulates commands and materializes one persistent root at
   const published = commitBookOverlay(frame);
   expect(published.orders.size).toBe(1_000);
   expect(computeBookCommitmentHash(published)).not.toBe(computeBookCommitmentHash(committed));
+});
+
+test('BookBranchMap.keys and entries respect deletions and re-insertions across multiple layers', () => {
+  const base = new Map<string, number>([['keep', 1], ['del-in-l2', 2], ['re-add', 3]]);
+  const l1 = new BookBranchMap(base);
+  l1.set('added-in-l1', 4);
+  l1.delete('re-add');
+  const l2 = new BookBranchMap(l1);
+  l2.delete('del-in-l2');
+  l2.delete('added-in-l1');
+  l2.set('re-add', 30);
+  l2.set('added-in-l2', 5);
+
+  expect([...l2.keys()].sort()).toEqual(['added-in-l2', 'keep', 're-add']);
+  expect([...l2.entries()].sort(([a], [b]) => a.localeCompare(b))).toEqual([
+    ['added-in-l2', 5],
+    ['keep', 1],
+    ['re-add', 30],
+  ]);
 });

@@ -60,19 +60,25 @@ export const prepareRuntimeFrameInput = async (
     input.runtimeTxs[0]?.type === 'checkpointBarrier' &&
     input.entityInputs.length === 0 &&
     (input.jInputs?.length ?? 0) === 0;
+  // Drain exactly the leading runtimeTxs included in this frame so a
+  // checkpointBarrier arriving between build and prepare stays queued for the
+  // next frame instead of re-executing already-selected runtimeTxs.
+  mempool.runtimeTxs = mempool.runtimeTxs.slice(input.runtimeTxs.length);
   if (!isSoloCheckpointBarrier) {
-    mempool.runtimeTxs = [];
     mempool.entityInputs = [];
     if (mempool.jInputs) mempool.jInputs = [];
-    mempool.queuedAt = undefined;
-  } else if (
+  }
+  if (
     mempool.runtimeTxs.length === 0 &&
     mempool.entityInputs.length === 0 &&
     (mempool.jInputs?.length ?? 0) === 0
   ) {
     mempool.queuedAt = undefined;
   }
-  frame.inputDrained = true;
+  frame.inputDrained =
+    mempool.runtimeTxs.length === 0 &&
+    mempool.entityInputs.length === 0 &&
+    (mempool.jInputs?.length ?? 0) === 0;
 
   const timestamp = queuedAt ?? env.state.timestamp ?? 0;
   const jEventPrioritized = (deps.prioritizeJEventFrame ?? prioritizeJEventFrame)(input, mempool, timestamp);

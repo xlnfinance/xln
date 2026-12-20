@@ -78,7 +78,7 @@ fn submit(
         apply_standalone_dispute(&mut party.account, &envelope, clock, proof.clone(), None);
     match outcome.expect("standalone verdict") {
         StandaloneInputOutcome::Applied { events } => (events, false),
-        StandaloneInputOutcome::Withdrawn { events } => (events, true),
+        StandaloneInputOutcome::Withdrawn { events, .. } => (events, true),
         rejected @ StandaloneInputOutcome::Rejected { .. } => panic!("{rejected:?}"),
     }
 }
@@ -636,4 +636,120 @@ fn a_stale_first_frame_is_only_refused() {
             == &format!("ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type=request_collateral frame={START} receiver={LATE}")),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
+    use xln_rscore_engine::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
+    use xln_rscore_protocol::TokenUsdAnchor;
+    let creditor = |limit: u32| {
+        std::sync::Arc::new(CreditorContext {
+            policy: CreditPolicy {
+                usd_limit_minor: Some(limit.into()),
+                token_hard_limits: [(1, BigInt::from(1_000))].into(),
+                max_quote_age_ms: 300_000,
+                max_rebalance_fee_bps: 50,
+            },
+            timestamp: START,
+            market: std::sync::Arc::new(CreditMarket {
+                anchors: vec![TokenUsdAnchor {
+                    token_id: 1,
+                    decimals: 6,
+                    usd_micros: 1_000_000,
+                }],
+                ..Default::default()
+            }),
+        })
+    };
+    for user_is_left in [true, false] {
+        let (left, right) =
+            parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
+        let (mut user, mut hub) = if user_is_left {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        hub.account.set_creditor_context(Some(creditor(100)));
+        let pay_100 = payment(&user.entity_id, &hub.entity_id, 100);
+        certified_recovery_round(&mut user, &mut hub, pay_100);
+        hub.account.set_creditor_context(Some(creditor(0)));
+        let pay_1 = payment(&user.entity_id, &hub.entity_id, 1);
+        let over = propose(&mut user, vec![pay_1], START + 1);
+        let over_in = incoming_with_dispute(&over, &user.identity);
+        let proof = refusal(receive(&mut hub, &user, over_in.clone(), START + 1));
+        assert_eq!(proof.nonce, over.dispute.as_ref().expect("proof").nonce + 1);
+        let again = refusal(receive(&mut hub, &user, over_in, START + 2));
+        assert_eq!(again, proof);
+        let envelope = envelope(&user.account, hub.identity.entity_id());
+        let outcome =
+            apply_standalone_dispute(&mut user.account, &envelope, CLOCK, proof.clone(), None)
+                .expect("withdrawn");
+        if user_is_left {
+            assert!(
+                matches!(&outcome, StandaloneInputOutcome::Withdrawn { evicted_txs, .. } if evicted_txs.len() == 1),
+                "{outcome:?}"
+            );
+            assert!(user.account.pending().is_none());
+            assert!(user.account.mempool().is_empty());
+        } else {
+            // RIGHT rolls back once on a !below_own refusal in case LEFT used is_below_refusal;
+            // a second refusal after re-signing evicts cleanly without requeue.
+            assert!(
+                matches!(&outcome, StandaloneInputOutcome::Withdrawn { evicted_txs, .. } if evicted_txs.is_empty()),
+                "{outcome:?}"
+            );
+            assert!(user.account.pending().is_none());
+            assert_eq!(user.account.mempool().len(), 1);
+            let retry = propose(&mut user, Vec::new(), START + 2);
+            let retry_in = incoming_with_dispute(&retry, &user.identity);
+            let proof2 = refusal(receive(&mut hub, &user, retry_in, START + 2));
+            let outcome2 =
+                apply_standalone_dispute(&mut user.account, &envelope, CLOCK, proof2, None)
+                    .expect("evicted on retry");
+            assert!(
+                matches!(&outcome2, StandaloneInputOutcome::Withdrawn { evicted_txs, .. } if evicted_txs.len() == 1),
+                "{outcome2:?}"
+            );
+            assert!(user.account.pending().is_none());
+            assert!(user.account.mempool().is_empty());
+        }
+        let repay_100 = payment(&hub.entity_id, &user.entity_id, 100);
+        let repay = propose(&mut hub, vec![repay_100], START + 3);
+        let repay_in = incoming_with_dispute(&repay, &hub.identity);
+        let IncomingOutcome::Committed {
+            ack_hanko,
+            ack_dispute,
+            ..
+        } = receive(&mut user, &hub, repay_in, START + 3)
+        else {
+            panic!("expected repayment commit");
+        };
+        let ack_dispute = ack_dispute
+            .as_ref()
+            .map(|d| certify_dispute(&user.identity, d));
+        let ack = apply_incoming_ack(
+            &mut hub.account,
+            user.identity.entity_id(),
+            repay.frame.height,
+            &repay.state_hash,
+            &ack_hanko,
+            ack_dispute,
+        )
+        .expect("repay ack");
+        assert!(matches!(ack, AckOutcome::Committed { .. }), "{ack:?}");
+        assert_eq!(hub.account.current_height(), 2);
+        assert_eq!(user.account.current_height(), 2);
+        assert_eq!(
+            hub.account
+                .replica()
+                .state()
+                .payment_profile_account_state_root()
+                .expect("hub root"),
+            user.account
+                .replica()
+                .state()
+                .payment_profile_account_state_root()
+                .expect("user root"),
+        );
+    }
 }

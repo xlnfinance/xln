@@ -201,25 +201,40 @@ const applyAtomicCommandTxs = async (
   txs: EntityTx[],
 ): Promise<EntityState> => {
   const bookCheckpoint = context.bookIntents.checkpoint();
-  if (txs.length <= 1) {
-    try {
-      return await applyEntityTxsInOrder({
-        ...context,
-        entityTxs: txs,
-        currentEntityState: state,
-        authorizedCommand: true,
-      });
-    } catch (error) {
-      context.bookIntents.rollbackTo(bookCheckpoint);
-      throw error;
-    }
+  if (txs.length > 1 || txs.some(tx => tx.type === 'propose' || tx.type === 'vote')) {
+    return applyStagedEntityTxsAtomically(context, state, txs, {
+      authorizedCommand: true,
+      authorizedCollective: undefined,
+      atomicCommand: txs.length > 1,
+    });
   }
+  try {
+    return await applyEntityTxsInOrder({
+      ...context,
+      entityTxs: txs,
+      currentEntityState: state,
+      authorizedCommand: true,
+    });
+  } catch (error) {
+    context.bookIntents.rollbackTo(bookCheckpoint);
+    throw error;
+  }
+};
+
+const applyStagedEntityTxsAtomically = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  txs: EntityTx[],
+  overrides: Pick<
+    ApplyEntityTxsInOrderContext,
+    'authorizedCommand' | 'authorizedCollective' | 'authorizedRuntimeOutput' | 'atomicCommand'
+  >,
+): Promise<EntityState> => {
+  const bookCheckpoint = context.bookIntents.checkpoint();
   const stagedState = createEntityFrameCandidateState(state);
   const stagedContext: ApplyEntityTxsInOrderContext = {
     ...createStagedContinuationContext(context, stagedState, txs),
-    authorizedCommand: true,
-    authorizedCollective: undefined,
-    atomicCommand: true,
+    ...overrides,
   };
   try {
     const applied = await applyEntityTxsInOrder(stagedContext);
@@ -375,15 +390,23 @@ const applyRegularEntityTx = async (
   let nextState = result.newState;
   collectEntityTxResult(context, result);
   if (result.approvedEntityTxs?.length) {
-    nextState = await applyEntityTxsInOrder({
-      ...context,
-      entityTxs: result.approvedEntityTxs,
-      currentEntityState: nextState,
-      authorizedCommand: undefined,
-      authorizedCollective: true,
-      authorizedRuntimeOutput: undefined,
-      atomicCommand: Boolean(context.atomicCommand || result.approvedEntityTxs.length > 1),
-    });
+    const approvedAtomic = Boolean(context.atomicCommand || result.approvedEntityTxs.length > 1);
+    nextState = result.approvedEntityTxs.length > 1
+      ? await applyStagedEntityTxsAtomically(context, nextState, result.approvedEntityTxs, {
+          authorizedCommand: undefined,
+          authorizedCollective: true,
+          authorizedRuntimeOutput: undefined,
+          atomicCommand: approvedAtomic,
+        })
+      : await applyEntityTxsInOrder({
+          ...context,
+          entityTxs: result.approvedEntityTxs,
+          currentEntityState: nextState,
+          authorizedCommand: undefined,
+          authorizedCollective: true,
+          authorizedRuntimeOutput: undefined,
+          atomicCommand: approvedAtomic,
+        });
   }
   await applyEntityTxReturnedEffects(context, nextState, tx, txProfileStartMs, {
     ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
@@ -1077,10 +1100,14 @@ const stampOrderbookQuoteTimes = (
   const nextPlacedAt: Record<string, number> = {};
   for (const [orderId, order] of nextBook.orders.entries()) {
     const prevOrder = prevBook?.orders.get(orderId);
-    const existingTs = prevPlacedAt[orderId];
-    nextPlacedAt[orderId] = prevOrder && prevOrder.priceTicks === order.priceTicks && existingTs && existingTs > 0
-      ? existingTs
-      : state.timestamp;
+    if (prevOrder && prevOrder.priceTicks === order.priceTicks) {
+      const existingTs = prevPlacedAt[orderId];
+      if (typeof existingTs === 'number' && Number.isSafeInteger(existingTs) && existingTs > 0) {
+        nextPlacedAt[orderId] = existingTs;
+      }
+    } else if (state.timestamp > 0) {
+      nextPlacedAt[orderId] = state.timestamp;
+    }
   }
   const currentMap = { ...(state.orderQuotePlacedAt ?? {}) };
   if (Object.keys(nextPlacedAt).length > 0) currentMap[pairId] = nextPlacedAt;

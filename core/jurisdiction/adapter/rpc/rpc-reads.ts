@@ -102,17 +102,32 @@ const readOptionalDisplayMetadata = async (
   }
 };
 
-const readErc20TokenInfo = async (
+type PinnedBlockCall = Readonly<{
+  sendRpc: (method: string, params: unknown[]) => Promise<unknown>;
+  blockHash: string;
+}>;
+
+export const readErc20TokenInfo = async (
   provider: Provider,
   tokenId: number,
   contractAddress: string,
   externalTokenId: bigint,
-  blockTag?: number,
+  pinnedBlock?: PinnedBlockCall,
 ): Promise<JTokenInfo> => {
-  const erc20 = new ethers.Contract(contractAddress, ERC20_METADATA_INTERFACE, provider);
-  const overrides = blockTag === undefined ? [] : [{ blockTag }];
-  const callField = <T>(name: string) => () =>
-    (erc20.getFunction(name) as (...args: unknown[]) => Promise<T>)(...overrides);
+  const callField = <T>(name: string) => async (): Promise<T> => {
+    if (pinnedBlock) {
+      const raw = await pinnedBlock.sendRpc('eth_call', [
+        { to: contractAddress, data: ERC20_METADATA_INTERFACE.encodeFunctionData(name) },
+        { blockHash: pinnedBlock.blockHash },
+      ]);
+      if (typeof raw !== 'string' || !raw.startsWith('0x')) {
+        throw new Error(`ERC20_BLOCK_HASH_CALL_INVALID:${name}`);
+      }
+      return ERC20_METADATA_INTERFACE.decodeFunctionResult(name, raw)[0] as T;
+    }
+    const erc20 = new ethers.Contract(contractAddress, ERC20_METADATA_INTERFACE, provider);
+    return (erc20.getFunction(name) as (...args: unknown[]) => Promise<T>)();
+  };
   // Only `decimals` is consensus-critical for swap/book math; `symbol` and `name`
   // are display-only so a broken or malicious ERC-20 returning empty/reverting
   // display strings can never crash the jurisdiction watcher and stall disputes.
@@ -134,14 +149,14 @@ const buildTokenRegistryInfo = async (
   rawContractAddress: string,
   externalTokenId: bigint,
   rawTokenType: bigint,
-  blockTag?: number,
+  pinnedBlock?: PinnedBlockCall,
 ): Promise<JTokenInfo> => {
   if (rawContractAddress === ethers.ZeroAddress) {
     throw new TokenRegistryReadError(`TOKEN_REGISTRY_ENTRY_ADDRESS_INVALID:${tokenId}`);
   }
   const contractAddress = ethers.getAddress(rawContractAddress);
   if (Number(rawTokenType) === 0) {
-    return readErc20TokenInfo(deps.provider, tokenId, contractAddress, externalTokenId, blockTag);
+    return readErc20TokenInfo(deps.provider, tokenId, contractAddress, externalTokenId, pinnedBlock);
   }
   return buildNonFungibleTokenInfo({
     tokenId,
@@ -184,8 +199,8 @@ const decodeProvenTokenEntry = (
 
 const readAuthenticatedTokenRegistry = async (
   deps: RpcReadDeps,
-  cached: readonly JTokenInfo[],
-): Promise<readonly JTokenInfo[]> => {
+  cached: { blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] } | null,
+): Promise<{ blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] }> => {
   const sendRpc = deps.sendRpc;
   const readBlock = deps.readAuthenticatedTokenBlock;
   if (!sendRpc || !readBlock) {
@@ -208,8 +223,11 @@ const readAuthenticatedTokenRegistry = async (
     throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);
   }
   const expectedCount = length - 1;
-  const current = expectedCount < cached.length ? [] : cached;
-  if (expectedCount <= current.length) return current;
+  // Re-validate the full prefix whenever block continuity is not proven
+  // (e.g., first read, lower/reorged block, or different block hash at same height).
+  const sameBlock = cached !== null && cached.blockNumber === blockNumber && cached.blockHash.toLowerCase() === blockHash.toLowerCase();
+  const current = sameBlock && expectedCount >= cached.tokens.length ? cached.tokens : [];
+  if (expectedCount <= current.length) return { blockNumber, blockHash, tokens: current };
   const startId = current.length + 1;
   const tokenIds = Array.from({ length: expectedCount - current.length }, (_, index) => startId + index);
   const provenEntries = new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>();
@@ -227,14 +245,15 @@ const readAuthenticatedTokenRegistry = async (
       provenEntries.set(tokenId, decodeProvenTokenEntry(tokenId, proven.storage));
     }
   }
+  const pinnedBlock: PinnedBlockCall = { sendRpc, blockHash };
   const added = await settleInOrder(tokenIds.map(tokenId => () => {
     const entry = provenEntries.get(tokenId);
     if (!entry) throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_ENTRY_MISSING:${tokenId}`);
     return buildTokenRegistryInfo(
-      deps, tokenId, entry.contractAddress, entry.externalTokenId, entry.tokenType, blockNumber,
+      deps, tokenId, entry.contractAddress, entry.externalTokenId, entry.tokenType, pinnedBlock,
     );
   }));
-  return [...current, ...added];
+  return { blockNumber, blockHash, tokens: [...current, ...added] };
 };
 
 /** Canonical chain reads. These methods never mutate adapter lifecycle state. */
@@ -247,6 +266,7 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
   // publication so every caller sees a fresh snapshot and appends each ID once.
   const withRegistryLock = createSerialLock();
   let cachedTokenRegistry: readonly JTokenInfo[] = [];
+  let cachedAuthTokenRegistry: { blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] } | null = null;
   const methods: ReadMethods = {
     async getReserves(entityId: string, tokenId: number): Promise<bigint> {
       return deps.depository._reserves(entityId, tokenId);
@@ -294,9 +314,13 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
     getTokenRegistry: (refresh = false) =>
       withRegistryLock(async () => {
         try {
-          if (refresh) cachedTokenRegistry = [];
+          if (refresh) {
+            cachedTokenRegistry = [];
+            cachedAuthTokenRegistry = null;
+          }
           if (deps.config.mode !== 'tron' && deps.sendRpc && deps.readAuthenticatedTokenBlock) {
-            cachedTokenRegistry = await readAuthenticatedTokenRegistry(deps, cachedTokenRegistry);
+            cachedAuthTokenRegistry = await readAuthenticatedTokenRegistry(deps, cachedAuthTokenRegistry);
+            cachedTokenRegistry = cachedAuthTokenRegistry.tokens;
             return cachedTokenRegistry.map(token => ({ ...token }));
           }
           const length = Number(await deps.depository.getTokensLength());

@@ -313,8 +313,12 @@ export const sweepSamePairOutOfBandOffers = (
   hasExplicitPairPolicy: boolean,
   currentBook: BookState,
 ): { book: BookState; removed: number } => {
-  const bestBid = getBestBid(currentBook);
-  const bestAsk = getBestAsk(currentBook);
+  const makerOptions = {
+    suspendedOrderIds: pass.suspendedSameOrderIds,
+    makerDisposition: (order: Readonly<BookOrderState>) => classifySameBookMaker(pass, pairId, order),
+  };
+  const bestBid = getBestBid(currentBook, makerOptions);
+  const bestAsk = getBestAsk(currentBook, makerOptions);
   const { anchor, label } = resolvePairBandReference(pairPolicy, hasExplicitPairPolicy, bestBid, bestAsk);
   if (anchor === null) return { book: currentBook, removed: 0 };
   const { minAllowed, maxAllowed } = deriveSameOrderbookPriceBandBounds(anchor);

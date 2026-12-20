@@ -189,9 +189,14 @@ const throwCriticalProposalFailure = (
   rejection: AccountTxRejection,
 ): void => {
   const reason = accountTxRejectionMessage(rejection);
-  // Upserts are user-authored proposals. Invalid amounts must be evicted with
-  // a typed rejection, not poison the Runtime before an honest tx can run.
-  if (tx.type === 'settle_transition' && tx.data.kind !== 'upsert') {
+  // Upserts and user-initiated clears are user-authored proposals. Invalid amounts
+  // or clears racing a peer hanko must be evicted with a typed rejection, not poison
+  // the Runtime before an honest tx can run.
+  if (
+    tx.type === 'settle_transition' &&
+    tx.data.kind !== 'upsert' &&
+    tx.data.kind !== 'clear'
+  ) {
     throw new Error(`SETTLEMENT_TRANSITION_PROPOSAL_FAILED:${tx.data.kind}:${reason}`);
   }
   // swap_resolve is emitted only by the deterministic matcher. Rejecting it
@@ -274,6 +279,24 @@ const classifyFailedTransaction = (
   return 'remove';
 };
 
+const deferCreditorPolicyTx = (
+  index: number,
+  tx: AccountTx,
+  reason: string,
+  effects: ProposalTransactionEffects,
+  droppedTransactions: ProposalDroppedTransaction[],
+): void => {
+  effects.events.push(reason);
+  accountLog.info('tx.deferred', { type: tx.type, reason });
+  droppedTransactions.push({
+    index,
+    txDigest: accountTxFrameDigest(tx),
+    code: 'ACCOUNT_CREDIT_POLICY_DEFERRED',
+    message: reason,
+    disposition: 'deferred',
+  });
+};
+
 const validateOptimisticBatch = async (
   context: ProposalTransactionContext,
   jClaimSession: ReturnType<typeof createAccountJClaimSession>,
@@ -292,7 +315,9 @@ const validateOptimisticBatch = async (
       }
       applied.push(result);
     }
-    return { machine: commitAccountTransition(transition, 'proposalBatch').account, applied };
+    const committed = commitAccountTransition(transition, 'proposalBatch').account;
+    if (context.consensusContext.validateLocalCreditorRisk?.(context.account, committed)) return null;
+    return { machine: committed, applied };
   } catch (error) {
     discardAccountTransition(transition);
     throw error;
@@ -363,6 +388,13 @@ export const validateProposalTransactions = async (
         message: applied.result.rejection.message,
         disposition: disposition === 'deferred' ? 'deferred' : 'removed',
       });
+      continue;
+    }
+    const creditorError = context.consensusContext.validateLocalCreditorRisk?.(clonedMachine, txMachine);
+    if (creditorError) {
+      discardAccountTransition(transition);
+      deferredTxCount += 1;
+      deferCreditorPolicyTx(index, tx, creditorError, effects, droppedTransactions);
       continue;
     }
     clonedMachine = commitAccountTransition(transition, 'proposalTx').account;

@@ -32,8 +32,14 @@ const hasCommittedOutboundLock = (
   iAmLeft: boolean,
 ): boolean => {
   const key = hashlock.toLowerCase();
-  const committedLock = account.state.locks.get(key) ?? account.state.locks.get(hashlock);
-  return committedLock !== undefined && committedLock.senderIsLeft === iAmLeft;
+  const direct = account.state.locks.get(key) ?? account.state.locks.get(hashlock);
+  if (direct !== undefined) return direct.senderIsLeft === iAmLeft;
+  for (const lock of account.state.locks.values()) {
+    if (lock.hashlock.toLowerCase() === key) {
+      return lock.senderIsLeft === iAmLeft;
+    }
+  }
+  return false;
 };
 
 export type CommittedOutboundCapacityOptions = Readonly<{
@@ -131,11 +137,12 @@ export const localAvailableOutboundCapacity = (
       if (seenTxs.has(tx)) continue;
       seenTxs.add(tx);
       if (tx.type === 'htlc_lock') {
-        const lockKey = tx.data.lockId.toLowerCase();
+        const hashlock = tx.data.hashlock || tx.data.lockId;
+        const lockKey = hashlock.toLowerCase();
         if (seenLocks.has(lockKey)) continue;
         seenLocks.add(lockKey);
         if (coveredPaybookHashlocks.has(lockKey)) continue;
-        if (hasCommittedOutboundLock(account, tx.data.lockId, iAmLeft)) continue;
+        if (hasCommittedOutboundLock(account, hashlock, iAmLeft)) continue;
       } else if (tx.type === 'swap_offer') {
         if (seenSwapOffers.has(tx.data.offerId)) continue;
         seenSwapOffers.add(tx.data.offerId);

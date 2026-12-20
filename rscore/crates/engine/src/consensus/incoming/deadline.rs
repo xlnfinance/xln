@@ -45,6 +45,13 @@ pub(crate) const fn is_clock_refusable(tx: &AccountTx) -> bool {
     is_clock_priced(tx) || matches!(tx, AccountTx::RebalancePolicy { .. })
 }
 
+/// Pure risk-increasing proposals a peer may refuse under its local USD credit
+/// policy without starting a dispute. Narrowed to types with full eviction
+/// cleanup. Parity target: `isCreditRefusableAccountTx`.
+pub(crate) const fn is_credit_refusable(tx: &AccountTx) -> bool {
+    matches!(tx, AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtlcEvidenceSecret {
     pub hashlock: String,

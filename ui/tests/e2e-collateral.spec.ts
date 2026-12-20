@@ -36,7 +36,9 @@ const readHubLane = (page: Page, hubId: string) =>
     const isLeft = xln.isLeftEntity(entityId, counterpartyId);
     const derived = xln.deriveDelta(delta, isLeft);
     // The fee we pay is the counterparty's committed policy, exactly what the Manage sheet reads.
-    const policy = account.state.rebalanceFeePolicies?.get(1)?.[isLeft ? 'right' : 'left'] ?? null;
+    const snapshot = account.state.rebalanceFeePolicies?.get(1)?.[isLeft ? 'right' : 'left'] ?? null;
+    const policy = snapshot?.previous && account.currentFrame.timestamp < snapshot.effectiveAt
+      ? snapshot.previous : snapshot;
     return {
       accountHeight: account.currentHeight,
       pending: Boolean(account.pendingFrame),
@@ -83,15 +85,13 @@ async function openHubAccount(page: Page): Promise<string> {
 }
 
 async function settled(page: Page, hubId: string): Promise<HubLane> {
-  await expect
-    .poll(
-      async () => {
-        const lane = await readHubLane(page, hubId);
-        return { pending: lane.pending, mempool: lane.mempool };
-      },
-      { timeout: 15_000 },
-    )
-    .toEqual({ pending: false, mempool: 0 });
+  // The Account row can appear before its opening USDC frame commits.
+  await expect(async () => {
+    const lane = await readHubLane(page, hubId);
+    expect(lane.accountHeight).toBeGreaterThan(0);
+    expect(lane.pending).toBe(false);
+    expect(lane.mempool).toBe(0);
+  }).toPass({ timeout: 15_000, intervals: [100, 250, 500] });
   return readHubLane(page, hubId);
 }
 
@@ -136,9 +136,27 @@ test(
     expect(fee).toBeGreaterThan(0n);
     expect(gross).toBeGreaterThan(fee);
     console.log(`COLLATERAL_REQUEST ${safeStringify({ gross: gross.toString(), fee: fee.toString(), policy })}`);
-    await expect(page.getByTestId('collateral-request')).toBeEnabled();
-    await page.getByTestId('collateral-request').click();
-    await expect(page.getByTestId('collateral-request')).toHaveCount(0, { timeout: 15_000 });
+    const request = page.getByTestId('collateral-request');
+    const confirm = page.getByTestId('collateral-confirm');
+    await request.click();
+    await expect(confirm).toBeEnabled();
+    expect(parseUnits(await page.getByTestId('collateral-fee').innerText(), 6)).toBe(fee);
+    expect(parseUnits(await page.getByTestId('collateral-net').innerText(), 6)).toBe(gross - fee);
+    await page.getByTestId('collateral-cancel').click();
+    await expect(confirm).toHaveCount(0);
+    await request.click();
+    await expect(confirm).toBeEnabled();
+    await page.getByTestId('collateral-amount').fill('50');
+    await expect(confirm).toHaveCount(0);
+    await page.getByTestId('collateral-amount').fill(grossText);
+    await expect(confirm).toHaveCount(0);
+    await request.click();
+    await expect(confirm).toBeEnabled();
+    expect(await readHubLane(page, hubId)).toMatchObject({
+      offdelta: before.offdelta, requestedCollateral: '0', pending: false, mempool: 0,
+    });
+    await confirm.click();
+    await expect(page.getByTestId('account-inspector')).toHaveCount(0, { timeout: 15_000 });
 
     // The fee is prepaid off-chain out of what the hub owes us; the hub then locks on-chain
     // collateral for exactly the remaining debt, so nothing it owes is left uncovered.

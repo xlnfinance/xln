@@ -6,6 +6,7 @@ import type { TronExpiryEvidence } from './operations/tron-authority';
 
 import type { Provider, Signer } from 'ethers';
 import type { Address } from '@ethereumjs/util';
+import type { BrowserVmStoredReceipt } from './browservm/browservm-state';
 import type { Court, Depository, EntityRegistry, ClauseEvaluator } from '../../../jurisdictions/typechain-types/index.ts';
 import type { BrowserVMState, RuntimeReplica } from '../../runtime/types';
 import type { JEvent, JEventIngress } from '../../types/jurisdiction-events';
@@ -342,12 +343,9 @@ export type BrowserVmEthersProviderTarget = {
   };
   deployerAddress: Address;
   executeSignedTx(signedTransaction: string): Promise<string>;
-  getTransactionReceipt?(hash: string): {
-    to: string | null; from: string; contractAddress: string | null; transactionHash: string;
-    blockHash: string; blockNumber: number; status: number;
-    gasUsed?: string; cumulativeGasUsed?: string;
-    logs: Array<{ blockNumber: number; transactionHash: string; address: string; topics: string[]; data: string }>;
-  } | null;
+  getTransactionReceipt(hash: string): BrowserVmStoredReceipt | null;
+  getBlockLogOffset(receipt: BrowserVmStoredReceipt): number;
+  getBlockGasLimit(): bigint;
   getLogs?(filter: unknown): unknown[];
   getBlockHash?(): string;
   getBlockNumber?(): bigint | number;

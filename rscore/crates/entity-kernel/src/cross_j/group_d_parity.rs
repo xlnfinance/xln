@@ -210,6 +210,7 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         settlement_auto_approvable: None,
         queued_debits: Default::default(),
         settlement_execution: Err("group-d fixture has no settlement".into()),
+        auto_rebalance: Vec::new(),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),

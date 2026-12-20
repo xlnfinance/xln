@@ -23,7 +23,7 @@ type DirectPaymentResult = {
   accountTxs?: AccountTxTarget[];
 };
 
-const directPaymentInvariant = (code: string, detail: string): Error =>
+const directPaymentRejected = (code: string, detail: string): Error =>
   rejectFailure(`DIRECT_PAYMENT_${code}`, `DIRECT_PAYMENT_${code}:${detail}`);
 
 const directPaymentLog = createStructuredLogger('entity.payment');
@@ -45,11 +45,11 @@ const validateEntityPayment = (
 ): DirectPaymentResult | undefined => {
   const { amount, deliveryMode, targetEntityId, trustedGatewayEntityId } = tx.data;
   if (deliveryMode !== 'direct' && deliveryMode !== 'trusted') {
-    throw directPaymentInvariant('DELIVERY_MODE_INVALID', String(deliveryMode));
+    throw directPaymentRejected('DELIVERY_MODE_INVALID', String(deliveryMode));
   }
   if (amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) {
     if (atomicCommand) {
-      throw directPaymentInvariant('AMOUNT_OUT_OF_BOUNDS', amount.toString());
+      throw directPaymentRejected('AMOUNT_OUT_OF_BOUNDS', amount.toString());
     }
     logError(
       'ENTITY_TX',
@@ -61,9 +61,9 @@ const validateEntityPayment = (
   if (deliveryMode === 'trusted') {
     requireTrustedPaymentGateway(route, targetEntityId, trustedGatewayEntityId);
   } else if (trustedGatewayEntityId !== undefined) {
-    throw directPaymentInvariant('DIRECT_GATEWAY_FORBIDDEN', trustedGatewayEntityId);
+    throw directPaymentRejected('DIRECT_GATEWAY_FORBIDDEN', trustedGatewayEntityId);
   } else if (route.length !== 2) {
-    throw directPaymentInvariant('ROUTE_MUST_BE_BILATERAL', route.join(','));
+    throw directPaymentRejected('ROUTE_MUST_BE_BILATERAL', route.join(','));
   }
   return undefined;
 };
@@ -75,13 +75,13 @@ const buildNextHopPayment = (
 ): { nextHop: string; accountTx: DirectPaymentAccountTx } => {
   const nextHop = route[1];
   if (!nextHop) {
-    throw directPaymentInvariant(
+    throw directPaymentRejected(
       'NEXT_HOP_MISSING',
       `entity=${state.entityId}:target=${tx.data.targetEntityId}:route=${route.join(',')}`,
     );
   }
   if (!state.accounts.has(nextHop)) {
-    throw directPaymentInvariant(
+    throw directPaymentRejected(
       'NEXT_HOP_ACCOUNT_MISSING',
       `entity=${state.entityId}:nextHop=${nextHop}:target=${tx.data.targetEntityId}`,
     );
@@ -137,13 +137,13 @@ export const handleDirectPaymentEntityTx = async (
   if (validationError) return validationError;
   const { nextHop, accountTx } = buildNextHopPayment(newState, entityTx, route);
   const account = newState.accounts.get(nextHop);
-  if (!account) throw directPaymentInvariant('NEXT_HOP_ACCOUNT_MISSING', nextHop);
+  if (!account) throw directPaymentRejected('NEXT_HOP_ACCOUNT_MISSING', nextHop);
   const available = committedAvailableOutboundCapacity(newState, nextHop, entityTx.data.tokenId, {
     bookIntentSlot,
   });
   if (available < entityTx.data.amount) {
     if (atomicCommand) {
-      throw directPaymentInvariant(
+      throw directPaymentRejected(
         'OUTBOUND_CAPACITY_INSUFFICIENT',
         `${nextHop}:${entityTx.data.tokenId}:${entityTx.data.amount.toString()}:${available.toString()}`,
       );

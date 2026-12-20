@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import type { AccountCreditorEvaluation } from '@xln/core/account/credit-policy/types';
 import { asTokenId } from '@xln/core/protocol/units';
+import { configuredLimits, isCreditPolicyChangedSinceOpen } from './CreditPolicy';
 import { limitFields, parseLimits, sameLimits } from './limits';
 
 const catalog = [
@@ -48,4 +50,56 @@ test('per-hub defaults express 50k USD once across assets and a strict half-perc
     expect(() => parseLimits({ ...fields, feePercent }, initial, catalog, decimals)).toThrow();
   }
   expect(parseLimits({ ...fields, feePercent: '0' }, initial, catalog, decimals).maxRebalanceFeeBps).toBe(0);
+});
+
+test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeMs changes', () => {
+  const entityId = '0x' + '11'.repeat(32);
+  const counterpartyId = '0x' + '22'.repeat(32);
+  const makeEval = (overrides: Partial<AccountCreditorEvaluation> = {}): AccountCreditorEvaluation => ({
+    entityId,
+    counterpartyId,
+    evaluatedAt: 1_000,
+    status: 'ok',
+    reduceOnly: false,
+    usdCreditLimitMinor: 1_000_000_000n,
+    usdUsedMinor: 0n,
+    usdRemainingMinor: 1_000_000_000n,
+    maxQuoteAgeMs: 300_000,
+    maxRebalanceFeeBps: 50,
+    tokens: [
+      {
+        tokenId: 1,
+        debtMinor: 0n,
+        peerCreditLimitMinor: 1_000_000_000n,
+        hardLimitMinor: 500_000_000n,
+        usdMinor: 0n,
+        quoteStatus: 'usd_anchor',
+        quoteUpdatedAt: null,
+      },
+    ],
+    ...overrides,
+  });
+  const p0 = makeEval();
+  const baseline = {
+    entityId: p0.entityId,
+    counterpartyId: p0.counterpartyId,
+    maxQuoteAgeMs: p0.maxQuoteAgeMs,
+    limits: configuredLimits(p0),
+  };
+  expect(isCreditPolicyChangedSinceOpen(baseline, p0, entityId, counterpartyId)).toBe(false);
+  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ maxRebalanceFeeBps: 0 }), entityId, counterpartyId)).toBe(true);
+  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ maxQuoteAgeMs: 60_000 }), entityId, counterpartyId)).toBe(true);
+  const firstToken = p0.tokens[0];
+  if (!firstToken) throw new Error('TEST_TOKEN_MISSING');
+  expect(
+    isCreditPolicyChangedSinceOpen(
+      baseline,
+      makeEval({
+        tokens: [{ ...firstToken, hardLimitMinor: 200_000_000n }],
+      }),
+      entityId,
+      counterpartyId,
+    ),
+  ).toBe(true);
+  expect(isCreditPolicyChangedSinceOpen(baseline, p0, '0x' + '33'.repeat(32), counterpartyId)).toBe(true);
 });

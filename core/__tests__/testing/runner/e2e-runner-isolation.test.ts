@@ -182,6 +182,9 @@ describe('isolated E2E runner resources', () => {
     expect(runner.match(/\.\.\.reactArtifacts,/g)).toHaveLength(2); // React build and preview share the isolated bundle.
     expect(runner).toContain('XLN_SVELTE_BUILD_DIR: relative(frontendRoot, artifacts.frontendBuildDir)');
     expect(runner).toContain('XLN_RDB_ROOT: shardPaths.rdbRoot');
+    const playwright = runner.slice(runner.indexOf("const playwrightResult = await runE2ECommand('bunx'"));
+    expect(playwright).toContain('XLN_RUNTIME_IMPORT_MANIFEST_PATH: runtimeImportManifestPath');
+    expect(playwright).toContain('E2E_RUNTIME_IMPORT_MANIFEST_PATH: runtimeImportManifestPath');
     expect(runner).toContain('XLN_JDB_ROOT: shardPaths.jdbRoot');
     expect(runner).toContain('codeFingerprint.buildInputHash,');
     expect(runner).not.toContain('prepareIsolatedE2EBuild(logsDir, codeFingerprint.codeHash');

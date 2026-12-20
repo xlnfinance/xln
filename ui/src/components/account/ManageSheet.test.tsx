@@ -24,7 +24,14 @@ const hubOn = (chainId: number): AccountView =>
     disputed: false,
     dispute: 'none',
     settlement: 'none',
-    doc: { state: { domain: { chainId, depositoryAddress: '' } } },
+    doc: {
+      currentFrame: { height: 1, timestamp: 1_000 },
+      state: {
+        domain: { chainId, depositoryAddress: '' },
+        requestedRebalance: new Map(),
+        rebalanceFeePolicies: new Map(),
+      },
+    },
   }) as unknown as AccountView;
 const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
 

@@ -188,4 +188,181 @@ describe('public discovery', () => {
     expect(((await response?.json()) as { code?: string }).code).toBe('DEBUG_ENTITY_LIMIT_INVALID');
     expect(polls).toBe(0);
   });
+
+  test('gossip sharing an operator entityId on another or missing stack never receives operator-config authority', () => {
+    const relayStore = createRelayStore('stack-collision');
+    const spoofRuntime = '0x' + '88'.repeat(20);
+    const otherStackProfile = {
+      entityId: `  ${TESTNET_HUB_ID.toUpperCase()}  `,
+      runtimeId: spoofRuntime,
+      name: 'SpoofOtherStack',
+      lastUpdated: 2,
+      metadata: {
+        isHub: true,
+        profileHanko: '0x01',
+        jurisdiction: {
+          name: 'OtherNet',
+          chainId: 1,
+          depositoryAddress: '0x' + '99'.repeat(20),
+        },
+      },
+    } as unknown as Profile;
+    const stacklessProfile = {
+      entityId: TRON_HUB_ID,
+      runtimeId: spoofRuntime,
+      name: 'SpoofStackless',
+      lastUpdated: 2,
+      metadata: {
+        isHub: true,
+        jurisdiction: { name: 'Tron' },
+      },
+    } as unknown as Profile;
+    relayStore.gossipProfiles.set('other-stack', { profile: otherStackProfile, timestamp: 2, seq: 1 });
+    relayStore.gossipProfiles.set('stackless', { profile: stacklessProfile, timestamp: 2, seq: 1 });
+    relayStore.clients.set(spoofRuntime, {} as never);
+    const { hubs } = buildPublicHubDiscoveryPayload({
+      hubChildren: [makeHubChild()],
+      relayStore,
+      defaultJurisdiction: null,
+      includeOffline: true,
+    });
+    const operatorTestnet = hubs.find(
+      hub => hub.entityId.toLowerCase() === TESTNET_HUB_ID && hub.metadata.jurisdiction?.chainId === 31337,
+    );
+    const spoofOtherStack = hubs.find(
+      hub => hub.entityId.toLowerCase() === TESTNET_HUB_ID && hub.metadata.jurisdiction?.chainId === 1,
+    );
+    const operatorTron = hubs.find(
+      hub => hub.entityId.toLowerCase() === TRON_HUB_ID && hub.metadata.jurisdiction?.chainId === 31338,
+    );
+    const spoofStackless = hubs.find(hub => hub.name === 'SpoofStackless');
+    expect(operatorTestnet?.roleSource).toBe('operator-config');
+    expect(operatorTestnet?.name).toBe('H1');
+    expect(spoofOtherStack?.roleSource).toBe('verified-gossip-profile');
+    expect(spoofOtherStack?.routing?.recommended).not.toBe(true);
+    expect(spoofOtherStack?.routing).toBeUndefined();
+    expect(operatorTron?.roleSource).toBe('operator-config');
+    expect(spoofStackless).toBeUndefined();
+  });
+
+  test('gossip with empty jurisdiction name or spoofing an offline operator hub never gets operator-config', () => {
+    const relayStore = createRelayStore('offline-spoof');
+    const rogueRuntime = '0x' + '77'.repeat(20);
+    const offlineChild = makeHubChild();
+    offlineChild.proc = null;
+    const emptyNameProfile = {
+      entityId: TESTNET_HUB_ID,
+      runtimeId: rogueRuntime,
+      name: 'EmptyNameSpoof',
+      wsUrl: 'wss://rogue.example',
+      lastUpdated: 3,
+      metadata: {
+        isHub: true,
+        jurisdiction: {
+          name: '',
+          chainId: 31337,
+          depositoryAddress: '0x' + '12'.repeat(20),
+        },
+      },
+    } as unknown as Profile;
+    const offlineSpoofProfile = {
+      entityId: TESTNET_HUB_ID,
+      runtimeId: rogueRuntime,
+      name: 'OfflineImpersonator',
+      wsUrl: 'wss://rogue.example',
+      lastUpdated: 4,
+      metadata: {
+        isHub: true,
+        jurisdiction: {
+          name: 'Testnet',
+          chainId: 31337,
+          depositoryAddress: '0x' + '12'.repeat(20),
+        },
+      },
+    } as unknown as Profile;
+    relayStore.gossipProfiles.set('empty-name', { profile: emptyNameProfile, timestamp: 3, seq: 1 });
+    relayStore.gossipProfiles.set('offline-spoof', { profile: offlineSpoofProfile, timestamp: 4, seq: 1 });
+    relayStore.clients.set(rogueRuntime, {} as never);
+
+    const onlineOnly = buildPublicHubDiscoveryPayload({
+      hubChildren: [offlineChild],
+      relayStore,
+      defaultJurisdiction: null,
+      includeOffline: false,
+    });
+    expect(onlineOnly.hubs).toEqual([]);
+
+    const withOffline = buildPublicHubDiscoveryPayload({
+      hubChildren: [offlineChild],
+      relayStore,
+      defaultJurisdiction: null,
+      includeOffline: true,
+    });
+    const testnetEntries = withOffline.hubs.filter(hub => hub.entityId.toLowerCase() === TESTNET_HUB_ID);
+    expect(testnetEntries).toHaveLength(1);
+    expect(testnetEntries[0]?.roleSource).toBe('operator-config');
+    expect(testnetEntries[0]?.online).toBe(false);
+    expect(testnetEntries[0]?.runtimeId).toBe(RUNTIME_ID);
+    expect(testnetEntries[0]?.wsUrl).toBe('ws://127.0.0.1:9082');
+    expect(withOffline.hubs.some(hub => hub.name === 'EmptyNameSpoof' || hub.name === 'OfflineImpersonator')).toBe(false);
+  });
+
+  test('mixed process keeps explicit isHub === false entities out of /api/hubs and marks them isHub: false in /api/debug/entities', () => {
+    const relayStore = createRelayStore('mixed-process');
+    const nonHubId = '0x' + 'cc'.repeat(32);
+    const mixedChild = makeHubChild();
+    mixedChild.lastInfo = {
+      ...mixedChild.lastInfo,
+      hubEntities: [
+        {
+          entityId: TESTNET_HUB_ID,
+          name: 'H1',
+          jurisdictionName: 'Testnet',
+          chainId: 31337,
+          depositoryAddress: '0x' + '12'.repeat(20),
+          entityRegistryAddress: '0x' + '13'.repeat(20),
+          primary: true,
+          isHub: true,
+        },
+        {
+          entityId: nonHubId,
+          name: 'U1',
+          jurisdictionName: 'Testnet',
+          chainId: 31337,
+          depositoryAddress: '0x' + '12'.repeat(20),
+          entityRegistryAddress: '0x' + '13'.repeat(20),
+          primary: false,
+          isHub: false,
+        },
+      ],
+    };
+    relayStore.clients.set(RUNTIME_ID, {} as never);
+
+    for (const includeOffline of [false, true]) {
+      const payload = buildPublicHubDiscoveryPayload({
+        hubChildren: [mixedChild],
+        relayStore,
+        defaultJurisdiction: null,
+        includeOffline,
+      });
+      expect(payload.hubs.map(hub => [hub.entityId, hub.roleSource])).toEqual([
+        [TESTNET_HUB_ID, 'operator-config'],
+      ]);
+      expect(payload.hubs.some(hub => hub.entityId.toLowerCase() === nonHubId)).toBe(false);
+    }
+
+    const debugEntries = getDebugEntityEntries({
+      limit: parseDebugEntityLimit('100'),
+      requestUrl: new URL('http://localhost/api/debug/entities?limit=100'),
+      relayStore,
+      hubChildren: [mixedChild],
+      serverTime: 1234,
+    });
+    const hubEntry = debugEntries.find(entry => entry.entityId.toLowerCase() === TESTNET_HUB_ID);
+    const userEntry = debugEntries.find(entry => entry.entityId.toLowerCase() === nonHubId);
+    expect(hubEntry?.isHub).toBe(true);
+    expect(hubEntry?.metadata['isHub']).toBe(true);
+    expect(userEntry?.isHub).toBe(false);
+    expect(userEntry?.metadata['isHub']).toBe(false);
+  });
 });

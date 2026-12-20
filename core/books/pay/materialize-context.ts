@@ -355,8 +355,11 @@ const validDirectPaymentReservation = (
     return undefined;
   }
   const nextHop = route[1];
-  if (!nextHop || !state.accounts.has(nextHop)) return undefined;
-  return { nextHop, tokenId, amount };
+  if (!nextHop) return undefined;
+  const accountKey = findAccountKey(state, nextHop);
+  const account = accountKey === null ? undefined : state.accounts.get(accountKey);
+  if (!account || !canProcessAccountTxForDisputeStatus(account.status)) return undefined;
+  return { nextHop: accountKey as string, tokenId, amount };
 };
 
 const reserveIfAvailable = (

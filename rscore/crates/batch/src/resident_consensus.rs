@@ -198,6 +198,7 @@ pub struct ResidentAccountFinancialView {
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
+    pub auto_rebalance: Vec<xln_rscore_engine::credit_policy::RebalanceCandidate>,
     pub rebalance_active_quote: Option<CanonicalValue>,
     /// Tokens whose deposit this Hub has already handed to its J-batch.
     pub submitted_rebalance_tokens: Vec<u32>,
@@ -240,6 +241,9 @@ pub struct ResidentHubRebalanceAccountView {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResidentAccountFinancialViewRequest {
+    /// Only local user policy changes need a point read of available requests.
+    pub auto_rebalance_at: Option<u64>,
+    pub rebalance_policy_tokens: Vec<u32>,
     pub token_ids: Vec<TokenId>,
     pub all_delta_token_ids: bool,
     pub htlc_lock_ids: Vec<String>,
@@ -783,6 +787,7 @@ pub struct ResidentAccountStatusView {
 /// The production Account authority: one value-owning forest, not an adapter
 /// around the legacy shared map.
 pub struct ResidentConsensusEngine {
+    credit: Arc<CreditContexts>,
     engine_generation: EngineGeneration,
     forest: ResidentAccountForest<AccountConsensus>,
     private_key: [u8; 32],
@@ -823,7 +828,14 @@ enum SeedRestoreMode {
     OfflineImport,
 }
 
+type CreditContexts = BTreeMap<AccountId, Arc<xln_rscore_engine::credit_policy::CreditorContext>>;
+
 impl ResidentConsensusEngine {
+    /// Replace the entire per-wave view. An absent row removes any previous cap.
+    pub fn set_credit_contexts(&mut self, contexts: CreditContexts) {
+        self.credit = Arc::new(contexts);
+    }
+
     /// Identity shared with the parent Entity signer. Runtime verifies this
     /// once, allowing Account-worker signatures to enter the Entity manifest
     /// without a hot-path ECDSA recovery.
@@ -933,6 +945,7 @@ impl ResidentConsensusEngine {
             swap_market,
             round_owner: None,
             base_proposable,
+            credit: Arc::default(),
             inbound_proposable: None,
             candidate_proposable: None,
             base_rebalance_work,
@@ -1049,6 +1062,7 @@ impl ResidentConsensusEngine {
             swap_market,
             round_owner: None,
             base_proposable,
+            credit: Arc::default(),
             inbound_proposable: None,
             candidate_proposable: None,
             base_rebalance_work,
@@ -1695,6 +1709,8 @@ impl ResidentConsensusEngine {
         self.forest
             .read_outbound(requests, |account_id, account, _, request| {
                 let ResidentAccountFinancialViewRequest {
+                    auto_rebalance_at,
+                    rebalance_policy_tokens,
                     token_ids,
                     all_delta_token_ids,
                     htlc_lock_ids,
@@ -1975,6 +1991,12 @@ impl ResidentConsensusEngine {
                         .into_iter()
                         .map(|(token_id, _)| token_id)
                         .collect(),
+                    auto_rebalance: match auto_rebalance_at {
+                        Some(now) => account
+                            .auto_rebalance_candidates(now, &rebalance_policy_tokens)
+                            .map_err(|error| crate::consensus::state_error(account_id, &error))?,
+                        None => Vec::new(),
+                    },
                     rebalance_active_quote: account
                         .replica()
                         .envelope()
@@ -2460,6 +2482,7 @@ impl ResidentConsensusEngine {
         let (identity, identity_is_new) = self.identity_candidate(owner, true)?;
         let worker_identity = Arc::clone(&identity);
         let market = Arc::clone(&self.swap_market);
+        let credit = Arc::clone(&self.credit);
         let signer_id = Arc::clone(&self.signer_id);
         let clock = request.clock;
         let apply = move |account_id, current: Option<&AccountConsensus>, work: InboundWork| {
@@ -2533,13 +2556,19 @@ impl ResidentConsensusEngine {
                 };
                 let (verdict, row_changed) = match unchanged {
                     Some(verdict) => (verdict, false),
-                    None => crate::consensus::apply_one_after_precheck(
-                        account.make_mut(),
-                        &worker_identity,
-                        row.input,
-                        security,
-                        &market,
-                    ),
+                    None => {
+                        let candidate = account.make_mut();
+                        candidate.set_creditor_context(credit.get(&account_id).cloned());
+                        let result = crate::consensus::apply_one_after_precheck(
+                            candidate,
+                            &worker_identity,
+                            row.input,
+                            security,
+                            &market,
+                        );
+                        candidate.set_creditor_context(None);
+                        result
+                    }
                 };
                 if created && row_index == 0 && verdict_commits_genesis(&verdict) {
                     let genesis_leaf = leaf_root(account_id, account.as_ref())?;
@@ -3077,6 +3106,7 @@ impl ResidentConsensusEngine {
             timestamp,
             j_height,
             local_board_authority,
+            credit: Arc::clone(&self.credit),
             swap_market: Arc::clone(&self.swap_market),
         };
         let apply =
@@ -3274,6 +3304,7 @@ impl ResidentConsensusEngine {
 }
 
 struct OutboundApplyContext {
+    credit: Arc<CreditContexts>,
     owner: [u8; 32],
     identity: Arc<SigningIdentity>,
     timestamp: u64,
@@ -3424,15 +3455,17 @@ fn apply_outbound_work(
         }
     };
     let proposal = if let (true, Some(selection)) = (proposable(&account)?, selection) {
-        let outcome = propose_account_frame_with_selection(
+        account.set_creditor_context(context.credit.get(&account_id).cloned());
+        let outcome_result = propose_account_frame_with_selection(
             &mut account,
             &context.identity,
             context.timestamp,
             context.j_height,
             selection,
             &context.swap_market,
-        )
-        .map_err(|error| state_error(account_id, &error))?;
+        );
+        account.set_creditor_context(None);
+        let outcome = outcome_result.map_err(|error| state_error(account_id, &error))?;
         changed = true;
         let mut row = proposal_row(account_id, outcome, &account)?;
         if work.obligation.ack && row.outbound_input.is_none() {

@@ -406,7 +406,14 @@ export class DaemonRpcClient {
       adapter.read<RuntimeAdapterReserveObserverSnapshot>(`entity/${entity}/reserve-observer`, query),
     );
     const observer = this.reconstructReserveObserver(snapshot, entity, payer);
-    return hubIds !== undefined && hubIds.length === 0 ? { ...observer, hubEntityIds: [] } : observer;
+    if (hubIds !== undefined) {
+      const allowed = new Set(hubIds.map(id => normalizeEntityId(id, 'reserve hub entityId is invalid')));
+      if (allowed.size === 0) return { ...observer, hubEntityIds: [] };
+      if (observer.hubEntityIds.some(id => !allowed.has(id.toLowerCase()))) {
+        throw new RuntimeAdapterError('E_INTERNAL', 'reserve observer hub entityId not in allowlist');
+      }
+    }
+    return observer;
   }
 
   /** Reads one finalized reserve-deposit page anchored to the daemon's current committed J finality. */
@@ -419,6 +426,9 @@ export class DaemonRpcClient {
     const entity = normalizeEntityId(custodyEntityId, 'custody entityId is invalid');
     if (!Number.isSafeInteger(fromHeight) || fromHeight < 0) {
       throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page fromHeight invalid');
+    }
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page limit invalid');
     }
     const normalizedHubIds =
       hubIds === undefined
@@ -443,8 +453,28 @@ export class DaemonRpcClient {
       throw new RuntimeAdapterError('E_INTERNAL', 'reserve page invalid');
     }
     const observer = this.reconstructReserveObserver(page.observer, entity);
+    if (
+      page.fromHeight !== fromHeight ||
+      page.toHeight < 0 ||
+      page.toHeight > observer.observerState.lastFinalizedJHeight ||
+      (page.items.length === 0 ? page.toHeight < page.fromHeight - 1 : page.toHeight < page.fromHeight)
+    ) {
+      throw new RuntimeAdapterError(
+        'E_INTERNAL',
+        `CUSTODY_RESERVE_PAGE_RANGE_INVALID:${fromHeight - 1}:${String(page.fromHeight)}:${String(page.toHeight)}:${observer.observerState.lastFinalizedJHeight}`,
+      );
+    }
+    if (hubIds !== undefined) {
+      const allowed = new Set(hubIds.map(id => normalizeEntityId(id, 'reserve hub entityId is invalid')));
+      if (allowed.size === 0) {
+        return { observer: { ...observer, hubEntityIds: [] }, fromHeight: page.fromHeight, toHeight: page.toHeight, items: page.items };
+      }
+      if (observer.hubEntityIds.some(id => !allowed.has(id.toLowerCase()))) {
+        throw new RuntimeAdapterError('E_INTERNAL', 'reserve observer hub entityId not in allowlist');
+      }
+    }
     return {
-      observer: hubIds !== undefined && hubIds.length === 0 ? { ...observer, hubEntityIds: [] } : observer,
+      observer,
       fromHeight: page.fromHeight,
       toHeight: page.toHeight,
       items: page.items,

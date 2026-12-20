@@ -25,6 +25,8 @@ import { putEntityAccountCandidate } from '../../../state/persistent-account-map
 import type { ApplyEntityTxOptions } from '../../apply';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
+import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
+import { failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
 import { processCommittedSettlementTransitionFollowup } from '../payments/settle';
 import { applyCommittedAccountFrameFollowups } from './committed-frame-followups';
@@ -505,6 +507,37 @@ const logCommittedSwapEffects = (effects: CommittedAccountEffects): void => {
   }
 };
 
+const applyRefusedAccountIntentFollowups = (
+  state: EntityState,
+  result: Omit<HandleAccountInputApplied, 'ok'>,
+  effects: CommittedAccountEffects,
+): void => {
+  for (const { data, reason } of result.failedDirectPayments ?? []) {
+    effects.candidateEffects.push({
+      kind: 'runtimeEvent',
+      eventName: 'PaymentFailed',
+      data: {
+        entityId: state.entityId,
+        targetEntityId: data.route?.at(-1) ?? data.toEntityId,
+        tokenId: data.tokenId,
+        amount: data.amount,
+        reason,
+      },
+    });
+  }
+  for (const failure of result.failedHtlcLocks ?? []) {
+    const followup = failedProposalHtlcFollowup(state, failure);
+    if (followup.kind === 'absent') continue;
+    if (followup.kind === 'originated') {
+      failOriginatedPayment(state, effects.candidateEffects, failure.hashlock, failure.reason);
+      continue;
+    }
+    const resolveTx = followup.input.txs[0];
+    if (resolveTx) effects.accountTxs.push({ accountId: followup.accountId, tx: resolveTx });
+    terminatePayment(state, failure.hashlock);
+  }
+};
+
 export const applyCommittedAccountInput = async (
   context: CommittedAccountInputContext,
 ): Promise<AccountInputFlushWork | undefined> => {
@@ -548,6 +581,7 @@ export const applyCommittedAccountInput = async (
   });
   queueInitialHubPolicies(context, committedInboundGenesis);
   applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
+  applyRefusedAccountIntentFollowups(state, result, effects);
   scheduleCommittedAccountWork(state, counterpartyId);
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);
@@ -566,8 +600,8 @@ export const applyCommittedAccountInput = async (
     // or the refusal that withdraws it) may clear a previous forced response in
     // this Entity batch. Exact repeated ACKs preserve it; otherwise a duplicate
     // frame can lose the required re-answer and deadlock the bilateral lane.
-    const endedOurPending = result.pendingFrameWithdrawn || (!accountInputProposal(input)
-      && (result.committedFrames ?? []).some(frame => !frame.committedViaNewFrame));
+    const endedOurPending = result.pendingFrameWithdrawn
+      || (result.committedFrames ?? []).some(frame => !frame.committedViaNewFrame);
     return endedOurPending ? { force: false } : undefined;
   }
   accountHandlerLog.debug('response.deferred_to_entity_flush', {

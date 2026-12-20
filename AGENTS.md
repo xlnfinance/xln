@@ -50,9 +50,9 @@
 
 ## Review and external models
 
-- Changes to money, consensus, keys, contracts, recovery or network admission require three
-  independent reviews of the same committed SHA by fresh Claude, GLM through pi and Grok Build
-  through cursor-agent. All other changes require green tests. Honor additional requested reviews.
+- Changes to money, consensus, keys, contracts, recovery or network admission require independent
+  reviews of the same committed SHA by fresh Claude, GLM through pi, Grok 4.7 XHigh through
+  cursor-agent and Kimi 3.1 Pro or newer through pi. All other changes require green tests. Honor additional requested reviews.
 - Silence is never approval. Reproduce findings. After a second AMEND write invariants and
   counterexample tests before changing the implementation again. Follow the [review procedure
   and shared budget](docs/agent-workflow.md). Never redeem usage resets without explicit approval.

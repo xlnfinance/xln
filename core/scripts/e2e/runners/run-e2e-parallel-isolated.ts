@@ -727,7 +727,7 @@ export const expandPlaywrightTargets = async (
       if (!testCategory) throw new Error(`QA_TEST_CATEGORY_MISSING:${metadata.file}:${metadata.line}`);
       return {
         target: metadata.file,
-        requireMarketMaker: /e2e-swap\.spec\.ts$/.test(metadata.file) || /requireMarketMaker\s*:\s*true/.test(block),
+        requireMarketMaker: /e2e-(?:cross-)?swap\.spec\.ts$/.test(metadata.file) || /requireMarketMaker\s*:\s*true/.test(block),
         requireCustody: /requireCustody\s*:\s*true/.test(block),
         scenario: null,
         title: metadata.title,
@@ -2057,6 +2057,8 @@ const runShard = async (
           E2E_RESET_BASE_URL: apiUrl,
           E2E_BASELINE_HEALTH_JSON: baselineHealth ? JSON.stringify(baselineHealth) : '',
           E2E_RUNTIME_IMPORT_MANIFEST_PATH: runtimeImportManifestPath,
+          // React probes read the same per-shard manifest as the stand.
+          XLN_RUNTIME_IMPORT_MANIFEST_PATH: runtimeImportManifestPath,
           E2E_BROWSER_EVENTS_PATH: shardBrowserEventsPath(logsDir, shard),
           E2E_PLAYWRIGHT_STARTED_AT_MS: String(playwrightStart),
           E2E_FAST: process.env['E2E_FAST'] ?? '1',

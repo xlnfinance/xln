@@ -1,12 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 
-import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
+import {
+  buildCrossJurisdictionCloseProof,
+  buildCrossJurisdictionPullBinding,
+  buildCrossJurisdictionPullReveal,
+  buildPreparedCrossJurisdictionRoute,
+  cloneCrossJurisdictionRoute,
+  deriveCrossJurisdictionPrivateSeed,
+} from '../../../extensions/cross-j';
 import { committedCrossJSourceResponseWindowMs } from '../../../extensions/cross-j/prepared-route';
 import {
   EntityCollectionCandidateMap,
   PersistentEntityCollectionMap,
 } from '../../../entity/state/persistent-collection-map';
-import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { queueCrossJurisdictionSiblingDisputeFanout } from '../../../entity/tx/j-events-htlc';
 import { handleCrossJurisdictionForceSiblingDisputeEntityTx } from '../../../entity/tx/handlers/cross-j/force-sibling-dispute';
 import { handleMaterializeCrossJurisdictionClearEntityTx } from '../../../entity/tx/handlers/cross-j/clear';
@@ -19,8 +25,10 @@ import {
   addr,
   entity,
   getTestAccountForWrite,
+  jref,
   makeJurisdiction,
   makeState,
+  putTestAccountPull,
   registerTestSigner,
 } from '../../helpers/cross-j';
 
@@ -390,69 +398,61 @@ describe('cross-j sibling dispute fanout', () => {
       sourceHubSigner: addr('b3'),
       targetHubSigner: addr('b4'),
     };
-    const env = createEmptyEnv('cross-j-disputed-clear');
-    const state = makeState(
-      parties.sourceHub,
-      parties.sourceHubSigner,
-      makeJurisdiction('Ethereum', 1, '11', '12'),
-      parties.sourceUser,
-    );
-    const route = baseRoute('disputed-clear-guard', parties);
+    const runtimeSeed = 'cross-j-disputed-clear';
+    const env = createEmptyEnv(runtimeSeed);
+    const source = makeJurisdiction('Ethereum', 1, '11', '12');
+    const state = makeState(parties.sourceHub, parties.sourceHubSigner, source, parties.sourceUser);
+    const intent = baseRoute('disputed-clear-guard', parties);
+    delete intent.sourcePull;
+    delete intent.targetPull;
+    intent.source.jurisdiction = jref(source);
+    intent.target.jurisdiction = jref(makeJurisdiction('Base', 8453, '21', '22'));
+    intent.status = 'intent';
+    intent.expiresAt = 61_000;
+    const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed, now: state.timestamp });
     route.status = 'clear_requested';
     route.fillNumerator = 1n;
     route.fillDenominator = 1n;
     route.cumulativeFillRatio = 65_535;
-    route.sourcePull = {
-      pullId: 'pull-source-disputed',
-      tokenId: 1,
-      signedAmount: 100n,
-      deadline: 50_000,
-      fullHash: `0x${'11'.repeat(32)}`,
-      partialRoot: `0x${'22'.repeat(32)}`,
-      targetRole: false,
-    };
-    state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
-    const account = getTestAccountForWrite(state, parties.sourceUser);
-    account.status = 'disputed';
-    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [[route.sourcePull.pullId, {
-      pullId: route.sourcePull.pullId,
-      tokenId: 1,
-      amount: 100n,
+    const pull = route.sourcePull;
+    if (!pull) throw new Error('TEST_SOURCE_PULL_MISSING');
+    state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map([[route.orderId, route]]));
+    const privateSeed = deriveCrossJurisdictionPrivateSeed(runtimeSeed, route);
+    const { binary } = buildCrossJurisdictionPullReveal(route, 65_535, privateSeed);
+    const proof = buildCrossJurisdictionCloseProof(route, binary);
+    const materialize = () => handleMaterializeCrossJurisdictionClearEntityTx(env, state, {
+      type: 'materializeCrossJurisdictionClear',
+      data: { orderId: route.orderId, proposerSignerId: parties.sourceHubSigner, binary, proof },
+    });
+
+    getTestAccountForWrite(state, parties.sourceUser).status = 'disputed';
+    expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING');
+    putTestAccountPull(getTestAccountForWrite(state, parties.sourceUser), pull.pullId, {
+      pullId: pull.pullId,
+      tokenId: pull.tokenId,
+      amount: pull.signedAmount,
       claimedRatio: 0,
-      deadline: 50_000,
-      fullHash: route.sourcePull.fullHash,
-      partialRoot: route.sourcePull.partialRoot,
-      crossJurisdiction: {
-        orderId: route.orderId,
-        routeHash: route.routeHash ?? `0x${'00'.repeat(32)}`,
-        leg: 'source',
-      },
+      claimedAmount: 0n,
+      deadline: pull.deadline,
+      fullHash: pull.fullHash,
+      partialRoot: pull.partialRoot,
+      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
       createdHeight: 1,
       createdTimestamp: 1_000,
-    }]]);
-
-    const result = handleMaterializeCrossJurisdictionClearEntityTx(env, state, {
-      type: 'materializeCrossJurisdictionClear',
-      data: {
-        orderId: route.orderId,
-        proposerSignerId: parties.sourceHubSigner,
-        binary: `0x${'33'.repeat(32)}`,
-        proof: {
-          orderId: route.orderId,
-          routeHash: route.routeHash ?? `0x${'00'.repeat(32)}`,
-          binaryHash: `0x${'44'.repeat(32)}`,
-          fillRatio: 65_535,
-          cumulativeSourceAmount: 100n,
-          cumulativeTargetAmount: 100n,
-        },
-      },
     });
+    const result = materialize();
     expect(result.accountTxs).toEqual([]);
     expect(result.outputs).toEqual([]);
 
     // TS/Rust parity (quorum f511925bb): disputed accounts do not emit derived
     // cross_j_source_claim wakeups until both kernels implement the same rule.
-    const due = collectDerivedDeadlines(state, 50_000);
+    const due = collectDerivedDeadlines(state);
     expect(due.some(item => item.type === 'cross_j_source_claim' && item.data.accountId === parties.sourceUser)).toBe(false);
+
+    getTestAccountForWrite(state, parties.sourceUser).mempool.push({
+      type: 'cross_pull_close',
+      data: { pullId: pull.pullId, binary, proof },
+    });
+    expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED');
   });
 });

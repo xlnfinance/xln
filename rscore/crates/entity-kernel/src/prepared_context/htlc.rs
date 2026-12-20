@@ -390,6 +390,15 @@ pub fn decode_onion_layer(bytes: &[u8]) -> Result<DecodedOnionLayer, PreparedCon
         }
         2 => {
             let next_hop = reader.text()?;
+            let valid_next_hop = next_hop.strip_prefix("0x").is_some_and(|body| {
+                body.len() == 64
+                    && body
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            });
+            if !valid_next_hop {
+                return Err(PreparedContextError::OnionInvalid { detail: "NEXT_HOP" });
+            }
             let forward_amount = BigInt::from_bytes_be(Sign::Plus, reader.raw(32)?);
             if forward_amount <= BigInt::from(0) {
                 return Err(PreparedContextError::OnionInvalid {
@@ -651,7 +660,7 @@ pub fn materialize_decrypted_htlc_entries(
     env: &HtlcMaterializeEnvironment,
 ) -> Result<Vec<PreparedHtlcEntry>, PreparedContextError> {
     let mut output = Vec::<PreparedHtlcEntry>::with_capacity(inputs.len());
-    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    let mut seen = std::collections::BTreeMap::<String, (usize, DecryptedHtlcLayer)>::new();
     let mut batch_reserved = BTreeMap::<(String, u16), BigInt>::new();
     let mut next_res_idx = 0_usize;
     for (index, input) in inputs.into_iter().enumerate() {
@@ -679,12 +688,15 @@ pub fn materialize_decrypted_htlc_entries(
             "{}:{}",
             input.binding.account_frame_hash, input.binding.hashlock
         );
-        if let Some(previous) = seen.get(&key).and_then(|out_index| output.get(*out_index)) {
-            if previous.binding == input.binding {
+        if let Some((out_index, previous_layer)) = seen.get(&key)
+            && let Some(previous) = output.get(*out_index)
+        {
+            if previous.binding == input.binding && *previous_layer == input.layer {
                 continue;
             }
             return Err(PreparedContextError::BindingConflict { key });
         }
+        let layer_snapshot = input.layer.clone();
         let entry = materialize_decrypted_one(input, env, &batch_reserved)?;
         if let HtlcPreparedOutcome::Forward {
             next_hop_entity_id,
@@ -696,7 +708,7 @@ pub fn materialize_decrypted_htlc_entries(
                 .entry((next_hop_entity_id.clone(), entry.binding.token_id))
                 .or_default() += forward_amount;
         }
-        seen.insert(key, output.len());
+        seen.insert(key, (output.len(), layer_snapshot));
         output.push(entry);
     }
     Ok(output)

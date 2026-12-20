@@ -57,6 +57,8 @@ pub fn approved_draw(
     }
     if number(a, "chainId")? != view.lending.chain_id
         || text(a, "depositoryAddress")? != view.lending.depository_address
+        // Depository packs jNonce as (disputeEpoch << 40) | cooperativeSettlementSeq;
+        // shifting right by 40 binds authorization strictly to the dispute epoch.
         || (number(a, "jNonce")? >> 40) != (view.lending.j_nonce >> 40)
     {
         return Ok(Err("approval belongs to another Account epoch"));

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { rebalanceFeeFor } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 import { DEFAULT_DESIGN, DESIGN_KEY, readDesign } from '../design';
 import type { AccountView } from '../views';
-import { buildRequestCollateralTx, collateralFee } from './manage';
+import { buildRequestCollateralTx, collateralFee, counterpartyFeePolicy } from './manage';
 import {
 	accountStatusCounts,
 	filterAccountViews,
@@ -118,6 +118,54 @@ describe('collateralFee, buildRequestCollateralTx, and readDesign validation', (
 		expect(() => buildRequestCollateralTx(cp, 1, 10_000n, { ...validPolicy, liquidityFeeBps: -1n })).toThrow(
 			'The counterparty fee policy contains negative values',
 		);
+	});
+
+	test('counterpartyFeePolicy honors effectiveRebalanceTerms during notice window and manual requests allow >= 50 bps quotes', () => {
+		const cp = `0x${'ab'.repeat(32)}`;
+		const previous = {
+			policyVersion: 2,
+			baseFee: 100n,
+			gasFee: 50n,
+			liquidityFeeBps: 200n, // 2% > 0.50% auto-rebalance cap
+			updatedAt: 1_000,
+			noticePeriodSeconds: 86_400,
+		};
+		const doc = {
+			currentFrame: { timestamp: 2_000 },
+			state: {
+				rebalanceFeePolicies: new Map([[
+					1,
+					{
+						right: {
+							policyVersion: 3,
+							baseFee: 500n,
+							gasFee: 100n,
+							liquidityFeeBps: 300n,
+							updatedAt: 1_500,
+							noticePeriodSeconds: 86_400,
+							effectiveAt: 100_000,
+							previous,
+						},
+					},
+				]]),
+			},
+		};
+		const active = counterpartyFeePolicy(doc, true, 1);
+		expect(active).toEqual({ policyVersion: 2, baseFee: 100n, gasFee: 50n, liquidityFeeBps: 200n });
+		if (!active) throw new Error('expected active policy');
+		expect(buildRequestCollateralTx(cp, 1, 100_000n, active)).toEqual({
+			type: 'requestCollateral',
+			data: {
+				counterpartyEntityId: cp,
+				tokenId: 1,
+				amount: 100_000n,
+				feeTokenId: 1,
+				feeAmount: 2_150n,
+				policyVersion: 2,
+			},
+		});
+		const afterEffective = counterpartyFeePolicy({ ...doc, currentFrame: { timestamp: 100_000 } }, true, 1);
+		expect(afterEffective?.policyVersion).toBe(3);
 	});
 
 	test('readDesign rejects corrupt/non-object JSON and invalid enums, while preserving valid custom values', () => {

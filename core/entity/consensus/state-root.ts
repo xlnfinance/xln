@@ -82,13 +82,13 @@ export const ENTITY_STATE_ROOT_FIELDS = [
   'crossJurisdictionBookAdmissions',
   'hubRebalanceConfig',
   'lending',
+  'accountCreditPolicies',
+  'orderQuotePlacedAt',
+  'observedQuoteBooks',
 ] as const satisfies readonly (keyof EntityState)[];
 
 export const ENTITY_STATE_ROOT_EXCLUDED_FIELDS = [
   'prevFrameHash',
-  'accountCreditPolicies',
-  'orderQuotePlacedAt',
-  'observedQuoteBooks',
 ] as const satisfies readonly (keyof EntityState)[];
 
 type CoveredEntityState = Covered<EntityState, AssertNever<Exclude<
@@ -481,7 +481,7 @@ const projectEntityConsensusState = (
         'crossJurisdictionAuthorizations',
         'crossJurisdictionBookAdmissions',
       ].includes(field))
-      .filter((field) => Object.hasOwn(state, field))
+      .filter((field) => Object.hasOwn(state, field) && state[field] !== undefined)
       .map((field) => [field, state[field]]),
   );
   const orderbookExt = timePerfPhase('entity.proj.orderbook', () => projectOrderbookConsensusState(state.orderbookExt));

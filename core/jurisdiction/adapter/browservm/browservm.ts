@@ -121,8 +121,7 @@ export async function createBrowserVMAdapter(
         request,
         accept,
         sequencer: nonceSequencer,
-        // BrowserVM's in-process block has this fixed ceiling. A generous
-        // limit avoids read-call gas estimation for a state-changing write.
+        // Durable writes keep their own gas budget, independent of the block limit.
         buildOverrides: async () => ({ gasLimit: 30_000_000n }),
       });
     },

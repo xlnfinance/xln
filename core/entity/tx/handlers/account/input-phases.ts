@@ -95,7 +95,11 @@ const rejectEmptyAccountInput = (context: AccountInputPhaseContext): never => {
 
 const finishCommittedAccountInput = async (
   context: AccountInputPhaseContext,
-  result: Omit<Extract<Awaited<ReturnType<typeof applyAccountInput>>, { ok: true }>, 'ok'>,
+  result: Omit<Extract<Awaited<ReturnType<typeof applyAccountInput>>, { ok: true }>, 'ok'>
+    | Pick<
+        Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'rejected' }>,
+        'committedFrames' | 'candidateEffects' | 'accountJClaimNodeChanges' | 'timedOutHashlocks' | 'events'
+      >,
 ): Promise<AccountConsensusOutcome> => {
   const { env, state, input, account, counterpartyId, createdAccount, effects, options } = context;
   const flushWork = await applyCommittedAccountInput({
@@ -149,11 +153,16 @@ const finishDisputedAccountInput = async (
   };
 };
 
-const finishRejectedAccountInput = (
+const finishRejectedAccountInput = async (
   context: AccountInputPhaseContext,
   result: Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'rejected' }>,
-): AccountConsensusOutcome => {
+): Promise<AccountConsensusOutcome> => {
   const { state, input } = context;
+  if ((result.committedFrames?.length ?? 0) > 0) {
+    addMessage(state, `❌ Rejected bundled account frame: ${accountInputFailureMessage(result)}`);
+    if (result.rejection.kind === 'input') countOp(`account.input.rejected.${result.rejection.code}`);
+    return finishCommittedAccountInput(context, result);
+  }
   if (result.rejection.kind === 'input') {
     const dump = safeStringify({
       input,

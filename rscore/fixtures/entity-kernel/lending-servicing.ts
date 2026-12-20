@@ -17,7 +17,7 @@ const hub = `0x${'11'.repeat(32)}`,
 export async function executeLendingServicingVectors() {
   const cases = [];
   for (const termId of ['1d', 'demand'] as const)
-    for (const mode of ['open', 'early', 'mature', 'busy', 'rate', 'expired', 'no-capacity', 'late', 'two-due'] as const) {
+    for (const mode of ['open', 'early', 'mature', 'busy', 'rate', 'expired', 'no-capacity', 'late', 'two-due', 'queued-sibling'] as const) {
       const s = base();
       s.profile!.isHub = true;
       let a = { ...s.accounts.get(peer)!, state: { ...s.accounts.get(peer)!.state }, mempool: [] as AccountTx[] };
@@ -45,7 +45,10 @@ export async function executeLendingServicingVectors() {
         },
       });
       // The later id opens first, so the order of ids is not the order of renewals.
-      const openings = [...(mode === 'two-due' ? [[fund('lend-2222222222222222'), 500] as const] : []), [fund(positionId), 1000] as const];
+      const openings = [
+        ...(mode === 'two-due' || mode === 'queued-sibling' ? [[fund('lend-2222222222222222'), 500] as const] : []),
+        [fund(positionId), 1000] as const,
+      ];
       for (const [tx, openedAt] of openings) {
         const result = await applyAccountTxToMutableReplica(a, tx, false, openedAt);
         if (!result.ok) throw Error(result.rejection.message);
@@ -53,8 +56,13 @@ export async function executeLendingServicingVectors() {
         applyCommittedLendingFollowup(s, peer, tx, { ...a.currentFrame, timestamp: openedAt }, false, []);
         a = { ...a, state: { ...a.state }, mempool: [...a.mempool] };
       }
-      s.timestamp = mode === 'late' || mode === 'two-due' ? 1000 + 31_536_000_001 : mode === 'mature' ? 1000 + 86_400_000 : 2000;
-      if (mode === 'early' || mode === 'mature' || mode === 'no-capacity') {
+      s.timestamp =
+        mode === 'late' || mode === 'two-due' || mode === 'queued-sibling'
+          ? 1000 + 31_536_000_001
+          : mode === 'mature'
+            ? 1000 + 86_400_000
+            : 2000;
+      if (mode === 'early' || mode === 'mature' || mode === 'no-capacity' || mode === 'queued-sibling') {
         const close: AccountTx = {
           type: 'lending_close_request',
           data: { positionId, hubEntityId: hub, lenderEntityId: peer },

@@ -1,4 +1,4 @@
-import type { AccountCreditorEvaluation } from '@xln/core/account/credit-policy/types';
+import { receiveLane, type CreditWindow } from '../../runtime/financial/receive-capacity';
 import { getAssetUsdMicros } from '$lib/utils/assetPricing';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { formatAmount } from '../../runtime/format';
@@ -23,10 +23,6 @@ export function position({ derived: d, signed }: AccountTokenView, frozen: boole
 }
 export type Position = ReturnType<typeof position>;
 
-type CreditWindow = Pick<
-  AccountCreditorEvaluation,
-  'usdCreditLimitMinor' | 'usdRemainingMinor' | 'tokens' | 'reduceOnly'
->;
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const positive = (n: bigint) => (n > 0n ? n : 0n);
 
@@ -35,11 +31,9 @@ const positive = (n: bigint) => (n > 0n ? n : 0n);
 export function cappedPosition(token: AccountTokenView, frozen: boolean, policy: CreditWindow | null) {
   const row = position(token, frozen);
   if (!policy) return row;
-  const lane = policy.tokens.find(entry => entry.tokenId === token.tokenId);
-  const free = positive(row.incoming - token.derived.inPeerCredit);
-  const credit = policy.reduceOnly ? 0n : (lane?.additionalCreditMinor ?? 0n);
-  row.parts[5] = min(token.derived.inPeerCredit, credit);
-  row.incoming = min(row.incoming, min(lane?.availableReceiveMinor ?? free, free + credit));
+  const { credit, incoming } = receiveLane(token, policy);
+  row.parts[5] = credit;
+  row.incoming = frozen ? 0n : incoming;
   return row;
 }
 
@@ -61,13 +55,23 @@ export function accountScale(
   // Clip only the drawn credit segment to keep it within the shared rail.
   const pool =
     policy && policy.usdCreditLimitMinor !== null ? (policy.usdRemainingMinor ?? 0n) * 10n ** BigInt(precision) : null;
-  const scaled = rows.map((row, i) => ({
-    ...row,
-    parts: row.parts.map((amount, segment) => {
-      const value = amount * valueAt(weights, i);
+  const scaled = rows.map((row, i) => {
+    const w = valueAt(weights, i);
+    const parts = row.parts.map((amount, segment) => {
+      const value = amount * w;
       return segment === 5 && pool !== null ? min(value, pool) : value;
-    }),
-  }));
+    });
+    const rawCredit = valueAt(row.parts, 5) * w;
+    const clippedCredit = valueAt(parts, 5);
+    return {
+      parts,
+      out: row.out * w,
+      incoming: positive(row.incoming * w - (rawCredit - clippedCredit)),
+      signed: row.signed * w,
+      ownLimit: row.ownLimit * w,
+      peerLimit: row.peerLimit * w,
+    };
+  });
   const first = scaled[0];
   if (!first) return null;
   const sum = (read: (p: Position) => bigint) =>

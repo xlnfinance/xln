@@ -124,7 +124,9 @@ fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'stati
         AccountTx::CrossPullClose { .. } => {
             !matches!(rejection, AccountRejection::CrossJSourceCloseExpired)
         }
-        AccountTx::SettleTransition { data } => text(data, "kind") != Some("upsert"),
+        AccountTx::SettleTransition { data } => {
+            !matches!(text(data, "kind"), Some("upsert" | "clear"))
+        }
         _ => false,
     };
     critical.then(|| tx.wire_name())
@@ -247,6 +249,7 @@ pub(crate) fn execute_window(
     unselected: &[AccountTx],
     context: &AccountExecutionContext,
     stop_on_rejection: bool,
+    creditor: Option<&crate::credit_policy::CreditorContext>,
 ) -> Result<WindowExecution, StateError> {
     let mut candidate = base.clone();
     let queued_pulls = queued_pull_ids(window.iter().chain(unselected));
@@ -282,6 +285,17 @@ pub(crate) fn execute_window(
                 consensus_effects: tx_effects,
             } => {
                 if let Some(committed) = trial {
+                    if let Some(policy) = creditor
+                        && let Some(message) = policy.transition_error(&candidate, &committed)?
+                    {
+                        dropped.push(DroppedTx {
+                            index,
+                            tx,
+                            rejection: AccountRejection::CreditPolicyDeferred { message },
+                            disposition: Disposition::Deferred,
+                        });
+                        continue;
+                    }
                     candidate = committed;
                 }
                 outputs_by_tx.push(tx_outputs);
@@ -409,6 +423,7 @@ pub fn propose_account_frame_with_selection(
         account.mempool(),
         &context,
         false,
+        account.creditor.as_deref(),
     )?;
     let WindowExecution {
         mut candidate,

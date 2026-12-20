@@ -358,6 +358,9 @@ describe('entity panel model helpers', () => {
     expect(creditForm).not.toContain('import { submitEntityInputs');
     expect(creditForm).toContain('<EntitySelect bind:value={selectedCounterparty} options={accountIds} {entityNames}');
     expect(collateralForm).toContain('export let entityNames: Map<string, string>');
+    // Both the embedded and projected forms must respect the signed Account notice period.
+    const quote = readFileSync('frontend/src/lib/components/Entity/account/collateral-quote.ts', 'utf8');
+    expect(quote).toContain('effectiveRebalanceTerms(snapshot, account.currentFrame.timestamp)');
     expect(collateralForm).toContain('export let actionRuntimeEnv: RuntimeReplica | null = null');
     expect(collateralForm).toContain('export let submitRuntimeInput');
     expect(collateralForm).toContain('export let accountOverride');

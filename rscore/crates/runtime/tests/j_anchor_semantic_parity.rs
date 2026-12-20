@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, ConsensusMode, EntityConsensusConfig, EntityConsensusSection,
     EntityFrameAuthority, EntityLeaderState, EntityRegistryActionState, EntityStateSlice,
-    EntityTxKind, JBatchState, apply_j_history_anchor, compute_entity_consensus_root,
-    compute_entity_owned_sections, compute_entity_section_digest,
+    EntityTxKind, JBatchState, apply_j_history_anchor_with_account_conditions,
+    compute_entity_consensus_root, compute_entity_owned_sections, compute_entity_section_digest,
     project_entity_consensus_sections,
 };
 use xln_rscore_protocol::{CanonicalValue, EMPTY_RADIX_ROOT};
@@ -77,10 +77,16 @@ fn signed_anchor_matches_every_ts_section_and_redelivery_is_idempotent() {
     let (mut state, authority) = initial(&f);
     check_root(&state, &authority, &f["before"]);
     let claim = tx(&f["tx"]["data"]);
-    assert!(apply_j_history_anchor(&mut state, &authority, &claim).expect("anchor"));
+    assert!(
+        apply_j_history_anchor_with_account_conditions(&mut state, &authority, &claim, false)
+            .expect("anchor")
+    );
     check_root(&state, &authority, &f["after"]);
     let committed = state.clone();
-    assert!(!apply_j_history_anchor(&mut state, &authority, &claim).expect("replay"));
+    assert!(
+        !apply_j_history_anchor_with_account_conditions(&mut state, &authority, &claim, false)
+            .expect("replay")
+    );
     assert_eq!(state, committed);
     let board = state.certified_board_state.expect("board");
     assert_eq!(board.records().count(), 1);
@@ -98,7 +104,15 @@ fn ts_rejections_leave_the_entire_native_state_intact() {
         match case["basis"].as_str().expect("basis") {
             "before" => (),
             "after" => {
-                assert!(apply_j_history_anchor(&mut state, &authority, &tx(&data)).expect("anchor"))
+                assert!(
+                    apply_j_history_anchor_with_account_conditions(
+                        &mut state,
+                        &authority,
+                        &tx(&data),
+                        false,
+                    )
+                    .expect("anchor")
+                )
             }
             "ahead" => {
                 state.j_batch_state = Some(JBatchState {
@@ -117,7 +131,13 @@ fn ts_rejections_leave_the_entire_native_state_intact() {
             .expect("data")
             .extend(case["patch"].as_object().expect("patch").clone());
         let before = state.clone();
-        let error = apply_j_history_anchor(&mut state, &authority, &tx(&data)).expect_err("reject");
+        let error = apply_j_history_anchor_with_account_conditions(
+            &mut state,
+            &authority,
+            &tx(&data),
+            false,
+        )
+        .expect_err("reject");
         assert_eq!(
             error.to_string(),
             format!(

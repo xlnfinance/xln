@@ -4,6 +4,8 @@
 
 #[path = "account_consensus/board_refresh.rs"]
 mod board_refresh;
+#[path = "account_consensus/credit_policy.rs"]
+mod credit_policy;
 #[path = "account_consensus/private_fields.rs"]
 mod private_fields;
 #[path = "account_consensus/refused_frame.rs"]

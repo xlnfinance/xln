@@ -1,0 +1,770 @@
+//! Local Entity settings are checkpointed independently of bilateral state.
+//! Storage uses unsigned decimal text, signed commands use native BigInt.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use num_bigint::BigInt;
+use xln_rscore_engine::canonical_pair_orientation;
+use xln_rscore_engine::credit_policy::{
+    CreditMarket, CreditPolicy, CreditorContext, DEFAULT_MAX_QUOTE_AGE_MS,
+    DEFAULT_MAX_REBALANCE_FEE_BPS, QuoteBook, QuoteOrder,
+};
+use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as Value};
+
+type Fields = Vec<(String, Value)>;
+type Checked<T> = Result<T, String>;
+type QuoteBookMap = BTreeMap<(u32, u32), QuoteBook>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct CreditState {
+    // Preserve absence vs empty objects and exact stored decimal text.
+    fields: [Option<Arc<Value>>; 3],
+}
+
+fn object(value: &Value) -> Checked<&Fields> {
+    let Value::Object(fields) = value else {
+        return Err("CREDIT_OBJECT".into());
+    };
+    let mut names = BTreeSet::new();
+    if fields
+        .iter()
+        .any(|(k, _)| k.trim().is_empty() || !names.insert(k))
+    {
+        return Err("CREDIT_FIELD".into());
+    }
+    Ok(fields)
+}
+
+fn exact(value: &Value, required: &[&str], optional: &[&str]) -> Checked<()> {
+    if object(value)?
+        .iter()
+        .any(|(key, _)| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+        || required.iter().any(|name| value.field(name).is_none())
+    {
+        return Err("CREDIT_FIELDS".into());
+    }
+    Ok(())
+}
+
+fn text<'a>(row: &'a Value, name: &str) -> Checked<&'a str> {
+    row.text_field(name)
+        // ECMAScript trim includes BOM and excludes NEL.
+        .map(|s| s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("CREDIT_TEXT:{name}"))
+}
+
+fn number(row: &Value, name: &str) -> Checked<u64> {
+    row.u64_field(name)
+        .filter(|v| *v <= 9_007_199_254_740_991)
+        .ok_or_else(|| format!("CREDIT_NUMBER:{name}"))
+}
+
+fn unsigned(raw: &str) -> Checked<BigInt> {
+    if raw.is_empty()
+        || raw.len() > 1 && raw.starts_with('0')
+        || !raw.bytes().all(|c| c.is_ascii_digit())
+    {
+        return Err("CREDIT_DECIMAL".into());
+    }
+    raw.parse().map_err(|_| "CREDIT_DECIMAL".into())
+}
+
+fn amount(raw: &Value) -> Checked<BigInt> {
+    let Value::String(s) = raw else {
+        return Err("CREDIT_AMOUNT".into());
+    };
+    unsigned(s)
+}
+
+fn token(raw: &str) -> Checked<u32> {
+    raw.parse::<u32>()
+        .ok()
+        .filter(|id| *id > 0 && id.to_string() == raw)
+        .ok_or_else(|| "CREDIT_TOKEN_ID".into())
+}
+
+fn parse_policy(
+    value: &Value,
+    anchors: Option<&crate::EntityTokenUsdAnchors>,
+) -> Checked<(CreditPolicy, QuoteBookMap)> {
+    exact(
+        value,
+        &["usdCreditLimitMinor", "updatedAt"],
+        &[
+            "maxQuoteAgeMs",
+            "maxRebalanceFeeBps",
+            "tokenHardLimits",
+            "observedQuotes",
+        ],
+    )?;
+    number(value, "updatedAt")?;
+    let usd_limit_minor = match value.field("usdCreditLimitMinor") {
+        Some(Value::Null) => None,
+        Some(s) => Some(amount(s)?),
+        None => return Err("CREDIT_LIMIT".into()),
+    };
+    let mut token_hard_limits = BTreeMap::new();
+    if let Some(caps) = value.field("tokenHardLimits") {
+        for (k, v) in object(caps)? {
+            token_hard_limits.insert(token(k)?, amount(v)?);
+        }
+    }
+    let max_quote_age_ms = value
+        .field("maxQuoteAgeMs")
+        .map(|_| number(value, "maxQuoteAgeMs"))
+        .transpose()?
+        .unwrap_or(DEFAULT_MAX_QUOTE_AGE_MS);
+    let fee = value
+        .field("maxRebalanceFeeBps")
+        .map(|_| number(value, "maxRebalanceFeeBps"))
+        .transpose()?
+        .unwrap_or(u64::from(DEFAULT_MAX_REBALANCE_FEE_BPS));
+    if max_quote_age_ms == 0 || fee > 10_000 {
+        return Err("CREDIT_PARAMETERS".into());
+    }
+    let mut observed_quotes = BTreeMap::new();
+    if let Some(books) = value.field("observedQuotes") {
+        for (key, raw) in object(books)? {
+            let book = parse_book(key, raw, anchors)?;
+            let (a, b) = (book.base_id, book.quote_id);
+            observed_quotes.insert((a.min(b), a.max(b)), book);
+        }
+    }
+    Ok((
+        CreditPolicy {
+            usd_limit_minor,
+            token_hard_limits,
+            max_quote_age_ms,
+            max_rebalance_fee_bps: fee as u16,
+        },
+        observed_quotes,
+    ))
+}
+
+fn orders(book: &Value, name: &str, seen: &mut BTreeSet<String>) -> Checked<Vec<QuoteOrder>> {
+    let Some(Value::Array(rows)) = book.field(name) else {
+        return Err("CREDIT_QUOTE_ROWS".into());
+    };
+    if rows.len() > 64 {
+        return Err("CREDIT_QUOTE_DEPTH".into());
+    }
+    rows.iter()
+        .map(|row| {
+            exact(
+                row,
+                &["orderId", "ownerId", "priceTicks", "qtyLots", "placedAt"],
+                &[],
+            )?;
+            let order_id = text(row, "orderId")?.to_owned();
+            let owner_id = text(row, "ownerId")?.to_lowercase();
+            let price_ticks = amount(row.field("priceTicks").ok_or("CREDIT_PRICE")?)?;
+            let qty_lots = amount(row.field("qtyLots").ok_or("CREDIT_LOTS")?)?;
+            let time = number(row, "placedAt")?;
+            if time == 0
+                || price_ticks == BigInt::ZERO
+                || qty_lots == BigInt::ZERO
+                || !seen.insert(order_id.to_lowercase())
+            {
+                return Err("CREDIT_ORDER".into());
+            }
+            Ok(QuoteOrder {
+                order_id,
+                owner_id,
+                price_ticks,
+                qty_lots,
+                placed_at: Some(time),
+            })
+        })
+        .collect()
+}
+
+fn pair_tokens(key: &str) -> Checked<(u32, u32)> {
+    let (a, b) = key.split_once('/').ok_or("CREDIT_PAIR")?;
+    let (a, b) = (token(a)?, token(b)?);
+    if a >= b {
+        return Err("CREDIT_PAIR".into());
+    }
+    Ok((a, b))
+}
+
+fn parse_book(
+    key: &str,
+    book: &Value,
+    anchors: Option<&crate::EntityTokenUsdAnchors>,
+) -> Checked<QuoteBook> {
+    exact(
+        book,
+        &[
+            "pairId",
+            "baseTokenDecimals",
+            "quoteTokenDecimals",
+            "bids",
+            "asks",
+        ],
+        &[],
+    )?;
+    let (a, b) = pair_tokens(key)?;
+    if book.text_field("pairId") != Some(key) {
+        return Err("CREDIT_PAIR".into());
+    }
+    let (base_id, quote_id) = canonical_pair_orientation(a, b);
+    let decimals = |name: &str, id| {
+        let n = number(book, name)?;
+        // Storage has no authority context. Check the signed precision on
+        // configuration and again before using a restored book for credit.
+        let anchor = anchors.and_then(|rows| rows.get(id));
+        if n > 255 || anchor.is_some_and(|row| u64::from(row.decimals) != n) {
+            return Err("CREDIT_DECIMALS".to_string());
+        }
+        Ok(n as u8)
+    };
+    let mut seen = BTreeSet::new();
+    Ok(QuoteBook {
+        base_id,
+        quote_id,
+        base_decimals: decimals("baseTokenDecimals", base_id)?,
+        quote_decimals: decimals("quoteTokenDecimals", quote_id)?,
+        bids: orders(book, "bids", &mut seen)?,
+        asks: orders(book, "asks", &mut seen)?,
+    })
+}
+
+impl CreditState {
+    pub fn from_storage(
+        policies: Option<&Value>,
+        placed_at: Option<&Value>,
+        quotes: Option<&Value>,
+    ) -> Checked<Self> {
+        if let Some(value) = policies {
+            for (peer, policy) in object(value)? {
+                if !peer.starts_with("0x")
+                    || peer.len() != 66
+                    || !peer[2..]
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                {
+                    return Err("CREDIT_COUNTERPARTY".into());
+                }
+                parse_policy(policy, None)?;
+            }
+        }
+        if let Some(value) = placed_at {
+            for (_, pair) in object(value)? {
+                for (order, _) in object(pair)? {
+                    if number(pair, order)? == 0 {
+                        return Err("CREDIT_ORDER_TIMESTAMP".into());
+                    }
+                }
+            }
+        }
+        if let Some(value) = quotes {
+            for (key, book) in object(value)? {
+                parse_book(key, book, None)?;
+            }
+        }
+        Ok(Self {
+            fields: [policies, placed_at, quotes].map(|v| v.cloned().map(Arc::new)),
+        })
+    }
+
+    pub fn storage_fields(&self) -> [Option<Value>; 3] {
+        self.fields.each_ref().map(|v| v.as_deref().cloned())
+    }
+}
+
+fn merge(field: &mut Option<Arc<Value>>, updates: Fields) -> Checked<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut rows = BTreeMap::new();
+    if let Some(value) = field.as_deref() {
+        rows.extend(object(value)?.iter().cloned());
+    }
+    rows.extend(updates);
+    *field = Some(Arc::new(Value::Object(rows.into_iter().collect())));
+    Ok(())
+}
+
+fn stored_number(n: u64) -> Checked<Value> {
+    CanonicalNumber::try_from_u64(n)
+        .map(Value::Number)
+        .map_err(|e| e.to_string())
+}
+
+// Match normalizeObservedQuoteBooks at command admission. Restoring a
+// checkpoint validates its contents without rewriting stored bytes.
+fn stored_book(key: &str, book: QuoteBook) -> Checked<Value> {
+    fn side(rows: Vec<QuoteOrder>) -> Checked<Value> {
+        let mut orders = Vec::with_capacity(rows.len());
+        for order in rows {
+            orders.push(Value::Object(vec![
+                ("orderId".into(), Value::String(order.order_id)),
+                ("ownerId".into(), Value::String(order.owner_id)),
+                (
+                    "priceTicks".into(),
+                    Value::String(order.price_ticks.to_string()),
+                ),
+                ("qtyLots".into(), Value::String(order.qty_lots.to_string())),
+                (
+                    "placedAt".into(),
+                    stored_number(order.placed_at.ok_or("CREDIT_ORDER_TIMESTAMP")?)?,
+                ),
+            ]));
+        }
+        Ok(Value::Array(orders))
+    }
+    Ok(Value::Object(vec![
+        ("pairId".into(), Value::String(key.into())),
+        (
+            "baseTokenDecimals".into(),
+            stored_number(book.base_decimals.into())?,
+        ),
+        (
+            "quoteTokenDecimals".into(),
+            stored_number(book.quote_decimals.into())?,
+        ),
+        ("bids".into(), side(book.bids)?),
+        ("asks".into(), side(book.asks)?),
+    ]))
+}
+
+fn decimal(value: &Value) -> Checked<Value> {
+    match value {
+        Value::BigInt(amount) if *amount >= BigInt::ZERO => Ok(Value::String(amount.to_string())),
+        _ => Err("CREDIT_EXPECTED_UNSIGNED_AMOUNT".into()),
+    }
+}
+
+impl CreditState {
+    pub(crate) fn max_rebalance_fee_bps(&self, peer: &str) -> Checked<u16> {
+        self.fields[0]
+            .as_deref()
+            .and_then(|records| records.field(peer))
+            .map(|row| parse_policy(row, None))
+            .transpose()
+            .map(|record| {
+                record.map_or(DEFAULT_MAX_REBALANCE_FEE_BPS, |(p, _)| {
+                    p.max_rebalance_fee_bps
+                })
+            })
+    }
+
+    pub(crate) fn configure(
+        &mut self,
+        peer: &str,
+        command: &Value,
+        now: u64,
+        anchors: &crate::EntityTokenUsdAnchors,
+    ) -> Checked<u16> {
+        let limit = match command.field("usdCreditLimitMinor") {
+            Some(Value::Null) => Value::Null,
+            Some(value) => decimal(value)?,
+            None => return Err("CREDIT_LIMIT".into()),
+        };
+        let mut row = vec![
+            ("usdCreditLimitMinor".into(), limit),
+            ("updatedAt".into(), stored_number(now)?),
+        ];
+        if let Some(value) = command.field("tokenHardLimits") {
+            let caps = object(value)?
+                .iter()
+                .map(|(id, v)| Ok((id.clone(), decimal(v)?)))
+                .collect::<Checked<Fields>>()?;
+            if !caps.is_empty() {
+                row.push(("tokenHardLimits".into(), Value::Object(caps)));
+            }
+        }
+        if let Some(age) = command.field("maxQuoteAgeMs") {
+            row.push(("maxQuoteAgeMs".into(), age.clone()));
+        }
+        let previous = self.fields[0]
+            .as_deref()
+            .and_then(|policies| policies.field(peer));
+        if let Some(fee) = command
+            .field("maxRebalanceFeeBps")
+            .or_else(|| previous?.field("maxRebalanceFeeBps"))
+        {
+            row.push(("maxRebalanceFeeBps".into(), fee.clone()));
+        }
+        if let Some(books) = command.field("observedQuotes") {
+            let books = object(books)?;
+            let mut normalized = Vec::with_capacity(books.len());
+            for (key, raw) in books {
+                let book = parse_book(key, raw, Some(anchors))?;
+                normalized.push((key.clone(), stored_book(key, book)?));
+            }
+            if !normalized.is_empty() {
+                row.push(("observedQuotes".into(), Value::Object(normalized)));
+            }
+        } else if let Some(prev_quotes) = previous.and_then(|p| p.field("observedQuotes")) {
+            row.push(("observedQuotes".into(), prev_quotes.clone()));
+        }
+        let policy = Value::Object(row);
+        let (parsed_policy, _) = parse_policy(&policy, Some(anchors))?;
+        let max_fee_bps = parsed_policy.max_rebalance_fee_bps;
+        let mut next = self.clone();
+        merge(&mut next.fields[0], vec![(peer.into(), policy)])?;
+        *self = next;
+        Ok(max_fee_bps)
+    }
+
+    fn observed_market(&self, anchors: &crate::EntityTokenUsdAnchors) -> Checked<CreditMarket> {
+        let mut market = CreditMarket {
+            anchors: anchors.rows().to_vec(),
+            ..Default::default()
+        };
+        if let Some(books) = self.fields[2].as_deref() {
+            for (key, raw) in object(books)? {
+                let book = parse_book(key, raw, Some(anchors))?;
+                let (a, b) = (book.base_id, book.quote_id);
+                market.books.insert((a.min(b), a.max(b)), book);
+            }
+        }
+        Ok(market)
+    }
+
+    pub(crate) fn contexts(
+        &self,
+        state: &crate::EntityStateSlice,
+        anchors: &crate::EntityTokenUsdAnchors,
+    ) -> Checked<BTreeMap<xln_rscore_batch::AccountId, Arc<CreditorContext>>> {
+        use crate::swapbook::Side;
+        let mut result = BTreeMap::new();
+        let Some(policies) = self.fields[0].as_deref() else {
+            return Ok(result);
+        };
+        let shared_market = self.observed_market(anchors)?;
+        let reference_id = state
+            .orderbook_metadata
+            .as_ref()
+            .map(|m| m.hub_profile.reference_token_id);
+        let mut local_books = BTreeMap::new();
+        let mut shadowed_local_pairs = BTreeSet::new();
+        if let Some(local) = &state.orderbook {
+            for (key, book) in &local.books {
+                if key.starts_with("cross:") {
+                    continue;
+                }
+                let (a, b) = pair_tokens(key)?;
+                shadowed_local_pairs.insert((a, b));
+                let (base_id, quote_id) = canonical_pair_orientation(a, b);
+                let Some(dims) = local.pair_dimensions.get(key) else {
+                    continue;
+                };
+                let (Ok(base_decimals), Ok(quote_decimals)) = (
+                    u8::try_from(dims.base_token_decimals),
+                    u8::try_from(dims.quote_token_decimals),
+                ) else {
+                    continue;
+                };
+                // Skip local books whose precision disagrees with committed token anchors.
+                if anchors
+                    .get(base_id)
+                    .is_some_and(|row| row.decimals != u32::from(base_decimals))
+                    || anchors
+                        .get(quote_id)
+                        .is_some_and(|row| row.decimals != u32::from(quote_decimals))
+                {
+                    continue;
+                }
+                let times = self.fields[1].as_deref().and_then(|m| m.field(key));
+                let levels = |side| -> Checked<Vec<QuoteOrder>> {
+                    let mut rows = Vec::new();
+                    for level in book.side_levels(side, 64).map_err(|e| e.to_string())? {
+                        for order_id in level.order_ids {
+                            let order = book.orders.get(&order_id).ok_or("CREDIT_BOOK_ORDER")?;
+                            rows.push(QuoteOrder {
+                                placed_at: times.and_then(|m| m.u64_field(&order_id)),
+                                order_id,
+                                owner_id: order.owner_id.clone(),
+                                price_ticks: level.price_ticks.clone(),
+                                qty_lots: order.qty_lots.clone(),
+                            });
+                        }
+                    }
+                    Ok(rows)
+                };
+                local_books.insert(
+                    (a, b),
+                    QuoteBook {
+                        base_id,
+                        quote_id,
+                        base_decimals,
+                        quote_decimals,
+                        bids: levels(Side::Bid)?,
+                        asks: levels(Side::Ask)?,
+                    },
+                );
+            }
+        }
+        for (peer, row) in object(policies)? {
+            let (policy, peer_quotes) = parse_policy(row, Some(anchors))?;
+            let mut market = CreditMarket {
+                anchors: anchors.rows().to_vec(),
+                reference_id,
+                books: if peer_quotes.is_empty() {
+                    shared_market.books.clone()
+                } else {
+                    peer_quotes
+                },
+            };
+            for pair in &shadowed_local_pairs {
+                market.books.remove(pair);
+            }
+            for (pair, book) in &local_books {
+                market.books.insert(*pair, book.clone());
+            }
+            let entity = xln_rscore_engine::EntityId::parse(peer).map_err(|e| e.to_string())?;
+            result.insert(
+                xln_rscore_batch::AccountId::from_bytes(*entity.as_bytes()),
+                Arc::new(CreditorContext {
+                    policy,
+                    timestamp: state.timestamp,
+                    market: Arc::new(market),
+                }),
+            );
+        }
+        Ok(result)
+    }
+}
+
+pub(crate) type PreviousPrices = BTreeMap<String, BTreeMap<String, BigInt>>;
+
+impl CreditState {
+    /// Resting orders retain their age when their remaining quantity changes.
+    /// Only a new order or a changed price starts a new freshness interval.
+    pub(crate) fn stamp_books(
+        &mut self,
+        previous: PreviousPrices,
+        books: &crate::swapbook::OrderbookState,
+        now: u64,
+    ) -> Checked<()> {
+        if previous.is_empty() {
+            return Ok(());
+        }
+        let mut times: BTreeMap<String, Value> = match self.fields[1].as_deref() {
+            Some(old) => object(old)?.iter().cloned().collect(),
+            None => BTreeMap::new(),
+        };
+        for (key, prices) in previous {
+            let old = times.remove(&key);
+            let Some(book) = books.books.get(&key) else {
+                continue;
+            };
+            let mut current = Vec::new();
+            for (id, order) in &book.orders {
+                let placed_at = if prices.get(id) == Some(&order.price_ticks) {
+                    let Some(ts) = old.as_ref().and_then(|v| v.u64_field(id)) else {
+                        continue;
+                    };
+                    ts
+                } else {
+                    now
+                };
+                if placed_at > 0 {
+                    current.push((id.clone(), stored_number(placed_at)?));
+                }
+            }
+            if !current.is_empty() {
+                times.insert(key, Value::Object(current));
+            }
+        }
+        self.fields[1] =
+            (!times.is_empty()).then(|| Arc::new(Value::Object(times.into_iter().collect())));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xln_rscore_protocol::TokenUsdAnchor;
+
+    #[test]
+    fn credit_book_keys_use_sorted_distinct_token_ids() {
+        assert_eq!(pair_tokens("2/10"), Ok((2, 10)));
+        for key in ["10/2", "2/2", "02/10"] {
+            assert!(pair_tokens(key).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn observed_order_ids_are_normalized_before_checkpointing() {
+        let order = |id: &str, owner: &str| {
+            Value::Object(vec![
+                ("orderId".into(), Value::String(id.into())),
+                ("ownerId".into(), Value::String(owner.into())),
+                (
+                    "priceTicks".into(),
+                    Value::String("9007199254740993".into()),
+                ),
+                ("qtyLots".into(), Value::String("2".into())),
+                ("placedAt".into(), stored_number(99).unwrap()),
+            ])
+        };
+        let quotes = |bid, ask| {
+            Value::Object(vec![(
+                "1/2".into(),
+                Value::Object(vec![
+                    ("pairId".into(), Value::String("1/2".into())),
+                    ("baseTokenDecimals".into(), stored_number(18).unwrap()),
+                    ("quoteTokenDecimals".into(), stored_number(6).unwrap()),
+                    ("bids".into(), Value::Array(vec![bid])),
+                    ("asks".into(), Value::Array(vec![ask])),
+                ]),
+            )])
+        };
+        let command = |ask: &str| {
+            Value::Object(vec![
+                ("usdCreditLimitMinor".into(), Value::Null),
+                (
+                    "observedQuotes".into(),
+                    quotes(order(" \u{feff}Bid-1 ", " 0xAbCD "), order(ask, "\tMkÉr\n")),
+                ),
+            ])
+        };
+        let anchors = crate::EntityTokenUsdAnchors::empty();
+        let peer = format!("0x{}", "ab".repeat(32));
+        let mut state = CreditState::default();
+        state
+            .configure(&peer, &command(" Ask-2 "), 100, &anchors)
+            .unwrap();
+        let [policies, times, stored] = state.storage_fields();
+        assert_eq!(stored, None);
+        assert_eq!(
+            policies
+                .as_ref()
+                .and_then(|p| p.field(&peer))
+                .and_then(|r| r.field("observedQuotes"))
+                .cloned(),
+            Some(quotes(order("Bid-1", "0xabcd"), order("Ask-2", "mkér")))
+        );
+        let restored =
+            CreditState::from_storage(policies.as_ref(), times.as_ref(), stored.as_ref()).unwrap();
+        assert_eq!(
+            state.configure(&peer, &command(" bID-1 "), 101, &anchors),
+            Err("CREDIT_ORDER".into())
+        );
+        assert_eq!(state, restored);
+    }
+
+    #[test]
+    fn observed_decimals_follow_the_entity_jurisdiction_across_restart() {
+        let reference = |decimals| {
+            crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+                token_id: 1,
+                decimals,
+                usd_micros: 1_000_000,
+            }])
+        };
+        let book = Value::Object(vec![
+            ("pairId".into(), Value::String("1/2".into())),
+            ("baseTokenDecimals".into(), stored_number(18).unwrap()),
+            ("quoteTokenDecimals".into(), stored_number(8).unwrap()),
+            ("bids".into(), Value::Array(vec![])),
+            ("asks".into(), Value::Array(vec![])),
+        ]);
+        let quotes = Value::Object(vec![("1/2".into(), book)]);
+        let command = Value::Object(vec![
+            ("usdCreditLimitMinor".into(), Value::BigInt(100.into())),
+            ("observedQuotes".into(), quotes),
+        ]);
+        let peer = format!("0x{}", "ab".repeat(32));
+        let mut state = CreditState::default();
+        assert!(
+            state
+                .configure(&peer, &command, 100, &reference(6))
+                .is_err()
+        );
+        assert_eq!(state, CreditState::default());
+        state
+            .configure(&peer, &command, 100, &reference(8))
+            .unwrap();
+        let [policies, times, quotes] = state.storage_fields();
+        assert_eq!(quotes, None);
+        let restored =
+            CreditState::from_storage(policies.as_ref(), times.as_ref(), quotes.as_ref()).unwrap();
+        let peer_policy = restored.fields[0]
+            .as_deref()
+            .and_then(|m| m.field(&peer))
+            .unwrap();
+        assert!(parse_policy(peer_policy, Some(&reference(6))).is_err());
+        assert_eq!(
+            parse_policy(peer_policy, Some(&reference(8))).unwrap().1[&(1, 2)].quote_decimals,
+            8
+        );
+    }
+
+    #[test]
+    fn multi_hub_observed_quotes_stay_isolated_across_configuration_orders() {
+        let book = |price_ticks: &str, id: &str| {
+            Value::Object(vec![(
+                "1/2".into(),
+                Value::Object(vec![
+                    ("pairId".into(), Value::String("1/2".into())),
+                    ("baseTokenDecimals".into(), stored_number(18).unwrap()),
+                    ("quoteTokenDecimals".into(), stored_number(6).unwrap()),
+                    ("bids".into(), Value::Array(vec![])),
+                    (
+                        "asks".into(),
+                        Value::Array(vec![Value::Object(vec![
+                            ("orderId".into(), Value::String(id.into())),
+                            (
+                                "ownerId".into(),
+                                Value::String(format!("0x{}", "cc".repeat(32))),
+                            ),
+                            ("priceTicks".into(), Value::String(price_ticks.into())),
+                            ("qtyLots".into(), Value::String("5000000".into())),
+                            ("placedAt".into(), stored_number(90).unwrap()),
+                        ])]),
+                    ),
+                ]),
+            )])
+        };
+        let cmd = |price_ticks: &str, id: &str| {
+            Value::Object(vec![
+                (
+                    "usdCreditLimitMinor".into(),
+                    Value::BigInt(50_000_000_000u64.into()),
+                ),
+                ("observedQuotes".into(), book(price_ticks, id)),
+            ])
+        };
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let hub_a = format!("0x{}", "aa".repeat(32));
+        let hub_b = format!("0x{}", "bb".repeat(32));
+        let mut ab = CreditState::default();
+        ab.configure(&hub_a, &cmd("2000000000", "ask-a"), 100, &anchors)
+            .unwrap();
+        ab.configure(&hub_b, &cmd("1000000000", "ask-b"), 100, &anchors)
+            .unwrap();
+        let mut ba = CreditState::default();
+        ba.configure(&hub_b, &cmd("1000000000", "ask-b"), 100, &anchors)
+            .unwrap();
+        ba.configure(&hub_a, &cmd("2000000000", "ask-a"), 100, &anchors)
+            .unwrap();
+        assert_eq!(ab, ba);
+        let policies = ab.storage_fields()[0].clone().unwrap();
+        assert_eq!(
+            parse_policy(policies.field(&hub_a).unwrap(), Some(&anchors))
+                .unwrap()
+                .1[&(1, 2)]
+                .asks[0]
+                .price_ticks,
+            BigInt::from(2_000_000_000u64)
+        );
+        assert_eq!(
+            parse_policy(policies.field(&hub_b).unwrap(), Some(&anchors))
+                .unwrap()
+                .1[&(1, 2)]
+                .asks[0]
+                .price_ticks,
+            BigInt::from(1_000_000_000u64)
+        );
+    }
+}

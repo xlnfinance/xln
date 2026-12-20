@@ -41,9 +41,15 @@ const entityJPrefixReadyForWake = (replica: EntityReplica): boolean => {
   const prefixNeeded =
     entityRequiresJPrefixCertificate(replica.state) ||
     hasPendingLocalJEvent(replica.state, replica.jHistory);
-  if (!prefixNeeded || replica.jPrefixRound?.certificate) return true;
+  const singleSigner = isSingleSignerEntity(replica.state);
   if (
-    isSingleSignerEntity(replica.state)
+    !prefixNeeded ||
+    (replica.jPrefixRound?.certificate && (!singleSigner || hasCurrentRoundJPrefixAttestation(replica)))
+  ) {
+    return true;
+  }
+  if (
+    singleSigner
       ? hasCurrentRoundJPrefixAttestation(replica)
       : hasSignedCurrentRoundJPrefixAttestation(replica)
   ) return false;

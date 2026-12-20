@@ -2003,6 +2003,29 @@ struct SelectedEntityWork {
     command_nonces: Option<xln_rscore_entity_kernel::EntityCommandNonceState>,
 }
 
+impl SelectedEntityWork {
+    fn admit_command(
+        &mut self,
+        board: &EntityCommandBoard,
+        command: xln_rscore_entity_kernel::SignedEntityCommandV1,
+    ) -> Result<(), RuntimeMachineError> {
+        advance_entity_command_nonce(&mut self.command_nonces, board, &command)?;
+        let signer_id = command.author_signer_id;
+        self.operations.push(ResidentEntityOperation::Local(
+            command
+                .native_txs
+                .into_iter()
+                .map(|tx| xln_rscore_entity_kernel::AdmittedLocalEntityTx {
+                    signer_id: signer_id.clone(),
+                    board_epoch: command.board_epoch,
+                    tx,
+                })
+                .collect(),
+        ));
+        Ok(())
+    }
+}
+
 fn take_entity_prefix(
     slot: &EntityApplySlot,
     work: &mut std::collections::VecDeque<EntityPendingWork>,
@@ -2070,19 +2093,7 @@ fn take_entity_prefix(
                     &projected,
                 )?;
                 selected.txs.push(command_projection);
-                advance_entity_command_nonce(&mut selected.command_nonces, board, &command)?;
-                let signer_id = command.author_signer_id.clone();
-                selected.operations.push(ResidentEntityOperation::Local(
-                    command
-                        .native_txs
-                        .into_iter()
-                        .map(|tx| xln_rscore_entity_kernel::AdmittedLocalEntityTx {
-                            signer_id: signer_id.clone(),
-                            board_epoch: command.board_epoch,
-                            tx,
-                        })
-                        .collect(),
-                ));
+                selected.admit_command(board, command)?;
             }
             EntityPendingWork::Command { projected, command } => {
                 let board = board.as_ref().ok_or_else(|| {
@@ -2090,19 +2101,7 @@ fn take_entity_prefix(
                         "ENTITY_COMMAND_BOARD_CONTEXT_REQUIRED".into(),
                     )
                 })?;
-                advance_entity_command_nonce(&mut selected.command_nonces, board, &command)?;
-                let signer_id = command.author_signer_id.clone();
-                selected.operations.push(ResidentEntityOperation::Local(
-                    command
-                        .native_txs
-                        .into_iter()
-                        .map(|tx| xln_rscore_entity_kernel::AdmittedLocalEntityTx {
-                            signer_id: signer_id.clone(),
-                            board_epoch: command.board_epoch,
-                            tx,
-                        })
-                        .collect(),
-                ));
+                selected.admit_command(board, *command)?;
                 selected.txs.push(projected);
             }
             EntityPendingWork::ProposerMaterialized { projected, native } => {

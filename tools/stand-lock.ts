@@ -119,7 +119,7 @@ const hasGitEntryInAncestors = (startDir: string): boolean => {
 
 // During rollout an older binary may still own this checkout's previous slot.
 // Never reap that slot here. Its owner uses a different metadata lock.
-const assertCheckoutDrained = (): void => {
+const assertCheckoutDrained = (requestedRoot: string): void => {
   const result = spawnSync('git', ['rev-parse', '--git-common-dir'], {
     encoding: 'utf8',
     timeout: 5_000,
@@ -137,7 +137,7 @@ const assertCheckoutDrained = (): void => {
   }
   if (!result.stdout.trim()) throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
   const root = join(dirname(resolve(result.stdout.trim())), STAND_LOCK_DIR_NAME);
-  if (!existsSync(root) || root === standLockRoot()) return;
+  if (!existsSync(root) || root === requestedRoot) return;
   for (const entry of readdirSync(root)) {
     if (!/^slot-\d+$/.test(entry)) continue;
     const slotNumber = Number(entry.slice(5));
@@ -239,7 +239,7 @@ export const acquireStandLock = async (options: Readonly<{
   root?: string;
 }>): Promise<StandLockGrant> => {
   const root = options.root ?? standLockRoot();
-  if (root === standLockRoot()) assertCheckoutDrained();
+  assertCheckoutDrained(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const capacity = standLockCapacity();
   const token = randomUUID();

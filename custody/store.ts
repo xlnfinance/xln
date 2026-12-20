@@ -323,7 +323,8 @@ export class CustodyStore {
 
   openWalletSession(runtimeId: string, token: string, entityId?: string): SessionRecord {
     if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('INVALID_RUNTIME');
-    return this.db
+    let evictedTokens: string[] = [];
+    const session = this.db
       .transaction(() => {
         const owner = this.db
           .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
@@ -333,16 +334,21 @@ export class CustodyStore {
           if (this.userExists(userId)) throw new Error('ACCOUNT_ALREADY_EXISTS');
           this.db.run('INSERT INTO wallet_owners(runtime_id,user_id) VALUES (?,?)', [runtimeId, userId]);
         }
-        this.db.run('DELETE FROM sessions WHERE user_id=?', [userId]);
-        const session = this.createSession(token, userId);
+        evictedTokens = this.db
+          .query<{ token: string }, [string]>('DELETE FROM sessions WHERE user_id=? RETURNING token')
+          .all(userId)
+          .map(row => row.token);
+        const created = this.createSession(token, userId);
         if (entityId) {
           this.db.run('UPDATE sessions SET entity_id=? WHERE token=?', [entityId, token]);
-          session.entityId = entityId;
+          created.entityId = entityId;
           this.approveDestination(userId, { network: 'XLN', address: entityId, memo: '' }, 'login');
         }
-        return session;
+        return created;
       })
       .immediate();
+    this.notifySessionsDeleted(evictedTokens);
+    return session;
   }
 
   /** `proof` is what the owner's wallet signed; the operator can show it in a dispute. */
@@ -414,11 +420,17 @@ export class CustodyStore {
     });
   }
 
+  private notifySessionsDeleted(tokens: readonly string[]): void {
+    for (const token of tokens) {
+      const listeners = this.sessionLogoutListeners.get(token);
+      if (!listeners) continue;
+      for (const listener of [...listeners]) listener();
+    }
+  }
+
   deleteSession(token: string): void {
     this.db.run('DELETE FROM sessions WHERE token=?', [token]);
-    const listeners = this.sessionLogoutListeners.get(token);
-    if (!listeners) return;
-    for (const listener of [...listeners]) listener();
+    this.notifySessionsDeleted([token]);
   }
 
   moveAvailable(userId: string, tokenId: number, delta: bigint): void {
@@ -457,9 +469,13 @@ export class CustodyStore {
     const insertSession = this.db.query(
       'INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)',
     );
+    let expiredTokens: string[] = [];
     this.db.transaction(() => {
       // Login expiry only removes the short-lived row. wallet_owners and its ledger persist.
-      this.db.run('DELETE FROM sessions WHERE created_at <= ?', [createdAt - SESSION_SECONDS * 1000]);
+      expiredTokens = this.db
+        .query<{ token: string }, [number]>('DELETE FROM sessions WHERE created_at <= ? RETURNING token')
+        .all(createdAt - SESSION_SECONDS * 1000)
+        .map(row => row.token);
       if ((countSessions.get()?.count ?? 0) >= this.maxSessions) {
         throw new Error('CUSTODY_SESSION_CAPACITY_REACHED');
       }
@@ -467,6 +483,7 @@ export class CustodyStore {
       this.claimTaggedPendingInTxn(userId);
       this.creditWaitingInTxn();
     })();
+    this.notifySessionsDeleted(expiredTokens);
     return { token, userId, createdAt, lastSeenAt: createdAt };
   }
 
@@ -542,15 +559,36 @@ export class CustodyStore {
   }
 
   private creditWaitingInTxn(): void {
+    const cutover = this.readReserveCutoverHeight();
     for (const asset of XLN_ASSETS) {
       const floor = depositFloor(this.db, asset)?.toString();
       if (floor === undefined) continue;
-      const open = this.db
-        .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
-          `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
-            AND (length(amount_minor), amount_minor) >= (?, ?) RETURNING user_id, amount_minor`,
-        )
-        .all(asset.tokenId, floor.length, floor);
+      const open =
+        cutover !== null
+          ? this.db
+              .query<{ user_id: string; amount_minor: string }, [number, number, string, number]>(
+                `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+                  AND (length(amount_minor), amount_minor) >= (?, ?)
+                  AND (reserve_transfer IS NULL OR frame_height > ?)
+                  RETURNING user_id, amount_minor`,
+              )
+              .all(asset.tokenId, floor.length, floor, cutover)
+          : this.requireReserveCutover
+            ? this.db
+                .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
+                  `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+                    AND (length(amount_minor), amount_minor) >= (?, ?)
+                    AND reserve_transfer IS NULL
+                    RETURNING user_id, amount_minor`,
+                )
+                .all(asset.tokenId, floor.length, floor)
+            : this.db
+                .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
+                  `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+                    AND (length(amount_minor), amount_minor) >= (?, ?)
+                    RETURNING user_id, amount_minor`,
+                )
+                .all(asset.tokenId, floor.length, floor);
       for (const row of open) {
         this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
         this.scheduleDepositWake(row.user_id);
@@ -600,6 +638,21 @@ export class CustodyStore {
     this.db
       .transaction(() => {
         if (!this.userExists(userId)) throw new Error('UNKNOWN_OWNER');
+        const target = this.db
+          .query<{ reserve_transfer: string | null; frame_height: number | null }, [string]>(
+            'SELECT reserve_transfer, frame_height FROM deposits WHERE event_key = ? AND user_id IS NULL',
+          )
+          .get(eventKey);
+        if (!target) throw new Error('UNKNOWN_DEPOSIT');
+        if (target.reserve_transfer !== null) {
+          const cutover = this.readReserveCutoverHeight();
+          if (
+            (this.requireReserveCutover && cutover === null) ||
+            (cutover !== null && (target.frame_height === null || target.frame_height <= cutover))
+          ) {
+            throw new Error('CUSTODY_RESERVE_BEFORE_CUTOVER');
+          }
+        }
         const row = this.db
           .query<{ token_id: number }, [string, string]>(
             'UPDATE deposits SET user_id = ? WHERE event_key = ? AND user_id IS NULL RETURNING token_id',

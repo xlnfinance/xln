@@ -8,6 +8,7 @@ import { peekXLN } from './xln-loader';
 import { usdOf } from './financial/prices';
 import { nativeGasAsset } from './financial/move';
 import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
+import { receiveUsdBreakdown, type CreditWindow } from './financial/receive-capacity';
 import { walletTokenTotals } from './financial/token-totals';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { disputeView, settlementView, type AccountDoc, type DisputePhase, type SettlementPhase } from './financial/manage';
@@ -43,6 +44,8 @@ export type AccountView = {
 	/** 'none' when no settlement workspace is open on this account. */
 	settlement: SettlementPhase;
 	frameHeight: number;
+	/** Only the committed evaluation for this exact creditor and counterparty. */
+	creditorPolicy?: CreditWindow;
 	/** The full account document, for management screens that need policy and workspace detail. */
 	doc: AccountDoc;
 };
@@ -173,8 +176,10 @@ export function projectAccountView(
 	}
 	tokens.sort((a, b) => a.tokenId - b.tokenId);
 	const dispute = disputeView(doc, isLeft, jBatch);
+	const policy = doc.creditorPolicy;
 	return {
 		counterpartyId,
+		...(policy?.entityId === self && policy.counterpartyId === counterpartyId ? { creditorPolicy: policy } : {}),
 		isLeft,
 		label: displayEntityName(names, counterpartyId),
 		isHub: hubs.has(counterpartyId),
@@ -265,7 +270,7 @@ export function useWallet(entityId: string | null): WalletView {
 			owed: 0,
 			net: 0,
 			sendCapacity: 0,
-			receiveCapacity: 0,
+			receiveCapacity: receiveUsdBreakdown(accounts, usdOf).receiveUsd,
 			feesEarned: usdOf(1, paybookFeesEarned),
 			mmlExposure: 0,
 		};
@@ -278,7 +283,6 @@ export function useWallet(entityId: string | null): WalletView {
 			usd.inDispute += usdOf(total.tokenId, total.inDispute);
 			usd.awaitingRepayment += usdOf(total.tokenId, total.awaitingRepayment);
 			usd.sendCapacity += usdOf(total.tokenId, total.sendCapacity);
-			usd.receiveCapacity += usdOf(total.tokenId, total.receiveCapacity);
 			usd.secured += usdOf(total.tokenId, total.secured);
 			usd.risk += usdOf(total.tokenId, total.risk);
 			usd.owed += usdOf(total.tokenId, -total.owed);

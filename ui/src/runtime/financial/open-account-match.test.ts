@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { entityTxOpensAccount } from './open-account-match';
+import { resolveOpeningUsdCreditLimitMinor } from './hub-opening';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } from '@xln/core/account/credit-policy/types';
 
 const hub = `0x${'ab'.repeat(32)}`;
 const other = `0x${'cd'.repeat(32)}`;
@@ -28,4 +30,25 @@ test('first-account guard sees a pending open to any hub, while pair checks stil
   expect(entityTxOpensAccount(pending)).toBe(true);
   expect(entityTxOpensAccount(pending, hub)).toBe(false);
   expect(entityTxOpensAccount(proposal([command([])]))).toBe(false);
+});
+
+test('RC4: custom sub-cent opening credit never silently upgrades to $50,000 USD ceiling', () => {
+  expect(resolveOpeningUsdCreditLimitMinor({
+    useDefaults: true,
+    creditAmount: 50_000_000_000n,
+    decimals: 6,
+    usdMicrosPerUnit: 1_000_000n,
+  })).toBe(DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR);
+  expect(resolveOpeningUsdCreditLimitMinor({
+    useDefaults: false,
+    creditAmount: 1n,
+    decimals: 18,
+    usdMicrosPerUnit: 2_000_000_000n,
+  })).toBe(1n);
+  expect(resolveOpeningUsdCreditLimitMinor({
+    useDefaults: false,
+    creditAmount: 100n,
+    decimals: 18,
+    usdMicrosPerUnit: null,
+  })).toBeNull();
 });

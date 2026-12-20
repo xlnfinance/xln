@@ -133,7 +133,12 @@ pub(super) fn validate_intermediates(
     tx: &xln_rscore_entity_kernel::HtlcPaymentEntityTx,
     profiles: &[Value],
 ) -> Result<(), FreshEntityContextError> {
-    for hop in &tx.route[1..tx.route.len().saturating_sub(1)] {
+    for hop in tx
+        .route
+        .iter()
+        .skip(1)
+        .take(tx.route.len().saturating_sub(2))
+    {
         let profile = profile(profiles, hop)?;
         if profile["metadata"]["isHub"] != true {
             return Err(FreshEntityContextError::OriginRejected(
