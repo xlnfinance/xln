@@ -1922,6 +1922,19 @@ fn schedule_committed_account_work(
     Ok(())
 }
 
+/// A refused peer frame names its own input, so only that input is dropped.
+fn inbound_transition_error(error: EntityKernelError) -> ResidentEntityError {
+    match error {
+        EntityKernelError::RejectedInboundFrame { position, detail } => {
+            ResidentEntityError::InboundAdmissionRejected {
+                row_index: position,
+                detail,
+            }
+        }
+        error => ResidentEntityError::Entity(error),
+    }
+}
+
 fn ordered_commits(
     inbound: &mut EntityRoundResult,
 ) -> Result<Vec<OrderedAccountCommit>, ResidentEntityError> {
@@ -4375,7 +4388,8 @@ fn apply_resident_entity_round_core_attempt(
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
                         context,
-                    )?;
+                    )
+                    .map_err(inbound_transition_error)?;
                     base_transition_pending = false;
                     let mut evidence_mutations = unsafe_effects.envelope_mutations;
                     evidence_mutations.append(&mut next.account_envelope_mutations);
@@ -4442,7 +4456,8 @@ fn apply_resident_entity_round_core_attempt(
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
                         context,
-                    )?;
+                    )
+                    .map_err(inbound_transition_error)?;
                     ordered_events.append(&mut next.local_events);
                     ordered_hashes.append(&mut next.local_hashes_to_sign);
                     entity_apply_micros =

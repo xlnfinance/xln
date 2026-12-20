@@ -168,6 +168,10 @@ export function processOrderbookCancels(
       const admission = hubState.crossJurisdictionBookAdmissions?.get(
         crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
       );
+      // A late opening never enters this Hub's book; its scheduled sweep clears the order.
+      if (!admission && crossJurisdictionBookOwnerRef(offer.crossJurisdiction) === normalizeEntityRef(hubState.entityId)) {
+        continue;
+      }
       crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(
         accountId,
         offerId,

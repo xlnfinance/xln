@@ -112,6 +112,18 @@ describe('EntityInput typed failure dispositions', () => {
     expect(refused).toBeInstanceOf(MalformedEntityFrameInputError);
   });
 
+  test('a deposit stores one spelling of its token address and refuses what Rust cannot hold', async () => {
+    const deposit = async (data: { contractAddress: string; tokenType?: number; externalTokenId?: bigint }) =>
+      handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), { type: 'e2r', data: { ...data, amount: 7n } }).then(
+        ({ newState }) => newState.jBatchState?.batch.externalTokenToReserve[0]?.contractAddress,
+        error => error instanceof MalformedEntityFrameInputError ? 'refused' : error,
+      );
+    expect(await deposit({ contractAddress: `0x${'aB'.repeat(20)}`, tokenType: 255 })).toBe(`0x${'ab'.repeat(20)}`);
+    expect(await deposit({ contractAddress: 'ab'.repeat(20) })).toBe('refused');
+    expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, tokenType: 256 })).toBe('refused');
+    expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, externalTokenId: -1n })).toBe('refused');
+  });
+
   test('A1: pre-commit proposal downgrades unexpected plain tx Error to reject while certified catch-up halts', async () => {
     const env = createEmptyEnv('a1-origin-phase-policy');
     env.quietRuntimeLogs = true;

@@ -171,7 +171,8 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
     : 'Cross-j pull jurisdiction does not match Account domain';
 };
 
-const getNewPullSlotError = (
+/** Why this Account has no free place for one more pull, or null. */
+export const getNewPullSlotError = (
   account: AccountState,
   pullId: string,
   crossJurisdiction: PullLockTx['data']['crossJurisdiction'],

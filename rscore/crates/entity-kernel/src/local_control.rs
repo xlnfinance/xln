@@ -1278,6 +1278,21 @@ pub(crate) fn queue_reserve_to_collateral(
     token_id: u64,
     amount: U256,
 ) -> Result<(), EntityKernelError> {
+    if try_queue_reserve_to_collateral(state, receiving_entity, counterparty, token_id, amount)? {
+        Ok(())
+    } else {
+        Err(invalid("r2c", "INSUFFICIENT_RESERVE"))
+    }
+}
+
+/// Returns false and leaves the draft alone when the reserve does not cover it together with this deposit.
+pub(crate) fn try_queue_reserve_to_collateral(
+    state: &mut EntityStateSlice,
+    receiving_entity: [u8; 32],
+    counterparty: [u8; 32],
+    token_id: u64,
+    amount: U256,
+) -> Result<bool, EntityKernelError> {
     let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
     if receiving_entity == counterparty {
         return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
@@ -1321,11 +1336,13 @@ pub(crate) fn queue_reserve_to_collateral(
             }],
         });
     }
-    require_draft_reserves(state, &candidate, "r2c")?;
+    if !reserves_cover_draft(state, &candidate, "r2c")? {
+        return Ok(false);
+    }
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
     batch.batch = candidate;
     batch.note_draft_work();
-    Ok(())
+    Ok(true)
 }
 
 fn require_room(batch: &JBatch, kind: &'static str) -> Result<(), EntityKernelError> {
@@ -1537,6 +1554,18 @@ fn require_draft_reserves(
     batch: &JBatch,
     kind: &'static str,
 ) -> Result<(), EntityKernelError> {
+    if reserves_cover_draft(state, batch, kind)? {
+        Ok(())
+    } else {
+        Err(invalid(kind, "INSUFFICIENT_RESERVE"))
+    }
+}
+
+fn reserves_cover_draft(
+    state: &EntityStateSlice,
+    batch: &JBatch,
+    kind: &'static str,
+) -> Result<bool, EntityKernelError> {
     let entity_id = fixed_hex(&state.entity_id, kind, "entityId")?;
     let simulation = crate::j_batch::simulate_draft_batch_reserve_availability(
         entity_id,
@@ -1544,11 +1573,7 @@ fn require_draft_reserves(
         batch,
         state.out_debts_by_token.as_ref(),
     )?;
-    if simulation.issues.is_empty() {
-        Ok(())
-    } else {
-        Err(invalid(kind, "INSUFFICIENT_RESERVE"))
-    }
+    Ok(simulation.issues.is_empty())
 }
 
 fn depository_hash(
@@ -3412,8 +3437,32 @@ mod tests {
         for peer in 0..50 {
             send(peer).expect("room");
         }
-        let error = send(50).expect_err("the 51st operation");
-        assert!(error.to_string().contains("J_BATCH_LIMIT_EXCEEDED"));
+        let refused = |error: EntityKernelError, expected: &str| {
+            matches!(
+                error.into_user_reject(),
+                EntityKernelError::RejectedEntityTx { kind, detail }
+                    if kind == expected && detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
+            )
+        };
+        assert!(refused(send(50).expect_err("the 51st operation"), "r2r"));
+        let deposit = LocalEntityControlTx::E2r(E2r {
+            target_entity: None,
+            contract_text: format!("0x{}", "22".repeat(20)),
+            contract_address: [0x22; 20],
+            token_type: 0,
+            external_token_id: U256::zero(),
+            internal_token_id: U256::zero(),
+            amount: U256::one(),
+        });
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            deposit,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(refused(error.expect_err("the 51st operation"), "e2r"));
         // New work never changes the status of a sent batch.
         let status = state.j_batch_state.as_ref().map(|batch| batch.status);
         assert_eq!(status, Some(JBatchStatus::Sent));

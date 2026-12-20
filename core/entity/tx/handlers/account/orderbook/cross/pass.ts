@@ -1,6 +1,5 @@
 import { forkBookState, type BookState } from '../../../../../../books/swap';
 import {
-  buildCrossJurisdictionCancelInstruction,
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionBookAdmissionKeyFor,
   type CrossMarketOffer,
@@ -87,18 +86,9 @@ export const committedCrossRouteStatus = (
  * clearing path: never a plain SwapResolve on a Pull-bearing offer, never a
  * live projection halt.
  */
-export const queueCrossOfferCancellation = (
-  pass: CrossOrderbookPass,
-  accountId: string,
-  offerId: string,
-  namespacedOrderId: string,
-  route: CrossMarketOffer['route'],
-): void => {
-  pass.suspendedOrderIds.add(namespacedOrderId);
-  pass.crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(
-    accountId,
-    offerId,
-    namespacedOrderId,
-    route,
-  ));
+export const queueCrossOfferCancellation = (pass: CrossOrderbookPass, orderId: string): void => {
+  pass.suspendedOrderIds.add(orderId);
+  // Queued beside the fills, so a cancel keeps the position of its offer (RJEA positional-output invariant).
+  const filled = pass.aggregatedFills.get(orderId) ?? { filledLots: 0n, weightedCost: 0n };
+  pass.aggregatedFills.set(orderId, { ...filled, cancelRemainder: true });
 };

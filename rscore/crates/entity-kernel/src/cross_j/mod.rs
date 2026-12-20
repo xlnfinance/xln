@@ -808,8 +808,9 @@ pub struct CrossJOpeningLeg {
     pub token_id: u32,
 }
 
-/// Uncommitted debits already taken. A leg without an Account has no row and so no room.
-pub type CrossJOpeningRoom = std::collections::BTreeMap<CrossJOpeningLeg, BigInt>;
+/// Capacity and free places with everything uncommitted already taken.
+/// A leg without an Account has no row and so no room.
+pub type CrossJOpeningRoom = std::collections::BTreeMap<CrossJOpeningLeg, (BigInt, usize)>;
 
 fn opening_legs(
     route: &CanonicalValue,
@@ -879,11 +880,12 @@ pub fn proposer_opening_legs(
 }
 
 /// Registration refuses a leg without room, and the pair's other leg would then
-/// wait alone forever. So an intent opens only while both legs fit beside every
-/// queued debit and every opening already on its way to registration.
+/// wait alone forever. So an intent opens only while both legs have capacity and a
+/// place beside everything uncommitted and every opening on its way to registration.
 struct OpeningBudget<'a> {
     room: &'a CrossJOpeningRoom,
     planned: std::collections::BTreeMap<(String, String, u32), BigInt>,
+    planned_places: std::collections::BTreeMap<(String, String), usize>,
 }
 
 impl OpeningBudget<'_> {
@@ -895,8 +897,16 @@ impl OpeningBudget<'_> {
         )
     }
 
+    fn place_key(leg: &CrossJOpeningLeg) -> (String, String) {
+        (leg.payer_entity_id.clone(), leg.peer_entity_id.clone())
+    }
+
     fn reserve(&mut self, route: &CanonicalValue) -> Result<(), EntityKernelError> {
         for (leg, amount) in opening_legs(route)? {
+            *self
+                .planned_places
+                .entry(Self::place_key(&leg))
+                .or_default() += 1;
             *self.planned.entry(Self::key(&leg)).or_default() += amount;
         }
         Ok(())
@@ -909,9 +919,10 @@ impl OpeningBudget<'_> {
                 .get(&Self::key(leg))
                 .cloned()
                 .unwrap_or_default();
-            self.room
-                .get(leg)
-                .is_some_and(|room| amount + planned <= *room)
+            let taken = self.planned_places.get(&Self::place_key(leg));
+            self.room.get(leg).is_some_and(|(room, places)| {
+                amount + planned <= *room && taken.copied().unwrap_or_default() < *places
+            })
         }))
     }
 }
@@ -1007,6 +1018,7 @@ pub fn build_proposer_materializations(
     let mut budget = OpeningBudget {
         room: opening_room,
         planned: std::collections::BTreeMap::new(),
+        planned_places: std::collections::BTreeMap::new(),
     };
     let setup_pending = |order_id: &str| pending_keys.contains(&format!("setup:{order_id}"));
     for (order_id, route) in &routes {
@@ -2776,13 +2788,15 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
     {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    let admitted = state
+    // A late opening never enters this Hub's book; its scheduled sweep clears the order.
+    let Some(admission) = state
         .cross_jurisdiction_book_admissions
         .as_ref()
         .and_then(|values| values.get(&admission_key))
-        .and_then(|admission| field(admission, "route"))
-        .cloned()
-        .unwrap_or_else(|| route.clone());
+    else {
+        return Ok(CrossJurisdictionApplyResult::default());
+    };
+    let admitted = field(admission, "route").cloned().unwrap_or(route);
     let local_views =
         account_view.map(|view| BTreeMap::from([(source_entity.clone(), view.clone())]));
     commit_cross_jurisdiction_book_fill(
@@ -6030,7 +6044,7 @@ mod tests {
         proposer_opening_legs(state, state.timestamp)
             .unwrap()
             .into_iter()
-            .map(|leg| (leg, available.into()))
+            .map(|leg| (leg, (available.into(), 18)))
             .collect()
     }
 

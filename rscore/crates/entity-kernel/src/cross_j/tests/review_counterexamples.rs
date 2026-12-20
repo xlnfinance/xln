@@ -182,14 +182,142 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
     let mut room = opening_room(&two, 2 * need);
     for (leg, left) in room.iter_mut() {
         if leg.target_hub.is_some() {
-            *left = &legs[1].1 * 2 - 1;
+            left.0 = &legs[1].1 * 2 - 1;
         }
     }
     assert_eq!(opened(&two, &room, &[]), ["a"]);
 
+    // Either full Account holds an order back, and an order on its way already takes a place.
+    for target in [false, true] {
+        for (places, expected) in [(0, &[][..]), (1, &["a"][..]), (2, &["a", "b"][..])] {
+            let mut room = opening_room(&two, 2 * need);
+            for (leg, left) in room.iter_mut() {
+                if leg.target_hub.is_some() == target {
+                    left.1 = places;
+                }
+            }
+            assert_eq!(opened(&two, &room, &[]), expected);
+            if places == 1 {
+                assert!(opened(&two, &room, &["a"]).is_empty());
+            }
+        }
+    }
+
     // The user named a target Hub this Runtime does not run.
     room.retain(|leg, _| leg.target_hub.is_none());
     assert!(opened(&two, &room, &[]).is_empty());
+}
+
+#[test]
+fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not() {
+    let hub = format!("0x{}", "f1".repeat(32));
+    let user = format!("0x{}", "f2".repeat(32));
+    let mut resting = route("resting", true);
+    set(&mut resting, "bookOwnerEntityId", string(&hub)).unwrap();
+    let committed = |cross_jurisdiction: Option<CanonicalValue>,
+                     tx: AccountTx,
+                     output: xln_rscore_engine::AccountOutput| {
+        let mut state = EntityStateSlice::empty(&hub, 1_000);
+        stored(&mut state, resting.clone());
+        state.known_accounts.insert(user.clone());
+        let offer = xln_rscore_engine::SwapOfferSnapshot {
+            offer_id: "order-1".into(),
+            left_entity: hub.clone(),
+            right_entity: user.clone(),
+            give_token_id: 1,
+            give_token_decimals: 6,
+            give_amount: 100.into(),
+            want_token_id: 2,
+            want_token_decimals: 6,
+            want_amount: 200.into(),
+            max_fee: 0.into(),
+            min_net_receive: 1.into(),
+            price_ticks: 20_000.into(),
+            time_in_force: None,
+            maker_is_left: false,
+            created_height: 1,
+            quantized_give: 100.into(),
+            quantized_want: 200.into(),
+            cross_jurisdiction,
+        };
+        state.orderbook = Some(crate::OrderbookState::empty(10_000));
+        let mut view = account_view();
+        view.swap_offers.insert("order-1".into(), offer);
+        let transition = crate::CommittedAccountTransition {
+            tx,
+            outputs: vec![output],
+        };
+        let commit = crate::OrderedAccountCommit {
+            account_id: user.clone(),
+            domain: dispute_view().domain,
+            scope: crate::JurisdictionScope::Same,
+            committed_via_new_frame: true,
+            frame_state_hash: format!("0x{}", "44".repeat(32)),
+            frame_height: 2,
+            frame_timestamp: 1_000,
+            inbound_position: 0,
+            transitions: vec![transition],
+        };
+        crate::kernel::apply_entity_transitions(
+            state,
+            Default::default(),
+            vec![commit],
+            &Default::default(),
+            Vec::new(),
+            &BTreeMap::from([(user.clone(), view)]),
+            None,
+            None,
+            None,
+            &crate::DeterministicContext::hlt_default(),
+        )
+        .unwrap()
+        .orderbook_deltas
+    };
+    let cancel = |cross_jurisdiction| {
+        committed(
+            cross_jurisdiction,
+            AccountTx::SwapCancelRequest {
+                offer_id: "order-1".into(),
+            },
+            xln_rscore_engine::AccountOutput::SwapCancelRequest {
+                offer_id: "order-1".into(),
+            },
+        )
+    };
+    use crate::swapbook::SameJOutputDelta;
+    assert!(cancel(Some(resting.clone())).is_empty());
+    assert!(matches!(
+        cancel(None).as_slice(),
+        [SameJOutputDelta::CancelRequest { offer_id, .. }] if offer_id == "order-1"
+    ));
+    // The committed resolve then frees the same-chain row beside the waiting order.
+    let resolve = AccountTx::SwapResolve {
+        offer_id: "order-1".into(),
+        fill_ratio: 0,
+        fill_numerator: None,
+        fill_denominator: None,
+        cancel_remainder: true,
+        comment: None,
+        fee_token_id: None,
+        fee_amount: None,
+        execution_give_amount: None,
+        execution_want_amount: None,
+        resting_give_token_id: None,
+        resting_want_token_id: None,
+        resting_price_ticks: None,
+        resting_give_amount: None,
+        resting_want_amount: None,
+        resting_quantized_give: None,
+        resting_quantized_want: None,
+    };
+    let removed = xln_rscore_engine::AccountOutput::SwapOfferRemove {
+        offer_id: "order-1".into(),
+        maker_is_left: false,
+    };
+    assert!(matches!(
+        committed(None, resolve, removed).as_slice(),
+        [SameJOutputDelta::Remove { offer_id, .. }] if offer_id == "order-1"
+    ));
 }
 
 fn salvage_authority() -> EntityFrameAuthority {
@@ -301,6 +429,29 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         ]),
     };
     stored(&mut state, route);
+    // The target Account cannot see a misstated source amount, so the user's Entity refuses the frame.
+    for field_name in ["cumulativeSourceAmount", "cumulativeTargetAmount"] {
+        let AccountTx::CrossPullClose { data } = &close else {
+            unreachable!()
+        };
+        let mut misstated = data.clone();
+        let mut wrong = field(data, "proof").unwrap().clone();
+        let amount = bigint(&wrong, field_name).unwrap() + 1;
+        set(&mut wrong, field_name, CanonicalValue::BigInt(amount)).unwrap();
+        set(&mut misstated, "proof", wrong).unwrap();
+        let before = state.clone();
+        let refused = apply_committed_account_tx_followup(
+            &mut state,
+            &hub,
+            1000,
+            &AccountTx::CrossPullClose { data: misstated },
+        );
+        assert!(matches!(
+            refused,
+            Err(EntityKernelError::RejectedEntityTx { .. })
+        ));
+        assert!(state.cross_jurisdiction_swaps == before.cross_jurisdiction_swaps);
+    }
     let closed = apply_committed_account_tx_followup(&mut state, &hub, 1000, &close)
         .unwrap()
         .unwrap();
@@ -602,6 +753,43 @@ fn review_5_expired_prepare_cannot_become_durable() {
             .as_ref()
             .is_none_or(|routes| routes.get("order-1").is_none())
     );
+}
+
+/// The Account refuses these offers in every state, so a stored intent would stop the Hub at its proposal.
+#[test]
+fn an_order_that_no_account_accepts_is_refused_before_it_is_stored() {
+    let prepare = |change: &dyn Fn(&mut CanonicalValue)| {
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            61_000,
+        );
+        let mut intent = route("intent", false);
+        change(&mut intent);
+        let result = setup::apply_prepare(
+            &mut state,
+            &BTreeMap::new(),
+            &tx(EntityTxKind::PrepareCrossJurisdictionSwap, intent),
+        );
+        assert!(state.cross_jurisdiction_swaps.is_none());
+        result.map(|_| ())
+    };
+    let refused = |change: &dyn Fn(&mut CanonicalValue)| {
+        let error = format!("{:?}", prepare(change).unwrap_err());
+        assert!(
+            error.contains("CROSS_J_RAW_PREPARE_OFFER_INVALID"),
+            "{error}"
+        );
+    };
+    prepare(&|_| ()).expect("the unchanged order only expires");
+    refused(&|route| set(route, "orderId", string("a/b")).unwrap());
+    refused(&|route| {
+        set(
+            route,
+            "makerEntityId",
+            string("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
+        )
+        .unwrap();
+    });
 }
 
 #[test]

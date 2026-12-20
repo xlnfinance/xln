@@ -304,8 +304,10 @@ const makeCrossLifecycleOffer = (
 };
 
 const makeCrossLifecycleState = (offers: ReturnType<typeof makeCrossLifecycleOffer>[]) => ({
+  config: catalogAnchoredConfig,
   entityId: HUB_ENTITY,
   accounts: new Map(offers.map(offer => [offer.accountId, makeAccountMachine([offer])])),
+  paybook: { entries: PersistentEntityCollectionMap.empty('paybookHashlock'), feesEarned: 0n },
   orderbookExt: {
     hubProfile: {
       entityId: HUB_ENTITY,
@@ -2046,5 +2048,20 @@ describe('orderbook matching execution mapping', () => {
     expect(finalBook).toBeDefined();
     expect(getBookOrder(finalBook!, staleOrderId)).toBeNull();
     expect(getBookOrder(book, staleOrderId)).not.toBeNull();
+  });
+
+  test('a cross cancel keeps the position of its offer behind an earlier trade', () => {
+    const offers = [
+      makeCrossLifecycleOffer('maker', MAKER_ACCOUNT, MAKER_ENTITY, 1, 10n, 0, 1),
+      makeCrossLifecycleOffer('taker', TAKER_ACCOUNT, TAKER_ENTITY, 0, 10n, 0, 2),
+      makeCrossLifecycleOffer('unfilled', BOB_MAKER_ACCOUNT, BOB, 0, 10n, 1, 3),
+    ];
+    const state = createOrderbookFrameCandidate(makeCrossLifecycleState(offers) as unknown as EntityState);
+    const result = processCommittedOrderbookSwaps(state, offers as unknown as NormalizedOrderbookOffer[]);
+
+    expect(result.accountTxs).toEqual([]);
+    expect(result.crossJurisdictionFills.map(fill => [fill.offerId, fill.executionSourceAmount > 0n])).toEqual([
+      ['maker', true], ['taker', true], ['unfilled', false],
+    ]);
   });
 });

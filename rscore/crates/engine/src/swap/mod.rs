@@ -17,3 +17,4 @@ pub(crate) use offer::{
 pub use offer::{SwapOffer, SwapOfferSnapshot};
 pub(crate) use resolve::{SwapResolveTx, apply_resolve};
 pub(crate) use transition::{SwapOfferTx, apply_offer};
+pub use transition::{cross_j_offer_has_place, cross_j_offer_terms_error};

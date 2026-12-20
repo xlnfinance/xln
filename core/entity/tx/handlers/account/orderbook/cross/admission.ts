@@ -62,7 +62,7 @@ export const prepareCrossOrderbookOffer = (
     // The user's price and size floor to 0 executable lots: nothing can ever
     // fill, so cancel through pull clearing (Rust cancels cross-dust-remainder
     // too) instead of a live projection halt.
-    queueCrossOfferCancellation(pass, accountId, rawOffer.offerId, namespacedOrderId, marketOffer.route);
+    queueCrossOfferCancellation(pass, namespacedOrderId);
     return null;
   }
   if (qtyLots > MAX_ORDERBOOK_QTY_LOTS) {

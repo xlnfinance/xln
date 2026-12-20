@@ -21,6 +21,10 @@ pub enum EntityKernelError {
     /// process env. Handlers return it before any mutation.
     #[error("ENTITY_TX_REJECTED:{kind}:{detail}")]
     RejectedEntityTx { kind: &'static str, detail: String },
+    /// A peer's Account frame whose terms contradict this Entity's own state.
+    /// The resident round maps it to `InboundAdmissionRejected` for that input.
+    #[error("ENTITY_INBOUND_FRAME_REJECTED:{position}:{detail}")]
+    RejectedInboundFrame { position: usize, detail: String },
     #[error("ENTITY_KERNEL_OUTPUT_MISMATCH:{detail}")]
     AccountOutputMismatch { detail: String },
     #[error("ENTITY_KERNEL_ACCOUNT_MISSING:{account_id}")]
@@ -107,13 +111,16 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
                 || detail.starts_with("ENTITY_PROPOSAL_EPOCH_MISMATCH:")
                 || detail.starts_with("ENTITY_PROPOSAL_DUPLICATE_VOTE:")
         }
-        "r2r" | "r2e" | "r2c" => matches!(
-            detail,
-            "TOKEN_OR_AMOUNT_INVALID"
-                | "INSUFFICIENT_RESERVE"
-                | "ACCOUNT_PARTIES_INVALID"
-                | "AMOUNT_OVERFLOW"
-        ),
+        "e2r" | "settle_execute" => detail.starts_with("J_BATCH_LIMIT_EXCEEDED:"),
+        "r2r" | "r2e" | "r2c" => {
+            matches!(
+                detail,
+                "TOKEN_OR_AMOUNT_INVALID"
+                    | "INSUFFICIENT_RESERVE"
+                    | "ACCOUNT_PARTIES_INVALID"
+                    | "AMOUNT_OVERFLOW"
+            ) || detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
+        }
         _ => false,
     }
 }

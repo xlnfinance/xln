@@ -246,25 +246,32 @@ fn prepare_cross_j_offer_amounts(
     tx: &SwapOfferTx<'_>,
     route: &xln_rscore_protocol::CanonicalValue,
 ) -> Result<PreparedSwapOrder, ValidationRejection> {
-    use num_integer::Integer;
-
     let source_is_base = crate::tx::handlers::cross_j::cross_market_source_is_base(policy, route)
         .map_err(|message| ValidationRejection::AccountTx { message })?;
-    let side = if source_is_base { 1 } else { 0 };
-    let (raw_base, raw_quote, base_decimals, quote_decimals) = if source_is_base {
-        (
-            tx.give_amount,
-            tx.want_amount,
-            tx.give_token_decimals,
-            tx.want_token_decimals,
-        )
+    let price_ticks = cross_j_price_ticks(
+        source_is_base,
+        (tx.give_amount, tx.give_token_decimals),
+        (tx.want_amount, tx.want_token_decimals),
+    )?;
+    Ok(PreparedSwapOrder {
+        price_ticks,
+        effective_give: tx.give_amount.clone(),
+        effective_want: tx.want_amount.clone(),
+    })
+}
+
+/// The exact amounts of a cross-j order are never resized, so they must fit the lot and price as given.
+fn cross_j_price_ticks(
+    source_is_base: bool,
+    source: (&BigInt, u32),
+    target: (&BigInt, u32),
+) -> Result<BigInt, ValidationRejection> {
+    use num_integer::Integer;
+
+    let ((raw_base, base_decimals), (raw_quote, quote_decimals)) = if source_is_base {
+        (source, target)
     } else {
-        (
-            tx.want_amount,
-            tx.give_amount,
-            tx.want_token_decimals,
-            tx.give_token_decimals,
-        )
+        (target, source)
     };
     let lot = lot_scale(base_decimals);
     if raw_base < &lot || (raw_base % &lot) != BigInt::from(0) {
@@ -275,31 +282,28 @@ fn prepare_cross_j_offer_amounts(
         * BigInt::from(super::market::ORDERBOOK_PRICE_SCALE);
     let denominator = raw_base * super::market::token_scale(quote_decimals);
     let (mut price_ticks, remainder) = numerator.div_rem(&denominator);
-    if side == 1 && remainder > BigInt::from(0) {
+    if source_is_base && remainder > BigInt::from(0) {
         price_ticks += 1;
     }
     if price_ticks <= BigInt::from(0) {
         return Err(ValidationRejection::SwapOfferPriceTicks);
     }
-    Ok(PreparedSwapOrder {
-        price_ticks,
-        effective_give: tx.give_amount.clone(),
-        effective_want: tx.want_amount.clone(),
-    })
+    Ok(price_ticks)
 }
 
-fn admission(
+/// Whether this Account has a free place for one more offer.
+fn offer_place(
     replica: &AccountReplica,
-    tx: &SwapOfferTx<'_>,
-    proposer: Side,
-) -> Result<Side, ValidationRejection> {
+    offer_id: &str,
+    cross: bool,
+) -> Result<(), ValidationRejection> {
     let state = replica.state();
-    if !is_canonical_offer_id(tx.offer_id) {
+    if !is_canonical_offer_id(offer_id) {
         return Err(ValidationRejection::SwapOfferId);
     }
-    if state.swap_offer(tx.offer_id).is_some() {
+    if state.swap_offer(offer_id).is_some() {
         return Err(ValidationRejection::SwapOfferExists {
-            offer_id: tx.offer_id.to_owned(),
+            offer_id: offer_id.to_owned(),
         });
     }
     if state.swap_offer_count() >= MAX_ACCOUNT_SWAP_OFFERS {
@@ -312,16 +316,49 @@ fn admission(
         .filter(|offer| offer.cross_jurisdiction().is_some())
         .count();
     let same_count = state.swap_offer_count() - cross_count;
-    if tx.cross_jurisdiction.is_some() && cross_count >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
+    if cross && cross_count >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
         return Err(ValidationRejection::SwapOfferLimit {
             maximum: MAX_ACCOUNT_CROSS_J_SWAP_OFFERS,
         });
     }
-    if tx.cross_jurisdiction.is_none() && same_count >= MAX_ACCOUNT_SAME_J_SWAP_OFFERS {
+    if !cross && same_count >= MAX_ACCOUNT_SAME_J_SWAP_OFFERS {
         return Err(ValidationRejection::SwapOfferLimit {
             maximum: MAX_ACCOUNT_SAME_J_SWAP_OFFERS,
         });
     }
+    Ok(())
+}
+
+/// Why no Account ever accepts this cross-j order, whatever its state.
+pub fn cross_j_offer_terms_error(
+    offer_id: &str,
+    source_is_base: bool,
+    (source_amount, source_decimals): (&BigInt, u32),
+    (target_amount, target_decimals): (&BigInt, u32),
+) -> Option<String> {
+    if !is_canonical_offer_id(offer_id) {
+        return Some(ValidationRejection::SwapOfferId.message());
+    }
+    cross_j_price_ticks(
+        source_is_base,
+        (source_amount, source_decimals),
+        (target_amount, target_decimals),
+    )
+    .err()
+    .map(|rejection| rejection.message())
+}
+
+/// Non-mutating: the Entity holds back a cross-j opening whose offer has no place now.
+pub fn cross_j_offer_has_place(replica: &AccountReplica, offer_id: &str) -> bool {
+    offer_place(replica, offer_id, true).is_ok()
+}
+
+fn admission(
+    replica: &AccountReplica,
+    tx: &SwapOfferTx<'_>,
+    proposer: Side,
+) -> Result<Side, ValidationRejection> {
+    offer_place(replica, tx.offer_id, tx.cross_jurisdiction.is_some())?;
     if tx.give_token_decimals > MAX_TOKEN_DECIMALS || tx.want_token_decimals > MAX_TOKEN_DECIMALS {
         return Err(ValidationRejection::SwapOfferDecimals);
     }
@@ -393,6 +430,10 @@ fn market_limit(
     tx: &SwapOfferTx<'_>,
     proposer: Side,
 ) -> Option<ValidationRejection> {
+    // All cross-j offers of an Account together stay below this ceiling.
+    if tx.cross_jurisdiction.is_some() {
+        return None;
+    }
     // Same-j: the maker is the proposer of the frame, not the owner of this
     // replica — the owner sees both its own and its counterparty's offers.
     let maker_is_left = proposer == Side::Left;
@@ -400,6 +441,7 @@ fn market_limit(
     let count = replica
         .state()
         .swap_offers()
+        .filter(|offer| offer.cross_jurisdiction().is_none())
         .filter(|offer| offer.maker_is_left() == maker_is_left)
         .filter(|offer| offer.market_key() == market_key)
         .count();

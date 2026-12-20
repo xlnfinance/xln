@@ -30,6 +30,33 @@
     },
     {
       "expected": {
+        "frameHash": "0x556f22cee2a6513adaf5acf0e3f788aed5cfa15b8692e8e3bea159031c14ba77",
+        "kind": "selected",
+        "selected": [
+          "pull:X",
+          "offer:X"
+        ],
+        "selectedTxDigests": [
+          "0x18235bf68f85effc5491c4082c173d927c5d850a655eec44c2c059b062fa51fa",
+          "0x2a4c56e7d052baafcc2973304938785793db46bcf35948c1d2d2acada49ca2fe"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:x",
+        "offer:x",
+        "pull:X",
+        "offer:X"
+      ],
+      "localRole": "source-user",
+      "name": "ids-that-differ-in-letter-case-are-two-orders",
+      "siblingMempool": [
+        "pull:x",
+        "pull:X"
+      ]
+    },
+    {
+      "expected": {
         "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
         "kind": "selected",
         "selected": [

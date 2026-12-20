@@ -85,7 +85,7 @@ const applySpeculativeCrossCommand = (
     // A full venue is a lifecycle outcome for this offer (the same-J path
     // cancels as book-full), not a corrupt projection that halts the hub.
     if (error instanceof OrderbookCapacityError) {
-      queueRejectedCrossOfferCancellation(pass, offer);
+      queueCrossOfferCancellation(pass, offer.namespacedOrderId);
       return null;
     }
     return pass.rejectInvalidCrossOffer(
@@ -179,17 +179,6 @@ const isExpectedLifecycleReject = (reason: string): boolean =>
   reason === 'BOOK_PAGE_SEQUENCE_EXHAUSTED' ||
   reason === 'STP cancel taker';
 
-const queueRejectedCrossOfferCancellation = (
-  pass: CrossOrderbookPass,
-  offer: PreparedCrossOffer,
-): void => queueCrossOfferCancellation(
-  pass,
-  offer.accountId,
-  offer.rawOffer.offerId,
-  offer.namespacedOrderId,
-  offer.marketOffer.route,
-);
-
 export const processCrossOrderbookOffer = (
   pass: CrossOrderbookPass,
   rawOffer: CrossJurisdictionWorkingOrderbookOffer,
@@ -204,7 +193,7 @@ export const processCrossOrderbookOffer = (
     isExpectedLifecycleReject(event.reason));
   if (rejects.length > 0 && trades.length === 0) {
     if (expectedLifecycleReject) {
-      queueRejectedCrossOfferCancellation(pass, offer);
+      queueCrossOfferCancellation(pass, offer.namespacedOrderId);
       return;
     }
     return pass.rejectInvalidCrossOffer(
@@ -237,7 +226,7 @@ export const processCrossOrderbookOffer = (
       const committedRejects = rejectEventsForOrder(committedResult.events, offer.namespacedOrderId);
       if (committedRejects.length > 0) {
         if (committedRejects.every(event => isExpectedLifecycleReject(event.reason))) {
-          queueRejectedCrossOfferCancellation(pass, offer);
+          queueCrossOfferCancellation(pass, offer.namespacedOrderId);
           return;
         }
         return pass.rejectInvalidCrossOffer(

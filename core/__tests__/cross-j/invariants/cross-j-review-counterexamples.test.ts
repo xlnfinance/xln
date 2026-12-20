@@ -8,6 +8,8 @@ import { deriveDelta } from '../../../account/utils';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { applySourceHubCrossJurisdictionFillProgress } from '../../../entity/tx/handlers/account-cross-j-followups';
 import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration } from '../../../entity/tx/j-events-htlc';
+import { processOrderbookCancels } from '../../../entity/tx/handlers/account/index';
+import { crossJurisdictionBookAdmissionKeyFor } from '../../../extensions/cross-j/orderbook';
 import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handlers/cross-j/salvage';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { AccountTx } from '../../../types/account';
@@ -261,6 +263,78 @@ test('review 5: expired raw intent never becomes durable hub work', async () => 
   const result = await applyEntityTx(env, state, { type: 'prepareCrossJurisdictionSwap', data: { route } });
   expect(result.newState.crossJurisdictionSwaps!.has(route.orderId)).toBe(false);
   expect(result.outputs).toEqual([]);
+});
+
+test('an order that no Account accepts is refused before the hub stores it', async () => {
+  const { source, target, ...rest } = intent();
+  // Token 2 has 18 decimals, so one base unit is far below its lot.
+  const refused: CrossJurisdictionSwapRoute[] = [
+    { ...rest, source, target, orderId: 'a/b' },
+    { ...rest, source, target, makerEntityId: entity('02') },
+    { ...rest, source: { ...source, tokenId: 2, amount: 1n }, target },
+    { ...rest, source: { ...source, tokenId: 2, amount: 10n ** 12n + 1n }, target },
+  ];
+  for (const route of refused) {
+    const { state, env } = context('sourceHub');
+    const result = await applyEntityTx(env, state, { type: 'prepareCrossJurisdictionSwap', data: { route } });
+    expect(result.skippedError).toContain('CROSS_J_RAW_PREPARE_OFFER_INVALID');
+    expect(result.newState.crossJurisdictionSwaps?.size ?? 0).toBe(0);
+    expect(result.outputs).toEqual([]);
+  }
+});
+
+test('an opening waits while its Account has no free pull or offer place', async () => {
+  const { state, env } = context('sourceHub');
+  const target = context('targetHub').state;
+  addReplica(env, state, addr('32'));
+  addReplica(env, target, addr('33'));
+  const consensus = createAccountConsensusContext(env);
+  for (const [hub, peer] of [[state, '01'], [target, '04']] as const) {
+    const result = await applyEntityTx(env, hub, { type: 'registerCrossJurisdictionSwap', data: { route: resting() } });
+    await applyAccountInput(consensus, getTestAccountForWrite(hub, entity(peer)), {
+      kind: 'enqueue', txs: (result.accountTxs ?? []).map(({ tx }) => tx),
+    });
+  }
+  const source = getTestAccountForWrite(state, entity('01'));
+  const sibling = getTestAccountForWrite(target, entity('04'));
+  const opening = [...source.mempool];
+  const selected = () => selectCrossJOpeningAccountProposalTxs(env, state, source);
+  expect(selected()).toEqual(opening);
+
+  const pull = { crossJurisdiction: {} };
+  for (const account of [source, sibling]) {
+    const pulls = account.state.pulls;
+    const full = Array.from({ length: LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS }, (_, index) => [`pull-${index}`, pull]);
+    account.state.pulls = new Map(full as never) as unknown as typeof pulls;
+    expect(selected()).toBeNull();
+    account.state.pulls = pulls;
+    expect(selected()).toEqual(opening);
+  }
+
+  const offers = source.state.swapOffers;
+  source.state.swapOffers = new Map([['review-route', {}]]) as unknown as typeof offers;
+  expect(selected()).toBeNull();
+  source.state.swapOffers = offers;
+  expect(selected()).toEqual(opening);
+});
+
+test('a cancel beside a late opening waits for the sweep, and one for a same-chain offer with its id does not', () => {
+  const { state } = context('sourceHub');
+  const route = resting();
+  const accountId = entity('01');
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  state.orderbookExt = { books: new Map(), orderPairs: new Map() } as never;
+  const cancelled = (crossJurisdiction?: CrossJurisdictionSwapRoute) => {
+    getTestAccountForWrite(state, accountId).state.swapOffers =
+      new Map([[route.orderId, { offerId: route.orderId, crossJurisdiction }]]) as never;
+    const { accountTxs, crossJurisdictionFills } = processOrderbookCancels(state, [{ accountId, offerId: route.orderId }]);
+    return { resolves: accountTxs.map(({ tx }) => tx.type), fills: crossJurisdictionFills.length };
+  };
+  expect(cancelled(route)).toEqual({ resolves: [], fills: 0 });
+  expect(cancelled()).toEqual({ resolves: ['swap_resolve'], fills: 0 });
+  state.crossJurisdictionBookAdmissions =
+    new Map([[crossJurisdictionBookAdmissionKeyFor(accountId, route.orderId), { route }]]) as never;
+  expect(cancelled(route)).toEqual({ resolves: [], fills: 1 });
 });
 
 test('review 5: route clock differing from the source Account is not stored', async () => {

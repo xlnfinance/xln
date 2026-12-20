@@ -44,8 +44,10 @@ export {
   assertJBatchWithinContractLimits,
   batchOpCount,
   getJBatchContractLimitIssue,
+  hasReserveToCollateralRoom,
   sanitizeOptionalDisputeArgument,
   sanitizeOptionalDisputeStarterArgumentPair,
+  scheduledBatchRoom,
 } from './limits';
 export {
   computeBatchHankoHash,

@@ -19,12 +19,19 @@ fn match_routes(
             .orderbook_deltas,
         );
     }
+    match_deltas(owner, &deltas).1
+}
+
+fn match_deltas(
+    owner: &mut EntityStateSlice,
+    deltas: &[crate::swapbook::SameJOutputDelta],
+) -> (Vec<(String, AccountTx)>, Vec<CrossJurisdictionBookFill>) {
     let context = crate::DeterministicContext::hlt_default();
     let entity_id = owner.entity_id.clone();
     let book = owner.orderbook.as_mut().unwrap();
     let mut prepared = prepare_orderbook_outputs(
         book,
-        &deltas,
+        deltas,
         &context,
         &entity_id,
         None,
@@ -40,7 +47,8 @@ fn match_routes(
         .map(|job| job.apply(&context))
         .collect();
     let validated = validate_orderbook_outputs(prepared, results).expect("validate matches");
-    install_orderbook_outputs(book, validated).cross_jurisdiction_fills
+    let effects = install_orderbook_outputs(book, validated);
+    (effects.account_txs, effects.cross_jurisdiction_fills)
 }
 
 fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
@@ -377,6 +385,33 @@ fn cross_j_sub_step_unmatchable_dust_preserves_ratio_and_cancels() {
 }
 
 #[test]
+fn a_remainder_below_one_lot_leaves_through_its_pull_and_never_by_a_resolve() {
+    let (mut ask, _) = partial_route();
+    for (name, total) in [("source", 3), ("target", 5)] {
+        let mut leg = field(&ask, name).unwrap().clone();
+        set(&mut leg, "amount", CanonicalValue::BigInt(total.into())).unwrap();
+        set(&mut ask, name, leg).unwrap();
+    }
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let (account_id, offer) = cross_jurisdiction_working_offer(&ask).unwrap();
+    let upsert = crate::swapbook::SameJOutputDelta::Upsert {
+        account_id,
+        offer: Box::new(offer),
+    };
+    let (account_txs, fills) = match_deltas(&mut owner, &[upsert]);
+    assert!(account_txs.is_empty());
+    let [cancel] = fills.as_slice() else {
+        panic!("the remainder must be cancelled exactly once");
+    };
+    assert_eq!(text(&cancel.data, "orderId"), Some("order-1"));
+    assert!(canonical_bool(&cancel.data, "cancelRemainder"));
+}
+
+#[test]
 fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
     let (_, ask) = partial_route();
     let bid = reciprocal(&ask, "maker", 1);
@@ -391,6 +426,42 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
     assert_eq!(
         order_ids.collect::<Vec<_>>(),
         [Some("maker"), Some("order-1")]
+    );
+}
+
+#[test]
+fn a_cancel_keeps_the_position_of_its_offer_behind_an_earlier_trade() {
+    let (_, ask) = partial_route();
+    let (mut dust, _) = partial_route();
+    for (name, total) in [("source", 3), ("target", 5)] {
+        let mut leg = field(&dust, name).unwrap().clone();
+        set(&mut leg, "amount", CanonicalValue::BigInt(total.into())).unwrap();
+        set(&mut dust, name, leg).unwrap();
+    }
+    set(&mut dust, "orderId", string("dust")).unwrap();
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let routes = [reciprocal(&ask, "maker", 1), ask, dust];
+    let deltas = (1..)
+        .zip(routes)
+        .map(|(created_height, route)| {
+            let (account_id, mut offer) = cross_jurisdiction_working_offer(&route).unwrap();
+            offer.created_height = created_height;
+            crate::swapbook::SameJOutputDelta::Upsert {
+                account_id,
+                offer: Box::new(offer),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (account_txs, fills) = match_deltas(&mut owner, &deltas);
+    assert!(account_txs.is_empty());
+    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    assert_eq!(
+        order_ids.collect::<Vec<_>>(),
+        [Some("maker"), Some("order-1"), Some("dust")]
     );
 }
 

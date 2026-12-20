@@ -305,6 +305,12 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
     siblingMempool: ['pull:b', 'pull:a'],
   },
   {
+    name: 'ids-that-differ-in-letter-case-are-two-orders',
+    localRole: 'source-user',
+    localMempool: ['pull:x', 'offer:x', 'pull:X', 'offer:X'],
+    siblingMempool: ['pull:x', 'pull:X'],
+  },
+  {
     name: 'sibling-pending-freezes-order',
     localRole: 'source-user',
     localMempool: ['pull:a', 'offer:a', 'pull:b', 'offer:b'],

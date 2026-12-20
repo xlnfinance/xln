@@ -420,7 +420,7 @@ const commitHankoStep = async (env: RuntimeReplica, source: EntityState, peer: E
 };
 
 describe('atomic settlement Account transition', () => {
-  test('hub rebalance rejects an over-limit R2C set without committing its valid prefix', async () => {
+  test('hub rebalance funds what a full draft still has room for and leaves the rest requested', async () => {
     const env = createEmptyEnv('rebalance-r2c-atomic-batch');
     const jurisdiction = makeAnchoredJurisdiction('rebalance-r2c-atomic', 31337, 'a1', 'b2');
     const signer = registerTestSigner(env, 'rebalance-r2c-atomic-batch', '1');
@@ -467,9 +467,8 @@ describe('atomic settlement Account transition', () => {
     addReplica(env, state, signer);
     const replica = env.state.eReplicas.values().next().value;
     if (!replica) throw new Error('REBALANCE_ATOMIC_TEST_REPLICA_MISSING');
-    const before = computeCanonicalEntityConsensusStateHash(state);
 
-    await expect(hubRebalanceHandler(
+    await hubRebalanceHandler(
       env,
       replica,
       {
@@ -483,9 +482,12 @@ describe('atomic settlement Account transition', () => {
         manualBroadcastInInput: false,
         accountChanges: new Set(),
       },
-    )).rejects.toThrow('J_BATCH_LIMIT_EXCEEDED');
-    expect(computeCanonicalEntityConsensusStateHash(state)).toBe(before);
-    expect(account.shadow.rebalance.submittedAtByToken.size).toBe(0);
+    );
+    const funded = state.jBatchState.batch.reserveToCollateral;
+    expect(funded).toHaveLength(50);
+    expect(funded[0]?.pairs).toEqual([{ entity: RIGHT, amount: 11n }]);
+    const submitted = state.accounts.get(RIGHT)!.shadow.rebalance.submittedAtByToken;
+    expect([submitted.has(1), submitted.has(2)]).toEqual([true, false]);
   });
 
   test('hub scheduler waits for the fully Hanko-authorized settlement state before execute', async () => {
