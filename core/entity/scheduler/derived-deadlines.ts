@@ -69,9 +69,12 @@ const pullSourceClaimAt = (state: EntityState, { crossJurisdiction: { leg, order
   return crossJSourceClaimAt(deadline);
 };
 
-const hasQueuedResolve = (account: AccountReplica, lockId: string): boolean => {
-  const resolvesLock = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' && tx.data.lockId === lockId;
-  return account.mempool.some(resolvesLock) || Boolean(account.pendingFrame?.accountTxs.some(resolvesLock));
+// Only inspect queued transactions and downstream obligations for a lock that
+// can be due now or improve the earliest known wake.
+const isHtlcTimeoutHeld = (state: EntityState, accountId: string, account: AccountReplica, lock: HtlcLock): boolean => {
+  const resolvesLock = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' && tx.data.lockId === lock.lockId;
+  return account.mempool.some(resolvesLock) || Boolean(account.pendingFrame?.accountTxs.some(resolvesLock))
+    || Boolean(paymentTimeoutHoldReason(state, accountId, lock.hashlock));
 };
 
 /**
@@ -98,7 +101,7 @@ const secretDueAt = (state: EntityState, entry: SecretAckPendingPayment): number
   return awaitsOnChainReveal(state, account, entry) ? entry.secretAckStartedAt : null;
 };
 
-const htlcTimeoutAt = (_state: EntityState, lock: HtlcLock): number | null => {
+const htlcTimeoutAt = (lock: HtlcLock): number | null => {
   const timelock = lock.timelock;
   if (timelock === undefined || timelock === null) return null;
   const value = Number(timelock);
@@ -122,9 +125,9 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
   for (const [accountId, account] of state.accounts.entries()) {
     if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     for (const lock of account.state.locks.values()) {
-      if (hasQueuedResolve(account, lock.lockId) || paymentTimeoutHoldReason(state, accountId, lock.hashlock)) continue;
-      const triggerAt = htlcTimeoutAt(state, lock);
+      const triggerAt = htlcTimeoutAt(lock);
       if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
+      if (isHtlcTimeoutHeld(state, accountId, account, lock)) continue;
       due.push({
         id: `htlc-timeout:${lock.lockId}`,
         triggerAt,
@@ -174,9 +177,10 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
   for (const [accountId, account] of state.accounts.entries()) {
     if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     for (const lock of account.state.locks.values()) {
-      if (hasQueuedResolve(account, lock.lockId) || paymentTimeoutHoldReason(state, accountId, lock.hashlock)) continue;
-      const triggerAt = htlcTimeoutAt(state, lock);
-      if (triggerAt !== null && triggerAt < earliest) earliest = triggerAt;
+      const triggerAt = htlcTimeoutAt(lock);
+      if (triggerAt !== null && triggerAt < earliest && !isHtlcTimeoutHeld(state, accountId, account, lock)) {
+        earliest = triggerAt;
+      }
     }
     for (const pull of account.state.pulls?.values() ?? []) {
       earliest = Math.min(earliest, pullSourceClaimAt(state, pull) ?? Infinity);

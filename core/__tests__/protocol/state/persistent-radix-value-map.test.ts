@@ -33,6 +33,20 @@ const fromMap = <K, V>(
 ): PersistentRadixValueMap<K, V> => PersistentRadixValueMap.fromMap(entries, treeOptions);
 
 describe('PersistentRadixValueMap', () => {
+  test('point lookup rejects mismatched compressed paths and lengths at every fanout', () => {
+    for (const radix of RADIX_MERKLE_RADICES) {
+      const tree = fromEntries([['abc0', 'left'], ['abc1', 'right'], ['xyz2', 'other']], { ...options, radix });
+      expect(tree.get('abc0')).toBe('left');
+      expect(tree.get('abc1')).toBe('right');
+      expect(tree.get('xyz2')).toBe('other');
+      for (const key of ['axc0', 'abx1', 'abc', 'abc00', 'xyz3']) {
+        expect(tree.get(key)).toBeUndefined();
+        expect(tree.has(key)).toBe(false);
+        expect(tree.valueHashAt(key)).toBeUndefined();
+      }
+    }
+  });
+
   test('multi-leaf roots keep the pinned flat-tree vectors for every fanout', () => {
     // Pinned from the retired flat builder. A single-entry map still roots at a
     // branch, so only multi-leaf shapes are comparable.
