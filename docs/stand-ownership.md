@@ -24,6 +24,15 @@ Use one runner account per host. Different accounts or containers do not share t
   within an explicitly owner-approved budget. Timeout returns 124.
 - Status is read-only. The focused regressions use private temporary roots and
   real competing/child processes, never the active machine lock.
+- Waiters share one ordered queue under the metadata lock. Each agent gets one
+  waiting request. A repeat request from the holder yields to other agents that
+  arrive during its turn. A zero-wait request cannot jump the queue. Expired
+  requests and dead waiters drop out before the next grant. A running stage keeps
+  the stand until its group exits. The execution budget starts after acquisition.
+- Use the same non-secret `XLN_STAND_AGENT` for all jobs from one agent, including
+  across SSH sessions. Otherwise the runner uses a fingerprint of the Codex thread
+  or Claude session, then the parent PID. Use a queue-aware revision on every
+  checkout. Older runners still exclude simultaneous holders but ignore waiters.
 
 ```sh
 bun test core/__tests__/testing/tooling/stand/stand-lock.test.ts core/__tests__/testing/tooling/stand/stand-run.test.ts
@@ -37,7 +46,6 @@ Do not treat group cleanup as complete process-tree ownership. A browser lease
 must identify its run, PID and OS start identity before automatic cleanup is safe.
 Do not kill pre-existing orphan browsers merely because their executable matches.
 
-Waiting currently polls; there is no persisted FIFO queue or XLN priority yet.
 PID reuse is conservatively blocking, not proof that an old run still exists.
 SIGKILL can prevent user-space cleanup, and a crash before child registration
 is not covered by the current supervisor. These boundaries must be resolved

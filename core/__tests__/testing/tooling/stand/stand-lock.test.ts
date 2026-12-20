@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +15,7 @@ import {
   standLockCapacity,
   standLockStatus,
 } from '../../../../../tools/stand-lock';
+import { standAgent } from '../../../../../tools/stand/queue';
 
 /**
  * The semaphore serializes heavy stands across agent worktrees on one machine.
@@ -23,6 +24,16 @@ import {
  */
 describe('stand lock', () => {
   let root = '';
+  const request = (agent: string, waitMs = 3_000, pollMs = 10) => {
+    const previous = process.env['XLN_STAND_AGENT'];
+    process.env['XLN_STAND_AGENT'] = agent;
+    try {
+      return acquireStandLock({ root, reason: `job-${agent}`, waitMs, pollMs });
+    } finally {
+      if (previous === undefined) delete process.env['XLN_STAND_AGENT'];
+      else process.env['XLN_STAND_AGENT'] = previous;
+    }
+  };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'xln-stand-lock-test-'));
@@ -38,6 +49,61 @@ describe('stand lock', () => {
     expect(standLockCapacity({ [STAND_LOCK_SLOTS_ENV]: '2' })).toBe(2);
     expect(() => standLockCapacity({ [STAND_LOCK_SLOTS_ENV]: '0' })).toThrow('STAND_LOCK_SLOTS_INVALID');
     expect(() => standLockCapacity({ [STAND_LOCK_SLOTS_ENV]: '9' })).toThrow('STAND_LOCK_SLOTS_INVALID');
+  });
+
+  test('explicit names take priority over opaque session identities', () => {
+    const session = { CODEX_THREAD_ID: 'private-codex', CLAUDE_CODE_SESSION_ID: 'private-claude' };
+    expect(standAgent({ ...session, XLN_STAND_AGENT: 'alice' })).toBe('alice');
+    expect(standAgent(session)).toBe(standAgent({ CODEX_THREAD_ID: session.CODEX_THREAD_ID }));
+    expect(standAgent(session)).not.toContain('private-codex');
+    expect(standAgent({ CLAUDE_CODE_SESSION_ID: session.CLAUDE_CODE_SESSION_ID })).not.toContain('private-claude');
+    expect(standAgent({})).toBe(`parent-${process.ppid}`);
+  });
+
+  test('a holder yields to waiting agents in arrival order even on a fast retry', async () => {
+    const first = await request('alice', 0);
+    const repeat = request('alice', 3_000, 2);
+    const bob = request('bob', 3_000, 50);
+    const carol = request('carol', 3_000, 2);
+    await expect(request('bob')).rejects.toThrow('STAND_LOCK_AGENT_ALREADY_WAITING');
+    const status = standLockStatus(root);
+    expect(status).toContain('waiters=3');
+    expect(status).toContain('waiter-1 agent=bob');
+    expect(status).toContain('waiter-2 agent=carol');
+    expect(status).toContain('waiter-3 agent=alice');
+    expect(status).not.toContain(first.token);
+    const queuePath = join(root, 'queue.json');
+    const before = statSync(queuePath);
+    await Bun.sleep(25);
+    expect(statSync(queuePath).ino).toBe(before.ino);
+    expect(statSync(queuePath).mtimeMs).toBe(before.mtimeMs);
+    releaseStandLock(first);
+    await expect(request('impatient', 0)).rejects.toThrow('STAND_LOCK_BUSY');
+    for (const next of [bob, carol, repeat]) {
+      const grant = await next;
+      expect(readStandLockHolder(root, 0)?.token).toBe(grant.token);
+      releaseStandLock(grant);
+    }
+    expect(standLockStatus(root)).toContain('waiters=0');
+  });
+
+  test('a deadline removes only the expired waiter even with a long polling interval', async () => {
+    const owner = await request('running', 0);
+    const impatient = request('first', 100, 10_000);
+    const patient = request('second');
+    await expect(impatient).rejects.toThrow('STAND_LOCK_BUSY');
+    expect(standLockStatus(root)).toContain('waiter-1 agent=second');
+    releaseStandLock(owner);
+    releaseStandLock(await patient);
+    expect(standLockStatus(root)).toContain('waiters=0');
+  });
+
+  test('invalid wait or polling budgets never reserve a place', async () => {
+    for (const invalid of [NaN, -1, Infinity, 1.5]) {
+      await expect(request('invalid', invalid)).rejects.toThrow('STAND_LOCK_WAIT_INVALID');
+      await expect(request('invalid', 10, invalid)).rejects.toThrow('STAND_LOCK_WAIT_INVALID');
+    }
+    expect(standLockStatus(root)).toContain('waiters=0');
   });
 
   test('manual wrapper passes its grant to auto-wired child stands', () => {
