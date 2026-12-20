@@ -727,7 +727,8 @@ export const expandPlaywrightTargets = async (
       if (!testCategory) throw new Error(`QA_TEST_CATEGORY_MISSING:${metadata.file}:${metadata.line}`);
       return {
         target: metadata.file,
-        requireMarketMaker: /e2e-(?:cross-)?swap\.spec\.ts$/.test(metadata.file) || /requireMarketMaker\s*:\s*true/.test(block),
+        requireMarketMaker: metadata.tags.includes('@market-maker') ||
+          /e2e-(?:cross-)?swap\.spec\.ts$/.test(metadata.file) || /requireMarketMaker\s*:\s*true/.test(block),
         requireCustody: /requireCustody\s*:\s*true/.test(block),
         scenario: null,
         title: metadata.title,

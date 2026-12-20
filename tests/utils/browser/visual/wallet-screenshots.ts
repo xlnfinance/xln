@@ -52,7 +52,12 @@ async function captureAccount(page: Page, hubId: string, snap: Capture): Promise
   await expect(page.getByTestId('account-status')).toHaveText('Open', READY);
   const lane = page.getByTestId('account-lane-USDC');
   await expect(lane).toBeVisible(READY);
-  await lane.getByRole('button', { name: 'Ledger detail' }).click();
+  // Both the single-asset and multi-asset rulers hide the ledger until the lane is expanded.
+  const ruler = lane.getByRole('button', { name: /^USDC · net / });
+  await expect(ruler).toHaveAttribute('aria-expanded', 'false', READY);
+  await ruler.click(READY);
+  await expect(ruler).toHaveAttribute('aria-expanded', 'true', READY);
+  await lane.getByRole('button', { name: 'Ledger detail' }).click(READY);
   await expect(lane.getByText('offdelta', { exact: true })).toBeVisible();
   await expect(lane.getByText('Total capacity', { exact: true })).toBeVisible();
   await snap('accounts-expanded', 'Accounts', 'Signed bilateral balance, directional credit and expanded ledger.');
@@ -138,6 +143,8 @@ export async function captureReactWalletScreens(
   prefix: string,
   output: TestInfo,
 ): Promise<void> {
+  // Bound each action independently of the 10-minute budget for all four viewports.
+  page.setDefaultTimeout(READY.timeout);
   const platform = prefix.startsWith('mobile') ? 'mobile' : 'desktop';
   const snap: Capture = async (name, group, description) => {
     await capturePageScreenshot(page, output, `${prefix}-${name}.png`, {

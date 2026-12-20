@@ -76,14 +76,25 @@ async function getRenderedCapacityForAccount(
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.locator(`[data-testid="account-row"][data-counterparty-id="${target}"]`).click();
   }
-  const label = direction === 'outbound' ? 'send up to ' : 'receive up to ';
-  const text = await page
-    .getByTestId('account-lane-USDC')
-    .locator('.dcap span')
-    .filter({ hasText: new RegExp(`^${label}`) })
-    .innerText();
-  const amount = text.slice(label.length).replace(/,/g, '').trim();
-  if (!/^\d+(?:\.\d+)?$/.test(amount)) throw new Error(`INVALID_RENDERED_ACCOUNT_CAPACITY:${text}`);
+  const lane = page.getByTestId('account-lane-USDC');
+  const unused = page.getByTestId('account-unused-lanes');
+  await lane.or(unused).first().waitFor({ state: 'visible', timeout: 5_000 });
+  if (!(await lane.isVisible()) && (await unused.getAttribute('data-open')) === 'no') await unused.click();
+
+  // Compare native USDC, even when the wallet initially renders a shared USD scale.
+  const settings = page.getByRole('button', { name: 'Scale and credit lines' });
+  if (await settings.isVisible()) {
+    const opened = (await settings.getAttribute('aria-expanded')) === 'false';
+    if (opened) await settings.click();
+    const asset = page.getByRole('button', { name: 'Per asset', exact: true });
+    if (await asset.isVisible() && (await asset.getAttribute('aria-pressed')) !== 'true') await asset.click();
+    if (opened) await settings.click();
+  }
+  const outbound = direction === 'outbound';
+  const text = await lane.locator(outbound ? '.rc-ends > strong' : '.rc-ends > span').innerText({ timeout: 5_000 });
+  const match = (outbound ? /^([0-9,.]+)\s*↗$/ : /^←\s*([0-9,.]+)$/).exec(text.trim());
+  const amount = match?.[1]?.replace(/,/g, '');
+  if (!amount || !/^\d+(?:\.\d+)?$/.test(amount)) throw new Error(`INVALID_RENDERED_ACCOUNT_CAPACITY:${text}`);
   return Number(amount);
 }
 
