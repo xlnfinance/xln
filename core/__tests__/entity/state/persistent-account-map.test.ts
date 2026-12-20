@@ -155,6 +155,21 @@ describe('PersistentEntityAccountMap', () => {
     expect(hashes).toBe(1);
   });
 
+  test('post-witness snapshot is reused on seal and invalidated on the next write', () => {
+    const base = PersistentEntityAccountMap.empty(LEFT, computeEntityAccountValueHash);
+    const overlay = new EntityAccountCandidateMap(base);
+    overlay.set(RIGHT, productionAccount());
+    const first = overlay.snapshotCandidate();
+    const firstRoot = first.rootHash();
+    const next = overlay.getForWrite(RIGHT);
+    if (!next) throw new Error('TEST_WRITE_SHELL_MISSING');
+    next.currentHeight += 1;
+    const checked = overlay.snapshotCandidate();
+    expect(checked.rootHash()).not.toBe(firstRoot);
+    expect(first.rootHash()).toBe(firstRoot);
+    expect(overlay.sealCandidate()).toBe(checked);
+  });
+
   test('one publication folds 1,000 dirty Accounts with canonical root order', () => {
     const total = 1_000;
     let hashes = 0;

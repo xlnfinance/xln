@@ -144,17 +144,15 @@ const restoreFixture = (
   frame.stateHash = computeFrameHash(frame);
   const peerHanko = '0x010203';
   const ackHanko = '0x040506';
-  const leaf = computeEntityAccountLeafDigest(
-    Object.entries({
-      status: 'active',
-      publicPinned: true,
-      currentHeight: frame.height,
-      currentFrameHash: frame.stateHash,
-      proofHeader: { fromEntity: LEFT, toEntity: RIGHT, nextProofNonce: 7 },
-      counterpartyFrameHanko: computeIntegrityDigest(new TextEncoder().encode(peerHanko)),
-      accountStateRoot: stateRoot,
-    }),
-  );
+  const leaf = computeEntityAccountLeafDigest({
+    status: 'active',
+    publicPinned: true,
+    currentHeight: frame.height,
+    currentFrameHash: frame.stateHash,
+    proofHeader: { fromEntity: LEFT, toEntity: RIGHT, nextProofNonce: 7 },
+    counterpartyFrameHanko: computeIntegrityDigest(new TextEncoder().encode(peerHanko)),
+    accountStateRoot: stateRoot,
+  });
   const frameWire = [
     frame.height,
     frame.timestamp,

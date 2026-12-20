@@ -300,12 +300,13 @@ const ENTITY_ACCOUNT_LEAF_DOMAIN = ENTITY_ACCOUNT_LEAF_UTF8.encode('xln.entity.a
  * digest, ~5 µs now).
  */
 export const computeEntityAccountLeafDigest = (
-  entries: ReadonlyArray<readonly [string, unknown]>,
+  projection: Readonly<Record<string, unknown>>,
 ): string => {
-  for (const [field] of entries) {
+  for (const field of Object.keys(projection)) {
     if (!ENTITY_ACCOUNT_LEAF_KEYS.has(field)) throw new Error(`ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:${field}`);
   }
-  const encoded = encodeAccountStateValue(Object.fromEntries(entries));
+  // The canonical encoder sorts object keys at every depth.
+  const encoded = encodeAccountStateValue(projection);
   const preimage = new Uint8Array(ENTITY_ACCOUNT_LEAF_DOMAIN.length + encoded.length);
   preimage.set(ENTITY_ACCOUNT_LEAF_DOMAIN, 0);
   preimage.set(encoded, ENTITY_ACCOUNT_LEAF_DOMAIN.length);
@@ -555,15 +556,11 @@ export const projectEntityAccountLeaf = (account: AccountReplica): Record<string
 
 export const computeEntityAccountValueHash = (account: AccountReplica): string => {
   const startedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-  const entries = timePerfPhase(
-    'entity.accountLeaf.project',
-    () => Object.entries(projectAccountConsensusState(account))
-      .sort(([left], [right]) => compareStableText(left, right)),
-  );
+  const projection = timePerfPhase('entity.accountLeaf.project', () => projectAccountConsensusState(account));
   const projectedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
   const digest = timePerfPhase(
     'entity.accountLeaf.merkle',
-    () => computeEntityAccountLeafDigest(entries),
+    () => computeEntityAccountLeafDigest(projection),
   );
   if (OP_COUNTERS_ENABLED) {
     const endedAt = getPerfMs();
@@ -574,11 +571,8 @@ export const computeEntityAccountValueHash = (account: AccountReplica): string =
   return digest;
 };
 
-const computeEntityAccountValueHashCold = (account: AccountReplica): string => {
-  const entries = Object.entries(projectAccountConsensusState(account, true))
-    .sort(([left], [right]) => compareStableText(left, right));
-  return computeEntityAccountLeafDigest(entries);
-};
+const computeEntityAccountValueHashCold = (account: AccountReplica): string =>
+  computeEntityAccountLeafDigest(projectAccountConsensusState(account, true));
 
 export const invalidateEntityAccountCommitment = (state: EntityState, counterpartyId: string): void => {
   // In-place envelope mutation: the engine's leaf certified the bytes before it.

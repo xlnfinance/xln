@@ -2,6 +2,7 @@ import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { assertTypeScriptAccountExecution } from '../../config/account-execution';
 import type { HandleAccountInputResult, ProposeAccountFrameResult } from '../../../account/consensus/types';
 import { replaceAccountReplica } from '../../../account/state/candidate-overlay';
+import { EntityAccountCandidateMap } from '../../../entity/state/persistent-account-map';
 import { rememberEngineAccountLeaf } from '../../../entity/state/engine-leaf/leaf-registry';
 
 import {
@@ -553,9 +554,12 @@ export class TsAccountWorkerAuthority {
       });
       return hankos.length === 0 ? [] : [{ accountId, hankos }];
     });
+    // All witnesses are attached. Check the very fold that sealCandidate will publish.
+    const { accounts } = request.entityState;
+    const committed = accounts instanceof EntityAccountCandidateMap ? accounts.snapshotCandidate() : accounts;
     await coordinator.installCommittedAccountHankos({
       entityHeight: request.entityHeight,
-      expectedAccountsRoot: request.entityState.accounts.rootHash(),
+      expectedAccountsRoot: committed.rootHash(),
       rows,
     });
   }
@@ -709,7 +713,7 @@ export class TsAccountWorkerAuthority {
       const prepared = inboundEffect(result.effects[order], accountId, order);
       return actual => {
         if (normalizeEntityRef(actual.account.proofHeader.toEntity) !== accountId
-          || safeStringify(actual.input) !== safeStringify(request.input)) {
+          || (actual.input !== request.input && safeStringify(actual.input) !== safeStringify(request.input))) {
           throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_INBOUND_BINDING:${order}:${accountId}`);
         }
         return prepared;

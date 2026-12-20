@@ -33,7 +33,7 @@ import {
   copyAccountDisputeConfig,
   copyAccountStateDomain,
 } from '../../protocol/state/account-input-clone';
-import { buffersEqual, compareStableText } from '../../protocol/serialization';
+import { buffersEqual } from '../../protocol/serialization';
 import type {
   AccountDisputeHanko,
   AccountFrame,
@@ -578,9 +578,7 @@ const assertMaterializedAccount = (
   };
   const projected = projectEntityAccountLeaf(account);
   requireCanonicalEqual(projected, expectedProjection, 'ENTITY_PROJECTION');
-  const projectedLeaf = computeEntityAccountLeafDigest(
-    Object.entries(projected).sort(([left], [right]) => compareStableText(left, right)),
-  );
+  const projectedLeaf = computeEntityAccountLeafDigest(projected);
   if (projectedLeaf !== row.entityAccountLeaf) fail('ENTITY_LEAF_MISMATCH');
 };
 

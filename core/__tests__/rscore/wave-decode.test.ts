@@ -115,7 +115,7 @@ const accountStateRoot = (
 
 const entityAccountLeaf = (
   deltasRoot = EMPTY_ACCOUNT_STATE_ROOT,
-): string => computeEntityAccountLeafDigest(Object.entries({
+): string => computeEntityAccountLeafDigest({
   currentHeight: 0,
   currentFrameHash: '',
   proofHeader: {
@@ -124,7 +124,7 @@ const entityAccountLeaf = (
     nextProofNonce: 0,
   },
   accountStateRoot: accountStateRoot(deltasRoot),
-}));
+});
 
 const rawWave = (): RscoreWireValue[] => {
   const accountId = bytes(32, 0x22);
@@ -227,6 +227,20 @@ const installDeltaSnapshot = (raw: RscoreWireValue[]): void => {
 };
 
 describe('rscore staged wave decoder', () => {
+  test('account leaf keeps the canonical digest across field order and rejects unclassified fields', () => {
+    const leaf = {
+      currentFrameHash: 'frame',
+      publicPinned: true,
+      proofHeader: { nextProofNonce: 7, toEntity: 'b', fromEntity: 'a' },
+      currentHeight: 7,
+    };
+    expect(computeEntityAccountLeafDigest(leaf)).toBe(
+      '0x9ebc2fe7e0244f56fe21830968c1483f43e2d5c383b369ef14693051ea5f2540',
+    );
+    expect(() => computeEntityAccountLeafDigest({ ...leaf, mempool: [] }))
+      .toThrow('ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:mempool');
+  });
+
   test('decodes admissions, operation indices and full checkpoint node rows', () => {
     const raw = rawWave();
     installDeltaSnapshot(raw);

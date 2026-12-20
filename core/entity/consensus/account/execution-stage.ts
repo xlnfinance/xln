@@ -273,8 +273,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }>> = [];
   private preparedProposalIds: string[] = [];
   private readonly deferredWave1WaitPending = new Map<string, number>();
-  private proposalResults: ProposeAccountFrameResult[] = [];
-  private proposalSelections: Array<readonly AccountTx[] | undefined> = [];
+  private readonly preparedProposals = new Map<string, AccountAuthorityPreparedOutbound['proposals'][number]>();
   private proposalCursor = 0;
   private generatedAdmissions: AccountAuthorityPreparedOutbound['generatedAdmissions'] = [];
   private generatedAdmissionCursor = 0;
@@ -337,8 +336,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.envelopeUpdates = [];
     this.preparedProposalIds = [];
     this.deferredWave1WaitPending.clear();
-    this.proposalResults = [];
-    this.proposalSelections = [];
+    this.preparedProposals.clear();
     this.proposalCursor = 0;
     this.generatedAdmissions = [];
     this.generatedAdmissionCursor = 0;
@@ -556,13 +554,12 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     });
     countFrameApplyPhase('outbound.provider', providerStartedAt);
     const materializeStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    this.preparedProposalIds = prepared.proposals.map(row => toEntityId(row.accountId));
-    this.proposalResults = prepared.proposals.map(row => row.result);
-    this.proposalSelections = prepared.proposals.map(row => row.selectedMempoolTxs);
-    this.generatedAdmissions = [...prepared.generatedAdmissions];
-    if (this.preparedProposalIds.length !== new Set(this.preparedProposalIds).size) {
+    for (const row of prepared.proposals) this.preparedProposals.set(toEntityId(row.accountId), row);
+    if (this.preparedProposals.size !== prepared.proposals.length) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_RESULT_DUPLICATE');
     }
+    this.preparedProposalIds = [...this.preparedProposals.keys()];
+    this.generatedAdmissions = [...prepared.generatedAdmissions];
     this.deferredWave1WaitPending.clear();
     for (const rawId of prepared.deferredWave1AccountIds ?? []) {
       const id = toEntityId(rawId);
@@ -581,7 +578,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     }
     const executed = this.admissionRequests.length
       + this.generatedAdmissions.length
-      + this.proposalResults.length;
+      + this.preparedProposalIds.length;
     countFrameApplyPhase('outbound.materialize', materializeStartedAt);
     executionLedger.authoritativeOperations += executed;
   }
@@ -596,13 +593,13 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }
 
   hasPreparedAccountProposal(accountId: string): boolean {
-    return this.preparedProposalIds.includes(toEntityId(accountId));
+    return this.preparedProposals.has(toEntityId(accountId));
   }
 
   preparedAccountProposalTxs(accountId: string): readonly AccountTx[] | undefined {
-    const index = this.preparedProposalIds.indexOf(toEntityId(accountId));
-    if (index < 0) throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_NOT_PREPARED:${accountId}`);
-    return this.proposalSelections[index];
+    const prepared = this.preparedProposals.get(toEntityId(accountId));
+    if (!prepared) throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_NOT_PREPARED:${accountId}`);
+    return prepared.selectedMempoolTxs;
   }
 
   hasPreparedAccountInput(accountId: string, input: AccountInput): boolean {
@@ -638,8 +635,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
 
   finishEntityAccountFrame(): void {
     if (!this.frameOutboundPrepared) throw new Error(`ACCOUNT_AUTHORITY_OUTBOUND_NOT_PREPARED:${this.ownerEntityId}`);
-    if (this.proposalCursor !== this.proposalResults.length) {
-      throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_UNCONSUMED:${this.proposalCursor}:${this.proposalResults.length}`);
+    if (this.proposalCursor !== this.preparedProposalIds.length) {
+      throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_UNCONSUMED:${this.proposalCursor}:${this.preparedProposalIds.length}`);
     }
     if (this.generatedAdmissionCursor !== this.generatedAdmissions.length) {
       throw new Error(
@@ -861,13 +858,14 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     if (!this.frameOutboundPrepared) throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_BEFORE_OUTBOUND');
     // The Entity consumes the exact preproposal selection. Re-selecting from
     // the already-published worker mempool would choose the next cross-j cohort.
-    if (safeStringify(request.selectedMempoolTxs)
-      !== safeStringify(this.proposalSelections[this.proposalCursor])) {
+    const expectedId = this.preparedProposalIds[this.proposalCursor];
+    const prepared = expectedId === undefined ? undefined : this.preparedProposals.get(expectedId);
+    if (request.selectedMempoolTxs !== prepared?.selectedMempoolTxs
+      && safeStringify(request.selectedMempoolTxs) !== safeStringify(prepared?.selectedMempoolTxs)) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_SELECTION_MISMATCH');
     }
-    const expectedId = this.preparedProposalIds[this.proposalCursor];
     const actualId = toEntityId(request.account.proofHeader.toEntity);
-    const result = this.proposalResults[this.proposalCursor];
+    const result = prepared?.result;
     if (expectedId === undefined || result === undefined || expectedId !== actualId) {
       throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_ORDER_MISMATCH:${safeStringify({
         cursor: this.proposalCursor,

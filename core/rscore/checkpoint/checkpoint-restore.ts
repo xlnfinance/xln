@@ -199,7 +199,7 @@ const computeRestoredEntityLeaf = (
     projection['counterpartyFrameHanko'] = hankoDigest(consensus.counterpartyFrameHanko);
   }
   projection['accountStateRoot'] = accountStateRoot;
-  return computeEntityAccountLeafDigest(Object.entries(projection));
+  return computeEntityAccountLeafDigest(projection);
 };
 
 /**
