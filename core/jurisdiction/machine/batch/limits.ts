@@ -50,9 +50,29 @@ const disputeOpCount = (batch: JBatch): number =>
   batch.revealSecrets.length +
   batch.hashLadderRegistrations.length;
 
+const ordinaryOpCount = (batch: JBatch): number => batchOpCount(batch) - disputeOpCount(batch);
+
+/** Operations of scheduled Hub work that still fit; the rest waits for a later tick. */
+export const scheduledBatchRoom = (batch: JBatch): number => Math.max(0, Math.min(
+  J_BATCH_CONTRACT_LIMITS.maxTotalOps - ordinaryOpCount(batch),
+  J_BATCH_CONTRACT_LIMITS.maxSettlements - batch.settlements.length,
+));
+
+/** Whether a deposit into this Account fits: a known pair grows, a known token needs a pair, a new one an operation. */
+export const hasReserveToCollateralRoom = (
+  batch: JBatch, entityId: string, counterpartyId: string, tokenId: number,
+): boolean => {
+  const operation = batch.reserveToCollateral.find(op => op.receivingEntity === entityId && op.tokenId === tokenId);
+  if (operation?.pairs.some(pair => pair.entity === counterpartyId)) return true;
+  const pairs = batch.reserveToCollateral.reduce((count, op) => count + op.pairs.length, 0);
+  return pairs < J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairsTotal && (operation
+    ? operation.pairs.length < J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairs
+    : ordinaryOpCount(batch) < J_BATCH_CONTRACT_LIMITS.maxTotalOps);
+};
+
 /** Room for our own ordinary work, which never shares a broadcast with dispute work. */
 export const requireBatchRoom = (batch: JBatch, operation: string, addedOps = 1): void => {
-  const nextSize = batchOpCount(batch) - disputeOpCount(batch) + Math.max(0, addedOps);
+  const nextSize = ordinaryOpCount(batch) + Math.max(0, addedOps);
   if (nextSize <= J_BATCH_CONTRACT_LIMITS.maxTotalOps) return;
   throw new Error(
     `J_BATCH_LIMIT_EXCEEDED: ${operation} would exceed total ops ` +

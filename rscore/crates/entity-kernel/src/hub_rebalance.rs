@@ -5,7 +5,9 @@ use num_bigint::{BigInt, Sign};
 use xln_rscore_engine::{Delta, Side, TokenId};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
-use crate::j_batch::{JBatchState, SentJBatch};
+use crate::j_batch::{
+    JBatchState, SentJBatch, has_reserve_to_collateral_room, scheduled_batch_room,
+};
 use crate::{
     AccountEnvelopeMutation, CanonicalEntityTx, EntityKernelError, EntityKernelOutput,
     EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind, LocalEntityOutput, LocalEntityOutputTx,
@@ -564,6 +566,7 @@ fn collect_c2r(
     state: &EntityStateSlice,
     views: &[HubRebalanceAccountView],
     can_touch_batch: bool,
+    room: usize,
     usd_anchors: &EntityTokenUsdAnchors,
     effects: &mut Vec<EntityKernelOutput>,
 ) -> Result<(Vec<C2rPlan>, Vec<String>), EntityKernelError> {
@@ -651,7 +654,7 @@ fn collect_c2r(
     }
     plans.sort_by(|left, right| right.total_amount.cmp(&left.total_amount));
     plans.truncate(HUB_MAX_C2R_PER_TICK);
-    executable.truncate(HUB_MAX_C2R_PER_TICK);
+    executable.truncate(HUB_MAX_C2R_PER_TICK.min(room));
     Ok((plans, executable))
 }
 
@@ -693,11 +696,24 @@ pub(crate) fn apply_hub_rebalance(
         let receiving = fixed_entity_id(&state.entity_id)?;
         for target in targets {
             let account_id = target.account_id.clone();
+            let counterparty = fixed_entity_id(&target.account_id)?;
+            let token_id = u64::from(target.token_id.get());
+            // A target the draft has no room for stays requested and waits for a later tick.
+            if state.j_batch_state.as_ref().is_some_and(|lane| {
+                !has_reserve_to_collateral_room(
+                    &lane.batch,
+                    receiving,
+                    counterparty,
+                    U256::from(token_id),
+                )
+            }) {
+                continue;
+            }
             crate::local_control::queue_reserve_to_collateral(
                 state,
                 receiving,
-                fixed_entity_id(&target.account_id)?,
-                u64::from(target.token_id.get()),
+                counterparty,
+                token_id,
                 positive_u256(&target.amount)?,
             )?;
             envelope_mutations.push((
@@ -730,8 +746,18 @@ pub(crate) fn apply_hub_rebalance(
             queued_r2c += 1;
         }
     }
-    let (plans, executable) =
-        collect_c2r(state, views, can_touch_batch, usd_anchors, &mut effects)?;
+    let room = state
+        .j_batch_state
+        .as_ref()
+        .map_or(0, |lane| scheduled_batch_room(&lane.batch));
+    let (plans, executable) = collect_c2r(
+        state,
+        views,
+        can_touch_batch,
+        room,
+        usd_anchors,
+        &mut effects,
+    )?;
     let mut txs = Vec::new();
     for plan in plans {
         let account_id = plan.account_id.clone();
@@ -1115,6 +1141,7 @@ mod tests {
             &state,
             &[view],
             true,
+            50,
             &EntityTokenUsdAnchors::empty(),
             &mut effects,
         )
@@ -1261,6 +1288,50 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["batch_add", "j_broadcast_queued"]
         );
+    }
+
+    #[test]
+    fn scheduled_work_takes_only_the_free_room_of_the_draft() {
+        for (queued, funded, executed) in [(48, 1, 1), (49, 1, 0), (50, 0, 0)] {
+            let mut state = hub_state(100);
+            state.reserves.insert(1, BigInt::from(1_000_u64));
+            let transfer = crate::j_batch::ReserveToReserve {
+                receiving_entity: [0x77; 32],
+                token_id: U256::from(1),
+                amount: U256::one(),
+            };
+            let mut lane = JBatchState::default();
+            lane.batch.reserve_to_reserve = vec![transfer; queued];
+            state.j_batch_state = Some(lane);
+            let mut ready = r2c_view(0x33, 1, 1);
+            ready.requested_rebalance.clear();
+            ready.settlement_workspace = Some(CanonicalValue::Object(vec![
+                (
+                    "ops".into(),
+                    CanonicalValue::Array(vec![c2r_op(
+                        TokenId::new(1).expect("token"),
+                        BigInt::from(1_u8),
+                    )]),
+                ),
+                ("lastModifiedByLeft".into(), CanonicalValue::Bool(true)),
+                ("executorIsLeft".into(), CanonicalValue::Bool(true)),
+                (
+                    "status".into(),
+                    CanonicalValue::String("ready_to_submit".into()),
+                ),
+                ("rightHanko".into(), CanonicalValue::String("0x12".into())),
+            ]));
+            let views = [r2c_view(0x22, 400, 1), ready];
+            let result = apply_hub_rebalance(&mut state, &views, &catalog_anchors(), false)
+                .expect("a full draft never stops the wake");
+            let batch = &state.j_batch_state.as_ref().expect("batch").batch;
+            assert_eq!(batch.reserve_to_collateral.len(), funded);
+            assert_eq!(result.envelope_mutations.len(), funded);
+            let events = result.effects.iter().map(diagnostic_event);
+            let executes = events.filter(|event| *event == "c2r_settle_execute_queued");
+            assert_eq!(executes.count(), executed);
+            assert_eq!(result.outputs.is_empty(), funded + executed == 0);
+        }
     }
 
     #[test]

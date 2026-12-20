@@ -9,6 +9,7 @@ use super::types::*;
 
 const MAX_BATCH_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_BATCH_OPS: usize = 50;
+pub(crate) const MAX_SETTLEMENTS: usize = 32;
 /// Contract limits on one funding op and on one batch.
 pub(crate) const MAX_R2C_PAIRS: usize = 64;
 pub(crate) const MAX_R2C_PAIRS_TOTAL: usize = 256;
@@ -117,7 +118,7 @@ fn validate_limits(batch: &JBatch) -> Result<(), JSubmitError> {
     if super::batch_op_count(batch) > MAX_BATCH_OPS {
         return Err(JSubmitError::Batch("operation-limit"));
     }
-    if batch.settlements.len() > 32
+    if batch.settlements.len() > MAX_SETTLEMENTS
         || batch.dispute_starts.len() > MAX_DISPUTE_STARTS
         || batch.counter_disputes.len() > MAX_COUNTER_DISPUTES
         || batch.dispute_finalizations.len() > 1

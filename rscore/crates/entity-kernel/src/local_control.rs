@@ -3412,8 +3412,32 @@ mod tests {
         for peer in 0..50 {
             send(peer).expect("room");
         }
-        let error = send(50).expect_err("the 51st operation");
-        assert!(error.to_string().contains("J_BATCH_LIMIT_EXCEEDED"));
+        let refused = |error: EntityKernelError, expected: &str| {
+            matches!(
+                error.into_user_reject(),
+                EntityKernelError::RejectedEntityTx { kind, detail }
+                    if kind == expected && detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
+            )
+        };
+        assert!(refused(send(50).expect_err("the 51st operation"), "r2r"));
+        let deposit = LocalEntityControlTx::E2r(E2r {
+            target_entity: None,
+            contract_text: format!("0x{}", "22".repeat(20)),
+            contract_address: [0x22; 20],
+            token_type: 0,
+            external_token_id: U256::zero(),
+            internal_token_id: U256::zero(),
+            amount: U256::one(),
+        });
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            deposit,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(refused(error.expect_err("the 51st operation"), "e2r"));
         // New work never changes the status of a sent batch.
         let status = state.j_batch_state.as_ref().map(|batch| batch.status);
         assert_eq!(status, Some(JBatchStatus::Sent));

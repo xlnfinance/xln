@@ -764,7 +764,7 @@ fn add_settlement_to_batch(
             sig: candidate.sig,
         });
     } else {
-        if batch.batch.settlements.len() >= 32 {
+        if batch.batch.settlements.len() >= crate::j_batch::MAX_SETTLEMENTS {
             return Err(invalid(KIND, "J_BATCH_LIMIT_EXCEEDED:settlements:33/32"));
         }
         batch.batch.settlements.push(candidate);
@@ -827,7 +827,10 @@ pub(super) fn apply_execute(
         "EXECUTOR_IS_LEFT",
     )? != local_left
     {
-        return Err(invalid(KIND, "SETTLEMENT_EXECUTOR_MISMATCH"));
+        return Err(EntityKernelError::rejected(
+            KIND,
+            "SETTLEMENT_EXECUTOR_MISMATCH",
+        ));
     }
     let peer_hanko = if local_left {
         "rightHanko"
@@ -1069,6 +1072,34 @@ mod committed_tests {
         assert_eq!(state, before);
         assert!(account_txs.is_empty());
         assert!(events.is_empty());
+        // The side that may not execute is an ordinary wrong request.
+        views.insert(
+            peer.clone(),
+            financial_view(CanonicalValue::Object(vec![
+                (
+                    "workspaceHash".into(),
+                    CanonicalValue::String("0xab".into()),
+                ),
+                (
+                    "status".into(),
+                    CanonicalValue::String("ready_to_submit".into()),
+                ),
+                ("executorIsLeft".into(), CanonicalValue::Bool(false)),
+            ])),
+        );
+        let execute = SettleExecuteEntityTx {
+            counterparty_entity_id: peer,
+            disable_c2r_shortcut: false,
+        };
+        assert_eq!(
+            apply_execute(&mut state, execute, &views, &mut account_txs, &mut events),
+            Err(EntityKernelError::RejectedEntityTx {
+                kind: "settle_execute",
+                detail: "SETTLEMENT_EXECUTOR_MISMATCH".into(),
+            }),
+        );
+        assert_eq!(state, before);
+        assert!(account_txs.is_empty());
     }
 
     #[test]

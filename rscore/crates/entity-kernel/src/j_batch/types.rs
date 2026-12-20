@@ -52,12 +52,43 @@ pub(crate) fn batch_op_count(batch: &JBatch) -> usize {
 /// fits. Only our own ordinary work, which never shares that broadcast, needs
 /// room here. Parity target: `requireBatchRoom` (core/jurisdiction/machine/batch/limits.ts).
 pub(crate) fn ordinary_batch_is_full(batch: &JBatch) -> bool {
+    ordinary_op_count(batch) >= super::encode::MAX_BATCH_OPS
+}
+
+/// TS `scheduledBatchRoom`: operations of scheduled Hub work that still fit; the rest waits for a later tick.
+pub(crate) fn scheduled_batch_room(batch: &JBatch) -> usize {
+    let operations = super::encode::MAX_BATCH_OPS.saturating_sub(ordinary_op_count(batch));
+    operations.min(super::encode::MAX_SETTLEMENTS.saturating_sub(batch.settlements.len()))
+}
+
+/// TS `hasReserveToCollateralRoom`: a known pair grows, a known token needs a pair, a new one an operation.
+pub(crate) fn has_reserve_to_collateral_room(
+    batch: &JBatch,
+    receiving_entity: Word,
+    counterparty: Word,
+    token_id: U256,
+) -> bool {
+    let operations = &batch.reserve_to_collateral;
+    let operation = operations
+        .iter()
+        .find(|op| op.receiving_entity == receiving_entity && op.token_id == token_id);
+    if operation.is_some_and(|op| op.pairs.iter().any(|pair| pair.entity == counterparty)) {
+        return true;
+    }
+    operations.iter().map(|op| op.pairs.len()).sum::<usize>() < super::encode::MAX_R2C_PAIRS_TOTAL
+        && operation.map_or_else(
+            || !ordinary_batch_is_full(batch),
+            |op| op.pairs.len() < super::encode::MAX_R2C_PAIRS,
+        )
+}
+
+fn ordinary_op_count(batch: &JBatch) -> usize {
     let dispute_ops = batch.dispute_starts.len()
         + batch.counter_disputes.len()
         + batch.dispute_finalizations.len()
         + batch.reveal_secrets.len()
         + batch.hash_ladder_registrations.len();
-    batch_op_count(batch) - dispute_ops >= super::encode::MAX_BATCH_OPS
+    batch_op_count(batch) - dispute_ops
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

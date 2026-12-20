@@ -16,7 +16,9 @@ import { createStructuredLogger, shortId } from '../../support/logger';
 import {
   batchAddReserveToCollateral,
   cloneJBatch,
+  hasReserveToCollateralRoom,
   initJBatch,
+  scheduledBatchRoom,
 } from '../../jurisdiction/machine/batch';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import type {
@@ -300,24 +302,25 @@ const queueR2CTargets = (
   }
   const current = run.replica.state.jBatchState;
   if (!current) throw new Error('HUB_REBALANCE_JBATCH_STATE_MISSING');
-  const submissions = targets.map(target => {
+  for (const target of targets) {
     const account = run.replica.state.accounts.get(target.counterpartyId);
     if (!account?.state.requestedRebalanceFeeState?.has(target.tokenId)) {
       throw new Error(
         `REBALANCE_TARGET_STATE_CHANGED:${target.counterpartyId}:${target.tokenId}`,
       );
     }
-    return { target };
-  });
+  }
   const candidate = {
     ...current,
     batch: cloneJBatch(current.batch),
   };
 
-  // Build the complete R→C draft away from live Entity state. A contract
-  // limit or malformed target must reject this Entity frame; committing a
-  // prefix would spend reserve for only part of the selected request set.
+  // Build the R→C draft away from live Entity state: a malformed target must reject this Entity frame.
+  // A target the draft has no room for stays requested and waits for a later tick.
+  const queued: R2CTarget[] = [];
   for (const target of targets) {
+    if (!hasReserveToCollateralRoom(candidate.batch, run.hubId, target.counterpartyId, target.tokenId)) continue;
+    queued.push(target);
     batchAddReserveToCollateral(
       candidate,
       run.hubId,
@@ -329,7 +332,7 @@ const queueR2CTargets = (
   current.batch = candidate.batch;
   current.status = candidate.status;
 
-  for (const { target } of submissions) {
+  for (const target of queued) {
     const writableAccount = getEntityAccountForWrite(run.replica.state.accounts, target.counterpartyId);
     if (!writableAccount) throw new Error(`REBALANCE_TARGET_ACCOUNT_MISSING:${target.counterpartyId}`);
     // The marker is hashed Account envelope state, so it moves through the
@@ -357,7 +360,7 @@ const queueR2CTargets = (
       requestedAt: target.requestedAt,
     });
   }
-  return targets.length;
+  return queued.length;
 };
 
 const collectC2RAccountWork = (
@@ -430,6 +433,7 @@ const collectC2RAccountWork = (
 const collectC2RWork = (
   run: RebalanceRun,
   canTouchBatch: boolean,
+  room: number,
 ): { plans: C2RPlan[]; executable: string[] } => {
   const plans: C2RPlan[] = [];
   const executable: string[] = [];
@@ -453,7 +457,7 @@ const collectC2RWork = (
   }
   return {
     plans: plans.slice(0, HUB_MAX_C2R_PER_TICK),
-    executable: executable.slice(0, HUB_MAX_C2R_PER_TICK),
+    executable: executable.slice(0, Math.min(HUB_MAX_C2R_PER_TICK, room)),
   };
 };
 
@@ -586,7 +590,8 @@ export async function hubRebalanceHandler(
 
   const r2cTargets = collectR2CTargets(run);
   const queuedR2C = queueR2CTargets(run, r2cTargets, canTouchBatch);
-  const c2r = collectC2RWork(run, canTouchBatch);
+  const room = canTouchBatch ? scheduledBatchRoom(replica.state.jBatchState.batch) : 0;
+  const c2r = collectC2RWork(run, canTouchBatch, room);
   queueC2RWork(run, c2r.plans, c2r.executable);
   queueRebalanceBroadcast(run, canTouchBatch, queuedR2C, c2r.executable.length);
   if (run.localEntityTxs.length > 0) {
