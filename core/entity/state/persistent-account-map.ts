@@ -225,6 +225,7 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
       const next = mutation.kind === 'put'
         ? classifyAccountWork(this.#ownerEntityId, mutation.key, mutation.value)
         : 0;
+      if ((previous ?? 0) === next) continue;
       workMutations.push(next === 0
         ? { kind: 'delete', key: mutation.key }
         : { kind: 'put', key: mutation.key, value: next });

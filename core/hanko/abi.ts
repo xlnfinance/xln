@@ -13,6 +13,9 @@
  */
 
 const WORD = 64; // hex chars per 32-byte word
+// Lower bound for canonical encodings, even with every variable-length payload empty.
+// Offset + four fields + four lengths, then offset + seven fields + two lengths per claim.
+export const MIN_MULTI_CLAIM_HEX_LENGTH = 2 + WORD * (9 + 2 * 10);
 const HEX_WORD_RE = /^[0-9a-f]{64}$/;
 // Mirror HankoVerifier.sol / core/hanko/codec.ts bounds so malformed ABI
 // payloads fail before allocating arrays.
