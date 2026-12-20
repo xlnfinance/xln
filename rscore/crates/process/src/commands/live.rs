@@ -770,6 +770,13 @@ fn native_offchain_faucet(
         }]
     }))
     .map_err(|error| format!("RRS_RUNTIME_FAUCET_INPUT:{error}"))?;
+    if let Err(error) = service.admit_local_entity_inputs(std::slice::from_ref(&input)) {
+        return Ok(faucet_failure(
+            503,
+            "FAUCET_PAYMENT_ADMISSION_FAILED",
+            format!("Failed to admit faucet payment into runtime: {error}"),
+        ));
+    }
     let report = service
         .process_local_entity_inputs_at(vec![input], wall_clock_ms()?)
         .map_err(|error| format!("RRS_RUNTIME_FAUCET_APPLY:{error}"))?
@@ -1622,6 +1629,10 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                 }) => {
                     if !service.delivery_ready() {
                         let _ = committed.send(Err("RRS_RUNTIME_J_CATCHUP_PENDING".into()));
+                        return Ok(None);
+                    }
+                    if let Err(error) = service.admit_local_entity_inputs(&entity_inputs) {
+                        let _ = committed.send(Err(error));
                         return Ok(None);
                     }
                     Some((command_id, entity_inputs, committed))
