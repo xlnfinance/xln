@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { requireExactBoundaryKeys } from '../../protocol/boundary-validation';
+import { requireExactBoundaryKeys, requireString } from '../../protocol/boundary-validation';
 
 test('boundary key errors bound attacker-sized key names', () => {
   // A ~70 KB extra key name went verbatim into the error text; logging or
@@ -21,4 +21,12 @@ test('boundary key errors bound attacker-sized key names', () => {
   expect(message).toEndWith(',+13');
   expect(() => requireExactBoundaryKeys({ a: 1, b: 2 }, ['a'], [], 'SMALL'))
     .toThrow('SMALL:missing=none:extra=b');
+});
+
+test('a string with a lone surrogate is refused at the boundary', () => {
+  // msgpackr writes a lone surrogate as bytes that are not UTF-8, which the Rust engine cannot decode.
+  for (const text of ['\uD800', 'note \uDC00', '\uDC00\uD800']) {
+    expect(() => requireString(text, 'CHAT_MESSAGE')).toThrow('CHAT_MESSAGE');
+  }
+  expect(requireString('\uD83D\uDE00', 'CHAT_MESSAGE')).toBe('\uD83D\uDE00');
 });

@@ -1,4 +1,5 @@
 import { UINT256_MAX } from './boundary/integer-ranges';
+import { isWellFormed } from './crypto/keccak-text';
 
 export const requireBoundaryRecord = (
   value: unknown,
@@ -79,8 +80,10 @@ export const requireBoundaryUint = (
   return Number(integer);
 };
 
+// A lone surrogate has no UTF-8 encoding: msgpackr writes it as bytes the Rust
+// engine refuses to decode, so the two engines would split on one string.
 export const requireString = (value: unknown, code: string): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(code);
+  if (typeof value !== 'string' || value.length === 0 || !isWellFormed(value)) throw new Error(code);
   return value;
 };
 

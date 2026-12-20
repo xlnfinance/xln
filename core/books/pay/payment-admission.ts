@@ -22,7 +22,7 @@ import {
   canonicalConsensusValuesEqual,
   encodeCanonicalConsensusBytes,
 } from '../../protocol/serialization/binary-codec';
-import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
+import { isWellFormed, keccakBytesHash } from '../../protocol/crypto/keccak-text';
 import { getDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedOriginatedHtlcPayment } from '../../types/entity/htlc-infra-context';
@@ -86,6 +86,8 @@ const assertRawHtlcPayment = (tx: HtlcPaymentTx): void => {
   if (tx.data.description !== undefined && (
     typeof tx.data.description !== 'string'
     || tx.data.description !== tx.data.description.trim()
+    // A validator checks this itself: the proposer's frame skips the entry validator.
+    || !isWellFormed(tx.data.description)
     || new TextEncoder().encode(tx.data.description).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
   )) rejectHtlcPayment('HTLC_PAYMENT_DESCRIPTION_INVALID');
   if (tx.data.hashlock !== undefined && !/^0x[0-9a-f]{64}$/.test(tx.data.hashlock)) {
