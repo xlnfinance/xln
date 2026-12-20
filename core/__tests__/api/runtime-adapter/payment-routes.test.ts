@@ -1,0 +1,122 @@
+import { expect, test } from 'bun:test';
+import { decodeRuntimeAdapterBrowserMessage } from '../../../node/api/runtime-adapter/codec';
+import { findPaymentRoutes } from '../../../node/api/runtime-adapter/read/payment-routes';
+import { startStandaloneRelayServer } from '../../../node/network/relay/standalone-server';
+import { storeVerifiedGossipProfile } from '../../../node/network/relay/store';
+import { serializeTaggedJson } from '../../../protocol/serialization';
+import { createEmptyEnv, startP2P, stopP2PAndWait } from '../../../runtime';
+import { createGossipLayer } from '../../../runtime/envelope/gossip/layer';
+import {
+  buildCryptographicProfileFixture,
+  certifySingleSignerProfileFixture,
+  deriveSingleSignerFixtureEntityId,
+} from '../../helpers/cryptographic-profile';
+import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
+
+const payer = 'payment-discovery-payer';
+const payee = 'payment-discovery-payee';
+const hub = 'payment-discovery-hub';
+const hubId = deriveSingleSignerFixtureEntityId(hub);
+const query = {
+  sourceEntityId: deriveSingleSignerFixtureEntityId(payer),
+  targetEntityId: deriveSingleSignerFixtureEntityId(payee),
+  tokenId: 7,
+  amount: '2000',
+};
+const path = [query.sourceEntityId, hubId, query.targetEntityId];
+
+const signedProfile = (seed: string, capacity = 100_000n, lastUpdated = 1) => {
+  const isHub = seed === hub;
+  return certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
+    entityId: deriveSingleSignerFixtureEntityId(seed),
+    signingSeed: seed,
+    name: seed,
+    isHub,
+    lastUpdated,
+    publicAccounts: isHub ? [] : [hubId],
+    accounts: isHub ? [] : [{
+      counterpartyId: hubId,
+      domain: { chainId: 31337, depositoryAddress: `0x${'1'.repeat(40)}` },
+      tokenCapacities: { 7: { inCapacity: capacity, outCapacity: capacity } },
+    }],
+  }), seed);
+};
+
+test('payment discovery has an exact wire vocabulary', () => {
+  const decode = (discovery: unknown) => decodeRuntimeAdapterBrowserMessage(serializeTaggedJson({
+    v: 1, id: 'quote', op: 'read', path: 'payment-routes', query: { ...query, discovery },
+  }));
+  for (const discovery of ['local', 'relay']) expect(decode(discovery)).toMatchObject({ query: { ...query, discovery } });
+  for (const invalid of ['auto', 'LOCAL', false, null]) {
+    expect(() => decode(invalid)).toThrow('RADAPTER_REQUEST_QUERY_DISCOVERY_INVALID');
+  }
+});
+
+test('local quotes work offline and respect the payer Account even when published capacity is higher', async () => {
+  const fixture = createEntityProposalFixture(payer, 1n, ['1']);
+  const { env, replica, signerId } = fixture.createValidator('1');
+  env.gossip = createGossipLayer();
+  for (const seed of [payer, hub, payee]) env.gossip.announce(signedProfile(seed));
+  const local = { ...query, discovery: 'local' } as const;
+  expect((await findPaymentRoutes(env, local)).routes[0]?.path).toEqual(path);
+  await expect(findPaymentRoutes(env, { ...query, discovery: 'relay' })).rejects.toThrow('relay is unavailable');
+  await expect(findPaymentRoutes(env, query)).rejects.toThrow('profiles are unavailable');
+  env.state.eReplicas.set(`${fixture.entityId}:${signerId}`, replica);
+  await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
+  expect((await findPaymentRoutes(env, { ...local, fundingAccountId: hubId })).routes[0]?.path).toEqual(path);
+  await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
+});
+
+test('only explicit relay discovery names the payment before a separate directory refresh', async () => {
+  const env = createEmptyEnv('payment-discovery-reader', 1);
+  env.gossip = createGossipLayer();
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'payment-discovery-test' });
+  const requests = () => relay.store.debugEvents.filter(event => event.event === 'gossip_request');
+  try {
+    const peer = startP2P(env, {
+      relayUrls: [`ws://127.0.0.1:${relay.server.port}/`], signerId: '1', gossipPollMs: 60_000,
+    });
+    if (!peer) throw new Error('TEST_PAYMENT_P2P_MISSING');
+    for (let attempt = 0; attempt < 400 && requests().length === 0; attempt += 1) await Bun.sleep(5);
+    expect(requests().length).toBeGreaterThan(0);
+    const source = signedProfile(payer);
+    await peer.admitSharedProfiles([source]);
+    for (const profile of [source, signedProfile(hub), signedProfile(payee)]) {
+      expect(storeVerifiedGossipProfile(relay.store, profile)).toBe(true);
+    }
+    const local = () => findPaymentRoutes(env, { ...query, discovery: 'local' });
+    const viaRelay = () => findPaymentRoutes(env, { ...query, discovery: 'relay' });
+    const initial = requests().length;
+    await expect(local()).rejects.toThrow('no payment route');
+    expect((await viaRelay()).routes[0]?.path).toEqual(path);
+    expect(requests().slice(initial)).toMatchObject([{
+      details: {
+        idCount: 0, returnedProfiles: 2,
+        routeTo: { source: query.sourceEntityId, target: query.targetEntityId },
+      },
+    }]);
+
+    // The warm graph still quotes until the explicit relay read receives a newer signed profile.
+    expect(storeVerifiedGossipProfile(relay.store, signedProfile(payee, 1_000n, 2))).toBe(true);
+    expect((await local()).routes[0]?.path).toEqual(path);
+    await expect(viaRelay()).rejects.toThrow('no payment route');
+    await expect(local()).rejects.toThrow('no payment route');
+    expect(storeVerifiedGossipProfile(relay.store, signedProfile(payee, 100_000n, 3))).toBe(true);
+    expect(await peer.refreshProfileDirectory()).toBe(true);
+    expect(requests().length).toBe(initial + 3);
+    expect(requests().at(-1)?.details).toMatchObject({
+      set: 'default', limit: 256, idCount: 0, routeTo: null, returnedProfiles: 3,
+    });
+    expect((await local()).routes[0]?.path).toEqual(path);
+    const burst = Array.from({ length: 17 }, () => peer.refreshProfileDirectory());
+    expect(await Promise.all(burst)).toEqual([...Array(16).fill(true), false]);
+    const interrupted = peer.refreshProfileDirectory();
+    await stopP2PAndWait(env);
+    expect(await interrupted).toBe(false);
+    expect(await peer.refreshProfileDirectory()).toBe(false);
+    expect((await local()).routes[0]?.path).toEqual(path);
+  } finally {
+    await stopP2PAndWait(env);
+    relay.close();
+  }
+});

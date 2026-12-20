@@ -16,7 +16,7 @@ import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } f
 import { requestRuntimeLoopWake } from '../../../runtime/mempool/input-queue';
 import { canonicalizeProfile, parseProfile, type Profile } from '../../../entity/profile';
 import { RuntimeWsClient } from './ws-client';
-import { canonicalizeRuntimeWsAudience, directRuntimeWsAudience } from './ws-protocol';
+import { canonicalizeRuntimeWsAudience, directRuntimeWsAudience, makeMessageId } from './ws-protocol';
 import { buildLocalEntityProfile } from './gossip/helper';
 import { extractEntityId } from '../../../protocol/identity';
 import { buildEntityProfileDescriptor } from '../../../entity/profile/profile-descriptor';
@@ -364,6 +364,8 @@ const HUB_PROFILE_HEARTBEAT_MS = 15_000;
 const USER_PROFILE_HEARTBEAT_MS = 3_600_000;
 const GOSSIP_FETCH_RETRY_DELAYS_MS = [40, 80, 160];
 const GOSSIP_ROUTE_FETCH_RETRY_DELAYS_MS = [60, 120, 240];
+const MAX_PENDING_PROFILE_PAGES = 16;
+const PROFILE_PAGE_TIMEOUT_MS = 3_000;
 // Transport may receive hundreds of envelopes in one Runtime tick. Missing
 // profile discovery is external I/O, so collapse the whole tick into one
 // bounded relay request instead of creating one gossip exchange per envelope.
@@ -456,6 +458,10 @@ export class RuntimeP2P {
   private announceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingAnnounceEntities = new Set<string>();
   private profileFetches = new Map<string, Promise<boolean>>();
+  private readonly profilePageRequests = new Map<string, {
+    client: RuntimeWsClient;
+    resolve: (applied: boolean) => void;
+  }>();
   private pendingProfilePrefetchIds = new Set<string>();
   private profilePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private lastHeartbeatAnnounceAt = 0;
@@ -594,9 +600,9 @@ export class RuntimeP2P {
             this.handleGossipRequest(from, payload);
           }
         },
-        onGossipResponse: (from, payload) => {
+        onGossipResponse: (from, payload, inReplyTo) => {
           if (!this.closing && !this.closed && this.clients.includes(client)) {
-            this.handleGossipResponse(from, payload, client);
+            this.handleGossipResponse(from, payload, client, inReplyTo);
           }
         },
         onGossipAnnounce: (from, payload) => {
@@ -642,6 +648,7 @@ export class RuntimeP2P {
 
   private stopActivity(): void {
     this.shutdownController.abort();
+    for (const request of this.profilePageRequests.values()) request.resolve(false);
     this.stopPolling();
     if (this.announceTimer) {
       clearTimeout(this.announceTimer);
@@ -1126,10 +1133,32 @@ export class RuntimeP2P {
     client.sendGossipRequest(this.runtimeId, request);
   }
 
-  /**
-   * Pull the profile chains that route `source` → `target` from the relay
-   * (nothing is pushed; a runtime asks for exactly what a payment needs).
-   * Resolves true once the local graph yields at least one route.
+  /** A background seed response must never complete a user-requested page. */
+  private async requestProfilePage(payload: unknown): Promise<boolean> {
+    const client = this.getActiveClient();
+    if (!client || this.profilePageRequests.size >= MAX_PENDING_PROFILE_PAGES) return false;
+    const id = makeMessageId();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<boolean>(resolve => {
+        this.profilePageRequests.set(id, { client, resolve });
+        timeout = setTimeout(() => resolve(false), PROFILE_PAGE_TIMEOUT_MS);
+        if (!client.sendGossipRequest(this.runtimeId, payload, id)) resolve(false);
+      });
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      this.profilePageRequests.delete(id);
+    }
+  }
+
+  /** One recipient-independent page. Empty ids keep it outside the seed sync cursor. */
+  refreshProfileDirectory(): Promise<boolean> {
+    return this.requestProfilePage({ set: 'default', ids: [], limit: 256 } satisfies GossipProfileBatchRequest);
+  }
+
+  /** Explicit relay discovery waits for one verified page, even on a warm graph.
+   * The caller then checks paths against its own committed first-hop capacity.
+   * Default discovery retains the existing local-first search and bounded retries.
    */
   async ensureRoutes(
     source: string,
@@ -1137,6 +1166,7 @@ export class RuntimeP2P {
     amount: bigint = 1n,
     tokenId: number = 1,
     maxRoutes: number = DEFAULT_GOSSIP_ROUTE_TO_ROUTES,
+    discovery: 'missing' | 'relay' = 'missing',
   ): Promise<boolean> {
     if (this.closing || this.closed) return false;
     const normalizedSource = normalizeId(source);
@@ -1146,8 +1176,9 @@ export class RuntimeP2P {
       const routes = await this.env.gossip.getNetworkGraph().findPaths(normalizedSource, normalizedTarget, amount, tokenId);
       return routes.length > 0;
     };
-    if (await hasRoute()) return true;
-    const key = `route:${normalizedSource}>${normalizedTarget}:${tokenId}`;
+    if (discovery === 'missing' && await hasRoute()) return true;
+    const routeKey = `route:${normalizedSource}>${normalizedTarget}:${tokenId}`;
+    const key = discovery === 'relay' ? `${routeKey}:relay:${amount}:${maxRoutes}` : routeKey;
     const inFlight = this.profileFetches.get(key);
     if (inFlight) return inFlight;
     const fetch = (async () => {
@@ -1158,10 +1189,12 @@ export class RuntimeP2P {
         amount,
         maxRoutes: Math.min(MAX_GOSSIP_ROUTE_TO_ROUTES, Math.max(1, Math.floor(maxRoutes))),
       };
+      const payload = { routeTo: encodeRouteToRequest(routeTo) };
+      if (discovery === 'relay') return this.requestProfilePage(payload);
       for (const waitMs of GOSSIP_ROUTE_FETCH_RETRY_DELAYS_MS) {
         const client = this.getActiveClient();
         if (!client) return false;
-        client.sendGossipRequest(this.runtimeId, { routeTo: encodeRouteToRequest(routeTo) });
+        client.sendGossipRequest(this.runtimeId, payload);
         if (!(await this.waitForActiveDelay(waitMs))) return false;
         if (await hasRoute()) return true;
       }
@@ -1886,11 +1919,13 @@ export class RuntimeP2P {
     return selectProfileBatch(allProfiles, request, DEFAULT_GOSSIP_BATCH_LIMIT);
   }
 
-  private handleGossipResponse(from: string, payload: unknown, client?: RuntimeWsClient) {
+  private handleGossipResponse(from: string, payload: unknown, client?: RuntimeWsClient, inReplyTo?: string) {
+    const pending = inReplyTo ? this.profilePageRequests.get(inReplyTo) : undefined;
     const decoded = decodeGossipPayload(payload);
     this.applyIncomingJurisdictions(from, decoded.jurisdictions);
     this.applyIncomingProfiles(from, decoded.profiles)
       .then(() => {
+        if (pending && pending.client === client) pending.resolve(true);
         if (decoded.cursor === undefined || !client || this.closing || this.closed) return;
         // The cursor belongs to this relay session, not to the Runtime. A relay
         // restart or an explicit full refresh may legitimately rewind it; a
@@ -1905,6 +1940,7 @@ export class RuntimeP2P {
         }
       })
       .catch(err => {
+        if (pending && pending.client === client) pending.resolve(false);
         this.env.warn('network', 'P2P_APPLY_PROFILES_ERROR', { error: err.message });
       });
   }
@@ -2047,6 +2083,11 @@ export class RuntimeP2P {
     kind: 'relay' | 'direct',
     key: string,
   ): void {
+    if (kind === 'relay') {
+      for (const request of this.profilePageRequests.values()) {
+        if (request.client === client) request.resolve(false);
+      }
+    }
     for (const retired of Array.from(this.retiringClients.keys())) {
       const candidate = retired as RuntimeWsClient & { isTransportClosed?: () => boolean };
       if (candidate.isTransportClosed?.() === true) this.retiringClients.delete(retired);

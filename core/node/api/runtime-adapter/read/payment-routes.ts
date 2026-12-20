@@ -47,11 +47,20 @@ export const findPaymentRoutes = async (
 
   // Network refresh runs outside the committed-read lease; only the graph
   // search reads committed State, so only it holds the frame writer.
-  if (env.infrastructure?.p2p?.syncProfiles) await env.infrastructure.p2p.syncProfiles([targetEntityId]);
-  // The unavailable answer below is retryable; the caller asks again.
-  const profilesReady = await ensureGossipProfiles(env, [sourceEntityId, targetEntityId], { missIsRetried: true });
-  if (!profilesReady) {
-    throw new RuntimeAdapterError('E_INTERNAL', 'payment route profiles are unavailable', true);
+  const { discovery } = query;
+  if (discovery === 'relay') {
+    const received = await env.infrastructure?.p2p?.ensureRoutes(
+      sourceEntityId, targetEntityId, amount, tokenId, undefined, 'relay',
+    );
+    if (!received) throw new RuntimeAdapterError('E_INTERNAL', 'payment route relay is unavailable', true);
+  } else if (discovery === undefined) {
+    if (env.infrastructure?.p2p?.syncProfiles) await env.infrastructure.p2p.syncProfiles([targetEntityId]);
+    const profilesReady = await ensureGossipProfiles(env, [sourceEntityId, targetEntityId], { missIsRetried: true });
+    if (!profilesReady) {
+      throw new RuntimeAdapterError('E_INTERNAL', 'payment route profiles are unavailable', true);
+    }
+  } else if (discovery !== 'local') {
+    throw new RuntimeAdapterError('E_BAD_QUERY', 'payment route discovery must be local or relay');
   }
   const searchRoutes = () =>
     withRuntimeCommittedRead(env, async () => {
@@ -64,7 +73,7 @@ export const findPaymentRoutes = async (
         .findPaths(sourceEntityId, targetEntityId, amount, tokenId, fundingAccountId, firstHopMaxCapacity);
     });
   let routes = await searchRoutes();
-  if (routes.length === 0 && env.infrastructure?.p2p?.ensureRoutes) {
+  if (discovery === undefined && routes.length === 0 && env.infrastructure?.p2p?.ensureRoutes) {
     // Pull-only gossip: ask the relay for the profile chains that route here.
     await env.infrastructure.p2p.ensureRoutes(sourceEntityId, targetEntityId, amount, tokenId);
     routes = await searchRoutes();
