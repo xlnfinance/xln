@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
 import {
 	assertDesktopWallets,
+	desktopExecutable,
 	expandTargets,
 	parseNativeBuildOptions,
 	requiredNativeToolCommands,
@@ -12,6 +13,20 @@ import {
 } from '../../scripts/native/build-platforms';
 
 describe('native build pipeline options', () => {
+	test('a broken macOS bundle cannot fall back to the development shell', () => {
+		const root = mkdtempSync(join(tmpdir(), 'xln-missing-executable-'));
+		try {
+			const bin = join(root, 'Contents/MacOS');
+			mkdirSync(bin, { recursive: true });
+			writeFileSync(join(bin, 'Electron'), '');
+			expect(() => desktopExecutable(root)).toThrow('DESKTOP_EXECUTABLE_MISSING');
+			writeFileSync(join(bin, 'XLN'), '');
+			expect(desktopExecutable(root)).toBe(join(bin, 'XLN'));
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test('desktop rejects a standalone wallet and a different worker under the correct release name', () => {
 		const root = mkdtempSync(join(tmpdir(), 'xln-wallet-bundle-'));
 		const ui = join(root, 'ui');

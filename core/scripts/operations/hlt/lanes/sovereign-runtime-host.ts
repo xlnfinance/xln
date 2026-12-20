@@ -724,8 +724,6 @@ const handleHostDiagnostics = (request: Request, authEnv: RuntimeReplica): Respo
     const directPeers = env.infrastructure?.p2p?.getDirectPeerState() ?? [];
     result.runtimeEntityInputs += env.runtimeMempool.entityInputs.length;
     result.inFlightEntityInputs += env.infrastructure?.inFlightEntityInputs ?? 0;
-    result.pendingOutputs += env.pendingOutputs?.length ?? 0;
-    result.networkInbox += env.networkInbox?.length ?? 0;
     result.pendingNetworkOutputs += env.pendingNetworkOutputs?.length ?? 0;
     result.entityReplicas += env.state.eReplicas.size;
     result.accountReplicas += [...env.state.eReplicas.values()]
@@ -739,8 +737,6 @@ const handleHostDiagnostics = (request: Request, authEnv: RuntimeReplica): Respo
   }, {
     runtimeEntityInputs: 0,
     inFlightEntityInputs: 0,
-    pendingOutputs: 0,
-    networkInbox: 0,
     pendingNetworkOutputs: 0,
     entityReplicas: 0,
     accountReplicas: 0,

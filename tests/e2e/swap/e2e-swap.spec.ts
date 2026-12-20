@@ -228,7 +228,7 @@ test.describe('E2E Swap Flow', () => {
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       const buy = await verifyBookFill(page, info, wallet.entityId, 'ask');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      const sell = await executeBookFill(page, info, wallet.entityId, buy.hubId, 'bid', 0);
+      const sell = await executeBookFill(page, info, wallet.entityId, buy.hubId, 'bid');
       expect(sell.hubId).toBe(buy.hubId);
       expect(sell.before).toEqual(buy.after);
       expect(sell.orders.items).toHaveLength(2);

@@ -552,8 +552,10 @@ append the WAL.
   state instead of every value ever observed.
 - Non-Merkle sequences use permanent semantic keys such as
   `(runtimeHeight, outputIndex)`. Runtime outbox values are exact flat
-  MessagePack rows; the Runtime frame commits their ordered byte digest and
-  count, not references to another graph.
+  MessagePack rows, each written once at the height and position that first
+  stored it; a later frame that still holds the output lists that key. The
+  Runtime frame commits their ordered byte digest and count, not references to
+  another graph.
 - Runtime transport has no delivery ACK, receipt, or durable delivery cursor.
   Only Account bilateral consensus acknowledges financial progress. External
   publication starts after Runtime WAL fsync; after restart every still-durable

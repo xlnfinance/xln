@@ -97,7 +97,7 @@ pub fn generate_entity_proposal_id(
     if command_nonce < &BigInt::from(1_u8) {
         return Err(invalid("ENTITY_PROPOSAL_COMMAND_NONCE_INVALID"));
     }
-    let proposer = proposer.trim().to_ascii_lowercase();
+    let proposer = crate::cross_j::trim_ecmascript(proposer).to_ascii_lowercase();
     if proposer.is_empty() {
         return Err(invalid("ENTITY_PROPOSAL_PROPOSER_REQUIRED"));
     }

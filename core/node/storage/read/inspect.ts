@@ -2,7 +2,8 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import {
   KEY_FRAME,
   KEY_BOUNDED_VALUE_CHUNK,
-  KEY_RUNTIME_OUTPUT_ROW,
+  KEY_RUNTIME_OUTPUT_BODY,
+  KEY_RUNTIME_OUTPUT_INDEX,
   KEY_ENTITY_CONTEXT_PAYLOAD,
   KEY_RUNTIME_MACHINE_BRANCH,
   KEY_RUNTIME_MACHINE_LEAF,
@@ -48,10 +49,23 @@ const maxNamespaceValueBytes = (
   ...stats: ReadonlyArray<Readonly<{ maxValueBytes: number }>>
 ): number => Math.max(0, ...stats.map(value => value.maxValueBytes));
 
+/** Frame indexes plus the bodies they reference. */
+const measureRuntimeOutputBytes = async (db: RuntimeDbLike) => {
+  const [indexes, bodies] = await Promise.all([
+    measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_OUTPUT_INDEX])),
+    measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_OUTPUT_BODY])),
+  ]);
+  return {
+    count: indexes.count + bodies.count,
+    bytes: indexes.bytes + bodies.bytes,
+    maxValueBytes: Math.max(indexes.maxValueBytes, bodies.maxValueBytes),
+  };
+};
+
 const measureStorageNamespaces = (db: RuntimeDbLike) => Promise.all([
   measurePrefixBytes(db, Buffer.from([KEY_FRAME])),
   measureBoundedValueChunks(db),
-  measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_OUTPUT_ROW])),
+  measureRuntimeOutputBytes(db),
   measurePrefixBytes(db, Buffer.from([KEY_ENTITY_CONTEXT_PAYLOAD])),
   measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_MACHINE_BRANCH])),
   measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_MACHINE_LEAF])),

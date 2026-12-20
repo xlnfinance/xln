@@ -3,9 +3,11 @@ import { ethers } from 'ethers';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
 import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
+import { startWatcherFromStorageAnchor } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-anchor-start';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
 import type { RpcWatcherServices, RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
 import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { getMinimumScannedSignerJHeight } from '../../../jurisdiction/adapter/watcher';
 import { rewindValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
@@ -135,23 +137,24 @@ test('controller restart at a fresh certified anchor with no dispute starts read
   }
 });
 
+const anchorSession = (env: RpcWatcherSession['env'], replicaKeys: string[]): RpcWatcherSession => ({
+  env, generation: 1, interval: null, manualPolling: true, confirmationDepth: 0, pollMs: 1,
+  lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0, replicaScannedThrough: {} },
+  pendingBlocks: new Map(), pendingHistoryRange: null, pendingHistoryWaitKey: '',
+  pendingAnchor: { height: 42, replicaKeys }, pendingRewindReplicaKeys: [],
+  lastAuthorityAuditKey: '', boardAnchorAudits: new Map(), reserveAnchorAudits: new Map(),
+  actionNonceAudits: new Map(), debtAnchorAudits: new Map(), debtProvenanceAudits: new Set(),
+  provenValues: new Map(), lastObservedHead: -1, lastCanonicalAuditAtMs: 0,
+  transientFailures: 0, lastTransientLogAtMs: 0,
+  rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null }, maxBlocksPerPoll: 256,
+  txCounter: { value: 0, _seenLogs: { set: new Set(), order: [] } }, readWatchedErc20Tokens: async () => [],
+});
 
 test('anchor-commit poll retains only cache through its anchor and performs no authenticated history read', async () => {
   const f = setup(42, 0);
   f.chain.replacement = block42.hash;
   f.watcher.disputeReferences = { bodies: {}, arguments: {}, startBlocks: { retained: 41, future: 99 } };
-  const session: RpcWatcherSession = {
-    env: f.env, generation: 1, interval: null, manualPolling: true, confirmationDepth: 0, pollMs: 1,
-    lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0, replicaScannedThrough: {} },
-    pendingBlocks: new Map(), pendingHistoryRange: null, pendingHistoryWaitKey: '',
-    pendingAnchor: { height: 42, replicaKeys: [f.key] }, pendingRewindReplicaKeys: [],
-    lastAuthorityAuditKey: '', boardAnchorAudits: new Map(), reserveAnchorAudits: new Map(),
-    actionNonceAudits: new Map(), debtAnchorAudits: new Map(), debtProvenanceAudits: new Set(),
-    provenValues: new Map(), lastObservedHead: -1, lastCanonicalAuditAtMs: 0,
-    transientFailures: 0, lastTransientLogAtMs: 0,
-    rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null }, maxBlocksPerPoll: 256,
-    txCounter: { value: 0, _seenLogs: { set: new Set(), order: [] } }, readWatchedErc20Tokens: async () => [],
-  };
+  const session = anchorSession(f.env, [f.key]);
   try {
     await runWatcherPoll({ session, services: f.services, trace: { step: '', fromBlock: null, toBlock: null },
       isCancelled: () => false, emitDebug() {} });
@@ -161,6 +164,27 @@ test('anchor-commit poll retains only cache through its anchor and performs no a
   } finally { await f.provider.destroy(); }
 });
 
+test('a j_anchor that one Entity committed and another dropped resumes full history from the lower one', async () => {
+  const f = setup(42, 0);
+  // The second Entity stays at its base with no 'j_anchor' queued: its proposer dropped it.
+  const refused = createEntityProposalFixture('recovery-controller-refused', 1n, ['1']).createValidator('1').replica;
+  refused.state.config.jurisdiction = createJurisdictionConfig(f.watcher.name, depositoryAddress,
+    entityRegistryAddress, 'http://127.0.0.1:1', 31337);
+  const refusedKey = `${refused.entityId}:${refused.signerId}`;
+  f.env.state.eReplicas.set(refusedKey, refused);
+  const session = anchorSession(f.env, [f.key, refusedKey]);
+  const events: Array<Record<string, unknown>> = [];
+  try {
+    const waiting = await startWatcherFromStorageAnchor({ session, services: f.services, watcherReplica: f.watcher,
+      safeToBlock: 42, isCancelled: () => false, isPaused: () => false,
+      emitDebug: payload => { events.push(payload); } });
+    expect(waiting).toBe(false);
+    expect(session.pendingAnchor).toBeNull();
+    expect(events).toEqual([{ event: 'j_watch_anchor_refused', height: 42, replicas: [refusedKey] }]);
+    expect(session.lastSyncedBlock).toBe(0);
+    expect(getMinimumScannedSignerJHeight(f.env, f.watcher)).toBe(0);
+  } finally { await f.provider.destroy(); }
+});
 
 test('canonical unfinalized suffix is reauthenticated before its lost cache can advance the cursor', async () => {
   const f = setup(41);

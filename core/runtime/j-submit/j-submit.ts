@@ -39,6 +39,8 @@ import {
 } from '../registration/governance-submit-state';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import { requireRuntimeMempool } from '../mempool/input-queue';
+import { waitForPromiseBeforeTimeout } from '../loop/loop-drain';
+import { haltRuntimeRequiresOperator } from '../replica/lifecycle';
 
 const jSubmitLog = createStructuredLogger('runtime.jsubmit');
 
@@ -90,11 +92,27 @@ const prioritizeJEventsQueuedAfterSubmit = (env: RuntimeReplica, beforePoll: Ent
   return newlyQueuedJEvents.length;
 };
 
-const pollSubmittedJEventsBeforeFollowups = async (env: RuntimeReplica, jAdapter: { pollNow?: () => Promise<void> }): Promise<void> => {
-  if (typeof jAdapter.pollNow !== 'function') return;
+const J_EVENT_POLL_BUDGET_MS = 1_000;
+
+// This runs under the Runtime frame writer. An RPC watcher poll first sleeps
+// through its transport cooldown, up to 30 s, and a failed poll resolves like a
+// complete one, so a returned poll does not prove a fresh view. Past the budget
+// the poll keeps running and its events reach the mempool like those of a timer
+// poll. A scenario drives the watcher by hand and waits for the whole poll.
+const pollJEvents = async (env: RuntimeReplica, jAdapter: { pollNow?: () => Promise<void> }): Promise<number> => {
+  if (typeof jAdapter.pollNow !== 'function') return 0;
   const beforePoll = captureQueuedEntityInputs(env);
-  await jAdapter.pollNow();
-  const prioritized = prioritizeJEventsQueuedAfterSubmit(env, beforePoll);
+  const poll = jAdapter.pollNow();
+  if (env.scenarioMode) await poll;
+  else if (!(await waitForPromiseBeforeTimeout(poll, J_EVENT_POLL_BUDGET_MS))) {
+    jSubmitLog.warn('j_event.poll_over_budget', { budgetMs: J_EVENT_POLL_BUDGET_MS });
+    void poll.catch(error => haltRuntimeRequiresOperator(env, error));
+  }
+  return prioritizeJEventsQueuedAfterSubmit(env, beforePoll);
+};
+
+const pollSubmittedJEventsBeforeFollowups = async (env: RuntimeReplica, jAdapter: { pollNow?: () => Promise<void> }): Promise<void> => {
+  const prioritized = await pollJEvents(env, jAdapter);
   if (prioritized > 0) {
     jSubmitLog.debug('j_event.prioritized', { prioritized });
   }
@@ -105,11 +123,7 @@ const awaitAuthenticatedJEventsBeforeSubmit = async (
   jAdapter: { pollNow?: () => Promise<void> },
 ): Promise<number> => {
   const alreadyQueued = captureQueuedEntityInputs(env).filter(hasSemanticJHistoryTx).length;
-  if (alreadyQueued > 0) return alreadyQueued;
-  if (typeof jAdapter.pollNow !== 'function') return 0;
-  const beforePoll = captureQueuedEntityInputs(env);
-  await jAdapter.pollNow();
-  return prioritizeJEventsQueuedAfterSubmit(env, beforePoll);
+  return alreadyQueued > 0 ? alreadyQueued : pollJEvents(env, jAdapter);
 };
 
 const normalizedEntityId = (value: unknown): string => String(value || '').trim().toLowerCase();

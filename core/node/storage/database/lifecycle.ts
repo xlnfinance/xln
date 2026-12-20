@@ -20,7 +20,8 @@ import {
   KEY_LIVE_ENTITY_FIELD,
   KEY_LIVE_ENTITY_LEAF,
   KEY_LIVE_REPLICA_META,
-  KEY_RUNTIME_OUTPUT_ROW,
+  KEY_RUNTIME_OUTPUT_BODY,
+  KEY_RUNTIME_OUTPUT_INDEX,
   KEY_CERTIFIED_BOARD_NODE,
   KEY_ACCOUNT_J_CLAIM_NODE,
   KEY_SNAPSHOT_ACCOUNT,
@@ -39,7 +40,6 @@ import {
   keySnapshotGraph,
   keySnapshotGraphPrefix,
   keySnapshotReplicaMetaPrefix,
-  parseRuntimeOutputRowKey,
   parseLiveBookKey,
   parseSnapshotAccountKey,
   parseSnapshotEntityKey,
@@ -50,6 +50,7 @@ import { readAccountStorageLayout } from '../schema/account-layout';
 import { readEntityStorageLayout } from '../schema/entity/layout';
 import { createSnapshotAccountGraphView, createSnapshotEntityGraphView } from './snapshot-graph-view';
 import { iterateRuntimeMachineGraphPhysicalKeys } from '../wal/runtime-machine-graph';
+import { anchorRuntimeOutputIndexes } from '../wal/outbox-payload';
 import type {
   RuntimeDbLike,
   StorageDoc,
@@ -429,7 +430,7 @@ export const maybeRotateSnapshots = async (
  */
 const WAL_HEIGHT_OWNER_FAMILIES = [
   { tag: KEY_FRAME, height: (key: Buffer): number => decodeHeight(key) },
-  { tag: KEY_RUNTIME_OUTPUT_ROW, height: (key: Buffer): number => parseRuntimeOutputRowKey(key).height },
+  { tag: KEY_RUNTIME_OUTPUT_INDEX, height: (key: Buffer): number => decodeHeight(key) },
   { tag: KEY_ENTITY_CONTEXT_PAYLOAD, height: (key: Buffer): number => decodeHeight(key) },
 ] as const;
 
@@ -444,7 +445,13 @@ export const pruneWalBeforeHeight = async (
   const onPruneBatch = async (): Promise<void> => {
     await onPersistenceBoundary?.('after-replay-prune');
   };
-  let removedBytes = 0;
+  // The oldest retained snapshot and the first frame above the cut keep their
+  // outbox: anchor both before any row below them is deleted.
+  const anchored = await anchorRuntimeOutputIndexes(
+    db,
+    [...[...retainedSnapshots].filter(height => height <= cutoff), cutoff + 1],
+  );
+  let removedBytes = -anchored.addedBytes;
   let ownerKeys: Buffer[] = [];
   const flush = async (): Promise<void> => {
     if (ownerKeys.length === 0) return;
@@ -462,6 +469,15 @@ export const pruneWalBeforeHeight = async (
     }
     await flush();
   }
+  for await (const key of iterateKeys(db, {
+    gte: Buffer.from([KEY_RUNTIME_OUTPUT_BODY]),
+    lt: Buffer.concat([Buffer.from([KEY_RUNTIME_OUTPUT_BODY]), encodeHeight(cutoff + 1)]),
+  })) {
+    if (anchored.retainedBodyKeys.has(key.toString('hex'))) continue;
+    ownerKeys.push(key);
+    if (ownerKeys.length >= BOUNDED_STORAGE_DELETE_BATCH_SIZE) await flush();
+  }
+  await flush();
   return removedBytes;
 };
 

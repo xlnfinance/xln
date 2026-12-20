@@ -64,12 +64,6 @@ describe('runtime snapshot codec', () => {
       jInputs: [{ jurisdictionName: 'Testnet', jTxs: [] }],
       queuedAt: 120,
     };
-    env.pendingOutputs = [{
-      entityId: `0x${'11'.repeat(32)}`,
-      signerId: `0x${'22'.repeat(20)}`,
-      runtimeId: `0x${'33'.repeat(20)}`,
-      entityTxs: [],
-    }];
     env.infrastructure = {
       verifiedProfileRoutes: new Map([[
         `0x${'44'.repeat(32)}`,
@@ -108,7 +102,6 @@ describe('runtime snapshot codec', () => {
 
     expect(restored.runtimeMempool).toEqual({ runtimeTxs: [], entityInputs: [] });
     expect(restored.runtimeConfig).toEqual(env.runtimeConfig);
-    expect(restored.pendingOutputs).toEqual([]);
     // Authenticated gossip routes are a rebuildable transport cache. They are
     // deliberately excluded from the durable Runtime machine: P2P can update
     // them between frames, so persisting them would make replay depend on

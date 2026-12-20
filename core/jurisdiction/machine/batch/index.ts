@@ -44,8 +44,10 @@ export {
   assertJBatchWithinContractLimits,
   batchOpCount,
   getJBatchContractLimitIssue,
+  hasReserveToCollateralRoom,
   sanitizeOptionalDisputeArgument,
   sanitizeOptionalDisputeStarterArgumentPair,
+  scheduledBatchRoom,
 } from './limits';
 export {
   computeBatchHankoHash,
@@ -234,6 +236,7 @@ export function getDraftBatchReserveDelta(entityId: string, batch: JBatch | null
 }
 
 export {
+  draftFreeReserves,
   getOpenOutgoingDebtTotals,
   simulateDraftBatchReserveAvailability,
   type LockedOwnControlConfig,

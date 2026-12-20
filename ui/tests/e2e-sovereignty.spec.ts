@@ -115,6 +115,7 @@ test(
     await expect(page.getByTestId('watchtower-mode-local')).toHaveClass(/active/);
 
     await page.getByRole('link', { name: 'Settings' }).first().click();
+    await page.getByTestId('settings-appearance-tab').click();
     await page.getByTestId('density-desk').click();
     await page.getByRole('link', { name: 'Home' }).first().click();
     await expect(page.getByTestId('desk')).toBeVisible();
@@ -126,6 +127,7 @@ test(
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/pay/);
     await page.getByRole('link', { name: 'Settings' }).first().click();
+    await page.getByTestId('settings-appearance-tab').click();
     await page.getByTestId('density-comfort').click();
     expect(pageErrors).toEqual([]);
   },

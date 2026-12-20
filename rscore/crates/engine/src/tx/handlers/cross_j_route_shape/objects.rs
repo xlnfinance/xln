@@ -1,6 +1,6 @@
 use xln_rscore_protocol::CanonicalValue;
 
-use super::primitives::{bigint, get, integer, literal, shape, string};
+use super::primitives::{bigint, get, identity, integer, literal, shape, stack, string};
 
 pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
     let fields = shape(
@@ -15,8 +15,8 @@ pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), Stri
         &[],
         code,
     )?;
+    stack(get(fields, "jurisdiction"), &format!("{code}_JURISDICTION"))?;
     for (key, suffix) in [
-        ("jurisdiction", "JURISDICTION"),
         ("entityId", "ENTITY"),
         ("counterpartyEntityId", "COUNTERPARTY"),
     ] {
@@ -100,6 +100,10 @@ pub(super) fn close_proof(value: Option<&CanonicalValue>, code: &str) -> Result<
         string(get(fields, key), &format!("{code}_{key}"))?;
     }
     integer(get(fields, "fillRatio"), &format!("{code}_RATIO"), 0)?;
+    if matches!(get(fields, "fillRatio"), Some(CanonicalValue::Number(ratio)) if ratio.as_str().parse::<u16>().is_err())
+    {
+        return Err(format!("{code}_RATIO"));
+    }
     bigint(
         get(fields, "cumulativeSourceAmount"),
         &format!("{code}_SOURCE"),
@@ -148,7 +152,7 @@ pub(super) fn domain(value: Option<&CanonicalValue>, code: &str) -> Result<(), S
     )?;
     for (key, value) in fields {
         if key != "protocol" && key != "hashSchema" {
-            string(Some(value), &format!("{code}_{key}"))?;
+            identity(Some(value), &format!("{code}_{key}"))?;
         }
     }
     Ok(())

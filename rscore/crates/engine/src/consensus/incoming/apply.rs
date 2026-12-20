@@ -2152,6 +2152,7 @@ mod rc10_credit_tests {
         };
         let mut route = crate::cross_j_route::canonical_route(&obj(vec![
             ("orderId", text("order-1")),
+            ("makerEntityId", text(pair.left_entity.as_hex())),
             ("expiresAt", num(expiry_ms)),
             (
                 "source",

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { buildMacosDownload } from '../../scripts/release/build-macos-download.ts';
 import { collectReleaseAssets } from '../../scripts/release/build-release-manifest.ts';
 
 const VERSION = '0.1.31';
@@ -137,5 +138,58 @@ describe('release asset manifest', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe('macOS download manifest', () => {
+  const release = { version: '0.2.0', sha: 'a'.repeat(40), teamId: 'TEAMID1234' };
+  const base = 'https://github.com/xlnfinance/xln/releases/download/v0.2.0/';
+  const name = 'xln-finance-0.2.0-mac-arm64-signed-notarized.zip';
+  const url = base + name;
+  const encode = (obj: unknown) => new TextEncoder().encode(JSON.stringify(obj));
+  const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+  const zip = new Uint8Array([80, 75, 3, 4]);
+  const sha256 = hash(zip);
+  const codesignIdentity = 'Developer ID Application: xln finance (TEAMID1234)';
+  const trust = { signed: true, notarized: true, debuggable: false };
+  const proof = encode({
+    ...trust, schema: 'xln:native-release-proof', release: true, version: release.version, platform: 'macos-arm64',
+    artifact: name, teamId: release.teamId, codesignIdentity, sha256,
+  });
+  const asset = {
+    kind: 'desktop', platform: 'macos-arm64-signed-notarized', name, url, sha256, bytes: zip.length,
+    releaseProof: { ...trust, proofSha256: hash(proof), signerIdentity: codesignIdentity + ' [TEAMID1234]' },
+  };
+  const manifest = {
+    schemaVersion: 1, product: 'xln finance', distribution: { repository: 'xlnfinance/xln' },
+    version: release.version, tag: 'v0.2.0', commit: release.sha, assets: [asset],
+  };
+
+  function generate(doc = manifest, archive = zip, sidecar = proof, expected = release) {
+    const files = new Map([[base + 'release-manifest.json', encode(doc)], [url, archive], [url + '.release-proof.json', sidecar]]);
+    return buildMacosDownload(expected, async path => {
+      const file = files.get(path);
+      if (!file) throw new Error('Unexpected URL');
+      return file;
+    }, bytes => { expect(bytes).toEqual(encode(doc)); });
+  }
+
+  test('requires provenance before reading any release asset', async () => {
+    const urls: string[] = [];
+    await expect(buildMacosDownload(release, async path => {
+      urls.push(path);
+      return encode(manifest);
+    }, () => { throw new Error('unverified'); })).rejects.toThrow('unverified');
+    expect(urls).toEqual([base + 'release-manifest.json']);
+  });
+
+  test('binds the public ARM64 archive, approved revision and Apple team', async () => {
+    expect(await generate()).toEqual({ ...release, channel: 'release', arch: 'arm64', url, sha256 });
+    await expect(generate({ ...manifest, commit: 'b'.repeat(40) })).rejects.toThrow('MAC_RELEASE_MANIFEST');
+    await expect(generate({ ...manifest, assets: [asset, asset] })).rejects.toThrow('MAC_RELEASE_ASSET');
+    await expect(generate({ ...manifest, assets: [{ ...asset, url: url + '?other' }] })).rejects.toThrow('MAC_RELEASE_ASSET');
+    await expect(generate(manifest, zip, proof, { ...release, teamId: 'WRONG12345' })).rejects.toThrow('MAC_RELEASE_IDENTITY');
+    await expect(generate(manifest, zip, encode({}))).rejects.toThrow('MAC_RELEASE_PROOF');
+    await expect(generate(manifest, new Uint8Array(zip.length))).rejects.toThrow('MAC_RELEASE_ZIP');
   });
 });

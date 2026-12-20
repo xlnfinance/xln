@@ -43,7 +43,8 @@ fn word(value: u64) -> [u8; 32] {
 }
 
 fn text_hash(value: &str) -> [u8; 32] {
-    Keccak256::digest(value.trim().to_lowercase().as_bytes()).into()
+    let text = crate::cross_j::trim_ecmascript(value).to_lowercase();
+    Keccak256::digest(text.as_bytes()).into()
 }
 
 fn keccak_words(words: &[[u8; 32]]) -> [u8; 32] {
@@ -228,7 +229,7 @@ pub fn j_history_anchor_root(
     if anchor.anchor_height == 0 {
         return Err(invalid("J_HISTORY_INVALID_ANCHOR_HEIGHT"));
     }
-    if anchor.jurisdiction_ref.trim().is_empty() {
+    if crate::cross_j::trim_ecmascript(&anchor.jurisdiction_ref).is_empty() {
         return Err(invalid("J_HISTORY_INVALID_ANCHOR_JURISDICTION"));
     }
     Ok(keccak_words(&[

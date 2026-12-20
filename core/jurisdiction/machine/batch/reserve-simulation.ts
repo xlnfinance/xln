@@ -419,6 +419,25 @@ export function getOpenOutgoingDebtTotals(
   return totals;
 }
 
+/** Reserve per token that the draft leaves spendable after its own operations and the open debts; none when the draft does not fit. */
+export function draftFreeReserves(
+  entityId: string,
+  currentReserves: Map<number, bigint>,
+  batch: JBatch | null | undefined,
+  outgoingDebts: OutgoingDebts | undefined,
+): Map<number, bigint> {
+  const simulation = simulateDraftBatchReserveAvailability(
+    entityId, currentReserves, batch, getOpenOutgoingDebtTotals(outgoingDebts), outgoingDebts,
+  );
+  const free = new Map<number, bigint>();
+  if (simulation.issues.length > 0) return free;
+  for (const tokenId of simulation.reservesByToken.keys()) {
+    const amount = spendableReserve(simulation.reservesByToken, simulation.outgoingDebtByToken, tokenId);
+    if (amount > 0n) free.set(tokenId, amount);
+  }
+  return free;
+}
+
 /**
  * Mirror Depository._processBatch for the batch initiator's own reserves,
  * including the implicit flash credit. Non-initiator entities never go

@@ -164,7 +164,7 @@ export type RuntimeFrame = {
   runtimeMachineRoot?: RuntimeMachineGraphRoot;
   /** Exact Rust Account-authority restore tokens made durable by this frame. */
   accountAuthorityCheckpoints?: StorageRscoreCheckpointRef[];
-  /** Exact flat outbox rows at `(height,index)`, committed in byte order. */
+  /** Count and byte-order digest of this frame's outbox; see `wal/outbox-payload.ts` for the rows. */
   runtimeOutputCount: number;
   runtimeOutputsDigest: RuntimeOutputsDigest;
   touchedEntities: string[];

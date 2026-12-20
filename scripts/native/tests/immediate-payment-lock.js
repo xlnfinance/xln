@@ -33,7 +33,7 @@ async function runQuoteSession() {
   const atLock = {
     processing: Boolean(env.infrastructure.processingPromise),
     queuedInputs: env.runtimeMempool.entityInputs.length,
-    pendingOutputs: (env.pendingOutputs?.length ?? 0) + (env.pendingNetworkOutputs?.length ?? 0),
+    pendingOutputs: env.pendingNetworkOutputs?.length ?? 0,
     consensusPending: [...env.state.eReplicas.values()].some(replica =>
       replica.mempool.length > 0 || replica.proposal || replica.lockedFrame ||
       [...replica.state.accounts.values()].some(account => account.pendingFrame || account.mempool.length > 0)),

@@ -8,6 +8,7 @@ use xln_rscore_protocol::{
 };
 
 use crate::EntityKernelError;
+use crate::cross_j::trim_ecmascript;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalWalletBalanceRecord {
@@ -233,7 +234,7 @@ impl ExternalWalletState {
             let owner_hex = hex(owner);
             validators
                 .iter()
-                .any(|validator| validator.trim().eq_ignore_ascii_case(&owner_hex))
+                .any(|validator| trim_ecmascript(validator).eq_ignore_ascii_case(&owner_hex))
         };
         let retired_balance_keys = self
             .balances

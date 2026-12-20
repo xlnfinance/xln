@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import type { AccountCreditorEvaluation } from '../core/account/credit-policy/types';
+import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
 import { createWalletIdentity } from '../ui/tests/wallet-ui';
 import { Wallet, formatUnits } from 'ethers';
 import {
@@ -50,6 +52,7 @@ import {
   expectCrossLevelSetsOnlyPrice,
   expectCrossOrderbookReady,
   expectCrossTransfer,
+  readRebalanceConsent,
   signedRebalanceFees,
   expectDirectCrossOrderbookReady,
   expectSwapAssetRoute,
@@ -65,12 +68,61 @@ import {
   waitForCrossCloseSnapshot,
 } from './e2e-cross-j-swap-helpers-b';
 import { allowDebugIncident, expect, test, type BrowserContext } from './global-setup.mts';
+import { fundIsolatedWeth } from './utils/browser/market/isolated-weth';
 import { ensureE2EBaseline } from './utils/e2e-baseline';
 import { connectRuntimeToHubWithCredit } from './utils/e2e-connect';
 import { gotoApp } from './utils/e2e-demo-users';
 import { enqueueEntityTxs } from './utils/runtime/e2e-runtime-input';
 import { hasSilentRelayMarketSubscribe, installSilentRelayWebSocket } from './utils/e2e-silent-relay';
 import { timedStep } from './utils/e2e-timing.mts';
+
+// New wallets do not authorize paid collateral. Only these fixtures opt in.
+// The same revision check as the wallet retains the signed account's observed quotes.
+async function authorizePaidRebalance(
+  page: Page,
+  { entityId, signerId }: { entityId: string; signerId: string },
+  hubId: string,
+  credit?: { tokenId: number; amount: bigint },
+) {
+  const readPolicy = () => page.evaluate(async ({ entityId, hubId }) => {
+    const adapter = (window as Window & { __xln?: { adapter(): RuntimeAdapterInspection | null } }).__xln?.adapter();
+    if (!adapter) throw new Error('CROSS_J_WALLET_ADAPTER_MISSING');
+    return adapter.read<AccountCreditorEvaluation>(`entity/${entityId}/account-credit-policy`, { accountId: hubId });
+  }, { entityId, hubId });
+  const before = await readPolicy();
+  const usdCreditLimitMinor = credit ? 100_000_000_000n : before.usdCreditLimitMinor;
+  expect(usdCreditLimitMinor).not.toBeNull();
+  const tokenHardLimits = Object.fromEntries(before.tokens.flatMap(token =>
+    token.hardLimitMinor === null ? [] : [[token.tokenId, token.hardLimitMinor]],
+  ));
+  await enqueueEntityTxs(page, entityId, signerId, [
+    {
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: hubId, usdCreditLimitMinor, tokenHardLimits, maxRebalanceFeeBps: 50,
+        expectedPolicyFingerprint: before.policyFingerprint,
+        ...(before.maxQuoteAgeMs === null ? {} : { maxQuoteAgeMs: before.maxQuoteAgeMs }),
+      },
+    },
+    ...(credit ? [{ type: 'extendCredit', data: { counterpartyEntityId: hubId, ...credit } }] : []),
+  ]);
+  await expect.poll(async () => {
+    await flushRuntime(page, 2);
+    const updated = await readPolicy();
+    const token = credit && updated.tokens.find(row => row.tokenId === credit.tokenId);
+    return {
+      limit: updated.usdCreditLimitMinor,
+      feeBps: updated.maxRebalanceFeeBps,
+      granted: token?.peerCreditLimitMinor,
+      // The WETH faucet needs an actual fresh quote for the whole amount.
+      priced: credit?.tokenId !== WETH || (token?.availableReceiveMinor ?? 0n) >= credit.amount,
+    };
+  }, { timeout: 30_000, message: 'paid collateral and priced credit must be committed before funding' })
+    .toEqual({ limit: usdCreditLimitMinor, feeBps: 50, granted: credit?.amount, priced: true });
+  const consent = await readRebalanceConsent(page, { entityId, signerId }, hubId, credit?.tokenId ?? USDC);
+  expect(consent.maxRebalanceFeeBps).toBe(50);
+  return consent;
+}
 
 test.describe('E2E Cross-J Swap Isolated Flow', () => {
   test.setTimeout(360_000);
@@ -434,17 +486,14 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       );
       await expect(page.getByTestId('cross-order-row')).toHaveCount(0, { timeout: 15_000 });
 
-      await enqueueEntityTxs(page, target.entityId, target.signerId, [
-        {
-          type: 'extendCredit',
-          data: {
-            counterpartyEntityId: targetHub.entityId,
-            tokenId: USDC,
-            amount: tokenAmount(USDC, 100_000n),
-          },
-        },
-      ]);
-      await flushRuntime(page, 8);
+      // The 26 WETH faucet and the 25 WETH order both exceed the opening
+      // $50k budget. Authorize only this pair after the 300 USDC full fill.
+      const sourceConsent = await authorizePaidRebalance(page, source, hubId, {
+        tokenId: WETH, amount: tokenAmount(WETH, 26n),
+      });
+      const targetConsent = await authorizePaidRebalance(page, target, targetHub.entityId, {
+        tokenId: USDC, amount: tokenAmount(USDC, 100_000n),
+      });
       const wethUsdcBook = await readHubPairSnapshot(page, sourceHubProfile, wethUsdcCrossPair!.pairId);
       const bestBidSize = BigInt(wethUsdcBook.bids[0]?.size ?? 0);
       expect(bestBidSize, 'the MM best bid must have executable WETH liquidity').toBeGreaterThan(0n);
@@ -608,11 +657,10 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           target: true,
         });
       const [sourceFees, targetFees] = await Promise.all([
-        signedRebalanceFees(page, source.entityId, hubId, partialSourceBefore, partialSourceAfter, WETH),
-        signedRebalanceFees(page, target.entityId, targetHub.entityId, partialTargetBefore, partialTargetAfter, USDC),
+        signedRebalanceFees(page, sourceConsent, partialSourceBefore, partialSourceAfter),
+        signedRebalanceFees(page, targetConsent, partialTargetBefore, partialTargetAfter),
       ]);
       // The fee for the faucet's 26 WETH commits before the order or while it is open.
-      expect(sourceFees.length, 'at most one rebalance fee on the source leg').toBeLessThanOrEqual(1);
       expect(targetFees, 'exactly one rebalance fee on the target leg').toHaveLength(1);
       expect(targetFees[0]!, 'partial target signed rebalance fee').toBeGreaterThan(0n);
       expectCrossTransfer(
@@ -794,12 +842,17 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       expect(policySnapshot.jurisdiction).toMatch(/tron|rpc2/i);
       expect(BigInt(policySnapshot.policy?.r2cRequestSoftLimit || '0')).toBe(DEFAULT_USDC_REBALANCE_SOFT_LIMIT);
 
+      const consent = await authorizePaidRebalance(page, target, targetHub.entityId);
       await timedStep('cross_j_tron_rebalance.faucet_usdc_over_soft_limit', () =>
         faucetOffchain(page, primaryHubApiBaseUrl, target.entityId, targetHub.entityId, USDC, '700'),
       );
       const secured = await timedStep('cross_j_tron_rebalance.wait_secured', () =>
         waitForRebalanceSecured(page, target, targetHub.entityId, USDC),
       );
+      const fees = await signedRebalanceFees(page, consent, policySnapshot, secured);
+      expect(fees, 'one authorized Tron collateral request must be committed').toHaveLength(1);
+      expect(fees[0]!).toBeGreaterThan(0n);
+      expect(fees[0]! * 10_000n).toBeLessThan(tokenAmount(USDC, 700n) * 50n);
       expect(
         BigInt(secured.collateral),
         `Tron USDC collateral must be positive: ${JSON.stringify(secured)}`,
@@ -856,7 +909,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         connectRuntimeToHubWithCredit(page, source, hubId, '10000', SWAP_TOKENS),
       );
       await timedStep('cross_j_auto_setup.faucet_source_weth', () =>
-        faucetOffchain(page, primaryHubApiBaseUrl, source.entityId, hubId, WETH, '1'),
+        fundIsolatedWeth(page, source, hubId, 1n),
       );
       await timedStep('cross_j_auto_setup.wait_source_weth', () =>
         waitForOutCapAtLeast(page, source.entityId, hubId, WETH, 1n * 10n ** 16n),
@@ -900,7 +953,8 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       });
 
       const expectedTargetAmount = 24_900_000n;
-      const openingCredit = 10_000_000_000n;
+      // H1 on the target network is opened at wallet boot. Only the source uses the explicit 10k fixture.
+      const openingCredit = tokenAmount(USDC, 50_000n);
       const readTargetCredit = () =>
         page.evaluate(
           ({ entityId, hubId, tokenId }) => {
@@ -1088,7 +1142,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         ensureDirectHubAccount(page, target, targetHub.entityId, SWAP_TOKENS, 150_000),
       );
       await timedStep('cross_j_wrong_side.faucet_source_weth', () =>
-        faucetOffchain(page, primaryHubApiBaseUrl, source.entityId, hubId, WETH, '1'),
+        fundIsolatedWeth(page, source, hubId, 1n),
       );
       await timedStep('cross_j_wrong_side.wait_source_weth', () =>
         waitForOutCapAtLeast(page, source.entityId, hubId, WETH, 1n * 10n ** 16n),
@@ -1349,8 +1403,9 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           ),
         ]);
 
+        // Pre-fund both 1 WETH tranches and the hub's payouts to Bob before any order.
+        await fundIsolatedWeth(alicePage, alice, hubId, 2n, [{ page: bobPage, entityId: bob.entityId }]);
         await Promise.all([
-          faucetOffchain(alicePage, primaryHubApiBaseUrl, alice.entityId, hubId, WETH, '1'),
           faucetOffchain(alicePage, primaryHubApiBaseUrl, alice.entityId, hubId, USDT, '100'),
           faucetOffchain(bobPage, primaryHubApiBaseUrl, bobRpc2.entityId, targetHubId, USDC, '200'),
           faucetOffchain(bobPage, primaryHubApiBaseUrl, bobRpc2.entityId, targetHubId, USDT, '100'),
@@ -1508,10 +1563,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           waitForCrossOffersCleared(bobPage, bob, hubId, 'Bob reverse', { orderId: bobReverseOrderId }),
         ]);
 
-        await Promise.all([
-          faucetOffchain(alicePage, primaryHubApiBaseUrl, alice.entityId, hubId, WETH, '1'),
-          faucetOffchain(bobPage, primaryHubApiBaseUrl, bobRpc2.entityId, targetHubId, USDC, '100'),
-        ]);
+        await faucetOffchain(bobPage, primaryHubApiBaseUrl, bobRpc2.entityId, targetHubId, USDC, '100');
         await Promise.all([
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, WETH, tokenAmount(WETH, 6n) / 100n),
           waitForOutCapAtLeast(bobPage, bobRpc2.entityId, targetHubId, USDC, tokenAmount(USDC, 75n)),

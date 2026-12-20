@@ -155,7 +155,6 @@ pub fn assert_propose_accounts_now_matches_state(
     tx: &ProposeAccountsNow,
 ) -> Result<(), ProposeAccountsNowError> {
     let leader = active_validator_id
-        .map(str::trim)
         .filter(|leader| !leader.is_empty())
         .ok_or(ProposeAccountsNowError::ProposerMismatch)?;
     if leader.to_lowercase() != tx.proposer_signer_id.to_lowercase() {

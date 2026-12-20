@@ -138,9 +138,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
   }
   env.state.height = 0;
   env.runtimeMempool = { runtimeTxs: [], entityInputs: [] };
-  env.pendingOutputs = [];
   env.pendingNetworkOutputs = [];
-  env.networkInbox = [];
   clearRuntimeFrameEvents(env);
   env.gossip = createGossipLayer();
 

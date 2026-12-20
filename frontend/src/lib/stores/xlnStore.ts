@@ -1597,6 +1597,7 @@ const routeRuntimeInput = async (
       const currentEnv = getEnv();
       submittedRuntimeEnv = currentEnv ? (unwrapLiveRuntimeEnv(currentEnv) ?? currentEnv) : runtimeEnv;
     } else {
+      xln.validateRuntimeInputAdmission(runtimeEnv, input);
       xln.enqueueRuntimeInput(runtimeEnv, input);
       await progress.accepted(Number(runtimeEnv.state.height || 0));
     }
@@ -1751,6 +1752,7 @@ export async function dispatchRuntimeInputToRuntimeEnv(env: RuntimeReplica, inpu
   }
   assertLocalRuntimeInputIngressOpen(runtimeEnv);
   const submittedAfterHeight = Math.max(0, Math.floor(Number(runtimeEnv.state.height || 0)));
+  xln.validateRuntimeInputAdmission(runtimeEnv, input);
   xln.enqueueRuntimeInput(runtimeEnv, input);
   await drainLocalRuntimeInput(xln, runtimeEnv, input, submittedAfterHeight);
   publishLocalRuntimeEnvIfActive(runtimeEnv);

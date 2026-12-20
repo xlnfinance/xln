@@ -1,4 +1,5 @@
-import { UINT256_MAX } from './boundary/integer-ranges';
+import { UINT256_MAX, UINT768_MAX } from './boundary/integer-ranges';
+import { isWellFormed } from './crypto/keccak-text';
 
 export const requireBoundaryRecord = (
   value: unknown,
@@ -79,8 +80,10 @@ export const requireBoundaryUint = (
   return Number(integer);
 };
 
+// A lone surrogate has no UTF-8 encoding: msgpackr writes it as bytes the Rust
+// engine refuses to decode, so the two engines would split on one string.
 export const requireString = (value: unknown, code: string): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(code);
+  if (typeof value !== 'string' || value.length === 0 || !isWellFormed(value)) throw new Error(code);
   return value;
 };
 
@@ -150,10 +153,17 @@ export const validateStorageSafeValue = (
   code: string,
   ancestors: object[] = [],
 ): void => {
-  if (
-    value === null || value === undefined ||
-    typeof value === 'string' || typeof value === 'boolean' || typeof value === 'bigint'
-  ) return;
+  if (value === null || value === undefined || typeof value === 'boolean') return;
+  // Both engines must read back what either one stores: text needs a UTF-8
+  // encoding, and no protocol integer is wider than Uint768.
+  if (typeof value === 'string') {
+    if (!isWellFormed(value)) throw new Error(code);
+    return;
+  }
+  if (typeof value === 'bigint') {
+    if (value > UINT768_MAX || value < -UINT768_MAX) throw new Error(code);
+    return;
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(code);
     return;
@@ -179,6 +189,7 @@ export const validateStorageSafeValue = (
   }
   const record = requireBoundaryRecord(value, code);
   for (const [key, entry] of Object.entries(record)) {
+    if (!isWellFormed(key)) throw new Error(code);
     validateStorageSafeValue(entry, `${code}_${key}`, nextAncestors);
   }
 };

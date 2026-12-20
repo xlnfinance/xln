@@ -243,6 +243,7 @@ async function runParallelScenarios(mode: string, workersArg?: number, setName?:
     return entry;
   });
   const scenarios = entries.map(entry => entry.id);
+  if (new Set(scenarios).size !== scenarios.length) throw new Error(`DUPLICATE_SCENARIO_IN_SET:${set}`);
   if (scenarios.length === 0) {
     console.error('No scenarios configured for parallel run');
     return 1;
@@ -384,7 +385,15 @@ async function runParallelScenarios(mode: string, workersArg?: number, setName?:
   }
   const totalMs = Date.now() - startedAt;
 
-  const ordered = scenarios.map(name => results.find(r => r.scenario === name)).filter(Boolean) as ParallelResult[];
+  const byName = new Map(results.map(result => [result.scenario, result]));
+  if (results.length !== scenarios.length || byName.size !== results.length) {
+    throw new Error(`SCENARIO_RESULTS_INCOMPLETE:expected=${scenarios.length}:received=${results.length}:unique=${byName.size}`);
+  }
+  const ordered = scenarios.map(name => {
+    const result = byName.get(name);
+    if (!result) throw new Error(`SCENARIO_RESULT_MISSING:${name}`);
+    return result;
+  });
   const failed = ordered.filter(r => r.status === 'failed');
 
   console.log('\n' + '='.repeat(72));

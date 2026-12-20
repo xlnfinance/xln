@@ -55,6 +55,7 @@ use crate::{
 };
 
 pub use decode::decode_local_entity_financial_tx;
+pub use htlc_payment::htlc_payment_description_valid;
 pub use types::AccountEnvelopeMutation;
 pub use types::LocalAccountFinancialView;
 pub(crate) use types::PrepareDisputeEntityTx;

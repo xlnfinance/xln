@@ -164,8 +164,8 @@ const fatalIncidentRoutes = [
           "captureBrowserError('svelte_error', error);",
         ],
       ],
-      ['ui/src/main.tsx', ["import { mountWallet } from './bootstrap';", "mountWallet('react');"]],
-      ['ui/ui2/entry.tsx', ["import { mountWallet } from '../src/bootstrap';", "mountWallet('ledger',"]],
+      ['ui/src/main.tsx', ["import { mountWallet } from './bootstrap';", 'mountWallet();']],
+      ['ui/ui2/entry.tsx', ["import { mountWallet } from '../src/bootstrap';", "mountWallet('/ui2/');"]],
       [
         'ui/src/bootstrap.tsx',
         [

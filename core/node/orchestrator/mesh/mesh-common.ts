@@ -99,8 +99,6 @@ export const deriveMarketMakerEntityId = (
  */
 export const hasLocalRuntimeWork = (env: RuntimeReplica): boolean => {
   if (env.infrastructure?.processingPromise) return true;
-  if (env.pendingOutputs?.length) return true;
-  if (env.networkInbox?.length) return true;
   const mempool = env.runtimeMempool;
   if (mempool.entityInputs.length) return true;
   if (mempool.runtimeTxs.length) return true;

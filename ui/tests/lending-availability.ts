@@ -67,9 +67,7 @@ const readSnapshot = (page: Page, ownerId: string) =>
         runtimeEntityInputs: env.runtimeMempool.entityInputs.length,
         runtimeTxs: env.runtimeMempool.runtimeTxs.length,
         runtimeJInputs: env.runtimeMempool.jInputs?.length ?? 0,
-        pendingOutputs: env.pendingOutputs?.length ?? 0,
         pendingNetworkOutputs: env.pendingNetworkOutputs?.length ?? 0,
-        networkInbox: env.networkInbox?.length ?? 0,
         pendingCommittedJOutbox: env.infrastructure.pendingCommittedJOutbox?.length ?? 0,
         entityMempool: entities.reduce((sum, replica) => sum + replica.mempool.length, 0),
         entityCandidates: entities.filter(replica => replica.proposal || replica.lockedFrame || replica.candidate)

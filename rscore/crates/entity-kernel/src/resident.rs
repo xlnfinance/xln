@@ -342,10 +342,11 @@ fn commit_book_stage(
                     let route = obj_field(admission, "route")?;
                     let source = obj_field(route, "source")?;
                     let hub = text_field(source, "counterpartyEntityId")?;
-                    if !hub.trim().eq_ignore_ascii_case(&local_hub) {
+                    if !crate::cross_j::trim_ecmascript(hub).eq_ignore_ascii_case(&local_hub) {
                         return None;
                     }
-                    let user = text_field(source, "entityId")?.trim().to_ascii_lowercase();
+                    let user = text_field(source, "entityId")?;
+                    let user = crate::cross_j::trim_ecmascript(user).to_ascii_lowercase();
                     kernel.state.known_accounts.contains(&user).then_some(user)
                 })
                 .collect::<BTreeSet<_>>()
@@ -1919,6 +1920,19 @@ fn schedule_committed_account_work(
         )?;
     }
     Ok(())
+}
+
+/// A refused peer frame names its own input, so only that input is dropped.
+fn inbound_transition_error(error: EntityKernelError) -> ResidentEntityError {
+    match error {
+        EntityKernelError::RejectedInboundFrame { position, detail } => {
+            ResidentEntityError::InboundAdmissionRejected {
+                row_index: position,
+                detail,
+            }
+        }
+        error => ResidentEntityError::Entity(error),
+    }
 }
 
 fn ordered_commits(
@@ -4380,7 +4394,8 @@ fn apply_resident_entity_round_core_attempt(
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
                         context,
-                    )?;
+                    )
+                    .map_err(inbound_transition_error)?;
                     base_transition_pending = false;
                     let mut evidence_mutations = unsafe_effects.envelope_mutations;
                     evidence_mutations.append(&mut next.account_envelope_mutations);
@@ -4447,7 +4462,8 @@ fn apply_resident_entity_round_core_attempt(
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
                         context,
-                    )?;
+                    )
+                    .map_err(inbound_transition_error)?;
                     ordered_events.append(&mut next.local_events);
                     ordered_hashes.append(&mut next.local_hashes_to_sign);
                     entity_apply_micros =

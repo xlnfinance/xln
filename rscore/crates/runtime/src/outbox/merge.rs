@@ -348,8 +348,9 @@ pub(crate) fn merge_rows(outputs: Vec<Value>) -> Result<Vec<Value>, String> {
             }
         }
     }
-    if merged.len() > crate::storage::native::MAX_OUTPUT_ROWS {
-        return Err(invalid("CAPACITY_EXCEEDED"));
-    }
+    // One slot per target and kind: a Hub with that many offline peers
+    // reaches any fixed count organically. The outputs are committed, so
+    // they are retained whatever their number. Backpressure applies where new
+    // local work is admitted (`ResidentRuntimeService::admit_local_entity_inputs`).
     Ok(merged)
 }

@@ -20,7 +20,8 @@ const requireSwapOffers = (account: AccountState): NonNullable<AccountState['swa
   return account.swapOffers;
 };
 
-const validateOfferCapacityLimits = (account: AccountState, tx: SwapOfferTx): string | null => {
+/** Why this Account has no free place for one more offer, or null. */
+export const validateOfferCapacityLimits = (account: AccountState, tx: SwapOfferTx): string | null => {
   const { offerId, crossJurisdiction } = tx.data;
   if (!isCanonicalOfferId(offerId)) return SWAP_OFFER_ID_REJECTION;
   const swapOffers = requireSwapOffers(account);

@@ -1284,7 +1284,6 @@ describe('production startup wiring', () => {
     expect(p2pNode).toContain("env.infrastructure.operatorStatus !== 'HALTED_REQUIRES_OPERATOR'");
     expect(p2pNode).toContain('env.state.eReplicas.has(`${entityId}:${signerId}`)');
     expect(p2pNode).not.toContain('createLocalDeliveryHandler(');
-    expect(p2pNode).not.toContain('env.networkInbox.push(routedInput)');
     const hubTransport = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
     const directInput = extractSourceBlock(
       hubTransport,

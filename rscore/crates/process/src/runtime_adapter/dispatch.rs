@@ -65,6 +65,7 @@ pub fn dispatch(
                     .map(RuntimeEntityInput::decode)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|e| format!("E_BAD_QUERY:{e}"))?;
+            service.admit_local_entity_inputs(&inputs)?;
             let sequence = marker.sequence;
             let report = service
                 .process_adapter_entity_inputs(inputs, marker)

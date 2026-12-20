@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MacDownload from '#lib/install/MacDownload.svelte';
   import { onDestroy, onMount } from 'svelte';
   import {
     ArrowDown,
@@ -73,7 +74,7 @@
   <title>Install xln finance</title>
   <meta
     name="description"
-    content="Download xln for desktop, mobile, Chrome extension, or CLI/server — or open immediately in your browser with clear security tradeoffs."
+    content="Check app availability, compare wallet options — or open immediately in your browser with clear security tradeoffs."
   />
 </svelte:head>
 
@@ -156,7 +157,7 @@
       </aside>
 
       {#each nativeChannels as channel}
-        <article class="bento-card" data-testid={`install-channel-${channel.id}`}>
+        <article class="bento-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
           <div class="card-top">
             <div class="icon" aria-hidden="true">
               {#if channel.id === 'desktop'}<Laptop size={19} />{/if}
@@ -176,17 +177,21 @@
           </dl>
 
           <div class="card-actions">
-            <a
-              class="card-cta"
-              href={channel.href}
-              target={channel.href.startsWith('http') ? '_blank' : undefined}
-              rel="noreferrer"
-            >
-              {channel.action}
-              {#if actionIcon(channel) === 'down'}<ArrowDown size={14} />
-              {:else if actionIcon(channel) === 'upRight'}<ArrowUpRight size={14} />
-              {:else}<ArrowRight size={14} />{/if}
-            </a>
+            {#if channel.id === 'desktop'}
+              <MacDownload />
+            {:else}
+              <a
+                class="card-cta"
+                href={channel.href}
+                target={channel.href.startsWith('http') ? '_blank' : undefined}
+                rel="noreferrer"
+              >
+                {channel.action}
+                {#if actionIcon(channel) === 'down'}<ArrowDown size={14} />
+                {:else if actionIcon(channel) === 'upRight'}<ArrowUpRight size={14} />
+                {:else}<ArrowRight size={14} />{/if}
+              </a>
+            {/if}
             {#if channel.supportsQr}
               <button
                 type="button"

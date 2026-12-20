@@ -210,7 +210,7 @@ test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted',
   expect(store.missedRelayTargets.has(id)).toBe(false);
 });
 
-test('offline destinations reclaim disconnected senders without displacing a live waiter', async () => {
+test('offline destinations reclaim disconnected senders and a full table disconnects nobody', async () => {
   const store = createRelayStore(SERVER_RUNTIME_ID);
   const closed: number[] = [];
   const socket = { send: () => 1, readyState: 1, close: (code?: number) => { closed.push(code ?? 0); } };
@@ -239,11 +239,83 @@ test('offline destinations reclaim disconnected senders without displacing a liv
 
   pending.delete(target);
   pending.set('also-live', new Set([sender]));
+  store.clients.get(sender)!.waitingFor!.add('1');
   await request();
-  expect(closed).toEqual([1013]);
+  expect(closed).toEqual([]);
   expect(pending.size).toBe(10_000);
-  expect(pending.get('1')).toEqual(new Set([sender]));
-  expect(pending.has(target)).toBe(false);
+  expect(pending.has('1')).toBe(false);
+  expect(store.clients.get(sender)?.waitingFor).not.toContain('1');
+  expect(pending.get('2')).toEqual(new Set([sender]));
+  expect(pending.get(target)).toEqual(new Set([sender]));
+
+  const live = Array.from({ length: 256 }, (_, i) => 'live-' + i);
+  for (const id of live) store.clients.set(id, store.clients.get(sender)!);
+  pending.delete('also-live');
+  pending.set(target, new Set(live));
+  await request();
+  expect(closed).toEqual([]);
+  expect(pending.get(target)).toEqual(new Set(live));
+});
+
+const missedInput = (from: string, to: string) => ({
+  type: 'entity_inputs',
+  id: 'missed-input',
+  from,
+  to,
+  fromEncryptionPubKey: from === RUNTIME_A ? KEY_A : KEY_B,
+  encrypted: true,
+  payload: new Uint8Array([1]),
+});
+
+test('closing a sender removes only its outgoing waits and preserves its own waiting peers', async () => {
+  const store = createRelayStore('test');
+  const a = { readyState: 1, send: () => 1 };
+  const b = { readyState: 1, send: () => 1 };
+  const ready: RuntimeWsMessage[] = [];
+  const config = {
+    store, localRuntimeId: SERVER_RUNTIME_ID,
+    send: (_ws: unknown, raw: Uint8Array) => {
+      const message = deserializeWsMessage(raw);
+      if (message.type === 'peer_ready') ready.push(message);
+      return message.type === 'entity_inputs' ? 0 : 1;
+    },
+  };
+  await relayRoute(config, a, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await relayRoute(config, b, signedHello(RUNTIME_B, SEED_B, KEY_B, '2'));
+  await relayRoute(config, a, missedInput(RUNTIME_A, SERVER_RUNTIME_ID));
+  await relayRoute(config, b, missedInput(RUNTIME_B, SERVER_RUNTIME_ID));
+  await relayRoute(config, b, missedInput(RUNTIME_B, RUNTIME_A));
+  expect(store.missedRelayTargets.get(SERVER_RUNTIME_ID)).toEqual(new Set([RUNTIME_A, RUNTIME_B]));
+
+  expect(forgetRelaySocketRuntimeId(store, a)).toBe(RUNTIME_A);
+  expect(store.missedRelayTargets.get(SERVER_RUNTIME_ID)).toEqual(new Set([RUNTIME_B]));
+  expect(store.missedRelayTargets.get(RUNTIME_A)).toEqual(new Set([RUNTIME_B]));
+  await relayRoute(config, { ...a }, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  expect(ready).toEqual([{ type: 'peer_ready', from: RUNTIME_A, to: RUNTIME_B }]);
+  expect(store.clients.get(RUNTIME_B)?.waitingFor).toEqual(new Set([SERVER_RUNTIME_ID]));
+  forgetRelaySocketRuntimeId(store, b);
+  expect(store.missedRelayTargets.size).toBe(0);
+});
+
+test('a late close preserves waits owned by the replacement socket', async () => {
+  const store = createRelayStore('test');
+  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => 1 };
+  const old = { readyState: 1, send: () => 1 };
+  const next = { ...old };
+  await relayRoute(config, old, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await relayRoute(config, old, missedInput(RUNTIME_A, SERVER_RUNTIME_ID));
+  expect(store.missedRelayTargets.has(SERVER_RUNTIME_ID)).toBe(true);
+  const pending = relayRoute(config, old, missedInput(RUNTIME_A, RUNTIME_B));
+  old.readyState = 3;
+  await relayRoute(config, next, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await pending;
+  expect(store.missedRelayTargets.size).toBe(0);
+  await relayRoute(config, next, missedInput(RUNTIME_A, RUNTIME_B));
+  expect(forgetRelaySocketRuntimeId(store, old)).toBeNull();
+  expect(store.clients.get(RUNTIME_A)?.ws).toBe(next);
+  expect(store.missedRelayTargets.get(RUNTIME_B)).toEqual(new Set([RUNTIME_A]));
+  forgetRelaySocketRuntimeId(store, next);
+  expect(store.missedRelayTargets.size).toBe(0);
 });
 
 describe('relay-router gossip fanout', () => {
@@ -1050,7 +1122,8 @@ describe('relay-router gossip fanout', () => {
       entityId: ENTITY_B,
       txs: 1,
     });
-    expect(closedBySocket.get(wsAbuser)).toEqual([{ code: 1013, reason: 'relay-busy' }]);
+    expect(closedBySocket.get(wsAbuser) ?? []).toEqual([]);
+    expect(store.missedRelayTargets.size).toBe(256);
 
     expect(forgetRelaySocketRuntimeId(store, wsAbuser)).toBe(RUNTIME_A.toLowerCase());
     expect(store.missedRelayTargets.size).toBe(0);

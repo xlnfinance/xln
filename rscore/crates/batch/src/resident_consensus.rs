@@ -128,7 +128,8 @@ struct OutboundOutcome {
 /// report an Account's list whenever they seal it, so a wake reads deadlines
 /// without a worker round-trip and without a hook map.
 type LockDeadlines = BTreeMap<AccountId, Vec<(String, u64, u64)>>;
-type PayerRoom = BTreeMap<(TokenId, Side), BigInt>;
+/// Free places for cross-market orders, and what each payer can still lock.
+type OpeningRoom = (usize, BTreeMap<(TokenId, Side), BigInt>);
 
 /// Earliest committed HTLC timelock plus the locks due at a wake timestamp,
 /// `(accountId, lockId, timelock)` in (timelock, lockId) order.
@@ -336,28 +337,59 @@ fn is_held_leg(tx: &AccountTx, held_closes: &BTreeSet<String>) -> bool {
         || cross_j_close_order_id(tx).is_some_and(|order_id| held_closes.contains(order_id))
 }
 
+/// Cross-market orders this Account can still open beside its committed ones and those in `uncommitted`.
+fn free_opening_places<'a>(
+    account: &AccountConsensus,
+    uncommitted: impl Iterator<Item = &'a AccountTx>,
+) -> usize {
+    let coming = uncommitted
+        .filter(|tx| {
+            matches!(tx, AccountTx::CrossPullLock { data } if data.field("crossJurisdiction").is_some())
+        })
+        .count();
+    xln_rscore_engine::cross_j_free_places(account.replica()).saturating_sub(coming)
+}
+
 /// Admission saw room for these locks, but the payer may spend or revoke it before the proposal.
 /// Admission never queues a lock without a funded row, so a missing row is not that race.
 /// A signed settlement freezes every opening, and only its submission, queued behind, ends that.
 /// A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
+/// Openings commit one by one, so an earlier one, even still on its way to the peer, may take the last place.
 fn blocked_pull_ids(
     account: &AccountConsensus,
     opening: &[AccountTx],
 ) -> Result<BTreeSet<String>, BatchError> {
-    let frozen = settlement_frozen(account) || !active(account)?;
     let pending = account
         .pending()
         .map_or(&[][..], |pending| &pending.frame.txs[..]);
+    let closed = settlement_frozen(account)
+        || !active(account)?
+        || free_opening_places(account, pending.iter()) == 0;
     Ok(opening
         .iter()
         .filter_map(|tx| {
+            if let AccountTx::SwapOffer {
+                offer_id,
+                cross_jurisdiction: Some(route),
+                ..
+            } = tx
+            {
+                let CanonicalValue::String(pull_id) = route.field("sourcePull")?.field("pullId")?
+                else {
+                    return None;
+                };
+                let place = xln_rscore_engine::cross_j_offer_has_place(account.replica(), offer_id);
+                return (!place).then(|| pull_id.clone());
+            }
             let AccountTx::CrossPullLock { data } = tx else {
                 return None;
             };
             let CanonicalValue::String(pull_id) = data.field("pullId")? else {
                 return None;
             };
-            if frozen {
+            if closed
+                || xln_rscore_engine::validate_new_pull_slot(account.replica(), pull_id).is_err()
+            {
                 return Some(pull_id.clone());
             }
             let (token, amount) = cross_pull_terms(data)?;
@@ -1568,13 +1600,18 @@ impl ResidentConsensusEngine {
         })
     }
 
-    /// What each payer can still lock once everything uncommitted is taken.
+    /// Free places, and what each payer can still lock, once everything uncommitted is taken.
     pub fn cross_j_opening_room(
         &mut self,
         requests: Vec<(AccountId, BTreeSet<(TokenId, Side)>)>,
-    ) -> Result<Vec<(AccountId, PayerRoom)>, BatchError> {
+    ) -> Result<Vec<(AccountId, OpeningRoom)>, BatchError> {
         self.forest.read_head(requests, |_, account, legs| {
-            Ok(legs
+            let pending = account.pending().into_iter();
+            let uncommitted = pending
+                .flat_map(|pending| &pending.frame.txs)
+                .chain(account.mempool());
+            let places = free_opening_places(account, uncommitted);
+            let room = legs
                 .into_iter()
                 .map(|(token_id, payer)| {
                     let committed = account
@@ -1586,7 +1623,8 @@ impl ResidentConsensusEngine {
                     let room = committed - uncommitted_debit(account, token_id, payer);
                     ((token_id, payer), room)
                 })
-                .collect())
+                .collect();
+            Ok((places, room))
         })
     }
 

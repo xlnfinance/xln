@@ -15,6 +15,7 @@ import { allowBrowserIssue, allowDebugIncident, test, expect, type Browser, type
 import { safeStringify } from '../../../core/protocol/serialization';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import { formatCreditorPolicyFingerprint } from '../../../core/account/credit-policy';
 import { deriveDelta, getTokenInfo } from '../../../core/account/utils';
 import { computeBatchHankoHash, decodeJBatch } from '../../../core/jurisdiction/machine/batch';
 import { computeAccountKey } from '../../../core/jurisdiction/adapter/events/contract-codec';
@@ -483,7 +484,7 @@ async function getLocalEntity(page: Page): Promise<{ entityId: string; signerId:
 
 async function connectHub(page: Page, entityId: string, signerId: string, hubId: string) {
   await connectRuntimeToSharedHub(page, { entityId, signerId }, hubId);
-  await page.waitForTimeout(800);
+  await optIntoAutomaticCollateral(page, entityId, signerId, hubId);
 }
 
 async function connectHubWithCredit(
@@ -494,7 +495,18 @@ async function connectHubWithCredit(
   creditUsd: bigint,
 ) {
   await connectRuntimeToHubWithCredit(page, { entityId, signerId }, hubId, creditUsd.toString(), [1]);
-  await page.waitForTimeout(800);
+  // The shared helper reuses an already-open first hub. The routed fixtures need
+  // exactly 1k/10k on their USDC lanes even when onboarding already granted 50k.
+  const amount = usdcUnits(creditUsd);
+  const pair = await waitForPairIdle(page, hubId, 20_000, entityId);
+  if (BigInt(pair.inCapacity) !== amount) {
+    expect(pair.hubExposure).toBe('0');
+    await enqueueEntityTxs(page, entityId, signerId, [{
+      type: 'extendCredit', data: { counterpartyEntityId: hubId, tokenId: USDC_TOKEN_ID, amount },
+    }]);
+  }
+  await expect.poll(() => readPairState(page, hubId, entityId), { timeout: 20_000 })
+    .toMatchObject({ inCapacity: amount.toString(), pendingHeight: 0, mempoolLen: 0 });
 }
 
 
@@ -510,6 +522,36 @@ async function discoverH1H2(page: Page): Promise<{ h1: string; h2: string }> {
   return { h1: hubs.h1, h2: hubs.h2 };
 }
 
+// A soft limit alone never authorizes a fee. Opt in only on the account
+// exercised by this suite, preserving its USD ceiling, token caps and quotes.
+async function optIntoAutomaticCollateral(page: Page, entityId: string, signerId: string, hubId: string) {
+  const readPolicy = () => page.evaluate(({ entityId, signerId, hubId }) => {
+    const env = (window as RebalanceWindow).__xln?.env();
+    const replica = env?.state.eReplicas.get(`${entityId}:${signerId}`.toLowerCase());
+    if (!replica?.state.accounts.has(hubId)) throw new Error('REBALANCE_FIXTURE_ACCOUNT_MISSING');
+    return replica.state.accountCreditPolicies?.[hubId] ?? null;
+  }, { entityId, signerId, hubId });
+  const before = await readPolicy();
+  if (before?.maxRebalanceFeeBps === 50) return;
+  const tokenHardLimits = before?.tokenHardLimits;
+  await enqueueEntityTxs(page, entityId, signerId, [{
+    type: 'setAccountCreditPolicy',
+    data: {
+      counterpartyEntityId: hubId,
+      expectedPolicyFingerprint: formatCreditorPolicyFingerprint(before ?? undefined),
+      usdCreditLimitMinor: before?.usdCreditLimitMinor == null ? null : BigInt(before.usdCreditLimitMinor),
+      ...(tokenHardLimits ? {
+        tokenHardLimits: Object.fromEntries(Object.entries(tokenHardLimits).map(([id, amount]) => [id, BigInt(amount)])),
+      } : {}),
+      ...(before?.maxQuoteAgeMs === undefined ? {} : { maxQuoteAgeMs: before.maxQuoteAgeMs }),
+      maxRebalanceFeeBps: 50,
+    },
+  }]);
+  await expect.poll(readPolicy).toEqual({
+    ...(before ?? { usdCreditLimitMinor: null }), updatedAt: expect.any(Number), maxRebalanceFeeBps: 50,
+  });
+}
+
 async function setRebalancePolicy(
   page: Page,
   entityId: string,
@@ -519,6 +561,7 @@ async function setRebalancePolicy(
   hardUsd: bigint = 10_000n,
   maxFeeUsd: bigint = 20n,
 ) {
+  if (softUsd < hardUsd) await optIntoAutomaticCollateral(page, entityId, signerId, hubId);
   await enqueueEntityTxs(page, entityId, signerId, [{
     type: 'setRebalancePolicy',
     data: {

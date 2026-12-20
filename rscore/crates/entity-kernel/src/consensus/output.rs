@@ -91,7 +91,7 @@ impl LocalEntityOutput {
             return Ok(self);
         }
         if let Some(signer) = self.target_signer_id.take() {
-            let signer = signer.trim().to_ascii_lowercase();
+            let signer = crate::cross_j::trim_ecmascript(&signer).to_ascii_lowercase();
             if signer.is_empty() {
                 return Err(EntityOutputError::ProjectedTargetSignerMissing {
                     entity_id: self.entity_id,
@@ -105,7 +105,7 @@ impl LocalEntityOutput {
                 entity_id: self.entity_id,
             });
         }
-        let signer = current_signer_id.trim().to_ascii_lowercase();
+        let signer = crate::cross_j::trim_ecmascript(current_signer_id).to_ascii_lowercase();
         if signer.is_empty() {
             return Err(EntityOutputError::CurrentSignerMissing);
         }

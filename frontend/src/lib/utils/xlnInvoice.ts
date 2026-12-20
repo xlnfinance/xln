@@ -1,4 +1,5 @@
 import { parseTokenAmountInput, tokenAmountInputErrorMessage } from '../components/Entity/assets/token-amount-input';
+import { cutText } from './format';
 
 export type XlnInvoiceIntent = {
   targetEntityId: string;
@@ -53,7 +54,7 @@ const isAllowedWalletOrigin = (url: URL): boolean => {
 };
 
 const sanitizeText = (value: string | null | undefined, maxLen: number): string =>
-  String(value || '').trim().replace(/[ \n\r\t]+/g, ' ').slice(0, maxLen);
+  cutText(String(value || '').trim().replace(/[ \n\r\t]+/g, ' '), maxLen);
 
 const isEntityId = (value: string): boolean => /^0x[0-9a-fA-F]{64}$/.test(value);
 

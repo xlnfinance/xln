@@ -41,7 +41,11 @@ export const MAX_SUBMIT_FAILURE_MESSAGE_CHARS = 4_096;
 
 export const truncateSubmitFailureMessage = (value: unknown): string => {
   const message = String(value || 'unknown');
-  if (message.length <= MAX_SUBMIT_FAILURE_MESSAGE_CHARS) return message;
   const suffix = `...[truncated:${message.length}]`;
-  return message.slice(0, MAX_SUBMIT_FAILURE_MESSAGE_CHARS - suffix.length) + suffix;
+  const bounded = message.length <= MAX_SUBMIT_FAILURE_MESSAGE_CHARS
+    ? message
+    : message.slice(0, MAX_SUBMIT_FAILURE_MESSAGE_CHARS - suffix.length) + suffix;
+  // The WAL keeps UTF-8 and replay compares the stored text. Half a surrogate
+  // pair, sent by the RPC or left by the cut, would come back as U+FFFD.
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(new TextEncoder().encode(bounded));
 };

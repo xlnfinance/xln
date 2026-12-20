@@ -167,7 +167,6 @@ export const hasOnlySwapOffers = (env: RuntimeReplica): boolean => {
   const queue = requireRuntimeMempool(env);
   if (!queue.entityInputs.length || queue.runtimeTxs.length || queue.jInputs?.length ||
       env.infrastructure?.persistenceQuiescing || isJCatchupFenced(env) ||
-      env.pendingOutputs?.length || env.networkInbox?.length ||
       hasReadyCommittedJOutbox(env) || hasDueJurisdictionImport(env) ||
       (env.pendingNetworkOutputs?.length && hasDeliverableCommittedOutputs(env))) return false;
   // Each eligible row contains exactly one transaction. Never queue more
@@ -203,9 +202,7 @@ export const resolveRuntimeWorkReason = (
   ) {
     return 'future-queued-input';
   }
-  if (env.pendingOutputs?.length) return 'pending-output';
   if (hasDeliverableCommittedOutputs(env)) return 'committed-network-outbox';
-  if (env.networkInbox?.length) return 'network-inbox';
   const replicaWakes = collectReplicaMempoolWakeInputs(env);
   if (replicaWakes.entityInputs.length > 0) return 'entity-mempool';
   if (replicaWakes.accountInputs.length > 0) return 'account-mempool';

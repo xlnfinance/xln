@@ -48,5 +48,5 @@ pub use radix::{
 pub use rlp::RlpWriter;
 pub use value::{
     CanonicalNumber, CanonicalNumberError, CanonicalValue, JS_MAX_SAFE_INTEGER, ValueEncodingError,
-    encode_account_state_value, write_account_state_value,
+    encode_account_state_value, trim_ecmascript, write_account_state_value,
 };

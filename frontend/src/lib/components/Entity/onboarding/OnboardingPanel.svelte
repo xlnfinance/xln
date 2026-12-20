@@ -35,6 +35,7 @@ import { asTokenId } from "@xln/core/protocol/units";
     readOnboardingComplete,
     writeOnboardingCompleteForEntities,
   } from '../../../utils/onboarding/onboardingState';
+  import { cutText } from '../../../utils/format';
   import { normalizeEntityId } from '../../../utils/identity/entityReplica';
   import {
     getManualRecoveryTowers,
@@ -444,7 +445,7 @@ import { asTokenId } from "@xln/core/protocol/units";
   onMount(async () => {
     const suggestedName = getRuntimeSuggestedName();
     if (!displayName.trim() && suggestedName) {
-      displayName = suggestedName.slice(0, 32);
+      displayName = cutText(suggestedName, 32);
     }
 
     try {

@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import App, { type WalletPresentation } from './App';
+import App from './App';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -14,8 +14,8 @@ import './styles/liquid-glass.css';
 import '@xln/frontend/lib/wallet-shells/skin.css';
 import '../ui2/ledger.css';
 
-export function mountWallet(shell: string, presentation?: WalletPresentation, basename = import.meta.env.BASE_URL): void {
-  document.documentElement.dataset['walletShell'] = shell;
+export function mountWallet(basename = import.meta.env.BASE_URL): void {
+  document.documentElement.dataset['walletShell'] = 'react';
 
   installBrowserErrorTelemetry(() => {
     const protocol = window.location.protocol;
@@ -49,7 +49,7 @@ export function mountWallet(shell: string, presentation?: WalletPresentation, ba
   createRoot(root).render(
     <StrictMode>
       <BrowserRouter basename={basename}>
-        <App {...(presentation ? { presentation } : {})} />
+        <App />
       </BrowserRouter>
     </StrictMode>,
   );

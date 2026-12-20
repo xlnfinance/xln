@@ -6,7 +6,7 @@
  * independent frontend shells so UX can compete directly without forking core.
  */
 
-export type WalletShellId = 'react' | 'svelte' | 'ledger';
+export type WalletShellId = 'react' | 'svelte';
 
 export interface WalletRuntimeBridgeContract {
   readonly version: 1;
@@ -21,7 +21,7 @@ export interface WalletShellDescriptor {
   readonly id: WalletShellId;
   readonly name: string;
   readonly framework: 'React' | 'Svelte';
-  readonly path: '/ui/' | '/app' | '/ui2/';
+  readonly path: '/ui/' | '/app';
   readonly switchLabel: string;
   readonly role: 'flagship' | 'competing';
   readonly badge: string;
@@ -40,8 +40,8 @@ export const WALLET_RUNTIME_BRIDGE: WalletRuntimeBridgeContract = Object.freeze(
 export const WALLET_SHELLS: readonly WalletShellDescriptor[] = Object.freeze([
   Object.freeze({
     id: 'react',
-    name: 'XLN Flagship',
-    switchLabel: 'React',
+    name: 'XLN Wallet',
+    switchLabel: 'Wallet',
     framework: 'React',
     path: '/ui/',
     role: 'flagship',
@@ -51,22 +51,12 @@ export const WALLET_SHELLS: readonly WalletShellDescriptor[] = Object.freeze([
   Object.freeze({
     id: 'svelte',
     name: 'XLN Classic',
-    switchLabel: 'Svelte',
+    switchLabel: 'Classic',
     framework: 'Svelte',
     path: '/app',
     role: 'competing',
     badge: 'Competing',
     summary: 'Classic Svelte power-user shell running on the exact same Runtime, watcher, and vault storage.',
-  }),
-  Object.freeze({
-    id: 'ledger',
-    name: 'XLN Ledger',
-    switchLabel: 'Ledger',
-    framework: 'React',
-    path: '/ui2/',
-    role: 'competing',
-    badge: 'Ledger',
-    summary: 'Account balances, payment capacity and the transaction journal.',
   }),
 ]);
 

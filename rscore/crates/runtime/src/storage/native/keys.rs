@@ -3,7 +3,6 @@
 use super::NativeStorageError;
 
 pub(super) const KEY_FRAME: u8 = 0x10;
-pub(super) const KEY_RUNTIME_OUTPUT_ROW: u8 = 0x13;
 pub(super) const KEY_RUNTIME_MACHINE_LEAF: u8 = 0x16;
 pub(super) const KEY_HEAD: &[u8] = &[0x20];
 pub(super) const KEY_NATIVE_CHECKPOINT: &[u8] = &[0x39];
@@ -151,15 +150,6 @@ pub(super) fn frame_key(height: u64) -> [u8; 9] {
     key[0] = KEY_FRAME;
     key[1..].copy_from_slice(&height.to_be_bytes());
     key
-}
-
-pub(super) fn output_key(height: u64, index: usize) -> Result<[u8; 13], NativeStorageError> {
-    let index = u32::try_from(index).map_err(|_| NativeStorageError::OutputCount(index))?;
-    let mut key = [0_u8; 13];
-    key[0] = KEY_RUNTIME_OUTPUT_ROW;
-    key[1..9].copy_from_slice(&height.to_be_bytes());
-    key[9..].copy_from_slice(&index.to_be_bytes());
-    Ok(key)
 }
 
 pub(super) fn runtime_machine_leaf_prefix() -> [u8; 1] {

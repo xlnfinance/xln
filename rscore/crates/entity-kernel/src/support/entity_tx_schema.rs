@@ -28,7 +28,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "e2r",
-        "contractAddress:string amount:bigint tokenType?:integer externalTokenId?:bigint internalTokenId?:tokenId",
+        "contractAddress:string amount:bigint targetEntityId?:string tokenType?:integer externalTokenId?:bigint internalTokenId?:tokenId",
     ),
     (
         "r2c",

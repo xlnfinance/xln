@@ -4,6 +4,10 @@ import { connect, type Socket } from 'node:net';
 /** Native browser sockets and original server bytes; only an owned market stream can be paused. */
 export async function startMarketTransport(origins: string[]) {
   const allowed = new Set(origins.map(origin => new URL(origin).host));
+  // Chromium also sends background traffic through this context proxy. Refuse
+  // external destinations before DNS, keeping the stand and its local RPCs real.
+  const refusedExternal = new Set<string>();
+  const forbidden = 'HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
   const sockets = new Set<Socket>();
   const markets = new Set<Socket>();
   const errors: string[] = [];
@@ -13,6 +17,10 @@ export async function startMarketTransport(origins: string[]) {
   const target = (authority: string) => {
     const url = new URL(`http://${authority}`);
     const owned = allowed.has(authority);
+    if (!owned && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      refusedExternal.add(authority);
+      return null;
+    }
     return { host: url.hostname, port: Number(url.port || 80), owned };
   };
   const track = (socket: Socket) => {
@@ -31,15 +39,34 @@ export async function startMarketTransport(origins: string[]) {
     if (!path) throw new Error('MARKET_TRANSPORT_REQUEST_LINE_MISSING');
     const url = new URL(path, 'http://localhost');
     if (url.pathname !== '/relay' || url.searchParams.get('protocol') !== 'market') return;
-    markets.add(upstream);
-    marketConnections++;
-    if (paused) upstream.pause();
+    // Let the upgrade finish so the browser can subscribe before the hello
+    // deadline. Pause subsequent reads, never the HTTP response itself.
+    let response = Buffer.alloc(0);
+    const onUpgrade = (bytes: Buffer) => {
+      response = Buffer.concat([response, bytes]);
+      const end = response.indexOf('\r\n\r\n');
+      if (end < 0 && response.length <= 65_536) return;
+      upstream.off('data', onUpgrade);
+      if (end < 0 || !/^HTTP\/1\.[01] 101\b/.test(response.toString('latin1', 0, end))) {
+        errors.push('MARKET_TRANSPORT_UPGRADE_FAILED');
+        return;
+      }
+      markets.add(upstream);
+      marketConnections++;
+      if (paused) upstream.pause();
+    };
+    upstream.on('data', onUpgrade);
   };
   const server = createServer((incoming, outgoing) => {
     if (!incoming.url) throw new Error('MARKET_TRANSPORT_REQUEST_URL_MISSING');
     const url = new URL(incoming.url);
+    const destination = target(url.host);
+    if (!destination) {
+      outgoing.writeHead(403).end();
+      return;
+    }
     const upstream = request(
-      { ...target(url.host), path: `${url.pathname}${url.search}`, method: incoming.method, headers: incoming.headers },
+      { ...destination, path: `${url.pathname}${url.search}`, method: incoming.method, headers: incoming.headers },
       response => {
         if (!response.statusCode) throw new Error('MARKET_TRANSPORT_RESPONSE_STATUS_MISSING');
         outgoing.writeHead(response.statusCode, response.headers);
@@ -58,6 +85,10 @@ export async function startMarketTransport(origins: string[]) {
   server.on('connect', (incoming, downstream, head) => {
     if (!incoming.url) throw new Error('MARKET_TRANSPORT_CONNECT_TARGET_MISSING');
     const destination = target(incoming.url);
+    if (!destination) {
+      downstream.end(forbidden);
+      return;
+    }
     const upstream = track(connect(destination));
     let header = Buffer.alloc(0);
     const inspect = (bytes: Buffer) => {
@@ -70,8 +101,7 @@ export async function startMarketTransport(origins: string[]) {
       downstream.pipe(upstream);
     };
     upstream.pipe(downstream);
-    // Fonts and Chromium's own HTTPS connections remain encrypted passthrough;
-    // only an owned loopback tunnel can be inspected or paused.
+    // Other local services are passthrough. Only stand origins can be paused.
     if (destination.owned) downstream.on('data', inspect);
     else downstream.pipe(upstream);
     upstream.once('connect', () => {
@@ -88,6 +118,10 @@ export async function startMarketTransport(origins: string[]) {
     if (!incoming.url) throw new Error('MARKET_TRANSPORT_UPGRADE_TARGET_MISSING');
     const url = new URL(incoming.url);
     const destination = target(url.host);
+    if (!destination) {
+      downstream.end(forbidden);
+      return;
+    }
     const upstream = track(connect(destination));
     const header =
       `${incoming.method} ${url.pathname}${url.search} HTTP/${incoming.httpVersion}\r\n` +
@@ -118,7 +152,7 @@ export async function startMarketTransport(origins: string[]) {
       for (const socket of markets) socket.resume();
     },
     evidence() {
-      return { paused, marketConnections, activeMarketConnections: markets.size, errors: [...errors] };
+      return { paused, marketConnections, activeMarketConnections: markets.size, refusedExternal: [...refusedExternal], errors: [...errors] };
     },
     async close() {
       closing = true;

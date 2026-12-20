@@ -758,8 +758,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const targetClaimed = optionalBigInt(route.targetClaimed);
   const expiresAt = optionalNumber(route.expiresAt);
   const settledAt = optionalNumber(route.settledAt);
-  const error = optionalString(route.error);
-  const memo = optionalString(route.memo);
 
   if (routeHash) clone.routeHash = routeHash;
   if (bookOwnerEntityId) clone.bookOwnerEntityId = bookOwnerEntityId;
@@ -820,8 +818,8 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (targetClaimed !== undefined) clone.targetClaimed = targetClaimed;
   if (expiresAt !== undefined) clone.expiresAt = expiresAt;
   if (settledAt !== undefined) clone.settledAt = settledAt;
-  if (error) clone.error = error;
-  if (memo) clone.memo = memo;
+  if (route.error) clone.error = route.error;
+  if (route.memo) clone.memo = route.memo;
   return clone;
 }
 

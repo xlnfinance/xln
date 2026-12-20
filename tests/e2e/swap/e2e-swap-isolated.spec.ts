@@ -20,6 +20,7 @@ import { ensureE2EBaseline, type E2EHealthResponse } from '../../utils/e2e-basel
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { requireIsolatedBaseUrl } from '../../utils/runtime/e2e-isolated-env';
+import { fundIsolatedWeth } from '../../utils/browser/market/isolated-weth';
 import { timedStep } from '../../utils/e2e-timing.mts';
 
 const INIT_TIMEOUT = 30_000;
@@ -83,7 +84,7 @@ async function faucetOffchain(
   page: Page,
   entityId: string,
   hubEntityId: string,
-  tokenId: number,
+  tokenId: 1,
   amount: string,
 ): Promise<void> {
   const runtimeId = await page.evaluate(() => (window as SwapRuntimeWindow).__xln?.env()?.runtimeId);
@@ -725,10 +726,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await extendCreditToken(alicePage, hubId, 2, '10000');
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(bobPage, bob.entityId, hubId, 1, '100'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: bobPage, entityId: bob.entityId }]);
+        await faucetOffchain(bobPage, bob.entityId, hubId, 1, '100');
 
         await Promise.all([
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n),
@@ -893,10 +892,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await extendCreditToken(alicePage, hubId, 2, '10000');
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(alicePage, alice.entityId, hubId, 1, '100'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: alicePage, entityId: alice.entityId }]);
+        await faucetOffchain(alicePage, alice.entityId, hubId, 1, '100');
         await Promise.all([
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n),
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 1, wholeSwapTokenUnits(1, 75n)),
@@ -1042,10 +1039,8 @@ test.describe('E2E Swap Isolated Flow', () => {
           await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
         });
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(bobPage, bob.entityId, hubId, 1, '100'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: bobPage, entityId: bob.entityId }]);
+        await faucetOffchain(bobPage, bob.entityId, hubId, 1, '100');
 
         const aliceToken2Before = await waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n);
         const bobToken1Before = await waitForOutCapAtLeast(
@@ -1182,10 +1177,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await extendCreditToken(alicePage, hubId, 2, '10000');
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(bobPage, bob.entityId, hubId, 1, '100'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: bobPage, entityId: bob.entityId }]);
+        await faucetOffchain(bobPage, bob.entityId, hubId, 1, '100');
 
         await waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n);
         await waitForOutCapAtLeast(bobPage, bob.entityId, hubId, 1, wholeSwapTokenUnits(1, 10n));
@@ -1338,8 +1331,11 @@ test.describe('E2E Swap Isolated Flow', () => {
         await extendCreditToken(alicePage, hubId, 2, '10000');
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
 
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [
+          { page: bobPage, entityId: bob.entityId },
+          { page: carolPage, entityId: carol.entityId },
+        ]);
         await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
           faucetOffchain(bobPage, bob.entityId, hubId, 1, '100'),
           faucetOffchain(carolPage, carol.entityId, hubId, 1, '100'),
         ]);
@@ -1468,10 +1464,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await extendCreditToken(alicePage, hubId, 2, '10000');
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 2);
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(bobPage, bob.entityId, hubId, 1, '200'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: bobPage, entityId: bob.entityId }]);
+        await faucetOffchain(bobPage, bob.entityId, hubId, 1, '200');
 
         await Promise.all([
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n),
@@ -1599,10 +1593,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         await waitForTokenDeltaActive(alicePage, alice.entityId, hubId, 1);
         await waitForTokenDeltaActive(bobPage, bob.entityId, hubId, 1);
 
-        await Promise.all([
-          faucetOffchain(alicePage, alice.entityId, hubId, 2, '5'),
-          faucetOffchain(bobPage, bob.entityId, hubId, 1, '200'),
-        ]);
+        await fundIsolatedWeth(alicePage, alice, hubId, 5n, [{ page: bobPage, entityId: bob.entityId }]);
+        await faucetOffchain(bobPage, bob.entityId, hubId, 1, '200');
 
         await Promise.all([
           waitForOutCapAtLeast(alicePage, alice.entityId, hubId, 2, 1n * 10n ** 18n),

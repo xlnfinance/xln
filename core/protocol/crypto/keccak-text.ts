@@ -21,7 +21,8 @@ const toHexDigest = (digest: Uint8Array): string => {
 };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-const isWellFormed = (text: string): boolean => {
+/** False for a string with a lone surrogate, which has no UTF-8 encoding. */
+export const isWellFormed = (text: string): boolean => {
   const wellFormed = (text as { isWellFormed?: () => boolean }).isWellFormed;
   return typeof wellFormed === 'function' ? wellFormed.call(text) : !LONE_SURROGATE.test(text);
 };

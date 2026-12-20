@@ -427,7 +427,8 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     const runtimeMachine = buildDurableRuntimeMachineSnapshot(env);
     const machineGraph = prepareRuntimeMachineGraphRows(runtimeMachine);
     if (!machineGraph.root) throw new Error('TEST_RUNTIME_MACHINE_ROOT_MISSING');
-    const emptyOutputs = prepareRuntimeOutputRows(1, []).commitment;
+    const emptyOutbox = prepareRuntimeOutputRows(1, []);
+    const emptyOutputs = emptyOutbox.commitment;
     const frameBase: RuntimeFrame = {
       height: 1,
       timestamp: 1,
@@ -470,6 +471,7 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
       },
       { type: 'put', key: keyFrame(1), value: encodeBuffer(frame) },
       ...machineGraph.rows.map(row => ({ type: 'put' as const, ...row })),
+      ...emptyOutbox.rows.map(row => ({ type: 'put' as const, ...row })),
     ]);
     await first.close();
     const reopened = new Level<Buffer, Buffer>(path, { keyEncoding: 'buffer', valueEncoding: 'buffer' });

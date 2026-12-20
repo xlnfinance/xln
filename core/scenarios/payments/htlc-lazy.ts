@@ -19,8 +19,7 @@ import { getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerK
 import { bindScenarioJReplica, ensureJAdapter, createJReplica, getScenarioJAdapter, isScenarioJAdapterMissingError, resolveScenarioBoardSigner } from '../harness/boot';
 import { generateLazyEntityId } from '../../entity/factory';
 import { withDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
-import { htlcRouteConvergenceCycleBudget } from './test-economy';
-import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
+import { captureHtlcRoute, htlcRouteConvergenceCycleBudget } from './test-economy';
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
 import { calculateRequiredInboundForDesiredForward } from '../../protocol/htlc/utils';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
@@ -282,12 +281,8 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
     console.log(`\n⚡ HTLC Payment: Alice -> Hub -> Bob (USD 1,000)`);
 
     // Quote the route to get the correct sender lock amount including fees
-    const routeQuote = quoteHtlcPaymentRoute(
-      env.gossip.getProfiles(),
-      [alice.id, hub.id, bob.id],
-      USDC_TOKEN_ID,
-      paymentAmount,
-    );
+    const route = [alice.id, hub.id, bob.id];
+    const routeQuote = captureHtlcRoute(env, route, USDC_TOKEN_ID, paymentAmount);
     console.log(`   senderLockAmount = ${routeQuote.senderLockAmount}`);
 
     // Record pre-payment deltas for assertion
@@ -307,7 +302,7 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
           tokenId: USDC_TOKEN_ID,
           amount: paymentAmount,
           maxSenderDebit: routeQuote.senderLockAmount,
-          route: [alice.id, hub.id, bob.id],
+          route,
           deliveryMode: 'async',
           description: 'HTLC lazy payment A->H->B',
         }
@@ -376,15 +371,7 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
     }
     console.log('   ✅ All paybooks empty (no pending locks)');
 
-    // Check Hub fee collected (if lock-ahb asserts fees)
-    const hubFeesEarned = hubRep.state.paybook.feesEarned;
-    const htlcFee = senderGross - paymentAmount;
-    console.log(`   Hub fees earned: ${hubFeesEarned} (expected: >= ${htlcFee})`);
-    if (hubFeesEarned < htlcFee) {
-      console.log(`   ⚠️  Hub fees ${hubFeesEarned} < expected ${htlcFee}, but may be zero for lazy entity without profile`);
-    } else {
-      console.log('   ✅ Hub fee collected');
-    }
+    routeQuote.assertSettled('Lazy Alice to Bob');
 
     // ============================================================================
     // Final state

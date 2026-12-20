@@ -22,6 +22,9 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await page.getByTestId('mode-simple').click();
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' });
   await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await page.getByTestId('settings-appearance-tab').click();
+  await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: info.outputPath('appearance.png'), animations: 'disabled' });
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toHaveText('$100.00');

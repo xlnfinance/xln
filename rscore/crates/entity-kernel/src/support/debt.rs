@@ -289,7 +289,7 @@ fn event_location(metadata: &JEventMetadata) -> (u64, String) {
 }
 
 fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
+    crate::cross_j::trim_ecmascript(value).to_ascii_lowercase()
 }
 
 fn checked_nonnegative(value: i64, field: &str) -> Result<u64, EntityKernelError> {

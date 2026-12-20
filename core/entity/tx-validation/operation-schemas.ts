@@ -22,7 +22,9 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   },
   e2r: {
     required: { contractAddress: 'string', amount: 'bigint' },
-    optional: { tokenType: 'integer', externalTokenId: 'bigint', internalTokenId: 'tokenId' },
+    optional: {
+      targetEntityId: 'string', tokenType: 'integer', externalTokenId: 'bigint', internalTokenId: 'tokenId',
+    },
   },
   r2c: {
     required: { counterpartyId: 'string', tokenId: 'tokenId', amount: 'bigint' },

@@ -17,6 +17,7 @@ import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { earliestDerivedDeadline } from '../../entity/scheduler/derived-deadlines';
 
 import { deriveDelta, isLeftEntity } from '../../account/utils';
+import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import {
   createRecoveryNetwork,
   recoveryReplica,
@@ -31,6 +32,17 @@ const proveOfflinePayment = async (network: Awaited<ReturnType<typeof createReco
   const { alice, hub, actors, route } = network;
   const client = network.clients[0];
   if (!client) throw new Error('HTLC_RECOVERY_ALICE_SOCKET_MISSING');
+  const checkPayment = (expected: bigint, label: string) => {
+    const a = recoveryReplica(alice).state.accounts.get(hub.id);
+    const h = recoveryReplica(hub).state.accounts.get(alice.id);
+    assert(a && h && !a.pendingFrame && !h.pendingFrame && a.currentHeight === h.currentHeight,
+      `${label} both peers committed the same Account height`);
+    const aliceDelta = a.state.deltas.get(1)?.offdelta;
+    const hubDelta = h.state.deltas.get(1)?.offdelta;
+    assert(aliceDelta === expected && hubDelta === expected,
+      `${label} Alice=${aliceDelta} Hub=${hubDelta} expected offdelta=${expected}`);
+  };
+  checkPayment(0n, 'Before disconnect');
   route.setReady(false);
   await pumpRecoveryActors([], () => !client.canDeliver(), 'Hub offline');
   const before = recoveryReplica(hub).state.height;
@@ -66,6 +78,7 @@ const proveOfflinePayment = async (network: Awaited<ReturnType<typeof createReco
     },
     'deferred payment committed',
   );
+  checkPayment(deriveTransferOffdeltaChange(isLeftEntity(alice.id, hub.id), 1n), 'Recovered direct payment');
   const delta = recoveryReplica(hub).state.accounts.get(alice.id)?.state.deltas.get(1);
   if (!delta) throw new Error('HTLC_RECOVERY_PAYMENT_DELTA_MISSING');
   assert(
@@ -102,6 +115,7 @@ const proveOfflinePayment = async (network: Awaited<ReturnType<typeof createReco
       }),
     'exact net-zero refund',
   );
+  checkPayment(0n, 'Direct refund');
 };
 
 export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<RuntimeReplica> {

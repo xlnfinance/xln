@@ -280,8 +280,6 @@ describe('runtime recovery tower', () => {
       ...(env.infrastructure ?? {}),
       maxEntityInputsPerFrame: 123,
     };
-    env.pendingOutputs = [{ entityId, signerId: runtimeId, runtimeId, entityTxs: [] }];
-    env.networkInbox = [{ entityId, signerId: runtimeId, runtimeId, entityTxs: [] }];
     const bundle = buildRuntimeRecoveryBundle(env, {
       frames: await readCheckpointFrames(env),
       signers: [
@@ -331,10 +329,6 @@ describe('runtime recovery tower', () => {
     expect(requireEntityEncryptionPrivateKey(restoredEnv, entityId)).toBe(
       requireEntityEncryptionPrivateKey(env, entityId),
     );
-    expect(env.pendingOutputs).toHaveLength(1);
-    expect(env.networkInbox).toHaveLength(1);
-    expect(restoredEnv.pendingOutputs).toEqual([]);
-    expect(restoredEnv.networkInbox).toEqual([]);
   });
 
   test('a live restore rejecting the signed tip frame leaves no database open', async () => {

@@ -7,7 +7,7 @@ import { computeEntityAccountValueHash } from '../../../entity/consensus/state-r
 import { executeCrontab, initCrontab, SENT_BATCH_STALE_MS } from '../../../entity/scheduler';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { createEmptyBatch, type JBatch } from '../../../jurisdiction/machine/batch';
+import { batchAddReserveToReserve, createEmptyBatch, initJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
 import { getRebalanceAccountIds } from '../../../entity/consensus/account/work-index';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
@@ -297,6 +297,62 @@ test('amount priority funds a later larger request first when one token reserve 
   expect(pairs).toEqual([{ entity: largeUserId, amount: 600n }]);
   expect(state.accounts.get(largeUserId)?.shadow.rebalance.submittedAtByToken.get(tokenId)).toBeGreaterThan(0);
   expect(state.accounts.get(smallUserId)?.shadow.rebalance.submittedAtByToken.has(tokenId)).toBe(false);
+});
+
+// [transfers in the draft, amount of each, recovered batch, request, deposit, executes, broadcast]
+test.each([
+  [48, 1n, false, true, 400n, 1, true],
+  [49, 1n, false, true, 400n, 0, true],
+  [50, 1n, false, true, 0n, 0, true],
+  [50, 1n, false, false, 0n, 0, false],
+  [1, 900n, false, true, 100n, 1, true],
+  [1, 1_000n, false, true, 0n, 1, true],
+  [0, 0n, true, true, 0n, 1, true],
+])('beside %s transfers of %s in the draft (recovered %s, request %s) the hub deposits %s', async (
+  queued, spent, recovered, request, deposit, executed, broadcast,
+) => {
+  const requesterId = `0x${'f5'.repeat(32)}`;
+  const readyId = `0x${'f6'.repeat(32)}`;
+  const requester = makeAccount(entityId, requesterId, jurisdiction);
+  requester.state.requestedRebalance = requester.state.requestedRebalance.updated(1, 400n);
+  requester.state.requestedRebalanceFeeState = requester.state.requestedRebalanceFeeState.updated(1, {
+    requestId: 'request', feeTokenId: 1, feePaidUpfront: 10n ** 30n, requestedAmount: 400n,
+    policyVersion: 1, requestedAt: 1, requestedByLeft: false,
+  });
+  requester.state.deltas = requester.state.deltas.updated(1, { ...requester.state.deltas.get(1)!, offdelta: -400n });
+  const ready = makeAccount(entityId, readyId, jurisdiction);
+  ready.state.settlementWorkspace = {
+    workspaceHash: `0x${'ab'.repeat(32)}`, ops: [{ type: 'c2r', tokenId: 1, amount: 1n }], rightHanko: '0x12',
+    lastModifiedByLeft: true, executorIsLeft: true, status: 'ready_to_submit', revision: 1, createdAt: 1, lastUpdatedAt: 1,
+  } as typeof ready.state.settlementWorkspace;
+  const env = createEmptyEnv('hub-rebalance-full-draft');
+  env.scenarioMode = true;
+  env.quietRuntimeLogs = true;
+  const state = makeHubState(1_000_000, 0);
+  state.reserves.set(1, 1_000n);
+  state.jBatchState = initJBatch();
+  for (let index = 0; index < queued; index += 1) {
+    batchAddReserveToReserve(state.jBatchState, `0x${'77'.repeat(32)}`, 1, spent);
+  }
+  // It leaves first and may spend the same reserve, so nothing is drafted beside it.
+  if (recovered) state.jBatchState.recoveryBatches = [{ ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: `0x${'77'.repeat(32)}`, tokenId: 1, amount: 900n }] }];
+  state.accounts = request ? state.accounts.updated(requesterId, requester).updated(readyId, ready) : state.accounts;
+  openWritableEntityAccounts(state);
+  state.crontabState = initCrontab();
+  for (const task of state.crontabState.tasks.values()) task.lastRun = 0;
+  const replica = { entityId, signerId, mempool: [], isProposer: true, state } as EntityReplica;
+  env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
+
+  const outputs = await executeCrontab(env, replica, state.crontabState, {
+    manualBroadcastInInput: false, accountChanges: new Set(),
+  });
+
+  const count = (type: string): number => outputs.flatMap(output => output.entityTxs ?? []).filter(tx => tx.type === type).length;
+  const pairs = state.jBatchState?.batch.reserveToCollateral.flatMap(operation => operation.pairs) ?? [];
+  expect(pairs).toEqual(deposit > 0n ? [{ entity: requesterId, amount: deposit }] : []);
+  if (request) expect(state.accounts.get(requesterId)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(deposit > 0n);
+  expect(count('settle_execute')).toBe(executed);
+  expect(count('j_broadcast'), 'work that found no room needs the draft to leave').toBe(broadcast ? 1 : 0);
 });
 
 test('a paid old-terms request is fulfilled after the hub increases its current fees', async () => {

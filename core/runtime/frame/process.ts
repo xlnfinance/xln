@@ -75,17 +75,6 @@ const collectRuntimeIngress = async (
   profile: RuntimeProcessProfile,
   deps: RuntimeProcessDeps,
 ): Promise<RuntimeIngressDecision> => {
-  const ingressTimestamp = env.scenarioMode ? (env.state.timestamp ?? 0) : getWallClockMs();
-  if (env.pendingOutputs?.length) {
-    enqueueRuntimeContinuation(env, env.pendingOutputs, undefined, undefined, ingressTimestamp);
-    env.pendingOutputs = [];
-  }
-  if (env.networkInbox?.length) {
-    enqueueRuntimeContinuation(env, env.networkInbox, undefined, undefined, ingressTimestamp);
-    env.networkInbox = [];
-  }
-  profile.mark('ingressQueues');
-
   await materializePendingJurisdictionImportResults(env, runtimeTx => {
     enqueueRuntimeContinuation(
       env,

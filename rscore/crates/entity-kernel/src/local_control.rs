@@ -4,6 +4,7 @@ use sha3::{Digest, Keccak256};
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
+use crate::cross_j::trim_ecmascript;
 use crate::j_batch::{
     EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, MAX_R2C_PAIRS,
     MAX_R2C_PAIRS_TOTAL, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
@@ -154,6 +155,8 @@ pub struct ControlBoardProposal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct E2r {
+    /// Whose reserve the deposit credits; `None` is this Entity.
+    pub target_entity: Option<[u8; 32]>,
     pub contract_text: String,
     pub contract_address: [u8; 20],
     pub token_type: u8,
@@ -292,6 +295,18 @@ fn render_hex(bytes: &[u8]) -> String {
 fn decode_e2r(
     entries: &[(String, CanonicalValue)],
 ) -> Result<LocalEntityControlTx, EntityKernelError> {
+    let target_entity = optional_string(entries, "targetEntityId", "e2r")?
+        .filter(|target| !target.is_empty())
+        .map(|target| {
+            let canonical = trim_ecmascript(&target).to_ascii_lowercase();
+            let id = fixed_hex::<32>(&canonical, "e2r", "targetEntityId")?;
+            // The contract reads a zero recipient as the sender, so it is refused.
+            if id == [0; 32] {
+                return Err(invalid("e2r", "targetEntityId:ZERO"));
+            }
+            Ok(id)
+        })
+        .transpose()?;
     let contract = string(entries, "contractAddress", "e2r")?;
     let contract_address = fixed_hex::<20>(&contract, "e2r", "contractAddress")?;
     if contract_address.iter().all(|byte| *byte == 0) {
@@ -305,6 +320,7 @@ fn decode_e2r(
         .map_err(|_| invalid("e2r", "tokenType:UINT8"))?;
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
+        target_entity,
         contract_text: contract,
         contract_address,
         token_type,
@@ -645,9 +661,8 @@ pub fn decode_local_entity_control_tx(
                 u32::try_from(safe_u64(spread_entries, name, kind, 0)?)
                     .map_err(|_| invalid(kind, format!("{name}:UINT32")))
             };
-            let quote_authority = string(entries, "usdQuoteAuthorityEntityId", kind)?
-                .trim()
-                .to_ascii_lowercase();
+            let quote_authority = string(entries, "usdQuoteAuthorityEntityId", kind)?;
+            let quote_authority = trim_ecmascript(&quote_authority).to_ascii_lowercase();
             fixed_hex::<32>(&quote_authority, kind, "usdQuoteAuthorityEntityId")?;
             let min_trade_size = match field(entries, "minTradeSize") {
                 Some(CanonicalValue::BigInt(value)) => value.clone(),
@@ -723,7 +738,7 @@ pub fn decode_local_entity_control_tx(
 }
 
 fn normalized_name(raw: Option<&str>, entity_id: &str) -> String {
-    if let Some(name) = raw.map(str::trim).filter(|name| !name.is_empty()) {
+    if let Some(name) = raw.map(trim_ecmascript).filter(|name| !name.is_empty()) {
         return name.to_string();
     }
     let suffix = entity_id
@@ -986,7 +1001,7 @@ fn apply_set_hub_config(
         None => previous_version,
     };
     let hub_name = optional_string(entries, "hubName", "setHubConfig")?
-        .map(|name| name.trim().to_string())
+        .map(|name| trim_ecmascript(&name).to_string())
         .filter(|name| !name.is_empty())
         .or_else(|| match previous_hub_field(previous, "hubName") {
             Some(CanonicalValue::String(name)) => Some(name.clone()),
@@ -1263,6 +1278,21 @@ pub(crate) fn queue_reserve_to_collateral(
     token_id: u64,
     amount: U256,
 ) -> Result<(), EntityKernelError> {
+    if try_queue_reserve_to_collateral(state, receiving_entity, counterparty, token_id, amount)? {
+        Ok(())
+    } else {
+        Err(invalid("r2c", "INSUFFICIENT_RESERVE"))
+    }
+}
+
+/// Returns false and leaves the draft alone when the reserve does not cover it together with this deposit.
+pub(crate) fn try_queue_reserve_to_collateral(
+    state: &mut EntityStateSlice,
+    receiving_entity: [u8; 32],
+    counterparty: [u8; 32],
+    token_id: u64,
+    amount: U256,
+) -> Result<bool, EntityKernelError> {
     let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
     if receiving_entity == counterparty {
         return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
@@ -1306,11 +1336,13 @@ pub(crate) fn queue_reserve_to_collateral(
             }],
         });
     }
-    require_draft_reserves(state, &candidate, "r2c")?;
+    if !reserves_cover_draft(state, &candidate, "r2c")? {
+        return Ok(false);
+    }
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
     batch.batch = candidate;
     batch.note_draft_work();
-    Ok(())
+    Ok(true)
 }
 
 fn require_room(batch: &JBatch, kind: &'static str) -> Result<(), EntityKernelError> {
@@ -1325,7 +1357,10 @@ fn apply_e2r(
     tx: E2r,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<(), EntityKernelError> {
-    let entity = fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?;
+    let entity = match tx.target_entity {
+        Some(target) => target,
+        None => fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?,
+    };
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
     require_room(&batch.batch, "e2r")?;
     batch
@@ -1519,6 +1554,18 @@ fn require_draft_reserves(
     batch: &JBatch,
     kind: &'static str,
 ) -> Result<(), EntityKernelError> {
+    if reserves_cover_draft(state, batch, kind)? {
+        Ok(())
+    } else {
+        Err(invalid(kind, "INSUFFICIENT_RESERVE"))
+    }
+}
+
+fn reserves_cover_draft(
+    state: &EntityStateSlice,
+    batch: &JBatch,
+    kind: &'static str,
+) -> Result<bool, EntityKernelError> {
     let entity_id = fixed_hex(&state.entity_id, kind, "entityId")?;
     let simulation = crate::j_batch::simulate_draft_batch_reserve_availability(
         entity_id,
@@ -1526,11 +1573,7 @@ fn require_draft_reserves(
         batch,
         state.out_debts_by_token.as_ref(),
     )?;
-    if simulation.issues.is_empty() {
-        Ok(())
-    } else {
-        Err(invalid(kind, "INSUFFICIENT_RESERVE"))
-    }
+    Ok(simulation.issues.is_empty())
 }
 
 fn depository_hash(
@@ -1797,7 +1840,7 @@ fn apply_propose(
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityTx>, EntityKernelError> {
     let authority = governance_authority(authority)?;
-    let proposer = tx.proposer.trim().to_ascii_lowercase();
+    let proposer = trim_ecmascript(&tx.proposer).to_ascii_lowercase();
     let proposer_power = authority
         .config
         .shares
@@ -1876,7 +1919,7 @@ fn apply_vote(
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityTx>, EntityKernelError> {
     let authority = governance_authority(authority)?;
-    let voter = tx.voter.trim().to_ascii_lowercase();
+    let voter = trim_ecmascript(&tx.voter).to_ascii_lowercase();
     if !authority.config.shares.contains_key(&voter) {
         return Err(invalid(
             "vote",
@@ -2260,7 +2303,7 @@ pub(crate) fn apply_control_with_paybook(
                 return Ok(result);
             }
             events.push(EntityFrameEvent::Text {
-                validator_id: from.trim().to_lowercase(),
+                validator_id: trim_ecmascript(&from).to_lowercase(),
                 message,
             });
         }
@@ -2985,6 +3028,46 @@ mod tests {
     }
 
     #[test]
+    fn e2r_credits_the_named_recipient_and_refuses_an_invalid_one() {
+        let decoded = |target: &str| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::E2r,
+                object(vec![
+                    (
+                        "contractAddress",
+                        CanonicalValue::String(format!("0x{}", "22".repeat(20))),
+                    ),
+                    ("targetEntityId", CanonicalValue::String(target.into())),
+                    ("amount", CanonicalValue::BigInt(7.into())),
+                ]),
+            )
+            .expect("tx");
+            decode_local_entity_control_tx(&tx)
+        };
+        let credited = |target: &str| {
+            let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+            apply_local_entity_control_tx(
+                &mut state,
+                decoded(target).expect("decode").expect("control"),
+                &mut Vec::new(),
+                &authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("apply");
+            let batch = state.j_batch_state.expect("batch").batch;
+            batch.external_token_to_reserve[0].entity
+        };
+        let recipient = format!("0x{}", "ab".repeat(32));
+        assert_eq!(credited(&recipient), [0xab; 32]);
+        assert_eq!(credited(&format!(" 0x{} ", "AB".repeat(32))), [0xab; 32]);
+        assert_eq!(credited(""), [0x11; 32]);
+        assert!(decoded(" ").is_err());
+        assert!(decoded("0xab").is_err());
+        assert!(decoded(&format!("0x{}", "00".repeat(32))).is_err());
+    }
+
+    #[test]
     fn reserve_admission_simulates_entire_draft_and_preserves_prior_on_reject() {
         let entity = format!("0x{}", "11".repeat(32));
         let mut state = EntityStateSlice::empty(entity, 1);
@@ -3354,8 +3437,32 @@ mod tests {
         for peer in 0..50 {
             send(peer).expect("room");
         }
-        let error = send(50).expect_err("the 51st operation");
-        assert!(error.to_string().contains("J_BATCH_LIMIT_EXCEEDED"));
+        let refused = |error: EntityKernelError, expected: &str| {
+            matches!(
+                error.into_user_reject(),
+                EntityKernelError::RejectedEntityTx { kind, detail }
+                    if kind == expected && detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
+            )
+        };
+        assert!(refused(send(50).expect_err("the 51st operation"), "r2r"));
+        let deposit = LocalEntityControlTx::E2r(E2r {
+            target_entity: None,
+            contract_text: format!("0x{}", "22".repeat(20)),
+            contract_address: [0x22; 20],
+            token_type: 0,
+            external_token_id: U256::zero(),
+            internal_token_id: U256::zero(),
+            amount: U256::one(),
+        });
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            deposit,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(refused(error.expect_err("the 51st operation"), "e2r"));
         // New work never changes the status of a sent batch.
         let status = state.j_batch_state.as_ref().map(|batch| batch.status);
         assert_eq!(status, Some(JBatchStatus::Sent));

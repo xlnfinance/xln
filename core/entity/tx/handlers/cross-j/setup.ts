@@ -42,6 +42,9 @@ import {
   isCrossJurisdictionBookRiskRejection,
 } from '../../../../extensions/cross-j/orderbook';
 import { getPullLockAdmissionError } from '../../../../account/tx/handlers/settlement/pull';
+import type { SwapOfferTx } from '../../../../account/tx/handlers/swap/offer/admission';
+import { prepareSwapOfferAmounts } from '../../../../account/tx/handlers/swap/offer/quantization';
+import { isCanonicalOfferId, SWAP_OFFER_ID_REJECTION } from '../../../../books/swap/swap-keys';
 import { queuedTokenDebit } from '../account/orderbook/same/pass';
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
@@ -157,6 +160,8 @@ const prepareRawCrossJurisdictionIntent = (
     throw rejectFailure('CROSS_J_RAW_PREPARE_STATUS_INVALID', `CROSS_J_RAW_PREPARE_STATUS_INVALID:${route.orderId}:${route.status}`);
   }
   assertCrossJurisdictionRouteTokensKnown(route);
+  const refusal = permanentOfferRefusal(route);
+  if (refusal) throw rejectFailure('CROSS_J_RAW_PREPARE_OFFER_INVALID', `CROSS_J_RAW_PREPARE_OFFER_INVALID:${refusal}`);
   if (isCrossJurisdictionRouteExpired(route, deterministicEntityTimestamp(state, env))) {
     addMessage(state, `❌ Cross-j prepare ${route.orderId} expired`);
     return { newState: state, outputs };
@@ -409,6 +414,35 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
   }, options, true);
 };
 
+/** The exact offer that the source Account receives beside its lock. */
+const sourceOfferTerms = (route: CrossJurisdictionSwapRoute): SwapOfferTx['data'] => ({
+  offerId: route.orderId,
+  giveTokenId: route.source.tokenId,
+  giveTokenDecimals: getTokenInfo(route.source.tokenId).decimals,
+  giveAmount: route.source.amount,
+  wantTokenId: route.target.tokenId,
+  wantTokenDecimals: getTokenInfo(route.target.tokenId).decimals,
+  wantAmount: route.target.amount,
+  // Cross-j settlement has no independent Account fee debit. Bind the
+  // source offer to the exact target amount instead of inheriting the
+  // same-j fee budget semantics.
+  maxFee: 0n,
+  minNetReceive: route.target.amount,
+  ...(route.priceTicks !== undefined ? { priceTicks: route.priceTicks } : {}),
+  timeInForce: 0,
+  crossJurisdiction: cloneCrossJurisdictionRoute(route),
+});
+
+/** Why no Account ever accepts this order, whatever its state. Asked before the intent is stored. */
+const permanentOfferRefusal = (route: CrossJurisdictionSwapRoute): string | null => {
+  if (!isCanonicalOfferId(route.orderId)) return SWAP_OFFER_ID_REJECTION;
+  if (normalizeEntityRef(route.makerEntityId) !== normalizeEntityRef(route.source.entityId)) {
+    return 'Cross-j swap maker must be the source user';
+  }
+  const amounts = prepareSwapOfferAmounts({ type: 'swap_offer', data: sourceOfferTerms(route) });
+  return amounts.ok ? null : amounts.message;
+};
+
 const buildSourceRegistrationTxs = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
@@ -438,23 +472,7 @@ const buildSourceRegistrationTxs = (
       accountId,
       tx: {
         type: 'swap_offer',
-        data: {
-          offerId: route.orderId,
-          giveTokenId: route.source.tokenId,
-          giveTokenDecimals: getTokenInfo(route.source.tokenId).decimals,
-          giveAmount: route.source.amount,
-          wantTokenId: route.target.tokenId,
-          wantTokenDecimals: getTokenInfo(route.target.tokenId).decimals,
-          wantAmount: route.target.amount,
-          // Cross-j settlement has no independent Account fee debit. Bind the
-          // source offer to the exact target amount instead of inheriting the
-          // same-j fee budget semantics.
-          maxFee: 0n,
-          minNetReceive: route.target.amount,
-          ...(route.priceTicks !== undefined ? { priceTicks: route.priceTicks } : {}),
-          timeInForce: 0,
-          crossJurisdiction: cloneCrossJurisdictionRoute(route),
-        },
+        data: sourceOfferTerms(route),
       },
     },
   ];

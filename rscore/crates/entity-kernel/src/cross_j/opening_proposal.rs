@@ -59,7 +59,7 @@ struct SiblingBinding {
 }
 
 fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
+    super::trim_ecmascript(value).to_ascii_lowercase()
 }
 
 fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
@@ -73,10 +73,11 @@ fn nested_text<'a>(value: &'a CanonicalValue, parent: &str, name: &str) -> Optio
     text(value.field(parent)?, name)
 }
 
+/// Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 fn required_order_id(value: &CanonicalValue) -> Result<String, CrossJOpeningSelectionError> {
-    let order_id = normalized(text(value, "orderId").unwrap_or_default());
+    let order_id = text(value, "orderId").unwrap_or_default();
     (!order_id.is_empty())
-        .then_some(order_id)
+        .then(|| order_id.to_string())
         .ok_or(CrossJOpeningSelectionError::OrderIdRequired)
 }
 
@@ -201,7 +202,7 @@ fn cross_j_legs(
             _ => close.and_then(|order_id| routes?.get(order_id)),
         };
         let is_opening = opening.is_some();
-        let (Some(order_id), Some(route)) = (opening.or(close.map(normalized)), route) else {
+        let (Some(order_id), Some(route)) = (opening.or(close.map(str::to_string)), route) else {
             continue;
         };
         let sibling = sibling_binding(entity_id, &order_id, route)?;
@@ -357,9 +358,8 @@ pub fn select_cross_j_opening_proposal(
             .iter()
             .filter_map(cross_j_close_order_id)
             .filter(|order_id| {
-                let order_id = normalized(order_id);
-                legs.iter().any(|legs| legs.closes.contains(&order_id))
-                    && !closes.contains(&order_id)
+                legs.iter().any(|legs| legs.closes.contains(*order_id))
+                    && !closes.contains(*order_id)
             })
             .map(str::to_string)
             .collect(),
@@ -439,15 +439,35 @@ mod tests {
             (
                 "source",
                 object([
-                    ("entityId", string("source-user")),
-                    ("counterpartyEntityId", string("source-hub")),
+                    (
+                        "entityId",
+                        string(
+                            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                        ),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        string(
+                            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                        ),
+                    ),
                 ]),
             ),
             (
                 "target",
                 object([
-                    ("entityId", string("target-hub")),
-                    ("counterpartyEntityId", string("target-user")),
+                    (
+                        "entityId",
+                        string(
+                            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                        ),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        string(
+                            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                        ),
+                    ),
                 ]),
             ),
         ])
@@ -522,7 +542,12 @@ mod tests {
     #[test]
     fn ordinary_mempool_needs_no_sibling_view() {
         assert_eq!(
-            select("source-user", "source-hub", &[ordinary()], &[]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &[ordinary()],
+                &[]
+            ),
             Ok(CrossJOpeningProposalSelection::Ordinary)
         );
     }
@@ -538,14 +563,19 @@ mod tests {
             pull("a"),
         ];
         let sibling = sibling(
-            "target-user",
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
-            "target-hub",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             vec![pull("b"), pull("a")],
             None,
         );
         assert_eq!(
-            select("source-user", "source-hub", &local, &[sibling]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &local,
+                &[sibling]
+            ),
             Ok(CrossJOpeningProposalSelection::Selected(vec![
                 pull("a"),
                 offer("a"),
@@ -557,14 +587,19 @@ mod tests {
     #[test]
     fn missing_reciprocal_leg_waits() {
         let view = sibling(
-            "target-user",
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
-            "target-hub",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             vec![pull("other")],
             None,
         );
         assert_eq!(
-            select("source-user", "source-hub", &[pull("a")], &[view]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &[pull("a")],
+                &[view]
+            ),
             Ok(CrossJOpeningProposalSelection::Wait {
                 held_closes: BTreeSet::new()
             })
@@ -575,14 +610,19 @@ mod tests {
     fn pending_opening_freezes_exact_existing_cohort() {
         let local = vec![pull("b"), offer("a"), pull("a"), offer("b")];
         let view = sibling(
-            "target-user",
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
-            "target-hub",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             vec![pull("later")],
             Some(vec![pull("a"), pull("b")]),
         );
         assert_eq!(
-            select("source-user", "source-hub", &local, &[view]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &local,
+                &[view]
+            ),
             Ok(CrossJOpeningProposalSelection::Selected(local))
         );
     }
@@ -590,14 +630,19 @@ mod tests {
     #[test]
     fn pending_opening_with_unavailable_member_waits() {
         let view = sibling(
-            "target-user",
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
-            "target-hub",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             vec![],
             Some(vec![pull("a"), pull("b")]),
         );
         assert_eq!(
-            select("source-user", "source-hub", &[pull("a")], &[view]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &[pull("a")],
+                &[view]
+            ),
             Ok(CrossJOpeningProposalSelection::Wait {
                 held_closes: BTreeSet::new()
             })
@@ -608,32 +653,32 @@ mod tests {
     fn all_four_roles_resolve_the_exact_sibling_binding() {
         let cases = [
             (
-                "source-user",
-                "source-hub",
-                "target-user",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
                 "target-user-signer",
-                "target-hub",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
             ),
             (
-                "source-hub",
-                "source-user",
-                "target-hub",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
                 "target-hub-signer",
-                "target-user",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             ),
             (
-                "target-hub",
-                "target-user",
-                "source-hub",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
                 "source-hub-signer",
-                "source-user",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
             ),
             (
-                "target-user",
-                "target-hub",
-                "source-user",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
                 "source-user-signer",
-                "source-hub",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
             ),
         ];
         for (local, counterparty, sibling_entity, signer, sibling_account) in cases {
@@ -653,21 +698,31 @@ mod tests {
 
     #[test]
     fn missing_replica_and_account_fail_loudly() {
-        let missing_replica = select("source-user", "source-hub", &[pull("a")], &[]);
+        let missing_replica = select(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            &[pull("a")],
+            &[],
+        );
         assert!(matches!(
             missing_replica,
             Err(CrossJOpeningSelectionError::SiblingReplicaMissing { .. })
         ));
 
         let view = sibling(
-            "target-user",
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
             "wrong-account",
             vec![pull("a")],
             None,
         );
         assert!(matches!(
-            select("source-user", "source-hub", &[pull("a")], &[view]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &[pull("a")],
+                &[view]
+            ),
             Ok(CrossJOpeningProposalSelection::Wait { .. })
         ));
     }
@@ -686,7 +741,12 @@ mod tests {
             ]),
         };
         assert_eq!(
-            select("source-user", "source-hub", &[tx], &[]),
+            select(
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                &[tx],
+                &[]
+            ),
             Err(CrossJOpeningSelectionError::SiblingBindingRequired {
                 order_id: "a".into()
             })

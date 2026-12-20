@@ -7,7 +7,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-wallet { background:var(--ledger-paper); font-family: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif; min-height:100svh; color:var(--ledger-ink); }
 .ledger-wallet * { box-sizing:border-box; }
 .ledger-mast { display:flex; justify-content:space-between; align-items:center; gap:24px; height:76px; padding:0 clamp(22px,5vw,88px); border-bottom:1px solid var(--ledger-line); }
-.ledger-brand,.ledger-mast nav,.ledger-cover-foot,.ledger-access-head,.ledger-context,.ledger-page-title,.ledger-money-actions,.ledger-assets header,.ledger-assets footer,.ledger-journal header,.ledger-filters,.ledger-journal-link { display:flex; align-items:center; }
+.ledger-brand,.ledger-mast nav,.ledger-cover-foot,.ledger-access-head,.ledger-page-title,.ledger-money-actions,.ledger-assets header,.ledger-assets footer,.ledger-journal header,.ledger-filters,.ledger-journal-link { display:flex; align-items:center; }
 .ledger-mast a,.ledger-journal a,.ledger-assets a,.ledger-page-title a { color:inherit; }
 .ledger-brand { gap:9px; text-decoration:none; color:var(--ledger-ink); }
 .ledger-mast time { color:var(--ledger-muted); font-size:12px; font-variant-numeric:tabular-nums; }
@@ -41,17 +41,14 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-access .gate-entry-action small { margin-top:4px; color:var(--ledger-muted); }
 .ledger-access .gate-start .btn { width:100%; justify-content:space-between; border-radius:4px; }
 .ledger-access .gate-shell-foot { flex-wrap:wrap; }
-.ledger-shell-choice { margin-top:24px; display:flex; justify-content:flex-end; }
 .ledger-content { max-width:1440px; padding:20px clamp(22px,5vw,88px) 64px; margin:auto; }
-.ledger-context { justify-content:space-between; gap:12px; }
-.ledger-context>span { color:var(--ledger-muted); font-size:13px; }
 .ledger-page-title { justify-content:space-between; gap:18px; margin:32px 0 22px; }
 .ledger-page-title h1 { font-size:clamp(40px,5vw,78px); line-height:1; margin:0; }
 .ledger-page-title>a,.ledger-assets a,.ledger-journal-link { font-size:13px; }
 .ledger-money-grid { display:grid; grid-template-columns:1.55fr 1fr; gap:18px; }
 .ledger-liquidity,.ledger-assets { padding:clamp(23px,2.8vw,44px); min-height:245px; display:flex; flex-direction:column; justify-content:space-between; gap:20px; }
 .ledger-liquidity h2 { line-height:1.35; font-size:15px; font-weight:600; color:#d7d7d3; margin:0 0 9px; }
-.ledger-liquidity strong { font:400 clamp(40px,5.5vw,85px)/1 var(--ledger-serif); letter-spacing:-.055em; }
+.ledger-liquidity strong { font:400 clamp(40px,5.5vw,85px)/1 var(--font-num, var(--ledger-serif)); letter-spacing:-.055em; }
 .ledger-liquidity p { margin:9px 0 0; color:#d7d7d3; font-size:13px; }
 .ledger-liquidity .ledger-engraving { top:-30%; bottom:-25%; right:-22%; width:66%; mask-image:linear-gradient(90deg,transparent,#000 50%); }
 .ledger-money-actions { gap:10px; }
@@ -98,7 +95,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-page-title { flex-wrap:wrap; }
   .ledger-mast time { display:none; }
 }
-html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inset:auto; margin:8px clamp(18px,5vw,88px); border-radius:3px; background:#fcf6e5; }
 .ledger-content .jurisdiction-banner { margin:10px 0 0; border-radius:4px; }
 .ledger-faucet { margin-top:14px; font-size:13px; color:var(--ledger-muted); }
 .ledger-faucet summary { cursor:pointer; padding:7px 0; width:fit-content; }
@@ -176,7 +172,7 @@ html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inse
 .ledger-app .wallet-asset-select { color: var(--ink-2); border: 0; background-color: transparent; box-shadow: none; }
 .ledger-app .wallet-asset-select option { background: #191a1b; }
 .ledger-app .wallet-overview .panel-amount .display {
-  font: 400 clamp(44px, 5.5vw, 85px)/1 var(--ledger-serif);
+  font: 400 clamp(44px, 5.5vw, 85px)/1 var(--font-num, var(--ledger-serif));
   letter-spacing: -.055em;
   color: inherit;
 }
@@ -229,7 +225,7 @@ html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inse
   .ledger-app .test-money .disclosure { min-width: 0; }
   .ledger-app .test-money .disclosure[open] { flex-basis: 100%; }
   .ledger-app .ledger-content { padding: 0 0 calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
-  .ledger-app .ledger-content > aside, .ledger-app .ledger-shell-choice { margin-inline: 16px; }
+  .ledger-app .ledger-content > aside { margin-inline: 16px; }
   .ledger-app .wallet-home.screen { padding: 8px 16px 4px; }
   .ledger-app .entity-switch .n { font-size: clamp(23px, 7vw, 38px); }
   .ledger-app .ledger-money-grid .panel-card { padding: 16px; }
@@ -239,4 +235,17 @@ html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inse
   .ledger-app .panel-card .wallet-actions .btn { padding-inline: 2px; }
   .ledger-app .ledger-filters button { min-height: 44px; }
   .ledger-app .test-money { gap: 4px 10px; margin-bottom: 10px; }
+}
+
+.ledger-app .settings-sections { margin-bottom: 20px; gap: 0 16px; }
+.ledger-app .settings-sections button { padding-inline: 0; font-size: 14px; min-height: 44px; }
+.ledger-app .appearance-options .setting { flex-wrap: wrap; gap: 10px; }
+.ledger-app .appearance-options .setting > .segc {
+  max-width: 100%; flex-wrap: wrap; gap: 4px; overflow: visible;
+  padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none;
+}
+.ledger-app .appearance-options .segc button { min-height: 36px; border-radius: 6px; }
+.ledger-app .appearance-options .segc button.active { background: var(--ink); color: var(--bg); box-shadow: none; }
+@media (max-width: 640px) {
+  .ledger-app .appearance-options .segc button { min-height: 44px; }
 }

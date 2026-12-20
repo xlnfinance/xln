@@ -62,9 +62,7 @@ const takeQueuedEnvelope = (
     assign(queue.filter((_, outputIndex) => outputIndex !== index));
     return output;
   };
-  return take(env.pendingOutputs ?? [], (remaining) => { env.pendingOutputs = remaining; })
-    ?? take(env.networkInbox ?? [], (remaining) => { env.networkInbox = remaining; })
-    ?? take(env.pendingNetworkOutputs ?? [], (remaining) => { env.pendingNetworkOutputs = remaining; })
+  return take(env.pendingNetworkOutputs ?? [], (remaining) => { env.pendingNetworkOutputs = remaining; })
     ?? take(env.runtimeMempool.entityInputs, (remaining) => { env.runtimeMempool.entityInputs = remaining; });
 };
 
@@ -149,8 +147,6 @@ const capturePendingSwapProposal = async (
 
 const captureQueuedAck = (env: RuntimeReplica, toEntityId: string): AccountAckInput | undefined => {
   const queues = [
-    env.pendingOutputs ?? [],
-    env.networkInbox ?? [],
     env.pendingNetworkOutputs ?? [],
     env.runtimeMempool.entityInputs,
   ];
@@ -212,8 +208,6 @@ const dropPartitionedOutputs = (
 ): void => {
   const keep = (output: { entityTxs?: EntityTx[] }): boolean =>
     !containsPartitionedAccountInput(output.entityTxs, leftEntityId, rightEntityId);
-  env.pendingOutputs = (env.pendingOutputs ?? []).filter(keep);
-  env.networkInbox = (env.networkInbox ?? []).filter(keep);
   env.pendingNetworkOutputs = (env.pendingNetworkOutputs ?? []).filter(keep);
   env.runtimeMempool.entityInputs = env.runtimeMempool.entityInputs.filter(keep);
 };

@@ -338,9 +338,7 @@ const summarizeQueueTargets = (inputs: EntityInput[] | undefined) => {
 
 const logQueues = (env: P2PScenarioEnv, label: string) => {
   console.log(`[P2P_DEBUG] ${label}`, {
-    pendingOutputs: summarizeQueueTargets(env.pendingOutputs),
     pendingNetworkOutputs: summarizeQueueTargets(env.pendingNetworkOutputs),
-    networkInbox: summarizeQueueTargets(env.networkInbox),
   });
 };
 

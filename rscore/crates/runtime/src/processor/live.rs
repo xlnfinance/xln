@@ -35,6 +35,24 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
 const J_WATCHER_MAX_BLOCKS_PER_POLL: u64 = 256;
 const MAX_INBOUND_EVENTS_PER_POLL: usize = 64;
+/// TypeScript `LIMITS.MAX_PENDING_NETWORK_OUTPUTS`.
+const MAX_PENDING_NETWORK_OUTPUTS: usize = 10_000;
+/// TypeScript `OUTBOX_BACKPRESSURE_EXEMPT_TXS`.
+const OUTBOX_BACKPRESSURE_EXEMPT_TXS: [&str; 13] = [
+    "scheduledWake",
+    "proposeAccountsNow",
+    "accountInput",
+    "j_event",
+    "j_anchor",
+    "processHtlcTimeouts",
+    "prepareDispute",
+    "disputeStart",
+    "disputeFinalize",
+    "j_broadcast",
+    "j_rebroadcast",
+    "j_abort_sent_batch",
+    "j_clear_batch",
+];
 
 #[path = "startup/readiness.rs"]
 mod startup;
@@ -426,6 +444,17 @@ impl ResidentRuntimeService {
 
     pub fn publication_backlog(&self) -> PublicationBacklog {
         self.processor.publication_backlog()
+    }
+
+    /// Twin of the outbox rule in TypeScript `validateRuntimeInputAdmission`.
+    /// Every local command surface calls it before its inputs can enter a
+    /// frame. A refusal belongs to that one command and the Runtime keeps
+    /// running. Inputs delivered by another Runtime never pass through here.
+    pub fn admit_local_entity_inputs(
+        &self,
+        entity_inputs: &[RuntimeEntityInput],
+    ) -> Result<(), String> {
+        outbox_admission(entity_inputs, || self.publication_backlog().rows)
     }
 
     /// Barrier over the pipelined committer: returns once every produced
@@ -1400,6 +1429,41 @@ fn ordered_j_observation_txs(observation: &crate::j_watcher::ObserveJRange) -> V
         ..observation.clone()
     }));
     txs
+}
+
+/// Twin of TypeScript `runtimeInputRequiresOutboxCapacity`. Only new local
+/// work needs room: whatever another Runtime already sent, and work that
+/// consumes, acknowledges or secures existing state, must still pass so a
+/// full outbox can drain.
+fn requires_outbox_capacity(entity_inputs: &[RuntimeEntityInput]) -> bool {
+    entity_inputs.iter().any(|input| {
+        let txs = input.canonical()["entityTxs"].as_array();
+        input.source_runtime_id().is_none()
+            && txs.into_iter().flatten().any(|tx| {
+                let kind = tx["type"].as_str().unwrap_or_default();
+                !OUTBOX_BACKPRESSURE_EXEMPT_TXS.contains(&kind)
+            })
+    })
+}
+
+/// The committed outbox retains every row, so backpressure applies here, at
+/// the admission of new work. The count lives on the committer thread and is
+/// read only for inputs that need room.
+fn outbox_admission(
+    entity_inputs: &[RuntimeEntityInput],
+    pending_rows: impl FnOnce() -> usize,
+) -> Result<(), String> {
+    if !requires_outbox_capacity(entity_inputs) {
+        return Ok(());
+    }
+    let pending = pending_rows();
+    if pending < MAX_PENDING_NETWORK_OUTPUTS {
+        return Ok(());
+    }
+    Err(format!(
+        "RUNTIME_INPUT_ADMISSION_REJECTED: NETWORK_OUTBOX_BACKPRESSURE pending={pending} \
+         max={MAX_PENDING_NETWORK_OUTPUTS}"
+    ))
 }
 
 fn coalesce_inbound_prefix(
@@ -3133,6 +3197,58 @@ mod tests {
         assert_eq!(queued_at, Some(120));
         assert_eq!(held.len(), 1);
         assert_eq!(held.front().map(|batch| batch.entity_inputs.len()), Some(6));
+    }
+
+    #[test]
+    fn full_outbox_refuses_new_local_work_and_admits_what_drains_it() {
+        let entity_id = format!("0x{}", "11".repeat(32));
+        let signer_id = format!("0x{}", "22".repeat(20));
+        let local = |entity_txs: Value| {
+            RuntimeEntityInput::decode(json!({
+                "entityId": entity_id,
+                "signerId": signer_id,
+                "entityTxs": entity_txs,
+            }))
+            .expect("local entity input")
+        };
+        let new_work = local(json!([{
+            "type": "chat",
+            "data": {"from": signer_id, "message": "new work"},
+        }]));
+        let trigger_only = entity_input();
+        let security_job = local(json!([{
+            "type": "prepareDispute",
+            "data": {"counterpartyEntityId": format!("0x{}", "ff".repeat(32))},
+        }]));
+        // The wrapper is not exempt by type: only its transport origin admits it.
+        let delivered = RuntimeEntityInput::decode(json!({
+            "entityId": entity_id, "signerId": signer_id,
+            "runtimeId": format!("0x{}", "66".repeat(20)),
+            "from": format!("0x{}", "77".repeat(20)),
+            "sourceRuntimeFrame": {"height": 1, "timestamp": 100},
+            "entityTxs": [{"type": "runtimeOutput", "data": {
+                "protocol": "cross-j", "sourceEntityId": format!("0x{}", "33".repeat(32)),
+                "sourceSignerId": format!("0x{}", "44".repeat(20)), "targetEntityId": entity_id,
+                "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
+                    "orderId": "ingress-rejection", "fillSeq": 1, "cumulativeFillRatio": 100,
+                    "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
+                    "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
+                }}]
+            }}]
+        }))
+        .expect("Runtime output delivered by another Runtime");
+        let admit = |input: &RuntimeEntityInput, pending: usize| {
+            outbox_admission(std::slice::from_ref(input), || pending)
+        };
+
+        assert_eq!(admit(&new_work, MAX_PENDING_NETWORK_OUTPUTS - 1), Ok(()));
+        assert_eq!(
+            admit(&new_work, MAX_PENDING_NETWORK_OUTPUTS).unwrap_err(),
+            "RUNTIME_INPUT_ADMISSION_REJECTED: NETWORK_OUTBOX_BACKPRESSURE pending=10000 max=10000",
+        );
+        for draining in [&trigger_only, &security_job, &delivered] {
+            assert_eq!(admit(draining, usize::MAX), Ok(()));
+        }
     }
 
     #[test]

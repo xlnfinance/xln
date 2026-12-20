@@ -7,6 +7,19 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
   const settings = page.locator('[data-testid="nav-settings"]:visible');
   await settings.click();
+  await page.getByTestId('settings-appearance-tab').click();
+  await expect(page).toHaveURL(/settings#appearance$/);
+  await expect(page.getByTestId('density-comfort')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('shell-switch-svelte')).toBeVisible();
+  await expect(page.getByTestId('shell-switch-ledger')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('appearance-mobile.png'), animations: 'disabled' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const custom = page.getByTestId('design-accent-custom');
+  expect(await custom.evaluate(button => button.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  await custom.click();
+  await expect(page.getByTestId('design-accent-hex')).toBeVisible();
+  await page.getByTestId('design-numbers-sans').click();
+  await page.screenshot({ path: test.info().outputPath('appearance-colors.png'), animations: 'disabled' });
   const slider = page.getByRole('slider', { name: 'Liquid Glass' });
   const sample = page.getByTestId('design-sample');
   await expect(slider).toHaveValue('0');
@@ -20,7 +33,10 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(sample).toHaveCSS('backdrop-filter', /blur\(14px\)/);
   await page.locator('[data-testid="nav-home"]:visible').click();
   await settings.click();
+  await page.getByTestId('settings-appearance-tab').click();
   await expect(slider).toHaveValue('50');
+  await expect(page.getByTestId('design-accent-hex')).toBeVisible();
+  await expect(page.getByTestId('design-numbers-sans')).toHaveClass(/active/);
   const session = await page.context().newCDPSession(page);
   const transparency = (value: string) => session.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-transparency', value }],

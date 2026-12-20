@@ -100,9 +100,7 @@ const drainBootstrapInput = async (env: RuntimeReplica, stage: string): Promise<
     runtimeTxs: env.runtimeMempool.runtimeTxs.map(tx => tx.type),
     entityInputs: env.runtimeMempool.entityInputs.length,
     jInputs: env.runtimeMempool.jInputs?.length ?? 0,
-    pendingOutputs: env.pendingOutputs?.length ?? 0,
     pendingNetworkOutputs: env.pendingNetworkOutputs?.length ?? 0,
-    networkInbox: env.networkInbox?.length ?? 0,
     entities: [...env.state.eReplicas.values()].map(replica => ({
       entityId: replica.entityId,
       height: replica.state.height,

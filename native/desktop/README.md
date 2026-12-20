@@ -1,8 +1,8 @@
 # xln finance desktop
 
-Electron serves the flagship wallet at `/ui/`, Ledger at `/ui2/` and the classic
-wallet at `/app` from one loopback origin. Both React shells must ship the same
-Runtime and Account worker as the classic wallet.
+Electron serves a single React wallet at `/ui/` and the bookmarked `/ui2/` paths.
+The classic wallet at `/app` shares the same
+Runtime and Account worker.
 
 Run from the repo root:
 

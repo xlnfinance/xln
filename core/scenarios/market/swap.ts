@@ -280,9 +280,7 @@ export async function swap(env: RuntimeReplica): Promise<void> {
     }
     env.state.height = 0; // Reset to frame 0
     env.runtimeMempool = { runtimeTxs: [], entityInputs: [] };
-    env.pendingOutputs = [];
     env.pendingNetworkOutputs = [];
-    env.networkInbox = [];
     clearRuntimeFrameEvents(env);
     env.gossip = createGossipLayer();
 
@@ -1009,12 +1007,6 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     // A blunt converge() here used to evaporate Hub's alice swap_resolve evidence and
     // produce empty (0x) disputeStart arguments — silent scenario rot.
     const dropAliceIngress = (): void => {
-      if (env.pendingOutputs) {
-        env.pendingOutputs = env.pendingOutputs.filter(output => output.entityId !== alice.id);
-      }
-      if (env.networkInbox) {
-        env.networkInbox = env.networkInbox.filter(output => output.entityId !== alice.id);
-      }
       if (env.pendingNetworkOutputs) {
         env.pendingNetworkOutputs = env.pendingNetworkOutputs.filter(output => output.entityId !== alice.id);
       }

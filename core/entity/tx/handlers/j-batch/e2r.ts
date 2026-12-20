@@ -1,5 +1,3 @@
-import { ethers } from 'ethers';
-
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { initJBatch, batchAddExternalTokenToReserve } from '../../../../jurisdiction/machine/batch';
@@ -13,12 +11,15 @@ export async function handleE2R(
   entityTx: Extract<EntityTx, { type: 'e2r' }>,
   mutableFrameState = false,
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> {
-  const { contractAddress, amount, targetEntityId } = entityTx.data;
+  const { amount, targetEntityId } = entityTx.data;
+  // State keeps one spelling of an address; its checksum case is presentation only.
+  const contractAddress = entityTx.data.contractAddress.toLowerCase();
   const recipientEntityId = targetEntityId ? targetEntityId.trim().toLowerCase() : entityState.entityId;
-  if (targetEntityId !== undefined && !isValidEntityId(recipientEntityId)) {
+  // The contract reads a zero recipient as the sender, so it is refused instead of meaning two things.
+  if (targetEntityId !== undefined && (!isValidEntityId(recipientEntityId) || BigInt(recipientEntityId) === 0n)) {
     throw new MalformedEntityFrameInputError(
       'e2r',
-      `INVALID_ENTITY_ID: e2r targetEntityId must be bytes32 hex, got "${String(targetEntityId)}"`,
+      `INVALID_ENTITY_ID: e2r targetEntityId must be non-zero bytes32 hex, got "${String(targetEntityId)}"`,
     );
   }
   const tokenType = typeof entityTx.data.tokenType === 'number' ? entityTx.data.tokenType : 0;
@@ -27,10 +28,13 @@ export async function handleE2R(
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
 
-  if (!ethers.isAddress(contractAddress) || contractAddress === ethers.ZeroAddress) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(entityTx.data.contractAddress) || BigInt(contractAddress) === 0n) {
     const msg = `❌ Invalid external token contract: ${contractAddress}`;
     addMessage(newState, msg);
     throw new MalformedEntityFrameInputError('e2r', msg);
+  }
+  if (tokenType > 255 || externalTokenId < 0n) {
+    throw new MalformedEntityFrameInputError('e2r', `E2R_TOKEN_INVALID:${tokenType}:${externalTokenId}`);
   }
   if (amount <= 0n) {
     const msg = `❌ External → Reserve amount must be positive`;
@@ -54,7 +58,7 @@ export async function handleE2R(
 
   addMessage(
     newState,
-    `📦 Queued E→R: ${amount} via ${contractAddress.slice(0, 10)}... (use j_broadcast to commit)`,
+    `📦 Queued E→R: ${amount} via ${entityTx.data.contractAddress.slice(0, 10)}... (use j_broadcast to commit)`,
   );
 
   return { newState, outputs };

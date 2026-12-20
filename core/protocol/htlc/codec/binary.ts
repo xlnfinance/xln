@@ -149,7 +149,7 @@ export class BinaryReader {
   text(): string {
     const bytes = this.raw(this.u16());
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       throw new Error(this.code);
     }

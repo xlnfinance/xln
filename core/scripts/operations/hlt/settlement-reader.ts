@@ -156,9 +156,7 @@ const runtimeEvidence = (
 ): ProductionSwapSettlementEvidence['runtimes'][number] => ({
   role,
   processing: response.queues.processing.count,
-  pendingOutputs: response.queues.pendingOutputs.count,
   pendingNetworkOutputs: response.queues.pendingNetworkOutputs.count,
-  networkInbox: response.queues.networkInbox.count,
   runtimeEntityInputs: response.queues.runtimeEntityInputs.count,
   runtimeTxs: response.queues.runtimeTxs.count,
   runtimeJInputs: response.queues.runtimeJInputs.count,

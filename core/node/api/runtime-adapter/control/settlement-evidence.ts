@@ -65,9 +65,7 @@ export type SettlementEvidenceResponse = Readonly<{
   book: SettlementBookEvidence | null;
   queues: Readonly<{
     processing: QueueEvidence;
-    pendingOutputs: QueueEvidence;
     pendingNetworkOutputs: QueueEvidence;
-    networkInbox: QueueEvidence;
     runtimeEntityInputs: QueueEvidence;
     runtimeTxs: QueueEvidence;
     runtimeJInputs: QueueEvidence;
@@ -225,9 +223,7 @@ export const buildSettlementEvidence = (
       // Count digests retain stable operator evidence without making a
       // diagnostic poll execute the financial payload path a second time.
       processing: countedQueue(infrastructure?.processingPromise ? 1 : 0),
-      pendingOutputs: countedQueue(env.pendingOutputs?.length ?? 0),
       pendingNetworkOutputs: countedQueue(env.pendingNetworkOutputs?.length ?? 0),
-      networkInbox: countedQueue(env.networkInbox?.length ?? 0),
       runtimeEntityInputs: countedQueue(mempool.entityInputs.length),
       runtimeTxs: countedQueue(mempool.runtimeTxs.length),
       runtimeJInputs: countedQueue(mempool.jInputs?.length ?? 0),
@@ -350,9 +346,8 @@ export const decodeSettlementEvidenceResponse = (value: unknown): SettlementEvid
   requireExactBoundaryKeys(response, ['runtimeHeight', 'book', 'queues', 'accounts', 'pendingAccountSample'], [], 'RADAPTER_SETTLEMENT_RESPONSE_FIELDS_INVALID');
   const queues = requireBoundaryRecord(response['queues'], 'RADAPTER_SETTLEMENT_RESPONSE_QUEUES_INVALID');
   const queueKeys = [
-    'processing', 'pendingOutputs', 'pendingNetworkOutputs', 'networkInbox',
-    'runtimeEntityInputs', 'runtimeTxs', 'runtimeJInputs', 'pendingAccountFrames',
-    'accountMempoolTxs',
+    'processing', 'pendingNetworkOutputs', 'runtimeEntityInputs', 'runtimeTxs',
+    'runtimeJInputs', 'pendingAccountFrames', 'accountMempoolTxs',
   ] as const;
   requireExactBoundaryKeys(queues, queueKeys, [], 'RADAPTER_SETTLEMENT_RESPONSE_QUEUE_FIELDS_INVALID');
   if (!Array.isArray(response['accounts'])) throw new Error('RADAPTER_SETTLEMENT_RESPONSE_ACCOUNTS_INVALID');
@@ -363,9 +358,7 @@ export const decodeSettlementEvidenceResponse = (value: unknown): SettlementEvid
     book: response['book'] === null ? null : decodeSettlementBookEvidence(response['book']),
     queues: {
       processing: decodedQueues('processing'),
-      pendingOutputs: decodedQueues('pendingOutputs'),
       pendingNetworkOutputs: decodedQueues('pendingNetworkOutputs'),
-      networkInbox: decodedQueues('networkInbox'),
       runtimeEntityInputs: decodedQueues('runtimeEntityInputs'),
       runtimeTxs: decodedQueues('runtimeTxs'),
       runtimeJInputs: decodedQueues('runtimeJInputs'),

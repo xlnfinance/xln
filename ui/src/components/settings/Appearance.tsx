@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
 import { glassSlider } from '@xln/frontend/lib/styles/glass';
 import { Bar } from '../Bars';
+import { ShellSwitcher } from '../ShellSwitcher';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
@@ -12,7 +13,6 @@ import { MORE_LESSONS } from '../../tour/steps';
 const bindGlass = (input: HTMLInputElement) => glassSlider(input).destroy;
 
 export function Appearance() {
-  const navigate = useNavigate();
   const showGuide = useApp(s => s.showXlnMascot);
   const setShowGuide = useApp(s => s.setShowXlnMascot);
   const theme = useApp(s => s.theme);
@@ -21,36 +21,26 @@ export function Appearance() {
   const design = useApp(s => s.design);
   const setDesign = useApp(s => s.setDesign);
   const setTheme = useApp(s => s.setTheme);
-  const tour = useTourProgress();
   return (
     <>
-      <div className="sect">
-        <h3 className="caps">Appearance</h3>
-      </div>
-      <div className="setting first desktop-only">
+      <div className="setting first">
         <div>
-          <div className="t">Layout on wide screens</div>
-          <div className="s">
-            Desk is the dense console: every account and lane in one table, the book beside it, ⌘K to jump.
-          </div>
+          <div className="t">Home layout</div>
+          {density === 'desk' && <div className="s">Desk uses Overview on small screens.</div>}
         </div>
-        <span className="segc">
-          <button
-            type="button"
-            className={density === 'comfort' ? 'active' : ''}
-            onClick={() => setDensity('comfort')}
-            data-testid="density-comfort"
-          >
-            Comfort
-          </button>
-          <button
-            type="button"
-            className={density === 'desk' ? 'active' : ''}
-            onClick={() => setDensity('desk')}
-            data-testid="density-desk"
-          >
-            Desk
-          </button>
+        <span className="segc" role="group" aria-label="Home layout">
+          {([['comfort', 'Overview'], ['compact', 'Compact'], ['desk', 'Desk']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={density === id ? 'active' : ''}
+              aria-pressed={density === id}
+              onClick={() => setDensity(id)}
+              data-testid={'density-' + id}
+            >
+              {label}
+            </button>
+          ))}
         </span>
       </div>
       <div className="setting">
@@ -76,13 +66,17 @@ export function Appearance() {
       <div className="setting">
         <div>
           <div className="t">Wallet actions</div>
-          <div className="s">Preview and arrange shortcuts across React, Ledger and Svelte.</div>
+          <div className="s">Choose shortcuts and their order.</div>
         </div>
         <button type="button" className="btn sm" data-testid="wallet-skins" onClick={openSkinEditor}>
           Wallet skins
         </button>
       </div>
 
+      <div className="setting">
+        <div className="t">Interface</div>
+        <ShellSwitcher compact />
+      </div>
       <label className="setting">
         <span>
           <span className="t">xln guide</span>
@@ -221,7 +215,15 @@ export function Appearance() {
           ))}
         </span>
       </div>
+    </>
+  );
+}
 
+export function TutorialSettings() {
+  const navigate = useNavigate();
+  const tour = useTourProgress();
+  return (
+    <>
       <div className="sect">
         <h3 className="caps">Tutorial</h3>
       </div>

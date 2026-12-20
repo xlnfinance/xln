@@ -1,22 +1,19 @@
-//! Exact flat Runtime outbox rows keyed by height and output index.
+//! Runtime outbox of one frame: its ordered index and the bodies it references.
 
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::storage::native::MAX_OUTPUT_ROWS;
+use crate::storage::outbox_index::{OutputIndexError, output_body_key, read_output_index};
 
-use super::{KEY_RUNTIME_OUTPUT_ROW, RuntimeLevelDbError, RuntimeWalReader, hex, parse_digest};
+use super::{RuntimeLevelDbError, RuntimeWalReader, hex, parse_digest};
 
 const OUTBOX_DIGEST_DOMAIN: &[u8] = b"xln.runtime.outbox.v1";
 
-fn row_key(height: u64, index: usize) -> Result<[u8; 13], RuntimeLevelDbError> {
-    let index = u32::try_from(index)
-        .map_err(|_| RuntimeLevelDbError::Output(format!("OUTPUT_INDEX:{index}")))?;
-    let mut key = [0_u8; 13];
-    key[0] = KEY_RUNTIME_OUTPUT_ROW;
-    key[1..9].copy_from_slice(&height.to_be_bytes());
-    key[9..13].copy_from_slice(&index.to_be_bytes());
-    Ok(key)
+impl From<OutputIndexError> for RuntimeLevelDbError {
+    fn from(error: OutputIndexError) -> Self {
+        Self::Output(format!("OUTPUT_INDEX:{}", error.0))
+    }
 }
 
 fn verify_output_digest(actual: [u8; 32], expected_text: &str) -> Result<(), RuntimeLevelDbError> {
@@ -125,16 +122,31 @@ impl RuntimeWalReader {
         count: usize,
         expected_digest: &str,
     ) -> Result<Vec<Vec<u8>>, RuntimeLevelDbError> {
-        if count > MAX_OUTPUT_ROWS {
-            return Err(RuntimeLevelDbError::Output(format!(
-                "OUTPUT_COUNT_MAX:{count}"
-            )));
-        }
-        let mut outputs = Vec::with_capacity(count);
-        for index in 0..count {
-            outputs.push(self.required_bounded_bytes(&row_key(height, index)?)?);
-        }
+        let outputs = self.runtime_output_rows(height)?;
         verified_output_bytes(count, expected_digest, outputs)
+    }
+
+    /// Bodies of the outbox at `height`, in order, without digest work. The
+    /// index of the last height read is kept, so a sequential replay applies
+    /// one delta per frame.
+    pub(super) fn runtime_output_rows(
+        &mut self,
+        height: u64,
+    ) -> Result<Vec<Vec<u8>>, RuntimeLevelDbError> {
+        let known = self.output_index.take();
+        let index = read_output_index(
+            &mut |key| self.bounded_bytes_or_none(key),
+            height,
+            known.as_ref(),
+        )?
+        .ok_or_else(|| RuntimeLevelDbError::Output(format!("OUTPUT_INDEX:MISSING:{height}")))?;
+        let outputs = index
+            .refs
+            .iter()
+            .map(|reference| self.required_bounded_bytes(&output_body_key(reference)))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.output_index = Some(index);
+        Ok(outputs)
     }
 }
 

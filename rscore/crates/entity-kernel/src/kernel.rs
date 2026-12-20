@@ -296,12 +296,13 @@ fn swap_offer_delta(
     }))
 }
 
+/// An Account never resolves a cross-j offer, so every resolve moves a same-chain one,
+/// also when a waiting cross-j order has the same id.
 fn swap_resolve_delta(
-    state: &mut EntityStateSlice,
     account_id: &str,
     offer_id: &str,
     outputs: Vec<AccountOutput>,
-) -> Result<Option<SameJOutputDelta>, EntityKernelError> {
+) -> Result<SameJOutputDelta, EntityKernelError> {
     if outputs.len() != 1 {
         return Err(EntityKernelError::output(format!(
             "SWAP_RESOLVE:COUNT:{}",
@@ -313,36 +314,21 @@ fn swap_resolve_delta(
         .next()
         .ok_or_else(|| EntityKernelError::output("SWAP_RESOLVE:COUNT:0"))?
     {
-        AccountOutput::SwapOfferUpsert { offer } if offer.offer_id == offer_id => {
-            if let Some(route) = offer.cross_jurisdiction.as_ref() {
-                state
-                    .cross_jurisdiction_swaps
-                    .get_or_insert_with(crate::EntityCanonicalCollection::empty)
-                    .insert(offer_id.to_string(), route.clone())?;
-                return Ok(None);
-            }
-            Ok(Some(SameJOutputDelta::Upsert {
+        AccountOutput::SwapOfferUpsert { offer }
+            if offer.offer_id == offer_id && offer.cross_jurisdiction.is_none() =>
+        {
+            Ok(SameJOutputDelta::Upsert {
                 account_id: account_id.to_string(),
                 offer: Box::new(same_j_offer(*offer)),
-            }))
+            })
         }
         AccountOutput::SwapOfferRemove {
             offer_id: output_id,
             maker_is_left: _,
-        } if output_id == offer_id => {
-            if state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .is_some_and(|routes| routes.get(offer_id).is_some())
-            {
-                Ok(None)
-            } else {
-                Ok(Some(SameJOutputDelta::Remove {
-                    account_id: account_id.to_string(),
-                    offer_id: output_id,
-                }))
-            }
-        }
+        } if output_id == offer_id => Ok(SameJOutputDelta::Remove {
+            account_id: account_id.to_string(),
+            offer_id: output_id,
+        }),
         _ => Err(EntityKernelError::output("SWAP_RESOLVE_KIND_OR_ID")),
     }
 }
@@ -670,21 +656,26 @@ fn apply_commit_transitions(
                 }
             },
             AccountTx::SwapResolve { offer_id, .. } => {
-                if let Some(delta) = swap_resolve_delta(
-                    state,
+                let delta = swap_resolve_delta(
                     &commit.account_id,
                     offer_id,
                     std::mem::take(&mut transition.outputs),
-                )? && project_resolve
-                {
+                )?;
+                if project_resolve {
                     deltas.push(delta);
                 }
             }
             AccountTx::SwapCancelRequest { offer_id } => {
-                if state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .is_some_and(|routes| routes.get(offer_id).is_some())
+                // The resting offer decides: a user may give a same-chain offer the id of a waiting order.
+                let same_chain = local_account_views
+                    .get(&commit.account_id)
+                    .and_then(|view| view.swap_offers.get(offer_id))
+                    .is_some_and(|offer| offer.cross_jurisdiction.is_none());
+                if !same_chain
+                    && state
+                        .cross_jurisdiction_swaps
+                        .as_ref()
+                        .is_some_and(|routes| routes.get(offer_id).is_some())
                 {
                     // Cross-j cancellation stays in the route/book lifecycle;
                     // it must never delete a coincident same-J order key.
@@ -1070,7 +1061,18 @@ pub(crate) fn apply_entity_transitions(
             local_account_views,
             &usd_anchors,
             account_txs_before,
-        )?;
+        )
+        .map_err(|error| match error {
+            EntityKernelError::RejectedEntityTx { kind, detail }
+                if commit.committed_via_new_frame =>
+            {
+                EntityKernelError::RejectedInboundFrame {
+                    position: commit.inbound_position,
+                    detail: format!("{kind}:{detail}"),
+                }
+            }
+            error => error,
+        })?;
         if let Some(started) = started {
             apply_elapsed = apply_elapsed.saturating_add(started.elapsed());
         }

@@ -100,7 +100,7 @@ test('settlement evidence returns exact queue digests and certified-frame lifecy
   const response = decodeSettlementEvidenceResponse(
     buildSettlementEvidence(env, decodedRequest),
   );
-  expect(response.queues.pendingOutputs.count).toBe(0);
+  expect(response.queues.pendingNetworkOutputs.count).toBe(0);
   expect(response.queues.pendingAccountFrames.count).toBe(0);
   expect(response.queues.accountMempoolTxs.count).toBe(0);
   expect(response.pendingAccountSample).toEqual([]);
@@ -127,7 +127,7 @@ test('settlement evidence returns exact queue digests and certified-frame lifecy
     lastRollbackFrameHash: null,
     mempoolCount: 0,
   }]);
-  expect(response.queues.pendingOutputs.digest).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(response.queues.pendingNetworkOutputs.digest).toMatch(/^0x[0-9a-f]{64}$/);
   expect(response.book).toEqual({
     entityId: leftId,
     pairId: canonicalPair(1, 2).pairId,
@@ -153,8 +153,8 @@ test('settlement evidence returns exact queue digests and certified-frame lifecy
     .toThrow('RADAPTER_SETTLEMENT_REQUEST_FIELDS_INVALID');
   expect(() => decodeSettlementEvidenceResponse({
     ...response,
-    queues: { ...response.queues, pendingOutputs: { count: 0, digest: 'bad' } },
-  })).toThrow('RADAPTER_SETTLEMENT_RESPONSE_QUEUE_INVALID:pendingOutputs_DIGEST');
+    queues: { ...response.queues, pendingNetworkOutputs: { count: 0, digest: 'bad' } },
+  })).toThrow('RADAPTER_SETTLEMENT_RESPONSE_QUEUE_INVALID:pendingNetworkOutputs_DIGEST');
   expect(() => decodeSettlementEvidenceResponse({
     ...response,
     book: { ...response.book, liveOrderCount: 'all' },
@@ -197,17 +197,13 @@ test('settlement queue counters never traverse signed payload bodies', async () 
     ownKeys: () => { throw new Error('SETTLEMENT_QUEUE_PAYLOAD_TRAVERSED'); },
     getOwnPropertyDescriptor: () => { throw new Error('SETTLEMENT_QUEUE_PAYLOAD_TRAVERSED'); },
   });
-  env.pendingOutputs = [poison as never];
   env.pendingNetworkOutputs = [poison as never];
-  env.networkInbox = [poison as never];
   env.runtimeMempool.entityInputs = [poison as never];
   const response = buildSettlementEvidence(
     env,
     { type: 'settlement-evidence', book: null, accounts: [] },
   );
-  expect(response.queues.pendingOutputs.count).toBe(1);
   expect(response.queues.pendingNetworkOutputs.count).toBe(1);
-  expect(response.queues.networkInbox.count).toBe(1);
   expect(response.queues.runtimeEntityInputs.count).toBe(1);
 });
 

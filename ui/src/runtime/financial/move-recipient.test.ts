@@ -149,8 +149,16 @@ test('direct jurisdiction->jurisdiction transfer sends now without allowance and
 		tokenAddress: '0x0000000000000000000000000000000000000001',
 	};
 	expect(validateMove({ intent: direct, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n })).toBeNull();
+	expect(validateMove({ intent: direct, mode: 'now', self, available: 20n, awaiting: false, sentBatch: true, allowance: 0n })).toBeNull();
 	expect(validateMove({ intent: direct, mode: 'draft', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
 		.toBe('Direct jurisdiction transfer sends immediately (cannot add to batch)');
 	expect(validateMove({ intent: { ...direct, tokenAddress: '' }, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
 		.toBe('This token has no contract in this jurisdiction');
+});
+
+test('a pending batch blocks another reserve withdrawal in both modes', () => {
+	for (const mode of ['now', 'draft'] as const) {
+		const error = validateMove({ intent: intent(hex), mode, self, available: 10n, awaiting: false, sentBatch: true, allowance: null });
+		expect(error).toContain('batch');
+	}
 });

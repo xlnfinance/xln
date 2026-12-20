@@ -397,7 +397,7 @@ if (mode === 'originate' || mode === 'demand-originate') {
     assert.equal(account(env, borrower, bank).state.subcontracts?.has(book(env).loan.loanId) ?? false, false);
     // Exact authenticated ACK/proposal duplicates retain evidence without money movement.
     const accountsBefore = financialState(env).accounts;
-    env.pendingOutputs = redelivery;
+    await processRuntime(env, redelivery);
     await converge(env, 40);
     assert.deepEqual(financialState(env).accounts, accountsBefore);
     assert.equal(balance(env, borrower, bank), before);

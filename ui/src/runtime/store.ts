@@ -19,7 +19,7 @@ import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design'
 export type ThemeName = 'dark' | 'light';
 
 /** Comfort = the phone-first screens; Desk = the dense desktop console on wide viewports. */
-export type Density = 'comfort' | 'desk';
+export type Density = 'comfort' | 'compact' | 'desk';
 
 export type VaultKind = 'brainvault' | 'mnemonic' | 'sandbox' | 'remote' | 'test';
 
@@ -87,6 +87,10 @@ const ACTIVE_VAULT_KEY = 'xln-ui-active-vault';
 const ROUTE_DISCOVERY_KEY = 'xln-ui-route-discovery';
 const THEME_KEY = 'xln-ui-theme';
 const DENSITY_KEY = 'xln-ui-density';
+function savedDensity(): Density {
+  const value = getStoredItem(DENSITY_KEY);
+  return value === 'desk' || value === 'compact' ? value : 'comfort';
+}
 const PRO_MODE_KEY = 'xln-ui-pro-mode';
 const GUIDE_VISIBLE_KEY = 'xln-ui-guide-visible';
 const GUIDE_DOCK_KEY = 'xln-ui-guide-dock';
@@ -322,7 +326,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ design });
   },
 
-  density: (getStoredItem(DENSITY_KEY) === 'desk' ? 'desk' : 'comfort') as Density,
+  density: savedDensity(),
   setDensity: density => {
     localStorage.setItem(DENSITY_KEY, density);
     set({ density });

@@ -36,8 +36,6 @@ export const runtimeQuiesceWorkSummary = (env: RuntimeReplica) => ({
   pendingCommittedJOutbox: env.infrastructure?.pendingCommittedJOutbox?.length ?? 0,
   pendingJurisdictionImports: env.infrastructure?.pendingJurisdictionImports?.size ?? 0,
   mempool: runtimeInputWorkSummary(env.runtimeMempool),
-  pendingOutputs: env.pendingOutputs?.length ?? 0,
-  networkInbox: env.networkInbox?.length ?? 0,
   pendingNetworkOutputs: env.pendingNetworkOutputs?.length ?? 0,
   jurisdictions: Array.from(env.state.jReplicas.keys(), (name) => ({
     name,

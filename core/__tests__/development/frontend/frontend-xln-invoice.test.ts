@@ -133,3 +133,9 @@ test('handle payment links build without @, accept optional @, reject route word
     expect(() => parseXlnInvoice(bad)).toThrow();
   }
 });
+
+test('a long payment note is never cut inside an emoji', () => {
+  const desc = encodeURIComponent(`${'a'.repeat(199)}\u{1F600}`);
+  const parsed = parseXlnInvoice(`xln://pay/${TARGET}?token=1&amount=5&desc=${desc}`);
+  expect(parsed.description).toBe('a'.repeat(199));
+});

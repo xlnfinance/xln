@@ -17,6 +17,19 @@ pub enum TaggedJsonError {
     UnsupportedTag(String),
 }
 
+/// Uint768 is the widest protocol integer, and the widest the storage decoder
+/// reads back. The text bound (232 digits and a sign) keeps parsing linear.
+const MAX_BIGINT_BITS: u64 = 768;
+const MAX_BIGINT_TEXT: usize = 233;
+
+fn bigint(text: &str) -> Option<BigInt> {
+    if text.len() > MAX_BIGINT_TEXT {
+        return None;
+    }
+    let value = text.parse::<BigInt>().ok()?;
+    (value.bits() <= MAX_BIGINT_BITS).then_some(value)
+}
+
 fn number(value: &serde_json::Number) -> Result<CanonicalValue, TaggedJsonError> {
     let text = value.to_string();
     CanonicalNumber::parse_js_canonical(&text)
@@ -38,10 +51,9 @@ fn tagged(object: &Map<String, Value>, tag: &str) -> Result<CanonicalValue, Tagg
     match tag {
         "BigInt" => {
             let value = required_string(object, "value")?;
-            value
-                .parse::<BigInt>()
+            bigint(value)
                 .map(CanonicalValue::BigInt)
-                .map_err(|_| TaggedJsonError::InvalidBigInt(value.to_string()))
+                .ok_or_else(|| TaggedJsonError::InvalidBigInt(value.to_string()))
         }
         "Map" => {
             let rows = object
@@ -185,6 +197,25 @@ mod tests {
             compute_runtime_component_digest(&canonical).expect("component digest"),
             "0x5fba87ae7a5408467f52d5ed9101e8bce47db5253e624c68cadac676208272bf",
         );
+    }
+
+    /// What admission accepts, the storage decoder must read back after a restart.
+    #[test]
+    fn refuses_a_bigint_wider_than_the_storage_decoder_reads() {
+        let decode = |value: &BigInt| {
+            let tagged = serde_json::json!({"__xlnType": "BigInt", "value": value.to_string()});
+            canonical_value_from_tagged_json(&tagged)
+        };
+        let widest: BigInt = (BigInt::from(1_u8) << 768) - 1_u8;
+        for value in [widest.clone(), -widest.clone()] {
+            assert_eq!(decode(&value), Ok(CanonicalValue::BigInt(value)));
+        }
+        for value in [&widest + 1_u8, -&widest - 1_u8, BigInt::from(1_u8) << 900] {
+            assert_eq!(
+                decode(&value),
+                Err(TaggedJsonError::InvalidBigInt(value.to_string())),
+            );
+        }
     }
 
     #[test]

@@ -129,7 +129,7 @@ fn prepare(
             ),
         });
     }
-    let hub = text(d, "hubEntityId")?.trim().to_lowercase();
+    let hub = crate::cross_j::trim_ecmascript(text(d, "hubEntityId")?).to_lowercase();
     let view = views.get(&hub).ok_or_else(|| {
         reject(
             kind,
@@ -146,7 +146,7 @@ fn prepare(
         _ => "loanId",
     };
     let raw_id = text(d, id_field)?;
-    let id = raw_id.trim().to_lowercase();
+    let id = crate::cross_j::trim_ecmascript(raw_id).to_lowercase();
     let prefix = match id_field {
         "positionId" => "lend",
         "requestId" => "borrow",

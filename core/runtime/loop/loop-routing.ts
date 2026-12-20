@@ -1,5 +1,7 @@
 import { createStructuredLogger } from '../../support/logger.ts';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id.ts';
+import { validateEntityTxs } from '../../entity/tx-validation/index.ts';
+import { validateStorageSafeValue } from '../../protocol/boundary-validation.ts';
 import { safeStringify } from '../../protocol/serialization';
 import {
   runtimeInputRequiresOutboxCapacity,
@@ -167,7 +169,9 @@ const validateRuntimeInputAdmission = (
     );
   }
   const importedSigners = new Map<string, Set<string>>();
-  for (const tx of runtimeInput.runtimeTxs) {
+  for (const [index, tx] of runtimeInput.runtimeTxs.entries()) {
+    // An embedded wallet enqueues directly, without the wire decoder's check.
+    validateStorageSafeValue(tx, `RUNTIME_TX_${index}`);
     if (tx.type !== 'importReplica') continue;
     const entityId = String(tx.entityId || '').toLowerCase();
     const signerId = String(tx.signerId || '').trim();
@@ -177,6 +181,7 @@ const validateRuntimeInputAdmission = (
     importedSigners.set(entityId, signers);
   }
   runtimeInput.entityInputs.forEach((input, index) => {
+    if (input.entityTxs) validateEntityTxs(input.entityTxs, `RUNTIME_ENTITY_INPUT_${index}_TXS`);
     for (const tx of input.entityTxs ?? []) {
       assertScheduledWakeTxAuthorized(tx, false);
       assertProposeAccountsNowTxAuthorized(tx, false);

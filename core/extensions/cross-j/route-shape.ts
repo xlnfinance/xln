@@ -27,10 +27,10 @@ const OPTIONAL = [
   'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
 ] as const;
 
-const stringFields = [
+const identityFields = [
   'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'bookOwnerEntityId', 'venueId',
   'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
-  'bookHubSignerId', 'error', 'memo',
+  'bookHubSignerId',
 ] as const;
 const integerFields = [
   'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio', 'pendingClearRequestedAt',
@@ -42,8 +42,31 @@ const bigintFields = [
   'executionSourceAmount', 'executionTargetAmount',
 ] as const;
 
+// An intent states opening terms only. The route hash does not cover these
+// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+const PROGRESS = [
+  'fillSeq', 'cumulativeFillRatio', 'fillNumerator', 'fillDenominator',
+  'filledSourceAmount', 'filledTargetAmount', 'executionSourceAmount', 'executionTargetAmount',
+  'claimedRatio', 'sourceClaimed', 'targetClaimed', 'sourceCloseProof', 'targetCloseProof',
+  'pendingClearRequestedAt', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
+  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
+  'pendingTargetRegistryReveal', 'settledAt',
+] as const;
+
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
   if (typeof value !== 'string' || !allowed.includes(value)) throw new Error(code);
+};
+
+// The route hash trims and lower-cases identity text. Visible ASCII makes both
+// steps exact in either engine, so a stored route still matches its own hash.
+const requireIdentity = (value: unknown, code: string): void => {
+  if (!/^[!-~]+$/.test(requireString(value, code))) throw new Error(code);
+};
+
+/** The one spelling of a stack. Another spelling names the same chain under a different hash. */
+const requireStack = (value: unknown, code: string): void => {
+  const match = /^stack:([1-9]\d*):0x[0-9a-f]{40}$/.exec(requireString(value, code));
+  if (!match || !Number.isSafeInteger(Number(match[1]))) throw new Error(code);
 };
 
 const validateLeg = (value: unknown, code: string): void => {
@@ -54,7 +77,7 @@ const validateLeg = (value: unknown, code: string): void => {
     [],
     `${code}_FIELDS`,
   );
-  requireString(leg['jurisdiction'], `${code}_JURISDICTION`);
+  requireStack(leg['jurisdiction'], `${code}_JURISDICTION`);
   requireString(leg['entityId'], `${code}_ENTITY`);
   requireString(leg['counterpartyEntityId'], `${code}_COUNTERPARTY`);
   requireBoundaryInteger(leg['tokenId'], `${code}_TOKEN`, 1);
@@ -92,7 +115,7 @@ const validateCloseProof = (value: unknown, code: string): void => {
   for (const field of ['orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'binaryHash']) {
     requireString(proof[field], `${code}_${field}`);
   }
-  requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0);
+  if (requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0) > 0xffff) throw new Error(`${code}_RATIO`);
   requireBigInt(proof['cumulativeSourceAmount'], `${code}_SOURCE`, 0n);
   requireBigInt(proof['cumulativeTargetAmount'], `${code}_TARGET`, 0n);
   requireLiteral(proof['closeMode'], ['full', 'partial_cancel_remainder', 'pure_cancel'], `${code}_MODE`);
@@ -109,7 +132,7 @@ const validateDomain = (value: unknown, code: string): void => {
   requireLiteral(domain['protocol'], ['xln-cross-j'], `${code}_PROTOCOL`);
   requireLiteral(domain['hashSchema'], ['route-domain'], `${code}_SCHEMA`);
   for (const field of Object.keys(domain)) {
-    if (field !== 'protocol' && field !== 'hashSchema') requireString(domain[field], `${code}_${field}`);
+    if (field !== 'protocol' && field !== 'hashSchema') requireIdentity(domain[field], `${code}_${field}`);
   }
 };
 
@@ -148,7 +171,8 @@ export function assertCrossJurisdictionSwapRoute(
 ): asserts value is CrossJurisdictionSwapRoute {
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
-  for (const field of stringFields) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
+  for (const field of identityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
+  for (const field of ['error', 'memo']) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
   for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
   validateLeg(route['source'], `${code}_SOURCE`);
@@ -165,6 +189,8 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['targetRegistryRecord'] !== undefined) validateRegistryRecord(route['targetRegistryRecord'], `${code}_TARGET_REGISTRY`);
   if (route['pendingSourceRegistryReveal'] !== undefined) validatePendingReveal(route['pendingSourceRegistryReveal'], `${code}_PENDING_SOURCE`);
   if (route['pendingTargetRegistryReveal'] !== undefined) validatePendingReveal(route['pendingTargetRegistryReveal'], `${code}_PENDING_TARGET`);
+  const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
+  if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',
     'clearing', 'settled', 'cancelled', 'expired',
@@ -173,4 +199,7 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['riskMode'] !== undefined) requireLiteral(route['riskMode'], [
     'fully_collateralized', 'partially_collateralized', 'credit_line', 'unsecured_internalized',
   ], `${code}_RISK`);
+  if (route['status'] === 'intent') {
+    for (const field of PROGRESS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
+  }
 }

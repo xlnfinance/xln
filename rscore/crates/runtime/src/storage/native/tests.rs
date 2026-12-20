@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rusty_leveldb::WriteBatch;
+use rusty_leveldb::{LdbIterator, WriteBatch};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::{CanonicalValue, PersistentRadixMap};
@@ -27,7 +27,7 @@ fn cleanup(path: &std::path::Path) {
 
 #[test]
 fn retired_storage_schema_heads_are_rejected_without_compatibility() {
-    for schema_version in [4, 5] {
+    for schema_version in [4, 5, 7] {
         let bytes = super::codec::encode_head(&super::types::StorageHead {
             schema_version,
             ..super::types::StorageHead::default()
@@ -119,45 +119,74 @@ fn encoded_frame(
     )
 }
 
+/// A Hub with more than 20,000 waiting peers used to stop at this commit.
 #[test]
-fn runtime_outbox_limit_applies_to_logical_rows_on_both_wal_paths() {
-    let path = temporary_path("outbox-count");
+fn a_large_outbox_commits_and_the_next_frame_stores_only_its_change() {
+    let path = temporary_path("outbox-history");
     let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default()).unwrap();
-    let mut rows = vec![output("pending"); 20_000];
-    rows[19_999] = output("last");
-    let encoded = encoded_frame(1, rows.clone(), None).unwrap();
-    let digest = format!("0x{}", hex(&encoded.output_digest));
-    let token = store.append_encoded_frame(encoded, false).unwrap().0;
-    assert_eq!(token.output_count(), 20_000);
-    assert_eq!(store.read_durable_frame(1).unwrap().outputs, rows);
+    let first: Vec<Vec<u8>> = (0..20_001)
+        .map(|peer| output(&format!("peer-{peer}")))
+        .collect();
+    let mut second = first[1..].to_vec();
+    second.push(output("new-peer"));
+    let digests: Vec<String> = [(1, &first), (2, &second)]
+        .into_iter()
+        .map(|(height, rows)| {
+            let encoded = encoded_frame(height, rows.clone(), None).unwrap();
+            let digest = format!("0x{}", hex(&encoded.output_digest));
+            let token = store.append_encoded_frame(encoded, false).unwrap().0;
+            assert_eq!(token.output_count(), 20_001);
+            digest
+        })
+        .collect();
+    let body_rows = |store: &mut NativeRuntimeStore, height: u64| {
+        let mut prefix = vec![0x1a];
+        prefix.extend_from_slice(&height.to_be_bytes());
+        let mut iterator = store.database.new_iter().unwrap();
+        iterator.seek(&prefix);
+        let mut count = 0;
+        while let Some((key, _)) = iterator.current() {
+            if !key.starts_with(&prefix) {
+                break;
+            }
+            count += 1;
+            if !iterator.advance() {
+                break;
+            }
+        }
+        count
+    };
+    assert_eq!(body_rows(&mut store, 1), 20_001);
+    assert_eq!(body_rows(&mut store, 2), 1);
+    // The outbox of the earlier height still reads as it stood.
+    assert_eq!(store.read_durable_frame(1).unwrap().outputs, first);
+    assert_eq!(store.read_durable_frame(2).unwrap().outputs, second);
     drop(store);
+
+    let mut reopened = NativeRuntimeStore::open(&path, NativeStorageConfig::default()).unwrap();
+    let third = vec![output("new-peer"), output("after-restart")];
+    reopened
+        .append_frame(frame(3, third.clone(), None))
+        .unwrap();
+    assert_eq!(body_rows(&mut reopened, 3), 1);
+    assert_eq!(reopened.read_durable_frame(3).unwrap().outputs, third);
+    drop(reopened);
 
     let mut reader = crate::RuntimeWalReader::open_owned(&path).unwrap();
     assert_eq!(
-        reader.runtime_output_bytes(1, 20_000, &digest).unwrap(),
-        rows
+        reader.runtime_output_bytes(2, 20_001, &digests[1]).unwrap(),
+        second
+    );
+    assert_eq!(
+        reader.runtime_output_bytes(1, 20_001, &digests[0]).unwrap(),
+        first
     );
     assert!(matches!(
-        reader.runtime_output_bytes(1, 20_001, &digest),
-        Err(crate::RuntimeLevelDbError::Output(code)) if code == "OUTPUT_COUNT_MAX:20001"
+        reader.runtime_output_bytes(1, 20_000, &digests[0]),
+        Err(crate::RuntimeLevelDbError::Output(code)) if code == "OUTPUT_COUNT:expected=20000:actual=20001"
     ));
     drop(reader);
     cleanup(&path);
-}
-
-#[test]
-fn runtime_outbox_excess_is_rejected_before_commit_and_recovery() {
-    assert!(matches!(
-        encoded_frame(1, vec![output("too many"); 20_001], None),
-        Err(RuntimeFrameCodecError::Field("runtimeOutputCount"))
-    ));
-    let mut record = crate::decode_storage_payload(&frame(1, vec![], None).frame_bytes).unwrap();
-    record["runtimeOutputCount"] = json!(20_001);
-    let bytes = crate::transport::msgpack::encode_framed_runtime_frame(&record).unwrap();
-    assert!(matches!(
-        validate_runtime_frame(&bytes),
-        Err(RuntimeFrameCodecError::Field("runtimeOutputCount"))
-    ));
 }
 
 fn runtime_machine_fixture() -> (Value, Vec<RuntimeMachineLeafRow>) {
@@ -1599,13 +1628,13 @@ fn current_typescript_storage_schema_head_round_trip() {
     let current =
         super::codec::decode_head(&hex::decode(fixture["currentHead"].as_str().unwrap()).unwrap())
             .expect("accept current TS head");
-    assert_eq!(current.schema_version, 7);
+    assert_eq!(current.schema_version, 8);
     let old =
         super::codec::decode_head(&hex::decode(fixture["oldHead"].as_str().unwrap()).unwrap())
             .expect_err("reject actual TS old-five head bytes");
     assert_eq!(old.to_string(), "RRS_STORAGE_HEAD:schemaVersion");
     let native = super::types::StorageHead::default();
-    assert_eq!(native.schema_version, 7);
+    assert_eq!(native.schema_version, 8);
     let bytes = super::codec::encode_head(&native).expect("produce native current head");
     assert_eq!(super::codec::decode_head(&bytes).unwrap(), native);
     let mut child = Command::new("bun")

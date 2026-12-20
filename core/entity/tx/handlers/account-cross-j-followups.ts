@@ -101,6 +101,11 @@ const assertCrossPullCloseAllowed = (
   hubCommitted: boolean,
   proof: Extract<AccountTx, { type: 'cross_pull_close' }>['data']['proof'],
 ): void => {
+  // Each Account checks only its own leg of the proof. A user hears the other leg's terms from the Hub,
+  // so wrong ones refuse both closes. A Hub wrote its own close, and there they are a broken invariant.
+  const refuse = (code: string, detail: string): Error => hubCommitted
+    ? haltRuntimeFailure(code, `${code}: ${detail}`)
+    : rejectFailure(code, `${code}: ${detail}`);
   // The proof must name this route (Rust PROOF_MISMATCH).
   if (
     proof.orderId !== route.orderId ||
@@ -108,7 +113,7 @@ const assertCrossPullCloseAllowed = (
     proof.sourcePullId !== route.sourcePull?.pullId ||
     proof.targetPullId !== route.targetPull?.pullId
   ) {
-    throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROOF_MISMATCH", `CROSS_J_PULL_CLOSE_PROOF_MISMATCH: route=${route.orderId}`);
+    throw refuse('CROSS_J_PULL_CLOSE_PROOF_MISMATCH', `route=${route.orderId}`);
   }
   // ONE economics rule (TS = Rust): both cumulative amounts are the proof
   // ratio projected onto the route totals, and the ratio never rolls back
@@ -120,12 +125,11 @@ const assertCrossPullCloseAllowed = (
     proof.cumulativeSourceAmount !== project(BigInt(route.source.amount)) ||
     proof.cumulativeTargetAmount !== project(BigInt(route.target.amount))
   ) {
-    throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ECONOMICS_MISMATCH", `CROSS_J_PULL_CLOSE_ECONOMICS_MISMATCH: route=${route.orderId} ratio=${fillRatio}`);
+    throw refuse('CROSS_J_PULL_CLOSE_ECONOMICS_MISMATCH', `route=${route.orderId} ratio=${fillRatio}`);
   }
   const committedRatio = committedCrossJurisdictionRatio(route);
   if (fillRatio < committedRatio) {
-    throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ROLLBACK", `CROSS_J_PULL_CLOSE_ROLLBACK: route=${route.orderId} ` +
-      `ratio=${fillRatio} informed=${committedRatio}`);
+    throw refuse('CROSS_J_PULL_CLOSE_ROLLBACK', `route=${route.orderId} ratio=${fillRatio} informed=${committedRatio}`);
   }
   // Only a hub mirror must already be in the clearing states: the hub authored
   // the clear. A user's mirror learns everything from the close itself.

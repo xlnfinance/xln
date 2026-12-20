@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use num_bigint::BigInt;
 use xln_rscore_batch::ResidentCrossJOpeningAccountView;
 use xln_rscore_engine::{Side, TokenId};
 use xln_rscore_entity_kernel::{
@@ -261,15 +260,15 @@ pub fn collect_cross_j_opening_room(
         requests.entry(account).or_default().insert((token, payer));
         rows.push((leg, account, (token, payer)));
     }
-    let available: BTreeMap<_, BTreeMap<(TokenId, Side), BigInt>> = source
+    let available: BTreeMap<_, _> = source
         .replica
         .accounts
         .cross_j_opening_room(requests.into_iter().collect())?
         .into_iter()
         .collect();
     room.extend(rows.into_iter().filter_map(|(leg, account, key)| {
-        let amount = available.get(&account)?.get(&key)?.clone();
-        Some((leg, amount))
+        let (places, amounts) = available.get(&account)?;
+        Some((leg, (amounts.get(&key)?.clone(), *places)))
     }));
     Ok(())
 }

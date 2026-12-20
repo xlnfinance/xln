@@ -4,6 +4,8 @@
 //! validated boundary value tree while the Runtime replay is brought online;
 //! production bytes enter here directly from LevelDB (`0x03 || msgpackr`).
 
+use std::rc::Rc;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use num_bigint::BigInt;
 use serde_json::{Map, Number, Value};
@@ -13,6 +15,14 @@ const STORAGE_MAGIC: u8 = 0x03;
 const RECORD_BASE: u8 = 0x40;
 const MAX_DEPTH: usize = 256;
 const MAX_CONTAINER_ENTRIES: usize = 2_000_000;
+/// A record instance takes one marker byte, yet copies the key strings of its definition.
+/// The key bytes of all instances share a budget of this many per input byte. Each key of an
+/// instance comes with a value of at least one byte, so records whose keys average at most
+/// 64 bytes always fit. The longest field name in the xln formats is 48 bytes.
+const KEY_BYTES_PER_INPUT_BYTE: usize = 64;
+/// Uint768 is the widest integer domain (`core/protocol/boundary/integer-ranges.ts`): twelve
+/// 64-bit magnitude limbs and one sign limb. The decimal conversion is quadratic in this length.
+const MAX_BIGINT_BYTES: usize = 13 * 8;
 const JS_MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const HEX_BYTES_MIN_LENGTH: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -59,7 +69,8 @@ pub enum StorageMessagePackError {
 struct Decoder<'a> {
     bytes: &'a [u8],
     offset: usize,
-    records: Vec<Option<Vec<String>>>,
+    records: Vec<Option<Rc<[String]>>>,
+    record_key_budget: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -68,6 +79,7 @@ impl<'a> Decoder<'a> {
             bytes,
             offset: 0,
             records: Vec::new(),
+            record_key_budget: bytes.len().saturating_mul(KEY_BYTES_PER_INPUT_BYTE),
         }
     }
 
@@ -126,12 +138,17 @@ impl<'a> Decoder<'a> {
             4 => u64::from(u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]])),
             _ => return Err(StorageMessagePackError::Container(bytes)),
         };
-        let value =
-            usize::try_from(value).map_err(|_| StorageMessagePackError::Container(usize::MAX))?;
-        if value > MAX_CONTAINER_ENTRIES {
-            return Err(StorageMessagePackError::Container(value));
+        usize::try_from(value).map_err(|_| StorageMessagePackError::Container(usize::MAX))
+    }
+
+    /// String and binary payloads are bounded by the input, record keys by
+    /// their budget. An array or map entry costs far more memory than its one
+    /// input byte, so its count has its own bound.
+    fn require_entries(length: usize) -> Result<(), StorageMessagePackError> {
+        if length > MAX_CONTAINER_ENTRIES {
+            return Err(StorageMessagePackError::Container(length));
         }
-        Ok(value)
+        Ok(())
     }
 
     fn string(&mut self, length: usize) -> Result<Value, StorageMessagePackError> {
@@ -142,6 +159,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn array(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
+        Self::require_entries(length)?;
         self.require_fits_input(length)?;
         let mut output = Vec::with_capacity(length);
         for _ in 0..length {
@@ -151,6 +169,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn map(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
+        Self::require_entries(length)?;
         // Each entry holds a key and a value: two markers minimum.
         self.require_fits_input(length.saturating_mul(2))?;
         let mut rows = Vec::with_capacity(length);
@@ -168,11 +187,18 @@ impl<'a> Decoder<'a> {
         let keys = self
             .records
             .get(index)
-            .and_then(Clone::clone)
+            .and_then(Option::as_ref)
+            .map(Rc::clone)
             .ok_or(StorageMessagePackError::RecordId(id))?;
         let mut output = Map::new();
-        for key in keys {
-            output.insert(key, self.value(depth + 1)?);
+        // A key is copied only when its value is read, and is paid for first.
+        // A nested instance therefore never holds copies its input did not buy.
+        for key in keys.iter() {
+            self.record_key_budget = self
+                .record_key_budget
+                .checked_sub(key.len())
+                .ok_or(StorageMessagePackError::Container(key.len()))?;
+            output.insert(key.clone(), self.value(depth + 1)?);
         }
         Ok(Value::Object(output))
     }
@@ -204,7 +230,7 @@ impl<'a> Decoder<'a> {
         if self.records.len() <= index {
             self.records.resize(index + 1, None);
         }
-        self.records[index] = Some(keys);
+        self.records[index] = Some(keys.into());
         self.record(*id, depth)
     }
 
@@ -229,7 +255,7 @@ impl<'a> Decoder<'a> {
             // significant first: one big-endian two's-complement payload whose
             // length is a multiple of eight. Int512 ProofBody offsets in a
             // durable dispute jBatch are 40 bytes wide, not 16.
-            0x42 if !payload.is_empty() && payload.len() % 8 == 0 => {
+            0x42 if (8..=MAX_BIGINT_BYTES).contains(&length) && length.is_multiple_of(8) => {
                 Ok(bigint(BigInt::from_signed_bytes_be(&payload)))
             }
             0x74 if !payload.is_empty() => typed_array(payload[0], &payload[1..]),
@@ -516,6 +542,86 @@ mod tests {
         let value = decode_storage_payload(&payload).expect("decode records");
         assert_eq!(value[0]["x"], 1);
         assert_eq!(value[1]["x"], 2);
+    }
+
+    /// A megabyte key defined once, then two million instances of two bytes each.
+    #[test]
+    fn refuses_record_instances_that_outgrow_the_key_budget() {
+        let mut payload = vec![STORAGE_MAGIC, 0x92, 0xd4, 0x72, 0x40, 0x91, 0xdb];
+        payload.extend_from_slice(&1_000_000_u32.to_be_bytes());
+        payload.resize(payload.len() + 1_000_000, b'a');
+        payload.extend_from_slice(&[0xc0, 0xdd]);
+        payload.extend_from_slice(&2_000_000_u32.to_be_bytes());
+        for _ in 0..2_000_000 {
+            payload.extend_from_slice(&[0x40, 0xc0]);
+        }
+        assert_eq!(
+            decode_storage_payload(&payload),
+            Err(StorageMessagePackError::Container(1_000_000)),
+        );
+    }
+
+    /// Two million empty keys, then instances nested as each other's first value: no instance
+    /// may copy the key list before its values arrive.
+    #[test]
+    fn nested_record_instances_do_not_copy_their_key_list() {
+        let mut payload = vec![STORAGE_MAGIC, 0xd4, 0x72, 0x40, 0xdd];
+        payload.extend_from_slice(&2_000_000_u32.to_be_bytes());
+        payload.resize(payload.len() + 2_000_000, 0xa0);
+        payload.resize(payload.len() + 256, 0x40);
+        assert_eq!(
+            decode_storage_payload(&payload),
+            Err(StorageMessagePackError::Depth),
+        );
+    }
+
+    /// Two 31-byte field names over one-byte values: about a third of the key budget.
+    #[test]
+    fn decodes_thousands_of_instances_of_one_record() {
+        const KEYS: [&str; 2] = [
+            "cumulativeExecutionSourceAmount",
+            "cumulativeExecutionTargetAmount",
+        ];
+        const ROWS: u16 = 5_000;
+        let mut payload = vec![STORAGE_MAGIC, 0xdc];
+        payload.extend_from_slice(&ROWS.to_be_bytes());
+        payload.extend_from_slice(&[0xd4, 0x72, 0x40, 0x92]);
+        for key in KEYS {
+            payload.push(0xa0 | u8::try_from(key.len()).expect("fixstr length"));
+            payload.extend_from_slice(key.as_bytes());
+        }
+        payload.extend_from_slice(&[0x01, 0x02]);
+        for _ in 1..ROWS {
+            payload.extend_from_slice(&[0x40, 0x01, 0x02]);
+        }
+        let value = decode_storage_payload(&payload).expect("honest records");
+        let rows = value.as_array().expect("rows");
+        assert_eq!(rows.len(), usize::from(ROWS));
+        assert_eq!(rows[0][KEYS[0]], 1);
+        assert_eq!(rows[usize::from(ROWS) - 1][KEYS[1]], 2);
+    }
+
+    /// The uint256 and Uint768 maxima decode; one limb past Uint768 does not.
+    #[test]
+    fn bounds_the_bigint_extension_to_the_widest_protocol_integer() {
+        let decode = |limbs: u8| {
+            let mut payload = vec![STORAGE_MAGIC, 0xc7, limbs * 8, 0x42];
+            payload.resize(payload.len() + 8, 0x00);
+            payload.resize(payload.len() + usize::from(limbs - 1) * 8, 0xff);
+            decode_storage_payload(&payload)
+        };
+        for (limbs, bits) in [(5_u8, 256_u32), (13, 768)] {
+            let maximum = (BigInt::from(1_u8) << bits) - BigInt::from(1_u8);
+            let value = decode(limbs).expect("protocol integer");
+            assert_eq!(value["value"], maximum.to_string());
+        }
+        assert_eq!(
+            decode(14),
+            Err(StorageMessagePackError::Extension {
+                extension_type: 0x42,
+                length: 112,
+            }),
+        );
     }
 
     #[test]

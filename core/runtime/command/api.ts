@@ -2,6 +2,7 @@ import { assertCrossJurisdictionSwapTargetReadyInEnv } from '../swap-cmd/swap-ta
 import { getJReplicaByJurisdictionRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { getTokenInfo } from '../../account/utils';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../extensions/cross-j';
+import { assertCrossJurisdictionSwapRoute } from '../../extensions/cross-j/route-shape';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import type { createRuntimeLoopApi } from '../loop/loop.ts';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
@@ -31,6 +32,8 @@ const prepareCrossJurisdictionIntent = (
   route: CrossJurisdictionSwapRoute,
 ): PreparedCrossJurisdictionIntent => {
   const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
+  // A restart decodes the committed frame with this check. Refuse here what it would refuse.
+  assertCrossJurisdictionSwapRoute(canonicalRoute, 'CROSS_J_INTENT_ROUTE');
   if (canonicalRoute.status !== 'intent' || canonicalRoute.sourcePull || canonicalRoute.targetPull) {
     throw new Error(`CROSS_J_INTENT_STATE_INVALID:${canonicalRoute.orderId}`);
   }

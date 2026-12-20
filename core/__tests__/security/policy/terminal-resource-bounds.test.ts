@@ -192,6 +192,17 @@ test('ASCII payment description validation rejects before adding its hashlock', 
   expect(state.paybook.entries.size).toBe(0);
 });
 
+test('payment description admission rejects a lone surrogate and admits a surrogate pair', () => {
+  const state = makeEntity();
+  for (const description of ['\uD800', 'note \uDC00', '\uDC00\uD800']) {
+    expect(() => validatePreparedHtlcPayment(state, payment(description), undefined))
+      .toThrow('HTLC_PAYMENT_DESCRIPTION_INVALID');
+  }
+  expect(state.paybook.entries.size).toBe(0);
+  expect(() => validatePreparedHtlcPayment(state, payment('\uD83D\uDE00'), undefined))
+    .toThrow('HTLC_PAYMENT_INFRA_CONTEXT_REQUIRED');
+});
+
 test('certified final context preserves the recipient description without a replica note index', () => {
   const source = finalContext('recipient invoice');
   const validated = validateHtlcPreparedInfraContext(source);

@@ -32,7 +32,7 @@ import { canonicalConsensusValuesEqual, encodeCanonicalConsensusBytes } from '..
 import { accountProposalEvidenceRank, accountProposalOutputIdentity, buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
 import {
-  prepareRuntimeOutputRows,
+  computeRuntimeOutputCommitment,
   type RuntimeOutputCommitment,
 } from '../../wal/outbox-payload';
 import { timePerfPhase } from '../../../../support/performance/profile';
@@ -173,8 +173,8 @@ export const assertRecoveryOutboxMatches = (
   expectedCommitment: RuntimeOutputCommitment,
   height: number,
 ): RuntimeOutputCommitment => {
-  const persisted = prepareRuntimeOutputRows(height, expectedOutputs).commitment;
-  const actual = prepareRuntimeOutputRows(height, actualOutputs).commitment;
+  const persisted = computeRuntimeOutputCommitment(expectedOutputs);
+  const actual = computeRuntimeOutputCommitment(actualOutputs);
   if (
     persisted.count === expectedCommitment.count &&
     persisted.digest === expectedCommitment.digest &&

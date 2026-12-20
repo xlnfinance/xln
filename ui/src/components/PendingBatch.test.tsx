@@ -22,5 +22,8 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const both = render({ batch, sentBatch: { batch } });
   expect(both).toContain('Re-send');
   expect(both).toContain('batch-broadcast');
-  expect(render({ batch })).not.toContain('Re-send');
+  const partial = render({ batch });
+  expect(partial).not.toContain('Re-send');
+  expect(partial).toContain('Waiting for account data.');
+  expect(partial.match(/<button[^>]*data-testid="batch-broadcast"[^>]*>/)?.[0]).toContain('disabled');
 });

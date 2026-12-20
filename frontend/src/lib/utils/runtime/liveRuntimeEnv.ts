@@ -136,8 +136,6 @@ export function createDetachedRuntimeViewEnv(liveEnv: RuntimeReplica): RuntimeRe
     ...(liveEnv.overlay ? { overlay: structuredClone(liveEnv.overlay) } : {}),
     ...(liveEnv.runtimeConfig ? { runtimeConfig: structuredClone(liveEnv.runtimeConfig) } : {}),
     ...(liveEnv.browserVMState ? { browserVMState: structuredClone(liveEnv.browserVMState) } : {}),
-    ...(liveEnv.pendingOutputs ? { pendingOutputs: structuredClone(liveEnv.pendingOutputs) } : {}),
-    ...(liveEnv.networkInbox ? { networkInbox: structuredClone(liveEnv.networkInbox) } : {}),
     ...(liveEnv.pendingNetworkOutputs
       ? { pendingNetworkOutputs: structuredClone(liveEnv.pendingNetworkOutputs) }
       : {}),

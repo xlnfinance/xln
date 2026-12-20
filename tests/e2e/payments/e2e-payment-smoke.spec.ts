@@ -268,8 +268,6 @@ async function waitForRestoredRuntime(page: Page, owner: { runtimeId: string; en
       return (
         env.infrastructure?.p2p?.isConnected() === true &&
         (env.pendingNetworkOutputs?.length ?? 0) === 0 &&
-        (env.pendingOutputs?.length ?? 0) === 0 &&
-        (env.networkInbox?.length ?? 0) === 0 &&
         env.runtimeMempool.entityInputs.length === 0 &&
         accounts.every(account => !account.pendingFrame && !account.pendingAccountInput && account.mempool.length === 0)
       );

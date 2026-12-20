@@ -1147,6 +1147,7 @@ describe('audit fail-fast regressions', () => {
                   targetEntityId: `0x${'9e'.repeat(32)}`,
                   tokenId: 1,
                   creditAmount: 1n,
+                  disputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 3_600 },
                 },
               },
             ],

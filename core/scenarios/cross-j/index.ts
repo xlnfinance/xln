@@ -2,7 +2,7 @@
  * Cross-Jurisdiction Swap Scenario (P2P dual-Runtime topology probe)
  *
  * Topology contract (`resolveCrossJurisdictionRuntimeTopology`):
- *   - both users share one Runtime
+ *   - four users share one Runtime
  *   - both hubs share another Runtime
  *   - those two Runtimes must differ
  *
@@ -214,13 +214,20 @@ export async function crossJ(_existingEnv?: RuntimeReplica): Promise<RuntimeRepl
     await waitForLineOrError(users, /CROSS_J_INTENT_SUBMITTED/, [/CROSS_J_NODE_FATAL/i, /ASSERTION FAILED/i]);
     await waitForLineOrError(hubs, /CROSS_J_MATERIALIZED/, [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
     await waitForLineOrError(hubs, /CROSS_J_PHASE_ORDERBOOK/, [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
-    await waitForLineOrError(
-      hubs,
-      /CROSS_J_PHASE_SETTLED|CROSS_J_SETTLED/,
-      [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i],
-      180_000,
-    );
-    console.log('\n✅ cross-j dual-Runtime scenario complete (settled)\n');
+    await waitForLineOrError(users, /CROSS_J_PHASE_USER_PULLS/,
+      [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
+    fs.writeFileSync(path.join(barrierDir, 'cancel-ready'), '1');
+    const both = async (phase: string) => Promise.all([hubs, users].map(child =>
+      waitForLineOrError(child, new RegExp(`CROSS_J_PHASE_${phase} role=${child.role}`),
+        [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000),
+    ));
+    await both('CANCELLED');
+    fs.writeFileSync(path.join(barrierDir, 'cancelled'), '1');
+    await waitForLineOrError(hubs, /CROSS_J_PHASE_MAKER_RESTING/,
+      [/CROSS_J_NODE_FATAL/i, /TIMEOUT/i, /ASSERTION FAILED/i], 180_000);
+    fs.writeFileSync(path.join(barrierDir, 'maker-resting'), '1');
+    await both('SETTLED');
+    console.log('✅ cross-j dual-Runtime: pure cancellation and two fully paid orders verified on both runtimes');
     return _existingEnv;
   } finally {
     // Do not delete phase markers until every child has acknowledged SIGTERM;

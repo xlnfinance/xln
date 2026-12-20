@@ -1,5 +1,6 @@
 import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
 import { compareStableText } from '../../protocol/serialization';
+import { LIMITS } from '../../config/constants';
 
 import {
   buildCrossJurisdictionCloseProof,
@@ -21,7 +22,8 @@ import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
-import { getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
+import { getNewPullSlotError, getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
+import { validateOfferCapacityLimits } from '../../account/tx/handlers/swap/offer/admission';
 import { getSignedSettlementWorkspaceTxError } from '../../account/tx/handlers/settlement/transition';
 
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
@@ -148,27 +150,44 @@ const accountOf = (state: EntityState, counterpartyId: string): AccountReplica |
   return key ? state.accounts.get(key) : undefined;
 };
 
+/** Cross-market orders this Account can still open beside its committed ones and those in `uncommitted`. */
+const freeOpeningPlaces = (account: AccountReplica, uncommitted: readonly AccountTx[]): number => {
+  let places = LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS;
+  for (const pull of account.state.pulls?.values() ?? []) if (pull.crossJurisdiction) places -= 1;
+  for (const tx of uncommitted) if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) places -= 1;
+  return places;
+};
+
 /**
  * Admission saw room for this lock, but the payer may spend or revoke it before the proposal.
  * Both siblings must then skip the order, or one proposes a leg its pair can never join.
  * Admission never queues a lock without a funded row, so a missing row is not that race.
  * A signed settlement freezes an opening the same way, and only its submission, queued behind, ends that.
  * A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
+ * Openings commit one by one, so an earlier one, even still on its way to the peer, may take the last place.
  */
 const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountTx[]): boolean =>
-  (account.status ?? 'active') === 'active' && openingTxs.every(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined && (tx.type !== 'cross_pull_lock'
-    || account.state.deltas.get(tx.data.tokenId) === undefined
-    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount, queuedTokenDebit(
-      account, account.pendingFrame?.accountTxs ?? [], tx.data.tokenId, tx.data.amount < 0n)) === null));
+  (account.status ?? 'active') === 'active'
+  && freeOpeningPlaces(account, account.pendingFrame?.accountTxs ?? []) > 0 && openingTxs.every(tx => {
+    if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return false;
+    if (tx.type === 'swap_offer') return validateOfferCapacityLimits(account.state, tx) === null;
+    if (tx.type !== 'cross_pull_lock') return true;
+    const { pullId, tokenId, amount, crossJurisdiction } = tx.data;
+    if (getNewPullSlotError(account.state, pullId, crossJurisdiction) !== null) return false;
+    return account.state.deltas.get(tokenId) === undefined
+      || getPullCapacityError(account.state, tokenId, amount, queuedTokenDebit(
+        account, account.pendingFrame?.accountTxs ?? [], tokenId, amount < 0n)) === null;
+  });
 
+// Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {
-    const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
+    const { orderId } = tx.data.crossJurisdiction;
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;
   }
   if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
-    const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
+    const { orderId } = tx.data.crossJurisdiction;
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;
   }
@@ -176,7 +195,7 @@ const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
 };
 
 const closeOrderId = (tx: AccountTx): string | undefined =>
-  tx.type === 'cross_pull_close' ? normalizeEntityRef(tx.data.proof.orderId) : undefined;
+  tx.type === 'cross_pull_close' ? tx.data.proof.orderId : undefined;
 
 const sameOrders = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
   left.size === right.size && [...left].every(orderId => right.has(orderId));
@@ -330,8 +349,8 @@ export const selectCrossJOpeningAccountProposalTxs = (
 
 /**
  * Registration refuses a leg without room, and the pair's other leg would then wait alone forever.
- * So an intent is materialized only while both legs fit beside every queued debit and every
- * opening already on its way to registration. The user names the target Hub: an unknown one has no room.
+ * So an intent is materialized only while both legs have capacity and a place beside everything
+ * uncommitted and every opening already on its way to registration. The user names the target Hub: an unknown one has no room.
  */
 const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
   const planned = new Map<string, bigint>();
@@ -342,16 +361,21 @@ const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
       peer: target.counterpartyEntityId, payer: target.entityId, ...target,
     },
   ].map(({ state: owner, peer, payer, tokenId, amount }) => ({
-    account: owner && accountOf(owner, peer), payer, tokenId, amount, key: `${payer}:${peer}:${tokenId}`,
+    account: owner && accountOf(owner, peer), payer, tokenId, amount,
+    key: `${payer}:${peer}:${tokenId}`, placeKey: `${payer}:${peer}`,
   }));
   return {
     reserve: (route: CrossJurisdictionSwapRoute): void => {
-      for (const { key, amount } of legs(route)) planned.set(key, (planned.get(key) ?? 0n) + amount);
+      for (const { key, placeKey, amount } of legs(route)) {
+        planned.set(key, (planned.get(key) ?? 0n) + amount);
+        planned.set(placeKey, (planned.get(placeKey) ?? 0n) + 1n);
+      }
     },
-    fits: (route: CrossJurisdictionSwapRoute): boolean => legs(route).every(({ account, payer, tokenId, amount, key }) => {
+    fits: (route: CrossJurisdictionSwapRoute): boolean => legs(route).every(({ account, payer, tokenId, amount, key, placeKey }) => {
       if (!account) return false;
       const payerIsLeft = getAccountPerspective(account.state, normalizeEntityRef(payer)).iAmLeft;
       const uncommitted = [...(account.pendingFrame?.accountTxs ?? []), ...account.mempool];
+      if (freeOpeningPlaces(account, uncommitted) <= Number(planned.get(placeKey) ?? 0n)) return false;
       const reserved = queuedTokenDebit(account, uncommitted, tokenId, payerIsLeft) + (planned.get(key) ?? 0n);
       return getPullCapacityError(account.state, tokenId, payerIsLeft ? -amount : amount, reserved) === null;
     }),

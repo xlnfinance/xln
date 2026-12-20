@@ -394,6 +394,22 @@ position and bytes MUST remain recoverable at every retained height where it
 was pending, including before a merge or replacement. Live recovery resumes
 every pending delivery. Duplicate delivery is acceptable. Loss is forbidden.
 
+On disk a body is written once, at the height that first stored it and its
+position in that frame's outbox (`0x1a || height || position`). Each frame
+writes one index row (`0x13 || height`) that lists its ordered references. It
+holds either every reference or the difference from the frame below: runs
+copied from that list and the hashes of the bodies stored at this height. A
+reference carries the body hash as verification data, so the next frame can
+tell a carried output from a new one. No row is keyed by a hash. Every 32nd height, the first frame of a
+store and every retained base hold the complete list. A merged or replaced
+output has new bytes, so it is a new body, and the earlier body stays readable
+at the heights that referenced it. A reference stays in consecutive frames from
+the height that stored its body until the output leaves the outbox. When an
+operator limits retention, a body is removed only after no retained index
+references it. The frame header commits the count and the digest of the ordered
+bodies, and every read recomputes that digest. The durable format sets no
+outbox size limit below `2^32 - 1` rows; admission bounds new work.
+
 The same ordered outbox includes local recipients. Enqueuing a local ACK or
 proposal is volatile admission, not delivery: a frame cap can defer that input
 behind unrelated work. Retire a local row only when authenticated recipient

@@ -1,3 +1,4 @@
+import { readCommittedHistory } from './utils/browser/swap-account-evidence';
 import { formatUnits, parseUnits } from 'ethers';
 import { getTokenInfo } from '../core/account/utils';
 import { deriveTransferOffdeltaChange } from '../core/protocol/transform/delta-movement';
@@ -310,7 +311,6 @@ export async function placeCrossOrder(
             mempoolTxs: state.mempoolTxs,
             offers: state.offers,
             route: state.routeSummaries.find(route => route.orderId === createdOrderId) || null,
-            pendingOutputs: state.pendingOutputs,
             pendingNetworkOutputs: state.pendingNetworkOutputs,
             runtimeMempoolInputs: state.runtimeMempoolInputs,
             p2pState: state.p2pState,
@@ -402,7 +402,6 @@ export async function readCrossState(
     cross: boolean;
   }>;
   pullIds: string[];
-  pendingOutputs: Array<{ entityId: string; signerId: string; txTypes: string[]; frame: boolean; precommits: number }>;
   pendingNetworkOutputs: Array<{
     entityId: string;
     signerId: string;
@@ -521,13 +520,6 @@ export async function readCrossState(
           }),
         ),
         pullIds: Array.from(account?.state?.pulls?.keys?.() || []).map((pullId: unknown) => String(pullId)),
-        pendingOutputs: Array.from(env?.pendingOutputs || []).map((input: any) => ({
-          entityId: String(input?.entityId || ''),
-          signerId: String(input?.signerId || ''),
-          txTypes: Array.from(input?.entityTxs || []).map((tx: any) => String(tx?.type || '')),
-          frame: Boolean(input?.proposedFrame),
-          precommits: Number(input?.hashPrecommits?.size || 0),
-        })),
         pendingNetworkOutputs: Array.from(env?.pendingNetworkOutputs || []).map((input: any) => ({
           entityId: String(input?.entityId || ''),
           signerId: String(input?.signerId || ''),
@@ -604,35 +596,94 @@ export async function readHubCrossDeltas(
   );
 }
 
-/** Independent fee oracle: signed committed requests of the interval, never the balance delta under test. */
+/** Capture the signed hub tariff and the wallet's explicit consent before funding. */
+export async function readRebalanceConsent(
+  page: Page,
+  { entityId, signerId }: Pick<RuntimeIdentity, 'entityId' | 'signerId'>,
+  hubId: string,
+  tokenId: number,
+) {
+  return page.evaluate(({ entityId, signerId, hubId, tokenId }) => {
+    const env = (window as CrossRuntimeWindow).__xln?.env();
+    const state = env?.state.eReplicas.get(`${entityId}:${signerId}`.toLowerCase())?.state;
+    const peer = hubId.toLowerCase();
+    const account = state?.accounts.get(peer);
+    const maxRebalanceFeeBps = state?.accountCreditPolicies?.[peer]?.maxRebalanceFeeBps;
+    if (!account || maxRebalanceFeeBps === undefined) throw new Error('CROSS_J_REBALANCE_CONSENT_MISSING');
+    const hubSide = account.state.leftEntity.toLowerCase() === peer ? 'left' : 'right';
+    return {
+      entityId, hubId, tokenId, maxRebalanceFeeBps,
+      height: account.currentHeight,
+      policy: account.shadow.rebalance.policy.get(tokenId),
+      tariff: account.state.rebalanceFeePolicies?.get(tokenId)?.[hubSide],
+    };
+  }, { entityId, signerId, hubId, tokenId });
+}
+
+/** Verify all signed requests since opt-in. Return only fees inside the balance interval. */
 export async function signedRebalanceFees(
   page: Page,
-  entityId: string,
-  hubId: string,
+  consent: Awaited<ReturnType<typeof readRebalanceConsent>>,
   before: { currentHeight: number },
   after: { currentHeight: number },
-  tokenId: number,
 ): Promise<bigint[]> {
-  const fees = await page.evaluate(
-    async ({ entityId, hubId, fromHeight, throughHeight, tokenId }) => {
+  const { entityId, hubId, tokenId, policy, tariff, maxRebalanceFeeBps } = consent;
+  expect(after.currentHeight).toBeGreaterThan(before.currentHeight);
+  // WETH funding may already have paid its fee at the first balance snapshot.
+  const fromHeight = Math.min(before.currentHeight, consent.height);
+  const throughHeight = after.currentHeight;
+  const { frames } = await readCommittedHistory(throughHeight, () => page.evaluate(
+    async ({ entityId, hubId, fromHeight, throughHeight }) => {
       const runtime = window as CrossRuntimeWindow;
       const env = runtime.__xln?.env();
       const api = await runtime.__xln?.xln();
       if (!env || !api) throw new Error('COMMITTED_ACCOUNT_HISTORY_UNAVAILABLE');
-      const frames = await api.readPersistedAccountFrameHistory(env, entityId, hubId, throughHeight - fromHeight, {
+      const records = await api.readPersistedAccountFrameHistoryRecords(env, entityId, hubId, throughHeight + 1, {
         maxAccountHeight: throughHeight,
       });
-      const txs = frames.filter(frame => frame.height > fromHeight).flatMap(frame => frame.accountTxs);
-      if (txs.some(tx => tx.type === 'rebalance_refund')) throw new Error('UNEXPECTED_REBALANCE_REFUND');
-      return txs.flatMap(tx =>
-        tx.type === 'request_collateral' && (tx.data.feeTokenId ?? tx.data.tokenId) === tokenId
-          ? [tx.data.feeAmount.toString()]
-          : [],
-      );
+      const frames = records.filter(({ frame }) => frame.height > fromHeight).map(({ frame, source }) => {
+        if (frame.accountTxs.some(tx => tx.type === 'rebalance_refund')) throw new Error('UNEXPECTED_REBALANCE_REFUND');
+        return {
+          height: frame.height,
+          timestamp: frame.timestamp,
+          source,
+          requests: frame.accountTxs.flatMap(tx => tx.type === 'request_collateral' ? [tx.data] : []),
+        };
+      });
+      return { frames };
     },
-    { entityId, hubId, fromHeight: before.currentHeight, throughHeight: after.currentHeight, tokenId },
+    { entityId, hubId, fromHeight, throughHeight },
+  ));
+  frames.sort((a, b) => a.height - b.height);
+  expect(frames.map(frame => frame.height), 'every signed Account height exactly once').toEqual(
+    Array.from({ length: throughHeight - fromHeight }, (_, i) => fromHeight + i + 1),
   );
-  return fees.map(BigInt);
+
+  expect(frames.flatMap(frame => frame.requests).length, 'at most one signed request since consent').toBeLessThanOrEqual(1);
+  const fees: bigint[] = [];
+  for (const { height, timestamp, source, requests } of frames) {
+    for (const request of requests) {
+      const { amount, feeAmount } = request;
+      const label = `rebalance token=${tokenId} height=${height}`;
+      expect(source, label).toBe('ackCommit');
+      expect(height, label).toBeGreaterThan(consent.height);
+      expect(request.tokenId, label).toBe(tokenId);
+      expect(request.feeTokenId ?? request.tokenId, label).toBe(tokenId);
+      // None of these flows sends a manual collateral request.
+      if (!policy || !tariff || policy.r2cRequestSoftLimit === policy.hardLimit || maxRebalanceFeeBps <= 0) {
+        throw new Error(`Unexpected automatic ${label} without authorization`);
+      }
+      const terms = tariff.previous && timestamp < tariff.effectiveAt ? tariff.previous : tariff;
+      expect(request.policyVersion, label).toBe(terms.policyVersion);
+      expect(amount, label).toBeGreaterThan(0n);
+      expect(amount, label).toBeGreaterThanOrEqual(policy.r2cRequestSoftLimit);
+      expect(feeAmount, label).toBe(terms.baseFee + terms.gasFee + (amount * terms.liquidityFeeBps) / 10_000n);
+      expect(feeAmount, label).toBeLessThanOrEqual(policy.maxAcceptableFee);
+      expect(feeAmount * 10_000n, label).toBeLessThan(amount * BigInt(maxRebalanceFeeBps));
+      if (height > before.currentHeight) fees.push(feeAmount);
+    }
+  }
+  return fees;
 }
 
 export function expectCrossTransfer(

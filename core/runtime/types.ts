@@ -551,6 +551,13 @@ interface RuntimeInfrastructure {
       signerId: string;
       generation: number;
     }>;
+    /** Deadlines taken for a queued wake; publish returns them to the heap. */
+    consumed: Array<{
+      dueAt: number;
+      entityId: string;
+      signerId: string;
+      generation: number;
+    }>;
     generations: Map<string, number>;
     replicas: Map<string, EntityReplica>;
     initialized: boolean;
@@ -845,9 +852,6 @@ export interface RuntimeReplica {
     description?: string;
   } | undefined;
 
-  // E→E message queue (always spans ticks - no same-tick cascade)
-  pendingOutputs?: RoutedEntityInput[]; // Outputs queued for next tick
-  networkInbox?: RoutedEntityInput[];   // Inbound network messages queued for next tick
   // Durable forensic outbox only. Recovery must fail loud on entries here;
   // automatic transport retries are deliberately absent until a later protocol.
   pendingNetworkOutputs?: RoutedEntityInput[];

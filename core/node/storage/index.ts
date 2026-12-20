@@ -94,7 +94,12 @@ import type {
 import { resolveStorageRuntimeConfig } from './database/config';
 import { prepareStorageBookGraphWrite } from './commit/book-graph';
 import { prepareLiveStateGraph } from './commit/live-state-graph';
-import { prepareRuntimeOutputRows, type RuntimeOutputCommitment } from './wal/outbox-payload';
+import {
+  prepareRuntimeOutputRows,
+  readRuntimeOutputIndex,
+  type RuntimeOutputCommitment,
+  type RuntimeOutputIndex,
+} from './wal/outbox-payload';
 import { prepareEntityContextPayloadRows } from './wal/entity-context-payload';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
 import { prepareRuntimeMachineGraphWrite } from './wal/runtime-machine-graph';
@@ -923,6 +928,21 @@ const FRAME_ENCODE_SUBSTAGE_PROFILE =
 // per decode, so the last written (height, hash) per WAL db is remembered.
 const lastWrittenFrameHash = new Map<RuntimeDbLike, { height: number; hash: string }>();
 
+// The next frame stores only the outputs that differ from its parent's index.
+// Walking the stored deltas back on every frame would repeat that read.
+const lastWrittenOutputIndex = new Map<RuntimeDbLike, { frameHash: string; index: RuntimeOutputIndex }>();
+
+const resolveParentOutputIndex = async (
+  walDb: RuntimeDbLike,
+  height: number,
+  prevFrameHash: string,
+): Promise<RuntimeOutputIndex | null> => {
+  const remembered = lastWrittenOutputIndex.get(walDb);
+  return remembered?.frameHash === prevFrameHash && remembered.index.height === height - 1
+    ? remembered.index
+    : readRuntimeOutputIndex(walDb, height - 1);
+};
+
 const resolveStorageAppendPosition = async (
   options: StorageFrameSaveOptions,
   walDb: RuntimeDbLike,
@@ -1367,6 +1387,7 @@ const buildStorageFrameRecordPlan = (
   prepared: PreparedStorageFrameSave,
   commitments: PreparedStorageCommitments,
   prevFrameHash: string,
+  parentOutputIndex: RuntimeOutputIndex | null,
   mark: (label: string) => void = () => {},
 ) => {
   const touches = summarizeStorageFrameTouches(options, prepared);
@@ -1374,6 +1395,7 @@ const buildStorageFrameRecordPlan = (
   const outputPayloads = prepareRuntimeOutputRows(
     options.env.state.height,
     options.currentFrameOutputs ?? [],
+    parentOutputIndex,
   );
   mark('frameEncode.outputPayloads');
   const entityContextPayloads = prepareEntityContextPayloadRows(
@@ -1438,6 +1460,7 @@ const buildStorageFrameRecordPlan = (
     frameBuffer,
     frameRows,
     outputPayloadRows: outputPayloads.rows,
+    outputIndex: outputPayloads.index,
     entityContextPayloadRows: entityContextPayloads.rows,
     runtimeMachineGraphRows: runtimeMachineGraph?.rows ?? [],
     runtimeMachineGraphDels: runtimeMachineGraph?.dels ?? [],
@@ -1834,6 +1857,7 @@ export const saveRuntimeFrameToStorage = async (
     prepared,
     commitments,
     prevFrameHash,
+    await resolveParentOutputIndex(walDb, options.env.state.height, prevFrameHash),
     // Sub-stage marks split `frameEncode`; keep the default stage shape stable.
     FRAME_ENCODE_SUBSTAGE_PROFILE ? checkpointPrepare : undefined,
   );
@@ -1858,6 +1882,7 @@ export const saveRuntimeFrameToStorage = async (
     prepareMarks,
   );
   lastWrittenFrameHash.set(walDb, { height: options.env.state.height, hash: framePlan.frameHash });
+  lastWrittenOutputIndex.set(walDb, { frameHash: framePlan.frameHash, index: framePlan.outputIndex });
   if (prepared.shouldMaterialize && pendingNodes.auxiliaryRootsFingerprint !== undefined) {
     options.env.infrastructure ??= {};
     options.env.infrastructure.storageAuxiliaryRootsState = {

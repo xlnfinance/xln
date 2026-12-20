@@ -83,7 +83,7 @@ fn positive_u16(value: &CanonicalValue, path: &str) -> Result<u16, EntityKernelE
 
 fn canonical_signer(value: &CanonicalValue, path: &str) -> Result<String, EntityKernelError> {
     let value = text(value, path)?;
-    if value != value.trim().to_lowercase() {
+    if value != crate::cross_j::trim_ecmascript(&value).to_lowercase() {
         return Err(invalid(format!("SIGNER_NON_CANONICAL:{path}:{value}")));
     }
     Ok(value)
@@ -123,7 +123,7 @@ fn decode_config(
     };
     let mut shares = BTreeMap::new();
     for (signer, share) in object(field(board, "shares", "board")?, "board.shares")? {
-        if signer != &signer.trim().to_lowercase() {
+        if signer != &crate::cross_j::trim_ecmascript(signer).to_lowercase() {
             return Err(invalid(format!(
                 "BOARD_HANDOVER_SHARE_SIGNER_NON_CANONICAL:{signer}"
             )));

@@ -1,3 +1,5 @@
+import { isDemoNetwork } from '../config/demo-accounts';
+
 export type DeployVersionAction =
   | 'persist-current'
   | 'continue'
@@ -7,6 +9,15 @@ export type DeployVersionAction =
 /** Only the local development stand is disposable without another confirmation. */
 export const isDisposableLocalTestnet = (development: boolean, hostname: string): boolean =>
   development && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+
+// A missing marker is recoverable only from a complete test-only catalog.
+// An explicit protected marker always wins, even on a testnet hostname.
+export const isStoredTestnet = (version: string, marker: string | null): boolean => {
+  if (marker !== null) return marker === '1';
+  if (!/^v[1-9]\d*-([1-9]\d*_[a-f0-9]{12})(\.[1-9]\d*_[a-f0-9]{12})*$/.test(version)) return false;
+  const ids = version.slice(version.indexOf('-') + 1).split('.').map(chain => Number(chain.split('_')[0]));
+  return new Set(ids).size === ids.length && isDemoNetwork(ids);
+};
 
 /**
  * A version names `chainId_contracts` for each chain. Only other contracts under a known chain id

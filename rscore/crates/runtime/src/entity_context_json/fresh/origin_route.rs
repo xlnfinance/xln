@@ -192,8 +192,8 @@ pub(super) fn validate(
     }
     if tx
         .description
-        .as_ref()
-        .is_some_and(|text| text.trim() != text || text.len() > 256)
+        .as_deref()
+        .is_some_and(|text| !xln_rscore_entity_kernel::htlc_payment_description_valid(text))
     {
         return Err(FreshEntityContextError::OriginRejected("DESCRIPTION"));
     }

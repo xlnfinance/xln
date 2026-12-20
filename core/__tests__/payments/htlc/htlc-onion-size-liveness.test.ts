@@ -4,7 +4,7 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { HTLC, LIMITS } from '../../../config/constants';
 import { computeHtlcEnvelopeContextHash, createOnionEnvelopes } from '../../../protocol/htlc/codec/envelope';
-import { decodeOnionLayer } from '../../../protocol/htlc/codec/onion';
+import { decodeOnionLayer, encodeOnionLayer } from '../../../protocol/htlc/codec/onion';
 import { decryptOpaqueHtlcBytes } from '../../../protocol/htlc/multi-recipient';
 
 const hex = (bytes: Uint8Array): string =>
@@ -85,4 +85,9 @@ test('createOnionEnvelopes normalizes mixed-case route entity IDs', async () => 
   );
   const firstLayer = decodeOnionLayer(firstHopPlain);
   expect('nextHop' in firstLayer && firstLayer.nextHop.toLowerCase()).toBe(lowerRoute[2]!);
+});
+
+test('an onion note keeps a leading U+FEFF, as the Rust decoder does', () => {
+  const layer = { finalRecipient: true as const, secret: bytes32(1), description: '\uFEFFnote' };
+  expect(decodeOnionLayer(encodeOnionLayer(layer))).toEqual(layer);
 });

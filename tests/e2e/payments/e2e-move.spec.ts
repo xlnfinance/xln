@@ -15,9 +15,11 @@ import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { timedStep } from '../../utils/e2e-timing.mts';
 
 for (const symbol of ['USDC', 'WETH', 'USDT']) {
-  test(`asset faucet exposes correct modes and funds ${symbol}`, { tag: '@functional' }, async ({ page }, testInfo) => {
+  const needsQuote = symbol === 'WETH';
+  const tag = needsQuote ? ['@functional', '@market-maker'] : ['@functional'];
+  test(`asset faucet exposes correct modes and funds ${symbol}`, { tag }, async ({ page }, testInfo) => {
     test.setTimeout(50_000);
-    await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: false, minHubCount: 3 });
+    await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: needsQuote, minHubCount: 3 });
     await gotoApp(page, { appBaseUrl: APP_BASE_URL });
     await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'));
     // The rejected grant is an asserted negative path; every other browser issue remains fatal.

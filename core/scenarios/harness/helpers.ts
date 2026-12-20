@@ -431,8 +431,8 @@ const countOnlinePendingNetworkOutputs = (env: RuntimeReplica, offlineSigners: S
     .filter(output => !isExplicitlyOfflineNetworkTarget(output, offlineSigners))
     .length;
 
-const countOnlinePendingOutputs = (env: RuntimeReplica, offlineSigners: Set<string>): number =>
-  filterOfflineInputs(env.pendingOutputs ?? [], offlineSigners).filtered.length;
+const countOnlineQueuedInputs = (env: RuntimeReplica, offlineSigners: Set<string>): number =>
+  filterOfflineInputs(env.runtimeMempool.entityInputs, offlineSigners).filtered.length;
 
 const boundedDiagnosticText = (value: unknown): string => {
   const normalized = String(value ?? '').trim();
@@ -481,19 +481,6 @@ export async function processWithOffline(
     return process(env, inputs);
   }
 
-  const pending = env.pendingOutputs || [];
-  const { filtered: filteredPending, dropped: droppedPending } = filterOfflineInputs(pending, offlineSigners);
-  if (droppedPending.length > 0) {
-    env.info('network', 'OFFLINE_SIGNER_DEFERRED', {
-      reason,
-      source: 'pendingOutputs',
-      signers: Array.from(new Set(droppedPending.map(i => i.signerId))),
-      count: droppedPending.length,
-      entities: Array.from(new Set(droppedPending.map(i => i.entityId))),
-    });
-  }
-  env.pendingOutputs = filteredPending;
-
   const queuedInputs = env.runtimeMempool?.entityInputs || [];
   const { filtered: filteredQueued, dropped: droppedQueued } = filterOfflineInputs(queuedInputs, offlineSigners);
   if (droppedQueued.length > 0) {
@@ -530,19 +517,14 @@ export async function processWithOffline(
       count: droppedPostProcessInputs.length,
       entities: Array.from(new Set(droppedPostProcessInputs.map(input => input.entityId))),
     });
-    processed.runtimeMempool.entityInputs = retainedPostProcessInputs;
   }
-  const deferred = [
-    ...droppedPending,
-    ...droppedQueued,
-    ...droppedInputs,
-    ...droppedPostProcessInputs,
-  ];
+  const deferred = [...droppedQueued, ...droppedInputs, ...droppedPostProcessInputs];
   if (deferred.length > 0) {
     // Offline in these headless scenarios means eventual reliable delivery,
-    // matching the production WAL outbox. Preserve FIFO work until reconnect;
-    // permanent packet loss requires the separate Entity-history sync gate.
-    processed.pendingOutputs = [...deferred, ...(processed.pendingOutputs ?? [])];
+    // matching the production WAL outbox. Deferred work waits in the Runtime
+    // mempool in FIFO order until reconnect; permanent packet loss requires
+    // the separate Entity-history sync gate.
+    processed.runtimeMempool.entityInputs = [...retainedPostProcessInputs, ...deferred];
   }
   return processed;
 }
@@ -556,11 +538,9 @@ export async function converge(env: RuntimeReplica, maxCycles = 10): Promise<voi
   for (let i = 0; i < maxCycles; i++) {
     await process(env);
     let hasWork = false;
-    const pendingOutputs = env.pendingOutputs?.length || 0;
     const pendingNetwork = env.pendingNetworkOutputs?.length || 0;
-    const pendingInbox = env.networkInbox?.length || 0;
     const pendingInputs = env.runtimeMempool?.entityInputs?.length || 0;
-    if (pendingOutputs > 0 || pendingNetwork > 0 || pendingInbox > 0 || pendingInputs > 0) {
+    if (pendingNetwork > 0 || pendingInputs > 0) {
       hasWork = true;
     }
     for (const [, replica] of env.state.eReplicas) {
@@ -638,11 +618,9 @@ export async function convergeWithOffline(
   for (let i = 0; i < maxCycles; i++) {
     await processWithOffline(env, undefined, offlineSigners, reason);
     let hasWork = false;
-    const pendingOutputs = countOnlinePendingOutputs(env, offlineSigners);
     const pendingNetwork = countOnlinePendingNetworkOutputs(env, offlineSigners);
-    const pendingInbox = env.networkInbox?.length || 0;
-    const pendingInputs = env.runtimeMempool?.entityInputs?.length || 0;
-    if (pendingOutputs > 0 || pendingNetwork > 0 || pendingInbox > 0 || pendingInputs > 0) {
+    const pendingInputs = countOnlineQueuedInputs(env, offlineSigners);
+    if (pendingNetwork > 0 || pendingInputs > 0) {
       hasWork = true;
     }
     for (const [, replica] of env.state.eReplicas) {
@@ -702,8 +680,7 @@ const throwScenarioConvergenceTimeout = (
     // such: that is delivery to self queued as a network output, which has no
     // transport in a scenario and can never drain.
     `self=${String(env.runtimeId ?? 'none').slice(0, 10)},` +
-    `outputs=${env.pendingOutputs?.length ?? 0},network=${env.pendingNetworkOutputs?.length ?? 0},` +
-    `inbox=${env.networkInbox?.length ?? 0},inputs=${env.runtimeMempool?.entityInputs?.length ?? 0},` +
+    `network=${env.pendingNetworkOutputs?.length ?? 0},inputs=${env.runtimeMempool?.entityInputs?.length ?? 0},` +
     `inputJobs=[${pendingInputJobs.join(',')}],` +
     `boardHankoRefreshes=[${boardHankoRefreshMarkers.join(',')}],` +
     `networkLanes=[${pendingNetworkDiagnostics(env)}],entities=[${entityBacklog.join(';')}]`,
@@ -892,13 +869,9 @@ export async function drainRuntime(env: RuntimeReplica, maxIterations: number = 
 
   while (iterations < maxIterations) {
     pruneIdleScenarioEntityInputs(env);
-    const pendingOutputs = env.pendingOutputs?.length || 0;
     const pendingInputs = env.runtimeMempool?.entityInputs?.length || 0;
-    const pendingInbox = env.networkInbox?.length || 0;
     const pendingNetwork = env.pendingNetworkOutputs?.length || 0;
-
-    const totalPending = pendingOutputs + pendingInputs + pendingInbox + pendingNetwork;
-    if (totalPending === 0) break;
+    if (pendingInputs + pendingNetwork === 0) break;
 
     env = await process(env);
     iterations++;
@@ -911,14 +884,10 @@ export function assertRuntimeIdle(env: RuntimeReplica, label: string = 'runtime'
   pruneIdleScenarioEntityInputs(env);
   const errors: string[] = [];
 
-  const pendingOutputs = env.pendingOutputs?.length || 0;
   const pendingInputs = env.runtimeMempool?.entityInputs?.length || 0;
-  const pendingInbox = env.networkInbox?.length || 0;
   const pendingNetwork = env.pendingNetworkOutputs?.length || 0;
 
-  if (pendingOutputs > 0) errors.push(`pendingOutputs=${pendingOutputs}`);
   if (pendingInputs > 0) errors.push(`runtimeInput.entityInputs=${pendingInputs}`);
-  if (pendingInbox > 0) errors.push(`networkInbox=${pendingInbox}`);
   if (pendingNetwork > 0) errors.push(`pendingNetworkOutputs=${pendingNetwork}`);
 
   for (const jReplica of env.state.jReplicas?.values() || []) {

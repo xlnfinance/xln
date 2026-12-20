@@ -457,7 +457,13 @@ fn validate_pull_route(
     Ok(())
 }
 
-fn validate_new_pull_slot(account: &AccountReplica, pull_id: &str) -> Result<(), String> {
+/// Cross-market orders this Account can still open beside its committed ones.
+pub fn cross_j_free_places(account: &AccountReplica) -> usize {
+    MAX_ACCOUNT_CROSS_J_SWAP_OFFERS.saturating_sub(live_cross_pull_count(account))
+}
+
+/// Whether this Account has a free place for one more pull.
+pub fn validate_new_pull_slot(account: &AccountReplica, pull_id: &str) -> Result<(), String> {
     if pull_id.is_empty() || pull_id.contains(':') {
         return Err("Invalid pullId".into());
     }
@@ -1040,6 +1046,7 @@ mod tests {
         // The Account layer admits only the canonical route (TS parity).
         let mut route = crate::cross_j_route::canonical_route(&object(vec![
             ("orderId", text("order-1")),
+            ("makerEntityId", text(source_payer.as_hex())),
             ("expiresAt", number(EXPIRY_MS).expect("expiry")),
             ("source", source),
             ("target", target),
@@ -1669,6 +1676,53 @@ mod tests {
                 .hold(Side::Right),
             &BigInt::from(0),
         );
+    }
+
+    #[test]
+    fn a_resolve_never_touches_a_cross_j_offer() {
+        let account = bound_offer_replica();
+        let tokens = [1, 2].map(|token_id| crate::SwapToken {
+            token_id,
+            decimals: 6,
+            liquid: false,
+        });
+        let resolve = AccountTx::SwapResolve {
+            offer_id: "order-1".into(),
+            fill_ratio: 0,
+            fill_numerator: None,
+            fill_denominator: None,
+            cancel_remainder: true,
+            comment: None,
+            fee_token_id: None,
+            fee_amount: None,
+            execution_give_amount: None,
+            execution_want_amount: None,
+            resting_give_token_id: None,
+            resting_want_token_id: None,
+            resting_price_ticks: None,
+            resting_give_amount: None,
+            resting_want_amount: None,
+            resting_quantized_give: None,
+            resting_quantized_want: None,
+        };
+        let refused = SequentialAccountEngine::apply_with_context(
+            &account,
+            Side::Right,
+            &resolve,
+            &AccountExecutionContext::with_market(
+                1_000,
+                1_000,
+                10,
+                7,
+                10,
+                std::sync::Arc::new(crate::SwapMarketPolicy::new(tokens.to_vec(), vec![])),
+            ),
+        )
+        .expect("resolve disposition");
+        let AccountVerdict::Rejected(reason) = refused.verdict() else {
+            panic!("a cross-j offer was resolved");
+        };
+        assert_eq!(reason.message(), "SWAP_RESOLVE_CROSS_J_OFFER");
     }
 
     #[test]

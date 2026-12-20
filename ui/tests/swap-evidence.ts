@@ -81,8 +81,6 @@ export const expectDeliveryDrained = async (page: Page, expect: typeof Playwrigh
           const accounts = entities.flatMap(entity => [...entity.state.accounts.values()]);
           return {
             network: env.pendingNetworkOutputs?.length ?? 0,
-            outputs: env.pendingOutputs?.length ?? 0,
-            inbox: env.networkInbox?.length ?? 0,
             entityInputs: env.runtimeMempool.entityInputs.length,
             pendingAccounts: accounts.filter(account => account.pendingFrame || account.pendingAccountInput).length,
             accountMempool: accounts.reduce((count, account) => count + account.mempool.length, 0),
@@ -90,7 +88,7 @@ export const expectDeliveryDrained = async (page: Page, expect: typeof Playwrigh
         }),
       { timeout: 15_000 },
     )
-    .toEqual({ network: 0, outputs: 0, inbox: 0, entityInputs: 0, pendingAccounts: 0, accountMempool: 0 });
+    .toEqual({ network: 0, entityInputs: 0, pendingAccounts: 0, accountMempool: 0 });
 };
 
 /** A tapped level sets only the price: the side comes from Flip and the amount from the spendable limit. */

@@ -16,8 +16,12 @@ import { createStructuredLogger, shortId } from '../../support/logger';
 import {
   batchAddReserveToCollateral,
   cloneJBatch,
+  draftFreeReserves,
+  hasReserveToCollateralRoom,
   initJBatch,
+  scheduledBatchRoom,
 } from '../../jurisdiction/machine/batch';
+import { getReserveCandidateIssue } from '../tx/handlers/j-batch/j-batch-reserve-admission';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import type {
   CrontabExecutionContext,
@@ -269,7 +273,8 @@ const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
       compareBigAsc(BigInt(left.requestedAt), BigInt(right.requestedAt)) ||
       compareBigDesc(left.amount, right.amount));
   }
-  const effectiveReserves = new Map(run.replica.state.reserves);
+  const { entityId, reserves, jBatchState, outDebtsByToken } = run.replica.state;
+  const effectiveReserves = draftFreeReserves(entityId, reserves, jBatchState?.batch, outDebtsByToken);
   const funded: R2CTarget[] = [];
   let scanned = 0;
   for (const requested of targets) {
@@ -287,37 +292,52 @@ const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
   return funded;
 };
 
+type QueuedR2C = { queued: number; waitsForRoom: boolean };
+
 const queueR2CTargets = (
   run: RebalanceRun,
   targets: readonly R2CTarget[],
   canTouchBatch: boolean,
-): number => {
-  if (!canTouchBatch) {
-    if (targets.length > 0) {
-      console.warn(`⏳ R→C skipped this tick: sentBatch pending (targets=${targets.length})`);
-    }
-    return 0;
-  }
+): QueuedR2C => {
   const current = run.replica.state.jBatchState;
   if (!current) throw new Error('HUB_REBALANCE_JBATCH_STATE_MISSING');
-  const submissions = targets.map(target => {
+  // A recovered batch leaves first and spends reserve that the draft cannot see.
+  if (!canTouchBatch || (current.recoveryBatches?.length ?? 0) > 0) {
+    if (targets.length > 0) {
+      console.warn(`⏳ R→C skipped this tick: an earlier batch is pending (targets=${targets.length})`);
+    }
+    return { queued: 0, waitsForRoom: false };
+  }
+  for (const target of targets) {
     const account = run.replica.state.accounts.get(target.counterpartyId);
     if (!account?.state.requestedRebalanceFeeState?.has(target.tokenId)) {
       throw new Error(
         `REBALANCE_TARGET_STATE_CHANGED:${target.counterpartyId}:${target.tokenId}`,
       );
     }
-    return { target };
-  });
+  }
   const candidate = {
     ...current,
     batch: cloneJBatch(current.batch),
   };
 
-  // Build the complete R→C draft away from live Entity state. A contract
-  // limit or malformed target must reject this Entity frame; committing a
-  // prefix would spend reserve for only part of the selected request set.
+  // Build the R→C draft away from live Entity state: a malformed target must reject this Entity frame.
+  // A target that the draft has no room or no free reserve for stays requested and waits for a later tick.
+  const queued: R2CTarget[] = [];
+  let waitsForRoom = false;
   for (const target of targets) {
+    if (!hasReserveToCollateralRoom(candidate.batch, run.hubId, target.counterpartyId, target.tokenId)) {
+      waitsForRoom = true;
+      continue;
+    }
+    if (getReserveCandidateIssue({ ...run.replica.state, jBatchState: candidate }, {
+      type: 'reserveToCollateral',
+      receivingEntity: run.hubId,
+      counterparty: target.counterpartyId,
+      tokenId: target.tokenId,
+      amount: target.amount,
+    })) continue;
+    queued.push(target);
     batchAddReserveToCollateral(
       candidate,
       run.hubId,
@@ -329,7 +349,7 @@ const queueR2CTargets = (
   current.batch = candidate.batch;
   current.status = candidate.status;
 
-  for (const { target } of submissions) {
+  for (const target of queued) {
     const writableAccount = getEntityAccountForWrite(run.replica.state.accounts, target.counterpartyId);
     if (!writableAccount) throw new Error(`REBALANCE_TARGET_ACCOUNT_MISSING:${target.counterpartyId}`);
     // The marker is hashed Account envelope state, so it moves through the
@@ -357,7 +377,7 @@ const queueR2CTargets = (
       requestedAt: target.requestedAt,
     });
   }
-  return targets.length;
+  return { queued: queued.length, waitsForRoom };
 };
 
 const collectC2RAccountWork = (
@@ -430,7 +450,8 @@ const collectC2RAccountWork = (
 const collectC2RWork = (
   run: RebalanceRun,
   canTouchBatch: boolean,
-): { plans: C2RPlan[]; executable: string[] } => {
+  room: number,
+): { plans: C2RPlan[]; executable: string[]; waitsForRoom: boolean } => {
   const plans: C2RPlan[] = [];
   const executable: string[] = [];
   for (const [counterpartyId, account] of rebalanceAccounts(run.replica.state)) {
@@ -453,7 +474,8 @@ const collectC2RWork = (
   }
   return {
     plans: plans.slice(0, HUB_MAX_C2R_PER_TICK),
-    executable: executable.slice(0, HUB_MAX_C2R_PER_TICK),
+    executable: executable.slice(0, Math.min(HUB_MAX_C2R_PER_TICK, room)),
+    waitsForRoom: executable.length > room,
   };
 };
 
@@ -508,11 +530,13 @@ const queueRebalanceBroadcast = (
   canTouchBatch: boolean,
   queuedR2C: number,
   queuedC2RExec: number,
+  waitsForRoom: boolean,
 ): void => {
   // An aborted batch is the only copy of requests whose submitted marker forbids a new draft.
   // Nothing else sends it again, so waiting for unrelated work would strand it.
   const recovered = run.replica.state.jBatchState?.recoveryBatches?.length ?? 0;
-  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0;
+  // Work that found no room waits for the draft, so the draft leaves.
+  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0 || waitsForRoom;
   if (!hasBatchWork) return;
   const sentPending = Boolean(run.replica.state.jBatchState?.sentBatch);
   const shouldBroadcast =
@@ -585,10 +609,13 @@ export async function hubRebalanceHandler(
   const canTouchBatch = !(replica.state.jBatchState ??= initJBatch()).sentBatch;
 
   const r2cTargets = collectR2CTargets(run);
-  const queuedR2C = queueR2CTargets(run, r2cTargets, canTouchBatch);
-  const c2r = collectC2RWork(run, canTouchBatch);
+  const r2c = queueR2CTargets(run, r2cTargets, canTouchBatch);
+  const room = canTouchBatch ? scheduledBatchRoom(replica.state.jBatchState.batch) : 0;
+  const c2r = collectC2RWork(run, canTouchBatch, room);
   queueC2RWork(run, c2r.plans, c2r.executable);
-  queueRebalanceBroadcast(run, canTouchBatch, queuedR2C, c2r.executable.length);
+  queueRebalanceBroadcast(
+    run, canTouchBatch, r2c.queued, c2r.executable.length, r2c.waitsForRoom || c2r.waitsForRoom,
+  );
   if (run.localEntityTxs.length > 0) {
     run.outputs.push({
       entityId: replica.entityId,

@@ -2,6 +2,10 @@
  * Format utilities for XLN frontend
  */
 
+/** First `maxLen` UTF-16 units, never half of a surrogate pair: that half has no UTF-8 encoding. */
+export const cutText = (text: string, maxLen: number): string =>
+  text.slice(0, maxLen).replace(/[\uD800-\uDBFF]$/, '');
+
 /**
  * Shorten an Ethereum-style address to "0xabc...def" format
  * @param address Full address (0x + 40 hex chars)

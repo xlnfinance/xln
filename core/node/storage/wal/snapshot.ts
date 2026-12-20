@@ -496,10 +496,8 @@ export const restoreDurableRuntimeSnapshot = (
     ? (snapshot['infrastructure'] as NonNullable<RuntimeReplica['infrastructure']>)
     : {};
   env.infrastructure = { ...retainedRuntimeState, ...restoredRuntimeState };
-  // Transport queues are replica-envelope RAM. Recovery republishes the
+  // The transport queue is replica-envelope RAM. Recovery republishes the
   // committed flat outbox from RuntimeFrame.runtimeOutputs separately.
-  env.pendingOutputs = [];
-  env.networkInbox = [];
   env.pendingNetworkOutputs = [];
   if (snapshot['jReplicas'] !== undefined) {
     if (!Array.isArray(snapshot['jReplicas'])) {

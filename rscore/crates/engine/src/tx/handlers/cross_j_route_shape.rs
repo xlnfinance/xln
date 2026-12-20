@@ -7,7 +7,7 @@ mod objects;
 mod primitives;
 
 use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
-use primitives::{bigint, get, integer, literal, shape, string};
+use primitives::{bigint, get, identity, integer, literal, shape, string};
 const REQUIRED: &[&str] = &[
     "orderId",
     "makerEntityId",
@@ -61,7 +61,7 @@ const OPTIONAL: &[&str] = &[
     "error",
     "memo",
 ];
-const STRINGS: &[&str] = &[
+const IDENTITIES: &[&str] = &[
     "orderId",
     "makerEntityId",
     "hubEntityId",
@@ -73,8 +73,31 @@ const STRINGS: &[&str] = &[
     "targetHubSignerId",
     "targetSignerId",
     "bookHubSignerId",
-    "error",
-    "memo",
+];
+/// An intent states opening terms only. The route hash does not cover these
+/// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+const PROGRESS: &[&str] = &[
+    "fillSeq",
+    "cumulativeFillRatio",
+    "fillNumerator",
+    "fillDenominator",
+    "filledSourceAmount",
+    "filledTargetAmount",
+    "executionSourceAmount",
+    "executionTargetAmount",
+    "claimedRatio",
+    "sourceClaimed",
+    "targetClaimed",
+    "sourceCloseProof",
+    "targetCloseProof",
+    "pendingClearRequestedAt",
+    "sourceRegistryFillRatio",
+    "targetRegistryFillRatio",
+    "sourceRegistryRecord",
+    "targetRegistryRecord",
+    "pendingSourceRegistryReveal",
+    "pendingTargetRegistryReveal",
+    "settledAt",
 ];
 const INTEGERS: &[&str] = &[
     "createdAt",
@@ -100,13 +123,25 @@ const BIGINTS: &[&str] = &[
     "executionTargetAmount",
 ];
 
+fn number_text(value: &CanonicalValue) -> Option<&str> {
+    match value {
+        CanonicalValue::Number(number) => Some(number.as_str()),
+        _ => None,
+    }
+}
+
 /// Returns only the TS rejection text; the caller wraps ACCOUNT_TX_VALIDATION.
 /// Sender-owned route metadata must never survive admission just because its
 /// canonical hash and paired pull were valid (e.g. a missing updatedAt).
 pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let code = "CROSS_J_SWAP_OFFER_ROUTE";
     let fields = shape(Some(value), REQUIRED, OPTIONAL, code)?;
-    for key in STRINGS {
+    for key in IDENTITIES {
+        if let Some(value) = get(fields, key) {
+            identity(Some(value), &format!("{code}_{key}"))?;
+        }
+    }
+    for key in ["error", "memo"] {
         if let Some(value) = get(fields, key) {
             string(Some(value), &format!("{code}_{key}"))?;
         }
@@ -157,6 +192,12 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             validate(Some(value), &format!("{code}_{suffix}"))?;
         }
     }
+    if let Some(CanonicalValue::Object(policy)) = get(fields, "timePolicy") {
+        let expiry = get(fields, "expiresAt").map_or(Some("0"), number_text);
+        if get(policy, "runtimeExpiresAtMs").and_then(number_text) != expiry {
+            return Err(format!("{code}_TIME_EXPIRES"));
+        }
+    }
     literal(
         get(fields, "status"),
         &[
@@ -190,6 +231,11 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             ],
             &format!("{code}_RISK"),
         )?;
+    }
+    if matches!(get(fields, "status"), Some(CanonicalValue::String(status)) if status == "intent")
+        && let Some(key) = PROGRESS.iter().find(|key| get(fields, key).is_some())
+    {
+        return Err(format!("{code}_INTENT_{key}"));
     }
     Ok(())
 }

@@ -4,6 +4,7 @@
  * Verifies onion routing, fees cascade, secret propagation
  */
 
+import { isLeftEntity } from '../../protocol/identity/entity-id';
 import type { RuntimeReplica } from '../../runtime/types';
 import { createEconomy, connectEconomy, testHtlcRoute, type EconomyEntity } from './test-economy';
 import { formatTokenMoney, usd, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica } from '../harness/helpers';
@@ -139,19 +140,18 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   // Verify deltas (total across all payments)
   const aliceHub1Delta = aliceHub1Account?.state.deltas.get(USDC_TOKEN_ID);
   const hub3BobDelta = hub3BobAccount?.state.deltas.get(USDC_TOKEN_ID);
+  if (!aliceHub1Delta || !hub3BobDelta) throw new Error('HTLC_4HOP_ENDPOINT_DELTA_MISSING');
 
   const totalPaymentAmount = paymentAmounts.reduce((sum, amt) => sum + amt, 0n);
 
   console.log(`   Delta changes (total):`);
-  console.log(`   Alice-Hub1 offdelta: ${aliceHub1Delta?.offdelta || 0n} (Alice paid)`);
-  console.log(`   Hub3-Bob offdelta: ${hub3BobDelta?.offdelta || 0n} (Bob received)`);
+  console.log(`   Alice-Hub1 offdelta: ${aliceHub1Delta.offdelta} (Alice paid)`);
+  console.log(`   Hub3-Bob offdelta: ${hub3BobDelta.offdelta} (Bob received)`);
   console.log(`   Total sent: ${totalPaymentAmount}\n`);
 
-  // Alice's view: positive offdelta = Alice owes Hub1 (Alice paid)
-  const alicePaid = aliceHub1Delta?.offdelta || 0n;
-  // Hub3's view: negative offdelta = Bob owes Hub3 (Hub3 sent to Bob)
-  // Bob received = -offdelta from Hub3's perspective
-  const bobReceived = -(hub3BobDelta?.offdelta || 0n);
+  // These accounts start at zero. The canonical sign depends on the seed's entity ordering.
+  const alicePaid = (isLeftEntity(alice.id, hub1.id) ? -1n : 1n) * aliceHub1Delta.offdelta;
+  const bobReceived = (isLeftEntity(hub3.id, bob.id) ? -1n : 1n) * hub3BobDelta.offdelta;
 
   const spread = alicePaid - bobReceived;
   assert(bobReceived === totalPaymentAmount, `Bob received exactly ${bobReceived} of ${totalPaymentAmount}`);

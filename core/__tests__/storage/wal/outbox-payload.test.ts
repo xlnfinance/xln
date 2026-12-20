@@ -1,9 +1,17 @@
 import { describe, expect, test } from 'bun:test';
+import { rmSync } from 'fs';
+import { Level } from 'level';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import {
+  RUNTIME_OUTPUT_INDEX_FULL_PERIOD,
+  anchorRuntimeOutputIndexes,
   prepareRuntimeOutputRows,
+  readRuntimeOutputIndex,
   readRuntimeOutputRows,
+  type RuntimeOutputIndex,
 } from '../../../node/storage/wal/outbox-payload';
+import type { RuntimeDbLike } from '../../../node/storage/types';
+import { pruneWalBeforeHeight } from '../../../node/storage/database/lifecycle';
 import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../node/storage/codec/bounded-value';
 import {
   prepareEntityContextPayloadRows,
@@ -24,7 +32,13 @@ import {
 import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
 import { createEmptyEnv } from '../../../runtime';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
-import { KEY_RUNTIME_MACHINE_LEAF, keyEntityContextPayload, parseRuntimeMachineLeafKey } from '../../../node/storage/keys';
+import {
+  KEY_RUNTIME_MACHINE_LEAF,
+  KEY_RUNTIME_OUTPUT_BODY,
+  keyEntityContextPayload,
+  keyRuntimeOutputIndex,
+  parseRuntimeMachineLeafKey,
+} from '../../../node/storage/keys';
 
 const ENTITY_ID = `0x${'11'.repeat(32)}`;
 const SIGNER_ID = `0x${'22'.repeat(20)}`;
@@ -55,18 +69,19 @@ const memoryReader = (rows: ReadonlyArray<Readonly<{ key: Buffer; value: Buffer 
   };
 };
 
-describe('path-keyed Runtime outbox rows', () => {
-  test('stores duplicate values at permanent ordered paths', async () => {
+describe('Runtime outbox rows', () => {
+  test('stores each new body at its position and an ordered index per frame', async () => {
     const left = output('left');
     const right = output('right');
     const prepared = prepareRuntimeOutputRows(7, [left, right, left]);
 
     expect(prepared.commitment.count).toBe(3);
-    expect(prepared.rows).toHaveLength(3);
+    expect(prepared.index.refs.map(ref => [ref.storedHeight, ref.position])).toEqual([[7, 0], [7, 1], [7, 2]]);
     expect(prepared.rows.map(row => row.key.toString('hex'))).toEqual([
-      '13000000000000000700000000',
-      '13000000000000000700000001',
-      '13000000000000000700000002',
+      '130000000000000007',
+      '1a000000000000000700000000',
+      '1a000000000000000700000001',
+      '1a000000000000000700000002',
     ]);
     const restored = await readRuntimeOutputRows(
       memoryReader(prepared.rows),
@@ -76,16 +91,148 @@ describe('path-keyed Runtime outbox rows', () => {
     expect(restored.map(item => item.debugTag)).toEqual(['left', 'right', 'left']);
   });
 
-  test('fails closed on missing or corrupted ordered bytes', async () => {
-    const prepared = prepareRuntimeOutputRows(9, [output('safe')]);
-    await expect(readRuntimeOutputRows(memoryReader([]), 9, prepared.commitment))
-      .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_ROW_MISSING');
+  // The Rust engine pins the same bytes in storage/outbox_index.rs.
+  test('index rows match the cross-engine vector', () => {
+    const first = prepareRuntimeOutputRows(1, [output('a'), output('b')]);
+    const second = prepareRuntimeOutputRows(2, [output('b'), output('c'), output('a')], first.index);
+    const hashA = 'cfe8131b884c148cb08e73035d2094138b5f03e534c672c2fddbb887a9ed966d';
+    const hashB = '9ce5f07ca4b6b7e8271687d149ff4b2c5541ba617b6b5da51b0f682fe3e3593e';
+    const hashC = 'd2be98a8aa15a15ab032a92524a55452f9c64a1360e5fcc4ef2dfbb5478f5eac';
+    expect([...first.rows, ...second.rows].map(row => [row.key.toString('hex'), row.value.toString('hex')])).toEqual([
+      ['130000000000000001',
+        `03d4724091a472656673c7597401000000000000000100000000${hashA}000000000000000100000001${hashB}`],
+      ['1a000000000000000100000000', first.rows[1]?.value.toString('hex')],
+      ['1a000000000000000100000001', first.rows[2]?.value.toString('hex')],
+      // Copy b, store c at position 1, copy a.
+      ['130000000000000002', `03d4724091a36f707393920101c7217401${hashC}920001`],
+      ['1a000000000000000200000001', second.rows[1]?.value.toString('hex')],
+    ]);
+  });
 
-    const row = prepared.rows[0]!;
-    const corrupted = [{ ...row, value: Buffer.from(row.value.map((byte, index) =>
-      index === row.value.length - 1 ? byte ^ 1 : byte)) }];
+  test('fails closed on a missing index, a missing body or corrupted bytes', async () => {
+    const prepared = prepareRuntimeOutputRows(9, [output('safe')]);
+    const [indexRow, bodyRow] = prepared.rows as [typeof prepared.rows[0], typeof prepared.rows[0]];
+    await expect(readRuntimeOutputRows(memoryReader([]), 9, prepared.commitment))
+      .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_INDEX_MISSING:9');
+    await expect(readRuntimeOutputRows(memoryReader([indexRow]), 9, prepared.commitment))
+      .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_ROW_MISSING:9:0');
+    await expect(readRuntimeOutputRows(memoryReader(prepared.rows), 9, { ...prepared.commitment, count: 2 }))
+      .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_COUNT_MISMATCH');
+
+    const corrupted = [indexRow, { ...bodyRow, value: Buffer.from(bodyRow.value.map((byte, index) =>
+      index === bodyRow.value.length - 1 ? byte ^ 1 : byte)) }];
     await expect(readRuntimeOutputRows(memoryReader(corrupted), 9, prepared.commitment))
       .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_DIGEST_MISMATCH');
+  });
+
+  test('every height reads as it stood while each body is written once', async () => {
+    const outbox = (tags: readonly string[]) => tags.map(output);
+    // Append, deliver from the middle, reorder, drain, and bring an output back.
+    const history: string[][] = [['a'], ['a', 'b'], ['a', 'b', 'c'], ['a', 'c'], ['c', 'a', 'd'], [], ['a']];
+    for (let height = history.length + 1; height <= RUNTIME_OUTPUT_INDEX_FULL_PERIOD * 2 + 3; height += 1) {
+      history.push(height % 5 === 0 ? ['a', `n${height}`] : [...history.at(-1)!.slice(-3), `n${height}`]);
+    }
+    const stored: Array<Readonly<{ key: Buffer; value: Buffer }>> = [];
+    const commitments = [];
+    let parent: RuntimeOutputIndex | null = null;
+    for (const [offset, tags] of history.entries()) {
+      const prepared = prepareRuntimeOutputRows(offset + 1, outbox(tags), parent);
+      const carried = new Set(history[offset - 1] ?? []);
+      expect(prepared.rows.filter(row => row.key[0] === KEY_RUNTIME_OUTPUT_BODY))
+        .toHaveLength(new Set(tags.filter(tag => !carried.has(tag))).size);
+      stored.push(...prepared.rows);
+      commitments.push(prepared.commitment);
+      parent = prepared.index;
+    }
+    expect(new Set(stored.map(row => row.key.toString('hex'))).size).toBe(stored.length);
+
+    const reader = memoryReader(stored);
+    for (const [offset, tags] of history.entries()) {
+      const restored = await readRuntimeOutputRows(reader, offset + 1, commitments[offset]!);
+      expect(restored.map(item => item.debugTag)).toEqual(tags);
+    }
+    // 'a' left at height 6 and came back at 7: the later copy is its own body.
+    expect((await readRuntimeOutputIndex(reader, 7))!.refs.map(ref => ref.storedHeight)).toEqual([7]);
+    expect((await readRuntimeOutputIndex(reader, 5))!.refs.map(ref => ref.storedHeight)).toEqual([3, 1, 5]);
+  });
+
+  test('an outbox above 20,000 waiting peers commits, and the next frame writes only its change', async () => {
+    const waiting = Array.from({ length: 20_001 }, (_, index) => output(`peer-${index}`));
+    const first = prepareRuntimeOutputRows(1, waiting);
+    expect(first.commitment.count).toBe(20_001);
+
+    const next = prepareRuntimeOutputRows(2, [...waiting.slice(1), output('new-peer')], first.index);
+    expect(next.commitment.count).toBe(20_001);
+    expect(next.rows).toHaveLength(2);
+    expect(next.rows.reduce((bytes, row) => bytes + row.value.byteLength, 0)).toBeLessThan(1_000);
+
+    const restored = await readRuntimeOutputRows(memoryReader([...first.rows, ...next.rows]), 2, next.commitment);
+    expect(restored.at(0)?.debugTag).toBe('peer-1');
+    expect(restored.at(-1)?.debugTag).toBe('new-peer');
+  });
+
+  test('anchoring keeps a retained height readable after the frames below it are removed', async () => {
+    const first = prepareRuntimeOutputRows(1, [output('kept'), output('delivered')]);
+    const second = prepareRuntimeOutputRows(2, [output('kept'), output('late')], first.index);
+    const values = new Map([...first.rows, ...second.rows].map(row => [row.key.toString('hex'), row.value]));
+    const db = {
+      get: async (key: Buffer) => values.get(key.toString('hex')),
+      batch: () => {
+        const writes: Array<() => void> = [];
+        return {
+          put: (key: Buffer, value: Buffer) => { writes.push(() => values.set(key.toString('hex'), value)); },
+          del: (key: Buffer) => { writes.push(() => values.delete(key.toString('hex'))); },
+          write: async () => { for (const write of writes) write(); },
+        };
+      },
+    } as unknown as RuntimeDbLike;
+
+    const { retainedBodyKeys: retained, addedBytes } = await anchorRuntimeOutputIndexes(db, [2, 3]);
+    expect(addedBytes).toBeGreaterThan(0);
+    for (const key of [...values.keys()]) {
+      if (key.startsWith('13') && key !== keyRuntimeOutputIndex(2).toString('hex')) values.delete(key);
+      if (key.startsWith('1a') && !retained.has(key)) values.delete(key);
+    }
+    expect([...values.keys()].filter(key => key.startsWith('1a'))).toHaveLength(2);
+    const restored = await readRuntimeOutputRows(db, 2, second.commitment);
+    expect(restored.map(item => item.debugTag)).toEqual(['kept', 'late']);
+  });
+
+  test('limited retention removes a body only after no retained frame references it', async () => {
+    // Height: 1 [kept, early]  2 [kept]  3 [kept, mid]  4 [kept, late]  5 [late]
+    const history = [['kept', 'early'], ['kept'], ['kept', 'mid'], ['kept', 'late'], ['late']];
+    const path = `/tmp/xln-outbox-prune-${process.pid}-${Date.now()}`;
+    const db = new Level<Buffer, Buffer>(path, { keyEncoding: 'buffer', valueEncoding: 'buffer' });
+    await db.open();
+    try {
+      const commitments = [];
+      let parent: RuntimeOutputIndex | null = null;
+      for (const [offset, tags] of history.entries()) {
+        const prepared = prepareRuntimeOutputRows(offset + 1, tags.map(output), parent);
+        await db.batch(prepared.rows.map(row => ({ type: 'put' as const, ...row })));
+        commitments.push(prepared.commitment);
+        parent = prepared.index;
+      }
+      const bodies = async () => (await db.keys({
+        gte: Buffer.from([KEY_RUNTIME_OUTPUT_BODY]),
+        lt: Buffer.from([KEY_RUNTIME_OUTPUT_BODY + 1]),
+      }).all()).length;
+      expect(await bodies()).toBe(4);
+
+      expect(await pruneWalBeforeHeight(db as unknown as RuntimeDbLike, 3)).toBeGreaterThan(0);
+
+      // 'early' and 'mid' left before height 4. 'kept' was stored at height 1 and is still held.
+      expect(await bodies()).toBe(2);
+      for (const height of [4, 5]) {
+        const restored = await readRuntimeOutputRows(db as unknown as RuntimeDbLike, height, commitments[height - 1]!);
+        expect(restored.map(item => item.debugTag)).toEqual(history[height - 1]!);
+      }
+      await expect(readRuntimeOutputRows(db as unknown as RuntimeDbLike, 3, commitments[2]!))
+        .rejects.toThrow('STORAGE_RUNTIME_OUTPUT_INDEX_MISSING:3');
+    } finally {
+      await db.close();
+      rmSync(path, { recursive: true, force: true });
+    }
   });
 
   test('chunks one large flat MessagePack row under static owner keys', async () => {
@@ -163,10 +310,10 @@ describe('path-keyed Runtime outbox rows', () => {
 
   test('empty outbox still has an explicit stable commitment', async () => {
     const prepared = prepareRuntimeOutputRows(13, []);
-    expect(prepared.rows).toEqual([]);
+    expect(prepared.rows).toHaveLength(1);
     expect(prepared.commitment.count).toBe(0);
     expect(prepared.commitment.digest).toMatch(/^0x[0-9a-f]{64}$/);
-    await expect(readRuntimeOutputRows(memoryReader([]), 13, prepared.commitment))
+    await expect(readRuntimeOutputRows(memoryReader(prepared.rows), 13, prepared.commitment))
       .resolves.toEqual([]);
   });
 });
@@ -408,8 +555,6 @@ describe('Patricia-addressed Runtime checkpoints', () => {
 
     const machine = buildDurableRuntimeMachineSnapshot(env);
     expect(machine['pendingNetworkOutputs']).toBeUndefined();
-    expect(machine['pendingOutputs']).toBeUndefined();
-    expect(machine['networkInbox']).toBeUndefined();
     expect(prepareRuntimeMachineGraphRows(machine).rows.every(
       row => row.value.byteLength < 10_000,
     )).toBe(true);
@@ -425,8 +570,6 @@ describe('Patricia-addressed Runtime checkpoints', () => {
     const emptyRoot = prepareRuntimeMachineGraphRows(emptyMachine).root;
     const emptyOutbox = prepareRuntimeOutputRows(3, []);
 
-    env.pendingOutputs = [queued];
-    env.networkInbox = [queued];
     env.pendingNetworkOutputs = [queued];
 
     const queuedMachine = buildDurableRuntimeMachineSnapshot(env);
@@ -439,8 +582,6 @@ describe('Patricia-addressed Runtime checkpoints', () => {
     expect(queuedCheckpoint).toEqual(emptyCheckpoint);
     expect(queuedView).toEqual(emptyView);
     expect(queuedRoot).toEqual(emptyRoot);
-    expect(queuedMachine['pendingOutputs']).toBeUndefined();
-    expect(queuedMachine['networkInbox']).toBeUndefined();
     expect(queuedMachine['pendingNetworkOutputs']).toBeUndefined();
     expect(queuedOutbox.commitment.digest).not.toBe(emptyOutbox.commitment.digest);
     expect(queuedOutbox.commitment.count).toBe(1);
@@ -448,8 +589,6 @@ describe('Patricia-addressed Runtime checkpoints', () => {
 
     const restored = createEmptyEnv('runtime-machine-queue-isolation-restored');
     restoreDurableRuntimeSnapshot(restored, queuedMachine);
-    expect(restored.pendingOutputs).toEqual([]);
-    expect(restored.networkInbox).toEqual([]);
     expect(restored.pendingNetworkOutputs).toEqual([]);
     expect(() => validateDurableRuntimeMachineSnapshot({
       ...queuedMachine,

@@ -112,7 +112,7 @@ async function checkDestinations(page: Page, shell: string) {
 }
 
 test(
-  `${svelte ? 'Svelte' : 'React and Ledger'} wallet skins preserve host actions`,
+  `${svelte ? 'Svelte' : 'Overview, Compact and Desk'} wallet skins preserve host actions`,
   { tag: '@functional' },
   async ({ page }) => {
     test.setTimeout(60_000);
@@ -135,6 +135,7 @@ test(
       await page.getByTestId('gate-learn').click();
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
       await nav(page, 'settings').click();
+      await page.getByTestId('settings-appearance-tab').click();
     }
     const desktop = page.viewportSize();
     await install(page);
@@ -144,14 +145,20 @@ test(
     await checkDestinations(page, svelte ? 'svelte' : 'react');
     if (!svelte) {
       await nav(page, 'settings').click();
+      await page.getByTestId('settings-appearance-tab').click();
       await page.getByTestId('density-desk').click();
       await nav(page, 'home').click();
       await expect(page.getByTestId('desk')).toBeVisible();
       await checkDestinations(page, 'desk');
-      await page.getByTestId('shell-switch-ledger').locator('visible=true').first().click();
-      await expect(page).toHaveURL(/\/ui2\/$/);
+      await nav(page, 'settings').click();
+      await page.getByTestId('settings-appearance-tab').click();
+      await page.getByTestId('density-compact').click();
+      await nav(page, 'home').click();
+      await expect(page.getByTestId('compact-overview')).toBeVisible();
+      await page.reload();
       await checkDestinations(page, 'ledger');
-      await page.getByRole('link', { name: 'Wallet settings' }).click();
+      await nav(page, 'settings').click();
+      await page.getByTestId('settings-appearance-tab').click();
     }
     await page.getByTestId('wallet-skins').click();
     await dialog(page).getByTestId('skin-reset').click();
@@ -159,7 +166,7 @@ test(
     expect(await installed(page)).toBeNull();
     if (svelte) await expect(page.getByTestId('account-workspace-tab-send')).toBeVisible();
     else {
-      await page.getByRole('link', { name: 'Overview', exact: true }).click();
+      await nav(page, 'home').click();
       await expect(
         page.getByRole('region', { name: 'Payment capacity' }).getByRole('link', { name: 'Receive' }),
       ).toBeVisible();
@@ -173,7 +180,8 @@ test(
       await expect(
         page.getByRole('region', { name: 'Payment capacity' }).getByRole('link', { name: 'Receive' }),
       ).toBeVisible();
-      await page.getByRole('link', { name: 'Wallet settings' }).click();
+      await nav(page, 'settings').click();
+      await page.getByTestId('settings-appearance-tab').click();
     }
     await expect(grid(page)).toHaveCount(0);
     await page.getByTestId('wallet-skins').click();
@@ -194,6 +202,7 @@ if (!svelte)
     for (const preset of ['Default', 'Everyday', 'Guided']) {
       if (preset !== 'Default') {
         await nav(page, 'settings').click();
+        await page.getByTestId('settings-appearance-tab').click();
         await page.getByTestId('wallet-skins').click();
         await dialog(page).getByRole('button', { name: preset, exact: true }).click();
         await dialog(page).getByTestId('skin-install').click();

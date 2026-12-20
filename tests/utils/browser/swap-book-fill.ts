@@ -1,6 +1,4 @@
-import { readAccountCommit, readCollateralPolicy, readCollateralFees } from './swap-account-evidence';
-import { rebalanceFeeFor } from '../../../core/account/tx/handlers/rebalance/request-collateral';
-import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
+import { expectManualSwapHistory, fundManualSwapAccount, readAccountCommit } from './swap-account-evidence';
 import { expect, type Page, type TestInfo, type Request } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -10,30 +8,9 @@ import { API_BASE_URL } from '../e2e-baseline';
 
 /** One actual book click must bind the ticket, signed fill, balances and both Account owners. */
 export async function verifyBookFill(page: Page, info: TestInfo, entityId: string, side: 'ask' | 'bid') {
-  await page.getByTestId('home-faucet').click();
-  await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
-  const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
-  if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('SWAP_HUB_ID_MISSING');
-  await page.getByTestId('back').click();
-  let expectedWeth = '0';
-  if (side === 'bid') {
-    await fundFromHubUi(page, expect, '1', 'WETH');
-    const wethPolicy = await readCollateralPolicy(page, entityId, hubId, 2);
-    const grossWeth = 1_000_000_000_000_000_000n;
-    const wethCollateralFee = wethPolicy ? rebalanceFeeFor(wethPolicy, grossWeth) : 0n;
-    expectedWeth = (grossWeth - wethCollateralFee).toString();
-  }
-  await expect
-    .poll(
-      async () => {
-        const account = await readAccount(page, hubId);
-        return { usdc: account.usdc, weth: account.weth, pending: account.pending, mempool: account.mempool };
-      },
-      { timeout: 15_000 },
-    )
-    .toEqual({ usdc: '100000000', weth: expectedWeth, pending: false, mempool: 0 });
-  return executeBookFill(page, info, entityId, hubId, side, side === 'ask' ? 0 : 1);
+  const funded = await fundManualSwapAccount(page, side === 'bid');
+  expect(funded.entityId).toBe(entityId);
+  return executeBookFill(page, info, entityId, funded.hubId, side);
 }
 
 /** The second trade uses the existing Account; no faucet or replacement identity is allowed here. */
@@ -43,7 +20,6 @@ export async function executeBookFill(
   entityId: string,
   hubId: string,
   side: 'ask' | 'bid',
-  expectedCollateralRequests: 0 | 1,
   hubName?: string,
 ) {
   await page.getByTestId('home-swap').click();
@@ -87,7 +63,6 @@ export async function executeBookFill(
   const priorOrders = await readOrders(page, hubId);
   const priorIds = new Set(priorOrders.items.map(order => order.offerId));
   expect(before.offers).toBe(0);
-  const collateralPolicy = await readCollateralPolicy(page, entityId, hubId, wantTokenId);
   const submit = page.getByTestId('swap-submit');
   await expect(submit).toBeEnabled();
   const started = Date.now();
@@ -102,7 +77,6 @@ export async function executeBookFill(
     await submit.click();
     await expect(page.getByRole('status').filter({ hasText: 'Order placed:' })).toHaveCount(1);
     const placedMs = Date.now() - started;
-    // The settled snapshot itself: a later read may already hold money for the next collateral request.
     let after = before;
     await expect
       .poll(
@@ -144,17 +118,18 @@ export async function executeBookFill(
     const received =
       side === 'ask' ? BigInt(after.weth) - BigInt(before.weth) : BigInt(after.usdc) - BigInt(before.usdc);
     expect(debit).toBe(fill.executionGiveAmount);
-    const collateralFees = await readCollateralFees(page, entityId, hubId, before.height, after.height);
-    expect(collateralFees).toHaveLength(expectedCollateralRequests);
-    for (const fee of collateralFees) {
-      if (!collateralPolicy) throw new Error('SIGNED_COLLATERAL_POLICY_MISSING');
-      expect(fee.feeTokenId).toBe(wantTokenId);
-      expect(fee.tokenId).toBe(wantTokenId);
-      expect(fee.policyVersion).toBe(collateralPolicy.policyVersion);
-      expect(fee.fee).toBe(rebalanceFeeFor(collateralPolicy, fee.amount));
-    }
-    const collateralFee = collateralFees.reduce((sum, fee) => sum + fee.fee, 0n);
-    expect(received + collateralFee).toBe(fill.executionWantAmount - fill.feeAmount);
+    const signed = await expectManualSwapHistory(page, entityId, hubId, after);
+    const fills = signed.frames.filter(frame => frame.height > before.height).flatMap(frame => frame.fills);
+    expect(fills).toHaveLength(1);
+    expect(fills[0]).toMatchObject({
+      offerId: order.offerId,
+      fillRatio: 65535,
+      executionGiveAmount: debit,
+      executionWantAmount: fill.executionWantAmount,
+      feeTokenId: wantTokenId,
+      feeAmount: fill.feeAmount,
+    });
+    expect(received).toBe(fill.executionWantAmount - fill.feeAmount);
     expect(fill.feeTokenId).toBe(wantTokenId);
     expect(fill.feeAmount).toBe(
       deriveSwapFillPolicyFee(
@@ -169,9 +144,7 @@ export async function executeBookFill(
     await expectDeliveryDrained(page, expect);
     const synchronized: { account?: Awaited<ReturnType<typeof readAccountCommit>> } = {};
     await expect(async () => {
-      // The signed fill may be followed by bilateral J-event claims for its
-      // collateral request. Compare both owners at one current Account height;
-      // a frozen post-fill height would reject a legitimate later settlement.
+      // Compare both owners at the same current Account height and root.
       const account = await readAccountCommit(page, entityId, hubId);
       expect(account.pendingFrameHeight).toBeNull();
       expect(account.mempool).toBe(0);
@@ -232,9 +205,7 @@ export async function executeBookFill(
         ticket,
         prepared,
         feeBps,
-        collateralPolicy,
-        collateralFees,
-        collateralFee,
+        signed,
         before,
         after,
         orders,
@@ -257,7 +228,7 @@ export async function executeBookFill(
       received,
       gross: fill.executionWantAmount,
       swapFee: fill.feeAmount,
-      collateralFee,
+      collateralFee: 0n,
     };
   } finally {
     page.off('request', onRequest);

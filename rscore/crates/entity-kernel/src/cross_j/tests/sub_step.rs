@@ -19,12 +19,19 @@ fn match_routes(
             .orderbook_deltas,
         );
     }
+    match_deltas(owner, &deltas).1
+}
+
+fn match_deltas(
+    owner: &mut EntityStateSlice,
+    deltas: &[crate::swapbook::SameJOutputDelta],
+) -> (Vec<(String, AccountTx)>, Vec<CrossJurisdictionBookFill>) {
     let context = crate::DeterministicContext::hlt_default();
     let entity_id = owner.entity_id.clone();
     let book = owner.orderbook.as_mut().unwrap();
     let mut prepared = prepare_orderbook_outputs(
         book,
-        &deltas,
+        deltas,
         &context,
         &entity_id,
         None,
@@ -40,7 +47,8 @@ fn match_routes(
         .map(|job| job.apply(&context))
         .collect();
     let validated = validate_orderbook_outputs(prepared, results).expect("validate matches");
-    install_orderbook_outputs(book, validated).cross_jurisdiction_fills
+    let effects = install_orderbook_outputs(book, validated);
+    (effects.account_txs, effects.cross_jurisdiction_fills)
 }
 
 fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
@@ -48,8 +56,16 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     let mut source = field(ask, "target").unwrap().clone();
     let mut target = field(ask, "source").unwrap().clone();
     for (leg, entity, counterparty) in [
-        (&mut source, "target-user", "target-hub"),
-        (&mut target, "source-hub", "source-user"),
+        (
+            &mut source,
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        ),
+        (
+            &mut target,
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+        ),
     ] {
         let amount = bigint(leg, "amount").unwrap() / BigInt::from(divisor);
         set(leg, "entityId", string(entity)).unwrap();
@@ -58,7 +74,10 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     }
     for (name, value) in [
         ("orderId", string(id)),
-        ("makerEntityId", string("target-user")),
+        (
+            "makerEntityId",
+            string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+        ),
         ("source", source),
         ("target", target),
         ("sourceSignerId", string("target-user-signer")),
@@ -212,7 +231,10 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
         remove(&mut full, key).unwrap();
     }
     set(&mut full, "status", string("resting")).unwrap();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
@@ -226,7 +248,9 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
         commit_fills(&mut owner, fills);
         let source = owner.cross_jurisdiction_swaps.as_ref().unwrap();
         let admission = owner.cross_jurisdiction_book_admissions.as_ref().unwrap();
-        let row = admission.get("source-user:order-1").unwrap();
+        let row = admission
+            .get("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2:order-1")
+            .unwrap();
         for route in [source.get("order-1").unwrap(), field(row, "route").unwrap()] {
             assert_eq!(unsigned(route, "fillSeq"), Some(seq));
             assert_eq!(unsigned(route, "cumulativeFillRatio"), Some(ratio));
@@ -277,7 +301,10 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
     let (ask, remaining) = partial_route();
     let tiny = reciprocal(&remaining, "tiny", 100_000);
     let next = reciprocal(&remaining, "next", 1);
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let tiny_effects = match_routes(&mut owner, vec![tiny]);
@@ -287,7 +314,10 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
         "the exact maker price advances both ladder routes"
     );
     commit_fills(&mut owner, tiny_effects);
-    let key = ("source-user".to_string(), "order-1".to_string());
+    let key = (
+        "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".to_string(),
+        "order-1".to_string(),
+    );
     assert!(
         !owner
             .orderbook
@@ -355,10 +385,40 @@ fn cross_j_sub_step_unmatchable_dust_preserves_ratio_and_cancels() {
 }
 
 #[test]
+fn a_remainder_below_one_lot_leaves_through_its_pull_and_never_by_a_resolve() {
+    let (mut ask, _) = partial_route();
+    for (name, total) in [("source", 3), ("target", 5)] {
+        let mut leg = field(&ask, name).unwrap().clone();
+        set(&mut leg, "amount", CanonicalValue::BigInt(total.into())).unwrap();
+        set(&mut ask, name, leg).unwrap();
+    }
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let (account_id, offer) = cross_jurisdiction_working_offer(&ask).unwrap();
+    let upsert = crate::swapbook::SameJOutputDelta::Upsert {
+        account_id,
+        offer: Box::new(offer),
+    };
+    let (account_txs, fills) = match_deltas(&mut owner, &[upsert]);
+    assert!(account_txs.is_empty());
+    let [cancel] = fills.as_slice() else {
+        panic!("the remainder must be cancelled exactly once");
+    };
+    assert_eq!(text(&cancel.data, "orderId"), Some("order-1"));
+    assert!(canonical_bool(&cancel.data, "cancelRemainder"));
+}
+
+#[test]
 fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
     let (_, ask) = partial_route();
     let bid = reciprocal(&ask, "maker", 1);
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![bid]).is_empty());
     let fills = match_routes(&mut owner, vec![ask]);
@@ -370,9 +430,101 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
 }
 
 #[test]
+fn a_self_trade_after_a_fill_closes_the_cross_taker_remainder() {
+    // TS passes `expectedLifecycleReject` as cancelTakerRemainder; the remainder must not rest again.
+    let (_, maker) = partial_route();
+    let mut double = maker.clone();
+    for name in ["source", "target"] {
+        let mut leg = field(&double, name).unwrap().clone();
+        let amount = bigint(&leg, "amount").unwrap() * BigInt::from(2);
+        set(&mut leg, "amount", CanonicalValue::BigInt(amount)).unwrap();
+        set(&mut double, name, leg).unwrap();
+    }
+    // The taker's own ask on the same venue: only its id and owner differ from the maker's.
+    let taker_entity = "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
+    let mut own_ask = maker.clone();
+    let mut source = field(&own_ask, "source").unwrap().clone();
+    set(&mut source, "entityId", string(taker_entity)).unwrap();
+    for (name, value) in [
+        ("orderId", string("own-ask")),
+        ("makerEntityId", string(taker_entity)),
+        ("source", source),
+    ] {
+        set(&mut own_ask, name, value).unwrap();
+    }
+    let routes = [maker, own_ask, reciprocal(&double, "taker", 1)];
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let deltas = (1..)
+        .zip(routes)
+        .map(|(created_height, route)| {
+            let (account_id, mut offer) = cross_jurisdiction_working_offer(&route).unwrap();
+            offer.created_height = created_height;
+            crate::swapbook::SameJOutputDelta::Upsert {
+                account_id,
+                offer: Box::new(offer),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (_, fills) = match_deltas(&mut owner, &deltas);
+    let outcome = fills.iter().map(|fill| {
+        (
+            text(&fill.data, "orderId"),
+            canonical_bool(&fill.data, "cancelRemainder"),
+        )
+    });
+    assert_eq!(
+        outcome.collect::<Vec<_>>(),
+        [(Some("order-1"), false), (Some("taker"), true)]
+    );
+}
+
+#[test]
+fn a_cancel_keeps_the_position_of_its_offer_behind_an_earlier_trade() {
+    let (_, ask) = partial_route();
+    let (mut dust, _) = partial_route();
+    for (name, total) in [("source", 3), ("target", 5)] {
+        let mut leg = field(&dust, name).unwrap().clone();
+        set(&mut leg, "amount", CanonicalValue::BigInt(total.into())).unwrap();
+        set(&mut dust, name, leg).unwrap();
+    }
+    set(&mut dust, "orderId", string("dust")).unwrap();
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let routes = [reciprocal(&ask, "maker", 1), ask, dust];
+    let deltas = (1..)
+        .zip(routes)
+        .map(|(created_height, route)| {
+            let (account_id, mut offer) = cross_jurisdiction_working_offer(&route).unwrap();
+            offer.created_height = created_height;
+            crate::swapbook::SameJOutputDelta::Upsert {
+                account_id,
+                offer: Box::new(offer),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (account_txs, fills) = match_deltas(&mut owner, &deltas);
+    assert!(account_txs.is_empty());
+    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    assert_eq!(
+        order_ids.collect::<Vec<_>>(),
+        [Some("maker"), Some("order-1"), Some("dust")]
+    );
+}
+
+#[test]
 fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
     let (ask, remaining) = partial_route();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let fills = match_routes(
@@ -431,7 +583,10 @@ fn cross_j_cancel_defaults_only_absent_execution_totals_to_claims() {
 #[test]
 fn cross_j_sub_step_cancel_preserves_prior_claims_and_retires_the_book() {
     let (ask, remaining) = partial_route();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let fills = match_routes(&mut owner, vec![reciprocal(&remaining, "tiny", 100_000)]);
@@ -494,7 +649,10 @@ fn cross_j_live_usdt_usdc_partial_fill_keeps_the_committed_remainder() {
     set(&mut maker, "target", target).unwrap();
     let taker = reciprocal(&maker, "take-50", 204);
     let second_taker = reciprocal(&maker, "take-another-50", 204);
-    let mut owner = EntityStateSlice::empty("target-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![maker]).is_empty());
     let fills = match_routes(&mut owner, vec![taker]);

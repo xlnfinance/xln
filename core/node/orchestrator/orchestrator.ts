@@ -1718,7 +1718,6 @@ const {
   getHealthyHub: getHealthyHubChild,
 });
 const { handleHubApiRequest, handleHubAccountRequest } = createHubApiRoutes({
-  clientIp,
   host: args.host,
   getHubChildByEntityId,
   pollAllHubHealth,
@@ -1867,6 +1866,7 @@ const handlePerformanceControl = (
 };
 
 const handleChildApiRequest = async (
+  operatorAuthorized: boolean,
   request: Request,
   url: URL,
   headers: Record<string, string>,
@@ -1875,7 +1875,7 @@ const handleChildApiRequest = async (
   if (creditResponse) return creditResponse;
   const hubApiResponse = await handleHubApiRequest(request, url);
   if (hubApiResponse) return hubApiResponse;
-  return handleHubAccountRequest(request, url, headers);
+  return handleHubAccountRequest(request, url, headers, operatorAuthorized);
 };
 
 const admitHttp = createOrchestratorAdmission();
@@ -1931,7 +1931,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
       return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);
     }
 
-    const childApiResponse = await handleChildApiRequest(request, url, headers);
+    const childApiResponse = await handleChildApiRequest(operatorAuthorized, request, url, headers);
     if (childApiResponse) return childApiResponse;
 
     if (pathname === '/api/lending/state' && request.method === 'GET') {

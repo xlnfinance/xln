@@ -514,6 +514,41 @@ fn forgive_settlement_debts(
     Ok(true)
 }
 
+/// TS `draftFreeReserves`: reserve per token that the draft leaves spendable after its own
+/// operations and the open debts; none when the draft does not fit.
+pub(crate) fn draft_free_reserves(
+    entity_id: [u8; 32],
+    current_reserves: &BTreeMap<u16, BigInt>,
+    batch: &JBatch,
+    outgoing_debts: Option<&DebtLedger>,
+) -> Result<BTreeMap<u16, BigInt>, EntityKernelError> {
+    let simulation = simulate_draft_batch_reserve_availability(
+        entity_id,
+        current_reserves,
+        batch,
+        outgoing_debts,
+    )?;
+    if !simulation.issues.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let touched = touched_tokens(batch)?;
+    let mut free = BTreeMap::new();
+    for (&token_id, reserve) in &simulation.reserves_by_token {
+        // The simulation tracks the debt of the tokens the draft moves; the rest still owe all of it.
+        let debt = if touched.contains(&token_id) {
+            read(&simulation.outgoing_debt_by_token, token_id)
+        } else {
+            outgoing_debts.map_or_else(BigInt::default, |ledger| {
+                ledger.open_total(u64::from(token_id))
+            })
+        };
+        if reserve > &debt {
+            free.insert(token_id, reserve - debt);
+        }
+    }
+    Ok(free)
+}
+
 pub fn simulate_draft_batch_reserve_availability(
     entity_id: [u8; 32],
     current_reserves: &BTreeMap<u16, BigInt>,

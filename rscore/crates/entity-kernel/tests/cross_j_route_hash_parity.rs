@@ -339,3 +339,280 @@ fn malformed_domain_addresses_cannot_hash_as_absent_authorization() {
         }
     }
 }
+
+/// TS `toEntityId` refuses an Entity id that is not exactly `0x` and 64 lowercase hex digits.
+/// Repairing one here would commit a route the other engine answers as invalid.
+#[test]
+fn route_entity_ids_are_refused_unless_already_canonical() {
+    let id = format!("0x{}", "ab".repeat(32));
+    let with = |leg: Option<&str>, name: &str, value: &str| {
+        let mut supplied = route(None);
+        let CanonicalValue::Object(fields) = &mut supplied else {
+            panic!("route")
+        };
+        let mut fields = fields;
+        if let Some(leg) = leg {
+            let (_, CanonicalValue::Object(inner)) =
+                fields.iter_mut().find(|(key, _)| key == leg).expect("leg")
+            else {
+                panic!("leg")
+            };
+            fields = inner;
+        }
+        fields.retain(|(key, _)| key != name);
+        fields.push((name.into(), string(value)));
+        xln_rscore_engine::cross_j_route::canonical_route(&supplied)
+    };
+    for (leg, name) in [
+        (None, "makerEntityId"),
+        (None, "hubEntityId"),
+        (None, "bookOwnerEntityId"),
+        (Some("source"), "entityId"),
+        (Some("source"), "counterpartyEntityId"),
+        (Some("target"), "entityId"),
+        (Some("target"), "counterpartyEntityId"),
+    ] {
+        with(leg, name, &id).expect("canonical id");
+        for value in [
+            format!("\u{feff}{id}"),
+            format!(" {id}"),
+            format!("{id} "),
+            id.to_uppercase().replace("0X", "0x"),
+            id[..64].to_string(),
+        ] {
+            assert_eq!(
+                with(leg, name, &value),
+                Err(format!("FINTECH-SAFETY: Invalid EntityId format: {value}")),
+                "{leg:?}.{name}"
+            );
+        }
+    }
+}
+
+fn object_mut<'a>(value: &'a mut CanonicalValue, name: &str) -> &'a mut CanonicalValue {
+    let CanonicalValue::Object(fields) = value else {
+        panic!("object")
+    };
+    &mut fields.iter_mut().find(|(key, _)| key == name).unwrap().1
+}
+
+fn put(value: &mut CanonicalValue, name: &str, entry: CanonicalValue) {
+    let CanonicalValue::Object(fields) = value else {
+        panic!("object")
+    };
+    fields.retain(|(key, _)| key != name);
+    fields.push((name.into(), entry));
+}
+
+/// Identity text is visible ASCII, so both engines trim and fold it alike. Same
+/// cases and codes as `cross-j-domain-parity.test.ts`.
+#[test]
+fn route_identities_are_visible_ascii() {
+    let check = xln_rscore_engine::cross_j_route::require_route_shape;
+    let canonical =
+        xln_rscore_engine::cross_j_route::canonical_route(&route(None)).expect("canonical");
+    assert_eq!(check(&canonical), Ok(()));
+    let code = |suffix: &str| Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{suffix}"));
+    for text in [
+        " ",
+        "\t",
+        "\u{feff}",
+        "\u{85}",
+        " value",
+        "value ",
+        "value\u{feff}",
+        "va lue",
+        "\u{c9}",
+        "\u{212a}",
+    ] {
+        for name in [
+            "orderId",
+            "makerEntityId",
+            "hubEntityId",
+            "bookOwnerEntityId",
+            "venueId",
+            "sourceSignerId",
+            "sourceHubSignerId",
+            "targetHubSignerId",
+            "targetSignerId",
+            "bookHubSignerId",
+            "routeHash",
+        ] {
+            let mut supplied = canonical.clone();
+            put(&mut supplied, name, string(text));
+            assert_eq!(check(&supplied), code(name));
+        }
+        for name in [
+            "sourceStackId",
+            "targetStackId",
+            "sourceAssetRef",
+            "targetAssetRef",
+            "sourceEntityRegistryAddress",
+            "targetEntityRegistryAddress",
+            "sourceClauseEvaluatorAddress",
+            "targetClauseEvaluatorAddress",
+        ] {
+            let mut supplied = canonical.clone();
+            put(object_mut(&mut supplied, "domain"), name, string(text));
+            assert_eq!(check(&supplied), code(&format!("DOMAIN_{name}")));
+        }
+        let mut supplied = canonical.clone();
+        put(
+            object_mut(&mut supplied, "source"),
+            "jurisdiction",
+            string(text),
+        );
+        assert_eq!(check(&supplied), code("SOURCE_JURISDICTION"));
+    }
+    let expiry = object_mut(&mut canonical.clone(), "expiresAt").clone();
+    let mut supplied = canonical.clone();
+    put(
+        &mut supplied,
+        "expiresAt",
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(1).expect("number"),
+        ),
+    );
+    assert_eq!(check(&supplied), code("TIME_EXPIRES"));
+    put(&mut supplied, "expiresAt", expiry);
+    assert_eq!(check(&supplied), Ok(()));
+}
+
+/// TypeScript trims U+FEFF from a jurisdiction and keeps U+0085, which then is no stack.
+#[test]
+fn route_jurisdictions_trim_the_ecmascript_set() {
+    let hash = |prefix: &str| {
+        let mut supplied = route(None);
+        let CanonicalValue::Object(fields) = &mut supplied else {
+            panic!("route")
+        };
+        let (_, CanonicalValue::Object(target)) =
+            fields.iter_mut().find(|(key, _)| key == "target").unwrap()
+        else {
+            panic!("target")
+        };
+        let (_, CanonicalValue::String(jurisdiction)) = target
+            .iter_mut()
+            .find(|(key, _)| key == "jurisdiction")
+            .unwrap()
+        else {
+            panic!("jurisdiction")
+        };
+        jurisdiction.insert_str(0, prefix);
+        let canonical = xln_rscore_engine::cross_j_route::canonical_route(&supplied)?;
+        xln_rscore_engine::cross_j_route::route_hash(&canonical)
+    };
+    assert_eq!(hash("\u{feff}"), hash(""));
+    assert!(hash("\u{85}").is_err());
+}
+
+/// Same cases and codes as `cross-j-domain-parity.test.ts`.
+#[test]
+fn an_intent_states_opening_terms_only() {
+    let check = xln_rscore_engine::cross_j_route::require_route_shape;
+    let canonical =
+        xln_rscore_engine::cross_j_route::canonical_route(&route(None)).expect("canonical");
+    let code = |suffix: &str| Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{suffix}"));
+    let one = || {
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(1).expect("number"),
+        )
+    };
+    let amount = || CanonicalValue::BigInt(1.into());
+    let object = |fields: Vec<(&str, CanonicalValue)>| {
+        CanonicalValue::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect(),
+        )
+    };
+    let close_proof = |ratio: u64| {
+        object(vec![
+            ("orderId", string("order-1")),
+            ("routeHash", string("0x01")),
+            ("sourcePullId", string("0x01")),
+            ("targetPullId", string("0x01")),
+            (
+                "fillRatio",
+                CanonicalValue::Number(
+                    xln_rscore_protocol::CanonicalNumber::try_from_u64(ratio).expect("number"),
+                ),
+            ),
+            ("cumulativeSourceAmount", amount()),
+            ("cumulativeTargetAmount", amount()),
+            ("binaryHash", string("0x01")),
+            ("closeMode", string("pure_cancel")),
+        ])
+    };
+    let record = || object(vec![("fillRatio", one()), ("revealedAt", one())]);
+    let reveal = || {
+        object(vec![
+            ("fillRatio", one()),
+            ("fullSecret", string("0x01")),
+            ("reveals", CanonicalValue::Array(vec![string("0x01"); 4])),
+        ])
+    };
+    for (name, value) in [
+        ("fillSeq", one()),
+        ("cumulativeFillRatio", one()),
+        ("fillNumerator", amount()),
+        ("fillDenominator", amount()),
+        ("filledSourceAmount", amount()),
+        ("filledTargetAmount", amount()),
+        ("executionSourceAmount", amount()),
+        ("executionTargetAmount", amount()),
+        ("claimedRatio", one()),
+        ("sourceClaimed", amount()),
+        ("targetClaimed", amount()),
+        ("sourceCloseProof", close_proof(1)),
+        ("targetCloseProof", close_proof(1)),
+        ("pendingClearRequestedAt", one()),
+        ("sourceRegistryFillRatio", one()),
+        ("targetRegistryFillRatio", one()),
+        ("sourceRegistryRecord", record()),
+        ("targetRegistryRecord", record()),
+        ("pendingSourceRegistryReveal", reveal()),
+        ("pendingTargetRegistryReveal", reveal()),
+        ("settledAt", one()),
+    ] {
+        let mut supplied = canonical.clone();
+        put(&mut supplied, name, value);
+        assert_eq!(check(&supplied), code(&format!("INTENT_{name}")));
+        put(&mut supplied, "status", string("settled"));
+        assert_eq!(check(&supplied), Ok(()));
+    }
+    let mut settled = canonical.clone();
+    put(&mut settled, "status", string("settled"));
+    put(&mut settled, "sourceCloseProof", close_proof(65_535));
+    assert_eq!(check(&settled), Ok(()));
+    put(&mut settled, "sourceCloseProof", close_proof(65_536));
+    assert_eq!(check(&settled), code("SOURCE_CLOSE_RATIO"));
+
+    let address = format!("0x{}", "ab".repeat(20));
+    let leg = |jurisdiction: String| {
+        let mut supplied = canonical.clone();
+        put(
+            object_mut(&mut supplied, "source"),
+            "jurisdiction",
+            string(&jurisdiction),
+        );
+        check(&supplied)
+    };
+    assert_eq!(leg(format!("stack:1:{address}")), Ok(()));
+    assert_eq!(leg(format!("stack:9007199254740991:{address}")), Ok(()));
+    for jurisdiction in [
+        "foo".to_string(),
+        "stack:1".into(),
+        format!("stack:0:{address}"),
+        format!("stack:01:{address}"),
+        format!("stack:+1:{address}"),
+        format!("stack::{address}"),
+        format!("STACK:1:{address}"),
+        format!("stack:1:0x{}", "AB".repeat(20)),
+        format!("stack:9007199254740992:{address}"),
+        format!("stack:1:{address}0"),
+    ] {
+        assert_eq!(leg(jurisdiction), code("SOURCE_JURISDICTION"));
+    }
+}

@@ -116,9 +116,12 @@ const cases = (): Case[] => {
   const moreGive = reissued(base, { source: { ...base.source, amount: 2_000n } });
   const atTargetHub = reissued(base, { bookOwnerEntityId: TARGET_HUB, bookHubSignerId: TARGET_HUB_SIGNER });
   const signer = reissued(preparedRoute(), { targetHubSignerId: SOURCE_USER_SIGNER });
+  const expiry = (expiresAt: number) => ({
+    expiresAt, timePolicy: { ...base.timePolicy!, runtimeExpiresAtMs: expiresAt },
+  });
   return [
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
-    { name: 'prepare-no-deadline', initial: sourceHub(), tx: prepare({ ...base, expiresAt: 999 }) },
+    { name: 'prepare-no-deadline', initial: sourceHub(), tx: prepare({ ...base, ...expiry(999) }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },
     { name: 'prepare-credit-risk', initial: sourceHub(), tx: prepare({ ...base, riskMode: 'credit_line' }) },
     { name: 'prepare-year-long-dispute', initial: sourceHub(), tx: prepare({ ...base, sourceDisputeConfig: { leftResponseSeconds: 31_536_000, rightResponseSeconds: 1 } }) },
@@ -139,7 +142,7 @@ const cases = (): Case[] => {
     { name: 'prepare-retired-other-terms', initial: sourceHub(retired), tx: prepare(moreGive) },
     { name: 'prepare-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER), tx: prepare(base) },
     { name: 'prepare-user-with-pulls', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(preparedRoute()) },
-    { name: 'prepare-user-expired', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(reissued(base, { expiresAt: NOW })) },
+    { name: 'prepare-user-expired', initial: state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB), tx: prepare(reissued(base, expiry(NOW))) },
     { name: 'register-wrong-hash', initial: targetHub(), tx: register({ ...resting(), routeHash: OTHER }) },
     { name: 'register-no-pulls', initial: targetHub(), tx: register({ ...base, status: 'resting' }) },
     { name: 'register-elsewhere', initial: state(OTHER, SOURCE_USER_SIGNER, SOURCE_USER), tx: register(resting()) },
@@ -153,7 +156,7 @@ const cases = (): Case[] => {
     { name: 'admit-at-target-hub', initial: targetHub(), tx: admit(resting()) },
     { name: 'admit-unknown-token', initial: sourceHub(), tx: admit(resting(materialized(unknownToken))) },
     { name: 'admit-without-pulls', initial: sourceHub(), tx: admit({ ...base, status: 'resting' }) },
-    { name: 'admit-expired', initial: sourceHub(), tx: admit(resting(materialized(reissued(base, { expiresAt: NOW }), NOW - 1))) },
+    { name: 'admit-expired', initial: sourceHub(), tx: admit(resting(materialized(reissued(base, expiry(NOW)), NOW - 1))) },
     { name: 'admit-closed', initial: withAdmission({ status: 'closed', closedAt: NOW, closeReason: 'settled' }), tx: admit(resting()) },
     { name: 'admit-resolving', initial: withAdmission({ status: 'resolving', resolvingAt: NOW }), tx: admit(resting()) },
     { name: 'admit-closed-other-terms', initial: withAdmission({ status: 'closed', closedAt: NOW, closeReason: 'settled' }), tx: admit(resting(materialized(moreGive))) },

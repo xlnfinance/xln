@@ -20,13 +20,16 @@ use super::codec::{
 use super::entity_context::frame_entity_context_refs;
 use super::frame::{EncodedRuntimeFrame, ValidatedRuntimeFrame, validate_runtime_frame};
 use super::fsync::{DurableEnv, sync_database_directory};
-use super::keys::{KEY_HEAD, KEY_NATIVE_CHECKPOINT, frame_key, output_key};
+use super::keys::{KEY_HEAD, KEY_NATIVE_CHECKPOINT, frame_key};
 use super::keys::{KEY_RUNTIME_MACHINE_LEAF, runtime_machine_leaf_key};
 use super::types::{
     DurableRuntimeFrame, NativeStorageConfig, NativeStorageTimings, PathNodeChange,
     RuntimeFrameCommit, StorageHead,
 };
 use super::{MAX_FRAME_BYTES, MAX_OUTPUT_BYTES, MAX_OUTPUT_ROWS, NativeStorageError};
+use crate::storage::outbox_index::{
+    OutputIndex, output_body_key, output_index_key, plan_output_rows,
+};
 
 pub struct NativeRuntimeStore {
     pub(super) database: DB,
@@ -47,6 +50,9 @@ pub struct NativeRuntimeStore {
     /// later checkpoints diff exact prior/current physical keys without
     /// scanning or rewriting obsolete generations.
     runtime_machine_keys: Option<BTreeMap<Vec<u8>, usize>>,
+    /// Outbox index of the last frame this handle wrote. The next frame
+    /// stores only what differs from it; a restart reads it from disk.
+    pub(super) output_index: Option<OutputIndex>,
 }
 
 struct PreparedRuntimeFrame {
@@ -100,6 +106,7 @@ impl NativeRuntimeStore {
             dir_dirty,
             checkpoint_path_nodes: None,
             runtime_machine_keys: None,
+            output_index: None,
         })
     }
 
@@ -382,7 +389,19 @@ impl NativeRuntimeStore {
                 batch.delete(&key);
             }
         }
-        put_frame_rows(&mut batch, &prepared.frame)?;
+        let parent_height = prepared.frame.height.saturating_sub(1);
+        let parent_index = match self.output_index.take() {
+            Some(index) if index.height == parent_height => Some(index),
+            _ => self.read_output_index(parent_height)?,
+        };
+        let (output_index, output_bytes) =
+            put_frame_rows(&mut batch, &prepared.frame, parent_index.as_ref())?;
+        let head = &mut prepared.next_head;
+        for total in [&mut head.epoch_replay_bytes, &mut head.retained_wal_bytes] {
+            *total = total
+                .checked_add(output_bytes)
+                .ok_or(NativeStorageError::ByteCountOverflow)?;
+        }
         let next_runtime_machine_keys = if let Some(checkpoint) = &prepared.frame.checkpoint
             && prepared.materialized_state
         {
@@ -462,6 +481,7 @@ impl NativeRuntimeStore {
             self.runtime_machine_keys = Some(keys);
         }
         self.head = prepared.next_head;
+        self.output_index = Some(output_index);
         let height = prepared.frame.height;
         let output_count = prepared.frame.outputs.len();
         let durable = DurableRuntimeFrame {
@@ -615,48 +635,46 @@ fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeSto
     Ok(())
 }
 
+/// Frame and Entity-context bytes. `put_frame_rows` reports the outbox rows,
+/// which depend on what the parent frame already stores.
 fn committed_bytes(frame: &RuntimeFrameCommit) -> Result<u64, NativeStorageError> {
-    let output_bytes =
-        frame
-            .outputs
-            .iter()
-            .try_fold(frame.frame_bytes.len() as u64, |total, output| {
-                total
-                    .checked_add(output.len() as u64)
-                    .ok_or(NativeStorageError::ByteCountOverflow)
-            })?;
-    let context_bytes =
-        frame
-            .entity_contexts
-            .rows()
-            .iter()
-            .try_fold(output_bytes, |total, row| {
-                let row_bytes = u64::try_from(row.value().len())
-                    .map_err(|_| NativeStorageError::ByteCountOverflow)?;
-                let key_bytes = u64::try_from(row.key(frame.height)?.len())
-                    .map_err(|_| NativeStorageError::ByteCountOverflow)?;
-                total
-                    .checked_add(row_bytes)
-                    .and_then(|value| value.checked_add(key_bytes))
-                    .ok_or(NativeStorageError::ByteCountOverflow)
-            })?;
+    let context_bytes = frame.entity_contexts.rows().iter().try_fold(
+        frame.frame_bytes.len() as u64,
+        |total, row| {
+            let row_bytes = u64::try_from(row.value().len())
+                .map_err(|_| NativeStorageError::ByteCountOverflow)?;
+            let key_bytes = u64::try_from(row.key(frame.height)?.len())
+                .map_err(|_| NativeStorageError::ByteCountOverflow)?;
+            total
+                .checked_add(row_bytes)
+                .and_then(|value| value.checked_add(key_bytes))
+                .ok_or(NativeStorageError::ByteCountOverflow)
+        },
+    )?;
     Ok(context_bytes)
 }
 
 fn put_frame_rows(
     batch: &mut WriteBatch,
     frame: &RuntimeFrameCommit,
-) -> Result<(), NativeStorageError> {
+    parent_index: Option<&OutputIndex>,
+) -> Result<(OutputIndex, u64), NativeStorageError> {
     batch.put(&frame_key(frame.height), &frame.frame_bytes);
-    for (index, output) in frame.outputs.iter().enumerate() {
-        batch.put(&output_key(frame.height, index)?, output);
+    let planned = plan_output_rows(frame.height, &frame.outputs, parent_index)?;
+    let index_key = output_index_key(frame.height);
+    batch.put(&index_key, &planned.index_row);
+    let mut output_bytes = index_key.len() + planned.index_row.len();
+    for position in planned.stored {
+        let key = output_body_key(&planned.index.refs[position]);
+        batch.put(&key, &frame.outputs[position]);
+        output_bytes += key.len() + frame.outputs[position].len();
     }
     for row in frame.entity_contexts.rows() {
         for (physical_key, physical_value) in physical_rows(&row.key(frame.height)?, row.value())? {
             batch.put(&physical_key, &physical_value);
         }
     }
-    Ok(())
+    Ok((planned.index, output_bytes as u64))
 }
 
 fn put_checkpoint_rows(

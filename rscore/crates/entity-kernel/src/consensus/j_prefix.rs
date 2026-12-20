@@ -318,7 +318,8 @@ fn validate_range_claim(
     range: &JPrefixRangeClaim,
 ) -> Result<JPrefixClaim, JPrefixError> {
     let expected_ref = jurisdiction_ref(jurisdiction)?;
-    if range.jurisdiction_ref.trim().to_lowercase() != expected_ref {
+    let claimed_ref = crate::cross_j::trim_ecmascript(&range.jurisdiction_ref).to_lowercase();
+    if claimed_ref != expected_ref {
         return Err(JPrefixError::JurisdictionMismatch);
     }
     if range.base_height != state.last_finalized_j_height
@@ -391,7 +392,7 @@ pub fn build_required_j_prefix_certificate(
     let headers = range.map_or_else(Vec::new, |range| range.headers.clone());
     let parent_frame_hash =
         current_parent_frame_hash(target_entity_height - 1, prior_certified_frame_hash);
-    let validator_id = signer.signer_id().trim().to_lowercase();
+    let validator_id = crate::cross_j::trim_ecmascript(signer.signer_id()).to_lowercase();
     let unsigned = JPrefixAttestation {
         entity_id: post_state.entity_id.trim().to_lowercase(),
         target_entity_height,

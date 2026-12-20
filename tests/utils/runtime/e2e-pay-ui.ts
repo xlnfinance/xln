@@ -10,7 +10,7 @@ export type UiPaymentIntent = {
 };
 
 type PreparedUiPayment = {
-  selectedRouteText: string;
+  fee: bigint;
 };
 
 export async function openPayWorkspace(page: Page): Promise<void> {
@@ -32,7 +32,7 @@ export async function fillUiPaymentIntent(
   await amountInput.fill(ethers.formatUnits(amount, getTokenInfo(tokenId).decimals));
 }
 
-export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): Promise<string> {
+export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): Promise<bigint> {
   const quote = page.getByTestId('pay-quote');
   await expect(quote).toBeVisible();
   const expected = await page.evaluate(ids => {
@@ -46,34 +46,37 @@ export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): 
     const path = ids.map(id => id.toLowerCase());
     return (path[0] === self.toLowerCase() ? path : [self.toLowerCase(), ...path]).join(',');
   }, routeEntityIds);
-  const routes = quote.locator('.route-card');
-  if (routeEntityIds.length === 0) {
-    // An omitted route must not silently choose among several quotes.
-    await expect(routes).toHaveCount(0);
-  } else if ((await quote.getAttribute('data-route-path')) !== expected) {
-    await quote.getByTestId('pay-route-options').click();
-    const route = quote.locator(`.route-card[data-route-path="${expected}"]`);
-    await expect(route).toBeVisible();
-    await route.click();
-  }
-  if (routeEntityIds.length > 0) await expect(quote).toHaveAttribute('data-route-path', expected);
-  return (await quote.locator('.hops').first().textContent()) ?? '';
+  const routes = page.getByTestId('pay-route-options');
+  const route = routeEntityIds.length
+    ? routes.locator('button[data-route-path="' + expected + '"]')
+    : routes.locator('button[data-route-path]');
+  // With no explicit route, exactly one option must be available.
+  await expect(route).toHaveCount(1);
+  await expect(route).toBeVisible();
+  if (routeEntityIds.length && (await route.getAttribute('aria-pressed')) !== 'true') await route.click();
+  await expect(route).toHaveAttribute('aria-pressed', 'true');
+  await expect(quote).toHaveAttribute('data-route-path', routeEntityIds.length ? expected : (await route.getAttribute('data-route-path'))!);
+  await expect(quote).toHaveAttribute('data-fee-amount', /^[0-9]+$/);
+  return BigInt((await quote.getAttribute('data-fee-amount'))!);
 }
 
 export async function prepareUiPayment(page: Page, intent: UiPaymentIntent): Promise<PreparedUiPayment> {
   await openPayWorkspace(page);
   await fillUiPaymentIntent(page, intent.recipientEntityId, intent.amount, intent.tokenId);
-  const selectedRouteText = await chooseVisibleRoute(page, intent.routeEntityIds);
+  const fee = await chooseVisibleRoute(page, intent.routeEntityIds);
   const quote = page.getByTestId('pay-quote');
   await expect(quote).toHaveAttribute('data-recipient-amount', intent.amount.toString());
-  await quote.getByRole('button', { name: 'Change', exact: true }).click();
-  const modes = quote.getByRole('radiogroup', { name: 'Delivery' });
-  await expect(modes.getByRole('radio', { name: /^Instant/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(quote).toHaveAttribute('data-sender-amount', (intent.amount + fee).toString());
+  const modes = page.getByRole('group', { name: 'Delivery' });
+  await expect(modes.getByRole('radio')).toHaveCount(4);
+  await expect(modes.getByRole('radio', { name: /^Instant/ })).toBeChecked();
   for (const name of [/^Async/, /^Direct/, /^Trusted/]) {
-    await expect(modes.getByRole('radio', { name })).toHaveAttribute('aria-checked', 'false');
+    const radio = modes.getByRole('radio', { name });
+    await expect(radio).toHaveCount(1);
+    await expect(radio).not.toBeChecked();
   }
   await expect(page.getByTestId('pay-submit')).toBeVisible();
-  return { selectedRouteText };
+  return { fee };
 }
 
 export async function expectUiPaymentNoRoute(

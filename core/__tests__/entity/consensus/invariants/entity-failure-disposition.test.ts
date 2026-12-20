@@ -12,6 +12,7 @@ import {
   retryFailure,
 } from '../../../../protocol/errors/failure-taxonomy';
 import { handleE2R } from '../../../../entity/tx/handlers/j-batch/e2r';
+import { validateEntityTx } from '../../../../entity/tx-validation';
 import { handleR2E } from '../../../../entity/tx/handlers/j-batch/r2e';
 import { handleR2R } from '../../../../entity/tx/handlers/j-batch/r2r';
 import { applyEntityFrame } from '../../../../entity/consensus/frame/application';
@@ -95,6 +96,32 @@ describe('EntityInput typed failure dispositions', () => {
     }).catch(e => e);
     expect(e2rErr).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(e2rErr))).toBe('reject');
+  });
+
+  test('an admitted external deposit credits the reserve of its named recipient', async () => {
+    const recipient = `0x${'ab'.repeat(32)}`;
+    const deposit = {
+      type: 'e2r',
+      data: { contractAddress: `0x${'22'.repeat(20)}`, targetEntityId: recipient, amount: 7n },
+    } as const;
+    expect(validateEntityTx(deposit, 'E2R_RECIPIENT')).toEqual(deposit);
+    const { newState } = await handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), deposit);
+    expect(newState.jBatchState?.batch.externalTokenToReserve[0]?.entity).toBe(recipient);
+    const zero = { ...deposit, data: { ...deposit.data, targetEntityId: `0x${'00'.repeat(32)}` } };
+    const refused = await handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), zero).catch(error => error);
+    expect(refused).toBeInstanceOf(MalformedEntityFrameInputError);
+  });
+
+  test('a deposit stores one spelling of its token address and refuses what Rust cannot hold', async () => {
+    const deposit = async (data: { contractAddress: string; tokenType?: number; externalTokenId?: bigint }) =>
+      handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), { type: 'e2r', data: { ...data, amount: 7n } }).then(
+        ({ newState }) => newState.jBatchState?.batch.externalTokenToReserve[0]?.contractAddress,
+        error => error instanceof MalformedEntityFrameInputError ? 'refused' : error,
+      );
+    expect(await deposit({ contractAddress: `0x${'aB'.repeat(20)}`, tokenType: 255 })).toBe(`0x${'ab'.repeat(20)}`);
+    expect(await deposit({ contractAddress: 'ab'.repeat(20) })).toBe('refused');
+    expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, tokenType: 256 })).toBe('refused');
+    expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, externalTokenId: -1n })).toBe('refused');
   });
 
   test('A1: pre-commit proposal downgrades unexpected plain tx Error to reject while certified catch-up halts', async () => {

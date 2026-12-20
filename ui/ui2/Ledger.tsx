@@ -1,8 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, LockKeyhole, SlidersHorizontal } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, LockKeyhole } from 'lucide-react';
 import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
-import { ShellSwitcher } from '../src/components/ShellSwitcher';
 import { EntitySwitcher } from '../src/components/EntitySwitcher';
 import { TestMoney } from '../src/components/home/TestMoney';
 import { useWalletSkin } from '../src/components/home/useWalletSkin';
@@ -10,28 +9,24 @@ import { WalletActions } from '../src/components/home/WalletActions';
 import { ActivityHead, ActivityRow } from '../src/components/history/ActivityRow';
 import { Logo } from '../src/components/Logo';
 import { useApp } from '../src/runtime/store';
-import { useWallet } from '../src/runtime/views';
+import { useWallet, type WalletView } from '../src/runtime/views';
 import { formatAmount, formatUsd } from '../src/runtime/format';
 import { getTokenMeta } from '../src/runtime/token-meta';
 import { USER_ACTIVITY_TYPES, useMovements } from '../src/runtime/financial/movements';
-import type { WalletLayoutProps } from '../src/components/Shell';
 
 const dateLabel = () => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
 
-function Masthead({ connected, navigation }: { connected: boolean; navigation?: ReactNode }) {
+function Masthead({ navigation }: { navigation?: ReactNode }) {
   return <header className="ledger-mast">
     <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
-    {navigation ?? (connected && <nav aria-label="Wallet navigation">
-      <NavLink end to="/">Overview</NavLink><NavLink to="/activity">Journal</NavLink>
-      <NavLink to="/manage">Accounts</NavLink><NavLink to="/settings" aria-label="Wallet settings"><SlidersHorizontal size={17} /></NavLink>
-    </nav>)}
+    {navigation}
     <time>{dateLabel()}</time>
   </header>;
 }
 
 export function LedgerEntrance({ children }: { children: ReactNode }) {
   return <div className="ledger-wallet ledger-entrance">
-    <Masthead connected={false} />
+    <Masthead />
     <main className="ledger-opening">
       <section className="ledger-cover" aria-labelledby="ledger-title">
         <div className="ledger-cover-text"><h1 id="ledger-title">Wallet<br /><i>ledger.</i></h1>
@@ -48,21 +43,19 @@ export function LedgerEntrance({ children }: { children: ReactNode }) {
   </div>;
 }
 
-export function LedgerLayout({ children, wallet, navigation }: WalletLayoutProps & { navigation?: ReactNode }) {
+export function LedgerLayout({ children, navigation }: { children: ReactNode; navigation: ReactNode }) {
   return <div className="ledger-wallet ledger-live">
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
-    <Masthead connected navigation={navigation} />
+    <Masthead navigation={navigation} />
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
-      {!navigation && <div className="ledger-context"><EntitySwitcher name={wallet.name} status={null} /><span>{wallet.jurisdiction || 'Network pending'}</span></div>}
       {children}
-      <footer className="ledger-shell-choice"><ShellSwitcher compact /></footer>
     </main>
   </div>;
 }
 
 const FILTERS = ['All', 'Received', 'Sent'] as const;
 
-export function LedgerDashboard() {
+export function CompactOverview() {
   const skin = useWalletSkin();
   const entity = useApp(state => state.activeEntityId);
   const ready = useApp(state => state.commandReady);
@@ -72,7 +65,8 @@ export function LedgerDashboard() {
   const navigate = useNavigate();
   const hasFrame = Boolean(wallet.frame?.activeEntity && !wallet.error);
   const assets = wallet.totals.filter(total => total.active);
-  return <div className="ledger-dashboard">
+  return <div className="screen ledger-dashboard" data-testid="compact-overview">
+    <EntitySwitcher name={wallet.name} status={null} />
     <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Open journal <ArrowUpRight size={15} /></Link></header>
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
@@ -102,7 +96,7 @@ export function LedgerDashboard() {
   </div>;
 }
 
-export function LedgerJournal({ wallet }: Pick<WalletLayoutProps, 'wallet'>) {
+export function LedgerJournal({ wallet }: { wallet: WalletView }) {
   const navigate = useNavigate();
   const accounts = useMemo(() => wallet.accounts.map(a => a.counterpartyId), [wallet.accounts]);
   const journal = useMovements(wallet.entityId, USER_ACTIVITY_TYPES, 80, accounts);
