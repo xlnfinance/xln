@@ -110,7 +110,6 @@ export const createRuntimeStateApi = (deps: RuntimeStateCreateDeps) => {
       runtimeConfig: createRuntimeConfig(),
       infrastructure: undefined,
       gossip,
-      networkInbox: [],
       pendingNetworkOutputs: [],
       log: () => {},
       info: () => {},

@@ -110,13 +110,13 @@ describe('market-maker stall evidence', () => {
       startupPhase: 'bootstrap-cross',
       runtimeBacklog: { processing: false, runtimeTxs: 0, entityInputs: 0, inFlightEntityInputs: 0, jInputs: 0,
         queuedEntityInputs: [{ entityId: 'PRIVATE_SENTINEL' }] },
-      liveWork: { height: 187, inbox: 0, outputs: 0, outbox: 2, jurisdictionMempool: 0 },
+      liveWork: { height: 187, outbox: 2, jurisdictionMempool: 0 },
       crossDebug: { private: 'PRIVATE_SENTINEL' },
     };
     const message = formatMarketMakerStall(market, live);
     expect(message).toBe('mmPhase=bootstrap-same-chain cachedSameDepth=1/3 cachedCrossDepth=0/6 ' +
       'sameOffers=60,9,0/60 firstBlocker=missing-account livePhase=bootstrap-cross height=187 writer=0 runtimeTx=0 entityIn=0 inFlight=0 jIn=0 ' +
-      'inbox=0 outputs=0 outbox=2 jMempool=0');
+      'outbox=2 jMempool=0');
     expect(message.length).toBeLessThan(320);
   });
 

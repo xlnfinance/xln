@@ -35,7 +35,7 @@ export const prepareRuntimeFrameCommit = (
     const logs = readRuntimeFrameEvents(env);
     frame.pendingTraceSnapshot = buildTraceSnapshot(env, {
       runtimeInput: appliedInput ?? { runtimeTxs: [], entityInputs: [] },
-      runtimeOutputs: env.pendingOutputs ?? [],
+      runtimeOutputs: [],
       description: env.extra?.description ?? `Frame ${env.state.height}`,
       meta: {
         title: env.extra?.subtitle?.title ?? `Frame ${env.state.height}`,

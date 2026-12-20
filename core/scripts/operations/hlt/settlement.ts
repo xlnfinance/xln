@@ -38,9 +38,7 @@ type AccountSettlementEvidence = Readonly<{
 type RuntimeSettlementEvidence = Readonly<{
   role: 'hub' | 'load' | 'market-maker';
   processing: number;
-  pendingOutputs: number;
   pendingNetworkOutputs: number;
-  networkInbox: number;
   runtimeEntityInputs: number;
   runtimeTxs: number;
   runtimeJInputs: number;
@@ -89,7 +87,7 @@ const decodeAccountEvidence = (value: unknown, index: number): AccountSettlement
 const decodeRuntimeEvidence = (value: unknown, index: number): RuntimeSettlementEvidence => {
   const runtime = requireBoundaryRecord(value, `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_INVALID:${index}`);
   requireExactBoundaryKeys(runtime, [
-    'role', 'processing', 'pendingOutputs', 'pendingNetworkOutputs', 'networkInbox',
+    'role', 'processing', 'pendingNetworkOutputs',
     'runtimeEntityInputs', 'runtimeTxs', 'runtimeJInputs',
     'pendingAccountFrames', 'accountMempoolTxs',
   ], [], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_FIELDS_INVALID:${index}`);
@@ -100,9 +98,7 @@ const decodeRuntimeEvidence = (value: unknown, index: number): RuntimeSettlement
   return {
     role,
     processing: requireBoundaryInteger(runtime['processing'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_PROCESSING_INVALID:${index}`),
-    pendingOutputs: requireBoundaryInteger(runtime['pendingOutputs'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_OUTPUTS_INVALID:${index}`),
     pendingNetworkOutputs: requireBoundaryInteger(runtime['pendingNetworkOutputs'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_NETWORK_INVALID:${index}`),
-    networkInbox: requireBoundaryInteger(runtime['networkInbox'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_INBOX_INVALID:${index}`),
     runtimeEntityInputs: requireBoundaryInteger(runtime['runtimeEntityInputs'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_ENTITY_INPUTS_INVALID:${index}`),
     runtimeTxs: requireBoundaryInteger(runtime['runtimeTxs'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_TXS_INVALID:${index}`),
     runtimeJInputs: requireBoundaryInteger(runtime['runtimeJInputs'], `PRODUCTION_SWAP_SETTLEMENT_RUNTIME_J_INPUTS_INVALID:${index}`),
@@ -208,8 +204,8 @@ export const assertProductionSwapFullySettled = (
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_RUNTIME_COVERAGE_MISMATCH');
   }
   for (const runtime of evidence.runtimes) {
-    const pending = runtime.processing + runtime.pendingOutputs + runtime.pendingNetworkOutputs +
-      runtime.networkInbox + runtime.runtimeEntityInputs + runtime.runtimeTxs +
+    const pending = runtime.processing + runtime.pendingNetworkOutputs +
+      runtime.runtimeEntityInputs + runtime.runtimeTxs +
       runtime.runtimeJInputs + runtime.pendingAccountFrames + runtime.accountMempoolTxs;
     if (pending !== 0) throw new Error(`PRODUCTION_SWAP_SETTLEMENT_RUNTIME_NOT_DRAINED:${runtime.role}`);
   }

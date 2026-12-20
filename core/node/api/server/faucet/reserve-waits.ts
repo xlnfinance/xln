@@ -28,7 +28,6 @@ const reservePollMs = (adapter: JAdapter): number => {
 };
 
 const hasPendingRuntimeWork = (env: RuntimeReplica): boolean => {
-  if (env.pendingOutputs?.length || env.networkInbox?.length) return true;
   if (env.runtimeMempool.runtimeTxs.length || env.runtimeMempool.entityInputs.length) return true;
   return Array.from(env.state.jReplicas?.values() ?? []).some(replica => (replica.mempool?.length ?? 0) > 0);
 };

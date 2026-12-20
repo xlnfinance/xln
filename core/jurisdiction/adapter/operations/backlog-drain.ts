@@ -127,7 +127,6 @@ const getDrainFingerprint = (
     )
     .map(jInputSummary),
   mempoolInputs: (env.runtimeMempool?.entityInputs ?? []).map(jInputSummary),
-  networkInbox: (env.networkInbox ?? []).map(jInputSummary),
   pendingNetworkOutputs: (env.pendingNetworkOutputs ?? []).map(jInputSummary),
   consensus: targets.flatMap((target) => relevantReplicas(env, requireWatcherReplica(env, target.adapter))
     .map(([key, replica]) => replicaConsensusSummary(key, replica))),

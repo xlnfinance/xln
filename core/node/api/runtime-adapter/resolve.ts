@@ -73,8 +73,6 @@ const mayStillStart = (env: RuntimeReplica, replica: EntityReplica, description:
   const queues = [
     replica.mempool,
     env.runtimeMempool,
-    env.pendingOutputs,
-    env.networkInbox,
     env.pendingNetworkOutputs,
   ];
   return safeStringify(queues).includes(safeStringify(description).slice(1, -1));

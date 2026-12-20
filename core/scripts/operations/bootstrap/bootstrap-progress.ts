@@ -61,7 +61,7 @@ export type MarketMakerStallInfo = {
     inFlightEntityInputs?: number;
     jInputs?: number;
   };
-  liveWork?: { height?: number; inbox?: number; outputs?: number; outbox?: number; jurisdictionMempool?: number };
+  liveWork?: { height?: number; outbox?: number; jurisdictionMempool?: number };
 };
 
 export const formatMarketMakerStall = (
@@ -102,5 +102,5 @@ export const formatMarketMakerStall = (
   const writer = typeof backlog?.processing === 'boolean' ? Number(backlog.processing) : '?';
   return `${status} livePhase=${phaseName(live.startupPhase)} height=${count(work?.height)} writer=${writer} runtimeTx=${count(backlog?.runtimeTxs)} ` +
     `entityIn=${count(backlog?.entityInputs)} inFlight=${count(backlog?.inFlightEntityInputs)} jIn=${count(backlog?.jInputs)} ` +
-    `inbox=${count(work?.inbox)} outputs=${count(work?.outputs)} outbox=${count(work?.outbox)} jMempool=${count(work?.jurisdictionMempool)}`;
+    `outbox=${count(work?.outbox)} jMempool=${count(work?.jurisdictionMempool)}`;
 };

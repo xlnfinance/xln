@@ -150,8 +150,6 @@ const handleAccountStatusRequest = (
         inFlightEntityInputs: env.infrastructure?.inFlightEntityInputs ?? 0,
         activeStep: env.activeProcessProgressStep ?? null,
         pendingNetworkOutputs: env.pendingNetworkOutputs?.length ?? 0,
-        pendingOutputs: env.pendingOutputs?.length ?? 0,
-        networkInbox: env.networkInbox?.length ?? 0,
         runtimeMempool: summarizeRecentRuntimeInputs(
           env.runtimeMempool?.entityInputs,
         ),

@@ -662,8 +662,6 @@ async function completeProfileOnboardingIfVisible(page: Page, label: string): Pr
           runtimeId: String(env?.runtimeId ?? ''),
           height: Number(env?.state?.height ?? 0),
           runtimeMempool: inputSummary(env?.runtimeMempool),
-          pendingOutputs: (env?.pendingOutputs ?? []).map(inputSummary),
-          networkInbox: (env?.networkInbox ?? []).map(inputSummary),
           pendingNetworkOutputs: (env?.pendingNetworkOutputs ?? []).map((entry: any) => ({
             attempts: Number(entry?.attempts ?? 0),
             nextAttemptAt: Number(entry?.nextAttemptAt ?? 0),

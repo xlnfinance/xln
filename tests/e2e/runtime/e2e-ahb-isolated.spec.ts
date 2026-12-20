@@ -537,9 +537,7 @@ async function waitForRuntimeInputDrain(page: Page, label: string, timeoutMs = 1
             mempool.runtimeTxs.length === 0 &&
             mempool.entityInputs.length === 0 &&
             (mempool.jInputs?.length ?? 0) === 0 &&
-            (env.pendingOutputs?.length ?? 0) === 0 &&
-            (env.pendingNetworkOutputs?.length ?? 0) === 0 &&
-            (env.networkInbox?.length ?? 0) === 0
+            (env.pendingNetworkOutputs?.length ?? 0) === 0
           );
         });
       },

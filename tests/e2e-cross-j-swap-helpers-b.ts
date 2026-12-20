@@ -310,7 +310,6 @@ export async function placeCrossOrder(
             mempoolTxs: state.mempoolTxs,
             offers: state.offers,
             route: state.routeSummaries.find(route => route.orderId === createdOrderId) || null,
-            pendingOutputs: state.pendingOutputs,
             pendingNetworkOutputs: state.pendingNetworkOutputs,
             runtimeMempoolInputs: state.runtimeMempoolInputs,
             p2pState: state.p2pState,
@@ -402,7 +401,6 @@ export async function readCrossState(
     cross: boolean;
   }>;
   pullIds: string[];
-  pendingOutputs: Array<{ entityId: string; signerId: string; txTypes: string[]; frame: boolean; precommits: number }>;
   pendingNetworkOutputs: Array<{
     entityId: string;
     signerId: string;
@@ -521,13 +519,6 @@ export async function readCrossState(
           }),
         ),
         pullIds: Array.from(account?.state?.pulls?.keys?.() || []).map((pullId: unknown) => String(pullId)),
-        pendingOutputs: Array.from(env?.pendingOutputs || []).map((input: any) => ({
-          entityId: String(input?.entityId || ''),
-          signerId: String(input?.signerId || ''),
-          txTypes: Array.from(input?.entityTxs || []).map((tx: any) => String(tx?.type || '')),
-          frame: Boolean(input?.proposedFrame),
-          precommits: Number(input?.hashPrecommits?.size || 0),
-        })),
         pendingNetworkOutputs: Array.from(env?.pendingNetworkOutputs || []).map((input: any) => ({
           entityId: String(input?.entityId || ''),
           signerId: String(input?.signerId || ''),

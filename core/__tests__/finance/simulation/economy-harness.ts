@@ -341,9 +341,7 @@ export function wireDirectRuntimeBridge(left: RuntimeReplica, right: RuntimeRepl
 
 function runtimeHasPendingWork(env: RuntimeReplica): boolean {
   if (
-    (env.pendingOutputs?.length ?? 0) > 0 ||
     (env.pendingNetworkOutputs?.length ?? 0) > 0 ||
-    (env.networkInbox?.length ?? 0) > 0 ||
     (env.runtimeMempool?.entityInputs?.length ?? 0) > 0
   ) {
     return true;

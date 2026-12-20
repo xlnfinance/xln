@@ -743,12 +743,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     // ============================================================================
     console.log('\n\n🚨🚨🚨 PAYMENT SECTION START 🚨🚨🚨\n');
 
-    // Helper: log pending outputs
-    const logPending = () => {
-      const pending = env.pendingOutputs || [];
-      console.log(`   pending: [${pending.map(o => o.entityId.slice(-4)).join(',')}]`);
-    };
-
     // A bank's view of one account, through the canonical delta derivation.
     const accountView = (viewer: typeof alice, counterparty: typeof alice) => {
       const delta = findReplica(env, viewer.id)[1].state.accounts.get(counterparty.id)?.state.deltas.get(USDC_TOKEN_ID);
@@ -784,7 +778,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         }
       }]
     }]);
-    logPending();
 
     await process(env);
 
@@ -792,19 +785,16 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     console.log('🏃 FRAME 11: Hub forwards, Alice commits');
     announce(env, AHB_PAYMENTS.forward);
     await process(env);
-    logPending();
 
     await process(env);
 
     // Frame 12: Bob ACKs Hub
     console.log('🏃 FRAME 12: Bob ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 13: Hub commits H-B (receives Bob's ACK)
     console.log('🏃 FRAME 13: Hub commits H-B');
     await process(env);
-    logPending();
 
     // How many frames an HTLC settlement takes is a property of the payment
     // path - the secret still travels back B->H->A after frame 13 - so an
@@ -869,26 +859,22 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         }
       }]
     }]);
-    logPending();
 
     await process(env);
 
     // Frame 15: Hub forwards, Alice commits A-H
     console.log('🏃 FRAME 15: Hub forwards, Alice commits A-H');
     await process(env);
-    logPending();
 
     await process(env);
 
     // Frame 16: Bob ACKs Hub
     console.log('🏃 FRAME 16: Bob ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 17: Hub commits H-B
     console.log('🏃 FRAME 17: Hub commits H-B');
     await process(env);
-    logPending();
 
     await drainRuntime(env);
 
@@ -959,7 +945,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         }
       }]
     }]);
-    logPending();
 
     // CRITICAL ASSERTION: B→H must happen FIRST
     // After Frame 18, B-H should have changed but H-A should NOT yet
@@ -973,7 +958,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     // Frame 19: Hub receives from Bob, forwards to Alice
     console.log('🏃 FRAME 19: Hub receives B→H, forwards to Alice');
     await process(env);
-    logPending();
 
     // CRITICAL ASSERTION: B→H should be committed BEFORE H→A is initiated
     const bhDelta19 = getOffdelta(env, bob.id, hub.id, USDC_TOKEN_ID);
@@ -997,12 +981,10 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     // Frame 20: Alice ACKs Hub
     console.log('🏃 FRAME 20: Alice ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 21: Hub commits H-A
     console.log('🏃 FRAME 21: Hub commits H-A (reverse payment complete)');
     await process(env);
-    logPending();
 
     await drainRuntime(env);
 
@@ -1133,7 +1115,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
 
     console.log('\n🏦 FRAME 23: Alice-Hub Settlement completes');
     await process(env);
-    logPending();
 
     // ✅ ASSERT: A-H collateral decreased by $200K (net-sender pulled)
     const [, aliceRepRebal] = findReplica(env, alice.id);
@@ -1247,7 +1228,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
 
     console.log('\n🏦 FRAME 25: Hub-Bob Settlement completes');
     await process(env);
-    logPending();
 
     // ✅ ASSERT: H-B collateral increased by $200K (net-receiver insured)
     const [, hubRepRebal] = findReplica(env, hub.id);
@@ -1408,8 +1388,6 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     console.log(`   Hub mempool txs: [${hubAccountAfterSubmit.mempool.map((t) => t.type).join(', ')}]`);
   }
 
-  logPending();
-
   // Process bilateral consensus (tiebreaker + rollback + re-proposal)
   console.log('\n🔄 Processing bilateral consensus (may take multiple rounds)...');
 
@@ -1462,9 +1440,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         const [, hubRep] = findReplica(env, hub.id);
         const aliceAccount = aliceRep.state.accounts.get(hub.id);
         const hubAccount = hubRep.state.accounts.get(alice.id);
-        const noPendingFrames = !aliceAccount?.pendingFrame && !hubAccount?.pendingFrame;
-        const noPendingOutputs = (env.pendingOutputs?.length || 0) === 0;
-        return Boolean(noPendingFrames && noPendingOutputs);
+        return !aliceAccount?.pendingFrame && !hubAccount?.pendingFrame;
         }, 8, 'Phase 6 ACK drain');
         break;
       }
@@ -2223,8 +2199,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
           const hubAccount = hubRep.state.accounts.get(alice.id);
           const noPendingFrames = !aliceAccount?.pendingFrame && !hubAccount?.pendingFrame;
           const mempoolClear = (aliceAccount?.mempool.length === 0) && (hubAccount?.mempool.length === 0);
-          const noPendingOutputs = (env.pendingOutputs?.length || 0) === 0;
-          return Boolean(noPendingFrames && mempoolClear && noPendingOutputs);
+          return Boolean(noPendingFrames && mempoolClear);
         }, Math.max(400, AHB_STRESS_DRAIN_EVERY * 20), `Phase 7 batch drain @${i + 1}/${stressIters}`);
       }
     }
@@ -2236,8 +2211,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
       const hubAccount = hubRep.state.accounts.get(alice.id);
       const noPendingFrames = !aliceAccount?.pendingFrame && !hubAccount?.pendingFrame;
       const mempoolClear = (aliceAccount?.mempool.length === 0) && (hubAccount?.mempool.length === 0);
-      const noPendingOutputs = (env.pendingOutputs?.length || 0) === 0;
-      return Boolean(noPendingFrames && mempoolClear && noPendingOutputs);
+      return Boolean(noPendingFrames && mempoolClear);
     }, Math.max(800, stressIters * 20), 'Phase 7 ACK drain');
 
     const stressDeltaAfter = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);

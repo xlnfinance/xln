@@ -40,7 +40,6 @@ export function SettingsScreen() {
           paused: infra?.persistencePaused,
           quiescing: infra?.persistenceQuiescing,
           inputsReady: infra?.entityInputsReady,
-          networkInbox: env.networkInbox?.length,
           peers: p2p?.getDirectPeerState(),
           queues: p2p?.getQueueState(),
           accounts: [...env.state.eReplicas.values()].flatMap(entity =>

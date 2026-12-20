@@ -59,7 +59,7 @@ describe('scenario convergence timeout diagnostics', () => {
     const error = await rejection;
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain('converge: not converged after 0 cycles;');
-    expect((error as Error).message).toContain('outputs=0,network=0,inbox=0,inputs=1');
+    expect((error as Error).message).toContain('network=0,inputs=1');
     expect((error as Error).message).toContain('networkLanes=[]');
     expect((error as Error).message).toContain('self=0x');
   });
@@ -71,7 +71,7 @@ describe('scenario convergence timeout diagnostics', () => {
     const error = await rejection;
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain('convergeWithOffline:validator-failover: not converged after 0 cycles;');
-    expect((error as Error).message).toContain('outputs=0,network=0,inbox=0,inputs=1');
+    expect((error as Error).message).toContain('network=0,inputs=1');
     expect((error as Error).message).toContain('networkLanes=[]');
     expect((error as Error).message).toContain('self=0x');
   });
@@ -91,13 +91,13 @@ describe('scenario convergence timeout diagnostics', () => {
     env.scenarioMode = true;
     const first = { entityId, signerId: '4' };
     const second = { entityId, signerId: '4', entityTxs: [] };
-    env.pendingOutputs = [first, second];
+    env.runtimeMempool.entityInputs = [first, second];
 
     await processWithOffline(env, undefined, new Set(['4']), 'validator-offline');
 
-    expect(env.pendingOutputs).toEqual([first, second]);
+    expect(env.runtimeMempool.entityInputs).toEqual([first, second]);
     await convergeWithOffline(env, new Set(['4']), 1, 'validator-offline');
-    expect(env.pendingOutputs).toEqual([first, second]);
+    expect(env.runtimeMempool.entityInputs).toEqual([first, second]);
   });
 
   test('online durable network backlog still fails simulated convergence', async () => {

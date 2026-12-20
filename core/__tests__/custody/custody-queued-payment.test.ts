@@ -43,8 +43,6 @@ test('a payment is absent only when no queue of the Runtime can still start it',
     makeEnv({ proposal: { txs: [payment] } as unknown as EntityReplica['proposal'] & object }),
     makeEnv({ lockedFrame: { txs: [] } as unknown as EntityReplica['lockedFrame'] & object }),
     makeEnv({}, { runtimeMempool: { runtimeTxs: [], entityInputs: [input] } }),
-    makeEnv({}, { pendingOutputs: [input] }),
-    makeEnv({}, { networkInbox: [input] }),
     makeEnv({}, { pendingNetworkOutputs: [input] }),
     // Another validator may hold it where this Runtime cannot see it.
     makeEnv({}, {}, ['signer', 'second']),

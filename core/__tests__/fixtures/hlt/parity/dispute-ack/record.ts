@@ -287,7 +287,7 @@ const drain = async (stage: string) => {
 
 const snapshot = async () => {
   assert(!env.browserVMState, 'Only authenticated observations may cross into the replay machine');
-  assert(!env.pendingNetworkOutputs?.length && !env.pendingOutputs?.length && !env.networkInbox?.length);
+  assert(!env.pendingNetworkOutputs?.length);
   const makerAccount = account(maker.id);
   assert(makerAccount.pendingFrame && makerAccount.currentHeight === 0);
   accountConsensusWire(makerAccount);

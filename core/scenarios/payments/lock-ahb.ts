@@ -533,12 +533,6 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     // ============================================================================
     console.log('\n\n🚨🚨🚨 PAYMENT SECTION START 🚨🚨🚨\n');
 
-    // Helper: log pending outputs
-    const logPending = () => {
-      const pending = env.pendingOutputs || [];
-      console.log(`   pending: [${pending.map(o => o.entityId.slice(-4)).join(',')}]`);
-    };
-
     // Payment 1: A → H → B ($125K)
     console.log('\n⚡ FRAME 10: Off-Chain Payment A → H → B ($125K)');
     const payment1 = usd(125_000);
@@ -571,14 +565,12 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         }
       }, htlc1.secret)]
     }]);
-    logPending();
 
     await process(env);
 
     // Frame 11: Hub + Alice process (Hub forwards to Bob, Alice gets ACK)
     console.log('🏃 FRAME 11: Hub forwards, Alice commits');
     await process(env);
-    logPending();
 
     announce(env, LOCK_PAYMENTS.forward);
     await process(env);
@@ -586,12 +578,10 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     // Frame 12: Bob ACKs Hub
     console.log('🏃 FRAME 12: Bob ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 13: Hub commits H-B (receives Bob's ACK)
     console.log('🏃 FRAME 13: Hub commits H-B');
     await process(env);
-    logPending();
 
     // HTLC: Payment is locked, not settled yet! Delta should be 0
     const ahDelta1 = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);
@@ -706,36 +696,30 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         }
       }, htlc2.secret)]
     }]);
-    logPending();
 
     await process(env);
 
     // Frame 15: Hub forwards, Alice commits A-H
     console.log('🏃 FRAME 15: Hub forwards, Alice commits A-H');
     await process(env);
-    logPending();
 
     await process(env);
 
     // Frame 16: Bob ACKs Hub
     console.log('🏃 FRAME 16: Bob ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 17: Hub commits H-B
     console.log('🏃 FRAME 17: Hub commits H-B');
     await process(env);
-    logPending();
 
     // Frame 18: Alice commits A-H reveal (secret propagated from Hub)
     console.log('🏃 FRAME 18: Alice commits A-H reveal');
     await process(env);
-    logPending();
 
     // Frame 19: Hub ACKs Alice
     console.log('🏃 FRAME 19: Hub ACKs Alice');
     await process(env);
-    logPending();
 
     await converge(env, htlcRouteConvergenceCycleBudget(1));
     assertRuntimeIdle(env, 'HTLC AHB mid-payment drain');
@@ -816,7 +800,6 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         }
       }, reverseHtlc.secret)]
     }]);
-    logPending();
 
     // CRITICAL ASSERTION: B→H must happen FIRST
     // After Frame 18, B-H should have changed but H-A should NOT yet
@@ -830,7 +813,6 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     // Frame 19: Hub receives from Bob, forwards to Alice
     console.log('🏃 FRAME 19: Hub receives B→H, forwards to Alice');
     await process(env);
-    logPending();
 
     // The B->H leg settles only once its secret has travelled back, which takes
     // more frames than the two spent above; wait for it rather than counting.
@@ -856,12 +838,10 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     // Frame 20: Alice ACKs Hub
     console.log('🏃 FRAME 20: Alice ACKs Hub');
     await process(env);
-    logPending();
 
     // Frame 21: Hub commits H-A
     console.log('🏃 FRAME 21: Hub commits H-A (reverse payment complete)');
     await process(env);
-    logPending();
 
     // FINAL ASSERTION: Verify reverse payment shifted correctly
     const ahDeltaRev = getOffdelta(env, alice.id, hub.id, USDC_TOKEN_ID);
@@ -984,7 +964,6 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     console.log('\n🏦 FRAME 25: Processing J-block...');
     console.log(`   Time advanced via syncChain (> 300ms blockDelayMs)`);
     await syncChain(env, 5);
-    logPending();
 
     // ✅ ASSERT: H-B collateral increased by $200K
     const [, hubRepRebal] = findReplica(env, hub.id);

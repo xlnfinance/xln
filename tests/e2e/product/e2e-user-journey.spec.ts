@@ -49,8 +49,6 @@ async function readEntityIdleSnapshot(page: Page, entityId: string, signerId: st
         env.runtimeMempool.runtimeTxs.length +
         env.runtimeMempool.entityInputs.length +
         (env.runtimeMempool.jInputs?.length ?? 0) +
-        (env.pendingOutputs?.length ?? 0) +
-        (env.networkInbox?.length ?? 0) +
         (env.pendingNetworkOutputs?.length ?? 0) +
         (env.infrastructure?.pendingCommittedJOutbox?.length ?? 0);
       const runtimeIdle = !env.infrastructure?.processingPromise && !env.infrastructure?.inFlightEntityInputs;
