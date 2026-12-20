@@ -18,7 +18,7 @@ import {
   isAccountWriteLaneIdle,
 } from '../../mesh/mesh-common';
 import type { VisibleHubProfile } from '../hub-visible-profiles';
-import { roundTestnetOffdelta } from '../testnet-links';
+import { roundTestnetOffdelta } from '../../mesh/testnet-links';
 import type { HubBootstrapEntry, HubPairHealth } from './hub-node-types';
 import { tokenIdsForHubJurisdiction } from './token-catalog';
 

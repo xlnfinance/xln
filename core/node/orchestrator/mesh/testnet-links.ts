@@ -3,10 +3,10 @@ import { VALUELESS_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { isValidEntityId } from '../../../protocol/identity';
-import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
+import { HUB_MESH_TOKEN_ID } from './mesh-common';
 import type { HubChild } from '../orchestrator-types';
-import type { HubPairHealth } from './node/hub-node-types';
-import type { PublicHubDiscoveryHub } from './public-discovery';
+import type { HubPairHealth } from '../hub/node/hub-node-types';
+import type { PublicHubDiscoveryHub } from '../hub/public-discovery';
 
 /** Display only. No holds or allowances are disclosed, and offdelta is approximate. */
 export type PublicTestnetLink = {

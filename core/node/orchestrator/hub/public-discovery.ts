@@ -5,7 +5,7 @@ import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-
 import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
-import { attachTestnetLinks, type PublicTestnetLink } from './testnet-links';
+import { attachTestnetLinks, type PublicTestnetLink } from '../mesh/testnet-links';
 
 export type PublicHubJurisdiction = {
   name: string;

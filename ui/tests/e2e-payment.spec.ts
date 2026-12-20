@@ -72,6 +72,7 @@ test.describe('wallet UI payment', () => {
     await page.getByTestId('demo-vpn-confirm').click();
     const preview = page.getByTestId('demo-vpn-config');
     await expect(preview).toContainText('Enabled = false');
+    await page.screenshot({ path: 'tests/test-results/ui-pay-vpn.png', animations: 'disabled' });
     const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('demo-vpn-download').click()]);
     expect(file.suggestedFilename()).toBe('xln-vpn-demo.txt');
     expect(await readFile(await file.path(), 'utf8')).toBe(await preview.textContent());
@@ -168,12 +169,14 @@ test.describe('wallet UI payment', () => {
       await page.getByTestId('pay-source-relay').click();
       await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
       await expect(best.getByTestId('pay-hub-capacity').first()).toBeVisible();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await page.screenshot({ path: 'tests/test-results/ui-pay.png', fullPage: true });
       const viewport = page.viewportSize();
       if (!viewport) throw new Error('Expected a wallet viewport');
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(best).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await page.screenshot({ path: 'tests/test-results/ui-pay-mobile.png', fullPage: true });
       await page.setViewportSize(viewport);
       const quote = page.getByTestId('pay-quote');

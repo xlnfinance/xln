@@ -7,7 +7,7 @@ import {
 } from '../../../node/orchestrator/hub/public-discovery';
 import { maybeHandleOrchestratorDebugApi } from '../../../node/orchestrator/debug-api';
 import { validateHubHealthPayload } from '../../../node/orchestrator/bootstrap/bootstrap-health-validation';
-import { roundTestnetOffdelta } from '../../../node/orchestrator/hub/testnet-links';
+import { roundTestnetOffdelta } from '../../../node/orchestrator/mesh/testnet-links';
 import { publicLocalHubHealth } from '../../../node/api/server/health/redaction';
 import type { HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 import { createRelayStore } from '../../../node/network/relay/store';
