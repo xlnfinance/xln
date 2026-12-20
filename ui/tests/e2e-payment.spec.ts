@@ -187,8 +187,10 @@ test.describe('wallet UI payment', () => {
       const senderAmount = BigInt(senderText);
       expect(BigInt(recipientText)).toBe(25_000_000n);
       expect(senderAmount).toBe(25_000_000n + BigInt(feeText));
-      const cents = (senderAmount + 5_000n) / 10_000n;
-      await expect(submit).toHaveText(`Pay ${cents / 100n}.${String(cents % 100n).padStart(2, '0')} USDC`);
+      const fraction = String(senderAmount % 1_000_000n).padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
+      const debit = `${senderAmount / 1_000_000n}.${fraction} USDC`;
+      await expect(quote.getByText('You pay').locator('..')).toContainText(debit);
+      await expect(submit).toHaveText(`Pay ${debit}`);
       const fromHeight = (await readWalletCheckpoint(page)).frame.height;
       expect(await readPaymentStarts(page, wallet.entityId)).toHaveLength(0);
       // A rapid second click must not create a second payment.

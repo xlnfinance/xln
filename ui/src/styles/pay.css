@@ -102,6 +102,7 @@
 .pay-link-capacity > span:last-child { text-align: right; }
 .pay-paths .route-card > .meta { border-top: 1px solid var(--line); padding-top: 8px; }
 .pay-paths .pay-stamp { margin-top: 0; }
+.btn.pay-submit { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 44px; }
 .pay-total { display: grid; gap: 10px; padding: 0 4px; font-variant-numeric: tabular-nums; font-size: 14px; overflow-wrap: anywhere; }
 .pay-total > div > :first-child { color: var(--ink-2); }
 .pay-total > div:last-of-type { border-top: 1px solid var(--line); padding-top: 12px; font-size: 16px; }

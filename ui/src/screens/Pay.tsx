@@ -25,7 +25,7 @@ import { paymentMode } from '../runtime/financial/payment-funding';
 import { feeText, usdOf } from '../runtime/financial/prices';
 import { useApp } from '../runtime/store';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
-import { amountInputText, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
+import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet } from '../runtime/views';
 
@@ -388,7 +388,7 @@ export function Pay() {
 				description: invoice && descriptionLocked ? invoiceNote(invoice).description : description,
 				route: chosen,
 			});
-			toast(`Payment submitted: ${formatMoney(chosen.recipientAmount, meta.decimals)} ${meta.symbol} to ${displayEntityName(wallet.names, target)}`);
+			toast(`Payment submitted: ${exact(chosen.recipientAmount)} to ${displayEntityName(wallet.names, target)}`);
 			navigate('/', { replace: Boolean(invoice) });
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error), 'danger');
@@ -398,8 +398,8 @@ export function Pay() {
 	};
 
 	// Cents are enough to decide; the fee row and the receipt keep the exact debit.
-	const payLabel = chosen && parsedAmount ? `Pay ${formatMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay';
 	const exact = (value: bigint) => formatExactMoney(value, meta.decimals) + ' ' + meta.symbol;
+	const payLabel = chosen && parsedAmount ? `Pay ${exact(chosen.senderAmount)}` : 'Pay';
 	const testWallet = useApp(s => s.vaults.some(vault => vault.id === s.activeVaultId && vault.kind === 'test'));
 	const testnet = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
 	const demo = testWallet && testnet;
@@ -720,7 +720,7 @@ export function Pay() {
 						<HoldConfirmButton
 							key={`${chosenPath}:${chosen.senderAmount}:${description}`}
 							holdMs={900}
-							className="btn primary"
+							className="btn primary pay-submit"
 							testId="pay-submit"
 							disabled={!canPay}
 							holdingLabel={`Holding · ${payLabel}`}
@@ -743,7 +743,7 @@ export function Pay() {
 					) : (
 						<button
 							type="button"
-							className="btn primary"
+							className="btn primary pay-submit"
 							data-testid="pay-submit"
 							disabled={!canPay}
 							onClick={() => void send()}
