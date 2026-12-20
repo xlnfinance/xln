@@ -1,4 +1,4 @@
-import { incomingStream } from './stream/incoming';
+import { INCOMING_IDLE_SECONDS, incomingStream } from './stream/incoming';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1177,8 +1177,10 @@ const server = Bun.serve({
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));
-    if (req.method === 'GET' && pathname === '/api/incoming')
+    if (req.method === 'GET' && pathname === '/api/incoming') {
+      bunServer.timeout(req, INCOMING_IDLE_SECONDS);
       return incomingStream(req, store, session, incomingShutdown.signal);
+    }
     if (req.method === 'GET' && pathname === '/api/payout' && payouts) {
       try {
         return json(payouts.status(session.userId, url.searchParams.get('id')));

@@ -27,7 +27,14 @@ test(
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });
     await openAccount(page);
     const wethRail = page.getByTestId('asset-ruler-WETH');
-    await expect(wethRail).toHaveAccessibleName(/receive [1-9][\d,.]* ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    const settings = page.getByRole('button', { name: 'Scale and credit lines' });
+    await settings.click();
+    await page.getByRole('button', { name: 'Per asset', exact: true }).click();
+    await expect(wethRail).toHaveAccessibleName(/receive (?:[1-9][\d,.]*|0\.0*[1-9]\d*) ·/);
+    await page.getByRole('button', { name: 'Shared USD', exact: true }).click();
+    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    await settings.click();
     const edit = page.getByTestId('account-credit-limit');
     const usage = page.getByTestId('account-credit-usage');
     const form = page.getByTestId('account-credit-form');
@@ -47,7 +54,7 @@ test(
     await expect(form).toHaveCount(0);
     await expect(usage).toContainText('$100 / $75');
     await expect(usage).toContainText('no new debt');
-    await expect(wethRail).toHaveAccessibleName(/receive 0 ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive \$0 ·/);
     await expect(page.getByTestId('account-exposure')).toContainText('$100.00');
     await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeEnabled();
     await page.reload();
@@ -62,7 +69,7 @@ test(
     await form.getByRole('button', { name: 'Reapply limits & refresh quotes' }).click();
     await expect(form).toHaveCount(0);
     await expect(usage).toContainText('$100 / $75');
-    await expect(wethRail).toHaveAccessibleName(/receive 0 ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive \$0 ·/);
     await edit.click();
     await expect(fee).toHaveValue('0.25');
     await form.locator('summary').click();
@@ -72,6 +79,6 @@ test(
     await save.click();
     await expect(usage).toContainText('$100 / $50,000');
     await expect(usage).not.toContainText('no new debt');
-    await expect(wethRail).toHaveAccessibleName(/receive [1-9][\d,.]* ·/);
+    await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
   },
 );

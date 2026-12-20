@@ -1011,6 +1011,24 @@ describe('pending outbound payment capacity accounting', () => {
     const sandwiched = await runOrder([fwd40.accountInput, direct50, fwd30.accountInput]);
     expect(sandwiched.get(fwd40.hashlock)?.kind).toBe('forward');
     expect(sandwiched.get(fwd30.hashlock)).toEqual({ kind: 'reject', reason: 'insufficient_capacity' });
+
+    // A retransmit restores only its own 60k, leaving exactly 40k for a new forward.
+    const paybook = hubState.paybook.entries;
+    paybook.set(fwd60.hashlock, {
+      hashlock: fwd60.hashlock, tokenId: 1, outboundEntity: target,
+      amount: 65_000n, pendingFee: 5_000n, createdTimestamp: hubState.timestamp,
+    });
+    const values = paybook.values.bind(paybook);
+    let scans = 0;
+    paybook.values = () => {
+      scans++;
+      return values();
+    };
+    const repeated = await runOrder([fwd60.accountInput, fwd40.accountInput, direct50, fwd30.accountInput]);
+    expect(repeated.get(fwd60.hashlock)?.kind).toBe('forward');
+    expect(repeated.get(fwd40.hashlock)?.kind).toBe('forward');
+    expect(repeated.get(fwd30.hashlock)).toEqual({ kind: 'reject', reason: 'insufficient_capacity' });
+    expect(scans).toBe(2); // One pass at proposal and one independent pass at validation.
   });
 
   test('cross_pull_lock in mempool does not reduce localAvailableOutboundCapacity while pendingFrame cross_pull_lock does', () => {

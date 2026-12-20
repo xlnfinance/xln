@@ -33,9 +33,7 @@ export type BookIntentSlotWriter = Readonly<{
 
 type BookIntentCheckpoint = Readonly<{
   slotCount: number;
-  slotIntentCounts: readonly number[];
-  pendingPaybook: Map<string, PaybookEntry | null>;
-  frameOutboundDebits: Map<string, bigint>;
+  undoCount: number;
   pendingFees: bigint | undefined;
 }>;
 
@@ -59,34 +57,17 @@ export const paybookPhysicalSlot = (hashlock: string): number => {
 const frameDebitKey = (accountId: string, tokenId: number): string =>
   `${accountId.trim().toLowerCase()}:${tokenId}`;
 
-const restoreMap = <K, V>(target: Map<K, V>, snapshot: ReadonlyMap<K, V>): void => {
-  target.clear();
-  for (const [key, value] of snapshot) {
-    target.set(key, value);
-  }
-};
-
 type BookFeesCell = { value: bigint | undefined };
 
-const rollbackBookIntentState = (
-  slots: Array<{ position: number; intents: BookIntent[] }>,
-  pendingPaybook: Map<string, PaybookEntry | null>,
-  frameOutboundDebits: Map<string, bigint>,
-  fees: BookFeesCell,
-  cp: BookIntentCheckpoint,
-): void => {
-  slots.length = cp.slotCount;
-  for (let i = 0; i < cp.slotCount; i += 1) {
-    const slot = slots[i];
-    const targetLength = cp.slotIntentCounts[i];
-    if (slot && targetLength !== undefined) {
-      slot.intents.length = targetLength;
-    }
-  }
-  restoreMap(pendingPaybook, cp.pendingPaybook);
-  restoreMap(frameOutboundDebits, cp.frameOutboundDebits);
-  fees.value = cp.pendingFees;
-};
+type Undo =
+  | { kind: 'entry'; key: string; previous: PaybookEntry | null | undefined; intents: BookIntent[] }
+  | { kind: 'debit'; key: string; previous: bigint | undefined }
+  | { kind: 'fee'; intents: BookIntent[] };
+
+function restore<K, V>(map: Map<K, V>, key: K, previous: V | undefined): void {
+  if (previous === undefined) map.delete(key);
+  else map.set(key, previous);
+}
 
 function* iterateEntriesOverlay(
   state: EntityState,
@@ -110,12 +91,18 @@ const createBookSlotWriter = (
   pendingPaybook: Map<string, PaybookEntry | null>,
   frameOutboundDebits: Map<string, bigint>,
   fees: BookFeesCell,
+  undo: Undo[],
   secretAcks?: SecretAckPlan,
 ): BookIntentSlotWriter => {
   const read = (state: EntityState, hashlock: string): PaybookEntry | undefined => {
     const pending = pendingPaybook.get(hashlock);
     if (pending !== undefined) return pending ?? undefined;
     return state.paybook.entries.get(hashlock);
+  };
+  const stage = (hashlock: string, entry: PaybookEntry | null): void => {
+    undo.push({ kind: 'entry', key: hashlock, previous: pendingPaybook.get(hashlock), intents: slot.intents });
+    pendingPaybook.set(hashlock, entry);
+    slot.intents.push(entry ? { kind: 'paybookSet', hashlock, entry } : { kind: 'paybookDelete', hashlock });
   };
   return Object.freeze({
     ...(secretAcks ? { secretAcks } : {}),
@@ -131,24 +118,22 @@ const createBookSlotWriter = (
       // Migrated handlers mutate only top-level PaybookEntry fields. Keep
       // the candidate isolated without serializing immutable nested relay data.
       const entry = { ...current };
-      pendingPaybook.set(hashlock, entry);
-      slot.intents.push({ kind: 'paybookSet', hashlock, entry });
+      stage(hashlock, entry);
       return entry;
     },
     putPaybookEntry(state: EntityState, hashlock: string, entry: PaybookEntry): void {
       if (read(state, hashlock) !== undefined) {
         throw new Error(`BOOK_INTENT_PAYBOOK_PUT_DUPLICATE:${hashlock}`);
       }
-      pendingPaybook.set(hashlock, entry);
-      slot.intents.push({ kind: 'paybookSet', hashlock, entry });
+      stage(hashlock, entry);
     },
     deletePaybookEntry(state: EntityState, hashlock: string): boolean {
       if (read(state, hashlock) === undefined) return false;
-      pendingPaybook.set(hashlock, null);
-      slot.intents.push({ kind: 'paybookDelete', hashlock });
+      stage(hashlock, null);
       return true;
     },
     addPaybookFees(state: EntityState, amount: bigint): void {
+      undo.push({ kind: 'fee', intents: slot.intents });
       fees.value = (fees.value ?? state.paybook.feesEarned) + amount;
       slot.intents.push({ kind: 'paybookFeesSet', feesEarned: fees.value });
     },
@@ -157,7 +142,9 @@ const createBookSlotWriter = (
     reserveFrameOutboundDebit(accountId: string, tokenId: number, amount: bigint): void {
       if (amount <= 0n) return;
       const key = frameDebitKey(accountId, tokenId);
-      frameOutboundDebits.set(key, (frameOutboundDebits.get(key) ?? 0n) + amount);
+      const previous = frameOutboundDebits.get(key);
+      undo.push({ kind: 'debit', key, previous });
+      frameOutboundDebits.set(key, (previous ?? 0n) + amount);
     },
     getFrameOutboundDebit(accountId: string, tokenId: number): bigint {
       return frameOutboundDebits.get(frameDebitKey(accountId, tokenId)) ?? 0n;
@@ -174,28 +161,36 @@ export const createBookIntentProgram = (secretAcks?: SecretAckPlan): BookIntentP
   const slots: Array<{ position: number; intents: BookIntent[] }> = [];
   const pendingPaybook = new Map<string, PaybookEntry | null>();
   const frameOutboundDebits = new Map<string, bigint>();
+  // A command may append to an earlier slot. Record its actual intent array
+  // so nested aborts can unwind writes without scanning the completed prefix.
+  const undo: Undo[] = [];
   const fees: BookFeesCell = { value: undefined };
   return Object.freeze({
     openSlot(): BookIntentSlotWriter {
       const slot = { position: slots.length, intents: [] as BookIntent[] };
       slots.push(slot);
-      return createBookSlotWriter(slot, pendingPaybook, frameOutboundDebits, fees, secretAcks);
+      return createBookSlotWriter(slot, pendingPaybook, frameOutboundDebits, fees, undo, secretAcks);
     },
     slots(): readonly BookIntentSlot[] {
       secretAcks?.assertConfirmed();
       return slots;
     },
     checkpoint(): BookIntentCheckpoint {
-      return {
-        slotCount: slots.length,
-        slotIntentCounts: slots.map(slot => slot.intents.length),
-        pendingPaybook: new Map(pendingPaybook),
-        frameOutboundDebits: new Map(frameOutboundDebits),
-        pendingFees: fees.value,
-      };
+      return { slotCount: slots.length, undoCount: undo.length, pendingFees: fees.value };
     },
     rollbackTo(cp: BookIntentCheckpoint): void {
-      rollbackBookIntentState(slots, pendingPaybook, frameOutboundDebits, fees, cp);
+      while (undo.length > cp.undoCount) {
+        const change = undo.pop();
+        if (!change) throw new Error('BOOK_INTENT_JOURNAL_UNDERFLOW');
+        if (change.kind === 'debit') {
+          restore(frameOutboundDebits, change.key, change.previous);
+        } else {
+          change.intents.pop();
+          if (change.kind === 'entry') restore(pendingPaybook, change.key, change.previous);
+        }
+      }
+      slots.length = cp.slotCount;
+      fees.value = cp.pendingFees;
     },
   });
 };

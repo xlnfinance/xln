@@ -3,6 +3,8 @@ import type { CustodyStore, SessionRecord } from '../store';
 const MAX_INCOMING_STREAMS_PER_USER = 4;
 const MAX_INCOMING_STREAMS_GLOBAL = 256;
 const KEEPALIVE_POLL_MS = 15_000;
+// Allow two missed heartbeats without changing the timeout for ordinary requests.
+export const INCOMING_IDLE_SECONDS = 3 * KEEPALIVE_POLL_MS / 1_000;
 const activeStreamsByStore = new Map<CustodyStore, Map<string, number>>();
 
 const getStoreStreamCounts = (store: CustodyStore): Map<string, number> => {

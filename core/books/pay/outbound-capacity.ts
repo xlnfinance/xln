@@ -30,16 +30,74 @@ const hasCommittedOutboundLock = (
   account: AccountReplica,
   hashlock: string,
   iAmLeft: boolean,
+  outboundHashes?: ReadonlySet<string>,
 ): boolean => {
   const key = hashlock.toLowerCase();
   const direct = account.state.locks.get(key) ?? account.state.locks.get(hashlock);
   if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
+  if (outboundHashes) return outboundHashes.has(key);
   for (const lock of account.state.locks.values()) {
     if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) {
       return true;
     }
   }
   return false;
+};
+
+const groupUnsettledPaybook = (state: EntityState): Map<string, PaybookEntry[]> => {
+  const groups = new Map<string, PaybookEntry[]>();
+  for (const entry of state.paybook.entries.values()) {
+    if (entry.outboundEntity === undefined || entry.tokenId === undefined) continue;
+    if (entry.outboundSettled === true || entry.secret !== undefined) continue;
+    const key = hopTokenReservationKey(entry.outboundEntity, entry.tokenId);
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return groups;
+};
+
+/** One synchronous inbound pass over committed state. Never share this index with a mutable BookIntent overlay. */
+export const createInboundCapacityReader = (state: EntityState) => {
+  let groups: Map<string, PaybookEntry[]> | undefined;
+  const balances = new Map<string, { remaining: bigint; byHashlock: Map<string, bigint> }>();
+  const outboundLocks = new Map<string, Set<string>>();
+  return (accountId: string, tokenId: number, reserved: bigint, excludeHashlock?: string) => {
+    const peer = accountId.trim().toLowerCase();
+    const key = hopTokenReservationKey(peer, tokenId);
+    let balance = balances.get(key);
+    if (!balance) {
+      const accountKey = findAccountKey(state, peer);
+      const account = accountKey === null ? undefined : state.accounts.get(accountKey);
+      const delta = account?.state.deltas.get(tokenId);
+      if (!account || !delta) return { available: 0n, existingObligation: 0n };
+      const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
+      const byHashlock = new Map<string, bigint>();
+      let remaining = deriveDelta(delta, iAmLeft).outCapacity;
+      groups ??= groupUnsettledPaybook(state);
+      for (const entry of groups.get(key) ?? []) {
+        if (!isUnsettledOutboundPaybookEntry(entry, peer, tokenId)) continue;
+        let hashes = outboundLocks.get(peer);
+        if (!hashes) {
+          hashes = new Set<string>();
+          for (const lock of account.state.locks.values()) {
+            if (lock.senderIsLeft === iAmLeft) hashes.add(lock.hashlock.toLowerCase());
+          }
+          outboundLocks.set(peer, hashes);
+        }
+        if (hasCommittedOutboundLock(account, entry.hashlock, iAmLeft, hashes)) continue;
+        const hash = entry.hashlock.toLowerCase();
+        const amount = paybookOutboundObligation(entry);
+        remaining -= amount;
+        byHashlock.set(hash, (byHashlock.get(hash) ?? 0n) + amount);
+      }
+      balance = { remaining, byHashlock };
+      balances.set(key, balance);
+    }
+    // Restore the matching obligation before clamping, even when the balance is negative.
+    const existingObligation = excludeHashlock ? balance.byHashlock.get(excludeHashlock.toLowerCase()) ?? 0n : 0n;
+    return { available: nonNegative(balance.remaining + existingObligation - reserved), existingObligation };
+  };
 };
 
 export type CommittedOutboundCapacityOptions = Readonly<{

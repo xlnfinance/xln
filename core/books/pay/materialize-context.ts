@@ -6,7 +6,7 @@ import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invar
 import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { accountInputProposal } from '../../account/consensus/flush';
-import type { AccountReplica, AccountTx } from '../../types/account';
+import type { AccountTx } from '../../types/account';
 import type { EntityTx } from '../../types/entity-tx';
 import {
   preparedHtlcBindingKey,
@@ -45,7 +45,7 @@ import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dis
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { requireTrustedPaymentGateway } from '../../protocol/payments/delivery';
 import { requireCommittedDirectPaymentRoute } from '../../protocol/payments/route';
-import { committedAvailableOutboundCapacity, hopTokenReservationKey } from './outbound-capacity';
+import { createInboundCapacityReader, hopTokenReservationKey } from './outbound-capacity';
 
 export type MaterializeHtlcPreparedContextInput = Readonly<{
   state: EntityState;
@@ -247,52 +247,12 @@ const revealTooLate = (state: EntityState, timelock: bigint): boolean => {
   return timelock <= BigInt(state.timestamp + enforcementReserveMs + minTimelockDeltaMs);
 };
 
-const paybookOutboundObligation = (entry: EntityState['paybook']['entries'] extends Map<string, infer V> ? V : never): bigint => {
-  if (entry.originated) return entry.senderLockAmount ?? entry.amount ?? 0n;
-  const raw = (entry.amount ?? 0n) - (entry.pendingFee ?? 0n);
-  return raw > 0n ? raw : 0n;
-};
-
-const hasCommittedOutboundLock = (
-  account: AccountReplica,
-  hashlock: string,
-  iAmLeft: boolean,
-): boolean => {
-  const key = hashlock.toLowerCase();
-  const direct = account.state.locks.get(key) ?? account.state.locks.get(hashlock);
-  if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
-  for (const lock of account.state.locks.values()) {
-    if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
-  }
-  return false;
-};
-
-const existingUncommittedPaybookObligation = (
-  state: EntityState,
-  account: AccountReplica,
-  normalizedNextHop: string,
-  tokenId: number,
-  normalizedHashlock: string,
-  iAmLeft: boolean,
-): bigint => {
-  let total = 0n;
-  for (const entry of state.paybook.entries.values()) {
-    if (
-      entry.outboundEntity?.toLowerCase() === normalizedNextHop
-      && entry.tokenId === tokenId
-      && entry.hashlock.toLowerCase() === normalizedHashlock
-      && entry.outboundSettled !== true
-      && entry.secret === undefined
-      && !hasCommittedOutboundLock(account, entry.hashlock, iAmLeft)
-    ) {
-      total += paybookOutboundObligation(entry);
-    }
-  }
-  return total;
+type InboundPass = MaterializeHtlcPreparedContextInput & {
+  readCapacity: ReturnType<typeof createInboundCapacityReader>;
 };
 
 const materializeForwardOutcome = (
-  input: MaterializeHtlcPreparedContextInput,
+  input: InboundPass,
   binding: PreparedHtlcEntry['binding'],
   envelope: Exclude<PreparedEnvelope, { finalRecipient: unknown }>,
   batchReservedByHopToken: Map<string, bigint>,
@@ -315,16 +275,10 @@ const materializeForwardOutcome = (
   const hashlockKey = `${normalizedNextHop}\0${binding.tokenId}\0${normalizedHashlock}`;
   const priorExtra = extraReservedByHopTokenHashlock.get(hashlockKey) ?? 0n;
   const otherBatchReserved = reserved - priorExtra;
-  const availableForThisHashlock = committedAvailableOutboundCapacity(
-    input.state,
-    accountKey ?? nextHopEntityId,
-    binding.tokenId,
-    {
-      batchReserved: otherBatchReserved,
-      excludePaybookHashlock: normalizedHashlock,
-    },
+  const { available, existingObligation } = input.readCapacity(
+    normalizedNextHop, binding.tokenId, otherBatchReserved, normalizedHashlock,
   );
-  if (availableForThisHashlock < forwardAmount) return reject(binding, 'insufficient_capacity');
+  if (available < forwardAmount) return reject(binding, 'insufficient_capacity');
   const config = input.state.hubRebalanceConfig;
   const requiredFee = calculateHopFee(
     binding.amount,
@@ -343,14 +297,6 @@ const materializeForwardOutcome = (
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
       <= input.state.lastFinalizedJHeight
   ) return reject(binding, 'deadline_unsafe');
-  const existingObligation = existingUncommittedPaybookObligation(
-    input.state,
-    account,
-    normalizedNextHop,
-    binding.tokenId,
-    normalizedHashlock,
-    iAmLeft,
-  );
   const newExtra = forwardAmount > existingObligation ? forwardAmount - existingObligation : 0n;
   if (newExtra > priorExtra) {
     extraReservedByHopTokenHashlock.set(hashlockKey, newExtra);
@@ -371,7 +317,7 @@ const materializeForwardOutcome = (
 };
 
 const materializeInboundEntry = (
-  input: MaterializeHtlcPreparedContextInput,
+  input: InboundPass,
   accountTx: HtlcLockTx,
   binding: PreparedHtlcEntry['binding'],
   contextHash: string,
@@ -433,7 +379,7 @@ const validDirectPaymentReservation = (
 };
 
 const reserveIfAvailable = (
-  state: EntityState,
+  input: InboundPass,
   batchReservedByHopToken: Map<string, bigint>,
   accountId: string,
   tokenId: number,
@@ -441,15 +387,16 @@ const reserveIfAvailable = (
 ): void => {
   const key = hopTokenReservationKey(accountId, tokenId);
   const reserved = batchReservedByHopToken.get(key) ?? 0n;
-  if (committedAvailableOutboundCapacity(state, accountId, tokenId, { batchReserved: reserved }) >= amount) {
+  if (input.readCapacity(accountId, tokenId, reserved).available >= amount) {
     batchReservedByHopToken.set(key, reserved + amount);
   }
 };
 
 const collectInboundEntries = (
-  input: MaterializeHtlcPreparedContextInput,
+  request: MaterializeHtlcPreparedContextInput,
   originated: HtlcPreparedInfraContext['originated'],
 ): OwnedInboundEntry[] => {
+  const input: InboundPass = { ...request, readCapacity: createInboundCapacityReader(request.state) };
   const originatedByTxHash = new Map(originated.map(origin => [origin.txHash, origin]));
   const batchReservedByHopToken = new Map<string, bigint>();
   const extraReservedByHopTokenHashlock = new Map<string, bigint>();
@@ -463,7 +410,7 @@ const collectInboundEntries = (
       const account = accountKey === null ? undefined : input.state.accounts.get(accountKey);
       if (!account || !canProcessAccountTxForDisputeStatus(account.status)) continue;
       reserveIfAvailable(
-        input.state,
+        input,
         batchReservedByHopToken,
         origin.nextHopEntityId,
         origin.tokenId,
@@ -474,7 +421,7 @@ const collectInboundEntries = (
     if (tx.type === 'directPayment') {
       const direct = validDirectPaymentReservation(input.state, tx);
       if (!direct) continue;
-      reserveIfAvailable(input.state, batchReservedByHopToken, direct.nextHop, direct.tokenId, direct.amount);
+      reserveIfAvailable(input, batchReservedByHopToken, direct.nextHop, direct.tokenId, direct.amount);
       continue;
     }
     if (tx.type !== 'accountInput') continue;

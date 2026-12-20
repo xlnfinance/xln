@@ -5,7 +5,8 @@
  * - Direct `/api/reserve-deposit` / `ReserveDepositOutbox` proof against current tip: <= 256 J blocks
  *   (~4m16s at 1s devnet, ~51m at 12s EVM, ~2h08m at 30s XLNC).
  * - `reserve-page` daemon sync: arbitrary downtime (> 256 blocks) when daemon Runtime history holds
- *   intermediate committed J anchors <= 256 blocks apart; fails closed with `CUSTODY_RESERVE_CURSOR_GAP` otherwise.
+ *   intermediate committed J anchors <= 256 blocks apart. An incomplete bounded search reports
+ *   `CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED` separately from a confirmed `CUSTODY_RESERVE_CURSOR_GAP`.
  */
 import { toQuantity } from 'ethers';
 import { accountStateDomainFromJurisdiction, sameAccountStateDomain } from '../../../../account/commitment/state-root';
@@ -168,7 +169,6 @@ const snapshotFromState = (
   certifiedBoardProof: null,
 });
 
-const SPARSE_PROBE_LINEAR_LIMIT = 4_096;
 const INTERMEDIATE_ANCHOR_PROBE_BUDGET = 256;
 
 const isValidAnchorState = (
@@ -198,58 +198,62 @@ async function findIntermediateAnchor(
 ): Promise<RuntimeAdapterReserveObserverSnapshot | null> {
   const load = ctx.loadEntityState;
   if (!load || currentRuntimeHeight < 1) return null;
-  let probes = 0;
-  const searchRange = async (
-    rangeLo: number,
-    rangeHi: number,
-    checkpoints?: number[],
-    probeCap = INTERMEDIATE_ANCHOR_PROBE_BUDGET,
-  ): Promise<EntityState | null> => {
-    if (rangeLo > rangeHi || probes >= probeCap) return null;
-    probes += 1;
-    const mid = rangeLo + Math.floor((rangeHi - rangeLo) / 2);
-    // Exact-height availability is sparse, so a miss says nothing about
-    // earlier checkpoints. Only a real J height can bound the other side.
-    const floor = checkpoints ? mid : Math.max(rangeLo, mid - SPARSE_PROBE_LINEAR_LIMIT + 1);
-    let probe = mid;
-    let state: EntityState | null = null;
-    for (; probe >= floor; probe -= 1) {
-      const height = checkpoints ? checkpoints[probe] : probe;
-      if (height === undefined) return null;
-      state = await load(entityId, height);
-      if (state) break;
+  const visited = new Set<number>();
+  let lo = 1;
+  let hi = currentRuntimeHeight;
+  let best: EntityState | null = null;
+  // Only a committed anchor in this domain can narrow the shared WAL bounds.
+  // Missing exact heights convey no information about adjacent frames.
+  const probe = async (height: number): Promise<void> => {
+    if (height < lo || height > hi || visited.has(height)) return;
+    if (visited.size >= INTERMEDIATE_ANCHOR_PROBE_BUDGET) {
+      throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED:${startHeight}:${currentRuntimeHeight}`);
     }
-    if (!state) {
-      // Preserve enough probes for one descent to the newest checkpoint.
-      // Halving the remaining budget alone strands observers created near
-      // the tip after only eight empty midpoints, regardless of history size.
-      const tip = checkpoints ? checkpoints.length - 1 : currentRuntimeHeight;
-      const depth = rangeHi === tip ? Math.ceil(Math.log2(rangeHi - mid + 1)) : 0;
-      const rightBudget = Math.max(depth, Math.ceil((probeCap - probes) / 2));
-      const rightCap = Math.min(probeCap, probes + rightBudget);
-      const later = await searchRange(mid + 1, rangeHi, checkpoints, rightCap);
-      if (later) return later;
-      return searchRange(rangeLo, floor - 1, checkpoints, probeCap);
+    visited.add(height);
+    const state = await load(entityId, height);
+    if (!state || !isValidAnchorState(state, expected)) return;
+    const finalized = state.lastFinalizedJHeight;
+    if (finalized > startHeight + MAX_PROOF_DESCENDANTS) {
+      hi = height - 1;
+    } else {
+      lo = height + 1;
+      if (finalized >= startHeight) best = state;
     }
-    if (state.lastFinalizedJHeight < startHeight) {
-      return mid < rangeHi ? searchRange(mid + 1, rangeHi, checkpoints, probeCap) : null;
-    }
-    if (state.lastFinalizedJHeight > startHeight + MAX_PROOF_DESCENDANTS) {
-      return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints, probeCap) : null;
-    }
-    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints, probeCap) : null;
-    if (rightBest) return rightBest;
-    if (isValidAnchorState(state, expected)) return state;
-    return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints, probeCap) : null;
   };
-  // Prefer persisted snapshots to walking holes in a pruned journal.
-  // Other heights may still be recoverable by replaying the WAL.
-  const checkpoints = (await ctx.listCheckpoints?.() ?? [])
+
+  // Try indexed snapshots first, reserving half the physical reads for WAL replay.
+  const checkpoints = [...new Set(await ctx.listCheckpoints?.() ?? [])]
     .filter(h => Number.isSafeInteger(h) && h >= 1 && h <= currentRuntimeHeight)
     .sort((a, b) => a - b);
-  const indexed = await searchRange(0, checkpoints.length - 1, checkpoints);
-  probes = 0;
-  const best = indexed ?? await searchRange(1, currentRuntimeHeight);
+  const searchIndex = async (first: number, last: number): Promise<void> => {
+    if (first > last || lo > hi || visited.size >= INTERMEDIATE_ANCHOR_PROBE_BUDGET / 2) return;
+    const mid = first + Math.floor((last - first) / 2);
+    const height = checkpoints[mid];
+    if (height === undefined) return;
+    await probe(height);
+    if (height < hi) await searchIndex(mid + 1, last);
+    if (height > lo) await searchIndex(first, mid - 1);
+  };
+  await searchIndex(0, checkpoints.length - 1);
+  if (!best) {
+    // Prefer a readable suffix. Only this local cursor skips holes, so sparse
+    // earlier heights remain eligible if the descent finds no usable anchor.
+    let cursor = lo;
+    while (cursor <= hi) {
+      const mid = cursor + Math.floor((hi - cursor) / 2);
+      await probe(mid);
+      if (hi >= mid) cursor = mid + 1;
+    }
+  }
+  // Without an index, sample sparse history at logarithmic intervals, then
+  // inspect the upper boundary. Only loaded states can supply a proof anchor.
+  for (let scale = 1; !best && scale <= hi; scale *= 10) {
+    for (const step of [1, 2, 5]) {
+      await probe(step * scale);
+      if (best) break;
+    }
+  }
+  for (let height = hi; !best && height >= lo; height--) await probe(height);
   return best ? detachRuntimeAdapterPayload(snapshotFromState(ctx, best, configuredHubIds)) : null;
 }
 

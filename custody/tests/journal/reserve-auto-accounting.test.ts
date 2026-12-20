@@ -1792,6 +1792,7 @@ test.each([3, 10_000, 15_000, 65_536, 65_537, 2_000_000])('sparse historical anc
       ...(height === 2_000_000 ? { listCheckpoints: async () => [1_800_000, 2000, 0, height + 1, 19] } : {}),
       loadEntityState: async (_id: string, runtimeHeight: number) => {
         reads += 1;
+        if (reads > 256) throw new Error('sparse history exceeded physical read budget');
         if (height === 2_000_000) {
           if (reads > 3) throw new Error('indexed anchor exceeded three reads');
           return runtimeHeight === 2000 ? state200 : runtimeHeight === 1_800_000 ? state310 : null;
@@ -1816,6 +1817,70 @@ test.each([3, 10_000, 15_000, 65_536, 65_537, 2_000_000])('sparse historical anc
   expect(page.observer.lastFinalizedJHeight).toBe(200);
   expect(page.toHeight).toBe(64);
   expect(page.items).toHaveLength(1);
+});
+
+test('RC12: reserve anchor search keeps checkpoint bounds and counts every historical load', async () => {
+  const batch = encodeJBatch(single('r2r'));
+  const fx = await fixture(batch, 1202n, 100);
+  const chain = await buildChainBlocks(99, 500, id('bounded-parent'), new Map([
+    [100, { txHash: id('bounded-tx'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 1202n, encodedBatch: batch }],
+  ]));
+  const base = cloneEntityState(fx.context.observerState);
+  base.accounts = new Map() as never;
+  const atJ = (height: number) => {
+    const hash = String(chain.headers.get(height)!['hash']);
+    return {
+      ...base,
+      lastFinalizedJHeight: height,
+      jHistoryFinality: { ...base.jHistoryFinality!, finalizedThroughHeight: height, tipBlockHash: hash },
+      certifiedBoardState: { ...base.certifiedBoardState!, finalizedJHeight: height, finalizedJBlockHash: hash },
+    };
+  };
+  const env = createEmptyEnv(seed);
+  env.state.height = 16_383;
+  const signerId = deriveSignerAddressSync(seed, '1').toLowerCase();
+  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId, state: atJ(500) } as never);
+  env.infrastructure = {
+    liveJAdapters: new Map([[base.config.jurisdiction!.name, {
+      provider: {
+        async send(method: string, params: unknown[]) {
+          if (method === 'eth_getBlockByNumber') return chain.headers.get(Number(params[0])) ?? null;
+          if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
+          if (method === 'eth_getTransactionByHash') return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
+          throw new Error(`unexpected rpc ${method}`);
+        },
+      },
+    } as never]]),
+  };
+  const reads = new Set<number>();
+  const page = await readReservePage({
+    env,
+    listCheckpoints: async () => [16_383, 8_170, 8_170],
+    loadEntityState: async (_id, height) => {
+      if (reads.has(height) || reads.size >= 20) throw new Error('redundant anchor read');
+      reads.add(height);
+      return height < 8_170 ? null : atJ(Math.min(500, 99 + 12 * (height - 8_170)));
+    },
+  }, custodyEntityId, { fromHeight: 100, limit: 64 });
+  expect(Math.min(...reads)).toBe(8_170);
+  expect(page.observer.lastFinalizedJHeight).toBe(351);
+  expect(page.fromHeight).toBe(100);
+  expect(page.toHeight).toBe(163);
+  expect(page.items).toHaveLength(1);
+  expect(page.items[0]!.encodedBatch).toBe(batch.toLowerCase());
+  expect(page.items[0]!.evidence.descendants).toHaveLength(251);
+
+  let misses = 0;
+  await expect(readReservePage({
+    env,
+    listCheckpoints: async () => Array.from({ length: 512 }, (_, i) => i + 1),
+    loadEntityState: async () => { misses++; return null; },
+  }, custodyEntityId, { fromHeight: 100 })).rejects.toThrow('CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED');
+  expect(misses).toBe(256);
+  await expect(readReservePage({
+    env,
+    loadEntityState: async (_id, height) => atJ(height < 8_170 ? 99 : 500),
+  }, custodyEntityId, { fromHeight: 100 })).rejects.toThrow('CUSTODY_RESERVE_CURSOR_GAP:100:500');
 });
 
 test('Counterexample H: outbox requires confirmed finality and matching domain before expiring entries', async () => {
@@ -3194,11 +3259,15 @@ test('RC11: sparse tail [1_001..2_000_000] still finds intermediate anchor at he
     ]),
   };
 
+  let reads = 0;
   const page = await readReservePage(
     {
       env,
       listCheckpoints: async () => [],
-      loadEntityState: async (_id: string, runtimeHeight: number) => (runtimeHeight === 1_000 ? state200 : null),
+      loadEntityState: async (_id: string, runtimeHeight: number) => {
+        if (++reads > 256) throw new Error('sparse tail exceeded physical read budget');
+        return runtimeHeight === 1_000 ? state200 : null;
+      },
     },
     custodyEntityId,
     { fromHeight: 1, limit: 64 },
