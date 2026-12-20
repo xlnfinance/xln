@@ -1,13 +1,13 @@
 import { XlnLogin } from './components/XlnLogin';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Shell, type WalletLayoutProps } from './components/Shell';
+import { Shell } from './components/Shell';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
-import { LedgerEntrance } from '../ui2/Ledger';
+import { CompactOverview, LedgerEntrance } from '../ui2/Ledger';
 import { Gate } from './screens/Gate';
 import { invoiceLinkAfterGate } from './screens/invoice-checkout';
 
@@ -63,20 +63,16 @@ function HomeOrDesk() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+  if (density === 'compact') return <CompactOverview />;
   return density === 'desk' && wide ? <Desk /> : <Home />;
 }
 
-export type WalletPresentation = {
-  Dashboard: ComponentType;
-  Layout: ComponentType<WalletLayoutProps>;
-};
-
-export default function App({ presentation }: { presentation?: WalletPresentation } = {}) {
+export default function App() {
   return (
     <>
       <RuntimeCommandGate />
       <BridgeConsent />
-      <WalletApp presentation={presentation} />
+      <WalletApp />
     </>
   );
 }
@@ -96,7 +92,7 @@ function BridgeConsent() {
   return <XlnLogin key={loginRequest} hash={loginRequest} onClose={closeLogin} />;
 }
 
-function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
+function WalletApp() {
   const connected = useWalletConnected();
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
@@ -104,7 +100,6 @@ function WalletApp({ presentation }: { presentation: WalletPresentation | undefi
   // The monitor pauses while disconnected and retains its delivered cursor.
   useEffect(startPaymentTerminal, []);
 
-  const Dashboard = presentation?.Dashboard ?? HomeOrDesk;
   if (!connected) {
     return (
       <>
@@ -115,10 +110,10 @@ function WalletApp({ presentation }: { presentation: WalletPresentation | undefi
   }
 
   return (
-    <Shell layout={presentation?.Layout}>
+    <Shell>
       <Suspense>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<HomeOrDesk />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
           <Route path="/pay" element={<Pay />} />
@@ -134,7 +129,7 @@ function WalletApp({ presentation }: { presentation: WalletPresentation | undefi
           <Route path="/ownership" element={<Ownership />} />
           <Route path="/activity" element={<ActivityScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
-          <Route path="*" element={presentation ? <Dashboard /> : <Home />} />
+          <Route path="*" element={<HomeOrDesk />} />
         </Routes>
       </Suspense>
       <PaymentReceiptSheet />

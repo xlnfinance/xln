@@ -7,6 +7,10 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
   const settings = page.locator('[data-testid="nav-settings"]:visible');
   await settings.click();
+  await page.getByTestId('settings-appearance-tab').click();
+  await expect(page).toHaveURL(/settings#appearance$/);
+  await page.screenshot({ path: test.info().outputPath('appearance-mobile.png'), fullPage: true, animations: 'disabled' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const slider = page.getByRole('slider', { name: 'Liquid Glass' });
   const sample = page.getByTestId('design-sample');
   await expect(slider).toHaveValue('0');
@@ -20,6 +24,7 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(sample).toHaveCSS('backdrop-filter', /blur\(14px\)/);
   await page.locator('[data-testid="nav-home"]:visible').click();
   await settings.click();
+  await page.getByTestId('settings-appearance-tab').click();
   await expect(slider).toHaveValue('50');
   const session = await page.context().newCDPSession(page);
   const transparency = (value: string) => session.send('Emulation.setEmulatedMedia', {

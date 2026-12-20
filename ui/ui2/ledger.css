@@ -51,7 +51,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-money-grid { display:grid; grid-template-columns:1.55fr 1fr; gap:18px; }
 .ledger-liquidity,.ledger-assets { padding:clamp(23px,2.8vw,44px); min-height:245px; display:flex; flex-direction:column; justify-content:space-between; gap:20px; }
 .ledger-liquidity h2 { line-height:1.35; font-size:15px; font-weight:600; color:#d7d7d3; margin:0 0 9px; }
-.ledger-liquidity strong { font:400 clamp(40px,5.5vw,85px)/1 var(--ledger-serif); letter-spacing:-.055em; }
+.ledger-liquidity strong { font:400 clamp(40px,5.5vw,85px)/1 var(--font-num, var(--ledger-serif)); letter-spacing:-.055em; }
 .ledger-liquidity p { margin:9px 0 0; color:#d7d7d3; font-size:13px; }
 .ledger-liquidity .ledger-engraving { top:-30%; bottom:-25%; right:-22%; width:66%; mask-image:linear-gradient(90deg,transparent,#000 50%); }
 .ledger-money-actions { gap:10px; }
@@ -176,7 +176,7 @@ html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inse
 .ledger-app .wallet-asset-select { color: var(--ink-2); border: 0; background-color: transparent; box-shadow: none; }
 .ledger-app .wallet-asset-select option { background: #191a1b; }
 .ledger-app .wallet-overview .panel-amount .display {
-  font: 400 clamp(44px, 5.5vw, 85px)/1 var(--ledger-serif);
+  font: 400 clamp(44px, 5.5vw, 85px)/1 var(--font-num, var(--ledger-serif));
   letter-spacing: -.055em;
   color: inherit;
 }
@@ -240,3 +240,6 @@ html[data-wallet-shell="ledger"] .runtime-command-gate { position:relative; inse
   .ledger-app .ledger-filters button { min-height: 44px; }
   .ledger-app .test-money { gap: 4px 10px; margin-bottom: 10px; }
 }
+
+.ledger-app .settings-sections { margin-bottom: 20px; gap: 0 16px; }
+.ledger-app .settings-sections button { padding-inline: 0; font-size: 14px; min-height: 44px; }

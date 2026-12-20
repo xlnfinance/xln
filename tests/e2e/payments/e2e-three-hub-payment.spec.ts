@@ -187,7 +187,7 @@ async function compareRealSettlements(
   const history: { path: string; ms: number; samples: number }[][] = [];
   const expected = [1, 0];
   const quote = page.getByTestId('pay-quote');
-  const card = (ids: string[]) => quote.locator('.route-card[data-route-path="' + ids.join(',') + '"]');
+  const card = (ids: string[]) => page.getByTestId('pay-route-options').locator('.route-card[data-route-path="' + ids.join(',') + '"]');
   const begin = async () => {
     await openPayWorkspace(page);
     await fillUiPaymentIntent(page, receiver, amount, 1);
@@ -236,12 +236,10 @@ async function compareRealSettlements(
     await pay(index);
   }
   const winner = await begin();
-  await page.getByTestId('pay-route-options').click();
   await info.attach('fastest-route-wallet', {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
-  await page.getByTestId('pay-route-options').click();
   await pay(winner);
   await expectDeliveryDrained(page, expect);
   await expectDeliveryDrained(recipient, expect);

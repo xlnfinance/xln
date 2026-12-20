@@ -744,13 +744,6 @@ async function faucet(page: Page, entityId: string, hubEntityId: string) {
   expect(r.ok, `Faucet: ${JSON.stringify(r.data)}`).toBe(true);
 }
 
-function parseRouteFeeText(rawText: string): bigint {
-  const match = rawText.match(/Fee:?\s*([0-9][0-9,]*(?:\.[0-9]+)?)/i);
-  if (!match?.[1]) return 0n;
-  const normalized = match[1].replace(/,/g, '').trim();
-  return ethers.parseUnits(normalized, USDC_DECIMALS);
-}
-
 async function pay(
   page: Page,
   from: string,
@@ -762,13 +755,13 @@ async function pay(
   void signerId;
   const normalizedRoute = route.filter((hop, index) => !(index === 0 && hop.toLowerCase() === from.toLowerCase()));
 
-  const { selectedRouteText } = await submitUiPayment(page, {
+  const { fee } = await submitUiPayment(page, {
     recipientEntityId: to,
     amount,
     tokenId: 1,
     routeEntityIds: normalizedRoute,
   });
-  const quotedSenderSpend = amount + parseRouteFeeText(selectedRouteText);
+  const quotedSenderSpend = amount + fee;
   return quotedSenderSpend;
 }
 

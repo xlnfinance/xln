@@ -9,7 +9,7 @@ import { applyGlass } from '@xln/frontend/lib/styles/glass';
 
 export type Material = 'obsidian' | 'bank' | 'terminal';
 export type Accent = 'sage' | 'indigo' | 'mono' | 'brass' | 'custom';
-export type NumberFont = 'sans' | 'serif' | 'tight';
+export type NumberFont = 'ledger' | 'sans' | 'serif' | 'tight';
 export type RiskColor = 'violet' | 'red' | 'navy';
 
 export type DesignPrefs = {
@@ -23,7 +23,7 @@ export type DesignPrefs = {
 
 export const DESIGN_KEY = 'xln-ui-design';
 
-export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'mono', accentHex: '#0c5c3e', numbers: 'sans', risk: 'violet' };
+export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'mono', accentHex: '#0c5c3e', numbers: 'ledger', risk: 'violet' };
 
 export const MATERIALS: Array<{ id: Material; title: string; hint: string }> = [
 	{ id: 'obsidian', title: 'Institutional', hint: 'Black and white on neutral glass.' },
@@ -40,6 +40,7 @@ export const ACCENTS: Array<{ id: Accent; title: string; hint: string; swatch: s
 ];
 
 export const NUMBER_FONTS: Array<{ id: NumberFont; title: string; hint: string; family: string; google: string | null }> = [
+	{ id: 'ledger', title: 'Ledger', hint: 'Classic figures for balances.', family: 'var(--ledger-serif)', google: null },
 	{ id: 'sans', title: 'Sans', hint: 'Inter. Clean, tabular, safe.', family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif", google: null },
 	{ id: 'serif', title: 'Serif', hint: 'Fraunces for sums. A fortune, not a balance.', family: "'Fraunces', 'Iowan Old Style', Georgia, serif", google: 'Fraunces:opsz,wght@9..144,500;9..144,600' },
 	{ id: 'tight', title: 'Tight', hint: 'Inter Tight. Dense, fast, tabular.', family: "'Inter Tight', 'Inter', -apple-system, sans-serif", google: 'Inter+Tight:wght@500;600;700' },

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
-import type { ComponentType, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ErrorText } from './ErrorText';
 import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
@@ -12,7 +12,7 @@ import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/juris
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
-import { useWallet, type WalletView } from '../runtime/views';
+import { useWallet } from '../runtime/views';
 import { LedgerLayout } from '../../ui2/Ledger';
 import { boardDeviceStatus, walletScreen } from './wallet-screen';
 import { EntitySwitcher } from './EntitySwitcher';
@@ -59,12 +59,7 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
 /** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
 const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
-export type WalletLayoutProps = { wallet: WalletView; children: ReactNode };
-
-export function Shell({ children, layout: Layout }: {
-  children: ReactNode;
-  layout?: ComponentType<WalletLayoutProps> | undefined;
-}) {
+export function Shell({ children }: { children: ReactNode }) {
   const { pathname, hash } = useLocation();
   const navigation = useNavigationType();
   useLayoutEffect(() => {
@@ -154,17 +149,6 @@ export function Shell({ children, layout: Layout }: {
     </>
   );
 
-  if (Layout) {
-    return (
-      <>
-        <Palette />
-        <Layout wallet={wallet}>{content}</Layout>
-        <Guide />
-        <Toasts />
-      </>
-    );
-  }
-
   return (
     <div
       className="app ledger-app jurisdiction-surface"
@@ -174,7 +158,7 @@ export function Shell({ children, layout: Layout }: {
       }
     >
       <Palette />
-      <LedgerLayout wallet={wallet} navigation={
+      <LedgerLayout navigation={
         <nav className="ledger-primary" aria-label="Primary">
           {NAV.map(item => (
             <NavLink

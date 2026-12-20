@@ -1,6 +1,17 @@
 import { expect, test, type Page, type WebSocket } from '@playwright/test';
 
-test('Ledger opens a signed hub account and starts a payment', { tag: '@functional' }, async ({ page }) => {
+async function appearance(page: Page) {
+  await page.locator('[data-testid="nav-settings"]:visible').click();
+  await page.getByTestId('settings-appearance-tab').click();
+}
+
+async function compact(page: Page) {
+  await appearance(page);
+  await page.getByTestId('density-compact').click();
+  await page.locator('[data-testid="nav-home"]:visible').click();
+}
+
+test('The Ledger bookmark opens a signed hub account and starts a payment', { tag: '@functional' }, async ({ page }) => {
   const liveRelays = new Set<WebSocket>();
   page.on('websocket', socket => {
     if (new URL(socket.url()).pathname !== '/relay') return;
@@ -11,6 +22,7 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
   await page.goto('/ui2/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
   await page.getByRole('button', { name: 'Open test wallet' }).click();
+  await compact(page);
 
   const capacity = page.getByRole('region', { name: 'Payment capacity' });
   await expect(capacity.getByText(/^\$[\d,]+\.\d{2}$/)).toBeVisible({ timeout: 20_000 });
@@ -18,13 +30,13 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
 
   await expect.poll(() => liveRelays.size, { message: 'The wallet must receive data on its live relay', timeout: 15_000 })
     .toBeGreaterThan(0);
-  await page.getByRole('link', { name: 'Accounts', exact: true }).click();
+  await page.getByRole('link', { name: 'Manage', exact: true }).click();
   const hub = page.getByTestId('manage-account-row').filter({ has: page.getByText('hub', { exact: true }) }).first();
   // A fresh demo's bilateral Account frame advances only after the hub answers.
   await expect(hub, 'The new demo and its hub must commit an opening Account frame')
     .toContainText(/· [1-9][\d,]* frames · open/, { timeout: 30_000 });
 
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
   await capacity.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page).toHaveURL(/\/ui2\/pay$/);
   await expect(page.getByTestId('pay-to')).toBeEditable();
@@ -43,6 +55,7 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
 async function openDemoReceive(page: Page): Promise<string> {
   await page.goto('/ui2/');
   await page.getByRole('button', { name: 'Open test wallet' }).click();
+  await compact(page);
   const capacity = page.getByRole('region', { name: 'Payment capacity' });
   await expect(capacity.getByRole('button', { name: 'Pay' })).toBeEnabled({ timeout: 30_000 });
   await capacity.getByRole('link', { name: 'Receive' }).click();
@@ -51,7 +64,7 @@ async function openDemoReceive(page: Page): Promise<string> {
   return (await id.innerText()).trim();
 }
 
-test('React grants direct credit and Ledger reopens both sides of the payment', { tag: '@functional' }, async ({ browser, page: sender, baseURL }) => {
+test('Overview and Compact share the same wallet across both URLs', { tag: '@functional' }, async ({ browser, page: sender, baseURL }) => {
   const recipientContext = await browser.newContext({ baseURL });
   try {
     const recipient = await recipientContext.newPage();
@@ -60,11 +73,11 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
     expect(senderId).not.toBe(recipientId);
 
     await test.step('Sender chooses a skin with Swap first, then deliberately opens Pay', async () => {
-      await sender.getByRole('link', { name: 'Wallet settings' }).click();
+      await appearance(sender);
       await sender.getByTestId('wallet-skins').click();
       await sender.getByRole('button', { name: 'Markets', exact: true }).click();
       await sender.getByTestId('skin-install').click();
-      await sender.getByRole('link', { name: 'Overview', exact: true }).click();
+      await sender.getByRole('link', { name: 'Home', exact: true }).click();
       const actions = sender.getByRole('group', { name: 'Wallet actions' });
       await expect(actions.getByRole('button').first()).toHaveAccessibleName('Swap');
       await actions.getByRole('button', { name: 'Pay' }).click();
@@ -77,7 +90,9 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
     // that makes it routable. A slow recipient device keeps that order whatever the test host's load.
     const recipientCpu = await recipientContext.newCDPSession(recipient);
     await test.step('Recipient grants the sender 50 USDC of credit in React, on a slow device', async () => {
-      await recipient.getByTestId('shell-switch-react').click();
+      await appearance(recipient);
+      await recipient.getByTestId('density-comfort').click();
+      await recipient.goto('/ui/');
       await expect(recipient).toHaveURL(/\/ui\/$/);
       await recipient.getByTestId('home-open-account').click();
       await recipient.getByTestId('open-account-target').fill(senderId);
@@ -102,6 +117,7 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
     await test.step('Fresh documents show opposite signed amounts in the two journals', async () => {
       await Promise.all([sender.goto('/ui2/'), recipient.goto('/ui2/')]);
       await expect(sender.locator('.xln-flow-grid button').first()).toHaveAccessibleName('Swap');
+      await expect(recipient.getByTestId('home-total')).toBeVisible();
       await expect(recipient.locator('.xln-flow-grid')).toHaveCount(0);
       const sent = sender.getByRole('region', { name: 'Transaction journal' });
       await sent.getByRole('button', { name: 'Sent', exact: true }).click();

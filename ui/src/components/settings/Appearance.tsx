@@ -12,7 +12,6 @@ import { MORE_LESSONS } from '../../tour/steps';
 const bindGlass = (input: HTMLInputElement) => glassSlider(input).destroy;
 
 export function Appearance() {
-  const navigate = useNavigate();
   const showGuide = useApp(s => s.showXlnMascot);
   const setShowGuide = useApp(s => s.setShowXlnMascot);
   const theme = useApp(s => s.theme);
@@ -21,36 +20,24 @@ export function Appearance() {
   const design = useApp(s => s.design);
   const setDesign = useApp(s => s.setDesign);
   const setTheme = useApp(s => s.setTheme);
-  const tour = useTourProgress();
   return (
     <>
-      <div className="sect">
-        <h3 className="caps">Appearance</h3>
-      </div>
-      <div className="setting first desktop-only">
-        <div>
-          <div className="t">Layout on wide screens</div>
-          <div className="s">
-            Desk is the dense console: every account and lane in one table, the book beside it, ⌘K to jump.
-          </div>
-        </div>
-        <span className="segc">
-          <button
-            type="button"
-            className={density === 'comfort' ? 'active' : ''}
-            onClick={() => setDensity('comfort')}
-            data-testid="density-comfort"
-          >
-            Comfort
-          </button>
-          <button
-            type="button"
-            className={density === 'desk' ? 'active' : ''}
-            onClick={() => setDensity('desk')}
-            data-testid="density-desk"
-          >
-            Desk
-          </button>
+      <div className="setting first">
+        <div className="t">Home</div>
+        <span className="segc" role="group" aria-label="Home layout">
+          {([['comfort', 'Overview'], ['compact', 'Compact'], ['desk', 'Desk']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={density === id ? 'active' : ''}
+              aria-pressed={density === id}
+              onClick={() => setDensity(id)}
+              data-testid={'density-' + id}
+              title={id === 'desk' ? 'Account table on wide screens, overview on mobile' : undefined}
+            >
+              {label}
+            </button>
+          ))}
         </span>
       </div>
       <div className="setting">
@@ -76,7 +63,7 @@ export function Appearance() {
       <div className="setting">
         <div>
           <div className="t">Wallet actions</div>
-          <div className="s">Preview and arrange shortcuts across React, Ledger and Svelte.</div>
+          <div className="s">Choose shortcuts and their order.</div>
         </div>
         <button type="button" className="btn sm" data-testid="wallet-skins" onClick={openSkinEditor}>
           Wallet skins
@@ -221,7 +208,15 @@ export function Appearance() {
           ))}
         </span>
       </div>
+    </>
+  );
+}
 
+export function TutorialSettings() {
+  const navigate = useNavigate();
+  const tour = useTourProgress();
+  return (
+    <>
       <div className="sect">
         <h3 className="caps">Tutorial</h3>
       </div>
