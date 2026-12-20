@@ -87,8 +87,9 @@ const checkStorageKeyPrefixes = (repoRoot: string, failures: string[]): number =
     tsSource,
     /(?:export\s+)?const\s+(KEY_[A-Z0-9_]+)\s*=\s*(?:Buffer\.from\(\[)?0x([0-9a-fA-F]{2})/g,
   );
+  const rsOutboxSource = readFileIfExists(join(repoRoot, 'rscore/crates/runtime/src/storage/outbox_index.rs')) ?? '';
   const rsKeys = extractPrefixBytes(
-    rsSource,
+    `${rsSource}\n${rsOutboxSource}`,
     /const\s+(KEY_[A-Z0-9_]+)\s*:\s*(?:u8|&\[u8\])\s*=\s*(?:&\[)?0x([0-9a-fA-F]{2})/g,
   );
   checkDuplicateBytes('TS', tsKeys, failures);
@@ -97,7 +98,8 @@ const checkStorageKeyPrefixes = (repoRoot: string, failures: string[]): number =
   const sharedNames = [
     'KEY_HEAD',
     'KEY_FRAME',
-    'KEY_RUNTIME_OUTPUT_ROW',
+    'KEY_RUNTIME_OUTPUT_INDEX',
+    'KEY_RUNTIME_OUTPUT_BODY',
     'KEY_RUNTIME_MACHINE_LEAF',
   ];
   for (const name of sharedNames) {
