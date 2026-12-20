@@ -85,6 +85,10 @@ type Simulation = {
 const isLockedOwnControlToken = (simulation: Simulation, tokenId: number): boolean =>
   simulation.lockedOwnControl?.tokenIds.has(tokenId) === true;
 
+// A treasury can arrive as a checksummed EVM address or its bytes32 ABI encoding.
+const treasuryId = (value: string) =>
+  toEntityId(/^0x[0-9a-fA-F]{40}$/.test(value) ? '0x' + value.slice(2).toLowerCase().padStart(64, '0') : value);
+
 const isBlockedControlOutflow = (
   simulation: Simulation,
   tokenId: number,
@@ -94,7 +98,7 @@ const isBlockedControlOutflow = (
   if (!isLockedOwnControlToken(simulation, tokenId)) return false;
   if (opType !== 'reserveToExternalToken' || !receivingEntity) return true;
   const treasury = simulation.lockedOwnControl?.treasuryEntityId;
-  return !treasury || toEntityId(receivingEntity) !== toEntityId(treasury);
+  return !treasury || treasuryId(receivingEntity) !== treasuryId(treasury);
 };
 
 const readAmount = (source: Map<number, bigint> | null | undefined, tokenId: number): bigint =>

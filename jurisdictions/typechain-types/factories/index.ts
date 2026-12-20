@@ -8,6 +8,7 @@ export * as custody from "./custody";
 export * as interfaces from "./interfaces";
 export * as math from "./math";
 export * as mocks from "./mocks";
+export * as xlnc from "./xlnc";
 export { Court__factory } from "./Court__factory";
 export { DepositoryOps__factory } from "./DepositoryOps__factory";
 export { ERC1155Mock__factory } from "./ERC1155Mock__factory";

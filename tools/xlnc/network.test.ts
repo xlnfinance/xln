@@ -42,6 +42,13 @@ test('XLNC devnet fixes four validators, a 3/4 quorum, a 10M gas limit and a flo
 test('the base fee follows EIP-1559 around the 5M target and never leaves 7 wei by itself', () => {
   const gwei = 1_000_000_000n;
   expect(nextBaseFee(gwei, GAS_TARGET)).toBe(gwei);
+  const raised = 10_500_000;
+  expect(nextBaseFee(gwei, raised / 2, raised)).toBe(gwei);
+  expect(nextBaseFee(gwei, raised, raised)).toBe(1_125_000_000n);
+  for (const limit of [GAS_LIMIT - 2, raised + 1, Infinity, 0]) {
+    expect(() => nextBaseFee(gwei, 0, limit)).toThrow('BASE_FEE_PARENT_INVALID');
+  }
+  expect(() => nextBaseFee(gwei, raised + 1, raised)).toThrow('BASE_FEE_PARENT_INVALID');
   expect(nextBaseFee(gwei, GAS_LIMIT)).toBe(1_125_000_000n);
   expect(nextBaseFee(gwei, 0)).toBe(875_000_000n);
   expect(nextBaseFee(gwei, 7_500_000)).toBe(1_062_500_000n);

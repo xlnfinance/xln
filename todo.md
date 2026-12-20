@@ -41,11 +41,14 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 ## XLNC full-node devnet (outside v1)
 
-[Specification and reproducible commands](docs/xlnc-soft-mainnet.md). Treat these as separate gates from the hosted guest testnet.
+[Contract governance and acceptance](docs/xlnc.md) and [fixed lab](docs/xlnc-soft-mainnet.md). Treat these as separate gates from the hosted guest testnet.
 
 - [ ] Integrate continuous receipt and tag delivery with the hosted service. Keep unmatched operations pending. Do not import retired balances or automatically reassign old payment tags.
 - [ ] Verify 2,880 saturated 30-second blocks in 86,400 seconds and full replay within 600 seconds including shutdown. Keep the December 17 short-block experiment separate.
-- [ ] Keep C liquid. Verify a C-elected Foundation board and independent server keys with any three of four signatures. Test a separate operator bond, one replacement at a time, a successor commit and a seven-day exit delay subject to open disputes. No rotation is authorized by the read-only tool.
+- [ ] Demonstrate the C-elected Board and 1 → 4 → 9 handovers on independent Besu hosts. Check each 3-of-4 combination, first successor commit, quorum loss, recovery and replay. Keep C liquid. No service bond in the candidate.
+- [ ] Prove a voted limit at 525,600 through proposal, import, wallet verification and independent replay. Test a cancelled release at the staging boundary on a synchronized local node. Keep installation and data transitions out of 0.2.
+- [ ] Exercise funded competing D relayers, duplicate suppression, failed gas costs and cross-jurisdiction settlement. Reconcile the Foundation's primary proceeds independently of secondary sales.
+- [ ] Reproduce the issuer's first C collateral deposit after the concurrent reserve-admission changes land. A treasury address must resolve to its canonical 32-byte identity. Preserve the contract lock on own C outflows when external C circulates.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
 - [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
 

@@ -40,10 +40,13 @@ const GENESIS_BASE_FEE = 1_000_000_000;
 export const MIN_PRIORITY_FEE = 1_000_000_000;
 
 /** The only base fee the client accepts for the child of a block with this fee and gas use. */
-export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number): bigint {
-  if (parentBaseFee < 0n || !Number.isSafeInteger(parentGasUsed) || parentGasUsed < 0 || parentGasUsed > GAS_LIMIT)
+export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number, parentGasLimit: number = GAS_LIMIT): bigint {
+  if (
+    parentBaseFee < 0n || !Number.isSafeInteger(parentGasLimit) || parentGasLimit < GAS_LIMIT ||
+    parentGasLimit % 2 !== 0 || !Number.isSafeInteger(parentGasUsed) || parentGasUsed < 0 || parentGasUsed > parentGasLimit
+  )
     throw new Error('XLNC_BASE_FEE_PARENT_INVALID');
-  const target = BigInt(GAS_TARGET);
+  const target = BigInt(parentGasLimit / 2);
   const used = BigInt(parentGasUsed);
   if (used === target) return parentBaseFee;
   const step = (delta: bigint) => (parentBaseFee * delta) / target / BASE_FEE_CHANGE_DENOMINATOR;
@@ -177,7 +180,15 @@ async function runBesu(besu: string, args: string[], signal?: AbortSignal): Prom
   return stdout.trim();
 }
 
-export async function assertBesuVersion(besu: string, signal?: AbortSignal): Promise<string> {
+export function assertBesuVersion(besu: string, signal?: AbortSignal): Promise<string> {
+  return checkBesuModule(besu, QBFT_MODULE_SHA256, signal);
+}
+
+export function assertContractBesu(besu: string): Promise<string> {
+  return checkBesuModule(besu, '2af077750e775d98a32fe6a5e0b830b5212c1f9b1344de5e31a5a56022af464f');
+}
+
+async function checkBesuModule(besu: string, expected: string, signal?: AbortSignal): Promise<string> {
   const lib = join(dirname(await realpath(besu)), '../lib');
   const jar = 'besu-consensus-qbft-25.9.0.jar';
   const modules = (await readdir(lib)).filter(name => /^besu-consensus-qbft-[0-9].*\.jar$/.test(name));
@@ -186,7 +197,7 @@ export async function assertBesuVersion(besu: string, signal?: AbortSignal): Pro
     modules[0] !== jar ||
     createHash('sha256')
       .update(new Uint8Array(await Bun.file(join(lib, jar)).arrayBuffer()))
-      .digest('hex') !== QBFT_MODULE_SHA256
+      .digest('hex') !== expected
   )
     throw new Error('XLNC_QBFT_BUILD_REQUIRED');
   const version = await runBesu(besu, ['--version'], signal);

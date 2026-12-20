@@ -1,0 +1,126 @@
+diff --git a/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java b/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
+index 047d0de..5e8892f 100644
+--- a/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
++++ b/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
+@@ -26,3 +26,2 @@ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.AncestryValid
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.ConstantFieldValidationRule;
+-import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasLimitRangeAndDeltaValidationRule;
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasUsageValidationRule;
+@@ -61,6 +60,6 @@ public class QbftBlockHeaderValidationRulesetFactory {
+             .addRule(new GasUsageValidationRule())
+-            // XLNC constitution: every header carries exactly 10,000,000 gas. A proposer whose
+-            // target differs builds a header that no node imports and no validator commits. A raise
+-            // needs a new rule here, adopted by every node (docs/xlnc-soft-mainnet.md, growth rule).
+-            .addRule(new GasLimitRangeAndDeltaValidationRule(10_000_000L, 10_000_000L, baseFeeMarket))
++            // Detached sync checks the envelope. Proposals and import also need the parent's state.
++            .addRule((header, parent) -> XlncGasLimit.withinBounds(
++                parent, header.getNumber(), header.getGasLimit(), useValidatorContract))
++            .addRule(XlncGasLimit::validate)
+             // Stock QBFT never compares the header base fee with its parent. XLNC requires the
+diff --git a/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java b/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
+index b7e6049..f44716a 100644
+--- a/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
++++ b/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
+@@ -73,3 +73,3 @@ public class QbftProtocolScheduleBuilder extends BaseBftProtocolScheduleBuilder
+         "This QBFT build is for XLNC only");
+-    return new QbftProtocolScheduleBuilder()
++    final BftProtocolSchedule schedule = new QbftProtocolScheduleBuilder()
+         .createProtocolSchedule(
+@@ -85,2 +85,13 @@ public class QbftProtocolScheduleBuilder extends BaseBftProtocolScheduleBuilder
+             metricsSystem);
++    // Besu 25.9.0 copies the preceding milestone type into consensus adapters.
++    // With Cancun at genesis this would activate QBFT block H at Unix second H.
++    for (final var fork : qbftForksSchedule.getForks()) {
++      final long height = fork.getBlock();
++      if (height == 0) continue;
++      final var entry = schedule.getScheduledProtocolSpecs().stream()
++          .filter(candidate -> candidate.fork().milestone() == height)
++          .findFirst().orElseThrow();
++      schedule.putBlockNumberMilestone(height, entry.spec());
++    }
++    return schedule;
+   }
+diff --git a/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java b/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java
+index fc46b6c..0c63e58 100644
+--- a/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java
++++ b/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java
+@@ -22,2 +22,3 @@ import org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec;
+ import org.hyperledger.besu.consensus.common.bft.blockcreation.BftBlockCreatorFactory;
++import org.hyperledger.besu.consensus.common.bft.BftProtocolSchedule;
+ import org.hyperledger.besu.datatypes.Address;
+@@ -61,3 +62,3 @@ public class QbftBlockCreatorFactory extends BftBlockCreatorFactory<QbftConfigOp
+         protocolContext,
+-        protocolSchedule,
++        new XlncProposalSchedule((BftProtocolSchedule) protocolSchedule, protocolContext),
+         forksSchedule,
+diff --git a/org/hyperledger/besu/consensus/qbft/validator/ForkingValidatorProvider.java b/org/hyperledger/besu/consensus/qbft/validator/ForkingValidatorProvider.java
+index 40d139e..1dc6e8a 100644
+--- a/org/hyperledger/besu/consensus/qbft/validator/ForkingValidatorProvider.java
++++ b/org/hyperledger/besu/consensus/qbft/validator/ForkingValidatorProvider.java
+@@ -22,2 +22,3 @@ import org.hyperledger.besu.consensus.common.validator.VoteProvider;
+ import org.hyperledger.besu.consensus.common.validator.blockbased.BlockValidatorProvider;
++import org.hyperledger.besu.consensus.qbft.XlncGasLimit;
+ import org.hyperledger.besu.datatypes.Address;
+@@ -84,2 +85,14 @@ public class ForkingValidatorProvider implements ValidatorProvider {
+
++  public long gasLimitForChild(final BlockHeader parent) {
++    final long child = Math.addExact(parent.getNumber(), 1L);
++    final boolean contract = forksSchedule.getFork(child).getValue().isValidatorContractMode();
++    final long limit = contract
++        ? transactionValidatorProvider.gasLimitAt(parent, child)
++        : XlncGasLimit.INITIAL;
++    if (!XlncGasLimit.withinBounds(parent, child, limit, contract)) {
++      throw new IllegalStateException("Invalid XLNC gas limit " + limit + " at block " + child);
++    }
++    return limit;
++  }
++
+   private ValidatorProvider resolveValidatorProvider(final long block) {
+diff --git a/org/hyperledger/besu/consensus/qbft/validator/TransactionValidatorProvider.java b/org/hyperledger/besu/consensus/qbft/validator/TransactionValidatorProvider.java
+index 569461a..e7ea5c3 100644
+--- a/org/hyperledger/besu/consensus/qbft/validator/TransactionValidatorProvider.java
++++ b/org/hyperledger/besu/consensus/qbft/validator/TransactionValidatorProvider.java
+@@ -101,2 +101,6 @@ public class TransactionValidatorProvider implements ValidatorProvider {
+
++  long gasLimitAt(final BlockHeader parent, final long child) {
++    return validatorContractController.gasLimitAt(parent, child, resolveContractAddress(child));
++  }
++
+   private Address resolveContractAddress(final long blockNumber) {
+diff --git a/org/hyperledger/besu/consensus/qbft/validator/ValidatorContractController.java b/org/hyperledger/besu/consensus/qbft/validator/ValidatorContractController.java
+index 9479853..59b5654 100644
+--- a/org/hyperledger/besu/consensus/qbft/validator/ValidatorContractController.java
++++ b/org/hyperledger/besu/consensus/qbft/validator/ValidatorContractController.java
+@@ -17,2 +17,3 @@ package org.hyperledger.besu.consensus.qbft.validator;
+ import org.hyperledger.besu.datatypes.Address;
++import org.hyperledger.besu.ethereum.core.BlockHeader;
+ import org.hyperledger.besu.ethereum.mainnet.TransactionValidationParams;
+@@ -24,2 +25,3 @@ import org.hyperledger.besu.evm.tracing.OperationTracer;
+
++import java.math.BigInteger;
+ import java.util.Collection;
+@@ -36,2 +38,3 @@ import org.web3j.abi.datatypes.Function;
+ import org.web3j.abi.datatypes.Type;
++import org.web3j.abi.datatypes.generated.Uint256;
+
+@@ -90,2 +93,20 @@ public class ValidatorContractController {
+
++  // Execute against this exact parent, never a head lookup or a height-only cache.
++  long gasLimitAt(final BlockHeader parent, final long child, final Address contractAddress) {
++    final Function function = new Function(
++        "gasLimitAt", List.of(new Uint256(BigInteger.valueOf(child))), List.of());
++    final CallParameter call = ImmutableCallParameter.builder()
++        .to(contractAddress)
++        .input(Bytes.fromHexString(FunctionEncoder.encode(function)))
++        .build();
++    final Bytes word = transactionSimulator
++        .process(call, TransactionValidationParams.transactionSimulatorAllowExceedingBalance(),
++            OperationTracer.NO_TRACING, parent)
++        .filter(TransactionSimulatorResult::isSuccessful)
++        .map(TransactionSimulatorResult::getOutput)
++        .filter(output -> output.size() == 32)
++        .orElseThrow(() -> new IllegalStateException("XLNC gasLimitAt failed at block " + child));
++    return new BigInteger(1, word.toArray()).longValueExact();
++  }
++
+   private Optional<TransactionSimulatorResult> callFunction(

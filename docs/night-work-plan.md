@@ -11,3 +11,10 @@ RC11 (`f2c1edeba`) failed the runtime clock and gas send-site checks. The [compl
 Use the [release checklist](../todo.md) for outstanding work. Verify a clean candidate against current main. Collect the core gate, Rust checks, browser acceptance and six independent reviews on that commit. Push only when approved, verify the exact push CI, then run the [deployment checks](deployment/deployment.md) including `bun run gate:predeploy`.
 
 For the public testnet use a fresh stand, retain the previous stand and verify its backup and rollback path. Keep keys and custody identity intact. Compare both served wallets, dashboard and backend with the candidate. Check deposits, transfers, both simulated jurisdictions and the separate XLNC devnet. Sepolia and mainnet are separate decisions.
+
+## XLNC · isolated candidate outside v1
+
+- Contract revision `c4ff92f7b916d121c1220bb95876c7e5af297ffb` passed eight governance cases. Keep the three-day minimum lifetime and the operator's explicit consent to a changed server key. Both have regression tests.
+- The contract-profile QBFT build passed header checks and the first solo run reached height 5 at 30 seconds. The [runbook](xlnc.md#reproduce-on-a-dedicated-test-host) includes reproduction commands. Use `xln-macs check --rev "$(git rev-parse HEAD)"` for the integrated candidate on Studio.
+- Studio exposed the baseline issuer collateral admission failure. The current trade fixture exercises a separate genesis allocation and secondary seller. Keep primary issuance and the three-review gate open. GLM preflight returned provider code 1113.
+- Keep the [acceptance work](xlnc.md#acceptance-before-public-operation) open. No shared launch, executable updater, wallet migration, publication or real-funds authority.

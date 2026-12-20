@@ -7,6 +7,23 @@ import {
   simulateDraftBatchReserveAvailability,
 } from '../../../jurisdiction/machine/batch';
 
+test('locked CONTROL can return only to the treasury in address or bytes32 form', () => {
+  const issuer = '0x' + '12'.repeat(32);
+  const address = '0x' + 'aB'.repeat(20);
+  const padded = '0x' + '00'.repeat(12) + address.slice(2).toLowerCase();
+  const simulate = (treasuryEntityId: string, receivingEntity: string) => {
+    const batch = createEmptyBatch();
+    batch.reserveToExternalToken.push({ tokenId: 7, amount: 5n, receivingEntity });
+    return simulateDraftBatchReserveAvailability(issuer, new Map([[7, 9n]]), batch, undefined, undefined, {
+      tokenIds: new Set([7]), treasuryEntityId,
+    });
+  };
+  expect(simulate(address, padded).reservesByToken.get(7)).toBe(4n);
+  expect(simulate(padded, address).reservesByToken.get(7)).toBe(4n);
+  expect(simulate(address, issuer).issues).toHaveLength(1);
+  expect(() => simulate(address, '0x1234')).toThrow('Invalid EntityId');
+});
+
 describe('settlement debt forgiveness', () => {
   const debtor = `0x${'11'.repeat(32)}`;
   const creditor = `0x${'22'.repeat(32)}`;

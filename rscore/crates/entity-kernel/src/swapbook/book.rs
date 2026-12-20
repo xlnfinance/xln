@@ -495,9 +495,6 @@ where
         }
         apply_fill(state, &maker, taker, &remaining, &fill, &price, events)?;
         remaining -= &fill;
-        if fill < maker.qty_lots {
-            break;
-        }
     }
     Ok(MatchResult {
         remaining,
