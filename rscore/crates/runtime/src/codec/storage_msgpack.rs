@@ -25,6 +25,24 @@ const KEY_BYTES_PER_INPUT_BYTE: usize = 64;
 const MAX_BIGINT_BYTES: usize = 13 * 8;
 const JS_MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const HEX_BYTES_MIN_LENGTH: usize = 16;
+/// A peer message decodes to at most this many units, counted on its bytes. Every encoded
+/// value is one unit, record definitions and a Set's array included. A Map, Set, record
+/// instance, BigInt or byte array is a tree object of about 640 bytes and costs
+/// `OBJECT_UNITS` more. Every Map entry costs `ENTRY_UNITS` more, and every record entry
+/// `ENTRY_UNITS` plus one per `UNIT_BYTES` of its copied key. A unit stands for one 32-byte
+/// tree slot, so a message holds about 1 GiB of tree beyond its own bytes, whatever its
+/// size. TypeScript counts the same units on the same bytes before msgpackr builds anything
+/// (`core/protocol/serialization/transport-units.ts`). Durable rows are the Runtime's own
+/// and decode without this bound.
+const MAX_TRANSPORT_DECODED_UNITS: u64 = 32 * 1024 * 1024;
+const OBJECT_UNITS: u64 = 20;
+const ENTRY_UNITS: u64 = 2;
+const UNIT_BYTES: u64 = 32;
+/// msgpackr compiles a reader for a record it reads often, from source that escapes its
+/// keys. A definition pays for that code: `DEFINITION_UNITS`, and eight more units for
+/// each unit of its copied keys.
+const DEFINITION_UNITS: u64 = 1024;
+const ESCAPED_KEY_UNITS: u64 = 8;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn hex_text(bytes: &[u8]) -> Option<String> {
@@ -64,6 +82,8 @@ pub enum StorageMessagePackError {
     Extension { extension_type: i8, length: usize },
     #[error("RUNTIME_STORAGE_MSGPACK_TRAILING:{0}")]
     Trailing(usize),
+    #[error("RUNTIME_TRANSPORT_DECODED_UNITS_EXCEEDED:{0}")]
+    DecodedUnits(u64),
 }
 
 struct Decoder<'a> {
@@ -71,16 +91,46 @@ struct Decoder<'a> {
     offset: usize,
     records: Vec<Option<Rc<[String]>>>,
     record_key_budget: usize,
+    units: u64,
+    max_units: u64,
 }
 
 impl<'a> Decoder<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    fn new(bytes: &'a [u8], max_units: u64) -> Self {
         Self {
             bytes,
             offset: 0,
             records: Vec::new(),
             record_key_budget: bytes.len().saturating_mul(KEY_BYTES_PER_INPUT_BYTE),
+            units: 0,
+            max_units,
         }
+    }
+
+    /// Pay for tree memory before it is allocated.
+    fn charge(&mut self, units: u64) -> Result<(), StorageMessagePackError> {
+        self.units = self.units.saturating_add(units);
+        if self.units > self.max_units {
+            return Err(StorageMessagePackError::DecodedUnits(self.units));
+        }
+        Ok(())
+    }
+
+    fn charge_object(&mut self, entries: usize) -> Result<(), StorageMessagePackError> {
+        let entries = u64::try_from(entries).unwrap_or(u64::MAX);
+        self.charge(OBJECT_UNITS.saturating_add(entries.saturating_mul(ENTRY_UNITS)))
+    }
+
+    /// Every entry costs at least one unit later, so a claim that cannot fit is refused
+    /// before its slots are reserved.
+    fn require_units_room(&self, entries: usize) -> Result<(), StorageMessagePackError> {
+        let needed = self
+            .units
+            .saturating_add(u64::try_from(entries).unwrap_or(u64::MAX));
+        if needed > self.max_units {
+            return Err(StorageMessagePackError::DecodedUnits(needed));
+        }
+        Ok(())
     }
 
     /// Refuse a container whose claimed arity cannot fit in the unread input.
@@ -161,6 +211,7 @@ impl<'a> Decoder<'a> {
     fn array(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
         Self::require_entries(length)?;
         self.require_fits_input(length)?;
+        self.require_units_room(length)?;
         let mut output = Vec::with_capacity(length);
         for _ in 0..length {
             output.push(self.value(depth + 1)?);
@@ -172,6 +223,8 @@ impl<'a> Decoder<'a> {
         Self::require_entries(length)?;
         // Each entry holds a key and a value: two markers minimum.
         self.require_fits_input(length.saturating_mul(2))?;
+        self.require_units_room(length.saturating_mul(2))?;
+        self.charge_object(length)?;
         let mut rows = Vec::with_capacity(length);
         for _ in 0..length {
             rows.push(Value::Array(vec![
@@ -190,6 +243,8 @@ impl<'a> Decoder<'a> {
             .and_then(Option::as_ref)
             .map(Rc::clone)
             .ok_or(StorageMessagePackError::RecordId(id))?;
+        self.charge_object(keys.len())?;
+        self.charge(copied_key_units(&keys))?;
         let mut output = Map::new();
         // A key is copied only when its value is read, and is paid for first.
         // A nested instance therefore never holds copies its input did not buy.
@@ -226,6 +281,10 @@ impl<'a> Decoder<'a> {
                     .ok_or(StorageMessagePackError::RecordKeys)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        self.charge(
+            DEFINITION_UNITS
+                .saturating_add(copied_key_units(&keys).saturating_mul(ESCAPED_KEY_UNITS)),
+        )?;
         let index = usize::from(*id - RECORD_BASE);
         if self.records.len() <= index {
             self.records.resize(index + 1, None);
@@ -234,11 +293,17 @@ impl<'a> Decoder<'a> {
         self.record(*id, depth)
     }
 
-    fn extension(&mut self, length: usize, depth: usize) -> Result<Value, StorageMessagePackError> {
+    /// msgpackr reads a record definition only in the one-byte fixext form.
+    fn extension(
+        &mut self,
+        length: usize,
+        depth: usize,
+        fixed: bool,
+    ) -> Result<Value, StorageMessagePackError> {
         let extension_type = self.byte()? as i8;
         let payload = self.take(length)?.to_vec();
         match extension_type {
-            0x72 => self.record_definition(&payload, depth),
+            0x72 if fixed => self.record_definition(&payload, depth),
             0x48 => {
                 hex_text(&payload)
                     .map(Value::String)
@@ -247,18 +312,24 @@ impl<'a> Decoder<'a> {
                         length,
                     })
             }
-            0x73 if payload == [0] => match self.value(depth + 1)? {
-                Value::Array(values) => Ok(tagged("Set", Value::Array(values))),
-                _ => Err(StorageMessagePackError::RecordKeys),
-            },
+            0x73 if payload == [0] => {
+                self.charge_object(0)?;
+                match self.value(depth + 1)? {
+                    Value::Array(values) => Ok(tagged("Set", Value::Array(values))),
+                    _ => Err(StorageMessagePackError::RecordKeys),
+                }
+            }
             // msgpackr writes the overflow BigInt as 64-bit limbs, most
             // significant first: one big-endian two's-complement payload whose
             // length is a multiple of eight. Int512 ProofBody offsets in a
             // durable dispute jBatch are 40 bytes wide, not 16.
             0x42 if (8..=MAX_BIGINT_BYTES).contains(&length) && length.is_multiple_of(8) => {
-                Ok(bigint(BigInt::from_signed_bytes_be(&payload)))
+                self.bigint(BigInt::from_signed_bytes_be(&payload))
             }
-            0x74 if !payload.is_empty() => typed_array(payload[0], &payload[1..]),
+            0x74 if !payload.is_empty() => {
+                self.charge_object(0)?;
+                typed_array(payload[0], &payload[1..])
+            }
             _ => Err(StorageMessagePackError::Extension {
                 extension_type,
                 length,
@@ -287,6 +358,7 @@ impl<'a> Decoder<'a> {
         if depth > MAX_DEPTH {
             return Err(StorageMessagePackError::Depth);
         }
+        self.charge(1)?;
         let marker_offset = self.offset;
         let marker = self.byte()?;
         match marker {
@@ -320,15 +392,15 @@ impl<'a> Decoder<'a> {
             }
             0xc7 => {
                 let length = self.length(1)?;
-                self.extension(length, depth)
+                self.extension(length, depth, false)
             }
             0xc8 => {
                 let length = self.length(2)?;
-                self.extension(length, depth)
+                self.extension(length, depth, false)
             }
             0xc9 => {
                 let length = self.length(4)?;
-                self.extension(length, depth)
+                self.extension(length, depth, false)
             }
             0xca => {
                 let raw: [u8; 4] =
@@ -361,14 +433,10 @@ impl<'a> Decoder<'a> {
                         needed: 4,
                     })?,
             )))),
-            0xcf => Ok(bigint(BigInt::from(u64::from_be_bytes(
-                self.take(8)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 8,
-                    })?,
-            )))),
+            0xcf => {
+                let raw = self.fixed()?;
+                self.bigint(BigInt::from(u64::from_be_bytes(raw)))
+            }
             0xd0 => Ok(Value::Number(Number::from(i8::from_be_bytes([
                 self.byte()?
             ])))),
@@ -388,19 +456,15 @@ impl<'a> Decoder<'a> {
                         needed: 4,
                     })?,
             )))),
-            0xd3 => Ok(bigint(BigInt::from(i64::from_be_bytes(
-                self.take(8)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 8,
-                    })?,
-            )))),
-            0xd4 => self.extension(1, depth),
-            0xd5 => self.extension(2, depth),
-            0xd6 => self.extension(4, depth),
-            0xd7 => self.extension(8, depth),
-            0xd8 => self.extension(16, depth),
+            0xd3 => {
+                let raw = self.fixed()?;
+                self.bigint(BigInt::from(i64::from_be_bytes(raw)))
+            }
+            0xd4 => self.extension(1, depth, true),
+            0xd5 => self.extension(2, depth, true),
+            0xd6 => self.extension(4, depth, true),
+            0xd7 => self.extension(8, depth, true),
+            0xd8 => self.extension(16, depth, true),
             0xd9 => {
                 let length = self.length(1)?;
                 self.string(length)
@@ -437,10 +501,22 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    fn bigint(&mut self, value: BigInt) -> Result<Value, StorageMessagePackError> {
+        self.charge_object(0)?;
+        Ok(tagged("BigInt", Value::String(value.to_string())))
+    }
+
     fn binary(&mut self, length: usize) -> Result<Value, StorageMessagePackError> {
         let bytes = self.take(length)?;
+        self.charge_object(0)?;
         typed_array(1, bytes)
     }
+}
+
+fn copied_key_units(keys: &[String]) -> u64 {
+    keys.iter().fold(0, |units, key| {
+        units.saturating_add(u64::try_from(key.len()).unwrap_or(u64::MAX) / UNIT_BYTES)
+    })
 }
 
 fn tagged(kind: &str, value: Value) -> Value {
@@ -448,10 +524,6 @@ fn tagged(kind: &str, value: Value) -> Value {
         ("__xlnType".to_string(), Value::String(kind.to_string())),
         ("value".to_string(), value),
     ]))
-}
-
-fn bigint(value: BigInt) -> Value {
-    tagged("BigInt", Value::String(value.to_string()))
 }
 
 fn typed_array(kind: u8, bytes: &[u8]) -> Result<Value, StorageMessagePackError> {
@@ -482,14 +554,27 @@ pub fn decode_storage_payload(bytes: &[u8]) -> Result<Value, StorageMessagePackE
     if magic != STORAGE_MAGIC {
         return Err(StorageMessagePackError::Magic(magic));
     }
-    decode_transport_payload(body)
+    decode_body(body, u64::MAX)
+}
+
+/// Decode exactly one magic-framed value that a peer or client sent.
+pub fn decode_peer_payload(bytes: &[u8]) -> Result<Value, StorageMessagePackError> {
+    match bytes.split_first() {
+        Some((&STORAGE_MAGIC, body)) => decode_transport_payload(body),
+        Some((&magic, _)) => Err(StorageMessagePackError::Magic(magic)),
+        None => Err(StorageMessagePackError::Magic(0)),
+    }
 }
 
 /// Decode exactly one unframed canonical transport value. WebSocket payload
 /// encryption wraps the MessagePack body directly; LevelDB alone prepends the
 /// storage magic byte.
 pub(crate) fn decode_transport_payload(body: &[u8]) -> Result<Value, StorageMessagePackError> {
-    let mut decoder = Decoder::new(body);
+    decode_body(body, MAX_TRANSPORT_DECODED_UNITS)
+}
+
+fn decode_body(body: &[u8], max_units: u64) -> Result<Value, StorageMessagePackError> {
+    let mut decoder = Decoder::new(body, max_units);
     let value = decoder.value(0)?;
     if decoder.offset != body.len() {
         return Err(StorageMessagePackError::Trailing(
@@ -523,6 +608,74 @@ mod tests {
         assert_eq!(value["bigint"]["value"], "12345678901234567890");
         assert_eq!(value["map"]["__xlnType"], "Map");
         assert_eq!(value["set"]["__xlnType"], "Set");
+    }
+
+    /// The TypeScript scanner counts the same units on the same bytes (`transport-units.test.ts`).
+    #[test]
+    fn counts_the_units_typescript_counts() {
+        let body = bytes(
+            "d4724095a6626967696e74a36d6170a66f626a656374a3736574a776657273696f6ecfab54a98ceb1f0ad282a161d30000000000000001a17ad30000000000000002d4724192a161a17aa17802d4730092a161a17a01",
+        );
+        let mut decoder = Decoder::new(&body, u64::MAX);
+        decoder.value(0).expect("decode golden");
+        assert_eq!(decoder.units, 2_230);
+        // A 1024-byte key defined once, then two more instances: each copy pays 32 units.
+        let mut long_keys = vec![0x93, 0xd4, 0x72, 0x40, 0x91, 0xda, 0x04, 0x00];
+        long_keys.resize(long_keys.len() + 1024, b'k');
+        long_keys.extend_from_slice(&[0x00, 0x40, 0x00, 0x40, 0x00]);
+        let mut decoder = Decoder::new(&long_keys, u64::MAX);
+        decoder.value(0).expect("decode long keys");
+        assert_eq!(decoder.units, 1_451);
+        // A key written as canonical hex bytes is the same string in both engines.
+        let mut hex_key = vec![0xd4, 0x72, 0x40, 0x91, 0xd8, 0x48];
+        hex_key.resize(hex_key.len() + 16, 0xab);
+        hex_key.push(0x01);
+        let mut decoder = Decoder::new(&hex_key, u64::MAX);
+        decoder.value(0).expect("decode hex key");
+        assert_eq!(decoder.units, 1_059);
+    }
+
+    /// msgpackr refuses a record definition in the ext8, ext16 or ext32 form.
+    #[test]
+    fn reads_a_record_definition_only_in_the_fixext_form() {
+        assert_eq!(
+            decode_body(&bytes("c701724091a16101"), u64::MAX),
+            Err(StorageMessagePackError::Extension {
+                extension_type: 0x72,
+                length: 1,
+            }),
+        );
+    }
+
+    /// One byte per empty Map used to buy a 640-byte tree object without limit: 24 MB of
+    /// them held about 17 GB. Each now pays 21 units before it is allocated, and a peer
+    /// message stops at its bound while durable rows do not.
+    #[test]
+    fn a_peer_message_of_empty_maps_stops_at_its_unit_bound() {
+        let maps = |count: u16| {
+            let mut body = vec![0xdc];
+            body.extend_from_slice(&count.to_be_bytes());
+            body.resize(body.len() + usize::from(count), 0x80);
+            body
+        };
+        assert!(decode_body(&maps(1_000), 21_001).is_ok());
+        assert_eq!(
+            decode_body(&maps(1_000), 21_000),
+            Err(StorageMessagePackError::DecodedUnits(21_001)),
+        );
+        let mut row = vec![STORAGE_MAGIC];
+        row.extend(maps(60_000));
+        assert!(decode_storage_payload(&row).is_ok());
+        // The array and 47 maps fit in 988 units; the 48th pays 21 at once.
+        assert_eq!(
+            decode_body(&maps(48), 1_000),
+            Err(StorageMessagePackError::DecodedUnits(1_009)),
+        );
+        // Sixty thousand slots cannot fit in a thousand units: none are reserved.
+        assert_eq!(
+            decode_body(&maps(60_000), 1_000),
+            Err(StorageMessagePackError::DecodedUnits(60_001)),
+        );
     }
 
     /// Values that no canonical encoder writes: negative zero in both widths, and `undefined`.

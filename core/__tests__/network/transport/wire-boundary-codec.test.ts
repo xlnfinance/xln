@@ -298,9 +298,11 @@ describe('binary decoders reject msgpack reference extensions', () => {
     expect(body.length).toBeLessThan(400);
     const framed = new Uint8Array([XLN_BINARY_MSGPACK_MAGIC, ...body]);
     const disabled = 'Structured clone extension is disabled';
+    // Peer bytes stop at the unit scanner, which knows no reference extension.
+    const unknownExtension = 'TRANSPORT_UNITS_EXTENSION';
     expect(() => decodeBinaryPayload(framed)).toThrow(disabled);
-    expect(() => deserializeWsMessage(framed)).toThrow(disabled);
-    expect(() => unpackTransportValue(body)).toThrow(disabled);
+    expect(() => deserializeWsMessage(framed)).toThrow(unknownExtension);
+    expect(() => unpackTransportValue(body)).toThrow(unknownExtension);
     expect(() => createSequentialTransportValueCodec().unpack(body)).toThrow(disabled);
   });
 });

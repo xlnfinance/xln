@@ -4,6 +4,7 @@
 import { Packr, addExtension } from 'msgpackr/pack';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
 import { getPerfMs } from '../../support/time';
+import { transportEncodedUnits } from './transport-units';
 
 /** The only durable/wire payload format: canonical value-only MessagePack. */
 export const XLN_BINARY_MSGPACK_MAGIC = 0x03;
@@ -374,7 +375,11 @@ export const packTransportValue = (value: unknown): Uint8Array => packBinaryValu
  * scalars and bytes): the bytes then equal encodeBinaryPayload's.
  */
 export const packPreorderedBinaryPayload = (value: unknown): Uint8Array => frameBinaryBody(packBinaryValue(value));
-export const unpackTransportValue = (bytes: Uint8Array): unknown => msgpackCodec.unpack(bytes);
+/** A value that a peer or client sent. */
+export const unpackTransportValue = (bytes: Uint8Array): unknown => {
+  transportEncodedUnits(bytes);
+  return msgpackCodec.unpack(bytes);
+};
 
 /**
  * One ordered, process-local transport stream. Record structures are learned
@@ -468,4 +473,13 @@ export const decodeValidatedBinaryPayload = <T>(
   bytes: Uint8Array,
   validator: BinaryPayloadValidator<T>,
 ): T => validator(decodeBinaryPayload(bytes));
+
+/** A magic-framed value that a peer or client sent. */
+export const decodeValidatedTransportPayload = <T>(
+  bytes: Uint8Array,
+  validator: BinaryPayloadValidator<T>,
+): T => {
+  transportEncodedUnits(bytes.subarray(1));
+  return validator(decodeBinaryPayload(bytes));
+};
 import { Buffer } from '../../support/platform-crypto';

@@ -363,7 +363,7 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
 }
 
 pub(crate) fn decode_framed(bytes: &[u8]) -> Result<Value, RuntimeTransportError> {
-    crate::decode_storage_payload(bytes)
+    crate::decode_peer_payload(bytes)
         .map_err(|error| RuntimeTransportError::MessagePack(error.to_string()))
 }
 
