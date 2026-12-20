@@ -1,6 +1,6 @@
 import { consumeToken, createTokenBucket } from '../../../api/runtime-adapter/security/rate-limit';
 import { isLocalOperatorRequest } from '../../../api/server/health/redaction';
-import { createGossipProfileAdmission, createRequestSlots as slots } from '../../../api/server/network/gossip-admission';
+import { createGossipProfileAdmission, createRequestSlots } from '../../../api/server/network/gossip-admission';
 import { resolveRequestClientIp } from '../../../api/server/network/relay-direct';
 import { JSON_HEADERS } from '../../../api/server/utils';
 
@@ -14,11 +14,11 @@ export type HubSocketData = HubRpcSlot | { type: 'direct-runtime' };
 type HubHttpSlot = { type: 'http'; operatorAuthorized: boolean; release: () => void };
 
 const budgets = (operator: boolean) => ({
-  http: operator ? slots(2_048, 4_096, 256, 512) : slots(128, 1_024, 32, 256),
-  health: slots(32, 128, 8, 32),
+  http: operator ? createRequestSlots(2_048, 4_096, 256, 512) : createRequestSlots(128, 1_024, 32, 256),
+  health: createRequestSlots(32, 128, 8, 32),
   // Direct handshakes and established sessions have their own transport limits.
-  direct: operator ? slots(8_192, 8_192, 64, 128) : slots(128, 1_024, 16, 128),
-  rpc: slots(32, 256, 16, 256),
+  direct: operator ? createRequestSlots(8_192, 8_192, 64, 128) : createRequestSlots(128, 1_024, 16, 128),
+  rpc: createRequestSlots(32, 256, 16, 256),
   messages: createGossipProfileAdmission(1_000, 512, 4_096),
   bytes: createTokenBucket(64 * 1024 * 1024, 64 * 1024 * 1024),
 });
