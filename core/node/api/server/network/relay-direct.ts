@@ -1,6 +1,10 @@
 import type { ServerWebSocket } from 'bun';
+import type { RelaySlot } from '../../../network/relay/admission';
 
-export type RelaySocketData = { type: 'relay' | 'rpc'; clientIp: string; audience: string };
+export type RelaySocketData = { clientIp: string; audience: string } & (
+  | { type: 'relay'; relaySlot: RelaySlot }
+  | { type: 'rpc'; relaySlot?: never }
+);
 export type RelaySocket = ServerWebSocket<RelaySocketData>;
 
 const normalizePeerIp = (value: string | null | undefined): string => {

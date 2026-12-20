@@ -1,4 +1,5 @@
 import type { WebSocketSendResult } from '../../websocket-send-result';
+import type { RelayFlow } from '../admission';
 import type { MarketSnapshotPayload } from './snapshot';
 import type { RelayTradeObservationStore } from './aggregate';
 import type { MarketSubscriptionLimiter, MarketSubscriptionLimiterSnapshot } from './subscription-limiter';
@@ -12,7 +13,7 @@ export type MarketSubscription = {
   seq: number;
 };
 
-export type MarketSocket = {
+export type MarketSocket = RelayFlow & {
   send(payload: string): WebSocketSendResult;
 };
 

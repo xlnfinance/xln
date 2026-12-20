@@ -1,4 +1,5 @@
 import { classifyWebSocketSendResult } from '../../websocket-send-result';
+import { sendRelayPayload } from '../admission';
 import { RPC_MARKET_PUBLISH_MS, type MarketSnapshotPayload } from './snapshot';
 import { aggregateMarketSnapshots } from './aggregate';
 import { normalizeMarketEntityId } from './identifiers';
@@ -18,7 +19,7 @@ export const sendError = (
   error: string,
   code?: string,
 ): void => {
-  ws.send(encodeMarketWireMessage({
+  sendRelayPayload(ws, encodeMarketWireMessage({
     type: 'error',
     ...(inReplyTo ? { inReplyTo } : {}),
     ...(code ? { code } : {}),
@@ -145,7 +146,7 @@ export const sendSnapshot = async <WS extends MarketSocket>(
         context.tradeObservations,
       );
       subscription.seq += 1;
-      const sendResult = ws.send(encodeMarketWireMessage({
+      const sendResult = sendRelayPayload(ws, encodeMarketWireMessage({
         type: 'market_snapshot',
         id: `market_${observedAt}_${subscription.seq}`,
         timestamp: observedAt,
@@ -166,7 +167,7 @@ export const sendNoMarketStatus = (
   subscription: MarketSubscription,
   inReplyTo?: string,
 ): void => {
-  ws.send(encodeMarketWireMessage({
+  sendRelayPayload(ws, encodeMarketWireMessage({
     type: 'market_status',
     ...(inReplyTo ? { inReplyTo } : {}),
     status: 'no_market',

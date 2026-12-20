@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { configureWalletNginx } from './configure-wallet-nginx';
+import { configurePublicEdge, configureWalletNginx } from './configure-wallet-nginx';
 
 const fragment = '/root/xln/scripts/deployment/nginx-wallet.conf';
 const site = `server {
@@ -55,4 +55,14 @@ test('rejects ambiguous or misowned sites and include injection', () => {
     `    server_name custody.xln.finance;\n    include "${fragment}";\n`,
   );
   expect(() => configureWalletNginx(misowned, fragment)).toThrow('NGINX_WALLET_WRONG_INCLUDE_OWNER');
+});
+
+test('only the public XLN owner inherits edge limits, exactly once', () => {
+  const configured = configurePublicEdge(site);
+  const include = '    include /etc/nginx/snippets/xln-edge.conf;';
+  expect(configured.replace('\n' + include, '')).toBe(site);
+  expect(configured.indexOf(include)).toBeLessThan(configured.indexOf('ssl_certificate'));
+  expect(configurePublicEdge(configured)).toBe(configured);
+  expect(() => configurePublicEdge(site + site)).toThrow('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
+  expect(() => configurePublicEdge(site + include)).toThrow('NGINX_EDGE_WRONG_OWNER');
 });

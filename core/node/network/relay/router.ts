@@ -21,7 +21,6 @@ import {
   storeVerifiedJurisdictionAnnouncement,
   DEFAULT_GOSSIP_SYNC_LIMIT,
   registerClient,
-  removeClient,
 } from './store';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
@@ -65,20 +64,18 @@ const PEER_ONLY_MESSAGE_TYPES = new Set([
 const MAX_MISSED_RELAY_TARGETS = 10_000;
 const MAX_MISSED_SENDERS_PER_TARGET = 256;
 
-const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): void => {
-  if (!targetKey || !senderKey || targetKey === senderKey) return;
+const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): boolean => {
+  if (!targetKey || !senderKey || targetKey === senderKey) return false;
   const byTarget = store.missedRelayTargets;
   let senders = byTarget.get(targetKey);
   if (!senders) {
-    if (byTarget.size >= MAX_MISSED_RELAY_TARGETS) {
-      const oldest = byTarget.keys().next().value;
-      if (oldest !== undefined) byTarget.delete(oldest);
-    }
+    if (byTarget.size >= MAX_MISSED_RELAY_TARGETS) return false;
     senders = new Set();
     byTarget.set(targetKey, senders);
   }
-  if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET && !senders.has(senderKey)) return;
+  if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET && !senders.has(senderKey)) return false;
   senders.add(senderKey);
+  return true;
 };
 
 const notifyMissedRelayWaiters = (
@@ -94,7 +91,8 @@ const notifyMissedRelayWaiters = (
     const waiter = store.clients.get(senderKey);
     if (!waiter || waiter.ws.readyState !== 1) continue;
     if (getRememberedSocketRuntimeId(waiter.ws) !== senderKey) continue;
-    send(waiter.ws, serializeWsMessage({ type: 'peer_ready', from: targetKey, to: senderKey }));
+    const sent = send(waiter.ws, serializeWsMessage({ type: 'peer_ready', from: targetKey, to: senderKey }));
+    if (classifyWebSocketSendResult(sent) === 'dropped') waiter.ws.close?.(1013, 'relay-busy');
   }
 };
 const relayRouterLog = createStructuredLogger('relay.router');
@@ -155,11 +153,14 @@ const getSocketAuthBinding = (ws: unknown): AuthenticatedRelaySocket[typeof SOCK
 /** A relay socket is authenticated once its verified hello bound a Runtime id to it. */
 export const isRelaySocketAuthenticated = (ws: unknown): boolean => getRememberedSocketRuntimeId(ws) !== '';
 
-export const forgetRelaySocketRuntimeId = (ws: unknown): void => {
-  if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return;
+export const forgetRelaySocketRuntimeId = (store: RelayStore, ws: RelaySocketLike): string | null => {
+  const id = getRememberedSocketRuntimeId(ws);
   delete (ws as RememberedRelaySocket)[SOCKET_RUNTIME_ID];
   delete (ws as AuthenticatedRelaySocket)[SOCKET_AUTH_BINDING];
   delete (ws as GossipBudgetRelaySocket)[SOCKET_GOSSIP_BUDGET];
+  if (!id || store.clients.get(id)?.ws !== ws) return null;
+  store.clients.delete(id);
+  return id;
 };
 
 const markDuplicateClosingSocket = (ws: unknown): void => {
@@ -193,8 +194,7 @@ const closeInvalidRelaySession = (
   ws: RelaySocketLike,
   reason = 'relay-session-auth-invalid',
 ): void => {
-  removeClient(store, ws);
-  forgetRelaySocketRuntimeId(ws);
+  forgetRelaySocketRuntimeId(store, ws);
   try {
     ws.close?.(4003, reason);
   } catch (error) {
@@ -358,6 +358,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
     return true;
   }
   rememberSocketRuntimeId(ws, fromKey);
+  ws.data?.relaySlot?.activate();
   pushDebugEvent(store, {
     event: 'hello',
     runtimeId: from,
@@ -701,9 +702,20 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
   return false;
 };
 
+const rejectDelivery = (context: RelayRouteContext, error: string): void => {
+  const { config, ws, id, to, toKey, fromKey } = context;
+  const tracked = error === 'RELAY_ENTITY_INPUTS_INVALID' || recordMissedRelayTarget(config.store, toKey, fromKey);
+  const sent = config.send(
+    ws,
+    serializeWsMessage({ type: 'error', error, ...(id ? { inReplyTo: id } : {}), ...(to ? { to } : {}) }),
+  );
+  // Never evict earlier readiness requests or leave a sender waiting for an untracked wake.
+  if (!tracked || classifyWebSocketSendResult(sent) === 'dropped') ws.close?.(1013, 'relay-busy');
+};
+
 const forwardEntityInputs = (context: RelayRouteContext): boolean => {
   if (context.type !== 'entity_inputs') return false;
-  const { config, ws, msg, toKey, from, to, id } = context;
+  const { config, msg, toKey, from, to } = context;
   const target = config.store.clients.get(toKey);
   const error =
     typeof to !== 'string' || !isCanonicalRuntimeId(to) || !msg.encrypted || !(msg.payload instanceof Uint8Array)
@@ -712,13 +724,7 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
         ? 'RELAY_RECIPIENT_UNAVAILABLE'
         : null;
   if (error) {
-    if (error === 'RELAY_RECIPIENT_UNAVAILABLE') {
-      recordMissedRelayTarget(config.store, toKey, context.fromKey);
-    }
-    config.send(
-      ws,
-      serializeWsMessage({ type: 'error', error, ...(id ? { inReplyTo: id } : {}), ...(to ? { to } : {}) }),
-    );
+    rejectDelivery(context, error);
     return true;
   }
   if (!target) throw new Error('RELAY_AUTHENTICATED_TARGET_MISSING');
@@ -733,16 +739,9 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
     status: outcome === 'dropped' ? 'send-failed' : 'delivered',
   });
   if (outcome === 'dropped') {
-    recordMissedRelayTarget(config.store, toKey, context.fromKey);
-    config.send(
-      ws,
-      serializeWsMessage({
-        type: 'error',
-        error: 'RELAY_RECIPIENT_SEND_FAILED',
-        ...(id ? { inReplyTo: id } : {}),
-        ...(to ? { to } : {}),
-      }),
-    );
+    rejectDelivery(context, 'RELAY_RECIPIENT_SEND_FAILED');
+    const { store, send } = config;
+    target.ws.data?.relaySlot?.whenWritable(() => notifyMissedRelayWaiters(store, toKey, send));
   }
   return true;
 };

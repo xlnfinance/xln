@@ -110,14 +110,22 @@ describe('production startup wiring', () => {
   });
 
   test('public direct runtime ports expose only websocket transport routes', () => {
-    const sources = [readPlatformDeploy()];
-
-    for (const source of sources) {
-      expect(source).toContain('location = /rpc {');
-      expect(source).toContain('location = /ws {');
-      expect(source).toContain('return 404;');
-      expect(source).not.toMatch(/listen 809[0-3][^}]+location \/ \{\s+proxy_pass/s);
+    const deploy = readPlatformDeploy();
+    for (const name of ['direct-ports', 'edge-server', 'edge-zones']) {
+      expect(deploy).toContain(`"$SCRIPT_DIR/nginx/${name}.conf"`);
     }
+    const direct = readFileSync(join(repoRoot, 'scripts/deployment/nginx/direct-ports.conf'), 'utf8');
+    for (const port of [8090, 8091, 8092, 8093]) {
+      expect(direct).toContain(`listen ${port} ssl`);
+      expect(direct).toContain(`${port} 1${port};`);
+    }
+    expect(direct).toContain('8090 __H1_DIRECT_UPSTREAM__;');
+    expect(direct).toContain('include /etc/nginx/snippets/xln-edge.conf;');
+    expect(direct).toContain('proxy_set_header X-Forwarded-For $remote_addr;');
+    expect(direct).toContain('location = /rpc { proxy_pass http://127.0.0.1:$xln_rpc_upstream; }');
+    expect(direct).toContain('location = /ws { proxy_pass http://127.0.0.1:$xln_direct_upstream; }');
+    expect(direct).toContain('location / { return 404; }');
+    expect(direct.match(/proxy_pass/g)).toHaveLength(2);
     for (const source of [readHubNodeSource(), readMarketMakerNodeSource()]) {
       const upgrade = source.indexOf('const directUpgrade = directRuntimeWs.maybeUpgrade(request, serverRef);');
       const extractedHandler = source.indexOf('const handleHubHttpRequest = async');

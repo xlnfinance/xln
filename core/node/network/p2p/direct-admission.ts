@@ -3,7 +3,7 @@ import { consumeToken, createTokenBucket } from '../../api/runtime-adapter/secur
 // One common allowance, plus capacity that only verified Account peers can use.
 // Pending counts bound retained buffers even while async handlers stall. Rate
 // limits bound work when handlers complete synchronously.
-const createFrameBudget = (maxPending: number, maxBytes: number, rate: number, bytesPerSecond: number) => {
+export const createFrameBudget = (maxPending: number, maxBytes: number, rate: number, bytesPerSecond: number) => {
   const frames = createTokenBucket(rate, rate);
   const bytes = createTokenBucket(maxBytes, bytesPerSecond);
   let pending = 0;

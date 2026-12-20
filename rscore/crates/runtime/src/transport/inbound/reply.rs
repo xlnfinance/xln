@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Mutex, OnceLock, Weak};
+use std::sync::{Mutex, OnceLock, RwLock, Weak};
 
 use mio::Waker;
 
@@ -48,6 +48,7 @@ struct InboundReplyHandle {
 pub struct InboundSessionTable {
     inner: Arc<Mutex<BTreeMap<String, InboundReplyHandle>>>,
     owner: Arc<OnceLock<SessionOwner>>,
+    pub(super) returning: Arc<RwLock<super::admission::ReturningPeers>>,
 }
 
 struct SessionOwner {

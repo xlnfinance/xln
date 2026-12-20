@@ -12,6 +12,7 @@ import { cleanupSharedRelaySocket, handleSharedRelayMessage } from './ws-handler
 import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { createStructuredLogger } from '../../../support/logger';
 import { createHelloChallengeRegistry } from '../p2p/auth/hello-challenge';
+import { reserveRelayUpgrade, sendRelayPayload, type RelaySlot } from './admission';
 
 type StandaloneRelayOptions = {
   host?: string;
@@ -22,7 +23,7 @@ type StandaloneRelayOptions = {
 };
 
 export type StandaloneRelayServer = {
-  server: Bun.Server<undefined>;
+  server: Bun.Server<{ relaySlot: RelaySlot }>;
   store: RelayStore;
   close: () => void;
 };
@@ -33,13 +34,12 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
   const store = createRelayStore(options.serverId);
   const localRuntimeId = normalizeRuntimeId(options.serverRuntimeId || options.serverId) || options.serverId;
   const helloChallenges = createHelloChallengeRegistry();
-  let serverRef: Bun.Server<undefined> | null = null;
   let relayAudience = '';
 
   const routerConfig: RelayRouterConfig = {
     store,
     localRuntimeId,
-    send: (ws, data) => ws.send(data),
+    send: sendRelayPayload,
     consumeHelloChallenge: (ws, challenge) => helloChallenges.consume(ws, challenge),
   };
   const sharedOptions = {
@@ -48,31 +48,39 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
     getRouterConfig: () => routerConfig,
   };
 
-  const server = Bun.serve<undefined>({
+  const server = Bun.serve<{ relaySlot: RelaySlot }>({
     hostname: options.host || '0.0.0.0',
     port: options.port,
     maxRequestBodySize: 1024 * 1024,
-    fetch(request) {
+    fetch(request, serverRef) {
       if (request.headers.get('upgrade') !== 'websocket') {
         return new Response('XLN relay websocket endpoint', { status: 200 });
       }
-      if (serverRef?.upgrade(request)) return undefined;
-      return new Response('WebSocket upgrade failed', { status: 400 });
+      const slot = reserveRelayUpgrade(store, request, serverRef.requestIP(request)?.address ?? null);
+      if (slot instanceof Response) return slot;
+      let upgraded = false;
+      try {
+        upgraded = serverRef.upgrade(request, { data: { relaySlot: slot } });
+        return upgraded ? undefined : new Response('WebSocket upgrade failed', { status: 400 });
+      } finally {
+        if (!upgraded) slot.release();
+      }
     },
     websocket: {
       maxPayloadLength: resolveRuntimeWsMaxMessageBytes(),
       open(ws) {
+        ws.data.relaySlot.open(ws);
         store.wsCounter += 1;
         helloChallenges.issue(ws, relayAudience);
       },
-      message: (ws, message) => handleSharedRelayMessage(sharedOptions, ws, message as string | Buffer | ArrayBuffer),
+      message: (ws, message) => handleSharedRelayMessage(sharedOptions, ws, message),
+      drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
       close: ws => {
         cleanupSharedRelaySocket(sharedOptions, ws);
       },
     },
   });
 
-  serverRef = server;
   const audienceHost = !options.host || options.host === '0.0.0.0' || options.host === '::'
     ? '127.0.0.1'
     : options.host;

@@ -457,7 +457,15 @@ impl Committer {
         let height = durable.height();
         // Signed projections describe this exact frame. Release only after fsync;
         // the shared session writer sends profiles before its financial outbox.
-        if let Some((sessions, profiles)) = profiles {
+        if let Some(CommittedProfiles {
+            sessions,
+            profiles,
+            account_roots,
+        }) = profiles
+        {
+            sessions
+                .update_account_roots(account_roots)
+                .map_err(DurableRuntimeProcessorError::LocalProfiles)?;
             sessions
                 .publish_profiles(profiles)
                 .map_err(DurableRuntimeProcessorError::LocalProfiles)?;
@@ -666,9 +674,16 @@ impl DurableRuntimeProcessor {
             .as_mut()
             .ok_or(DurableRuntimeProcessorError::Poisoned)?;
         let keys = replica.state.e_replicas.keys().cloned().collect();
-        let (sessions, profiles) = publication
+        let CommittedProfiles {
+            sessions,
+            profiles,
+            account_roots,
+        } = publication
             .project(replica, keys)
             .map_err(DurableRuntimeProcessorError::Projection)?;
+        // Startup already validated pinned routes and recovered fsynced outbox
+        // destinations. Intersect those bindings with current Account roots.
+        sessions.seed_returning_peers(self.routes.bindings(), account_roots)?;
         sessions.publish_profiles(profiles)?;
         self.local_profiles = Some(publication);
         Ok(())
@@ -936,7 +951,20 @@ impl DurableRuntimeProcessor {
         )
         .map_err(|error| DurableRuntimeProcessorError::Projection(error.to_string()))?;
         let verified_at = self.profile.then(Instant::now);
+        let entity = verified.entity_id.clone();
+        let previous = self.routes.runtime_for(&entity).map(str::to_owned);
         let result = self.routes.install_verified_profile(verified);
+        // An older signed profile may be a successful no-op. Only the actual
+        // installed route can change admission for a verified hello.
+        if result.is_ok()
+            && let Some(publication) = &self.local_profiles
+            && let Some(current) = self.routes.runtime_for(&entity)
+            && previous.as_deref() != Some(current)
+        {
+            publication
+                .sessions
+                .move_peer_route(entity, previous.as_deref(), current)?;
+        }
         if let (Some(start), Some(end)) = (started, verified_at) {
             let sample = &mut self.profile_admission;
             sample.verified = sample.verified.saturating_add(1);

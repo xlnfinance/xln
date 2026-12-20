@@ -1,6 +1,6 @@
 import { consumeToken, createTokenBucket } from '../../../api/runtime-adapter/security/rate-limit';
 import { isLocalOperatorRequest } from '../../../api/server/health/redaction';
-import { createGossipProfileAdmission } from '../../../api/server/network/gossip-admission';
+import { createGossipProfileAdmission, createRequestSlots as slots } from '../../../api/server/network/gossip-admission';
 import { resolveRequestClientIp } from '../../../api/server/network/relay-direct';
 import { JSON_HEADERS } from '../../../api/server/utils';
 
@@ -12,28 +12,6 @@ type HubRpcSlot = {
 
 export type HubSocketData = HubRpcSlot | { type: 'direct-runtime' };
 type HubHttpSlot = { type: 'http'; operatorAuthorized: boolean; release: () => void };
-
-// Rate windows expire independently of outstanding requests and long-lived RPC sockets.
-const slots = (perIp: number, total: number, activePerIp: number, activeTotal: number) => {
-  const rate = createGossipProfileAdmission(1_000, perIp, total);
-  const byIp = new Map<string, number>();
-  let active = 0;
-  return (ip: string, now: number) => {
-    const count = byIp.get(ip) ?? 0;
-    if (active >= activeTotal || count >= activePerIp || !rate.admit(ip, now)) return null;
-    byIp.set(ip, count + 1);
-    active++;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      active--;
-      const remaining = (byIp.get(ip) ?? 0) - 1;
-      if (remaining > 0) byIp.set(ip, remaining);
-      else byIp.delete(ip);
-    };
-  };
-};
 
 const budgets = (operator: boolean) => ({
   http: operator ? slots(2_048, 4_096, 256, 512) : slots(128, 1_024, 32, 256),

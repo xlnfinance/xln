@@ -27,10 +27,22 @@ export function configureWalletNginx(source: string, fragment: string): string {
   return source.replace(app, include + app);
 }
 
+export function configurePublicEdge(source: string): string {
+  const owner = '    server_name xln.finance app.xln.finance;';
+  const include = '    include /etc/nginx/snippets/xln-edge.conf;';
+  if (source.split(owner).length !== 2) throw new Error('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
+  const block = owner + '\n' + include;
+  if (source.includes(include)) {
+    if (!source.includes(block) || source.split(include).length !== 2) throw new Error('NGINX_EDGE_WRONG_OWNER');
+    return source;
+  }
+  return source.replace(owner, block);
+}
+
 if (import.meta.main) {
   const path = process.argv[2];
   if (!path) throw new Error('NGINX_WALLET_SITE_PATH_REQUIRED');
   const source = readFileSync(path, 'utf8');
-  const configured = configureWalletNginx(source, join(import.meta.dir, 'nginx-wallet.conf'));
+  const configured = configurePublicEdge(configureWalletNginx(source, join(import.meta.dir, 'nginx-wallet.conf')));
   if (configured !== source) writeFileSync(path, configured);
 }

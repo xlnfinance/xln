@@ -224,6 +224,8 @@ so each command refuses a host that runs the other stack.
 4. Get a certificate for the public host, then install its complete nginx site:
 
    ```bash
+   install -Dm644 scripts/deployment/nginx/edge-zones.conf /etc/nginx/conf.d/00-xln-edge.conf
+   install -Dm644 scripts/deployment/nginx/edge-server.conf /etc/nginx/snippets/xln-edge.conf
    sed 's/MAINNET_HOST/<host>/g' scripts/deployment/nginx/mainnet-site.conf > /etc/nginx/conf.d/xln-mainnet.conf
    nginx -t && systemctl reload nginx
    ```

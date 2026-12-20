@@ -8,13 +8,14 @@ import {
 } from '../p2p/ws-protocol';
 import type { MarketSocket, MarketSubscriptionStack } from './market/subscription-types';
 import type { MarketWireRequest } from './market/wire';
+import { sendRelayPayload } from './admission';
 import {
   forgetRelaySocketRuntimeId,
   isRelaySocketAuthenticated,
   relayRoute,
   type RelayRouterConfig,
 } from './router';
-import { pushDebugEvent, removeClient, type RelaySocketLike, type RelayStore } from './store';
+import { pushDebugEvent, type RelaySocketLike, type RelayStore } from './store';
 
 type SharedRelayFrame =
   | Readonly<{ kind: 'peer'; message: RuntimeWsMessage }>
@@ -38,7 +39,7 @@ const persistedParseIncidentSockets = new Set<RelaySocketLike>();
 
 const trySendSocket = (ws: RelaySocketLike, payload: string | Uint8Array): void => {
   try {
-    ws.send(payload);
+    sendRelayPayload(ws, payload);
   } catch {
     // Peer socket already closing/dropped; caller already logged if needed.
   }
@@ -50,6 +51,22 @@ export const handleSharedRelayMessage = <WS extends RelaySocketLike & MarketSock
   raw: string | Uint8Array | ArrayBuffer,
 ): void => {
   const authenticated = isRelaySocketAuthenticated(ws);
+  const slot = ws.data?.relaySlot;
+  const size = typeof raw === 'string' ? Buffer.byteLength(raw) : raw.byteLength;
+  const release = slot?.take(size, authenticated, typeof raw === 'string');
+  if (release === null) {
+    ws.close?.(1013, 'relay-busy');
+    return;
+  }
+  void routeFrame(options, ws, raw, authenticated).finally(release);
+};
+
+const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
+  options: SharedRelayWsOptions<WS>,
+  ws: WS,
+  raw: string | Uint8Array | ArrayBuffer,
+  authenticated: boolean,
+): Promise<void> => {
   let frame: SharedRelayFrame;
   try {
     frame = options.market
@@ -80,7 +97,7 @@ export const handleSharedRelayMessage = <WS extends RelaySocketLike & MarketSock
     const market = options.market;
     if (!market) return;
     const marketMsg = frame.message;
-    Promise.resolve(market.stack.handleMessage(ws, marketMsg)).catch(error => {
+    return market.stack.handleMessage(ws, marketMsg).catch(error => {
       const reason = errorMessage(error);
       pushDebugEvent(
         options.store,
@@ -90,7 +107,6 @@ export const handleSharedRelayMessage = <WS extends RelaySocketLike & MarketSock
       options.onHandlerError?.('market', { reason, type: marketMsg.type });
       trySendSocket(ws, market.encodeError('Market handler exception'));
     });
-    return;
   }
 
   const routerConfig = options.getRouterConfig();
@@ -100,7 +116,7 @@ export const handleSharedRelayMessage = <WS extends RelaySocketLike & MarketSock
   }
   const peerMsg = frame.message;
   const rawBytes = typeof raw === 'string' ? undefined : toRuntimeWsBytes(raw);
-  Promise.resolve(relayRoute(routerConfig, ws, peerMsg, rawBytes)).catch(error => {
+  return relayRoute(routerConfig, ws, peerMsg, rawBytes).catch(error => {
     const reason = errorMessage(error);
     pushDebugEvent(
       options.store,
@@ -120,9 +136,9 @@ export const cleanupSharedRelaySocket = <WS extends RelaySocketLike & MarketSock
   options: Pick<SharedRelayWsOptions<WS>, 'store' | 'helloChallenges' | 'market'>,
   ws: WS,
 ): string | null => {
+  ws.data?.relaySlot?.release();
   options.helloChallenges.forget(ws);
   persistedParseIncidentSockets.delete(ws);
   options.market?.stack.cleanup(ws);
-  forgetRelaySocketRuntimeId(ws);
-  return removeClient(options.store, ws);
+  return forgetRelaySocketRuntimeId(options.store, ws);
 };

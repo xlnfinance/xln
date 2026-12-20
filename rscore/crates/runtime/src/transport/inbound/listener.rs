@@ -18,7 +18,7 @@ const MIN_HANDSHAKE_WORKERS: usize = 16;
 const MAX_HANDSHAKE_WORKERS: usize = 64;
 const SOCKET_REACTORS: usize = 8;
 const HANDSHAKE_QUEUE: usize = 8_192;
-const MAX_INBOUND_SOCKETS: usize = 16_384;
+pub(super) const MAX_INBOUND_SOCKETS: usize = 16_384;
 const MAX_HANDSHAKE_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
@@ -166,7 +166,8 @@ fn admit(
     budget: &mut HandshakeBudget,
     now: Instant,
 ) -> Result<bool, RuntimeTransportError> {
-    if shared.pending_batches.paused() || !budget.take(now) {
+    // Identity is unknown until the signed hello. Every peer spends this budget.
+    if !budget.take(now) {
         return Ok(false);
     }
     let serial = next_serial(shared)?;
@@ -274,7 +275,7 @@ fn accept_queued(
         let Some(&deadline) = sockets.handshakes.get(&serial) else {
             return Ok(None); // Already expired and counted by the listener.
         };
-        if shared.pending_batches.paused() || Instant::now() >= deadline {
+        if Instant::now() >= deadline {
             sockets.handshakes.remove(&serial);
             sockets.streams.remove(&serial);
             shared

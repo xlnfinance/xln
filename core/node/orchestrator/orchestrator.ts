@@ -56,7 +56,7 @@ import { serveStaticApp } from '../api/server/static-assets';
 import { enforceFaucetPolicy } from '../api/server/faucet/policy';
 import { handleCustomContractsApi } from '../api/server/clause-lab';
 import { handleWatchtowerProxy } from '../api/server/rpc/watchtower-proxy';
-import { withApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../api/server/http-body-limit';
+import { enforceApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../api/server/http-body-limit';
 import { createAssistantProxyFromEnv, resolveAssistantDirectClientIp, resolveAssistantRateClientId } from '../api/server/assistant/proxy';
 import { createHttpDrainTracker, stopServerGracefully } from './graceful-server';
 import { publicAggregatedHealth, resolveSocketPeerAddress } from '../api/server/health/redaction';
@@ -175,6 +175,9 @@ import { nativeH1PeerRoutes } from './process/spawn/native-h1';
 import { createNativeH1Bootstrap } from './bootstrap/native-h1-bootstrap';
 import { createReadinessWaits } from './bootstrap/readiness-waits';
 import { createChildFailureRecords } from './process/supervisor/child-failure-records';
+import { reserveRelayUpgrade, sendRelayPayload } from '../network/relay/admission';
+import { createOrchestratorAdmission } from './server/http-admission';
+import { resolveRequestClientIp } from '../api/server/network/relay-direct';
 import { createOrchestratorRelaySocketHandlers } from './server/relay-socket';
 
 const cli = process.argv.slice(2);
@@ -230,7 +233,7 @@ const resolveRelayUpgradeData = (
   request: Request,
   url: URL,
   peerAddress: string | null,
-): OrchestratorWebSocket['data'] | null =>
+): ReturnType<typeof resolveOrchestratorRelayUpgradeData> =>
   resolveOrchestratorRelayUpgradeData(request, url, peerAddress, relayAudiences);
 const shardJurisdictionsPath = args.attached?.recordPath ?? join(args.dbRoot, 'jurisdictions.json');
 const controlPlaneDir = join(args.dbRoot, '.control-plane');
@@ -286,7 +289,7 @@ const relayHelloChallenges = createHelloChallengeRegistry();
 const routerConfig: RelayRouterConfig = {
   store: relayStore,
   localRuntimeId: 'mesh-relay',
-  send: (ws, data) => ws.send(data),
+  send: sendRelayPayload,
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
   verifyProfile: profile => verifyDuringHubStartup(
     () => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), args.host, profile),
@@ -1699,6 +1702,7 @@ const ensureReset = (): Promise<void> =>
 
 const ensureResetWithOptions = (options: OrchestratorResetOptions): Promise<void> =>
   resetCoordinator.ensure(options);
+const clientIp = (request: Request): string => resolveRequestClientIp(request, resolveSocketPeerAddress(server, request));
 const {
   proxyAnyHubGet,
   proxyAnyHubRequest,
@@ -1706,6 +1710,7 @@ const {
   proxyHubApi,
   proxyRpc,
 } = createOrchestratorProxyHandlers({
+  clientIp,
   host: args.host,
   defaultRpcUrl: args.rpcUrl,
   pollAllHubHealth,
@@ -1713,6 +1718,7 @@ const {
   getHealthyHub: getHealthyHubChild,
 });
 const { handleHubApiRequest, handleHubAccountRequest } = createHubApiRoutes({
+  clientIp,
   host: args.host,
   getHubChildByEntityId,
   pollAllHubHealth,
@@ -1872,21 +1878,36 @@ const handleChildApiRequest = async (
   return handleHubAccountRequest(request, url, headers);
 };
 
+const admitHttp = createOrchestratorAdmission();
 const server = Bun.serve<OrchestratorWebSocket['data']>({
   hostname: args.host,
   port: args.port,
   idleTimeout: 120,
   maxRequestBodySize: WATCHTOWER_PROXY_BODY_MAX_BYTES,
-  fetch: withApiBodyLimit<Bun.Server<OrchestratorWebSocket['data']>>(async (request, serverRef) => {
-    const releaseHttp = httpDrain.begin();
-    try {
+  async fetch(request, serverRef) {
     const url = new URL(request.url);
     const pathname = url.pathname;
-    const operatorAuthorized = isOperatorRequest(
-      request,
-      resolveSocketPeerAddress(serverRef, request),
-      orchestratorOperatorToken,
-    );
+    const peer = resolveSocketPeerAddress(serverRef, request);
+    if (request.method === 'GET' && request.headers.get('upgrade') === 'websocket' && pathname === '/relay') {
+      const slot = reserveRelayUpgrade(relayStore, request, peer);
+      if (slot instanceof Response) return slot;
+      let upgraded = false;
+      try {
+        const data = resolveRelayUpgradeData(request, url, peer);
+        if (!data) return new Response('WebSocket audience not configured', { status: 400 });
+        upgraded = serverRef.upgrade(request, { data: { ...data, relaySlot: slot } });
+        return upgraded ? undefined : new Response('WebSocket upgrade failed', { status: 400 });
+      } finally {
+        if (!upgraded) slot.release();
+      }
+    }
+    const operatorAuthorized = isOperatorRequest(request, peer, orchestratorOperatorToken);
+    const slot = admitHttp(request, url, peer, operatorAuthorized);
+    if (slot instanceof Response) return slot;
+    const releaseHttp = httpDrain.begin();
+    try {
+    const bodyError = await enforceApiBodyLimit(request);
+    if (bodyError) return bodyError;
     const headers = ORCHESTRATOR_JSON_HEADERS;
     const preflightResponse = operatorPreflightResponse(request, url, operatorAuthorized);
     if (preflightResponse) return preflightResponse;
@@ -1904,18 +1925,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const assistantResponse = await assistantProxy.handle(request, pathname, assistantClientId);
     if (assistantResponse) return assistantResponse;
 
-    if (request.headers.get('upgrade') === 'websocket' && pathname === '/relay') {
-      const socketData = resolveRelayUpgradeData(request, url, resolveSocketPeerAddress(serverRef, request));
-      if (!socketData) {
-        return new Response('WebSocket audience not configured', { status: 400 });
-      }
-      const upgraded = serverRef.upgrade(request, {
-        data: socketData,
-      });
-      if (upgraded) return undefined;
-      return new Response('WebSocket upgrade failed', { status: 400 });
-    }
-    if (pathname.startsWith('/api/tron/')) return proxyNativeRest(request, headers, jurisdictionsConfig);
+    if (pathname.startsWith('/api/tron/')) return await proxyNativeRest(request, headers, jurisdictionsConfig);
     const rpcProxyIndex = resolveRpcProxyIndex(pathname);
     if (rpcProxyIndex !== null && request.method === 'POST') {
       return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);
@@ -1962,7 +1972,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     }
 
     if (pathname === '/api/market-cap' && request.method === 'GET') {
-      return handleMarketCapRequest({ url, headers, controller: marketCapController, report: reportMarketCapFailure });
+      return await handleMarketCapRequest({ url, headers, controller: marketCapController, report: reportMarketCapFailure });
     }
 
     const debugResponse = await maybeHandleOrchestratorDebugApi({
@@ -2012,9 +2022,10 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
       headers,
     });
     } finally {
+      slot();
       releaseHttp();
     }
-  }),
+  },
   websocket: createOrchestratorRelaySocketHandlers({
     relayStore,
     relayHelloChallenges,

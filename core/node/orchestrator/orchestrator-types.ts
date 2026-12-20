@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import type { ServerWebSocket } from 'bun';
+import type { RelaySlot } from '../network/relay/admission';
 import type { RuntimeFailureSignal } from '../../protocol/errors/failure-taxonomy';
 import type { RuntimeSecurityIncidentTelemetry } from '../../protocol/errors/security-incident';
 import type { ManagedChild, ManagedIdentity } from './bootstrap/custody-bootstrap';
@@ -42,7 +43,12 @@ export type OrchestratorSocketType = 'relay' | 'market';
 export const resolveOrchestratorSocketType = (protocol: string | null): OrchestratorSocketType =>
   protocol === 'market' ? 'market' : 'relay';
 
-export type OrchestratorWebSocket = ServerWebSocket<{ type: OrchestratorSocketType; clientIp: string; audience: string }>;
+export type OrchestratorWebSocket = ServerWebSocket<{
+  type: OrchestratorSocketType;
+  clientIp: string;
+  audience: string;
+  relaySlot: RelaySlot;
+}>;
 
 type StageTiming = {
   startedAt: number | null;

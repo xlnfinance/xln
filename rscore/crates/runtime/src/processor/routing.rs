@@ -185,6 +185,18 @@ impl EntityRouteTable {
         self.by_entity.keys().map(String::as_str)
     }
 
+    pub(super) fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.by_entity
+            .iter()
+            .map(|(entity, route)| (entity.as_str(), route.runtime_id.as_str()))
+    }
+
+    pub(super) fn runtime_for(&self, entity: &str) -> Option<&str> {
+        self.by_entity
+            .get(entity)
+            .map(|route| route.runtime_id.as_str())
+    }
+
     /// Authenticate the complete batch before any input enters the live writer.
     /// A valid peer session cannot claim another Entity's public signer. The
     /// existing operator-pinned or signed-profile route must bind all three

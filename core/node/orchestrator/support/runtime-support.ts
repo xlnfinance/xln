@@ -44,7 +44,7 @@ export const resolveOrchestratorRelayUpgradeData = (
   url: URL,
   peerAddress: string | null,
   configuredAudiences: ReadonlySet<string>,
-): OrchestratorWebSocket['data'] | null => {
+): Omit<OrchestratorWebSocket['data'], 'relaySlot'> | null => {
   const type = resolveOrchestratorSocketType(url.searchParams.get('protocol'));
   const forwardedProto = isLoopbackPeerAddress(peerAddress)
     ? (request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase() ?? null)

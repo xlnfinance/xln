@@ -1,0 +1,103 @@
+import { expect, test } from 'bun:test';
+import { reserveRelayUpgrade, type RelaySlot } from '../../../node/network/relay/admission';
+import { createRelayStore } from '../../../node/network/relay/store';
+import { MAX_WS_PREAUTH_MESSAGE_BYTES, resolveRuntimeWsMaxMessageBytes } from '../../../node/network/p2p/ws-protocol';
+
+const request = new Request('http://localhost/relay', { headers: { upgrade: 'websocket' } });
+const remote = '192.0.2.1';
+const local = '127.0.0.1';
+const MiB = 1024 * 1024;
+
+const relay = () => {
+  const store = createRelayStore('test-relay');
+  const reserve = (ip = remote, at = 1_000, req = request) => reserveRelayUpgrade(store, req, ip, at);
+  return {
+    connect(...args: Parameters<typeof reserve>): RelaySlot {
+      const slot = reserve(...args);
+      if (slot instanceof Response) throw new Error('Unexpected relay refusal');
+      return slot;
+    },
+    busy(...args: Parameters<typeof reserve>) {
+      const response = reserve(...args);
+      if (!(response instanceof Response)) throw new Error('Expected relay refusal');
+      expect(response.status).toBe(429);
+      expect(response.headers.get('Retry-After')).toBe('1');
+    },
+  };
+};
+
+test('pending HELLO slots expire independently of active connections and upgrade rates', () => {
+  const { connect, busy } = relay();
+  const slots = Array.from({ length: 32 }, () => connect());
+  busy(remote, 2_000);
+  const first = slots[0]!;
+  expect(first.take(MAX_WS_PREAUTH_MESSAGE_BYTES + 1, false, false, 1_001)).toBeNull();
+  first.take(MAX_WS_PREAUTH_MESSAGE_BYTES, false, false, 10_999)?.();
+  expect(first.take(1, false, false, 11_000)).toBeNull();
+  first.release();
+  first.release();
+  connect(remote, 11_000);
+  busy(remote, 11_000);
+  slots[1]!.activate();
+  connect(remote, 11_000);
+  busy(remote, 11_000);
+});
+
+test('public, proxy and direct localhost connections have distinct bounded capacity', () => {
+  const { connect, busy } = relay();
+  for (let i = 1; i <= 16; i++) {
+    for (let j = 0; j < 32; j++) connect('192.0.2.' + i);
+  }
+  busy('192.0.2.17');
+  busy(local, 1_000, new Request(request.url, { headers: { 'x-forwarded-for': remote } }));
+  const burst = Array.from({ length: 5_000 }, () => connect(local));
+  for (const peer of burst) peer.release();
+});
+
+test('an existing session survives both connection ceilings and frees its own slot on close', () => {
+  const { connect, busy } = relay();
+  const first = connect();
+  first.activate();
+  for (let i = 1; i < 128; i++) connect().activate();
+  busy();
+  for (let i = 0; i < 128; i++) connect(remote, 2_000).activate();
+  busy(remote, 3_000);
+  expect(first.take(64, true, false, 3_000)).toBeFunction();
+  first.release();
+  connect(remote, 3_000).release();
+});
+
+test('pending frame limits survive disconnect until admitted work finishes', () => {
+  const { connect } = relay();
+  const peers = Array.from({ length: 64 }, () => connect(local));
+  const held = peers.flatMap(slot => Array.from({ length: 8 }, () => slot.take(1, false, true)));
+  expect(held.every(Boolean)).toBe(true);
+  const other = connect();
+  expect(other.take(1, false, true)).toBeNull();
+  peers[0]!.release();
+  expect(other.take(1, false, true)).toBeNull();
+  expect(other.take(1, true, false)).toBeFunction();
+  held[0]!();
+  expect(other.take(1, false, true)).toBeFunction();
+  expect(peers[1]!.take(1, false, true)).toBeNull();
+});
+
+test('queued bytes block new sends without evicting accepted work, then signal readiness once', () => {
+  const { connect } = relay();
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  const a = connect();
+  const b = connect();
+  const c = connect();
+  expect(a.canSend(full)).toBe(true);
+  a.noteBuffered(full);
+  expect(a.canSend(1)).toBe(false);
+  b.noteBuffered(full);
+  expect(c.canSend(1)).toBe(false);
+  let ready = 0;
+  c.whenWritable(() => { ready++; });
+  a.drain(0);
+  expect(c.canSend(1)).toBe(true);
+  expect(ready).toBe(1);
+  b.release();
+  expect(ready).toBe(1);
+});

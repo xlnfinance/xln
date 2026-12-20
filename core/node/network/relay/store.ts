@@ -29,6 +29,7 @@ import {
 } from '../p2p/gossip/profile-batch';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import type { WebSocketSendResult } from '../websocket-send-result';
+import type { RelayFlow, RelayPool } from './admission';
 import type { EntityMarketCapEntry } from './market/cap/market-cap';
 import {
   computeJurisdictionGossipHash,
@@ -60,9 +61,8 @@ type RelayClient = {
   backpressureStartedAt: number;
 };
 
-export type RelaySocketLike = {
+export type RelaySocketLike = RelayFlow & {
   send(data: string | Uint8Array): WebSocketSendResult;
-  close?(code?: number, reason?: string): unknown;
   terminate?(): unknown;
   readyState?: unknown;
 };
@@ -107,6 +107,7 @@ export type RelayDebugIncident = {
 export type RelayDeliveryResult = DeliveryResult;
 
 export type RelayStore = {
+  admission?: RelayPool;
   serverId: string;
   clients: Map<string, RelayClient>;
   missedRelayTargets: Map<string, Set<string>>;
@@ -688,14 +689,4 @@ export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySo
     backpressureStartedAt: 0,
   });
   return true;
-};
-
-export const removeClient = (store: RelayStore, ws: RelaySocketLike): string | null => {
-  for (const [id, client] of store.clients) {
-    if (client.ws === ws) {
-      store.clients.delete(id);
-      return id;
-    }
-  }
-  return null;
 };

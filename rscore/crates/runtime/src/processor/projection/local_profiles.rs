@@ -6,6 +6,7 @@ use crate::{RuntimeApplyResult, RuntimeEntityKey, RuntimeReplica};
 use num_bigint::BigInt;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use xln_rscore_entity_kernel::KnownAccounts;
 
 pub(super) struct LocalProfilePublication {
     pub identity: ProfileTransportIdentity,
@@ -13,7 +14,11 @@ pub(super) struct LocalProfilePublication {
     pub sessions: InboundSessionTable,
     pub signed: BTreeMap<RuntimeEntityKey, Value>,
 }
-pub(super) type CommittedProfiles = (InboundSessionTable, Vec<Value>);
+pub(super) struct CommittedProfiles {
+    pub sessions: InboundSessionTable,
+    pub profiles: Vec<Value>,
+    pub account_roots: Vec<(RuntimeEntityKey, KnownAccounts)>,
+}
 impl LocalProfilePublication {
     pub fn project(
         &mut self,
@@ -21,12 +26,16 @@ impl LocalProfilePublication {
         keys: Vec<RuntimeEntityKey>,
     ) -> Result<CommittedProfiles, String> {
         let mut profiles = Vec::with_capacity(keys.len());
+        let mut account_roots = Vec::with_capacity(keys.len());
         for key in keys {
             let state = replica
                 .state
                 .e_replicas
                 .get(&key)
                 .ok_or("LOCAL_PROFILE_STATE_MISSING")?;
+            // The persistent membership root includes private Accounts. A
+            // replacement also revokes removed Accounts without scanning them.
+            account_roots.push((key.clone(), state.entity.known_accounts.clone()));
             let live = replica
                 .e_replicas
                 .get_mut(&key)
@@ -62,7 +71,11 @@ impl LocalProfilePublication {
                 profiles.push(profile);
             }
         }
-        Ok((self.sessions.clone(), profiles))
+        Ok(CommittedProfiles {
+            sessions: self.sessions.clone(),
+            profiles,
+            account_roots,
+        })
     }
     pub fn changed(
         &mut self,

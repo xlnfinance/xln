@@ -1,7 +1,98 @@
-//! Transient admission of new TCP sessions only. A peer has no trusted identity here.
+//! Bound every handshake before authentication. Reserve capacity only after verified hello.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use super::{InboundSessionTable, RuntimeTransportError};
+use crate::RuntimeEntityKey;
+use xln_rscore_entity_kernel::KnownAccounts;
+
+/// The route table owns forward bindings. This reverse index only selects
+/// candidates for membership checks against immutable, committed Account roots.
+#[derive(Default)]
+pub(super) struct ReturningPeers {
+    by_runtime: BTreeMap<String, BTreeSet<String>>,
+    accounts: BTreeMap<RuntimeEntityKey, KnownAccounts>,
+}
+
+impl InboundSessionTable {
+    pub(crate) fn seed_returning_peers<'a>(
+        &self,
+        routes: impl Iterator<Item = (&'a str, &'a str)>,
+        accounts: Vec<(RuntimeEntityKey, KnownAccounts)>,
+    ) -> Result<(), RuntimeTransportError> {
+        let mut peers = ReturningPeers::default();
+        peers.accounts.extend(accounts);
+        for (entity, runtime) in routes {
+            peers
+                .by_runtime
+                .entry(runtime.to_owned())
+                .or_default()
+                .insert(entity.to_owned());
+        }
+        *self
+            .returning
+            .write()
+            .map_err(|_| RuntimeTransportError::Config("peer-admission-lock"))? = peers;
+        Ok(())
+    }
+
+    pub(crate) fn update_account_roots(
+        &self,
+        accounts: Vec<(RuntimeEntityKey, KnownAccounts)>,
+    ) -> Result<(), RuntimeTransportError> {
+        if !accounts.is_empty() {
+            self.returning
+                .write()
+                .map_err(|_| RuntimeTransportError::Config("peer-admission-lock"))?
+                .accounts
+                .extend(accounts);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn move_peer_route(
+        &self,
+        entity: String,
+        previous: Option<&str>,
+        runtime: &str,
+    ) -> Result<(), RuntimeTransportError> {
+        let mut peers = self
+            .returning
+            .write()
+            .map_err(|_| RuntimeTransportError::Config("peer-admission-lock"))?;
+        if let Some(old) = previous
+            && let Some(ids) = peers.by_runtime.get_mut(old)
+        {
+            ids.remove(&entity);
+            if ids.is_empty() {
+                peers.by_runtime.remove(old);
+            }
+        }
+        peers
+            .by_runtime
+            .entry(runtime.to_owned())
+            .or_default()
+            .insert(entity);
+        Ok(())
+    }
+
+    pub(super) fn has_local_account(&self, runtime: &str) -> Result<bool, RuntimeTransportError> {
+        let peers = self
+            .returning
+            .read()
+            .map_err(|_| RuntimeTransportError::Config("peer-admission-lock"))?;
+        Ok(peers.by_runtime.get(runtime).is_some_and(|ids| {
+            ids.iter().any(|id| {
+                peers
+                    .accounts
+                    .values()
+                    .any(|accounts| accounts.contains(id))
+            })
+        }))
+    }
+}
 
 /// Keep one atomic count and latch. A peak followed by a partial drain between
 /// accepts must still pause handshakes, even with several concurrent reactors.

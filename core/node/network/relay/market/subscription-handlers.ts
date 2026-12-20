@@ -18,6 +18,7 @@ import type {
   MarketSubscriptionContext,
 } from './subscription-types';
 import { encodeMarketWireMessage, type MarketWireRequest } from './wire';
+import { sendRelayPayload } from '../admission';
 
 const valuesFor = (message: MarketWireRequest): unknown[] => {
   const plural = 'pairs' in message ? message.pairs : undefined;
@@ -78,7 +79,7 @@ const sendSubscriptionAck = (
   id: string,
   subscription: MarketSubscription,
 ): void => {
-  ws.send(encodeMarketWireMessage({
+  sendRelayPayload(ws, encodeMarketWireMessage({
     type: 'ack',
     inReplyTo: id,
     status: 'market_subscribed',
@@ -146,6 +147,7 @@ const handleSubscribe = async <WS extends MarketSocket>(
 
   if (!existing) limiter.add(options.getClientIp(ws));
   subscriptions.set(ws, subscription);
+  ws.data?.relaySlot?.activate();
   ensurePublisher(context);
   sendSubscriptionAck(ws, message.id, subscription);
   const token = Symbol('market-subscribe');
@@ -166,7 +168,7 @@ const handleSubscribe = async <WS extends MarketSocket>(
 };
 
 const sendUnsubscribeAck = (ws: MarketSocket, id: string): void => {
-  ws.send(encodeMarketWireMessage({
+  sendRelayPayload(ws, encodeMarketWireMessage({
     type: 'ack',
     inReplyTo: id,
     status: 'market_unsubscribed',
@@ -216,7 +218,7 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
     const sentAny = await sendSnapshot(context, ws, existing);
     if (context.subscriptions.get(ws) !== existing) return;
     if (!sentAny) sendNoMarketStatus(ws, existing, message.id);
-    ws.send(encodeMarketWireMessage({
+    sendRelayPayload(ws, encodeMarketWireMessage({
       type: 'ack',
       inReplyTo: message.id,
       status: 'market_snapshot_sent',

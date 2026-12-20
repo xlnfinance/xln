@@ -4,7 +4,8 @@ use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
-use tungstenite::protocol::WebSocketConfig;
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tungstenite::stream::MaybeTlsStream;
 
 use super::super::RuntimeTransportError;
@@ -126,7 +127,18 @@ pub(super) fn accept(
     let hello = read_value(&mut socket)?;
     let accepted = accept_hello(&shared, &hello, &challenge, &audience)?;
     super::listener::finish_handshake(&shared, serial)?;
-    let peer_guard = register_peer(&shared, &accepted.peer_runtime_id)?;
+    let peer_guard = match register_peer(&shared, &accepted.peer_runtime_id, SessionSide::Server) {
+        Err(RuntimeTransportError::HubBusy) => {
+            socket
+                .close(Some(CloseFrame {
+                    code: CloseCode::Again,
+                    reason: "hub-busy".into(),
+                }))
+                .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
+            return Err(RuntimeTransportError::HubBusy);
+        }
+        result => result?,
+    };
     // Authenticated: certified Entity frames may now arrive at full size.
     socket.set_config(|config| {
         config.max_message_size = Some(shared.config.max_message_bytes);
@@ -295,14 +307,25 @@ fn accept_hello(
     })
 }
 
-pub(super) fn register_peer(
+fn register_peer(
     shared: &Arc<SharedIngress>,
     peer: &str,
+    side: SessionSide,
 ) -> Result<PeerGuard, RuntimeTransportError> {
     let mut peers = shared
         .active_peers
         .lock()
         .map_err(|_| RuntimeTransportError::Inbound("peer-lock".into()))?;
+    // Reserve the last fifth of inbound sessions for returning peers. Decide
+    // under the registration lock after authentication and before hello_ack.
+    let limit = super::listener::MAX_INBOUND_SOCKETS;
+    if matches!(side, SessionSide::Server)
+        && (peers.len() >= limit
+            || ((peers.len() >= limit - limit / 5 || shared.pending_batches.paused())
+                && !shared.replies.has_local_account(peer)?))
+    {
+        return Err(RuntimeTransportError::HubBusy);
+    }
     if !peers.insert(peer.into()) {
         return Err(RuntimeTransportError::Handshake(format!(
             "duplicate-runtime:{peer}"
@@ -325,7 +348,7 @@ pub(super) fn accept_outgoing(
             "outgoing-ingress-owner".into(),
         ));
     }
-    let peer_guard = register_peer(shared, &session.target_runtime_id)?;
+    let peer_guard = register_peer(shared, &session.target_runtime_id, SessionSide::Client)?;
     tcp_stream(&session.socket)?
         .set_read_timeout(None)
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;

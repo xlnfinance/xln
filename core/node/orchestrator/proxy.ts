@@ -21,6 +21,7 @@ type ProxyEntityHubEndpoint =
   | '/api/external-wallet/snapshot';
 
 type OrchestratorProxyDeps = {
+  clientIp?: (request: Request) => string;
   host: string;
   defaultRpcUrl: string;
   pollAllHubHealth: () => Promise<void>;
@@ -43,7 +44,17 @@ const DEFAULT_RPC_PROXY_TIMEOUT_MS = 5_000;
 const DEFAULT_HUB_API_PROXY_TIMEOUT_MS = 5_000;
 const DEFAULT_HUB_FAUCET_PROXY_TIMEOUT_MS = 30_000;
 const MAX_PUBLIC_HUB_PROXY_BODY_BYTES = 1024 * 1024;
-const PUBLIC_HUB_PROXY_MARKER = { forwarded: 'for=_xln_public_proxy' } as const;
+// Only forward the address selected by the socket owner, never the inbound header chain.
+export const hubProxyHeaders = (request: Request, clientIp?: (request: Request) => string) => ({
+  forwarded: 'for=_xln_public_proxy',
+  'x-forwarded-for': clientIp?.(request) ?? 'unknown',
+  'content-type': request.headers.get('content-type') || 'application/json',
+});
+
+export const hubResponseHeaders = (response: Response) => ({
+  'content-type': response.headers.get('content-type') || 'application/json',
+  ...(response.status === 429 ? { 'retry-after': response.headers.get('retry-after') ?? '1' } : {}),
+});
 // Chain funding is served by the existing TS faucet service. This capability
 // selection never changes Account authority. All three routes also wait for
 // chain confirmation: reserve must not time out as a 5-second generic API call
@@ -158,7 +169,7 @@ const proxyRpc = async (
         status: response.status,
         headers: {
           ...CORS_JSON_HEADERS,
-          'content-type': response.headers.get('content-type') || 'application/json',
+          ...hubResponseHeaders(response),
         },
       });
     } catch (error) {
@@ -234,16 +245,13 @@ const proxyHubApi = async (
       const timeoutMs = readHubApiProxyTimeoutMs(endpoint);
       const { response, text } = await fetchTextWithTimeout(`http://${deps.host}:${child.apiPort}${endpoint}`, {
         method: 'POST',
-        headers: {
-          'content-type': request.headers.get('content-type') || 'application/json',
-          ...PUBLIC_HUB_PROXY_MARKER,
-        },
+        headers: hubProxyHeaders(request, deps.clientIp),
         body: bodyText,
       }, timeoutMs);
       return new Response(text, {
         status: response.status,
         headers: proxyHeaders({
-          'content-type': response.headers.get('content-type') || 'application/json',
+          ...hubResponseHeaders(response),
           'X-XLN-Proxy-Upstream-Ms': String(Date.now() - upstreamStartedAt),
         }),
       });
@@ -333,16 +341,13 @@ const proxyEntityHubApi = async (
       const timeoutMs = readHubApiProxyTimeoutMs(endpoint);
       const { response, text } = await fetchTextWithTimeout(`http://${deps.host}:${child.apiPort}${endpoint}`, {
         method: 'POST',
-        headers: {
-          'content-type': request.headers.get('content-type') || 'application/json',
-          ...PUBLIC_HUB_PROXY_MARKER,
-        },
+        headers: hubProxyHeaders(request, deps.clientIp),
         body: bodyText,
       }, timeoutMs);
       return new Response(text, {
         status: response.status,
         headers: proxyHeaders({
-          'content-type': response.headers.get('content-type') || 'application/json',
+          ...hubResponseHeaders(response),
           'X-XLN-Proxy-Upstream-Ms': String(Date.now() - upstreamStartedAt),
           'X-XLN-Proxy-Routed-By-Entity': routedByEntity ? '1' : '0',
         }),
@@ -398,16 +403,13 @@ const proxyAnyHubGet = async (
     try {
       const { response, text } = await fetchTextWithTimeout(`http://${deps.host}:${child.apiPort}${endpointWithQuery}`, {
         method: 'GET',
-        headers: {
-          'content-type': request.headers.get('content-type') || 'application/json',
-          ...PUBLIC_HUB_PROXY_MARKER,
-        },
+        headers: hubProxyHeaders(request, deps.clientIp),
       }, readHubApiProxyTimeoutMs(endpointWithQuery));
       return new Response(text, {
         status: response.status,
         headers: {
           ...CORS_JSON_HEADERS,
-          'content-type': response.headers.get('content-type') || 'application/json',
+          ...hubResponseHeaders(response),
         },
       });
     } catch (error) {
@@ -465,17 +467,14 @@ const proxyAnyHubRequest = async (
     try {
       const { response, text } = await fetchTextWithTimeout(`http://${deps.host}:${child.apiPort}${endpointWithQuery}`, {
         method: request.method,
-        headers: {
-          'content-type': request.headers.get('content-type') || 'application/json',
-          ...PUBLIC_HUB_PROXY_MARKER,
-        },
+        headers: hubProxyHeaders(request, deps.clientIp),
         ...(bodyText.length > 0 ? { body: bodyText } : {}),
       }, readHubApiProxyTimeoutMs(endpointWithQuery));
       return new Response(text, {
         status: response.status,
         headers: {
           ...CORS_JSON_HEADERS,
-          'content-type': response.headers.get('content-type') || 'application/json',
+          ...hubResponseHeaders(response),
         },
       });
     } catch (error) {

@@ -491,11 +491,14 @@ fn enqueue_gossip(
 }
 
 fn session_failed(shared: &SharedIngress, error: &RuntimeTransportError) {
-    eprintln!("RRS_DIRECT_SESSION_FAILED:{error}");
     shared
         .counters
         .rejected_sessions
         .fetch_add(1, Ordering::Relaxed);
+    if matches!(error, RuntimeTransportError::HubBusy) {
+        return;
+    }
+    eprintln!("RRS_DIRECT_SESSION_FAILED:{error}");
     if let Ok(mut slot) = shared.last_error.lock() {
         *slot = Some(error.to_string());
     }

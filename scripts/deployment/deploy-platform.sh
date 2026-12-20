@@ -856,9 +856,9 @@ PY
     return 1
   fi
 
-  bun "$SCRIPT_DIR/configure-wallet-nginx.ts" "$available"
+  bun "$SCRIPT_DIR/configure-wallet-nginx.ts" "$available" || return 1
 
-  nginx -t
+  nginx -t || return 1
   systemctl reload nginx
 
   local resetdb_headers=""
@@ -1086,116 +1086,6 @@ ensure_production_anvil_memory_restart_disabled() {
 }
 
 ensure_production_direct_hub_ports() {
-  cat > /etc/nginx/conf.d/xln-direct-ports.conf <<'EOF'
-server {
-  listen 8090 ssl http2;
-  server_name xln.finance;
-  ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
-
-  location = /rpc {
-    proxy_pass http://127.0.0.1:18090;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location = /ws {
-    proxy_pass http://127.0.0.1:__H1_DIRECT_UPSTREAM__;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location / { return 404; }
-}
-
-server {
-  listen 8091 ssl http2;
-  server_name xln.finance;
-  ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
-
-  location = /rpc {
-    proxy_pass http://127.0.0.1:18091;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location = /ws {
-    proxy_pass http://127.0.0.1:18091;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location / { return 404; }
-}
-
-server {
-  listen 8092 ssl http2;
-  server_name xln.finance;
-  ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
-
-  location = /rpc {
-    proxy_pass http://127.0.0.1:18092;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location = /ws {
-    proxy_pass http://127.0.0.1:18092;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location / { return 404; }
-}
-
-server {
-  listen 8093 ssl http2;
-  server_name xln.finance;
-  ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
-
-  location = /rpc {
-    proxy_pass http://127.0.0.1:18093;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location = /ws {
-    proxy_pass http://127.0.0.1:18093;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 86400;
-  }
-
-  location / { return 404; }
-}
-EOF
-
   local h1_direct_upstream=18090
   if [[ "${XLN_HLT_ENGINE:-ts}" == "rust" ]]; then
     h1_direct_upstream=${XLN_RSCORE_DIRECT_PORT:-18094}
@@ -1204,13 +1094,16 @@ EOF
     echo "[deploy] invalid native H1 direct port: $h1_direct_upstream" >&2
     return 1
   fi
-  sed -i "s/__H1_DIRECT_UPSTREAM__/${h1_direct_upstream}/" /etc/nginx/conf.d/xln-direct-ports.conf
+  install -Dm644 "$SCRIPT_DIR/nginx/edge-zones.conf" /etc/nginx/conf.d/00-xln-edge.conf || return 1
+  install -Dm644 "$SCRIPT_DIR/nginx/edge-server.conf" /etc/nginx/snippets/xln-edge.conf || return 1
+  sed "s/__H1_DIRECT_UPSTREAM__/${h1_direct_upstream}/" "$SCRIPT_DIR/nginx/direct-ports.conf" \
+    > /etc/nginx/conf.d/xln-direct-ports.conf || return 1
 
   if command -v ufw >/dev/null 2>&1; then
     ufw allow 8090:8093/tcp >/dev/null 2>&1 || true
   fi
 
-  nginx -t
+  nginx -t || return 1
   systemctl reload nginx
 }
 

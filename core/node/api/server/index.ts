@@ -42,6 +42,7 @@ import { resolveSocketPeerAddress } from './health/redaction';
 import { listLocalControlEntities } from './control/entities';
 import { getAccountReplica, getEntityReplicaById } from './entities/lookup';
 import { createRelayStore, pushDebugEvent } from '../../network/relay/store';
+import { reserveRelayUpgrade, sendRelayPayload } from '../../network/relay/admission';
 import { openRelayIncidentJournal } from '../../network/relay/incident-journal';
 import { openClientReportJournal } from '../../network/relay/client-reports';
 import { maybeHandleRelayDebugRequest } from '../../network/relay/debug-http';
@@ -918,9 +919,18 @@ const handleHttpRequest = async (
     const audience = relayAudience ?? requestAudience;
     const peerAddress = resolveSocketPeerAddress(server, req);
     // Never mint an authentication audience from an arbitrary Host header.
-    if (wsType && (wsType === 'rpc' || !!relayAudience)
-      && server.upgrade(req, { data: { type: wsType, clientIp: resolveRequestClientIp(req, peerAddress), audience } })) {
-      return undefined;
+    const clientIp = resolveRequestClientIp(req, peerAddress);
+    if (wsType === 'rpc' && server.upgrade(req, { data: { type: wsType, clientIp, audience } })) return undefined;
+    if (wsType === 'relay' && relayAudience) {
+      const slot = reserveRelayUpgrade(relayStore, req, peerAddress);
+      if (slot instanceof Response) return slot;
+      let upgraded = false;
+      try {
+        upgraded = server.upgrade(req, { data: { type: wsType, clientIp, audience, relaySlot: slot } });
+        if (upgraded) return undefined;
+      } finally {
+        if (!upgraded) slot.release();
+      }
     }
     return new Response('WebSocket upgrade failed', { status: 400 });
   }
@@ -1082,9 +1092,13 @@ const createHttpServer = (options: XlnServerOptions, session: ServerSession) =>
         if (ws.data.type === 'rpc' && session.env) {
           attachRuntimeAdapterTicker(session.env, registerEnvChangeCallback);
         }
-        if (ws.data.type === 'relay') session.relayHelloChallenges.issue(ws, ws.data.audience);
+        if (ws.data.type === 'relay') {
+          ws.data.relaySlot.open(ws);
+          session.relayHelloChallenges.issue(ws, ws.data.audience);
+        }
         pushDebugEvent(relayStore, { event: 'ws_open', details: { wsType: ws.data.type } });
       },
+      drain: ws => ws.data.relaySlot?.drain(ws.getBufferedAmount()),
       message: (ws, message) => {
         serverIdleWatch.noteActivity();
         return handleWebSocketMessage(session, ws, message);
@@ -1474,7 +1488,7 @@ const configureServerRelayRouter = (
   bound.session.routerConfig = {
     store: relayStore,
     localRuntimeId: String(env.runtimeId),
-    send: (ws, data) => ws.send(data),
+    send: sendRelayPayload,
     consumeHelloChallenge: (ws, challenge) => bound.session.relayHelloChallenges.consume(ws, challenge),
     verifyProfile: profile => withRuntimeCommittedRead(env, () => verifyProfileSignature(profile, env)),
     onGossipStore: profile => {

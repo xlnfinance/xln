@@ -39,6 +39,7 @@ export const createOrchestratorRelaySocketHandlers = (
   return {
     maxPayloadLength: resolveRuntimeWsMaxMessageBytes(),
     open(ws) {
+      ws.data.relaySlot.open(ws);
       if (ws.data.type === 'relay') relayHelloChallenges.issue(ws, ws.data.audience);
       pushDebugEvent(relayStore, {
         event: 'ws_open',
@@ -46,6 +47,7 @@ export const createOrchestratorRelaySocketHandlers = (
       }, { persistIncident: false });
     },
     message: (ws, raw) => handleSharedRelayMessage(sharedOptions, ws, raw),
+    drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
     close: ws => {
       cleanupSharedRelaySocket(sharedOptions, ws);
     },
