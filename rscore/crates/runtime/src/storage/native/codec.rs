@@ -221,7 +221,10 @@ fn entity_checkpoint_chunks_require_one_complete_authenticated_value() {
         crate::encode_storage_payload(&canonical).unwrap(),
     )];
     let chunk = |index: u32, bytes: &[u8]| {
-        row([field.as_slice(), &index.to_be_bytes()].concat(), bytes.to_vec())
+        row(
+            [field.as_slice(), &index.to_be_bytes()].concat(),
+            bytes.to_vec(),
+        )
     };
     rows.push(chunk(0, &bytes[..9_999]));
     assert!(validate_checkpoint_rows(&rows).is_err());

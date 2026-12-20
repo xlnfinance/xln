@@ -32,8 +32,10 @@ pub(super) fn uses_generic_bounded_layout(key: &[u8]) -> bool {
 }
 
 pub(super) fn is_dedicated_field_chunk(key: &[u8]) -> bool {
-    matches!((key.first(), key.len()), (Some(0x24), 70) | (Some(0x36), 38))
-        && super::valid_path_key(key)
+    matches!(
+        (key.first(), key.len()),
+        (Some(0x24), 70) | (Some(0x36), 38)
+    ) && super::valid_path_key(key)
 }
 
 fn owner_manifest(key: &[u8], value: &[u8]) -> Result<Option<Manifest>, NativeStorageError> {
