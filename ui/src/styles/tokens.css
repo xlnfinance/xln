@@ -24,23 +24,23 @@
 	--accent-fill: var(--accent);
 }
 
-/* Apple Liquid Glass Light: luminous silver-alabaster canvas with translucent specular panes, forest emerald accent & navy obligations. 0% orange. */
+/* Neutral surfaces keep collateral, exposure and dispute colors distinct. */
 :root,
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg: #eef2f7;
+	--bg: #f6f6f7;
 	--surface: rgba(255, 255, 255, calc(1 - .28 * var(--xln-glass, 1)));
 	--surface-solid: #ffffff;
-	--surface-2: rgba(244, 247, 252, calc(1 - .32 * var(--xln-glass, 1)));
-	--surface-3: rgba(232, 238, 247, calc(1 - .22 * var(--xln-glass, 1)));
-	--line: rgba(15, 23, 42, 0.08);
-	--line-2: rgba(15, 23, 42, 0.14);
+	--surface-2: rgba(246, 246, 247, calc(1 - .32 * var(--xln-glass, 1)));
+	--surface-3: rgba(235, 235, 237, calc(1 - .22 * var(--xln-glass, 1)));
+	--line: rgba(18, 18, 20, 0.08);
+	--line-2: rgba(18, 18, 20, 0.14);
 	--glass-highlight: rgba(255, 255, 255, 0.9);
 	--glass-border: rgba(255, 255, 255, 0.65);
-	--ink: #0b121c;
-	--ink-2: #465466;
-	--ink-3: #6a788b;
-	--display: #070c14;
+	--ink: #151517;
+	--ink-2: #545459;
+	--ink-3: #6b6b70;
+	--display: #0c0c0e;
 	--accent: #0c5c3e;
 	--accent-2: #084730;
 	--accent-dim: rgba(12, 92, 62, 0.11);
@@ -55,7 +55,7 @@
 	--coll-dim: rgba(12, 92, 62, 0.12);
 	--risk: #5b4bb7;
 	--risk-dim: rgba(91, 75, 183, 0.13);
-	--room: rgba(15, 23, 42, 0.11);
+	--room: rgba(18, 18, 20, 0.11);
 	--slate: #64748b;
 	--debt: #1c3557;
 	--debt-dim: rgba(28, 53, 87, 0.11);
@@ -68,33 +68,32 @@
 	--shadow-card:
 		inset 0 1px 0 var(--glass-highlight),
 		0 0 0 1px var(--line),
-		0 8px 24px rgba(15, 23, 42, 0.05);
+		0 8px 24px rgba(18, 18, 20, 0.05);
 	--shadow-lift:
 		inset 0 1px 0 var(--glass-highlight),
 		0 0 0 1px var(--line),
-		0 20px 52px rgba(15, 23, 42, 0.1);
+		0 20px 52px rgba(18, 18, 20, 0.1);
 	--shadow-sheet:
 		inset 0 1px 0 var(--glass-highlight),
-		0 24px 64px rgba(15, 23, 42, 0.18);
-	--fade: #f6f8fc;
+		0 24px 64px rgba(18, 18, 20, 0.18);
+	--fade: #f6f6f7;
 }
 
-/* Apple Liquid Glass Dark: deep obsidian glass canvas with specular rim refraction. 0% orange. */
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #070a10;
-	--surface: rgba(20, 26, 36, calc(1 - .32 * var(--xln-glass, 1)));
-	--surface-solid: #141a24;
-	--surface-2: rgba(28, 36, 49, calc(1 - .36 * var(--xln-glass, 1)));
-	--surface-3: rgba(38, 48, 66, calc(1 - .26 * var(--xln-glass, 1)));
-	--line: rgba(218, 230, 245, 0.095);
-	--line-2: rgba(218, 230, 245, 0.17);
+	--bg: #0d0d0e;
+	--surface: rgba(25, 25, 27, calc(1 - .32 * var(--xln-glass, 1)));
+	--surface-solid: #19191b;
+	--surface-2: rgba(33, 33, 36, calc(1 - .36 * var(--xln-glass, 1)));
+	--surface-3: rgba(44, 44, 47, calc(1 - .26 * var(--xln-glass, 1)));
+	--line: rgba(235, 235, 238, 0.095);
+	--line-2: rgba(235, 235, 238, 0.17);
 	--glass-highlight: rgba(255, 255, 255, 0.14);
 	--glass-border: rgba(255, 255, 255, 0.13);
-	--ink: #eef3f8;
-	--ink-2: #98a7b8;
-	--ink-3: #68788a;
-	--display: #f8fbff;
+	--ink: #f4f4f5;
+	--ink-2: #b6b6bb;
+	--ink-3: #98989e;
+	--display: #fafafa;
 	--accent: #2ba876;
 	--accent-2: #4cc494;
 	--accent-dim: rgba(43, 168, 118, 0.16);
@@ -108,7 +107,7 @@
 	--coll-dim: rgba(30, 143, 97, 0.19);
 	--risk: #9b8cf2;
 	--risk-dim: rgba(155, 140, 242, 0.21);
-	--room: rgba(218, 230, 245, 0.15);
+	--room: rgba(235, 235, 238, 0.15);
 	--slate: #708294;
 	--debt: #6890c4;
 	--debt-dim: rgba(104, 144, 196, 0.18);
@@ -129,7 +128,7 @@
 	--shadow-sheet:
 		inset 0 1px 0 var(--glass-highlight),
 		0 -18px 64px rgba(0, 0, 0, 0.62);
-	--fade: #0c1018;
+	--fade: #0d0d0e;
 }
 
 /* Optional indigo accent preset. */
@@ -232,12 +231,14 @@
 /* ---------- design presets: accent ---------- */
 
 :root[data-accent='mono']:not([data-material='terminal']) {
-	--accent: var(--ink);
+	--accent: var(--display);
 	--accent-2: var(--ink-2);
 	--accent-dim: rgba(128, 128, 128, 0.16);
-	--accent-fill: var(--ink);
+	--accent-fill: var(--display);
 	--credit: var(--ink-2);
 	--btn-ink: var(--bg);
+	--secondary: var(--ink-2);
+	--secondary-dim: var(--line);
 }
 :root[data-accent='brass']:not([data-material='terminal']) {
 	--accent: #9a7a2e;

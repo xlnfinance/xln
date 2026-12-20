@@ -18,13 +18,13 @@ import type { WalletLayoutProps } from '../src/components/Shell';
 
 const dateLabel = () => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
 
-function Masthead({ connected }: { connected: boolean }) {
+function Masthead({ connected, navigation }: { connected: boolean; navigation?: ReactNode }) {
   return <header className="ledger-mast">
-    <Link className="ledger-brand" to="/" aria-label="XLN Ledger home"><Logo size={30} /><b>XLN</b><span>Ledger</span></Link>
-    {connected && <nav aria-label="Wallet navigation">
+    <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
+    {navigation ?? (connected && <nav aria-label="Wallet navigation">
       <NavLink end to="/">Overview</NavLink><NavLink to="/activity">Journal</NavLink>
       <NavLink to="/manage">Accounts</NavLink><NavLink to="/settings" aria-label="Wallet settings"><SlidersHorizontal size={17} /></NavLink>
-    </nav>}
+    </nav>)}
     <time>{dateLabel()}</time>
   </header>;
 }
@@ -48,14 +48,14 @@ export function LedgerEntrance({ children }: { children: ReactNode }) {
   </div>;
 }
 
-export function LedgerLayout({ children, wallet }: WalletLayoutProps) {
+export function LedgerLayout({ children, wallet, navigation }: WalletLayoutProps & { navigation?: ReactNode }) {
   return <div className="ledger-wallet ledger-live">
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
-    <Masthead connected />
+    <Masthead connected navigation={navigation} />
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
-      <div className="ledger-context"><EntitySwitcher name={wallet.name} status={null} /><span>{wallet.jurisdiction || 'Network pending'}</span></div>
+      {!navigation && <div className="ledger-context"><EntitySwitcher name={wallet.name} status={null} /><span>{wallet.jurisdiction || 'Network pending'}</span></div>}
       {children}
-      <footer className="ledger-shell-choice"><ShellSwitcher current="ledger" compact /></footer>
+      <footer className="ledger-shell-choice"><ShellSwitcher compact /></footer>
     </main>
   </div>;
 }
@@ -70,10 +70,6 @@ export function LedgerDashboard() {
   const testWallet = useApp(state => state.vaults.some(vault => vault.id === state.activeVaultId && vault.kind === 'test'));
   const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
   const navigate = useNavigate();
-  const accounts = useMemo(() => wallet.accounts.map(a => a.counterpartyId), [wallet.accounts]);
-  const journal = useMovements(entity, USER_ACTIVITY_TYPES, 80, accounts);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
-  const entries = journal.movements.filter(row => filter === 'All' || row.direction === (filter === 'Received' ? 'in' : 'out')).slice(0, 6);
   const hasFrame = Boolean(wallet.frame?.activeEntity && !wallet.error);
   const assets = wallet.totals.filter(total => total.active);
   return <div className="ledger-dashboard">
@@ -102,6 +98,19 @@ export function LedgerDashboard() {
     {testWallet && typeof chainId === 'number' && VALUELESS_CHAIN_IDS.has(chainId) && (
       <details className="ledger-faucet"><summary>Test funds</summary><TestMoney key={wallet.entityId} wallet={wallet} /></details>
     )}
+    <LedgerJournal key={wallet.entityId} wallet={wallet} />
+  </div>;
+}
+
+export function LedgerJournal({ wallet }: Pick<WalletLayoutProps, 'wallet'>) {
+  const navigate = useNavigate();
+  const accounts = useMemo(() => wallet.accounts.map(a => a.counterpartyId), [wallet.accounts]);
+  const journal = useMovements(wallet.entityId, USER_ACTIVITY_TYPES, 80, accounts);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
+  const entries = journal.movements.filter(row =>
+    !row.technical && (filter === 'All' || row.direction === (filter === 'Received' ? 'in' : 'out'))
+  ).slice(0, 6);
+  return (
     <section className="ledger-journal" aria-labelledby="ledger-journal-title">
       <header><h2 id="ledger-journal-title">Transaction journal</h2><div className="ledger-filters" role="group" aria-label="Filter recent entries">
         {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
@@ -113,5 +122,5 @@ export function LedgerDashboard() {
         )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'No matching entries in this window.' : 'No matching entries yet.'}</p>}
       <Link className="ledger-journal-link" to="/activity">Browse full journal <ArrowRight size={16} /></Link>
     </section>
-  </div>;
+  );
 }

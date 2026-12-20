@@ -721,9 +721,5 @@ export function Gate() {
 }
 
 function GateMark() {
-  return (
-    <div className="rail-mark gate-mark" aria-hidden>
-      <Logo size={26} />
-    </div>
-  );
+  return <Logo className="gate-mark" size={44} />;
 }

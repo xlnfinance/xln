@@ -13,11 +13,10 @@ import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet, type WalletView } from '../runtime/views';
-import { Logo } from './Logo';
+import { LedgerLayout } from '../../ui2/Ledger';
 import { boardDeviceStatus, walletScreen } from './wallet-screen';
 import { EntitySwitcher } from './EntitySwitcher';
 import { isNumbered } from '../runtime/financial/ownership';
-import { ShellSwitcher } from './ShellSwitcher';
 import { NetworkRpc } from './Networks';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
@@ -168,47 +167,32 @@ export function Shell({ children, layout: Layout }: {
 
   return (
     <div
-      className="app jurisdiction-surface"
+      className="app ledger-app jurisdiction-surface"
       data-jurisdiction={
         getJurisdictionBadgeInfo(wallet.jurisdiction, network?.chainId)
           ?.className ?? 'generic'
       }
     >
-      <a className="skip-link" href="#wallet-content">
-        Skip to content
-      </a>
       <Palette />
-      <nav className="rail" aria-label="Primary">
-        <div className="rail-brand" aria-hidden>
-          <span className="rail-mark">
-            <Logo size={17} />
-          </span>
-          <span className="rail-brand-name">xln</span>
-        </div>
-        {NAV.map(item => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={`rail-item${item.match(pathname) ? ' active' : ''}`}
-            data-testid={`nav-${item.label.toLowerCase()}`}
-            aria-label={item.label}
-            title={item.label}
-          >
-            <Icon name={item.icon} size={18} />
-            <span className="rail-label">{item.label}</span>
-          </NavLink>
-        ))}
-        <div className="rail-spacer" />
-        <div className="rail-foot">
-          <ShellSwitcher current="react" compact />
-          <span className="net-badge">{wallet.jurisdiction || 'Connecting…'}</span>
-          <span>Frame #{wallet.frameHeight.toLocaleString('en-US')}</span>
-        </div>
-      </nav>
-
-      <main className="main" id="wallet-content" tabIndex={-1}>
+      <LedgerLayout wallet={wallet} navigation={
+        <nav className="ledger-primary" aria-label="Primary">
+          {NAV.map(item => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={item.match(pathname) ? 'active' : ''}
+              data-testid={`nav-${item.label.toLowerCase()}`}
+              aria-label={item.label}
+              title={item.label}
+            >
+              <Icon name={item.icon} size={18} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+      }>
         {content}
-      </main>
+      </LedgerLayout>
 
       <nav className={`tabbar${FLOW_ROUTES.has(pathname) ? ' flow' : ''}`} aria-label="Primary">
         {NAV.map(item => (

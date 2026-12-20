@@ -88,6 +88,7 @@ export function BalancePanel({
   return (
     <section className="panel wallet-overview" aria-label="Your balance">
       <div className="panel-card">
+        <div className="ledger-engraving" aria-hidden="true" />
         <div className="panel-head-row">
           <div className="panel-token">
             {token ? <TokenIcon tokenId={token.tokenId} size="sm" /> : null}
