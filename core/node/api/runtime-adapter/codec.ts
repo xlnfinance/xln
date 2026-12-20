@@ -1,7 +1,7 @@
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
 import { LIMITS } from '../../../config/constants';
 import {
-  decodeValidatedBinaryPayload,
+  decodeValidatedTransportPayload,
   encodeBinaryPayload,
   XLN_BINARY_MSGPACK_MAGIC,
 } from '../../../protocol/serialization/binary-codec';
@@ -59,7 +59,7 @@ const runtimeAdapterWireCodec: Codec<RuntimeAdapterWireMessage> = {
   encode: (message) => encodeBinaryPayload(validateRuntimeAdapterWireMessage(message)),
   decode: (bytes) => {
     assertRuntimeAdapterMessagePack(bytes);
-    return decodeValidatedBinaryPayload(bytes, validateRuntimeAdapterWireMessage);
+    return decodeValidatedTransportPayload(bytes, validateRuntimeAdapterWireMessage);
   },
 };
 

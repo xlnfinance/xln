@@ -151,10 +151,9 @@ pub fn serve(
                 if bytes.len() > 16 * 1024 * 1024 {
                     return Err("E_BAD_QUERY:message size".into());
                 }
-                let request =
-                    xln_rscore_runtime::decode_storage_payload(&bytes).map_err(|error| {
-                        format!("E_BAD_QUERY:RADAPTER_WIRE_MESSAGEPACK_REQUIRED:{error}")
-                    })?;
+                let request = xln_rscore_runtime::decode_peer_payload(&bytes).map_err(|error| {
+                    format!("E_BAD_QUERY:RADAPTER_WIRE_MESSAGEPACK_REQUIRED:{error}")
+                })?;
                 let id = request["id"]
                     .as_str()
                     .filter(|s| !s.is_empty() && s.len() <= 256)

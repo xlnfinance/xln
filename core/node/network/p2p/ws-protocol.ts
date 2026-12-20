@@ -20,7 +20,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { hmacSha256 } from '../../../protocol/crypto/fast/fast-sha256';
 import {
-  decodeValidatedBinaryPayload,
+  decodeValidatedTransportPayload,
   encodeBinaryPayload,
   packPreorderedBinaryPayload,
   XLN_BINARY_MSGPACK_MAGIC,
@@ -318,7 +318,7 @@ const runtimeWsEnvelopeCodec: Codec<RuntimeWsEnvelope> = {
   encode: (envelope) => encodeBinaryPayload(validateRuntimeWsEnvelope(envelope)),
   decode: (bytes) => {
     assertRuntimeWsMessagePack(bytes);
-    return decodeValidatedBinaryPayload(bytes, validateRuntimeWsEnvelope);
+    return decodeValidatedTransportPayload(bytes, validateRuntimeWsEnvelope);
   },
 };
 

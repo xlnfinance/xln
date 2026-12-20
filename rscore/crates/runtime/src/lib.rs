@@ -116,7 +116,7 @@ pub use recording::{
     RecordingPostStateCheck, RuntimeRecordingError, verify_recording_post_state_hashes,
     verify_wal_post_state_hash,
 };
-pub use storage_msgpack::{StorageMessagePackError, decode_storage_payload};
+pub use storage_msgpack::{StorageMessagePackError, decode_peer_payload, decode_storage_payload};
 pub use tagged_json::{
     TaggedJsonError, canonical_value_from_tagged_json, tagged_json_from_canonical_value,
 };
