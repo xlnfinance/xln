@@ -432,6 +432,108 @@ describe('Depository', () => {
       .map(log => depository.interface.decodeEventLog(fragment, log.data, log.topics));
   }
 
+  // S..T lasts 17 seconds, with different response lengths on the two sides.
+  // A full-duration appointment must still leave each first half to the owner.
+  async function delegatedTiming(startedByLeft: boolean, withPayment = false) {
+    const { depository, clauseEvaluator } = await loadFixture(deployFixture);
+    const [, , tower] = await ethers.getSigners();
+    const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
+    const [starter, owner] = startedByLeft ? [left, right] : [right, left];
+    const key = canonicalAccountKey(left.entityId, right.entityId);
+    const timing = { leftResponseSeconds: 6, rightResponseSeconds: 11 };
+    const initialProofbody = { ...proofBody([0n], [1n]), ...timing };
+    const initialProofbodyHash = proofBodyHash(initialProofbody);
+    const initialHash = await disputeProofHash(depository, key, 1n, initialProofbodyHash, TEST_WATCH_SEED, !startedByLeft);
+    const start = await signDepositoryBatch(depository, starter.entityId, starter.privateKey, emptyBatch({
+      disputeStarts: [{
+        counterentity: owner.entityId, nonce: 1n, proposerIsLeft: !startedByLeft,
+        proofbodyHash: initialProofbodyHash, initialProofbody, watchSeed: TEST_WATCH_SEED,
+        sig: signEntityHash(owner.entityId, initialHash, owner.privateKey),
+        starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+      }],
+    }));
+    await depository.connect(starter.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
+    const { disputeStartTimestamp: started, disputeTimeout: timeout } = await depository._accounts(key);
+    expect(timeout - started).to.equal(17n);
+    const deadline = timeout + 7n;
+    const clauses = withPayment ? [{
+      transformerAddress: await clauseEvaluator.getAddress(),
+      encodedBatch: await clauseEvaluator.encodeBatch({
+        payment: [{
+          deltaIndex: 0n, amount: encodeSignedAmount(1n),
+          revealedUntilTimestamp: deadline, hash: secret('owner-priority'),
+        }],
+        swap: [], pull: [], loans: [],
+      }),
+      allowances: [{ deltaIndex: 0n, leftAllowance: 1n, rightAllowance: 0n }],
+    }] : [];
+    const finalProofbody = { ...proofBody([0n], [1n], clauses), ...timing };
+    const bodyHash = proofBodyHash(finalProofbody);
+    const finalHash = await disputeProofHash(depository, key, 2n, bodyHash, TEST_WATCH_SEED, startedByLeft);
+    const finalization = {
+      counterentity: starter.entityId, initialNonce: 1n, finalNonce: 2n, proposerIsLeft: startedByLeft,
+      initialProofbodyHash, finalProofbody, starterArguments: '0x', otherArguments: '0x',
+      sig: signEntityHash(starter.entityId, finalHash, starter.privateKey), startedByLeft, cooperative: false,
+    };
+    const authorization = await watchtowerCounterDisputeHash(
+      depository, tower.address, owner.entityId, starter.entityId, 2n, bodyHash, 17n, 1n,
+    );
+    const args = [owner.entityId, finalization, 17n, 1n,
+      signEntityHash(owner.entityId, authorization, owner.privateKey)] as const;
+    const delegated = depository.connect(tower).watchtowerCounterDispute;
+    const probe = () => delegated.staticCall(...args);
+    const submit = () => delegated(...args);
+    const closeAsOwner = async () => {
+      const batch = await signDepositoryBatch(depository, owner.entityId, owner.privateKey, emptyBatch({
+        disputeFinalizations: [{ ...finalization, sig: '0x' }],
+      }));
+      return depository.connect(owner.signer).processBatch(batch.entityId, batch.encodedBatch, batch.hankoData, batch.nonce);
+    };
+    return { depository, started, timeout, deadline, probe, submit, closeAsOwner };
+  }
+
+  for (const startedByLeft of [true, false]) {
+    it(`reserves the first half for the owner, starter=${startedByLeft ? 'LEFT' : 'RIGHT'}`, async function () {
+      const { depository, started, timeout, deadline, probe, submit } =
+        await delegatedTiming(startedByLeft, !startedByLeft);
+      await time.increaseTo(Number(started + 8n));
+      await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
+      await time.increaseTo(Number(started + 9n));
+      expect(await probe()).to.equal(true);
+      await time.setNextBlockTimestamp(Number(started + 10n));
+      await expect(submit()).to.emit(depository, 'CounterDisputeRegistered');
+
+      // RIGHT receives 6 of 11 seconds. LEFT receives 3 of 6 after the reveal cutoff.
+      const firstShared = startedByLeft ? timeout + 6n : deadline + 1n + 3n;
+      await time.increaseTo(Number(timeout));
+      await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
+      await time.increaseTo(Number(firstShared - 1n));
+      await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
+      await time.increaseTo(Number(firstShared));
+      expect(await probe()).to.equal(true);
+      await time.setNextBlockTimestamp(Number(firstShared + 1n));
+      await expect(submit()).to.emit(depository, 'WatchtowerCounterDisputeExecuted');
+    });
+  }
+
+  it('lets the owner finalize a selected counter at T while the tower must wait', async function () {
+    const { depository, started, timeout, submit, closeAsOwner } = await delegatedTiming(true);
+    await time.setNextBlockTimestamp(Number(started + 9n));
+    await expect(submit()).to.emit(depository, 'CounterDisputeRegistered');
+    await time.setNextBlockTimestamp(Number(timeout));
+    await expect(closeAsOwner()).to.emit(depository, 'DisputeFinalized');
+  });
+
+  it('does not let the tower skip owner priority by omitting pre-T registration', async function () {
+    const { depository, timeout, probe, submit } = await delegatedTiming(true);
+    await time.increaseTo(Number(timeout));
+    await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
+    await time.increaseTo(Number(timeout + 5n));
+    await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
+    await time.setNextBlockTimestamp(Number(timeout + 6n));
+    await expect(submit()).to.emit(depository, 'WatchtowerCounterDisputeExecuted');
+  });
+
   it('rejects watchtower counter-dispute from the wrong tower or without a newer signed proof', async function () {
     const { depository } = await loadFixture(deployFixture);
     const [, , tower, wrongTower] = await ethers.getSigners();

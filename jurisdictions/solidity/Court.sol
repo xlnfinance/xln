@@ -802,9 +802,18 @@ library Court {
     } else if (!alwaysIncludeResponseWindow) {
       return minFinalizeTime;
     }
-    minFinalizeTime += account.disputeStartedByLeft
-      ? uint256(account.rightResponseSeconds)
-      : uint256(account.leftResponseSeconds);
+    minFinalizeTime += _nonStarterResponseSeconds(account);
+  }
+
+  function _nonStarterResponseSeconds(AccountInfo storage account) private view returns (uint256) {
+    return account.disputeStartedByLeft ? account.rightResponseSeconds : account.leftResponseSeconds;
+  }
+
+  // Reserve the first half for the owner, including any odd second.
+  // A shorter signed appointment narrows the shared tail further.
+  function _requireWatchtowerWindow(uint256 end, uint256 duration, uint256 authorized) private view {
+    uint256 shared = duration / 2;
+    if (block.timestamp < end - (authorized < shared ? authorized : shared)) revert E2();
   }
 
   /// @dev A reveal deadline is a protocol semantic of the immutable canonical
@@ -1347,17 +1356,18 @@ library Court {
     uint256 lastResortWindowSeconds,
     uint256 appointmentSequence,
     bytes memory ownerAuthorizationHanko,
-    address entityRegistry
+    address entityRegistry,
+    address canonicalClauseEvaluator
   ) external returns (bool) {
     bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
     if (params.cooperative || params.sig.length == 0) revert E2();
-    if (
-      lastResortWindowSeconds == 0 ||
-      lastResortWindowSeconds > account.disputeTimeout - account.disputeStartTimestamp ||
-      block.timestamp + lastResortWindowSeconds < account.disputeTimeout
-    ) revert E2();
+    uint256 duration = account.disputeTimeout - account.disputeStartTimestamp;
+    if (lastResortWindowSeconds == 0 || lastResortWindowSeconds > duration) revert E2();
+    if (block.timestamp < account.disputeTimeout) {
+      _requireWatchtowerWindow(account.disputeTimeout, duration, lastResortWindowSeconds);
+    }
     bool ownerIsNonstarter = account.disputeStartedByLeft != (entityId < params.counterentity);
     if (!ownerIsNonstarter) revert E2();
     // Revocation fence: global or per-pair sequence overrides older tower appointments.
@@ -1385,7 +1395,15 @@ library Court {
     (bytes32 recoveredEntity, bool valid) =
       IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(ownerAuthorizationHanko, ownerHash);
     if (!valid || recoveredEntity != entityId) revert E4();
-    if (block.timestamp >= account.disputeTimeout) return false;
+    if (block.timestamp >= account.disputeTimeout) {
+      // Apply the same owner priority even to a reveal-free rescue with
+      // no registered counter. The direct owner's finalization is unchanged.
+      uint256 starterFloor = _starterMinFinalizeTime(
+        account, _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator), true
+      );
+      _requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
+      return false;
+    }
     _registerCounterDisputeValidated(
       _accounts,
       entityId,

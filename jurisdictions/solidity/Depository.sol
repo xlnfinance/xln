@@ -408,7 +408,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       lastResortWindowSeconds,
       appointmentSequence,
       ownerAuthorizationHanko,
-      entityRegistry
+      entityRegistry,
+      clauseEvaluator
     )) {
       return true;
     }

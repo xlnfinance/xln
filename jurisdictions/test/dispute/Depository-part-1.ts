@@ -2889,12 +2889,16 @@ describe('Depository', () => {
         ),
     ).to.be.revertedWithCustomError(depository, 'E2');
 
-    const currentTimestamp = BigInt(await time.latest());
     const timeoutTimestamp = (await depository._accounts(acctKey)).disputeTimeout;
     const lastResortStartTimestamp = timeoutTimestamp - lastResortWindowSeconds;
-    if (lastResortStartTimestamp > currentTimestamp) {
-      await time.increaseTo(Number(lastResortStartTimestamp));
-    }
+    await time.increaseTo(Number(lastResortStartTimestamp - 1n));
+    await expect(depository.connect(tower).watchtowerCounterDispute.staticCall(
+      right.entityId, finalization, lastResortWindowSeconds, appointmentSequence, ownerAuthorization,
+    )).to.be.revertedWithCustomError(depository, 'E2');
+    await time.increaseTo(Number(lastResortStartTimestamp));
+    expect(await depository.connect(tower).watchtowerCounterDispute.staticCall(
+      right.entityId, finalization, lastResortWindowSeconds, appointmentSequence, ownerAuthorization,
+    )).to.equal(true);
 
     const unsafeFinalNonce = 9_007_199_254_740_991n;
     const unsafeFinalHash = await disputeProofHash(
@@ -2925,17 +2929,9 @@ describe('Depository', () => {
       unsafeOwnerAuthHash,
       right.privateKey,
     );
-    await expect(
-      depository
-        .connect(tower)
-        .watchtowerCounterDispute(
-          right.entityId,
-          unsafeFinalization,
-          lastResortWindowSeconds,
-          appointmentSequence,
-          unsafeOwnerAuthorization,
-        ),
-    ).to.be.revertedWithCustomError(depository, 'E10');
+    await expect(depository.connect(tower).watchtowerCounterDispute(
+      right.entityId, unsafeFinalization, lastResortWindowSeconds, appointmentSequence, unsafeOwnerAuthorization,
+    )).to.be.revertedWithCustomError(depository, 'E10');
 
     await expect(
       depository
@@ -2952,21 +2948,16 @@ describe('Depository', () => {
       .withArgs(right.entityId, left.entityId, finalNonce, true, finalProofbodyHash,
         abi.encode([PROOF_BODY_ABI], [finalProofbody]));
 
-    // The tower may lock the newer signed branch during the last-resort
-    // window, but the same finalization barrier T applies to everyone. A
-    // second submission at T executes the already-selected proof.
-    await time.increaseTo(Number(timeoutTimestamp));
-    await expect(
-      depository
-        .connect(tower)
-        .watchtowerCounterDispute(
-          right.entityId,
-          unsafeFinalization,
-          lastResortWindowSeconds,
-          appointmentSequence,
-          unsafeOwnerAuthorization,
-        ),
-    ).to.be.revertedWithCustomError(depository, 'E10');
+    // A 16-second appointment is narrower than half this 50-second response.
+    const towerStart = timeoutTimestamp + 50n - lastResortWindowSeconds;
+    await time.increaseTo(Number(towerStart - 1n));
+    await expect(depository.connect(tower).watchtowerCounterDispute.staticCall(
+      right.entityId, finalization, lastResortWindowSeconds, appointmentSequence, ownerAuthorization,
+    )).to.be.revertedWithCustomError(depository, 'E2');
+    await time.setNextBlockTimestamp(Number(towerStart));
+    await expect(depository.connect(tower).watchtowerCounterDispute(
+      right.entityId, unsafeFinalization, lastResortWindowSeconds, appointmentSequence, unsafeOwnerAuthorization,
+    )).to.be.revertedWithCustomError(depository, 'E10');
     await expect(
       depository
         .connect(tower)

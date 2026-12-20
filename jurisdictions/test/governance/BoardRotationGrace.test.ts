@@ -667,7 +667,10 @@ describe('EntityRegistry board rotation grace', function () {
       1n,
     );
 
-    await expect(depository.connect(newSigner).watchtowerCounterDispute(
+    // Only the final two seconds of this five-second dispute are shared.
+    const timeout = (await depository._accounts(accountKey)).disputeTimeout;
+    await time.increaseTo(Number(timeout - 2n));
+    await expect(depository.connect(newSigner).watchtowerCounterDispute.staticCall(
       entityId,
       finalization,
       disputeDelay,
@@ -684,8 +687,7 @@ describe('EntityRegistry board rotation grace', function () {
     )).to.emit(depository, 'CounterDisputeRegistered')
       .withArgs(entityId, counterentity, finalNonce, finalProposerIsLeft, finalProofbodyHash, '0x');
 
-    const timeout = (await depository._accounts(accountKey)).disputeTimeout;
-    await time.increaseTo(Number(timeout));
+    await time.setNextBlockTimestamp(Number(timeout + 2n));
     await expect(depository.connect(newSigner).watchtowerCounterDispute(
       entityId,
       finalization,

@@ -77,6 +77,10 @@ contract DisputeEventBodyTest is XlnFixture {
     assertEq(encoded, abi.encode(newer));
     assertEq(keccak256(encoded), hash);
     vm.warp(block.timestamp + 10);
+    vm.expectRevert(E2.selector);
+    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
+    // The appointment covers only the last ten of the fifty response seconds.
+    vm.warp(block.timestamp + 40);
     vm.recordLogs();
     assertTrue(dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner));
     logs = vm.getRecordedLogs();
@@ -159,9 +163,15 @@ contract DisputeEventBodyTest is XlnFixture {
       address(this), entity[1], entity[0], 3, newerHash, 10, 1
     ));
 
-    // Skip pre-T registration and arrive directly at T (disputeCounterProofbodyHash == 0):
-    // Depository must keep params.sig intact so post-T counter-dispute succeeds.
+    // Skipping registration cannot shorten owner priority. The later
+    // reveal-free rescue still needs the intact counterparty signature.
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
+    vm.expectRevert(E2.selector);
+    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
+    vm.warp(block.timestamp + 39);
+    vm.expectRevert(E2.selector);
+    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
+    vm.warp(block.timestamp + 1);
     assertTrue(dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner));
     // Active dispute is cleared: a repeat call reverts E5 (no active dispute).
     vm.expectRevert(IDepositoryDelegateErrorAbi.E5.selector);

@@ -198,6 +198,24 @@ describe('XLNC Foundation authority', function () {
     expect(await d.gov.proposalNonce()).to.equal(0n);
   });
 
+  it('issues challenges only for a pending set and blocks at or after its notice boundary', async function () {
+    const d = await setup();
+    const { gov } = d;
+    await queue(d, grow([d], 4));
+    const { afterBlock } = await gov.pending();
+    await networkHelpers.mine(Number(afterBlock) - (await networkHelpers.time.latestBlock()) + 1, { interval: 30 });
+    // Both blocks are recent and finalized. Only the second belongs to the handover window.
+    for (const server of [false, true]) {
+      await expect(gov.challenge(afterBlock - 1n, server)).to.be.revertedWithCustomError(gov, 'BadWindow');
+      expect(await gov.challenge(afterBlock, server)).not.to.equal(ethers.ZeroHash);
+    }
+    const expiry = await time();
+    await (await gov.withdraw(expiry, sign(await gov.withdrawHash(expiry)))).wait();
+    // The very same recent block no longer identifies a pending set.
+    await expect(gov.challenge(afterBlock, false)).to.be.revertedWithCustomError(gov, 'BadWindow');
+    await expect(gov.challenge(afterBlock, true)).to.be.revertedWithCustomError(gov, 'BadWindow');
+  });
+
   it('rejects stale Boards, withdrawn sets and stale readiness receipts', async function () {
     const d = await setup();
     const next = grow([d], 4);

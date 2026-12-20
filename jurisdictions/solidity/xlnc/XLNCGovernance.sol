@@ -143,6 +143,7 @@ contract XLNCGovernance {
   /// @dev Both roles sign separate EIP-191 challenges referencing one recent
   /// finalized block. This proves key possession, not independent hosting.
   function challenge(uint256 height, bool server) public view returns (bytes32) {
+    if (pending.digest == 0 || height < pending.afterBlock) revert BadWindow();
     if (height == 0 || height >= block.number || block.number - height > 32) revert BadWindow();
     return keccak256(abi.encode(pending.digest, height, blockhash(height), server));
   }

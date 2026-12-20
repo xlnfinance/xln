@@ -2954,7 +2954,7 @@
     }
   },
   "immutableReferences": {
-    "26383": [
+    "26456": [
       {
         "length": 32,
         "start": 7862
@@ -2966,5 +2966,5 @@
     ]
   },
   "inputSourceName": "project/solidity/EntityRegistry.sol",
-  "buildInfoId": "solc-0_8_37-465662ab8bef63d2eba137a455322af8651ec423"
+  "buildInfoId": "solc-0_8_37-81bf3b10f126a18b6aefbd8182705df1fda4612d"
 }
