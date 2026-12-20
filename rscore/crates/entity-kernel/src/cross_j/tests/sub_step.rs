@@ -430,6 +430,59 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
 }
 
 #[test]
+fn a_self_trade_after_a_fill_closes_the_cross_taker_remainder() {
+    // TS passes `expectedLifecycleReject` as cancelTakerRemainder; the remainder must not rest again.
+    let (_, maker) = partial_route();
+    let mut double = maker.clone();
+    for name in ["source", "target"] {
+        let mut leg = field(&double, name).unwrap().clone();
+        let amount = bigint(&leg, "amount").unwrap() * BigInt::from(2);
+        set(&mut leg, "amount", CanonicalValue::BigInt(amount)).unwrap();
+        set(&mut double, name, leg).unwrap();
+    }
+    // The taker's own ask on the same venue: only its id and owner differ from the maker's.
+    let taker_entity = "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
+    let mut own_ask = maker.clone();
+    let mut source = field(&own_ask, "source").unwrap().clone();
+    set(&mut source, "entityId", string(taker_entity)).unwrap();
+    for (name, value) in [
+        ("orderId", string("own-ask")),
+        ("makerEntityId", string(taker_entity)),
+        ("source", source),
+    ] {
+        set(&mut own_ask, name, value).unwrap();
+    }
+    let routes = [maker, own_ask, reciprocal(&double, "taker", 1)];
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let deltas = (1..)
+        .zip(routes)
+        .map(|(created_height, route)| {
+            let (account_id, mut offer) = cross_jurisdiction_working_offer(&route).unwrap();
+            offer.created_height = created_height;
+            crate::swapbook::SameJOutputDelta::Upsert {
+                account_id,
+                offer: Box::new(offer),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (_, fills) = match_deltas(&mut owner, &deltas);
+    let outcome = fills.iter().map(|fill| {
+        (
+            text(&fill.data, "orderId"),
+            canonical_bool(&fill.data, "cancelRemainder"),
+        )
+    });
+    assert_eq!(
+        outcome.collect::<Vec<_>>(),
+        [(Some("order-1"), false), (Some("taker"), true)]
+    );
+}
+
+#[test]
 fn a_cancel_keeps_the_position_of_its_offer_behind_an_earlier_trade() {
     let (_, ask) = partial_route();
     let (mut dust, _) = partial_route();

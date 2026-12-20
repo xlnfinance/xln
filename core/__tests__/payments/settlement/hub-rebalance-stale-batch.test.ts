@@ -299,9 +299,18 @@ test('amount priority funds a later larger request first when one token reserve 
   expect(state.accounts.get(smallUserId)?.shadow.rebalance.submittedAtByToken.has(tokenId)).toBe(false);
 });
 
+// [transfers in the draft, amount of each, recovered batch, request, deposit, executes, broadcast]
 test.each([
-  [48, 1n, 1, 1], [49, 1n, 1, 0], [50, 1n, 0, 0], [1, 900n, 0, 1],
-])('beside %s transfers of %s in the draft, scheduled work takes only what is free', async (queued, spent, funded, executed) => {
+  [48, 1n, false, true, 400n, 1, true],
+  [49, 1n, false, true, 400n, 0, true],
+  [50, 1n, false, true, 0n, 0, true],
+  [50, 1n, false, false, 0n, 0, false],
+  [1, 900n, false, true, 100n, 1, true],
+  [1, 1_000n, false, true, 0n, 1, true],
+  [0, 0n, true, true, 0n, 1, true],
+])('beside %s transfers of %s in the draft (recovered %s, request %s) the hub deposits %s', async (
+  queued, spent, recovered, request, deposit, executed, broadcast,
+) => {
   const requesterId = `0x${'f5'.repeat(32)}`;
   const readyId = `0x${'f6'.repeat(32)}`;
   const requester = makeAccount(entityId, requesterId, jurisdiction);
@@ -325,7 +334,9 @@ test.each([
   for (let index = 0; index < queued; index += 1) {
     batchAddReserveToReserve(state.jBatchState, `0x${'77'.repeat(32)}`, 1, spent);
   }
-  state.accounts = state.accounts.updated(requesterId, requester).updated(readyId, ready);
+  // It leaves first and may spend the same reserve, so nothing is drafted beside it.
+  if (recovered) state.jBatchState.recoveryBatches = [{ ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: `0x${'77'.repeat(32)}`, tokenId: 1, amount: 900n }] }];
+  state.accounts = request ? state.accounts.updated(requesterId, requester).updated(readyId, ready) : state.accounts;
   openWritableEntityAccounts(state);
   state.crontabState = initCrontab();
   for (const task of state.crontabState.tasks.values()) task.lastRun = 0;
@@ -337,10 +348,11 @@ test.each([
   });
 
   const count = (type: string): number => outputs.flatMap(output => output.entityTxs ?? []).filter(tx => tx.type === type).length;
-  expect(state.jBatchState?.batch.reserveToCollateral.length).toBe(funded);
-  expect(state.accounts.get(requesterId)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(funded > 0);
+  const pairs = state.jBatchState?.batch.reserveToCollateral.flatMap(operation => operation.pairs) ?? [];
+  expect(pairs).toEqual(deposit > 0n ? [{ entity: requesterId, amount: deposit }] : []);
+  if (request) expect(state.accounts.get(requesterId)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(deposit > 0n);
   expect(count('settle_execute')).toBe(executed);
-  expect(count('j_broadcast'), 'a full draft leaves too, or the request would wait for ever').toBe(1);
+  expect(count('j_broadcast'), 'work that found no room needs the draft to leave').toBe(broadcast ? 1 : 0);
 });
 
 test('a paid old-terms request is fulfilled after the hub increases its current fees', async () => {
