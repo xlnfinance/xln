@@ -14,7 +14,7 @@ const explanations: Array<[string, string]> = [
   ['TOWER_BUNDLE_NOT_FOUND', 'No encrypted backup was found on this tower. Check the tower address or import your saved backup.'],
   ['WALLET_OPEN_IN_OTHER_TAB', 'This wallet is open in another tab. Click Continue to switch it here.'],
   ['STORAGE_SCHEMA_MISMATCH', 'The wallet data saved on this device was written by another version of the wallet. Open it with that version, or restore it from a backup.'],
-  ['DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY', 'The network at this address was replaced, so the wallet data saved on this device no longer matches it. Make sure you have a backup before you reset the local data.'],
+  ['DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY', 'This wallet belongs to another network. Back it up before resetting.'],
   ['BACKUP_TOWER_UNREACHABLE', 'The backup tower did not answer. Check its address, or save a backup file instead.'],
   ['WATCHTOWER_PROXY_FAILED', 'The backup tower did not answer. Check its address, or save a backup file instead.'],
   ['TOWER_RECEIPT_', 'The tower did not confirm this backup, so it does not count. Try again, or save a backup file instead.'],

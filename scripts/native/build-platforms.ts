@@ -6,12 +6,14 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	unlinkSync,
 	writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
@@ -629,12 +631,24 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 	];
 }
 
-function desktopLaunchCommand(artifact: NativeArtifact | null): [string, string[], string] {
-	if (artifact?.status === 'built' && artifact.path && process.platform === 'darwin') {
-		const executable = path.join(artifact.path, 'Contents/MacOS/Electron');
-		if (existsSync(executable)) return [executable, [], ROOT];
+export function desktopExecutable(appPath: string): string {
+	const executable = path.join(appPath, 'Contents/MacOS/Electron');
+	if (!existsSync(executable)) throw new Error(`DESKTOP_EXECUTABLE_MISSING:${executable}`);
+	return executable;
+}
+
+// Smoke the actual distribution, including extraction, before publishing the ZIP.
+function smokeDesktopArchive(archive: string, appName: string): void {
+	const unpacked = mkdtempSync(path.join(tmpdir(), 'xln-desktop-smoke-'));
+	try {
+		run('ditto', ['-x', '-k', archive, unpacked], ROOT);
+		const app = path.join(unpacked, appName);
+		run('codesign', ['--verify', '--deep', '--strict', app], ROOT);
+		run('xcrun', ['stapler', 'validate', app], ROOT);
+		run(desktopExecutable(app), [], unpacked, { ...process.env, XLN_ELECTRON_SMOKE: '1' });
+	} finally {
+		rmSync(unpacked, { recursive: true, force: true });
 	}
-	return ['bunx', ['electron', 'native/desktop/main.cjs'], ROOT];
 }
 
 // A stale or standalone React build can load the wrong Runtime or request
@@ -670,12 +684,17 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	artifacts.push(...packageArtifacts);
 	console.log('\nDesktop shell ready: native/desktop/main.cjs');
 	if (flags.has('--open') || flags.has('--smoke')) {
-		const appArtifact = packageArtifacts.find(artifact => artifact.kind === 'mac-app' || artifact.kind === 'mac-local-app') || null;
-		const [command, commandArgs, cwd] = desktopLaunchCommand(appArtifact);
-		run(command, commandArgs, cwd, {
-			...process.env,
-			...(flags.has('--smoke') ? { XLN_ELECTRON_SMOKE: '1' } : {}),
-		});
+		const app = packageArtifacts.find(artifact => artifact.kind === (local ? 'mac-local-app' : 'mac-app'))?.path;
+		if ((local || flags.has('--package')) && !app) throw new Error('DESKTOP_APP_MISSING');
+		if (flags.has('--package') && flags.has('--smoke')) {
+			const zip = packageArtifacts.find(artifact => artifact.kind === 'mac-zip')?.path;
+			if (!zip || !app) throw new Error('DESKTOP_ARCHIVE_MISSING');
+			smokeDesktopArchive(zip, path.basename(app));
+		} else {
+			const env = flags.has('--smoke') ? { ...process.env, XLN_ELECTRON_SMOKE: '1' } : process.env;
+			if (app) run(desktopExecutable(app), [], ROOT, env);
+			else run('bunx', ['electron', 'native/desktop/main.cjs'], ROOT, env);
+		}
 	}
 	if (packageArtifacts.length === 0) {
 		artifacts.push({ target: 'desktop', kind: 'electron-shell', status: 'synced', path: main });

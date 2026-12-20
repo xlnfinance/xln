@@ -76,7 +76,8 @@ export function Gate() {
     setDiscoveryError(null);
     // Warm runtime.js immediately in parallel with discovery.
     warmXLN();
-    void discover().then(result => {
+    const probe = discoveryAttempt === 0 && discoveryRef.current ? discoveryRef.current.result : discover();
+    void probe.then(result => {
       if (!alive) return;
       setStack(result.stack);
       setDiscoveryError(result.error);
@@ -575,29 +576,32 @@ export function Gate() {
             </button>
           </div>
         )}
-        <p
-          className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
-          data-testid="gate-stack"
-          data-state={discoveryError ? 'error' : stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
-        >
-          {discoveryError
-            ? 'Network discovery failed.'
-            : stack === undefined
+        {discoveryError ? (
+          <div data-testid="gate-stack" data-state="error">
+            <DiscoveryError
+              error={discoveryError}
+              onRetry={() => {
+                setError(null);
+                setDiscoveryAttempt(attempt => attempt + 1);
+              }}
+              onFailure={setDiscoveryError}
+            />
+          </div>
+        ) : (
+          <p
+            className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
+            data-testid="gate-stack"
+            data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
+          >
+            {stack === undefined
               ? 'Looking for a network at this address…'
               : stack
                 ? `${stack.jurisdiction.name} · Connected`
                 : 'No xln network at this address. Open the wallet from a running stack.'}
-        </p>
+          </p>
+        )}
 
-        {discoveryError ? (
-          <DiscoveryError
-            error={discoveryError}
-            onRetry={() => setDiscoveryAttempt(attempt => attempt + 1)}
-            onFailure={setDiscoveryError}
-          />
-        ) : null}
-
-        {error ? (
+        {error && error !== discoveryError ? (
           <div className="gate-error" role="alert">
             <ErrorText message={error} />
           </div>

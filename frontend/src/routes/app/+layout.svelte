@@ -25,7 +25,7 @@
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
   import { timeOperations } from '#lib/stores/timeStore.ts';
   import { activeRuntime, vaultOperations } from '#lib/stores/vault/vaultStore.ts';
-  import { isDisposableLocalTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
+  import { isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
   import { resetEverything, resetRetiredTestnetState } from '#lib/utils/control/resetEverything.ts';
   import { parseStorageSchemaMismatch } from '#lib/utils/recovery/storageSchemaRecovery.ts';
   import {
@@ -330,7 +330,7 @@
 
   function readStoredDeployEphemeral(): boolean {
     if (!browser) return false;
-    return localStorage.getItem(DEPLOY_EPHEMERAL_KEY) === '1';
+    return isStoredTestnet(readStoredDeployVersion(), localStorage.getItem(DEPLOY_EPHEMERAL_KEY));
   }
 
   function persistDeployVersion(version: string, ephemeralTestnet: boolean): void {

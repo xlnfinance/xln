@@ -1,5 +1,5 @@
 import { clearRetiredTestnetState } from '../../../frontend/src/lib/utils/control/resetBrowserData';
-import { isDisposableLocalTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
+import { isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
 
 const DEPLOY_VERSION_KEY = 'xln-deploy-version';
 const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
@@ -43,7 +43,7 @@ const applyDeployVersionState = async (
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
 
   const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
-  const storedEphemeral = storage.getItem(DEPLOY_EPHEMERAL_KEY) === '1';
+  const storedEphemeral = isStoredTestnet(storedVersion, storage.getItem(DEPLOY_EPHEMERAL_KEY));
   const action = resolveDeployVersionAction(
     storedVersion,
     current.version,

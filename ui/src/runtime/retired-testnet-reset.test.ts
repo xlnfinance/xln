@@ -50,6 +50,39 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(storage.getItem('xln-deploy-ephemeral')).toBe('1');
   });
 
+  test('recognizes a retired public simulation by its saved chain fingerprints even without a flag', async () => {
+    const before = 'v1-11155111_6a7436afee21.31337_f259e8f54187.31338_b9e864ab448b';
+    const after = 'v1-11155111_6a7436afee21.31337_c259e8f54187.31338_b9e864ab448b';
+    const storage = makeMemoryStorage({ 'xln-deploy-version': before, 'xln-ui-vaults': 'saved' });
+    let cleared = 0;
+    const check = (deployVersion: string) => reconcileRetiredTestnetPayload(
+      { deployVersion, ephemeralTestnet: true }, PUBLIC,
+      { storage, clearRetiredState: async () => { cleared += 1; } },
+    );
+    expect((await check(before)).resetPerformed).toBe(false);
+    expect((await check(after)).resetPerformed).toBe(true);
+    expect((await check(after)).resetPerformed).toBe(false);
+    expect(cleared).toBe(1);
+    expect(storage.getItem('xln-ui-vaults')).toBe('saved');
+    expect(storage.getItem('xln-deploy-version')).toBe(after);
+  });
+
+  test('never infers permission from mixed, unrecognised or incomplete chain fingerprints', async () => {
+    const current = { deployVersion: 'v1-31337_c259e8f54187', ephemeralTestnet: true };
+    for (const previous of [
+      'v1-1_6a7436afee21.31337_f259e8f54187',
+      'v1-31337_f259e8f54187.99999999_6a7436afee21',
+      'v1-31337_f259',
+      'v1-31337_f259e8f54187.',
+    ]) {
+      const storage = makeMemoryStorage({ 'xln-deploy-version': previous });
+      await expect(reconcileRetiredTestnetPayload(current, PUBLIC, {
+        storage, clearRetiredState: async () => { throw new Error('unexpected reset'); },
+      })).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+      expect(storage.getItem('xln-deploy-version')).toBe(previous);
+    }
+  });
+
   test('never auto-resets real-funds deployments when deployVersion changes or new payload flips ephemeralTestnet', async () => {
     const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0' });
     let cleared = 0;
