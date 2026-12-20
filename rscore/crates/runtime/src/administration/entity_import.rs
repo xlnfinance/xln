@@ -239,7 +239,7 @@ pub(crate) fn apply(
             .saturating_sub(1);
         if let Some(name) = data["profileName"]
             .as_str()
-            .map(str::trim)
+            .map(xln_rscore_protocol::trim_ecmascript)
             .filter(|name| !name.is_empty())
         {
             entity.profile.name = name.into();

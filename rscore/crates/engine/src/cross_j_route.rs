@@ -8,7 +8,7 @@ use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
-use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS};
+use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS, trim_ecmascript};
 
 // TS cross-j/deadlines.ts: 1 hour (3600s) protocol safety margin covering
 // L1 congestion, finality, observation, inclusion, clock skew, and offline signing.
@@ -132,7 +132,23 @@ fn number(value: u64, name: &'static str) -> Result<CanonicalValue, String> {
 }
 
 fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
+    trim_ecmascript(value).to_ascii_lowercase()
+}
+
+/// TS `toEntityId`: an Entity id is exactly `0x` and 64 lowercase hex digits.
+/// A padded or upper-case id is refused, never repaired.
+fn entity_id(value: Option<&str>) -> Result<Token, String> {
+    let value = value.unwrap_or_default();
+    let canonical = value.strip_prefix("0x").is_some_and(|digits| {
+        digits.len() == 64
+            && digits
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    });
+    if !canonical {
+        return Err(format!("ENTITY_ID_INVALID:{value}"));
+    }
+    Ok(Token::String(value.to_string()))
 }
 
 /// TS canonical liquid tokens (orderbook policy).
@@ -167,7 +183,7 @@ pub fn signed_u256(value: &BigInt, name: &'static str) -> Result<U256, String> {
 }
 
 pub fn parse_stack(value: &str) -> Result<(u64, String), String> {
-    let normalized = value.trim().to_ascii_lowercase();
+    let normalized = normalized(value);
     let mut parts = normalized.split(':').map(str::to_string);
     let prefix = parts.next().unwrap_or_default();
     let chain = parts.next().unwrap_or_default();
@@ -372,23 +388,23 @@ pub fn route_hash(route: &CanonicalValue) -> Result<String, String> {
     let raw = |value: Option<&str>| Token::String(value.unwrap_or_default().to_string());
     let tokens = vec![
         raw(text(route, "orderId")),
-        s(text(route, "bookOwnerEntityId")),
+        entity_id(text(route, "bookOwnerEntityId"))?,
         raw(text(route, "venueId")),
-        s(text(route, "makerEntityId")),
-        s(text(route, "hubEntityId")),
+        entity_id(text(route, "makerEntityId"))?,
+        entity_id(text(route, "hubEntityId"))?,
         s(text(route, "sourceSignerId")),
         s(text(route, "sourceHubSignerId")),
         s(text(route, "targetHubSignerId")),
         s(text(route, "targetSignerId")),
         s(text(route, "bookHubSignerId")),
         s(text(source, "jurisdiction")),
-        s(text(source, "entityId")),
-        s(text(source, "counterpartyEntityId")),
+        entity_id(text(source, "entityId"))?,
+        entity_id(text(source, "counterpartyEntityId"))?,
         Token::Uint(U256::from(source_token)),
         Token::Uint(positive_u256(&source_amount, "SOURCE_AMOUNT")?),
         s(text(target, "jurisdiction")),
-        s(text(target, "entityId")),
-        s(text(target, "counterpartyEntityId")),
+        entity_id(text(target, "entityId"))?,
+        entity_id(text(target, "counterpartyEntityId"))?,
         Token::Uint(U256::from(target_token)),
         Token::Uint(positive_u256(&target_amount, "TARGET_AMOUNT")?),
         Token::Bool(field(route, "priceTicks").is_some()),
@@ -426,17 +442,15 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
     let mut canonical = route.clone();
     let (default_book_owner, default_venue) = canonical_book_and_venue(&canonical)?;
     let book_owner = text(&canonical, "bookOwnerEntityId")
-        .map(normalized)
         .filter(|value| !value.is_empty())
-        .unwrap_or(default_book_owner);
+        .map_or(default_book_owner, str::to_string);
     let venue = text(&canonical, "venueId")
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or(default_venue);
     let hub = text(&canonical, "hubEntityId")
-        .map(normalized)
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| book_owner.clone());
+        .map_or_else(|| book_owner.clone(), str::to_string);
     set(&mut canonical, "bookOwnerEntityId", string(book_owner))?;
     set(&mut canonical, "venueId", string(venue))?;
     set(&mut canonical, "hubEntityId", string(hub))?;

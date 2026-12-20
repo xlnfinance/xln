@@ -86,3 +86,18 @@ test('explicit malformed domain addresses cannot hash as absent authorization', 
     }
   }
 });
+
+test('a route is refused when the text its hash commits has outer white space', () => {
+  // A hub stored such a route trimmed, so its next hash differed and stopped the Runtime.
+  const supplied = { ...route(), venueId: 'venue', bookHubSignerId: 'book', routeHash: HASH };
+  expect(() => assertCrossJurisdictionSwapRoute(supplied, 'TEST_ROUTE')).not.toThrow();
+  for (const field of [
+    'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'venueId', 'sourceSignerId',
+    'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'bookHubSignerId',
+  ] as const) {
+    for (const padded of [` ${supplied[field]}`, `${supplied[field]}\uFEFF`]) {
+      expect(() => assertCrossJurisdictionSwapRoute({ ...supplied, [field]: padded }, 'TEST_ROUTE'))
+        .toThrow(`TEST_ROUTE_${field}`);
+    }
+  }
+});

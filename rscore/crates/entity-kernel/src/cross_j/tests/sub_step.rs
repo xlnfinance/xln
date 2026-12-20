@@ -48,8 +48,16 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     let mut source = field(ask, "target").unwrap().clone();
     let mut target = field(ask, "source").unwrap().clone();
     for (leg, entity, counterparty) in [
-        (&mut source, "target-user", "target-hub"),
-        (&mut target, "source-hub", "source-user"),
+        (
+            &mut source,
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        ),
+        (
+            &mut target,
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+        ),
     ] {
         let amount = bigint(leg, "amount").unwrap() / BigInt::from(divisor);
         set(leg, "entityId", string(entity)).unwrap();
@@ -58,7 +66,10 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     }
     for (name, value) in [
         ("orderId", string(id)),
-        ("makerEntityId", string("target-user")),
+        (
+            "makerEntityId",
+            string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+        ),
         ("source", source),
         ("target", target),
         ("sourceSignerId", string("target-user-signer")),
@@ -212,7 +223,10 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
         remove(&mut full, key).unwrap();
     }
     set(&mut full, "status", string("resting")).unwrap();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
@@ -226,7 +240,9 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
         commit_fills(&mut owner, fills);
         let source = owner.cross_jurisdiction_swaps.as_ref().unwrap();
         let admission = owner.cross_jurisdiction_book_admissions.as_ref().unwrap();
-        let row = admission.get("source-user:order-1").unwrap();
+        let row = admission
+            .get("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2:order-1")
+            .unwrap();
         for route in [source.get("order-1").unwrap(), field(row, "route").unwrap()] {
             assert_eq!(unsigned(route, "fillSeq"), Some(seq));
             assert_eq!(unsigned(route, "cumulativeFillRatio"), Some(ratio));
@@ -277,7 +293,10 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
     let (ask, remaining) = partial_route();
     let tiny = reciprocal(&remaining, "tiny", 100_000);
     let next = reciprocal(&remaining, "next", 1);
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let tiny_effects = match_routes(&mut owner, vec![tiny]);
@@ -287,7 +306,10 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
         "the exact maker price advances both ladder routes"
     );
     commit_fills(&mut owner, tiny_effects);
-    let key = ("source-user".to_string(), "order-1".to_string());
+    let key = (
+        "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".to_string(),
+        "order-1".to_string(),
+    );
     assert!(
         !owner
             .orderbook
@@ -358,7 +380,10 @@ fn cross_j_sub_step_unmatchable_dust_preserves_ratio_and_cancels() {
 fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
     let (_, ask) = partial_route();
     let bid = reciprocal(&ask, "maker", 1);
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![bid]).is_empty());
     let fills = match_routes(&mut owner, vec![ask]);
@@ -372,7 +397,10 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
 #[test]
 fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
     let (ask, remaining) = partial_route();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let fills = match_routes(
@@ -431,7 +459,10 @@ fn cross_j_cancel_defaults_only_absent_execution_totals_to_claims() {
 #[test]
 fn cross_j_sub_step_cancel_preserves_prior_claims_and_retires_the_book() {
     let (ask, remaining) = partial_route();
-    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![ask]).is_empty());
     let fills = match_routes(&mut owner, vec![reciprocal(&remaining, "tiny", 100_000)]);
@@ -494,7 +525,10 @@ fn cross_j_live_usdt_usdc_partial_fill_keeps_the_committed_remainder() {
     set(&mut maker, "target", target).unwrap();
     let taker = reciprocal(&maker, "take-50", 204);
     let second_taker = reciprocal(&maker, "take-another-50", 204);
-    let mut owner = EntityStateSlice::empty("target-hub", 2_000);
+    let mut owner = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        2_000,
+    );
     owner.orderbook = Some(crate::OrderbookState::empty(10_000));
     assert!(match_routes(&mut owner, vec![maker]).is_empty());
     let fills = match_routes(&mut owner, vec![taker]);

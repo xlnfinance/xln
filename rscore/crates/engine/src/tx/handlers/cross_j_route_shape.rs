@@ -7,7 +7,7 @@ mod objects;
 mod primitives;
 
 use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
-use primitives::{bigint, get, integer, literal, shape, string};
+use primitives::{bigint, get, integer, literal, shape, string, unpadded};
 const REQUIRED: &[&str] = &[
     "orderId",
     "makerEntityId",
@@ -61,7 +61,8 @@ const OPTIONAL: &[&str] = &[
     "error",
     "memo",
 ];
-const STRINGS: &[&str] = &[
+/// The route hash commits these as written, but a stored route trims them.
+const IDENTITIES: &[&str] = &[
     "orderId",
     "makerEntityId",
     "hubEntityId",
@@ -73,8 +74,6 @@ const STRINGS: &[&str] = &[
     "targetHubSignerId",
     "targetSignerId",
     "bookHubSignerId",
-    "error",
-    "memo",
 ];
 const INTEGERS: &[&str] = &[
     "createdAt",
@@ -106,7 +105,12 @@ const BIGINTS: &[&str] = &[
 pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let code = "CROSS_J_SWAP_OFFER_ROUTE";
     let fields = shape(Some(value), REQUIRED, OPTIONAL, code)?;
-    for key in STRINGS {
+    for key in IDENTITIES {
+        if let Some(value) = get(fields, key) {
+            unpadded(value, &format!("{code}_{key}"))?;
+        }
+    }
+    for key in ["error", "memo"] {
         if let Some(value) = get(fields, key) {
             string(Some(value), &format!("{code}_{key}"))?;
         }

@@ -339,3 +339,117 @@ fn malformed_domain_addresses_cannot_hash_as_absent_authorization() {
         }
     }
 }
+
+/// TS `toEntityId` refuses an Entity id that is not exactly `0x` and 64 lowercase hex digits.
+/// Repairing one here would commit a route the other engine answers as invalid.
+#[test]
+fn route_entity_ids_are_refused_unless_already_canonical() {
+    let id = format!("0x{}", "ab".repeat(32));
+    let with = |leg: Option<&str>, name: &str, value: &str| {
+        let mut supplied = route(None);
+        let CanonicalValue::Object(fields) = &mut supplied else {
+            panic!("route")
+        };
+        let mut fields = fields;
+        if let Some(leg) = leg {
+            let (_, CanonicalValue::Object(inner)) =
+                fields.iter_mut().find(|(key, _)| key == leg).expect("leg")
+            else {
+                panic!("leg")
+            };
+            fields = inner;
+        }
+        fields.retain(|(key, _)| key != name);
+        fields.push((name.into(), string(value)));
+        xln_rscore_engine::cross_j_route::canonical_route(&supplied)
+    };
+    for (leg, name) in [
+        (None, "makerEntityId"),
+        (None, "hubEntityId"),
+        (None, "bookOwnerEntityId"),
+        (Some("source"), "entityId"),
+        (Some("source"), "counterpartyEntityId"),
+        (Some("target"), "entityId"),
+        (Some("target"), "counterpartyEntityId"),
+    ] {
+        with(leg, name, &id).expect("canonical id");
+        for value in [
+            format!("\u{feff}{id}"),
+            format!(" {id}"),
+            format!("{id} "),
+            id.to_uppercase().replace("0X", "0x"),
+            id[..64].to_string(),
+        ] {
+            assert_eq!(
+                with(leg, name, &value),
+                Err(format!("ENTITY_ID_INVALID:{value}")),
+                "{leg:?}.{name}"
+            );
+        }
+    }
+}
+
+/// The route hash commits this text as written, but a stored route trims it. Same cases as
+/// `cross-j-domain-parity.test.ts`.
+#[test]
+fn padded_route_identities_are_refused_at_the_boundary() {
+    let with = |name: &str, value: &str| {
+        let mut supplied = route(None);
+        let CanonicalValue::Object(fields) = &mut supplied else {
+            panic!("route")
+        };
+        fields.retain(|(key, _)| key != name);
+        fields.push((name.into(), string(value)));
+        xln_rscore_engine::cross_j_route::require_route_shape(&supplied)
+    };
+    for name in [
+        "orderId",
+        "makerEntityId",
+        "hubEntityId",
+        "routeHash",
+        "venueId",
+        "sourceSignerId",
+        "sourceHubSignerId",
+        "targetHubSignerId",
+        "targetSignerId",
+        "bookHubSignerId",
+    ] {
+        assert_eq!(with(name, "value"), Ok(()));
+        // U+0085 is not ECMAScript white space: TypeScript keeps it, so it is not padding.
+        assert_eq!(with(name, "value\u{85}"), Ok(()));
+        for padded in [" value", "value\u{feff}"] {
+            assert_eq!(
+                with(name, padded),
+                Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{name}"))
+            );
+        }
+    }
+}
+
+/// TypeScript trims U+FEFF from a jurisdiction and keeps U+0085, which then is no stack.
+#[test]
+fn route_jurisdictions_trim_the_ecmascript_set() {
+    let hash = |prefix: &str| {
+        let mut supplied = route(None);
+        let CanonicalValue::Object(fields) = &mut supplied else {
+            panic!("route")
+        };
+        let (_, CanonicalValue::Object(target)) =
+            fields.iter_mut().find(|(key, _)| key == "target").unwrap()
+        else {
+            panic!("target")
+        };
+        let (_, CanonicalValue::String(jurisdiction)) = target
+            .iter_mut()
+            .find(|(key, _)| key == "jurisdiction")
+            .unwrap()
+        else {
+            panic!("jurisdiction")
+        };
+        jurisdiction.insert_str(0, prefix);
+        let canonical = xln_rscore_engine::cross_j_route::canonical_route(&supplied)?;
+        xln_rscore_engine::cross_j_route::route_hash(&canonical)
+    };
+    assert_eq!(hash("\u{feff}"), hash(""));
+    assert!(hash("\u{85}").is_err());
+}

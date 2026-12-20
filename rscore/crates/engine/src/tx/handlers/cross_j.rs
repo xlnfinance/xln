@@ -1040,6 +1040,7 @@ mod tests {
         // The Account layer admits only the canonical route (TS parity).
         let mut route = crate::cross_j_route::canonical_route(&object(vec![
             ("orderId", text("order-1")),
+            ("makerEntityId", text(source_payer.as_hex())),
             ("expiresAt", number(EXPIRY_MS).expect("expiry")),
             ("source", source),
             ("target", target),

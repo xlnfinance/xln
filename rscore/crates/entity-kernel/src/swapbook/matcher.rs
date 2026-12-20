@@ -3349,14 +3349,27 @@ mod tests {
         };
         let s = |v: &str| CanonicalValue::String(v.into());
         let n = |v: u64| CanonicalValue::Number(CanonicalNumber::try_from_u64(v).unwrap());
-        let mut offer = resting_ask("account-a", "cross-1", 2, 18, 25_000_000, 1);
+        let mut offer = resting_ask(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            "cross-1",
+            2,
+            18,
+            25_000_000,
+            1,
+        );
         offer.give_amount = BigInt::from(40_000_000_000_000_000_u64);
         offer.want_amount = BigInt::from(100_000_000_u64);
         offer.min_net_receive = offer.want_amount.clone();
         offer.cross_jurisdiction = Some(obj(vec![
             ("orderId", s("cross-1")),
-            ("makerEntityId", s("account-a")),
-            ("hubEntityId", s("hub")),
+            (
+                "makerEntityId",
+                s("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+            ),
+            (
+                "hubEntityId",
+                s("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
+            ),
             (
                 "source",
                 obj(vec![
@@ -3364,8 +3377,14 @@ mod tests {
                         "jurisdiction",
                         s("stack:1:0x1111111111111111111111111111111111111111"),
                     ),
-                    ("entityId", s("account-a")),
-                    ("counterpartyEntityId", s("hub")),
+                    (
+                        "entityId",
+                        s("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        s("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
+                    ),
                     ("tokenId", n(2)),
                     ("amount", CanonicalValue::BigInt(offer.give_amount.clone())),
                 ]),
@@ -3377,8 +3396,14 @@ mod tests {
                         "jurisdiction",
                         s("stack:2:0x2222222222222222222222222222222222222222"),
                     ),
-                    ("entityId", s("target-hub")),
-                    ("counterpartyEntityId", s("target-user")),
+                    (
+                        "entityId",
+                        s("0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        s("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+                    ),
                     ("tokenId", n(1)),
                     ("amount", CanonicalValue::BigInt(offer.want_amount.clone())),
                 ]),
@@ -3414,8 +3439,15 @@ mod tests {
                 obj(vec![("pullId", s("target-pull")), ("deadline", n(7_261))]),
             ),
         ]));
-        let materialized = materialize_committed("account-a", &offer).expect("materialize");
-        let key = ("account-a".to_string(), "cross-1".to_string());
+        let materialized = materialize_committed(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            &offer,
+        )
+        .expect("materialize");
+        let key = (
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".to_string(),
+            "cross-1".to_string(),
+        );
         let offers = BTreeMap::from([(key.clone(), offer.clone())]);
         let order = BookOrder {
             order_id: materialized.order_id.clone(),
@@ -3452,16 +3484,20 @@ mod tests {
 
         let mut state = OrderbookState::empty(20_000);
         let mut debits = super::super::OrderbookDebits::default();
-        debits
-            .pending
-            .insert(("account-a".to_string(), offer.want_token_id));
-        let deltas = [upsert("account-a", &offer)];
+        debits.pending.insert((
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".to_string(),
+            offer.want_token_id,
+        ));
+        let deltas = [upsert(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            &offer,
+        )];
         let pending_capacity = test_capacity(&state, &deltas);
         let mut prepared = prepare_orderbook_outputs(
             &mut state,
             &deltas,
             &DeterministicContext::hlt_default(),
-            "hub",
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
             None,
             None,
             &pending_capacity,
@@ -3471,13 +3507,15 @@ mod tests {
         .expect("prepare pending cross-j");
         assert!(prepared.take_jobs()[0].overrides.is_empty());
 
-        debits.inactive.insert("account-a".to_string());
+        debits.inactive.insert(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".to_string(),
+        );
         let inactive_capacity = test_capacity(&state, &deltas);
         let mut prepared_inactive = prepare_orderbook_outputs(
             &mut state,
             &deltas,
             &DeterministicContext::hlt_default(),
-            "hub",
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
             None,
             None,
             &inactive_capacity,

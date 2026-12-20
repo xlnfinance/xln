@@ -28,6 +28,7 @@ use sha3::{Digest as _, Keccak256};
 use xln_rscore_engine::cross_j_route::canonical_market_assets;
 use xln_rscore_engine::{AccountTx, HashLadderRevealRegisteredEvent};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
+pub(crate) use xln_rscore_protocol::trim_ecmascript;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_canonical_consensus_bytes};
 
 use crate::{
@@ -419,18 +420,6 @@ struct HashLadderProof {
     nibble_bases: [[u8; 32]; 4],
     full_hash: [u8; 32],
     partial_root: [u8; 32],
-}
-
-// ECMAScript WhiteSpace + LineTerminator, exactly as TS String.trim().
-// Rust includes U+0085 and excludes U+FEFF; either difference forks commitments.
-pub(crate) fn trim_ecmascript(text: &str) -> &str {
-    text.trim_matches(|c| {
-        matches!(c,
-            '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' |
-            '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
-            '\u{205f}' | '\u{3000}' | '\u{feff}'
-        )
-    })
 }
 
 fn hash_ladder_proof(runtime_seed: &str, route_hash: &str) -> HashLadderProof {
@@ -5957,7 +5946,10 @@ mod tests {
 
     #[test]
     fn opening_account_ids_read_nothing_without_committed_routes() {
-        let state = EntityStateSlice::empty("source-hub", 1);
+        let state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         assert_eq!(
             cross_j_opening_account_ids(&state).expect("empty projection"),
             Vec::<String>::new()
@@ -5966,7 +5958,10 @@ mod tests {
 
     #[test]
     fn opening_account_ids_ignore_unmaterialized_intent_without_pulls() {
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         collection(&mut state.cross_jurisdiction_swaps)
             .insert("order-1".into(), route("intent", false))
             .expect("intent");
@@ -6028,8 +6023,14 @@ mod tests {
 
     fn source_clock_views() -> BTreeMap<String, crate::local_financial::LocalAccountFinancialView> {
         BTreeMap::from([
-            ("source-user".into(), source_clock_view(3600, 86400)),
-            ("source-hub".into(), source_clock_view(3600, 86400)),
+            (
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+                source_clock_view(3600, 86400),
+            ),
+            (
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
+                source_clock_view(3600, 86400),
+            ),
         ])
     }
 
@@ -6057,8 +6058,14 @@ mod tests {
     fn route(status: &str, pulls: bool) -> CanonicalValue {
         let mut route = obj(vec![
             ("orderId", string("order-1")),
-            ("makerEntityId", string("source-user")),
-            ("hubEntityId", string("source-hub")),
+            (
+                "makerEntityId",
+                string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+            ),
+            (
+                "hubEntityId",
+                string("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
+            ),
             (
                 "source",
                 obj(vec![
@@ -6066,8 +6073,18 @@ mod tests {
                         "jurisdiction",
                         string("stack:1:0x1111111111111111111111111111111111111111"),
                     ),
-                    ("entityId", string("source-user")),
-                    ("counterpartyEntityId", string("source-hub")),
+                    (
+                        "entityId",
+                        string(
+                            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                        ),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        string(
+                            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                        ),
+                    ),
                     (
                         "tokenId",
                         number(2, EntityTxKind::PrepareCrossJurisdictionSwap, "TOKEN").unwrap(),
@@ -6085,8 +6102,18 @@ mod tests {
                         "jurisdiction",
                         string("stack:2:0x2222222222222222222222222222222222222222"),
                     ),
-                    ("entityId", string("target-hub")),
-                    ("counterpartyEntityId", string("target-user")),
+                    (
+                        "entityId",
+                        string(
+                            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                        ),
+                    ),
+                    (
+                        "counterpartyEntityId",
+                        string(
+                            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                        ),
+                    ),
                     (
                         "tokenId",
                         number(1, EntityTxKind::PrepareCrossJurisdictionSwap, "TOKEN").unwrap(),
@@ -6318,24 +6345,37 @@ mod tests {
         let ask = canonical_route(&ask_raw, kind).expect("canonical resting ask route");
         let mut bid_raw = ask_raw.clone();
         let mut bid_source = field(&ask_raw, "target").unwrap().clone();
-        set(&mut bid_source, "entityId", string("target-user")).unwrap();
+        set(
+            &mut bid_source,
+            "entityId",
+            string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+        )
+        .unwrap();
         set(
             &mut bid_source,
             "counterpartyEntityId",
-            string("target-hub"),
+            string("0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"),
         )
         .unwrap();
         let mut bid_target = field(&ask_raw, "source").unwrap().clone();
-        set(&mut bid_target, "entityId", string("source-hub")).unwrap();
+        set(
+            &mut bid_target,
+            "entityId",
+            string("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"),
+        )
+        .unwrap();
         set(
             &mut bid_target,
             "counterpartyEntityId",
-            string("source-user"),
+            string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
         )
         .unwrap();
         for (name, value) in [
             ("orderId", string("order-2")),
-            ("makerEntityId", string("target-user")),
+            (
+                "makerEntityId",
+                string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+            ),
             ("source", bid_source),
             ("target", bid_target),
             ("sourceSignerId", string("target-user-signer")),
@@ -6348,9 +6388,19 @@ mod tests {
         let bid = canonical_route(&bid_raw, kind).expect("canonical reciprocal bid route");
         let mut tail_raw = ask_raw;
         set(&mut tail_raw, "orderId", string("order-3")).unwrap();
-        set(&mut tail_raw, "makerEntityId", string("zz-tail-user")).unwrap();
+        set(
+            &mut tail_raw,
+            "makerEntityId",
+            string("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        )
+        .unwrap();
         let mut tail_source = field(&tail_raw, "source").unwrap().clone();
-        set(&mut tail_source, "entityId", string("zz-tail-user")).unwrap();
+        set(
+            &mut tail_source,
+            "entityId",
+            string("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        )
+        .unwrap();
         set(&mut tail_raw, "source", tail_source).unwrap();
         let tail = canonical_route(&tail_raw, kind).expect("canonical later resting route");
         let context = crate::DeterministicContext::hlt_default();
@@ -6359,7 +6409,7 @@ mod tests {
                 book,
                 deltas,
                 &context,
-                "source-hub",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
                 None,
                 None,
                 &Default::default(),
@@ -6376,7 +6426,10 @@ mod tests {
                 validate_orderbook_outputs(prepared, results).expect("validate canonical matcher");
             install_orderbook_outputs(book, validated)
         };
-        let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+        let mut owner = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
         owner.orderbook = Some(crate::OrderbookState::empty(10_000));
         let first = apply_admit(&mut owner, &tx(kind, ask)).expect("admit resting ask");
         let first_effects =
@@ -6457,7 +6510,10 @@ mod tests {
 
     #[test]
     fn cross_j_r4_h44_source_hub_prepare_events_follow_accepted_intent_order() {
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         let order_ids = ["order-3", "order-1", "order-2"];
         let txs = order_ids.map(|order_id| {
             let mut intent = route("intent", false);
@@ -6487,12 +6543,10 @@ mod tests {
             }),
         );
         assert_eq!(result.outputs.len(), order_ids.len());
-        assert!(
-            result
-                .outputs
-                .iter()
-                .all(|output| { output.entity_id == "source-hub" && output.entity_txs.is_empty() })
-        );
+        assert!(result.outputs.iter().all(|output| {
+            output.entity_id == "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+                && output.entity_txs.is_empty()
+        }));
         let root = state.cross_jurisdiction_swaps.as_ref().unwrap().root_hash();
         let duplicate = apply_cross_jurisdiction_entity_txs(
             &mut state,
@@ -6515,7 +6569,10 @@ mod tests {
 
     #[test]
     fn source_user_authorization_is_radix_owned_and_routes_prepare() {
-        let mut state = EntityStateSlice::empty("source-user", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            1,
+        );
         let result = apply_cross_jurisdiction_entity_txs(
             &mut state,
             &source_clock_views(),
@@ -6539,7 +6596,10 @@ mod tests {
                 .is_some()
         );
         assert_eq!(result.outputs.len(), 1);
-        assert_eq!(result.outputs[0].entity_id, "source-hub");
+        assert_eq!(
+            result.outputs[0].entity_id,
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+        );
         assert!(matches!(
             result.outputs[0].entity_txs.as_slice(),
             [LocalEntityOutputTx::Projected(projected)]
@@ -6549,17 +6609,28 @@ mod tests {
 
     #[test]
     fn force_sibling_dispute_targets_local_leg_and_rejects_observed_local_leg() {
-        let mut state = EntityStateSlice::empty("source-user", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            1,
+        );
         collection(&mut state.cross_jurisdiction_swaps)
             .insert("order-1".into(), route("resting", true))
             .expect("route");
         assert_eq!(
-            force_sibling_dispute_counterparty(&state, "order-1", "target-user")
-                .expect("sibling counterparty"),
-            "source-hub"
+            force_sibling_dispute_counterparty(
+                &state,
+                "order-1",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"
+            )
+            .expect("sibling counterparty"),
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
         );
-        let error = force_sibling_dispute_counterparty(&state, "order-1", "source-hub")
-            .expect_err("observed local leg must fail");
+        let error = force_sibling_dispute_counterparty(
+            &state,
+            "order-1",
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        )
+        .expect_err("observed local leg must fail");
         assert!(error.to_string().contains("OBSERVED_LEG_INVALID"));
     }
 
@@ -6572,8 +6643,13 @@ mod tests {
         .expect("canonical route");
         let proof =
             build_close_proof(&stored, "0x", EntityTxKind::CrossPullClose).expect("close proof");
-        let mut state = EntityStateSlice::empty("source-hub", 2_000);
-        state.known_accounts.insert("source-user".into());
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
+        state
+            .known_accounts
+            .insert("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into());
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), stored.clone())])
                 .expect("routes"),
@@ -6581,7 +6657,10 @@ mod tests {
         let close = CanonicalEntityTx::from_frame_projection(
             EntityTxKind::CrossPullClose,
             obj(vec![
-                ("counterpartyEntityId", string("source-user")),
+                (
+                    "counterpartyEntityId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
                 ("pullId", string("source-pull")),
                 ("binary", string("0x")),
                 ("proof", proof.clone()),
@@ -6604,7 +6683,7 @@ mod tests {
         assert!(matches!(
             result.proposal_work.as_slice(),
             [AccountProposalWork { account_id, txs }]
-                if account_id == "source-user"
+                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
                     && matches!(txs.as_slice(), [AccountTx::CrossPullClose { .. }])
         ));
         stored = state
@@ -6624,10 +6703,18 @@ mod tests {
             match value {
                 CanonicalValue::String(text) => {
                     let byte = match text.as_str() {
-                        "source-hub" => "11",
-                        "source-user" => "22",
-                        "target-hub" => "33",
-                        "target-user" => "44",
+                        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1" => {
+                            "11"
+                        }
+                        "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2" => {
+                            "22"
+                        }
+                        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3" => {
+                            "33"
+                        }
+                        "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4" => {
+                            "44"
+                        }
                         _ => return,
                     };
                     *text = format!("0x{}", byte.repeat(32));
@@ -6663,13 +6750,19 @@ mod tests {
     fn cross_j_r6_h68_absent_book_order_reports_not_present() {
         let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
         let canonical = canonical_route(&route("settled", true), kind).expect("route");
-        let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+        let mut owner = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
         owner.orderbook = Some(crate::swapbook::OrderbookState::empty(10_000));
         let removal = CanonicalEntityTx::from_frame_projection(
             kind,
             obj(vec![
                 ("orderId", string("order-1")),
-                ("sourceEntityId", string("source-user")),
+                (
+                    "sourceEntityId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
                 ("route", canonical),
                 ("reason", string("settled")),
             ]),
@@ -6680,7 +6773,7 @@ mod tests {
         assert!(matches!(
             result.orderbook_deltas.as_slice(),
             [SameJOutputDelta::Remove { account_id, offer_id }]
-                if account_id == "source-user" && offer_id == "order-1"
+                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2" && offer_id == "order-1"
         ));
         assert_eq!(
             result.events,
@@ -6693,10 +6786,18 @@ mod tests {
     #[test]
     fn dispute_remote_book_removal_uses_one_canonical_ack_route() {
         let mut route = route("resting", true);
-        set(&mut route, "bookOwnerEntityId", string("target-hub")).expect("book owner");
+        set(
+            &mut route,
+            "bookOwnerEntityId",
+            string("0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"),
+        )
+        .expect("book owner");
         let canonical =
             canonical_route(&route, EntityTxKind::AdmitCrossJurisdictionBookOrder).expect("route");
-        let mut owner = EntityStateSlice::empty("target-hub", 2_000);
+        let mut owner = EntityStateSlice::empty(
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+            2_000,
+        );
         apply_admit(
             &mut owner,
             &tx(
@@ -6709,8 +6810,14 @@ mod tests {
             EntityTxKind::RemoveCrossJurisdictionBookOrder,
             obj(vec![
                 ("orderId", string("order-1")),
-                ("sourceEntityId", string("source-user")),
-                ("sourceAccountId", string("target-user")),
+                (
+                    "sourceEntityId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
+                (
+                    "sourceAccountId",
+                    string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+                ),
                 ("route", canonical),
                 ("reason", string("account_dispute_prepare")),
             ]),
@@ -6718,7 +6825,10 @@ mod tests {
         .expect("removal");
         let result = apply_remove_book_order(&mut owner, &removal).expect("remove");
         assert_eq!(result.outputs.len(), 1);
-        assert_eq!(result.outputs[0].entity_id, "source-hub");
+        assert_eq!(
+            result.outputs[0].entity_id,
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+        );
         assert!(matches!(
             result.outputs[0].entity_txs.as_slice(),
             [LocalEntityOutputTx::Projected(projected)]
@@ -6727,17 +6837,25 @@ mod tests {
         assert!(matches!(
             result.orderbook_deltas.as_slice(),
             [SameJOutputDelta::Remove { account_id, offer_id }]
-                if account_id == "source-user" && offer_id == "order-1"
+                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2" && offer_id == "order-1"
         ));
     }
 
     #[test]
     fn dispute_book_removal_ack_becomes_one_typed_account_envelope_update() {
         let mut route = route("resting", true);
-        set(&mut route, "bookOwnerEntityId", string("target-hub")).expect("book owner");
+        set(
+            &mut route,
+            "bookOwnerEntityId",
+            string("0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"),
+        )
+        .expect("book owner");
         let canonical = canonical_route(&route, EntityTxKind::CrossJurisdictionBookOrderRemoved)
             .expect("route");
-        let mut source_hub = EntityStateSlice::empty("source-hub", 2_000);
+        let mut source_hub = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
         source_hub.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), canonical.clone())])
                 .expect("routes"),
@@ -6746,8 +6864,14 @@ mod tests {
             EntityTxKind::CrossJurisdictionBookOrderRemoved,
             obj(vec![
                 ("orderId", string("order-1")),
-                ("sourceEntityId", string("source-user")),
-                ("sourceAccountId", string("target-user")),
+                (
+                    "sourceEntityId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
+                (
+                    "sourceAccountId",
+                    string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
+                ),
                 ("route", canonical),
                 (
                     "removedAt",
@@ -6765,7 +6889,7 @@ mod tests {
         // TS confirms the removal only for an Account whose dispute
         // preparation still waits on this exact orderbook removal.
         let views = BTreeMap::from([(
-            "target-user".to_string(),
+            "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".to_string(),
             crate::local_financial::LocalAccountFinancialView {
                 stage1_settled_outbound_lock_ids: Default::default(),
                 dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
@@ -6807,17 +6931,25 @@ mod tests {
         assert!(matches!(
             result.account_envelope_mutations.as_slice(),
             [(account, crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id })]
-                if account == "target-user" && order_id == "order-1"
+                if account == "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4" && order_id == "order-1"
         ));
     }
 
     #[test]
     fn terminal_book_removal_ack_is_an_exact_idempotent_noop() {
         let mut route = route("cancelled", true);
-        set(&mut route, "bookOwnerEntityId", string("target-hub")).expect("book owner");
+        set(
+            &mut route,
+            "bookOwnerEntityId",
+            string("0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"),
+        )
+        .expect("book owner");
         let canonical = canonical_route(&route, EntityTxKind::CrossJurisdictionBookOrderRemoved)
             .expect("route");
-        let mut source_hub = EntityStateSlice::empty("source-hub", 2_000);
+        let mut source_hub = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
         source_hub.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), canonical.clone())])
                 .expect("routes"),
@@ -6826,8 +6958,14 @@ mod tests {
             EntityTxKind::CrossJurisdictionBookOrderRemoved,
             obj(vec![
                 ("orderId", string("order-1")),
-                ("sourceEntityId", string("source-user")),
-                ("sourceAccountId", string("source-user")),
+                (
+                    "sourceEntityId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
+                (
+                    "sourceAccountId",
+                    string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
+                ),
                 ("route", canonical),
                 (
                     "removedAt",
@@ -6866,7 +7004,10 @@ mod tests {
 
     #[test]
     fn materialization_routes_one_register_to_each_hub_in_source_target_order() {
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         apply_cross_jurisdiction_entity_txs(
             &mut state,
             &source_clock_views(),
@@ -6905,7 +7046,10 @@ mod tests {
                 .iter()
                 .map(|output| output.entity_id.as_str())
                 .collect::<Vec<_>>(),
-            ["source-hub", "target-hub"]
+            [
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
+            ]
         );
         assert_eq!(
             result
@@ -6956,7 +7100,10 @@ mod tests {
             .and_then(|pull| text(pull, "pullId"))
             .expect("source pull")
             .to_string();
-        let mut state = EntityStateSlice::empty("source-hub", 2_000);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            2_000,
+        );
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), prepared)])
                 .expect("committed route"),
@@ -6975,7 +7122,12 @@ mod tests {
                 state.timestamp,
                 signer,
                 &authority,
-                &[("source-user".into(), view)].into_iter().collect(),
+                &[(
+                    "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+                    view,
+                )]
+                .into_iter()
+                .collect(),
                 &Default::default(),
                 &Default::default(),
                 false,
@@ -7014,7 +7166,10 @@ mod tests {
             let mut candidate = state.clone();
             let result = apply_cross_jurisdiction_entity_txs(
                 &mut candidate,
-                &BTreeMap::from([("source-user".into(), view)]),
+                &BTreeMap::from([(
+                    "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+                    view,
+                )]),
                 &additions,
                 Some("source-hub-signer"),
                 &authority,
@@ -7045,7 +7200,10 @@ mod tests {
             1,
             "0x1111111111111111111111111111111111111111",
         );
-        let mut state = EntityStateSlice::empty("source-hub", 1_000);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1_000,
+        );
         let route = canonical_route(
             &route("intent", false),
             EntityTxKind::PrepareCrossJurisdictionSwap,
@@ -7075,20 +7233,20 @@ mod tests {
         let target_pull = field(route, "targetPull").expect("target pull");
         assert_eq!(
             text(source_pull, "pullId"),
-            Some("0x761e25b6d075b20ac9f7bac2b4e0b05bd55c92df1fa8b2bbf19eea39188774e1")
+            Some("0x42e91ec54cc7ff00fe54225971adac86f35e887a6617753c39c2c6e17510f0ee")
         );
         assert_eq!(
             text(target_pull, "pullId"),
-            Some("0xb5dbea471955eb045c02f9c1911605e8d8feac9e6fe37bc35077c1fd1e99cae1")
+            Some("0x392c27d2b3c807c587f3e9f62fa0e69df33c22430958d6252ba5363d118dbf6d")
         );
         for pull in [source_pull, target_pull] {
             assert_eq!(
                 text(pull, "fullHash"),
-                Some("0x6673e874ee9b4a6577ff374cca390cc744a2951f293934053c8ff9f9284675db")
+                Some("0x081cda0ac2489dcee6706fc183c6383ef232e1f8356dea1ce425a8fce99a12bd")
             );
             assert_eq!(
                 text(pull, "partialRoot"),
-                Some("0xb07ef6dd135d4a1218c4ec76a8529ea4bf104b2fd281e0aec4661497436b1d66")
+                Some("0x52672875d91188fdf6d2fc586ac5d537b8dacd5f0a600a0383435229c1b5a113")
             );
         }
     }
@@ -7105,11 +7263,19 @@ mod tests {
         )
         .unwrap();
         for now in [at, at + 1] {
-            let mut state = EntityStateSlice::empty("source-hub", now);
+            let mut state = EntityStateSlice::empty(
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                now,
+            );
             state.crontab = Some(Default::default());
-            let result = apply_committed_account_tx_followup(&mut state, "source-user", now, &tx)
-                .unwrap()
-                .unwrap();
+            let result = apply_committed_account_tx_followup(
+                &mut state,
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                now,
+                &tx,
+            )
+            .unwrap()
+            .unwrap();
             assert!(result.outputs.is_empty());
             assert!(result.orderbook_deltas.is_empty());
             assert_eq!(
@@ -7250,7 +7416,10 @@ mod tests {
 
     #[test]
     fn runtime_output_binds_source_signer_and_semantic_edge_before_apply() {
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         let prepare = tx(
             EntityTxKind::PrepareCrossJurisdictionSwap,
             route("intent", false),
@@ -7258,9 +7427,11 @@ mod tests {
         authorize_runtime_output(
             &mut state,
             &CrossJurisdictionRuntimeOutput {
-                source_entity_id: "source-user".into(),
+                source_entity_id:
+                    "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
                 source_signer_id: "source-user-signer".into(),
-                target_entity_id: "source-hub".into(),
+                target_entity_id:
+                    "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
                 entity_txs: vec![prepare.clone()],
             },
             &authority(
@@ -7273,9 +7444,11 @@ mod tests {
         let error = authorize_runtime_output(
             &mut state,
             &CrossJurisdictionRuntimeOutput {
-                source_entity_id: "source-user".into(),
+                source_entity_id:
+                    "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
                 source_signer_id: "attacker".into(),
-                target_entity_id: "source-hub".into(),
+                target_entity_id:
+                    "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
                 entity_txs: vec![prepare],
             },
             &authority(
@@ -7304,10 +7477,26 @@ mod tests {
     #[test]
     fn sibling_dispute_output_binds_observer_target_and_observed_account() {
         for (source, target, observed) in [
-            ("source-user", "target-user", "source-hub"),
-            ("source-hub", "target-hub", "source-user"),
-            ("target-user", "source-user", "target-hub"),
-            ("target-hub", "source-hub", "target-user"),
+            (
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            ),
+            (
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            ),
+            (
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+                "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+            ),
+            (
+                "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+            ),
         ] {
             let mut state = EntityStateSlice::empty(target, 1);
             collection(&mut state.cross_jurisdiction_swaps)
@@ -7330,6 +7519,12 @@ mod tests {
                     target_entity_id: target.into(),
                     entity_txs: vec![nested(account)],
                 };
+            let signer_of = |entity: &str| match &entity[2..4] {
+                "f1" => "source-hub-signer",
+                "f2" => "source-user-signer",
+                "f3" => "target-hub-signer",
+                _ => "target-user-signer",
+            };
             let board = authority(
                 "source-hub-signer",
                 1,
@@ -7337,13 +7532,13 @@ mod tests {
             );
             authorize_runtime_output(
                 &mut state,
-                &output(source, &format!("{source}-signer"), observed),
+                &output(source, signer_of(source), observed),
                 &board,
             )
             .expect("exact observer sibling edge");
             let wrong_account = authorize_runtime_output(
                 &mut state,
-                &output(source, &format!("{source}-signer"), target),
+                &output(source, signer_of(source), target),
                 &board,
             )
             .expect_err("observed account cannot be spoofed");
@@ -7354,7 +7549,7 @@ mod tests {
             );
             let wrong_role = authorize_runtime_output(
                 &mut state,
-                &output(observed, &format!("{observed}-signer"), source),
+                &output(observed, signer_of(observed), source),
                 &board,
             )
             .expect_err("wrong observer role");
@@ -7368,7 +7563,10 @@ mod tests {
 
     #[test]
     fn self_runtime_continuations_require_current_board_and_route_authority() {
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([(
                 "order-1".into(),
@@ -7383,9 +7581,11 @@ mod tests {
         );
         let output = |source_signer_id: &str, entity_txs: Vec<CanonicalEntityTx>| {
             CrossJurisdictionRuntimeOutput {
-                source_entity_id: "source-hub".into(),
+                source_entity_id:
+                    "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
                 source_signer_id: source_signer_id.into(),
-                target_entity_id: "source-hub".into(),
+                target_entity_id:
+                    "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
                 entity_txs,
             }
         };
@@ -7403,7 +7603,7 @@ mod tests {
         );
         state
             .record_emitted_self_continuations(&[routed(
-                "source-hub",
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
                 None,
                 vec![broadcast.clone(), clear.clone()],
             )])
@@ -7469,7 +7669,10 @@ mod tests {
             1,
             "0x1111111111111111111111111111111111111111",
         );
-        let mut state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1,
+        );
         apply_cross_jurisdiction_entity_txs(
             &mut state,
             &std::collections::BTreeMap::new(),
@@ -7645,8 +7848,13 @@ mod tests {
         let prepared =
             canonical_route(&prepared, EntityTxKind::RequestCrossJurisdictionClear).unwrap();
 
-        let mut state = EntityStateSlice::empty("source-hub", now_ms);
-        state.known_accounts.insert("source-user".into());
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            now_ms,
+        );
+        state
+            .known_accounts
+            .insert("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into());
         let mut swaps = crate::EntityCanonicalCollection::empty();
         swaps.insert("order-1".into(), prepared).unwrap();
         state.cross_jurisdiction_swaps = Some(swaps);
@@ -7658,7 +7866,10 @@ mod tests {
         dispute.active_dispute = Some(obj(vec![("observedOnChain", CanonicalValue::Bool(true))]));
         view.dispute = Some(dispute);
         view.pulls.insert("source-pull".into(), obj(vec![]));
-        let accounts = std::collections::BTreeMap::from([("source-user".into(), view)]);
+        let accounts = std::collections::BTreeMap::from([(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+            view,
+        )]);
         let clear_tx = CanonicalEntityTx::from_frame_projection(
             EntityTxKind::RequestCrossJurisdictionClear,
             obj(vec![("orderId", string("order-1"))]),

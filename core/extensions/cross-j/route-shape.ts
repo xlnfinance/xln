@@ -27,10 +27,12 @@ const OPTIONAL = [
   'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
 ] as const;
 
-const stringFields = [
+// The route hash commits these as written, but a stored route trims them. A
+// padded one would no longer match its own hash and stop the hub that kept it.
+const identityFields = [
   'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'bookOwnerEntityId', 'venueId',
   'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
-  'bookHubSignerId', 'error', 'memo',
+  'bookHubSignerId',
 ] as const;
 const integerFields = [
   'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio', 'pendingClearRequestedAt',
@@ -148,7 +150,12 @@ export function assertCrossJurisdictionSwapRoute(
 ): asserts value is CrossJurisdictionSwapRoute {
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
-  for (const field of stringFields) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
+  for (const field of identityFields) {
+    if (route[field] === undefined) continue;
+    const text = requireString(route[field], `${code}_${field}`);
+    if (text !== text.trim()) throw new Error(`${code}_${field}`);
+  }
+  for (const field of ['error', 'memo']) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
   for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
   validateLeg(route['source'], `${code}_SOURCE`);

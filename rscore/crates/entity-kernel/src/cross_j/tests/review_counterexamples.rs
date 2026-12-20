@@ -67,8 +67,13 @@ fn resting_route() -> CanonicalValue {
 #[test]
 fn registration_counts_locks_staged_in_the_same_entity_frame() {
     let hub = || {
-        let mut state = EntityStateSlice::empty("target-hub", 1_000);
-        state.known_accounts.insert("target-user".into());
+        let mut state = EntityStateSlice::empty(
+            "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+            1_000,
+        );
+        state
+            .known_accounts
+            .insert("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".into());
         state
     };
     let next = resting_route();
@@ -98,11 +103,14 @@ fn registration_counts_locks_staged_in_the_same_entity_frame() {
         }]
     );
 
-    let mut unknown = EntityStateSlice::empty("target-hub", 1_000);
+    let mut unknown = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        1_000,
+    );
     assert!(matches!(
         register(&mut unknown, next, i64::MAX, &[]),
         Err(EntityKernelError::RejectedEntityTx { detail, .. })
-            if detail == "CROSS_J_REGISTER_ACCOUNT_MISSING:order-1:target-user"
+            if detail == format!("CROSS_J_REGISTER_ACCOUNT_MISSING:order-1:0x{}", "f4".repeat(32))
     ));
 }
 
@@ -114,7 +122,10 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
         canonical_route(&named, EntityTxKind::MaterializeCrossJurisdictionSwap).unwrap()
     };
     let hub = |rows: &[(&str, &str)]| {
-        let mut state = EntityStateSlice::empty("source-hub", 1_000);
+        let mut state = EntityStateSlice::empty(
+            "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            1_000,
+        );
         for (order, status) in rows {
             collection(&mut state.cross_jurisdiction_swaps)
                 .insert((*order).into(), named(order, status))
@@ -439,8 +450,13 @@ fn review_7_full_draft_salvage_publishes_independently() {
 
 #[test]
 fn review_2_target_hub_rejects_different_ladders() {
-    let mut state = EntityStateSlice::empty("target-hub", 1_000);
-    state.known_accounts.insert("target-user".into());
+    let mut state = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        1_000,
+    );
+    state
+        .known_accounts
+        .insert("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".into());
     let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     set(&mut next, "status", string("resting")).unwrap();
     let mut target = field(&next, "targetPull").unwrap().clone();
@@ -464,7 +480,12 @@ fn review_2_target_hub_rejects_different_ladders() {
 
 #[test]
 fn review_2_reamend_missing_opening_pull_is_typed_reject_for_every_participant() {
-    for local in ["source-hub", "target-hub", "source-user", "target-user"] {
+    for local in [
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+        "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+    ] {
         let state = EntityStateSlice::empty(local, 1_000);
         let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
         set(&mut next, "status", string("resting")).unwrap();
@@ -482,7 +503,10 @@ fn review_2_reamend_missing_opening_pull_is_typed_reject_for_every_participant()
 
 #[test]
 fn review_2_reamend_users_store_mismatched_ladders_without_hub_admission() {
-    for local in ["source-user", "target-user"] {
+    for local in [
+        "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+        "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+    ] {
         let mut state = EntityStateSlice::empty(local, 1_000);
         let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
         set(&mut next, "status", string("resting")).unwrap();
@@ -516,8 +540,13 @@ fn review_2_reamend_users_store_mismatched_ladders_without_hub_admission() {
 
 #[test]
 fn review_4_terminal_register_cannot_resurrect() {
-    let mut state = EntityStateSlice::empty("target-hub", 1_000);
-    state.known_accounts.insert("target-user".into());
+    let mut state = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        1_000,
+    );
+    state
+        .known_accounts
+        .insert("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".into());
     let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     set(&mut next, "status", string("resting")).unwrap();
     let mut prior = next.clone();
@@ -537,8 +566,13 @@ fn review_4_terminal_register_cannot_resurrect() {
 
 #[test]
 fn review_4_duplicate_register_emits_no_opening_work() {
-    let mut state = EntityStateSlice::empty("target-hub", 1_000);
-    state.known_accounts.insert("target-user".into());
+    let mut state = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        1_000,
+    );
+    state
+        .known_accounts
+        .insert("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4".into());
     let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     set(&mut next, "status", string("resting")).unwrap();
     stored(&mut state, next.clone());
@@ -548,7 +582,10 @@ fn review_4_duplicate_register_emits_no_opening_work() {
 
 #[test]
 fn review_5_expired_prepare_cannot_become_durable() {
-    let mut state = EntityStateSlice::empty("source-hub", 61_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        61_000,
+    );
     let result = setup::apply_prepare(
         &mut state,
         &BTreeMap::new(),
@@ -569,11 +606,19 @@ fn review_5_expired_prepare_cannot_become_durable() {
 
 #[test]
 fn review_5_response_window_mismatch_does_not_become_durable() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
-    state.known_accounts.insert("source-user".into());
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
+    state
+        .known_accounts
+        .insert("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into());
     let result = apply_cross_jurisdiction_entity_txs(
         &mut state,
-        &BTreeMap::from([("source-user".into(), source_clock_view(10, 10))]),
+        &BTreeMap::from([(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+            source_clock_view(10, 10),
+        )]),
         &[tx(
             EntityTxKind::PrepareCrossJurisdictionSwap,
             route("intent", false),
@@ -592,7 +637,10 @@ fn review_5_response_window_mismatch_does_not_become_durable() {
 
 #[test]
 fn review_5_expiry_between_prepare_and_wake_does_not_halt() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
     stored(&mut state, route("intent", false));
     let result = build_proposer_materializations(
         &state,
@@ -615,7 +663,10 @@ fn review_5_expiry_between_prepare_and_wake_does_not_halt() {
 
 #[test]
 fn review_9_clear_intent_is_typed_reject() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
     stored(&mut state, route("intent", false));
     let command = projected(
         EntityTxKind::RequestCrossJurisdictionClear,
@@ -627,7 +678,10 @@ fn review_9_clear_intent_is_typed_reject() {
     .unwrap();
     let error = apply_clear_request(
         &mut state,
-        &BTreeMap::from([("source-user".into(), account_view())]),
+        &BTreeMap::from([(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2".into(),
+            account_view(),
+        )]),
         &command,
     )
     .unwrap_err();
@@ -636,7 +690,10 @@ fn review_9_clear_intent_is_typed_reject() {
 
 #[test]
 fn review_10_materialization_of_just_cancelled_exact_intent_is_absorbed() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
     let next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     let mut prior = next.clone();
     remove(&mut prior, "sourcePull").unwrap();
@@ -661,7 +718,10 @@ fn review_10_materialization_of_just_cancelled_exact_intent_is_absorbed() {
 
 #[test]
 fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
     let mut next = canonical_route(
         &route("resting", false),
         EntityTxKind::CrossJurisdictionFillNotice,
@@ -713,7 +773,10 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
 
 #[test]
 fn review_12_forged_salvage_ratio_is_absorbed() {
-    let mut state = EntityStateSlice::empty("target-user", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+        1_000,
+    );
     let next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     let proof = hash_ladder_proof("runtime-seed", text(&next, "routeHash").unwrap());
     stored(&mut state, next);
@@ -1400,12 +1463,20 @@ fn review_3_reamend_salvage_retry_preserves_pending_publication_across_batch_flu
 #[test]
 fn review_5_amend_source_user_clock_failure_remains_fatal() {
     for missing in [false, true] {
-        let mut state = EntityStateSlice::empty("source-user", 1_000);
-        state.known_accounts.insert("source-hub".into());
+        let mut state = EntityStateSlice::empty(
+            "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+            1_000,
+        );
+        state
+            .known_accounts
+            .insert("0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into());
         let views = if missing {
             BTreeMap::new()
         } else {
-            BTreeMap::from([("source-hub".into(), source_clock_view(10, 10))])
+            BTreeMap::from([(
+                "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1".into(),
+                source_clock_view(10, 10),
+            )])
         };
         let before = state.clone();
         let result = apply_cross_jurisdiction_entity_txs(
@@ -1454,7 +1525,10 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
         0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
         0xfeff,
     ];
-    let state = EntityStateSlice::empty("source-hub", 1000);
+    let state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1000,
+    );
     let auth = authority(
         "source-hub-signer",
         1,
