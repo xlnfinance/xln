@@ -8,7 +8,7 @@ import {
 describe('canonical account RLP state-value safety (Board 6.4)', () => {
   test('text writes agree with the independent RLP encoder across both byte and cache boundaries', () => {
     for (const size of [1, 55, 56, 64, 65, 66, 67, 255, 256, 1024]) {
-      const value = ['a'.repeat(size), 'ю'.repeat(size), '🚀'.repeat(size)];
+      const value = ['a'.repeat(size), '\u044e'.repeat(size), '🚀'.repeat(size)];
       expect(encodeAccountStateValue(value)).toEqual(encodeAccountStateValueOracle(value));
     }
   });
