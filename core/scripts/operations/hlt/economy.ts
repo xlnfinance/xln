@@ -84,18 +84,21 @@ const requireMix = (mix: HltWorkloadMix): HltWorkloadMix => {
   return { swap, payment };
 };
 
+export const requireHltRate = (rate: number): number => {
+  if (Number.isFinite(rate) && rate >= 1 && !Number.isInteger(rate) && Number.isSafeInteger(1_000 / rate)) return rate;
+  return requireBoundaryInteger(rate, 'HLT_RATE_PER_USER_INVALID', 1);
+};
+
 export const buildHltPlan = (economy: HltEconomy): HltPlan => {
   const users = requireBoundaryInteger(economy.users, 'HLT_USERS_INVALID', 2);
-  const { ratePerUserPerSecond } = economy;
+  const ratePerUserPerSecond = requireHltRate(economy.ratePerUserPerSecond);
   const durationSeconds = requireBoundaryInteger(economy.durationSeconds, 'HLT_DURATION_INVALID', 1);
   const mix = requireMix(economy.mix);
-  // At fixed population a fractional payment rate must fit whole rounds, milliseconds and payments/s.
-  if (Number.isFinite(ratePerUserPerSecond) && !Number.isInteger(ratePerUserPerSecond) && mix.swap === 0) {
-    requireBoundaryInteger(1_000 / ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', 1);
-    requireBoundaryInteger(durationSeconds * ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', durationSeconds);
-    requireBoundaryInteger(users * ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', users);
-  } else {
-    requireBoundaryInteger(ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', 1);
+  // Only payments can use fractional rates, with whole rounds and payments per second.
+  if (!Number.isInteger(ratePerUserPerSecond)) {
+    if (mix.swap > 0) throw new Error(`HLT_RATE_PER_USER_INVALID:${ratePerUserPerSecond}`);
+    requireBoundaryInteger(durationSeconds * ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', 1);
+    requireBoundaryInteger(users * ratePerUserPerSecond, 'HLT_RATE_PER_USER_INVALID', 1);
   }
   if (mix.swap > 0) requirePairableUsers(users, 'HLT_USERS_NOT_PAIRABLE');
   if (economy.hubLabels.length === 0) throw new Error('HLT_HUB_LABELS_EMPTY');
