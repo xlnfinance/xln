@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test';
 
 test('Liquid Glass persists between screens and respects reduced transparency', { tag: '@functional' }, async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  const transparency = (value: 'reduce' | 'no-preference') => session.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value }],
+  });
+  await transparency('no-preference');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await page.getByTestId('gate-learn').click();
@@ -22,6 +27,7 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await page.screenshot({ path: test.info().outputPath('appearance-colors.png'), animations: 'disabled' });
   const slider = page.getByRole('slider', { name: 'Liquid Glass' });
   const sample = page.getByTestId('design-sample');
+  await expect(slider).toBeEnabled();
   await expect(slider).toHaveValue('0');
   await expect(sample).toHaveCSS('backdrop-filter', 'none');
   await slider.press('End');
@@ -37,10 +43,6 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await expect(slider).toHaveValue('50');
   await expect(page.getByTestId('design-accent-hex')).toBeVisible();
   await expect(page.getByTestId('design-numbers-sans')).toHaveClass(/active/);
-  const session = await page.context().newCDPSession(page);
-  const transparency = (value: string) => session.send('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-transparency', value }],
-  });
   await transparency('reduce');
   await expect(slider).toBeDisabled();
   await expect(sample).toHaveCSS('backdrop-filter', 'none');
