@@ -81,7 +81,7 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
-      {testMoney && <TestMoney key={wallet.entityId} wallet={wallet} />}
+      {testMoney && <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} />}
       <div className="ledger-money-grid">
         <BalancePanel
           wallet={wallet}
@@ -166,7 +166,7 @@ export function Home() {
       <PendingBatch wallet={wallet} compact />
       {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} lending={lending} /> : null}
       {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
-      <LedgerJournal key={wallet.entityId} wallet={wallet} />
+      <LedgerJournal key={`journal-${wallet.entityId}`} wallet={wallet} />
       <HomeAside wallet={wallet} token={balanceToken} onConnect={() => setOpening(true)} />
       {opening && <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} />}
       {addingMoney && (
