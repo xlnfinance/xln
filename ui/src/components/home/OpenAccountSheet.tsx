@@ -12,7 +12,7 @@ import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/t
 import { hasTokenUsdRate, getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
@@ -30,6 +30,13 @@ import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
 
 export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onClose: () => void }) {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const commandReady = useApp(s => s.commandReady);
   const toast = useApp(s => s.toast);
   const selectedTokenId = useApp(s => s.selectedTokenId);
@@ -138,6 +145,15 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       const observedQuotes = verifiedHub
         ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction))
         : undefined;
+      if (
+        !mountedRef.current ||
+        getAdapter() !== adapter ||
+        getEmbeddedEnv() !== env ||
+        useApp.getState().activeEntityId !== wallet.entityId ||
+        !useApp.getState().commandReady
+      ) {
+        throw new Error('Wallet changed. Reopen the account form.');
+      }
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
         toast('An account with this counterparty is already open or being opened.');
         onClose();
@@ -164,20 +180,26 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             maxRebalanceFeeBps: autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
             ...(observedQuotes ? { observedQuotes } : {}),
           }),
+          { expectedAdapter: adapter },
         );
       } else {
-        await sendEntityTxs(wallet.entityId, wallet.signerId, [
-          {
-            type: 'openAccount',
-            data: {
-              targetEntityId: targetId,
-              creditAmount,
-              tokenId: selectedTokenId,
-              disputeConfig,
-              ...(rebalancePolicy ? { rebalancePolicy } : {}),
+        await sendEntityTxs(
+          wallet.entityId,
+          wallet.signerId,
+          [
+            {
+              type: 'openAccount',
+              data: {
+                targetEntityId: targetId,
+                creditAmount,
+                tokenId: selectedTokenId,
+                disputeConfig,
+                ...(rebalancePolicy ? { rebalancePolicy } : {}),
+              },
             },
-          },
-        ]);
+          ],
+          { expectedAdapter: adapter },
+        );
       }
       toast('Account proposed');
       onClose();

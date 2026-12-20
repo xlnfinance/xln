@@ -64,3 +64,12 @@ test('missing or exhausted credit still permits our repayment and collateral aft
   };
   expect(receiveUsdBreakdown([{ ...account, tokens: [debt], creditorPolicy }], usd).receiveUsd).toBeCloseTo(49_928.03, 6);
 });
+
+test('swap inbound room caps raw inCapacity with creditorPolicy for both target and hub lanes', () => {
+  const token = lane(2, 39_988_000_000_000_000n);
+  expect(token.derived.inCapacity).toBeGreaterThan(10n ** 18n);
+  expect(receiveLane({ tokenId: token.tokenId, delta: token.delta, derived: token.derived, signed: 0n }, policy).incoming).toBe(10n ** 18n);
+  expect(receiveLane(token, { ...policy, reduceOnly: true }).incoming).toBe(0n);
+  expect(receiveLane(token, { ...policy, usdRemainingMinor: 0n }).incoming).toBe(0n);
+  expect(receiveLane(token, undefined).incoming).toBe(0n);
+});

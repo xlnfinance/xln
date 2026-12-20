@@ -653,8 +653,9 @@ async function runSendReserveTagCli(argv: readonly string[] = process.argv.slice
       ...(argv.includes('--tip-finalized') ? { tipConfirmedFinalized: true } : {}),
       ...(entry ? { entry } : {}),
     });
-    process.stdout.write(`${JSON.stringify({ ok: result.failed === 0, ...result, tipQuery: tipRaw ? toQuantity(Number(tipRaw)) : 'latest' })}\n`);
-    if (result.failed > 0) process.exitCode = 1;
+    const ok = result.failed === 0 && result.pendingCount === 0;
+    process.stdout.write(`${JSON.stringify({ ok, ...result, tipQuery: tipRaw ? toQuantity(Number(tipRaw)) : 'latest' })}\n`);
+    if (!ok) process.exitCode = 1;
   } finally {
     provider.destroy();
   }

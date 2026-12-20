@@ -77,10 +77,26 @@ pub(crate) const fn is_clock_credit_refusable(tx: &AccountTx) -> bool {
     )
 }
 
+/// Non-evictable cross-jurisdiction risk-increasing proposals gated by the
+/// receiver's local creditor policy. They are rejected outright instead of
+/// emitting a refusal proof because they cannot be evicted cleanly on rollback.
+pub(crate) fn is_non_evictable_cross_j_credit_tx(tx: &AccountTx) -> bool {
+    matches!(
+        tx,
+        AccountTx::CrossPullLock { .. }
+            | AccountTx::SwapOffer {
+                cross_jurisdiction: Some(_),
+                ..
+            }
+    )
+}
+
 /// Unsolicited incoming proposals gated by the receiver's local creditor risk
 /// policy. Parity target: `isIncomingCreditGatedAccountTx`.
 pub(crate) fn is_incoming_credit_gated(tx: &AccountTx) -> bool {
-    is_credit_refusable(tx) || is_clock_credit_refusable(tx)
+    is_credit_refusable(tx)
+        || is_clock_credit_refusable(tx)
+        || is_non_evictable_cross_j_credit_tx(tx)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

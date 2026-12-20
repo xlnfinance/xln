@@ -16,6 +16,11 @@ const PURGED_OBSERVE_J_RANGE = Symbol.for('xln.runtime.purged-observe-j-range');
 export const isPurgedObserveJRangeRuntimeTx = (tx: RuntimeTx): boolean =>
   Boolean((tx as RuntimeTx & { [PURGED_OBSERVE_J_RANGE]?: boolean })[PURGED_OBSERVE_J_RANGE]);
 
+export type JHistoryRewindSummary = {
+  rewoundReplicaKeys: string[];
+  purgedTransientCount: number;
+};
+
 const enqueueScopedRewind = (
   env: RuntimeReplica,
   conflictingHeight: number,
@@ -23,7 +28,7 @@ const enqueueScopedRewind = (
   requestedKeys: ReadonlySet<string> | null,
   depositoryAddress?: string,
   chainId?: number,
-): string[] => {
+): JHistoryRewindSummary => {
   assertJEventIngressOpen(env, 'history-rewind');
   const watcher = depositoryAddress || chainId !== undefined
     ? requireWatcherJurisdictionReplica(
@@ -107,39 +112,47 @@ const enqueueScopedRewind = (
       throw new Error(`J_HISTORY_REWIND_TARGET_REPLICA_MISSING:${replicaKey}`);
     }
   }
+  let purgedTransientCount = 0;
   if (rewoundTargets.size > 0 && env.runtimeMempool?.runtimeTxs?.length) {
     env.runtimeMempool.runtimeTxs = env.runtimeMempool.runtimeTxs.filter((tx) => {
       if (tx.type !== 'observeJRange') return true;
       const key = `${String(tx.data.entityId || '').trim().toLowerCase()}:` +
         `${String(tx.data.signerId || '').trim().toLowerCase()}:` +
         `${String(tx.data.jurisdictionRef || '').trim().toLowerCase()}`;
-    if (rewoundTargets.has(key) && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight) {
-      Object.defineProperty(tx, PURGED_OBSERVE_J_RANGE, { value: true, enumerable: false });
-      return false;
-    }
-    return true;
+      if (rewoundTargets.has(key) && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight) {
+        Object.defineProperty(tx, PURGED_OBSERVE_J_RANGE, { value: true, enumerable: false });
+        purgedTransientCount += 1;
+        return false;
+      }
+      return true;
     });
+  }
+  const carriedTips = env.infrastructure?.carriedJScanTips;
+  if (carriedTips) {
+    for (const key of foundKeys) {
+      if (carriedTips.has(key)) purgedTransientCount += 1;
+    }
   }
   if (runtimeTxs.length === 0) {
     dropCarriedJScanTips(env, foundKeys);
-    return [];
+    return { rewoundReplicaKeys: [], purgedTransientCount };
   }
   enqueueRuntimeInputs(env, [], runtimeTxs, undefined, undefined, {
     localContinuation: true,
   });
   // Validate targets and admit the rewind before discarding transient evidence.
   dropCarriedJScanTips(env, foundKeys);
-  return replicaKeys.sort();
+  return { rewoundReplicaKeys: replicaKeys.sort(), purgedTransientCount };
 };
 
-export const enqueueJHistoryRewindForReplicaKeys = (
+export const enqueueJHistoryRewindForReplicaKeysWithSummary = (
   env: RuntimeReplica,
   conflictingHeight: number,
   conflictingBlockHash: string,
   replicaKeys: readonly string[],
   depositoryAddress?: string,
   chainId?: number,
-): string[] => {
+): JHistoryRewindSummary => {
   if (replicaKeys.length === 0) throw new Error('J_HISTORY_REWIND_TARGETS_EMPTY');
   const requestedKeys = new Set(replicaKeys);
   if (requestedKeys.size !== replicaKeys.length) {
@@ -154,3 +167,19 @@ export const enqueueJHistoryRewindForReplicaKeys = (
     chainId,
   );
 };
+
+export const enqueueJHistoryRewindForReplicaKeys = (
+  env: RuntimeReplica,
+  conflictingHeight: number,
+  conflictingBlockHash: string,
+  replicaKeys: readonly string[],
+  depositoryAddress?: string,
+  chainId?: number,
+): string[] => enqueueJHistoryRewindForReplicaKeysWithSummary(
+  env,
+  conflictingHeight,
+  conflictingBlockHash,
+  replicaKeys,
+  depositoryAddress,
+  chainId,
+).rewoundReplicaKeys;

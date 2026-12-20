@@ -678,22 +678,22 @@ export const selectProposableEntityTxs = async (
 
   const withoutBoardConflicts = withoutCounterpartyBoardActivationConflicts(normalizedEntityId, mempool);
   const deferredForCounterpartyBoard = withoutBoardConflicts.length !== mempool.length;
-  const withoutPolicyConflicts = withoutCounterpartyCreditPolicyConflicts(state, withoutBoardConflicts);
-  const deferredForCounterpartyPolicy = withoutPolicyConflicts.length !== withoutBoardConflicts.length;
-  const proposable = withJAnchorFirst(withoutPolicyConflicts);
+  const proposable = withJAnchorFirst(withoutBoardConflicts);
   const phaseSelection = selectCrossJCommitPhaseTxs(proposable);
   const capacitySelection = deferPaymentsBlockedByLocalAccountQueues(env, state, phaseSelection.txs);
+  const withoutPolicyConflicts = withoutCounterpartyCreditPolicyConflicts(state, capacitySelection.txs);
+  const deferredForCounterpartyPolicy = withoutPolicyConflicts.length !== capacitySelection.txs.length;
   return applyJRangeBudgetToSelection({
-    txs: capacitySelection.txs,
+    txs: withoutPolicyConflicts,
     currentAuthorityReady: true,
     ...(deferredForCounterpartyBoard
       ? { reason: 'COUNTERPARTY_BOARD_ACTIVATION_PRIORITY' }
-      : deferredForCounterpartyPolicy
-        ? { reason: 'COUNTERPARTY_CREDIT_POLICY_PRIORITY' }
-        : phaseSelection.deferredCrossJSetup
-          ? { reason: 'CROSS_J_ACCOUNT_COMMIT_PRIORITY' }
-          : capacitySelection.deferredCount > 0
-            ? { reason: 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED' }
+      : phaseSelection.deferredCrossJSetup
+        ? { reason: 'CROSS_J_ACCOUNT_COMMIT_PRIORITY' }
+        : capacitySelection.deferredCount > 0
+          ? { reason: 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED' }
+          : deferredForCounterpartyPolicy
+            ? { reason: 'COUNTERPARTY_CREDIT_POLICY_PRIORITY' }
             : {}),
   });
 };

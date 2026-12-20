@@ -17,6 +17,7 @@ import {
 } from '../runtime/financial/orderbook';
 import { formatSwapFeePreview } from '../runtime/financial/orderbook-quote';
 import { crossBookMarket } from '../runtime/financial/cross-book';
+import { receiveLane } from '../runtime/financial/receive-capacity';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
@@ -346,14 +347,14 @@ export function Swap() {
     const delta = targetAccount.deltas.get(wantTokenId);
     if (!delta) return 0n;
     const isLeft = xln.isLeftEntity(targetEntity.entityId, targetHub.entityId);
-    return xln.deriveDelta(delta, isLeft).inCapacity;
-  }, [xln, targetAccount, targetEntity, targetHub, wantTokenId]);
+    const derived = xln.deriveDelta(delta, isLeft);
+    return receiveLane({ tokenId: wantTokenId, delta, derived, signed: 0n }, targetDoc?.creditorPolicy).incoming;
+  }, [xln, targetAccount, targetEntity, targetHub, wantTokenId, targetDoc?.creditorPolicy]);
 
   const receiveRequired = prepared?.effectiveWant ?? parsedWant ?? 0n;
-  const receiveCapacity =
-    mode === 'cross'
-      ? targetInbound
-      : (hub?.tokens.find(token => token.tokenId === wantTokenId)?.derived.inCapacity ?? 0n);
+  const hubToken = hub?.tokens.find(token => token.tokenId === wantTokenId);
+  const sameInbound = hubToken ? receiveLane(hubToken, hub?.creditorPolicy).incoming : 0n;
+  const receiveCapacity = mode === 'cross' ? targetInbound : sameInbound;
   const inboundReady = receiveRequired > 0n && receiveCapacity >= receiveRequired;
   const roomText = proMode ? ` · room ${formatLimit(receiveCapacity, wantMeta.decimals)}` : '';
   const receivingDoc = mode === 'cross' ? targetDoc : hub?.doc;

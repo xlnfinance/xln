@@ -2984,3 +2984,149 @@ test('RC4: verifyRecordedReserveAttribution rejects observer behind recorded.hei
     env,
   })).rejects.toThrow('CUSTODY_RESERVE_OBSERVER');
 });
+
+test('RC10 (astra-03 #1): assignDeposit protects signed-tagged deposit from reassignment to another user', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-assign-guard-'));
+  const dbPath = join(dir, 'custody.sqlite');
+  try {
+    const store = new CustodyStore(dbPath);
+    const alice = store.openWalletSession(walletA, 'sess-assign-alice').userId;
+    const bob = store.openWalletSession(walletB, 'sess-assign-bob').userId;
+    const asset = XLN_ASSETS.find(a => a.tokenId === 2)!;
+    const minAmount = 10n ** BigInt(asset.decimals);
+    const db = (store as unknown as { db: { run(sql: string, params: readonly unknown[]): unknown } }).db;
+    const reserveTransfer = {
+      chainId, depository, payer: reserveExample.issuer, receivingEntity: custodyEntityId,
+      batchHash: id('assign-guard-batch'), nonce: '7', kind: 'r2r' as const, hubEntityId: null,
+    };
+    const eventKey = 'res-signed-alice';
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES (?, NULL, 2, ?, ?, ?, ?, 120, ?, 0, 1)`,
+      [eventKey, minAmount.toString(), `Tag | uid:${alice}`, reserveExample.issuer, '0x' + 'aa'.repeat(65), JSON.stringify(reserveTransfer)],
+    );
+    expect(() => store.assignDeposit(eventKey, bob)).toThrow('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+    store.assignDeposit(eventKey, alice);
+    expect(store.getBalanceAmount(alice, 2)).toBe(minAmount);
+    expect(store.getBalanceAmount(bob, 2)).toBe(0n);
+
+    const untaggedKey = 'res-signed-no-uid';
+    db.run(
+      `INSERT INTO deposits (event_key, user_id, token_id, amount_minor, description, from_entity_id, attribution_hanko, frame_height, reserve_transfer, credited, created_at)
+       VALUES (?, NULL, 2, ?, 'signed without uid', ?, ?, 121, ?, 0, 2)`,
+      [untaggedKey, minAmount.toString(), reserveExample.issuer, '0x' + 'bb'.repeat(65), JSON.stringify({ ...reserveTransfer, batchHash: id('assign-guard-batch-2'), nonce: '8' })],
+    );
+    expect(() => store.assignDeposit(untaggedKey, bob)).toThrow('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RC10 (astra-03 #2): pending_finality reports pendingCount === 1 and send-reserve-tag CLI exits 1 with ok: false', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-cli-finality-'));
+  const outboxPath = join(dir, 'outbox.sqlite');
+  const encoded = encodeJBatch(single('r2r'));
+  const fx = await fixture(encoded, 997n, 10);
+  const tag = await fx.sign('PendingCli | uid:usr_pending_cli');
+  const txHash = id('outbox-cli-finality-tx');
+  const hankoTopic = requireDepositoryEvent('HankoBatchProcessed').topicHash.toLowerCase();
+  const rpcServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const payload = (await req.json()) as { id?: unknown; method?: string } | Array<{ id?: unknown; method?: string }>;
+      const handleOne = (body: { id?: unknown; method?: string }) => {
+        if (body.method === 'eth_chainId') {
+          return { jsonrpc: '2.0', id: body.id ?? 1, result: toQuantity(chainId) };
+        }
+        if (body.method === 'eth_getTransactionReceipt') {
+          return {
+            jsonrpc: '2.0',
+            id: body.id ?? 1,
+            result: {
+              status: '0x1',
+              blockNumber: toQuantity(305),
+              logs: [{
+                address: depository,
+                topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx.receipt.batchHash.toLowerCase()],
+                data: toBeHex(997n, 32),
+              }],
+            },
+          };
+        }
+        return { jsonrpc: '2.0', id: body.id ?? 1, error: { code: -32601, message: `unexpected rpc ${String(body.method)}` } };
+      };
+      return Response.json(Array.isArray(payload) ? payload.map(handleOne) : handleOne(payload));
+    },
+  });
+  const custodyServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch() {
+      return Response.json({ custody: { lastFinalizedJHeight: 300, chainId, depository } });
+    },
+  });
+  try {
+    const rpcSend: RpcSend = async (method) => {
+      if (method === 'eth_getTransactionReceipt') {
+        return {
+          status: '0x1',
+          blockNumber: toQuantity(305),
+          logs: [{
+            address: depository,
+            topics: [hankoTopic, reserveExample.issuer.toLowerCase(), fx.receipt.batchHash.toLowerCase()],
+            data: toBeHex(997n, 32),
+          }],
+        };
+      }
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const helperRes = await enqueueAndFlushReserveTag({
+      outboxPath,
+      custodyUrl: custodyServer.url.origin,
+      tipHeight: 300,
+      tipConfirmedFinalized: true,
+      chainId,
+      depository,
+      rpcSend,
+      entry: {
+        chainId, depository, payer: reserveExample.issuer, nonce: 997n,
+        batchHash: fx.receipt.batchHash, txHash, blockNumber: 10, encodedBatch: encoded, tag,
+      },
+    });
+    expect(helperRes).toEqual({ eventKey: helperRes.eventKey, delivered: 0, failed: 0, pendingCount: 1 });
+
+    const outboxCliPath = join(import.meta.dir, '../../onchain/outbox.ts');
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        outboxCliPath,
+        '--outbox', outboxPath,
+        '--custody-url', custodyServer.url.origin,
+        '--rpc-url', rpcServer.url.origin,
+        '--chain-id', String(chainId),
+        '--depository', depository,
+        '--tip-height', '300',
+        '--tip-finalized',
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(1);
+    const parsed = JSON.parse(stdout.trim()) as { ok: boolean; delivered: number; failed: number; pendingCount: number };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.delivered).toBe(0);
+    expect(parsed.failed).toBe(0);
+    expect(parsed.pendingCount).toBe(1);
+  } finally {
+    rpcServer.stop(true);
+    custodyServer.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

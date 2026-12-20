@@ -913,6 +913,35 @@ pub fn apply_incoming_frame_after_precheck(
         let reason = "Bilateral account state root mismatch".into();
         return disputed(frame, frame_hanko, reason);
     }
+    let mut first_step_error = None;
+    if let Some(policy) = &account.creditor
+        && frame.txs.len() > 1
+        && frame.txs.iter().any(is_incoming_credit_gated)
+    {
+        let mut prev = account.replica().clone();
+        for tx in &applied {
+            let mut next = prev.clone();
+            match crate::tx::apply::apply_to_candidate(&mut next, proposer, tx, Some(&context)) {
+                Ok(crate::tx::apply_types::MutationDecision::Applied { .. }) => {
+                    if is_incoming_credit_gated(tx)
+                        && let Some(msg) = policy.transition_error(&prev, &next)?
+                    {
+                        first_step_error = Some(msg);
+                        break;
+                    }
+                    prev = next;
+                }
+                Ok(crate::tx::apply_types::MutationDecision::Rejected { rejection, .. }) => {
+                    return Err(StateError::TransitionFailed(format!(
+                        "INCOMING_CREDIT_STEP_REPLAY_REJECTED:{rejection:?}"
+                    )));
+                }
+                Err(error) => {
+                    return Err(StateError::TransitionFailed(error.to_string()));
+                }
+            }
+        }
+    }
     let expected_proof_body_hash = candidate
         .clause_evaluator()
         .map(|transformer| proof_body_hash(&candidate, transformer))
@@ -932,7 +961,10 @@ pub fn apply_incoming_frame_after_precheck(
     // colliding lower-or-equal-rank proposals must never elicit a refusal proof.
     if frame.txs.iter().any(is_incoming_credit_gated)
         && let Some(policy) = &account.creditor
-        && let Some(message) = policy.transition_error(account.replica(), &candidate)?
+        && let Some(message) = match first_step_error {
+            Some(msg) => Some(msg),
+            None => policy.transition_error(account.replica(), &candidate)?,
+        }
     {
         let can_refuse = !unproven
             && account.current_height() > 0
@@ -942,7 +974,11 @@ pub fn apply_incoming_frame_after_precheck(
             && !frame
                 .txs
                 .iter()
-                .any(crate::tx::handlers::settlement::is_settlement_hanko);
+                .any(crate::tx::handlers::settlement::is_settlement_hanko)
+            && !frame
+                .txs
+                .iter()
+                .any(super::deadline::is_non_evictable_cross_j_credit_tx);
         if can_refuse {
             if let Some(reason) = counterparty_dispute_requirement_error(
                 expected_proof_body_hash.as_ref(),
@@ -1919,5 +1955,417 @@ mod authority_tests {
             ),
             Err(StateError::BoardAuthorityUnavailable),
         ));
+    }
+}
+
+#[cfg(test)]
+mod rc10_credit_tests {
+    use super::*;
+    use crate::consensus::proposal::propose::{ProposalOutcome, propose_account_frame};
+    use crate::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
+    use crate::{
+        AccountDisputeConfig, AccountDomain, AccountIdentity, AccountReplica, AccountState,
+        AccountStateSeed, DeliveryMode, Delta, DepositoryAddress, EntityId, HtlcHashlock, HtlcLock,
+        HtlcResolveOutcome, HtlcResolveTx, SwapMarketPolicy, TokenId, WatchSeed,
+    };
+    use num_bigint::BigInt;
+    use sha3::{Digest as _, Keccak256};
+    use std::sync::Arc;
+    use xln_rscore_hanko::BoardDelays;
+    use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, TokenUsdAnchor};
+
+    const SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+
+    fn hex_id(bytes: &[u8; 32]) -> String {
+        format!("0x{}", hex::encode(bytes))
+    }
+
+    fn text(v: impl Into<String>) -> CanonicalValue {
+        CanonicalValue::String(v.into())
+    }
+
+    fn num(v: u64) -> CanonicalValue {
+        CanonicalValue::Number(CanonicalNumber::try_from_u64(v).expect("number"))
+    }
+
+    fn obj(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
+        CanonicalValue::Object(
+            entries
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+        )
+    }
+
+    fn creditor(limit: u32) -> Arc<CreditorContext> {
+        Arc::new(CreditorContext {
+            policy: CreditPolicy {
+                usd_limit_minor: Some(limit.into()),
+                token_hard_limits: [(1, BigInt::from(limit))].into(),
+                max_quote_age_ms: 300_000,
+                max_rebalance_fee_bps: 50,
+            },
+            market: Arc::new(CreditMarket {
+                anchors: vec![TokenUsdAnchor {
+                    token_id: 1,
+                    decimals: 6,
+                    usd_micros: 1_000_000,
+                }],
+                ..Default::default()
+            }),
+            timestamp: 2_000,
+        })
+    }
+
+    struct Pair {
+        left: AccountConsensus,
+        left_id: SigningIdentity,
+        left_entity: EntityId,
+        right: AccountConsensus,
+        right_id: SigningIdentity,
+        right_entity: EntityId,
+        envelope: AccountInputEnvelope,
+    }
+
+    fn make_pair(offdelta: i64, left_hold: i64, locks: Vec<HtlcLock>) -> Pair {
+        let first = SigningIdentity::lazy_from_seed(SEED, "1", 1, 1, BoardDelays::default())
+            .expect("identity 1");
+        let second = SigningIdentity::lazy_from_seed(SEED, "2", 1, 1, BoardDelays::default())
+            .expect("identity 2");
+        let e1 = EntityId::parse(&hex_id(first.entity_id())).expect("e1");
+        let e2 = EntityId::parse(&hex_id(second.entity_id())).expect("e2");
+        let (left_entity, right_entity, left_id, right_id) = if e1.to_string() < e2.to_string() {
+            (e1, e2, first, second)
+        } else {
+            (e2, e1, second, first)
+        };
+        let domain = AccountDomain::new(
+            31_337,
+            DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).expect("depository"),
+        )
+        .expect("domain");
+        let watch_seed = WatchSeed::parse(&format!("0x{}", "99".repeat(32))).expect("watch seed");
+        let identity = AccountIdentity::new(
+            domain.clone(),
+            left_entity.clone(),
+            right_entity.clone(),
+            watch_seed.clone(),
+        )
+        .expect("identity");
+        let delta = Delta::new(
+            TokenId::new(1).expect("token"),
+            BigInt::from(0),
+            BigInt::from(0),
+            BigInt::from(offdelta),
+            BigInt::from(500_000),
+            BigInt::from(500_000),
+            BigInt::from(0),
+            BigInt::from(0),
+            BigInt::from(left_hold),
+            BigInt::from(0),
+        )
+        .expect("delta");
+        let dispute_config = AccountDisputeConfig::new(10, 10).expect("dispute config");
+        let state = AccountState::restore_full(AccountStateSeed {
+            identity,
+            dispute_config,
+            deltas: vec![delta],
+            locks,
+            j_nonce: 0,
+            last_finalized_j_height: 0,
+            carried: Default::default(),
+            rebalance_fee_policies: Vec::new(),
+            swap_offers: Vec::new(),
+            lending_intents: Vec::new(),
+            pulls: Vec::new(),
+            settlement_workspace: None,
+        })
+        .expect("state");
+        let left = AccountConsensus::new(
+            AccountReplica::new(left_entity.clone(), state.clone()).expect("left"),
+        );
+        let right =
+            AccountConsensus::new(AccountReplica::new(right_entity.clone(), state).expect("right"));
+        let envelope = AccountInputEnvelope {
+            from_entity_id: *left_id.entity_id(),
+            to_entity_id: *right_id.entity_id(),
+            domain,
+            dispute_config,
+            watch_seed: Some(watch_seed),
+        };
+        Pair {
+            left,
+            left_id,
+            left_entity,
+            right,
+            right_id,
+            right_entity,
+            envelope,
+        }
+    }
+
+    fn pull_id(route_hash: &str, leg: &str) -> String {
+        format!(
+            "0x{}",
+            hex::encode(Keccak256::digest(
+                format!("xln:cross-j:pull-id:v1:{route_hash}:{leg}").as_bytes()
+            ))
+        )
+    }
+
+    #[test]
+    fn unsolicited_cross_j_credit_tx_above_cap_is_rejected_without_refusal_proof() {
+        let mut pair = make_pair(0, 0, Vec::new());
+        let expiry_ms = 120_000_u64;
+        let source_deadline = expiry_ms / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
+        let partial_root = format!("0x{}", "cc".repeat(32));
+        let amount = BigInt::from(150);
+        let dispute = || {
+            obj(vec![
+                ("leftResponseSeconds", num(10)),
+                ("rightResponseSeconds", num(10)),
+            ])
+        };
+        let mut route = crate::cross_j_route::canonical_route(&obj(vec![
+            ("orderId", text("order-1")),
+            ("expiresAt", num(expiry_ms)),
+            (
+                "source",
+                obj(vec![
+                    (
+                        "jurisdiction",
+                        text(format!("stack:31337:0x{}", "88".repeat(20))),
+                    ),
+                    ("entityId", text(pair.left_entity.as_hex())),
+                    ("counterpartyEntityId", text(pair.right_entity.as_hex())),
+                    ("tokenId", num(1)),
+                    ("amount", CanonicalValue::BigInt(amount.clone())),
+                ]),
+            ),
+            (
+                "target",
+                obj(vec![
+                    (
+                        "jurisdiction",
+                        text(format!("stack:31338:0x{}", "77".repeat(20))),
+                    ),
+                    ("entityId", text(format!("0x{}", "33".repeat(32)))),
+                    (
+                        "counterpartyEntityId",
+                        text(format!("0x{}", "44".repeat(32))),
+                    ),
+                    ("tokenId", num(2)),
+                    ("amount", CanonicalValue::BigInt(20.into())),
+                ]),
+            ),
+            (
+                "sourcePull",
+                obj(vec![
+                    ("pullId", text("pull-1")),
+                    ("deadline", num(source_deadline)),
+                    ("tokenId", num(1)),
+                    ("amount", CanonicalValue::BigInt(amount.clone())),
+                    ("signedAmount", CanonicalValue::BigInt(-amount.clone())),
+                    ("fullHash", text(full_hash.clone())),
+                    ("partialRoot", text(partial_root.clone())),
+                ]),
+            ),
+            (
+                "targetPull",
+                obj(vec![
+                    ("pullId", text("pull-2")),
+                    ("deadline", num(target_deadline)),
+                    ("tokenId", num(2)),
+                    ("amount", CanonicalValue::BigInt(20.into())),
+                    ("signedAmount", CanonicalValue::BigInt((-20).into())),
+                    ("fullHash", text(full_hash.clone())),
+                    ("partialRoot", text(partial_root.clone())),
+                ]),
+            ),
+            ("sourceDisputeConfig", dispute()),
+            ("targetDisputeConfig", dispute()),
+            ("status", text("resting")),
+        ]))
+        .expect("canonical route");
+        let route_hash = crate::cross_j_route::text(&route, "routeHash")
+            .expect("routeHash")
+            .to_owned();
+        if let CanonicalValue::Object(entries) = &mut route {
+            for (name, leg) in [("sourcePull", "source"), ("targetPull", "target")] {
+                if let CanonicalValue::Object(pull) =
+                    &mut entries.iter_mut().find(|(k, _)| k == name).unwrap().1
+                {
+                    pull.iter_mut().find(|(k, _)| k == "pullId").unwrap().1 =
+                        text(pull_id(&route_hash, leg));
+                }
+            }
+        }
+        let cross_j_offer = AccountTx::SwapOffer {
+            offer_id: "order-1".into(),
+            give_token_id: 1,
+            give_token_decimals: 6,
+            give_amount: amount.clone(),
+            want_token_id: 2,
+            want_token_decimals: 6,
+            want_amount: 20.into(),
+            max_fee: 0.into(),
+            min_net_receive: 20.into(),
+            time_in_force: None,
+            price_ticks: None,
+            cross_jurisdiction: Some(route.clone()),
+        };
+        assert!(super::super::deadline::is_non_evictable_cross_j_credit_tx(
+            &cross_j_offer
+        ));
+        assert!(is_incoming_credit_gated(&cross_j_offer));
+
+        let lock = AccountTx::CrossPullLock {
+            data: obj(vec![
+                ("pullId", text(pull_id(&route_hash, "source"))),
+                ("deadline", num(source_deadline)),
+                ("tokenId", num(1)),
+                ("amount", CanonicalValue::BigInt(-amount)),
+                ("fullHash", text(full_hash)),
+                ("partialRoot", text(partial_root)),
+                (
+                    "crossJurisdiction",
+                    obj(vec![
+                        ("orderId", text("order-1")),
+                        ("routeHash", text(route_hash)),
+                        ("leg", text("source")),
+                        ("status", text("resting")),
+                    ]),
+                ),
+                ("crossJurisdictionRoute", route),
+            ]),
+        };
+        assert!(super::super::deadline::is_non_evictable_cross_j_credit_tx(
+            &lock
+        ));
+        assert!(is_incoming_credit_gated(&lock));
+
+        let market = Arc::new(SwapMarketPolicy::default());
+        pair.left.admit_txs(vec![lock], "cross-j-cap").unwrap();
+        let ProposalOutcome::Proposed(proposed) =
+            propose_account_frame(&mut pair.left, &pair.left_id, 1_000, 10, &market).unwrap()
+        else {
+            panic!("expected proposed CrossPullLock frame");
+        };
+        pair.right.set_creditor_context(Some(creditor(100)));
+        let outcome = apply_incoming_frame(
+            &mut pair.right,
+            &pair.right_id,
+            &pair.envelope,
+            ReceiverClock {
+                entity_timestamp: 1_000,
+                finalized_j_height: 10,
+            },
+            IncomingFrame {
+                frame: proposed.frame,
+                state_hash: proposed.state_hash,
+                frame_hanko: Some(proposed.hanko),
+                dispute: None,
+            },
+            &market,
+            true,
+        )
+        .unwrap();
+        assert!(
+            matches!(&outcome, IncomingOutcome::Rejected { reason }
+                if reason.contains("ACCOUNT_CREDIT_POLICY_")),
+            "expected Rejected without refusal proof, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn incoming_multi_tx_intermediate_step_credit_breach_is_rejected() {
+        let hashlock_hex = format!("0x{}", "ab".repeat(32));
+        let lock = HtlcLock::restore(
+            hashlock_hex.clone(),
+            HtlcHashlock::parse(&hashlock_hex).expect("hashlock"),
+            BigInt::from(1_500),
+            5,
+            BigInt::from(100),
+            TokenId::new(1).expect("token"),
+            Side::Left,
+            1,
+            1,
+            None,
+        )
+        .expect("expired lock");
+        // Initial Left debt: offdelta(-50) + left_hold(100) = 150.
+        let mut pair = make_pair(-50, 100, vec![lock]);
+        let market = Arc::new(SwapMarketPolicy::default());
+        let resolve = AccountTx::HtlcResolve(HtlcResolveTx {
+            lock_id: hashlock_hex,
+            outcome: HtlcResolveOutcome::Error {
+                reason: Some("timeout".into()),
+            },
+        });
+        let payment = AccountTx::DirectPayment {
+            token_id: TokenId::new(1).expect("token"),
+            amount: BigInt::from(60),
+            route: vec![pair.right_entity.as_hex().to_owned()],
+            description: None,
+            from_entity_id: pair.left_entity.as_hex().to_owned(),
+            to_entity_id: pair.right_entity.as_hex().to_owned(),
+            delivery_mode: DeliveryMode::Direct,
+            trusted_gateway_entity_id: None,
+        };
+        let exec_ctx =
+            AccountExecutionContext::with_market(2_000, 2_000, 10, 0, 10, market.clone());
+        let mut execution = execute_window(
+            pair.left.replica(),
+            Side::Left,
+            vec![resolve, payment],
+            &[],
+            &exec_ctx,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            execution.applied.len(),
+            2,
+            "expected both txs applied in one frame"
+        );
+        let account_state_root = execution.candidate.refresh_account_state_root().unwrap();
+        let frame = AccountFrame {
+            height: 1,
+            timestamp: 2_000,
+            j_height: 10,
+            txs: execution.applied,
+            prev_frame_hash: pair.left.prev_frame_hash(),
+            account_state_root,
+        };
+        let state_hash = frame.hash().unwrap();
+        let (_, frame_hanko) = pair.left_id.sign_frame_with_raw(&state_hash).unwrap();
+        // Cap is 100. Overall debt drops 150 -> 110, but step 2 jumps 50 -> 110 > 100.
+        pair.right.set_creditor_context(Some(creditor(100)));
+        let outcome = apply_incoming_frame(
+            &mut pair.right,
+            &pair.right_id,
+            &pair.envelope,
+            ReceiverClock {
+                entity_timestamp: 2_000,
+                finalized_j_height: 10,
+            },
+            IncomingFrame {
+                frame,
+                state_hash,
+                frame_hanko: Some(frame_hanko),
+                dispute: None,
+            },
+            &market,
+            true,
+        )
+        .unwrap();
+        assert!(
+            matches!(&outcome, IncomingOutcome::Rejected { reason }
+                if reason == "ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=1:risk=110:limit=100"),
+            "expected Rejected on intermediate step breach, got {outcome:?}"
+        );
     }
 }

@@ -456,6 +456,13 @@ pub enum ResidentEntityError {
     Scheduler(#[from] SchedulerError),
 }
 
+const fn is_preserved_bundled_ack(ack: &AccountInputVerdict) -> bool {
+    matches!(
+        ack,
+        AccountInputVerdict::AckCommitted { .. } | AccountInputVerdict::DisputeApplied { .. }
+    )
+}
+
 fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static str, String)> {
     match verdict {
         AccountInputVerdict::FrameRejected { reason } => Some(("FrameRejected", reason.clone())),
@@ -475,7 +482,7 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
             if let Some(err) = rejected_inbound_verdict(ack) {
                 return Some(err);
             }
-            if matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+            if is_preserved_bundled_ack(ack)
                 && matches!(frame.as_ref(), AccountInputVerdict::FrameRejected { .. })
             {
                 return None;
@@ -1211,7 +1218,29 @@ fn local_financial_view_requests(
                 if let Some(next_hop) = crate::paybook::forward_hop(commit, lock, context)
                     && state.known_accounts.contains(next_hop)
                 {
-                    requested.entry(account_id(next_hop)?).or_default();
+                    requested
+                        .entry(account_id(next_hop)?)
+                        .or_default()
+                        .token_ids
+                        .insert(lock.token_id);
+                }
+                continue;
+            }
+            if let AccountTx::DirectPayment {
+                delivery_mode: xln_rscore_engine::DeliveryMode::Trusted,
+                route,
+                token_id,
+                ..
+            } = &transition.tx
+            {
+                if let Some(next_hop) = route.get(1)
+                    && state.known_accounts.contains(next_hop)
+                {
+                    requested
+                        .entry(account_id(next_hop)?)
+                        .or_default()
+                        .token_ids
+                        .insert(*token_id);
                 }
                 continue;
             }
@@ -1238,33 +1267,7 @@ fn local_financial_view_requests(
     // Ensure committed_available_outbound_capacity can distinguish committed
     // outbound HTLC locks (already reflected in owner_out_capacity) from
     // unsettled paybook obligations not yet on the Account.
-    let mut capacity_peers = BTreeMap::<AccountId, BTreeSet<u16>>::new();
-    for tx in txs {
-        match tx {
-            LocalEntityFinancialTx::DirectPayment(tx) => {
-                if let Some(next) = tx.route.get(1)
-                    && state.known_accounts.contains(next)
-                {
-                    capacity_peers
-                        .entry(account_id(next)?)
-                        .or_default()
-                        .insert(tx.token_id.get());
-                }
-            }
-            LocalEntityFinancialTx::HtlcPayment(tx) => {
-                if let Some(prepared) = context.originated_htlcs.get(&tx.tx_hash)
-                    && state.known_accounts.contains(&prepared.next_hop_entity_id)
-                {
-                    capacity_peers
-                        .entry(account_id(&prepared.next_hop_entity_id)?)
-                        .or_default()
-                        .insert(tx.token_id.get());
-                }
-            }
-            _ => {}
-        }
-    }
-    if !capacity_peers.is_empty() {
+    if !requested.is_empty() {
         for (_, entry) in state.paybook.entries.iter() {
             if entry.outbound_settled || entry.secret.is_some() {
                 continue;
@@ -1274,15 +1277,11 @@ fn local_financial_view_requests(
                 continue;
             };
             let peer_id = account_id(peer)?;
-            if capacity_peers
-                .get(&peer_id)
-                .is_some_and(|tokens| tokens.contains(&token))
-            {
-                requested
-                    .entry(peer_id)
-                    .or_default()
-                    .htlc_lock_ids
-                    .insert(entry.hashlock.clone());
+            if let Some(req) = requested.get_mut(&peer_id) {
+                req.htlc_lock_ids.insert(entry.hashlock.clone());
+                if let Ok(token_id) = xln_rscore_engine::TokenId::new(u32::from(token)) {
+                    req.token_ids.insert(token_id);
+                }
             }
         }
     }
@@ -1649,7 +1648,7 @@ fn collect_verdict_certification(
             collect_verdict_certification(
                 account_id, ack, events, hashes, presigned, collisions, position,
             )?;
-            if matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+            if is_preserved_bundled_ack(ack)
                 && let AccountInputVerdict::FrameRejected { reason } = frame.as_ref()
             {
                 events.push(EntityFrameEvent::Status {
@@ -1869,7 +1868,7 @@ fn account_input_succeeded(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::BoardHankoRefreshApplied { .. } => true,
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             (account_input_succeeded(ack) && account_input_succeeded(frame))
-                || (matches!(**ack, AccountInputVerdict::AckCommitted { .. })
+                || (is_preserved_bundled_ack(ack)
                     && matches!(frame.as_ref(), AccountInputVerdict::FrameRejected { .. }))
         }
         AccountInputVerdict::FrameDisputeRequired { .. }
@@ -3187,6 +3186,11 @@ fn check_action_credit_policy_conflict(
     first_conflict
 }
 
+/// Mirrors TS `application.ts:1411` (`findCounterpartyCreditPolicyConflict`)
+/// frame-shape parity: in a 1-of-1 `apply_propose` (`proposer_power >= threshold`)
+/// frame that executes immediately, updating a counterparty's credit policy and
+/// admitting an `accountInput` for that same counterparty in the same frame is a
+/// conflict so the policy applies before any subsequent input from that peer.
 fn check_local_tx_credit_policy_conflict(
     state: &EntityStateSlice,
     tx: &crate::LocalEntityTx,
@@ -3764,6 +3768,7 @@ fn apply_resident_entity_round_core_attempt(
             .map_err(EntityKernelError::output)?,
     );
     let mut pre_stage1_outbound_locks = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut unsettled_outbound_paybook = BTreeSet::<(AccountId, String)>::new();
     let row_accounts: BTreeSet<AccountId> = rows.iter().map(|row| row.account_id).collect();
     if !row_accounts.is_empty() {
         let mut pre_req = BTreeMap::<AccountId, Vec<String>>::new();
@@ -3776,10 +3781,9 @@ fn apply_resident_entity_round_core_attempt(
             };
             let peer_id = account_id(peer)?;
             if row_accounts.contains(&peer_id) {
-                pre_req
-                    .entry(peer_id)
-                    .or_default()
-                    .push(entry.hashlock.to_ascii_lowercase());
+                let lower_hashlock = entry.hashlock.to_ascii_lowercase();
+                unsettled_outbound_paybook.insert((peer_id, lower_hashlock.clone()));
+                pre_req.entry(peer_id).or_default().push(lower_hashlock);
             }
         }
         if !pre_req.is_empty() {
@@ -3819,6 +3823,51 @@ fn apply_resident_entity_round_core_attempt(
         inbound => inbound?,
     };
     refuse_rejected_inbound_input(&inbound.applied)?;
+    fn collect_stage1_outbound_locks(
+        account_id: AccountId,
+        verdict: &AccountInputVerdict,
+        unsettled: &BTreeSet<(AccountId, String)>,
+        out: &mut BTreeMap<String, BTreeSet<String>>,
+    ) {
+        match verdict {
+            AccountInputVerdict::AckCommitted {
+                committed_frame, ..
+            } => {
+                for tx in &committed_frame.frame.txs {
+                    if let AccountTx::HtlcLock(lock) = tx {
+                        let lower = lock.hashlock.as_str().to_ascii_lowercase();
+                        if unsettled.contains(&(account_id, lower.clone())) {
+                            out.entry(account_text(account_id))
+                                .or_default()
+                                .insert(lower);
+                        }
+                    }
+                }
+            }
+            AccountInputVerdict::DisputeApplied {
+                failed_htlc_locks, ..
+            } => {
+                for failed in failed_htlc_locks {
+                    out.entry(account_text(account_id))
+                        .or_default()
+                        .insert(hex_prefixed(&failed.hashlock));
+                }
+            }
+            AccountInputVerdict::AckFrameApplied { ack, frame } => {
+                collect_stage1_outbound_locks(account_id, ack, unsettled, out);
+                collect_stage1_outbound_locks(account_id, frame, unsettled, out);
+            }
+            _ => {}
+        }
+    }
+    for row in &inbound.applied {
+        collect_stage1_outbound_locks(
+            row.account_id,
+            &row.verdict,
+            &unsettled_outbound_paybook,
+            &mut pre_stage1_outbound_locks,
+        );
+    }
     // TS primes the frame-local Account worklist after the inbound Account
     // stage (prepare → primeEntityFrameAccountWork): an ACK admitted this
     // frame already made its Account proposable, and that sorted post-inbound
@@ -5949,6 +5998,147 @@ mod tests {
             Some(("AckRejected", "BAD_ACK".into()))
         );
         assert!(!account_input_succeeded(&ack_rejected));
+
+        let dispute_ok = AccountInputVerdict::DisputeApplied {
+            events: Vec::new(),
+            pending_frame_withdrawn: true,
+            failed_direct_payments: Vec::new(),
+            failed_htlc_locks: Vec::new(),
+        };
+        assert!(is_preserved_bundled_ack(&dispute_ok));
+        let bundled_dispute_rejected = AccountInputVerdict::AckFrameApplied {
+            ack: Box::new(dispute_ok),
+            frame: Box::new(AccountInputVerdict::FrameRejected {
+                reason: "LOCAL_CREDIT".into(),
+            }),
+        };
+        assert_eq!(rejected_inbound_verdict(&bundled_dispute_rejected), None);
+        assert!(account_input_succeeded(&bundled_dispute_rejected));
+    }
+
+    #[test]
+    fn committed_forwarded_direct_payment_and_htlc_lock_request_next_hop_views_and_paybook_locks() {
+        let local = format!("0x{}", "11".repeat(32));
+        let source = format!("0x{}", "22".repeat(32));
+        let next_hop = format!("0x{}", "33".repeat(32));
+        let hashlock = format!("0x{}", "aa".repeat(32));
+        let domain = AccountDomain::new(
+            31_337,
+            DepositoryAddress::parse(&format!("0x{}", "44".repeat(20))).expect("depository"),
+        )
+        .expect("domain");
+        let mut state = EntityStateSlice::empty(local.clone(), 2);
+        state.known_accounts.insert(next_hop.clone());
+        let mut entry = pending_route(0xaa);
+        entry.outbound_entity = Some(next_hop.clone());
+        entry.token_id = Some(7);
+        entry.outbound_settled = false;
+        entry.secret = None;
+        let mut paybook_changes = PaybookChanges::default();
+        paybook_changes.put(entry).expect("paybook entry");
+        paybook_changes
+            .commit_sequential(&mut state)
+            .expect("commit paybook entry");
+
+        let direct_commit = OrderedAccountCommit {
+            account_id: source.clone(),
+            domain: domain.clone(),
+            scope: JurisdictionScope::Same,
+            committed_via_new_frame: true,
+            frame_state_hash: format!("0x{}", "55".repeat(32)),
+            frame_height: 2,
+            frame_timestamp: 2,
+            inbound_position: 0,
+            transitions: vec![CommittedAccountTransition {
+                tx: AccountTx::DirectPayment {
+                    token_id: TokenId::new(1).expect("token 1"),
+                    amount: BigInt::from(50),
+                    route: vec![
+                        source.clone(),
+                        next_hop.clone(),
+                        format!("0x{}", "66".repeat(32)),
+                    ],
+                    description: None,
+                    from_entity_id: source.clone(),
+                    to_entity_id: format!("0x{}", "66".repeat(32)),
+                    delivery_mode: xln_rscore_engine::DeliveryMode::Trusted,
+                    trusted_gateway_entity_id: Some(next_hop.clone()),
+                },
+                outputs: Vec::new(),
+            }],
+        };
+        let requests = local_financial_view_requests(
+            &state,
+            &[],
+            &[direct_commit],
+            &DeterministicContext::hlt_default(),
+        )
+        .expect("direct forward view request");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, account_id(&next_hop).unwrap());
+        assert!(requests[0].1.token_ids.contains(&TokenId::new(1).unwrap()));
+        assert!(requests[0].1.token_ids.contains(&TokenId::new(7).unwrap()));
+        assert_eq!(requests[0].1.htlc_lock_ids, vec![hashlock.clone()]);
+
+        let frame_hash = format!("0x{}", "77".repeat(32));
+        let mut context = DeterministicContext::hlt_default();
+        context.prepared_htlcs.insert(
+            (frame_hash.clone(), hashlock.clone()),
+            crate::PreparedHtlcEntry {
+                binding: crate::HtlcPreparedBinding {
+                    from_entity_id: source.clone(),
+                    to_entity_id: local.clone(),
+                    domain: domain.clone(),
+                    account_frame_hash: frame_hash.clone(),
+                    account_height: 3,
+                    envelope_hash: format!("0x{}", "88".repeat(32)),
+                    hashlock: hashlock.clone(),
+                    token_id: 2,
+                    amount: BigInt::from(100),
+                    timelock: BigInt::from(50_000),
+                    reveal_before_height: 100,
+                },
+                outcome: crate::HtlcPreparedOutcome::Forward {
+                    next_hop_entity_id: next_hop.clone(),
+                    forward_amount: BigInt::from(90),
+                    inner_envelope: xln_rscore_engine::OpaqueHtlcCiphertext::from_packed(vec![
+                        0x55;
+                        48
+                    ])
+                    .expect("inner"),
+                },
+            },
+        );
+        let htlc_commit = OrderedAccountCommit {
+            account_id: source,
+            domain,
+            scope: JurisdictionScope::Same,
+            committed_via_new_frame: true,
+            frame_state_hash: frame_hash,
+            frame_height: 3,
+            frame_timestamp: 3,
+            inbound_position: 0,
+            transitions: vec![CommittedAccountTransition {
+                tx: AccountTx::HtlcLock(xln_rscore_engine::HtlcLockTx {
+                    lock_id: hashlock.clone(),
+                    hashlock: xln_rscore_engine::HtlcHashlock::parse(&hashlock).expect("hashlock"),
+                    timelock: BigInt::from(50_000),
+                    reveal_before_height: 100,
+                    amount: BigInt::from(100),
+                    token_id: TokenId::new(2).expect("token 2"),
+                    delivery_mode: None,
+                    envelope: None,
+                }),
+                outputs: Vec::new(),
+            }],
+        };
+        let requests = local_financial_view_requests(&state, &[], &[htlc_commit], &context)
+            .expect("htlc forward view request");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, account_id(&next_hop).unwrap());
+        assert!(requests[0].1.token_ids.contains(&TokenId::new(2).unwrap()));
+        assert!(requests[0].1.token_ids.contains(&TokenId::new(7).unwrap()));
+        assert_eq!(requests[0].1.htlc_lock_ids, vec![hashlock]);
     }
 
     #[test]

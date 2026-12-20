@@ -1,8 +1,17 @@
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
+import { getJurisdictionStackId } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { describe, expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { applyAccountInput } from '../../../account/consensus';
+import { applyAccountTx } from '../../../account/tx/apply';
+import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
+import {
+  buildCrossJurisdictionPullBinding,
+  buildPreparedCrossJurisdictionRoute,
+  withCanonicalCrossJurisdictionRouteHash,
+} from '../../../extensions/cross-j';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import type { AccountInputSecurityContext } from '../../../account/consensus/dispute/deadline-policy';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
@@ -30,6 +39,11 @@ import { checkAutoRebalance } from '../../../account/tx/handlers/rebalance/reque
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
+import {
+  accountTransitionView,
+  beginAccountTransition,
+  commitAccountTransition,
+} from '../../../account/state/candidate-overlay';
 import {
   applyCommand,
   createBook,
@@ -1667,5 +1681,328 @@ describe('USD creditor credit policy', () => {
         },
       }),
     ).toThrow('ACCOUNT_CREDIT_POLICY_STALE_REVISION');
+  });
+
+  test('RC10: rejects incoming cross_pull_lock above USD cap without signing a refusal proof', async () => {
+    const env = createEmptyEnv('rc10-cross-pull-lock');
+    installProofJurisdiction(env);
+    const leftAccount = makeAccount(LEFT, [makeDelta(1, { rightCreditLimit: 200n * ONE_USDC })], 1);
+    const leftState = makeEntityState(LEFT, forkAccountReplicaShell(leftAccount), {
+      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+    });
+    const sourceJ = { name: 'j1', chainId: 31_337, depositoryAddress: DEPOSITORY, entityRegistryAddress: REGISTRY };
+    const targetJ = { name: 'j2', chainId: 31_338, depositoryAddress: DEPOSITORY, entityRegistryAddress: REGISTRY };
+    const signerA = `0x${'31'.repeat(20)}`;
+    const signerB = `0x${'32'.repeat(20)}`;
+    const signerC = `0x${'33'.repeat(20)}`;
+    const signerD = `0x${'34'.repeat(20)}`;
+    const intent: CrossJurisdictionSwapRoute = {
+      orderId: 'rc10-pull-order',
+      makerEntityId: RIGHT,
+      hubEntityId: LEFT,
+      sourceSignerId: signerA,
+      sourceHubSignerId: signerB,
+      targetHubSignerId: signerC,
+      targetSignerId: signerD,
+      source: { jurisdiction: getJurisdictionStackId(sourceJ), entityId: RIGHT, counterpartyEntityId: LEFT, tokenId: 1, amount: 60n * ONE_USDC },
+      target: { jurisdiction: getJurisdictionStackId(targetJ), entityId: THIRD, counterpartyEntityId: LEFT, tokenId: 1, amount: 60n * ONE_USDC },
+      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      status: 'intent',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      expiresAt: 61_000,
+    };
+    const route = withCanonicalCrossJurisdictionRouteHash({
+      ...buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'rc10-seed', now: 1_000 }),
+      status: 'resting',
+    });
+    const pullLockTx: AccountTx = {
+      type: 'cross_pull_lock',
+      data: {
+        pullId: route.sourcePull!.pullId,
+        tokenId: route.sourcePull!.tokenId,
+        amount: route.sourcePull!.signedAmount,
+        deadline: route.sourcePull!.deadline,
+        fullHash: route.sourcePull!.fullHash,
+        partialRoot: route.sourcePull!.partialRoot,
+        crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
+        crossJurisdictionRoute: route,
+      },
+    };
+    const baseCtx = createAccountConsensusContext(env, undefined, leftState);
+    const ctx = { ...baseCtx, verifyHanko: async () => ({ valid: true, entityId: RIGHT }) };
+    const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
+    const draftView = accountTransitionView(draftOverlay);
+    const jClaimSession = createAccountJClaimSession({ get: () => undefined });
+    const applyRes = await applyAccountTx(draftView, pullLockTx, false, 1_010, 0, true, ctx, jClaimSession);
+    expect(applyRes.ok).toBe(true);
+    const nextReplica = commitAccountTransition(draftOverlay, 'rc10-cross-pull').account;
+    const nextFrame: AccountFrame = {
+      height: 2,
+      timestamp: 1_010,
+      jHeight: 0,
+      accountTxs: [pullLockTx],
+      prevFrameHash: leftAccount.currentFrame.stateHash,
+      accountStateRoot: computeAccountStateRoot(nextReplica.state),
+      stateHash: '',
+    };
+    nextFrame.stateHash = computeFrameHash(nextFrame);
+    const proof = buildAccountProofBodyFromJurisdictions(ctx, nextReplica);
+    const disputeHash = createDisputeProofHashWithNonce(
+      nextReplica.state,
+      proof.proofBodyHash,
+      nextReplica.state.domain,
+      1,
+      false,
+    );
+    const inbound: Extract<AccountInput, { kind: 'ack_frame' }> = {
+      kind: 'ack_frame',
+      fromEntityId: RIGHT,
+      toEntityId: LEFT,
+      domain: { ...leftAccount.state.domain },
+      disputeConfig: { ...leftAccount.state.disputeConfig },
+      watchSeed: leftAccount.state.watchSeed,
+      proposal: {
+        frame: nextFrame,
+        frameHanko: HANKO,
+        disputeHanko: {
+          hash: disputeHash,
+          hanko: HANKO,
+          proofBodyHash: proof.proofBodyHash,
+          proofNonce: 1,
+          proposerIsLeft: false,
+        },
+      },
+    };
+    const security: AccountInputSecurityContext = {
+      entityTimestamp: 1_010,
+      finalizedJHeight: 0,
+      owningEntityIsHub: true,
+      verifyHanko: ctx.verifyHanko,
+    };
+    const res = await applyAccountInput(ctx, forkAccountReplicaShell(leftAccount), inbound, security);
+    expect(res.ok).toBe(false);
+    expect(accountInputPeerRejectionCode(res)).toBe('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED');
+  });
+
+  test('RC10: catches per-tx intermediate risk increase in [swap_resolve, direct_payment]', async () => {
+    const env = createEmptyEnv('rc10-per-tx-step');
+    installProofJurisdiction(env);
+    const offerId = 'offer-rc10-cancel';
+    const leftAccount = makeAccount(LEFT, [
+      makeDelta(1, {
+        offdelta: 100n * ONE_USDC,
+        leftHold: 100n * ONE_USDC,
+        leftCreditLimit: 500n * ONE_USDC,
+        rightCreditLimit: 500n * ONE_USDC,
+      }),
+      makeDelta(3, {
+        offdelta: -100n * ONE_USDC,
+        leftCreditLimit: 500n * ONE_USDC,
+        rightCreditLimit: 500n * ONE_USDC,
+      }),
+    ], 1);
+    leftAccount.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [[
+      offerId,
+      {
+        offerId,
+        makerIsLeft: true,
+        giveTokenId: 1,
+        giveTokenDecimals: 6,
+        giveAmount: 100n * ONE_USDC,
+        wantTokenId: 3,
+        wantTokenDecimals: 6,
+        wantAmount: 100n * ONE_USDC,
+        maxFee: 0n,
+        minNetReceive: 100n * ONE_USDC,
+        priceTicks: ORDERBOOK_PRICE_SCALE,
+        createdHeight: 1,
+        quantizedGive: 100n * ONE_USDC,
+        quantizedWant: 100n * ONE_USDC,
+      },
+    ]]);
+    leftAccount.currentFrame.accountStateRoot = computeAccountStateRoot(leftAccount.state);
+    leftAccount.currentFrame.stateHash = computeFrameHash(leftAccount.currentFrame);
+
+    const leftState = makeEntityState(LEFT, forkAccountReplicaShell(leftAccount), {
+      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+    });
+    const frameTxs: AccountTx[] = [
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId,
+          fillRatio: 65_535,
+          executionGiveAmount: 100n * ONE_USDC,
+          executionWantAmount: 100n * ONE_USDC,
+        },
+      },
+      {
+        type: 'direct_payment',
+        data: {
+          tokenId: 1,
+          amount: 100n * ONE_USDC,
+          route: [LEFT],
+          fromEntityId: RIGHT,
+          toEntityId: LEFT,
+          deliveryMode: 'direct',
+        },
+      },
+    ];
+    const baseCtx = createAccountConsensusContext(env, undefined, leftState);
+    const ctx = {
+      ...baseCtx,
+      verifyHanko: async () => ({ valid: true, entityId: RIGHT }),
+    };
+    const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
+    const draftView = accountTransitionView(draftOverlay);
+    const jClaimSession = createAccountJClaimSession({ get: () => undefined });
+    for (const tx of frameTxs) {
+      const applyRes = await applyAccountTx(draftView, tx, false, 1_010, 0, true, ctx, jClaimSession);
+      expect(applyRes.ok).toBe(true);
+    }
+    const nextReplica = commitAccountTransition(draftOverlay, 'rc10-per-tx').account;
+    expect(creditorRiskTransitionError(leftState, RIGHT, leftAccount, nextReplica)).toBeUndefined();
+    const nextFrame: AccountFrame = {
+      height: 2,
+      timestamp: 1_010,
+      jHeight: 0,
+      accountTxs: frameTxs,
+      prevFrameHash: leftAccount.currentFrame.stateHash,
+      accountStateRoot: computeAccountStateRoot(nextReplica.state),
+      stateHash: '',
+    };
+    nextFrame.stateHash = computeFrameHash(nextFrame);
+    const proof = buildAccountProofBodyFromJurisdictions(ctx, nextReplica);
+    const disputeHash = createDisputeProofHashWithNonce(
+      nextReplica.state,
+      proof.proofBodyHash,
+      nextReplica.state.domain,
+      1,
+      false,
+    );
+    const inbound: Extract<AccountInput, { kind: 'ack_frame' }> = {
+      kind: 'ack_frame',
+      fromEntityId: RIGHT,
+      toEntityId: LEFT,
+      domain: { ...leftAccount.state.domain },
+      disputeConfig: { ...leftAccount.state.disputeConfig },
+      watchSeed: leftAccount.state.watchSeed,
+      proposal: {
+        frame: nextFrame,
+        frameHanko: HANKO,
+        disputeHanko: {
+          hash: disputeHash,
+          hanko: HANKO,
+          proofBodyHash: proof.proofBodyHash,
+          proofNonce: 1,
+          proposerIsLeft: false,
+        },
+      },
+    };
+    const security: AccountInputSecurityContext = {
+      entityTimestamp: 1_010,
+      finalizedJHeight: 0,
+      owningEntityIsHub: true,
+      verifyHanko: ctx.verifyHanko,
+    };
+    // Whole-frame check returns undefined because pre-frame swapOffers.size === 1, yet the
+    // intermediate direct_payment step after swap_resolve(cancel) breaches the 50 USD cap.
+    expect(ctx.validateLocalCreditorRisk(leftAccount, nextReplica)).toBeUndefined();
+    const res = await applyAccountInput(ctx, forkAccountReplicaShell(leftAccount), inbound, security);
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error('EXPECTED_CREDIT_REFUSAL_RESPONSE');
+    expect(res.response?.kind).toBe('dispute');
+  });
+
+  test('RC10: worker snapshot round-trips case-sensitive order IDs maker:A and maker:a', () => {
+    const account = makeAccount(LEFT, [makeDelta(2, { rightCreditLimit: 10n * ONE_WETH })]);
+    const state = makeEntityState(LEFT, account, {
+      timestamp: 5_000,
+      policy: { usdCreditLimitMinor: 50_000n * USD_CREDIT_MINOR_SCALE },
+      wethAskLevels: [
+        { ownerId: THIRD, orderId: 'maker:A', priceUsd: 2_500n, qtyWeth: ONE_WETH, placedAt: 4_500 },
+        { ownerId: THIRD, orderId: 'maker:a', priceUsd: 2_600n, qtyWeth: ONE_WETH, placedAt: 4_500 },
+      ],
+    });
+    const wire = structuredClone(buildWorkerCreditorPolicySnapshot(state));
+    const decoded = decodeWorkerCreditorPolicySnapshot(wire, 'TEST_CASE_SENSITIVE');
+    const orderIds = decoded?.quoteBooks?.['1/2']?.asks.map(order => order.orderId);
+    expect(orderIds).toEqual(['maker:A', 'maker:a']);
+  });
+
+  test('RC10: prepareLocallyAuthoredEntityTxs splits observedQuotes into a separate trailing command nonce', () => {
+    const clientWallet = HDNodeWallet.createRandom();
+    const signerId = clientWallet.address.toLowerCase();
+    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
+    const clientAccount = makeAccount(clientId, [makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC })]);
+    const clientState = makeEntityState(clientId, clientAccount, {
+      timestamp: 10_000,
+      withoutOrderbook: true,
+      isHub: false,
+      validator: signerId,
+    });
+    const env = createEmptyEnv('rc10-split-quotes');
+    env.runtimeSeed = 'test-seed';
+    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
+    const futureQuoteBook: ObservedMarketQuoteBookRecord = {
+      pairId: '1/2',
+      baseTokenDecimals: 18,
+      quoteTokenDecimals: 6,
+      bids: [],
+      asks: [{
+        orderId: 'mm:future',
+        ownerId: THIRD,
+        priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
+        qtyLots: '1000000',
+        placedAt: clientState.timestamp + 1,
+      }],
+    };
+    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [
+      {
+        type: 'openAccount',
+        data: {
+          targetEntityId: RIGHT,
+          creditAmount: 50_000n * ONE_USDC,
+          tokenId: 1,
+          disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+        },
+      },
+      {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
+          maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
+        },
+      },
+      {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
+          maxRebalanceFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
+          observedQuotes: { '1/2': futureQuoteBook },
+        },
+      },
+    ]);
+    expect(prepared).toHaveLength(2);
+    const cmd0 = prepared[0]!;
+    const cmd1 = prepared[1]!;
+    if (cmd0.type !== 'entityCommand' || cmd1.type !== 'entityCommand') {
+      throw new Error('EXPECTED_ENTITY_COMMANDS');
+    }
+    expect(cmd1.data.nonce).toBe(cmd0.data.nonce + 1n);
+    const inner0 = cmd0.data.txs[0]?.type === 'propose' && cmd0.data.txs[0].data.action.type === 'entity_transaction'
+      ? cmd0.data.txs[0].data.action.data.txs
+      : cmd0.data.txs;
+    const inner1 = cmd1.data.txs[0]?.type === 'propose' && cmd1.data.txs[0].data.action.type === 'entity_transaction'
+      ? cmd1.data.txs[0].data.action.data.txs
+      : cmd1.data.txs;
+    expect(inner0.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
+    expect(inner0.some(tx => tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined)).toBe(false);
+    expect(inner1.map(tx => tx.type)).toEqual(['setAccountCreditPolicy']);
+    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.observedQuotes?.['1/2']?.asks[0]?.orderId).toBe('mm:future');
   });
 });

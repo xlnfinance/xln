@@ -7547,6 +7547,34 @@ mod tests {
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].account_id, "0xuser");
         assert!(reqs[0].dispute);
+
+        for kind in [
+            EntityTxKind::MaterializeCrossJurisdictionClear,
+            EntityTxKind::CrossJurisdictionFillNotice,
+        ] {
+            let tx = crate::CanonicalEntityTx::from_frame_projection(
+                kind,
+                obj(vec![("orderId", string("ord-1"))]),
+            )
+            .unwrap();
+            let reqs = cross_jurisdiction_account_view_requests(&state, &[tx]).unwrap();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(reqs[0].account_id, "0xuser");
+            assert!(reqs[0].dispute, "{kind:?} must request dispute state");
+        }
+
+        let removed = crate::CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::CrossJurisdictionBookOrderRemoved,
+            obj(vec![
+                ("sourceAccountId", string("0xuser")),
+                ("orderId", string("ord-1")),
+            ]),
+        )
+        .unwrap();
+        let reqs = cross_jurisdiction_account_view_requests(&state, &[removed]).unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].account_id, "0xuser");
+        assert!(reqs[0].dispute);
     }
 }
 

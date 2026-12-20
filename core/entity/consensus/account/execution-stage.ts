@@ -705,14 +705,29 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   hasPreStage1OutboundLock(accountId: string, hashlock: string, iAmLeft: boolean): boolean {
     const normalizedAccount = toEntityId(accountId);
     const key = hashlock.toLowerCase();
-    for (let i = this.inboundCursor; i < this.inboundRequests.length; i += 1) {
+    for (let i = 0; i < this.inboundRequests.length; i += 1) {
       const expected = this.inboundRequests[i];
+      if (!expected || expected.accountId !== normalizedAccount) continue;
       const preState = this.inboundPreStates[i];
-      if (!expected || !preState || expected.accountId !== normalizedAccount) continue;
-      const direct = preState.locks.get(key) ?? preState.locks.get(hashlock);
-      if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
-      for (const lock of preState.locks.values()) {
-        if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
+      if (preState) {
+        const direct = preState.locks.get(key) ?? preState.locks.get(hashlock);
+        if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
+        for (const lock of preState.locks.values()) {
+          if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
+        }
+      }
+      const materialized = this.inboundResults[i];
+      if (materialized) {
+        if (materialized.committedFrames?.some(cf =>
+          cf.proposerIsLeft === iAmLeft
+          && cf.frame.accountTxs.some(tx =>
+            tx.type === 'htlc_lock' && tx.data.hashlock.toLowerCase() === key
+          )
+        )) return true;
+        if (
+          materialized.ok
+          && materialized.failedHtlcLocks?.some(f => f.hashlock.toLowerCase() === key)
+        ) return true;
       }
     }
     return false;

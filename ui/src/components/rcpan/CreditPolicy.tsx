@@ -195,6 +195,7 @@ export function CreditPolicy({
       decimals={decimals}
       onClose={close}
       disabled={!ready || account.disputed || baselineChanged}
+      changed={baselineChanged}
       canRefresh={account.isHub && baseline.limits.usdCreditLimitMinor !== null && !baselineChanged}
       onSave={save}
     />

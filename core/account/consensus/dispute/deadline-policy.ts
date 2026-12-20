@@ -246,14 +246,28 @@ export const isClockCreditRefusableAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'request_collateral' || tx.type === 'lending_fund';
 
 /**
+ * Cross-jurisdiction proposals whose pre-commit Entity book state cannot be
+ * evicted from a peer's frame via the refusal proof path. They are still gated
+ * by local creditor risk policy on receive, rejecting individually instead of
+ * signing an eviction refusal proof.
+ */
+export const isNonEvictableCrossJCreditAccountTx = (tx: AccountTx): boolean =>
+  tx.type === 'cross_pull_lock'
+  || (tx.type === 'swap_offer' && Boolean(tx.data.crossJurisdiction));
+
+/**
  * Unsolicited incoming proposals gated by the receiver's local creditor risk
  * policy. Pre-authorized bilateral completions (`swap_resolve`, `htlc_resolve`,
- * `settle_transition{kind:'hanko'|'clear'}`, `cross_pull_lock`, cross-J
- * `swap_offer`, `lending_disburse`, `lending_close_payout`) are intentionally
- * excluded so stale/missing quotes never deadlock committed work.
+ * `settle_transition{kind:'hanko'|'clear'}`, `lending_disburse`,
+ * `lending_close_payout`) are intentionally excluded so stale/missing quotes
+ * never deadlock committed work. Cross-jurisdiction proposals
+ * (`cross_pull_lock`, cross-J `swap_offer`) are gated here but cannot be
+ * evicted via refusal proofs (`isNonEvictableCrossJCreditAccountTx`).
  */
 export const isIncomingCreditGatedAccountTx = (tx: AccountTx): boolean =>
-  isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx);
+  isCreditRefusableAccountTx(tx)
+  || isClockCreditRefusableAccountTx(tx)
+  || isNonEvictableCrossJCreditAccountTx(tx);
 
 const inspectClockPricedTx = (
   tx: AccountTx,

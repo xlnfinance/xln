@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import type { AccountCreditorEvaluation } from '@xln/core/account/credit-policy/types';
 import { asTokenId } from '@xln/core/protocol/units';
+import { CreditLimitForm } from './CreditLimitForm';
 import { configuredLimits, isCreditPolicyChangedSinceOpen } from './CreditPolicy';
 import { limitFields, parseLimits, sameLimits } from './limits';
 
@@ -105,4 +108,37 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
   ).toBe(true);
   expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ policyFingerprint: 'v1|usd=0|age=300000|fee=50|ts=1001|caps=1:500000000' }), entityId, counterpartyId)).toBe(true);
   expect(isCreditPolicyChangedSinceOpen(baseline, p0, '0x' + '33'.repeat(32), counterpartyId)).toBe(true);
+});
+
+test('CreditLimitForm shows stale alert and disables editing when changed prop is true', () => {
+  const staleHtml = renderToStaticMarkup(
+    createElement(CreditLimitForm, {
+      limits: previous,
+      decimals,
+      catalog,
+      disabled: false,
+      changed: true,
+      canRefresh: false,
+      onClose: () => {},
+      onSave: async () => {},
+    }),
+  );
+  expect(staleHtml).toContain('Limits changed. Reopen to review.');
+  expect(staleHtml).toContain('role="alert"');
+  expect(staleHtml).toContain('aria-label="Account limit in USD"');
+  expect(staleHtml).toContain('disabled=""');
+
+  const freshHtml = renderToStaticMarkup(
+    createElement(CreditLimitForm, {
+      limits: previous,
+      decimals,
+      catalog,
+      disabled: false,
+      changed: false,
+      canRefresh: false,
+      onClose: () => {},
+      onSave: async () => {},
+    }),
+  );
+  expect(freshHtml).not.toContain('Limits changed. Reopen to review.');
 });

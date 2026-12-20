@@ -241,7 +241,7 @@ const decodeQuoteBooks = (
     const asks = decodeQuoteOrders(row['asks'], `${code}_${pairKey}_ASKS`);
     const seenOrderIds = new Set<string>();
     for (const order of [...bids, ...asks]) {
-      const normalizedOrderId = order.orderId.trim().toLowerCase();
+      const normalizedOrderId = order.orderId.trim();
       if (seenOrderIds.has(normalizedOrderId)) {
         throw new Error(`${code}_${pairKey}_DUPLICATE_ORDER:${normalizedOrderId}`);
       }

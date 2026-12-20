@@ -377,6 +377,7 @@ pub(super) fn materialize_inbound_htlc_context(
     let mut raw_by_hop_token = BTreeMap::<(String, u16), (BigInt, BigInt)>::new();
     let mut available_by_hop_token = BTreeMap::<(String, u16), BigInt>::new();
     let mut assertions = BTreeMap::<String, bool>::new();
+    let mut existing_paybook_obligations = BTreeMap::<(String, u16, String), BigInt>::new();
     for (entity_id, tokens) in &requested {
         let Some((active, capacities, committed_locks)) = views.get(&account_id(entity_id)?) else {
             continue;
@@ -402,6 +403,9 @@ pub(super) fn materialize_inbound_htlc_context(
                 for (hashlock, obligation) in obligations {
                     if !committed_locks.contains(hashlock) {
                         uncommitted += obligation;
+                        *existing_paybook_obligations
+                            .entry((entity_id.clone(), *token_id, hashlock.to_ascii_lowercase()))
+                            .or_default() += obligation;
                     }
                 }
             }
@@ -498,6 +502,7 @@ pub(super) fn materialize_inbound_htlc_context(
             routing_base_fee: infrastructure.routing_base_fee.clone(),
             accounts,
             pre_input_reservations,
+            existing_paybook_obligations,
         },
     )?;
     let materialize_done = total_started.elapsed();
@@ -640,6 +645,7 @@ mod tests {
                 routing_base_fee: BigInt::from(0),
                 accounts: BTreeMap::new(),
                 pre_input_reservations: BTreeMap::new(),
+                existing_paybook_obligations: BTreeMap::new(),
             },
         )
         .expect("materialize TypeScript golden");

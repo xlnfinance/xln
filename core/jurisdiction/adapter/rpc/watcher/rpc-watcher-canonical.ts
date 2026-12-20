@@ -32,6 +32,7 @@ import {
   debtViewFromStorage,
   type EntityProvenValues,
 } from '../state-anchor/rpc-proven-values-root';
+import { enqueueJHistoryRewindForReplicaKeysWithSummary } from '../../events/history-rewind';
 import {
   enqueueJHistoryRewindForReplicaKeys,
   findWatcherJurisdictionReplica,
@@ -161,7 +162,7 @@ const enqueueTipRewind = (
   relevantLastFinalizedHeights: number[],
   emitWatcherDebug: EmitWatcherDebug,
 ): void => {
-  session.pendingRewindReplicaKeys = enqueueJHistoryRewindForReplicaKeys(
+  const { rewoundReplicaKeys, purgedTransientCount } = enqueueJHistoryRewindForReplicaKeysWithSummary(
     activeEnv,
     conflictingHeight,
     canonicalConflictHash,
@@ -169,9 +170,10 @@ const enqueueTipRewind = (
     services.depositoryAddress,
     services.chainId,
   );
-  if (mismatchingReplicaKeys.length === 0) {
+  if (rewoundReplicaKeys.length === 0 && purgedTransientCount === 0) {
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${conflictingHeight}`);
   }
+  session.pendingRewindReplicaKeys = rewoundReplicaKeys;
   session.pendingBlocks.clear();
   session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
   session.lastSyncedBlock = Math.max(0, Math.min(...relevantLastFinalizedHeights));
@@ -700,7 +702,10 @@ const groupTipReorgConflicts = async (
       for (const height of [...hashesByHeight.keys()].sort((left, right) => left - right)) {
         const canonicalAtHeight = probeCanonical.get(height);
         const candidates = hashesByHeight.get(height);
-        if (!canonicalAtHeight || !candidates) continue;
+        if (!candidates) continue;
+        if (!canonicalAtHeight) {
+          throw new Error(`J_HISTORY_PROBE_HEADER_MISSING:height=${height}`);
+        }
         const normalizedCanonical = canonicalAtHeight.toLowerCase();
         const mismatched = candidates.find(hash => hash !== normalizedCanonical);
         if (mismatched) {
@@ -815,18 +820,24 @@ const reconcileAuditedCanonicalTip = async (
     );
     return true;
   }
+  if (sortedGroups.length === 0) {
+    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${firstGroup?.conflictingHeight ?? session.lastSyncedBlock}`);
+  }
   const rewoundReplicaKeys: string[] = [];
+  let purgedTransientCount = 0;
   for (const group of sortedGroups) {
-    rewoundReplicaKeys.push(...enqueueJHistoryRewindForReplicaKeys(
+    const summary = enqueueJHistoryRewindForReplicaKeysWithSummary(
       activeEnv,
       group.conflictingHeight,
       group.canonicalConflictHash,
       group.replicaKeys,
       services.depositoryAddress,
       services.chainId,
-    ));
+    );
+    rewoundReplicaKeys.push(...summary.rewoundReplicaKeys);
+    purgedTransientCount += summary.purgedTransientCount;
   }
-  if (sortedGroups.length === 0) {
+  if (rewoundReplicaKeys.length === 0 && purgedTransientCount === 0) {
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${firstGroup?.conflictingHeight ?? session.lastSyncedBlock}`);
   }
   session.pendingRewindReplicaKeys = rewoundReplicaKeys;

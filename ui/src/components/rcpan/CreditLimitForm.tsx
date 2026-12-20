@@ -11,17 +11,27 @@ type Props = {
   decimals: TokenDecimals;
   catalog: readonly TokenCatalogEntry[];
   disabled: boolean;
+  changed?: boolean;
   onClose: () => void;
   canRefresh: boolean;
   onSave: (limits: Limits, refresh?: boolean) => Promise<void>;
 };
 
-export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefresh, onClose, onSave }: Props) {
+export function CreditLimitForm({
+  limits,
+  decimals,
+  catalog,
+  disabled,
+  changed: changedProp = false,
+  canRefresh,
+  onClose,
+  onSave,
+}: Props) {
   const [initial] = useState(limits);
   const [initialFields] = useState(() => limitFields(initial, catalog, decimals));
   const [fields, setFields] = useState(initialFields);
   const { busy, submit } = useSubmission<'limits'>();
-  const changed = !sameLimits(initial, limits);
+  const hasChanged = Boolean(changedProp) || !sameLimits(initial, limits);
   const dirty = fields.usd !== initialFields.usd
     || fields.feePercent !== initialFields.feePercent
     || catalog.some(meta => (fields.tokens[meta.tokenId] ?? '') !== (initialFields.tokens[meta.tokenId] ?? ''));
@@ -34,7 +44,7 @@ export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefres
     error = cause instanceof Error ? cause.message : 'Invalid credit limit';
   }
   const refresh = canRefresh && next !== null && sameLimits(initial, next);
-  const locked = disabled || Boolean(busy) || changed;
+  const locked = disabled || Boolean(busy) || hasChanged;
   return (
     <section className="card inspector-card" role="dialog" aria-label="Credit limit" data-testid="account-credit-form">
       <div className="inspector-head">
@@ -109,7 +119,7 @@ export function CreditLimitForm({ limits, decimals, catalog, disabled, canRefres
         </label>
         <p className="note">Includes gas. Set to zero to turn off.</p>
         <p className="note">At the limit or without a fresh quote, new debt is blocked. Repayment stays open.</p>
-        {changed && <p role="alert">Limits changed. Reopen to review.</p>}
+        {hasChanged && <p role="alert">Limits changed. Reopen to review.</p>}
         {(dirty || Boolean(fields.usd)) && error && <p role="alert">{error}</p>}
         {refresh ? (
           <button

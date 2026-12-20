@@ -116,6 +116,8 @@ export class PathFinder {
     if (!this.graph.nodes.has(source) || !this.graph.nodes.has(target)) return [];
 
     const routes: PaymentRoute[] = [];
+    const discoveredTargetRoutes: PaymentRoute[] = [];
+    const seenTargetPaths = new Set<string>();
     // Prune dead-end subgraphs exactly via reverse fee-aware min-inbound Dijkstra;
     // keep the global MAX_PATHFINDER_POPS bound without per-node caps that can
     // drop valid routes when many cheaper prefixes traverse the same hub.
@@ -195,12 +197,17 @@ export class PathFinder {
         const nextPath = [...current.path, edge.to];
         const prefix = this.buildRoute(nextPath, requiredAtNext, tokenId);
         if (!prefix) continue;
-        const fullPrefix = requiredAtNext === amount ? prefix : this.buildRoute(nextPath, amount, tokenId);
-        if (!fullPrefix) continue;
-        const newTotalFee = fullPrefix.totalFee;
+        const newTotalFee = prefix.totalAmount - amount;
         const nextHops = nextPath.length - 1;
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
         if (!this.capacityFits(prefix, tokenId, Boolean(fundingAccountId), firstHopMaxCapacity)) continue;
+        if (edge.to === target && requiredAtNext === amount && nextPath.length > 1) {
+          const targetKey = nextPath.join('\0');
+          if (!seenTargetPaths.has(targetKey)) {
+            seenTargetPaths.add(targetKey);
+            discoveredTargetRoutes.push(prefix);
+          }
+        }
 
         // Add to queue with updated cost (micro hop tie-breaker favors fewer hops)
         queue.push(score, {
@@ -209,6 +216,22 @@ export class PathFinder {
           path: nextPath,
           totalFee: newTotalFee,
         });
+      }
+    }
+
+    if (routes.length < maxRoutes && discoveredTargetRoutes.length > 0) {
+      const includedPaths = new Set(routes.map(route => route.path.join('\0')));
+      const sortedDiscovered = discoveredTargetRoutes.sort((a, b) => {
+        if (a.totalFee < b.totalFee) return -1;
+        if (a.totalFee > b.totalFee) return 1;
+        return a.hops.length - b.hops.length;
+      });
+      for (const route of sortedDiscovered) {
+        if (routes.length >= maxRoutes) break;
+        const key = route.path.join('\0');
+        if (includedPaths.has(key)) continue;
+        includedPaths.add(key);
+        routes.push(route);
       }
     }
 

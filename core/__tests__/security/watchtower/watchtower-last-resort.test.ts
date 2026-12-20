@@ -2,6 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AbiCoder, Interface, ParamType, Wallet, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
+import { Depository__factory } from '../../../../jurisdictions/typechain-types/index.ts';
+import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
+import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
+import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
 import {
   assertWatchtowerRpcUrlAllowed,
@@ -1092,5 +1096,192 @@ test('a chain call that never answers fails its appointment instead of stalling 
   }
   // The same fixture without a hang reaches the chain write.
   expect(await sweepWithHang('none')).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+  await store.close();
+}, 5_000);
+
+test('unmined processBatch payment reveals coordinate nonces across appointments on the same depository', async () => {
+  const towerWallet = Wallet.createRandom();
+  const tempRoot = join(process.cwd(), '.tmp-tests', `tower-last-resort-batch-nonce-${Date.now()}`);
+  tempRoots.push(tempRoot);
+  await mkdir(tempRoot, { recursive: true });
+  const store = createWatchtowerStore({ dbPath: join(tempRoot, 'tower.level'), towerPrivateKey: towerWallet.privateKey });
+
+  const evaluatorAddress = `0x${'55'.repeat(20)}`;
+  const depositoryAddress = `0x${'11'.repeat(20)}`;
+  const registryAddress = `0x${'73'.repeat(20)}`;
+  const watchedEntityId = `0x${'aa'.repeat(32)}`;
+  const watchSeed = `0x${'ee'.repeat(32)}`;
+  const disputeStartTimestamp = 100n;
+  const deadline = 500n;
+  const deltaBatchParam = ParamType.from(BATCH_ABI);
+  const depositoryInterface = Depository__factory.createInterface();
+
+  const makeRevealAppointment = async (label: string, counterentity: string, secretBytes: [string, string]) => {
+    const lookupKey = makeLookupKey(label);
+    const hashlocks = [hashHtlcSecret(secretBytes[0]), hashHtlcSecret(secretBytes[1])];
+    const encodedBatch = abiCoder.encode([deltaBatchParam], [{
+      payment: hashlocks.map(hash => ({
+        deltaIndex: 0n,
+        amount: { negative: false, magnitude: 10n },
+        revealedUntilTimestamp: deadline,
+        hash,
+      })),
+      swap: [],
+      pull: [],
+      loans: [],
+    }]);
+    const finalProofbody: Record<string, unknown> = {
+      watchSeed,
+      leftResponseSeconds: 4n,
+      rightResponseSeconds: 6n,
+      offdeltas: [-1n],
+      tokenIds: [1n],
+      transformers: [{
+        transformerAddress: evaluatorAddress,
+        encodedBatch,
+        allowances: [{ deltaIndex: 0n, rightAllowance: 20n, leftAllowance: 20n }],
+      }],
+    };
+    const leftArguments = wrapTransformerArgs([encodeClauseEvaluatorArgs([], secretBytes)]);
+    const encryptedRemedy = await encryptTowerPayloadForWatchSeed(
+      encodeTowerCounterDisputeRemedy({
+        version: 1,
+        type: 'counter_dispute_remedy',
+        rpcUrl: 'http://127.0.0.1:8545',
+        chainId: 31337,
+        depositoryAddress,
+        watchedEntityId,
+        towerAddress: towerWallet.address.toLowerCase(),
+        lastResortWindowSeconds: 8,
+        appointmentSequence: 1,
+        ownerAuthorizationHanko: '0xbeef',
+        latestProof: {
+          counterentity,
+          finalNonce: 2,
+          proposerIsLeft: false,
+          finalProofbody,
+          leftArguments,
+          rightArguments: '0x',
+          sig: '0xcafe',
+        },
+      }),
+      watchSeed,
+    );
+    const initialProofbody = makeProofBody(watchSeed, [0n]);
+    const initialProofbodyHash = proofBodyHashOf(initialProofbody);
+    const emptyArguments = keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], ['0x', true, disputeStartTimestamp]));
+    const appointment: TowerAppointmentV1 = {
+      type: 'tower_appointment',
+      version: 1,
+      towerMode: 'delayed_last_resort',
+      lookupKey,
+      slot: 0,
+      runtimeId: Wallet.createRandom().address.toLowerCase(),
+      bundle: {
+        version: 1,
+        runtimeId: Wallet.createRandom().address.toLowerCase(),
+        lookupKey,
+        height: 1,
+        createdAt: 1_717_171_730_000,
+        bundleHash: keccak256(toUtf8Bytes(`bundle:${label}`)),
+        iv: '0x1234',
+        ciphertext: '0xabcd',
+      },
+      lastResortPayload: {
+        triggerHint: `chain:31337:acct:${label}`,
+        encryptedRemedy,
+        watch: {
+          rpcUrl: 'http://127.0.0.1:8545',
+          chainId: 31337,
+          depositoryAddress,
+          watchedEntityId,
+          counterentity,
+        },
+        actionKind: 'counter_dispute_only',
+        appointmentSequence: 1,
+        proofNonce: 2,
+        proofBodyHash: proofBodyHashOf(finalProofbody),
+        responseMode: 'last_resort',
+        lastResortWindowSeconds: 8,
+      },
+      ownerProof: { runtimeId: Wallet.createRandom().address.toLowerCase(), signedAt: Date.now(), signature: '0xdead' },
+    };
+    const account = {
+      nonce: 1n,
+      disputeHash: encodeDisputeHash(1, true, true, 100n, 4n, 6n, initialProofbodyHash, disputeStartTimestamp, '0x', '0x'),
+      disputeTimeout: 100n,
+      disputeStartTimestamp,
+      leftResponseSeconds: 4n,
+      rightResponseSeconds: 6n,
+      disputeInitialProofbodyHash: initialProofbodyHash,
+      disputeInitialProposerIsLeft: true,
+      disputeCounterNonce: 0n,
+      disputeCounterProofbodyHash: `0x${'00'.repeat(32)}`,
+      disputeCounterProposerIsLeft: false,
+      starterInitialArgumentsCommitment: emptyArguments,
+      starterCounterArgumentsCommitment: emptyArguments,
+      starterCounterProofCommitment: emptyCounterProofCommitment,
+      disputeStartedByLeft: true,
+    };
+    const disputeLog = disputeStartedInterface.encodeEventLog(disputeStartedInterface.getEvent('DisputeStarted'), [
+      watchedEntityId, counterentity, 1n, true, initialProofbodyHash, watchSeed, '0x', '0x',
+      emptyCounterProofCommitment, 100n, disputeStartTimestamp, 4, 6, '0x',
+    ]);
+    return { appointment, account, disputeLog };
+  };
+
+  const scenarioA = await makeRevealAppointment('appt-a', `0x${'bb'.repeat(32)}`, [`0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`]);
+  const scenarioB = await makeRevealAppointment('appt-b', `0x${'cc'.repeat(32)}`, [`0x${'03'.repeat(32)}`, `0x${'04'.repeat(32)}`]);
+  await store.upsertAppointment(scenarioA.appointment);
+  await store.upsertAppointment(scenarioB.appointment);
+
+  const submittedNonces: bigint[] = [];
+  const pendingTxs = new Map<string, { input: string }>();
+  let nextTxIdx = 1;
+  const accountByKey = new Map<string, unknown>([
+    [solidityPacked(['bytes32', 'bytes32'], [watchedEntityId, `0x${'bb'.repeat(32)}`]).toLowerCase(), scenarioA],
+    [solidityPacked(['bytes32', 'bytes32'], [watchedEntityId, `0x${'cc'.repeat(32)}`]).toLowerCase(), scenarioB],
+  ]);
+
+  const sweepResult = await runWatchtowerSweep(store, {
+    towerPrivateKey: towerWallet.privateKey,
+    rpcTimeoutMs: 500,
+    txWaitTimeoutMs: 50,
+    providerFactory: () => ({
+      getBlockNumber: async () => 95,
+      getBlock: async () => ({ timestamp: 105 }),
+      getLogs: async (filter: { topics?: Array<string | null> }) => {
+        const counterTopic = String(filter.topics?.[2] ?? '').toLowerCase();
+        const scenario = counterTopic === `0x${'bb'.repeat(32)}` ? scenarioA : scenarioB;
+        return [{ topics: scenario.disputeLog.topics, data: scenario.disputeLog.data }];
+      },
+      call: async () => `0x${'00'.repeat(32)}`,
+      send: async (method: string, params: unknown[]) => {
+        if (method === 'eth_getTransactionReceipt') return null;
+        if (method === 'eth_getTransactionByHash') {
+          return pendingTxs.get(String(params[0]).toLowerCase()) ?? null;
+        }
+        return null;
+      },
+    }),
+    contractFactory: () => ({
+      entityRegistry: async () => registryAddress,
+      clauseEvaluator: async () => evaluatorAddress,
+      secretReveals: async () => 0n,
+      entityNonces: async () => 5n,
+      _accounts: async (key: string) => (accountByKey.get(key.toLowerCase()) as { account: unknown }).account,
+      watchtowerCounterDispute: async () => ({ hash: `0x${(0xd0 + nextTxIdx++).toString(16).padStart(64, '0')}`, wait: async () => null }),
+      processBatch: async (towerEntity: string, encodedBatch: string, hankoData: string, nextNonce: bigint) => {
+        submittedNonces.push(nextNonce);
+        const txHash = `0x${(0xa0 + nextTxIdx++).toString(16).padStart(64, '0')}`;
+        const input = depositoryInterface.encodeFunctionData('processBatch', [towerEntity, encodedBatch, hankoData, nextNonce]);
+        pendingTxs.set(txHash.toLowerCase(), { input });
+        return { hash: txHash, wait: async () => null };
+      },
+    }),
+  });
+
+  expect(sweepResult).toEqual({ scanned: 2, submitted: 2, skipped: 0, errors: 0 });
+  expect(submittedNonces).toEqual([6n, 7n]);
   await store.close();
 }, 5_000);

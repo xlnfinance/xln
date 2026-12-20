@@ -1687,6 +1687,12 @@ impl ResidentConsensusEngine {
                             .replica()
                             .state()
                             .htlc_lock(id)
+                            .or_else(|| {
+                                account
+                                    .replica()
+                                    .state()
+                                    .htlc_lock(&id.to_ascii_lowercase())
+                            })
                             .is_some_and(|lock| lock.sender() == owner)
                     })
                     .map(|id| id.to_ascii_lowercase())
@@ -1711,6 +1717,12 @@ impl ResidentConsensusEngine {
                             .replica()
                             .state()
                             .htlc_lock(&id)
+                            .or_else(|| {
+                                account
+                                    .replica()
+                                    .state()
+                                    .htlc_lock(&id.to_ascii_lowercase())
+                            })
                             .map(xln_rscore_engine::HtlcLock::sender)
                             .or_else(|| {
                                 // Bob can hold this signed obligation while his ACK
@@ -1769,6 +1781,12 @@ impl ResidentConsensusEngine {
                             .replica()
                             .state()
                             .htlc_lock(&lock_id)
+                            .or_else(|| {
+                                account
+                                    .replica()
+                                    .state()
+                                    .htlc_lock(&lock_id.to_ascii_lowercase())
+                            })
                             .cloned()
                             .map(|lock| (lock_id, lock))
                     })

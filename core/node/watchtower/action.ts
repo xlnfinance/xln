@@ -1153,43 +1153,99 @@ const hasPendingSubmission = async (
   return false;
 };
 
-const getPendingPaymentRevealHashlocks = async (
+const getInFlightPaymentReveals = async (
   context: WatchtowerSweepContext,
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   appointment: LastResortTowerAppointment,
-): Promise<Set<string>> => {
+  chainId: number,
+  depositoryAddress: string,
+  towerEntity: string,
+  hasDirectSecretReveal: boolean,
+): Promise<{
+  pendingHashlocks: Set<string>;
+  maxInFlightBatchNonce: bigint;
+  unparsedInFlightBatches: number;
+}> => {
   const pendingHashlocks = new Set<string>();
-  const receipts = await context.store.listActionReceipts(appointment.lookupKey);
+  let maxInFlightBatchNonce = 0n;
+  let unparsedInFlightBatches = 0;
   const sender = provider as WatchtowerRpcSender;
-  if (typeof sender.send !== 'function') return pendingHashlocks;
-  for (const entry of receipts) {
+  if (typeof sender.send !== 'function') {
+    return { pendingHashlocks, maxInFlightBatchNonce, unparsedInFlightBatches };
+  }
+  const normalizedDepository = depositoryAddress.toLowerCase();
+  const normalizedTowerEntity = towerEntity.toLowerCase();
+  const matchingAppointments = new Map<string, LastResortTowerAppointment>();
+  matchingAppointments.set(appointment.lookupKey, appointment);
+  for (const candidate of await context.store.listLatestLastResortAppointments()) {
+    const watch = candidate.lastResortPayload?.watch;
     if (
-      (entry.status !== 'pending' && entry.status !== 'submitted') ||
-      entry.blockNumber ||
-      entry.actionKind !== 'payment_reveal' ||
-      entry.appointmentSequence !== appointment.lastResortPayload.appointmentSequence ||
-      entry.triggerHint !== appointment.lastResortPayload.triggerHint ||
-      typeof entry.txHash !== 'string' ||
-      !entry.txHash.startsWith('0x')
-    ) continue;
-    const receipt = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionReceipt', [entry.txHash]),
-      'WATCHTOWER_TX_RECEIPT_READ',
-      context.rpcTimeoutMs,
-    );
-    if (receipt && typeof receipt === 'object') continue;
-    const pending = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionByHash', [entry.txHash]),
-      'WATCHTOWER_TX_READ',
-      context.rpcTimeoutMs,
-    );
-    if (pending === null || pending === undefined) continue;
-    for (const part of entry.payloadDigest?.toLowerCase().split(',') ?? []) {
-      const normalized = part.trim();
-      if (/^0x[0-9a-f]{64}$/.test(normalized)) pendingHashlocks.add(normalized);
+      candidate.towerMode === 'delayed_last_resort'
+      && watch?.chainId === chainId
+      && watch.depositoryAddress?.toLowerCase() === normalizedDepository
+    ) {
+      matchingAppointments.set(candidate.lookupKey, candidate);
     }
   }
-  return pendingHashlocks;
+  const seenTxHashes = new Set<string>();
+  for (const candidate of matchingAppointments.values()) {
+    const receipts = await context.store.listActionReceipts(candidate.lookupKey);
+    const isCurrentAppointment = candidate.lookupKey === appointment.lookupKey;
+    for (const entry of receipts) {
+      if (
+        (entry.status !== 'pending' && entry.status !== 'submitted') ||
+        entry.blockNumber ||
+        entry.actionKind !== 'payment_reveal' ||
+        typeof entry.txHash !== 'string' ||
+        !entry.txHash.startsWith('0x')
+      ) continue;
+      const txKey = entry.txHash.toLowerCase();
+      if (seenTxHashes.has(txKey)) continue;
+      seenTxHashes.add(txKey);
+      const receipt = await withWatchtowerRpcTimeout(
+        sender.send('eth_getTransactionReceipt', [entry.txHash]),
+        'WATCHTOWER_TX_RECEIPT_READ',
+        context.rpcTimeoutMs,
+      );
+      if (receipt && typeof receipt === 'object') continue;
+      const pending = await withWatchtowerRpcTimeout(
+        sender.send('eth_getTransactionByHash', [entry.txHash]),
+        'WATCHTOWER_TX_READ',
+        context.rpcTimeoutMs,
+      );
+      if (pending === null || pending === undefined) continue;
+      if (
+        isCurrentAppointment
+        && entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence
+        && entry.triggerHint === appointment.lastResortPayload.triggerHint
+      ) {
+        for (const part of entry.payloadDigest?.toLowerCase().split(',') ?? []) {
+          const normalized = part.trim();
+          if (/^0x[0-9a-f]{64}$/.test(normalized)) pendingHashlocks.add(normalized);
+        }
+      }
+      const rawData = typeof pending === 'object'
+        ? (pending as { input?: unknown; data?: unknown }).input ?? (pending as { input?: unknown; data?: unknown }).data
+        : undefined;
+      let parsedBatchNonce: bigint | undefined;
+      if (typeof rawData === 'string' && rawData.startsWith('0x')) {
+        try {
+          const parsed = DEPOSITORY_INTERFACE.parseTransaction({ data: rawData });
+          if (parsed?.name === 'processBatch' && String(parsed.args[0]).toLowerCase() === normalizedTowerEntity) {
+            parsedBatchNonce = BigInt(parsed.args[3]);
+          }
+        } catch {
+          parsedBatchNonce = undefined;
+        }
+      }
+      if (parsedBatchNonce !== undefined) {
+        if (parsedBatchNonce > maxInFlightBatchNonce) maxInFlightBatchNonce = parsedBatchNonce;
+      } else if (entry.payloadDigest?.includes(',') || !hasDirectSecretReveal) {
+        unparsedInFlightBatches += 1;
+      }
+    }
+  }
+  return { pendingHashlocks, maxInFlightBatchNonce, unparsedInFlightBatches };
 };
 
 const hasTerminalRevertReceipt = async (
@@ -1706,7 +1762,20 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
     if (revealedAt === 0n) unrevealed.push({ hashlock: hashlock.toLowerCase(), secret });
   }
   if (unrevealed.length === 0) return false;
-  const pendingHashlocks = await getPendingPaymentRevealHashlocks(context, provider, appointment);
+  const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
+  const {
+    pendingHashlocks,
+    maxInFlightBatchNonce,
+    unparsedInFlightBatches,
+  } = await getInFlightPaymentReveals(
+    context,
+    provider,
+    appointment,
+    remedy.chainId,
+    remedy.depositoryAddress,
+    towerEntity,
+    Boolean(revealSecret),
+  );
   const toReveal = unrevealed.filter(item => !pendingHashlocks.has(item.hashlock));
   if (toReveal.length === 0) return false;
   const useProcessBatch = Boolean(entityNonces && processBatch) && (toReveal.length > 1 || !revealSecret);
@@ -1733,10 +1802,11 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   const batch = createEmptyBatch();
   for (const { secret } of toReveal) batch.revealSecrets.push({ transformer: evaluator, secret });
-  const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
-  const nonce = await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
+  const onChainNonce = BigInt(await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs));
+  const baseNonce = (maxInFlightBatchNonce > onChainNonce ? maxInFlightBatchNonce : onChainNonce)
+    + BigInt(unparsedInFlightBatches);
   const signed = prepareSignedBatch(
-    batch, towerEntity, context.towerWallet.privateKey, BigInt(remedy.chainId), remedy.depositoryAddress, nonce,
+    batch, towerEntity, context.towerWallet.privateKey, BigInt(remedy.chainId), remedy.depositoryAddress, baseNonce,
   );
   const revealDigest = toReveal.map(item => item.hashlock).sort().join(',');
   await sendAndRecord(opened, 'payment_reveal',

@@ -224,7 +224,8 @@ export const relayPreparedFrameIfReady = async (
   const { authorityReplica: relayAuthorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, workingReplica);
   const trySelectPreparedFrame = (state: EntityState) => {
     try {
-      return selectPreparedFrameFromCertificate(env, state, certificate)?.frame;
+      const frame = selectPreparedFrameFromCertificate(env, state, certificate)?.frame;
+      return frame && frame.hash === certificate.preparedFrameHash ? frame : undefined;
     } catch {
       return undefined;
     }

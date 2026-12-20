@@ -213,6 +213,7 @@ pub fn search(
     });
     seq += 1;
     let mut routes = Vec::new();
+    let mut discovered_targets: Vec<Route> = Vec::new();
     for _ in 0..4096 {
         if routes.len() >= 100 {
             break;
@@ -255,20 +256,35 @@ pub fn search(
             if !fits(edges, &quote, funding) {
                 continue;
             }
-            let full_quote = if required_at_next == amount {
-                quote
-            } else {
-                build(edges, next.clone(), amount)?
-            };
-            let fee = &full_quote.total - amount;
+            let fee = &quote.total - amount;
             let hops = (next.len() - 1) as u64;
             let score = &fee * BigInt::from(HOP_TIE_BREAKER_SCALE) + BigInt::from(hops);
+            if e.to == target && next.len() > 1 {
+                discovered_targets.push(quote);
+            }
             queue.push(HeapEntry {
                 key: score,
                 seq,
                 value: next,
             });
             seq += 1;
+        }
+    }
+    if routes.len() < 100 && !discovered_targets.is_empty() {
+        let mut seen: std::collections::BTreeSet<Vec<String>> =
+            routes.iter().map(|r| r.path.clone()).collect();
+        discovered_targets.sort_by(|a, b| {
+            a.total
+                .cmp(&b.total)
+                .then_with(|| a.path.len().cmp(&b.path.len()))
+        });
+        for route in discovered_targets {
+            if routes.len() >= 100 {
+                break;
+            }
+            if seen.insert(route.path.clone()) {
+                routes.push(route);
+            }
         }
     }
     routes.sort_by(|a, b| {
@@ -281,3 +297,70 @@ pub fn search(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rc10_tests {
+    use super::*;
+
+    fn mk_edge(from: &str, to: &str, capacity: u64, base: u64) -> Edge {
+        Edge {
+            from: from.into(),
+            to: to.into(),
+            capacity: BigInt::from(capacity),
+            base: BigInt::from(base),
+            ppm: 0,
+            to_is_hub: true,
+        }
+    }
+
+    #[test]
+    fn tight_lower_bound_finds_cheap_route_past_64x64_high_downstream_fee_decoy() {
+        let mut edges = Vec::new();
+        // Expensive 64-hub fanout with zero first-hop fee but huge downstream fee.
+        for i in 0..64 {
+            let a = format!("a{i:02}");
+            edges.push(mk_edge("s", &a, 10_000, 0));
+            for j in 0..64 {
+                let b = format!("b{j:02}");
+                edges.push(mk_edge(&a, &b, 10_000, 0));
+            }
+        }
+        for j in 0..64 {
+            let b = format!("b{j:02}");
+            edges.push(mk_edge(&b, "t", 10_000, 5_000));
+        }
+        // Cheap route with small first-hop fee (10) and zero downstream fee.
+        edges.push(mk_edge("s", "cheap", 10_000, 0));
+        edges.push(mk_edge("cheap", "t", 10_000, 10));
+
+        let routes = search(&edges, "s", "t", &BigInt::from(100), None).unwrap();
+        assert!(!routes.is_empty(), "expected cheap route to be found");
+        assert_eq!(routes[0].path, vec!["s", "cheap", "t"]);
+        assert_eq!(routes[0].total, BigInt::from(110));
+    }
+
+    #[test]
+    fn discovered_target_rescue_recovers_route_under_17_hub_clique_budget_exhaustion() {
+        let mut edges = Vec::new();
+        let hubs: Vec<String> = (0..17).map(|i| format!("h{i:02}")).collect();
+        for h in &hubs {
+            edges.push(mk_edge("s", h, 10_000, 0));
+            edges.push(mk_edge(h, "t", 10_000, 0));
+        }
+        for (i, from) in hubs.iter().enumerate() {
+            for (j, to) in hubs.iter().enumerate() {
+                if i != j {
+                    edges.push(mk_edge(from, to, 10_000, 0));
+                }
+            }
+        }
+        let routes = search(&edges, "s", "t", &BigInt::from(100), None).unwrap();
+        assert!(
+            routes
+                .iter()
+                .any(|r| r.path.len() == 3 && r.total == BigInt::from(100)),
+            "expected rescued 2-hop target route, got {} routes",
+            routes.len()
+        );
+    }
+}

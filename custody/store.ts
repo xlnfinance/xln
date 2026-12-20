@@ -639,11 +639,25 @@ export class CustodyStore {
       .transaction(() => {
         if (!this.userExists(userId)) throw new Error('UNKNOWN_OWNER');
         const target = this.db
-          .query<{ reserve_transfer: string | null; frame_height: number | null }, [string]>(
-            'SELECT reserve_transfer, frame_height FROM deposits WHERE event_key = ? AND user_id IS NULL',
+          .query<
+            {
+              reserve_transfer: string | null;
+              frame_height: number | null;
+              description: string;
+              attribution_hanko: string | null;
+            },
+            [string]
+          >(
+            'SELECT reserve_transfer, frame_height, description, attribution_hanko FROM deposits WHERE event_key = ? AND user_id IS NULL',
           )
           .get(eventKey);
         if (!target) throw new Error('UNKNOWN_DEPOSIT');
+        if (target.attribution_hanko !== null) {
+          const taggedUserId = PENDING_TAG_PATTERN.exec(target.description)?.[1];
+          if (!taggedUserId || taggedUserId !== userId) {
+            throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+          }
+        }
         if (target.reserve_transfer !== null) {
           const cutover = this.readReserveCutoverHeight();
           if (

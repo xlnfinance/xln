@@ -51,7 +51,13 @@ import { buildMppChallengeHeader, encodeMppJson, parseMppChallengeHeader } from 
 import { encodeOnionLayer } from '../../protocol/htlc/codec/onion';
 import { committedAvailableOutboundCapacity, localAvailableOutboundCapacity } from '../../books/pay/outbound-capacity';
 import { selectProposableEntityTxs } from '../../entity/consensus/proposal/policy';
-import { enqueueJHistoryRewindForReplicaKeys } from '../../jurisdiction/adapter/events/history-rewind';
+import { runAccountAuthorityEntityStage } from '../../entity/consensus/account/execution-stage';
+import { relayPreparedFrameIfReady } from '../../entity/consensus/proposal/start';
+import {
+  enqueueJHistoryRewindForReplicaKeys,
+  enqueueJHistoryRewindForReplicaKeysWithSummary,
+} from '../../jurisdiction/adapter/events/history-rewind';
+import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
 import { applyCrossJurisdictionExecutionProgress } from '../../extensions/cross-j/fill-notice';
 import { makeAccount } from '../helpers/cross-j';
 import type { EntityState } from '../../entity/types';
@@ -1478,5 +1484,376 @@ describe('Audit 66-item closing regressions', () => {
     expect(hasRefusedSentBatchOps(finalizedAccount, finalizedAccount.jBatchState)).toBe(true);
     expect(scrubRefusedSentBatch({} as never, finalizedAccount, finalizedAccount.jBatchState)).toBe(1);
     expect(finalizedAccount.jBatchState.sentBatch).toBeUndefined();
+  });
+
+  test('RC10 1.5: PathFinder tight A* fee lower bound handles 64x64 high downstream fee and rescues target routes under 17-hub clique budget exhaustion', () => {
+    const source = entityHex(0x90);
+    const target = entityHex(0x91);
+    const highFeeExit = entityHex(0x92);
+    const cheapMid = entityHex(0x93);
+    const nodes = new Set<string>([source, target, highFeeExit, cheapMid]);
+    const edges = new Map<string, AccountEdge[]>();
+    const addEdge = (from: string, to: string, capacity: bigint, baseFee: bigint, feePPM: number): void => {
+      const list = edges.get(from) ?? [];
+      list.push({ from, to, tokenId: 1, capacity, baseFee, feePPM, disabled: false });
+      edges.set(from, list);
+    };
+
+    const layer1 = Array.from({ length: 64 }, (_, i) => `0x${(0x20000 + i).toString(16).padStart(64, '0')}`);
+    const layer2 = Array.from({ length: 64 }, (_, i) => `0x${(0x30000 + i).toString(16).padStart(64, '0')}`);
+    for (const n of [...layer1, ...layer2]) nodes.add(n);
+    for (const n1 of layer1) {
+      addEdge(source, n1, 1_000_000n, 0n, 0);
+      for (const n2 of layer2) addEdge(n1, n2, 1_000_000n, 0n, 0);
+    }
+    for (const n2 of layer2) addEdge(n2, highFeeExit, 1_000_000n, 0n, 0);
+    addEdge(highFeeExit, target, 1_000_000n, 100_000n, 0);
+    addEdge(source, cheapMid, 1_000_000n, 0n, 0);
+    addEdge(cheapMid, target, 1_000_000n, 10n, 0);
+
+    const highFeeRoutes = new PathFinder({ nodes, edges, accountCapacities: new Map() }).findRoutes(source, target, 1_000n, 1, 1);
+    expect(highFeeRoutes).toHaveLength(1);
+    expect(highFeeRoutes[0]?.path).toEqual([source, cheapMid, target]);
+    expect(highFeeRoutes[0]?.totalFee).toBe(10n);
+
+    // 17-hub 0-fee clique where every hub also has a fee-10 edge to target:
+    // clique expansions exceed MAX_PATHFINDER_POPS before target nodes are popped,
+    // so discoveredTargetRoutes must rescue the discovered route(s).
+    const cSrc = entityHex(0xa0);
+    const cDst = entityHex(0xa1);
+    const clique = Array.from({ length: 17 }, (_, i) => `0x${(0x40000 + i).toString(16).padStart(64, '0')}`);
+    const cNodes = new Set<string>([cSrc, cDst, ...clique]);
+    const cEdges = new Map<string, AccountEdge[]>();
+    const addCEdge = (from: string, to: string, baseFee: bigint): void => {
+      const list = cEdges.get(from) ?? [];
+      list.push({ from, to, tokenId: 1, capacity: 1_000_000n, baseFee, feePPM: 0, disabled: false });
+      cEdges.set(from, list);
+    };
+    for (const h of clique) {
+      addCEdge(cSrc, h, 0n);
+      addCEdge(h, cDst, 10n);
+      for (const peer of clique) {
+        if (peer !== h) addCEdge(h, peer, 0n);
+      }
+    }
+    const cliqueRoutes = new PathFinder({ nodes: cNodes, edges: cEdges, accountCapacities: new Map() }).findRoutes(cSrc, cDst, 1_000n, 1, 3);
+    expect(cliqueRoutes.length).toBeGreaterThan(0);
+    expect(cliqueRoutes[0]?.path).toHaveLength(3);
+    expect(cliqueRoutes[0]?.totalFee).toBe(10n);
+  });
+
+  test('RC10 1.6: hasPreStage1OutboundLock scans from index 0 after inboundCursor advances and checks committedFrames and failedHtlcLocks', async () => {
+    const owner = entityHex(0xb0);
+    const peer = entityHex(0xb1);
+    const signer = addrHex(0xb2);
+    const hPre = entityHex(0xb3);
+    const hCommitted = entityHex(0xb4);
+    const hFailed = entityHex(0xb5);
+    const hOther = entityHex(0xb6);
+    const account = makeAccount(owner, peer);
+    account.state.locks = requirePersistentAccountStateMap(account.state.locks, 'locks').updated(hPre, {
+      lockId: hPre,
+      hashlock: hPre,
+      senderIsLeft: true,
+      amount: 10n,
+      tokenId: 1,
+      timelock: 1_000_000n,
+      revealBeforeHeight: 100,
+      createdHeight: 1,
+      createdTimestamp: 1_000,
+    });
+    const state = makeEntityState(owner, signer);
+    state.accounts = PersistentEntityAccountMap.fromEntries([[peer, account]], owner, computeEntityAccountValueHash);
+    const tx0 = {
+      type: 'accountInput' as const,
+      data: { fromEntityId: peer, toEntityId: owner, kind: 'dispute' as const, dispute: { reason: 'TEST' } } as never,
+    };
+    const host = {} as never;
+    const provider = {
+      executeAccountInboundBatch: async () => [
+        () => ({
+          ok: true as const,
+          events: [],
+          committedFrames: [{
+            proposerIsLeft: true,
+            committedViaNewFrame: true,
+            frame: {
+              accountTxs: [{ type: 'htlc_lock' as const, data: { hashlock: hCommitted } }],
+            } as never,
+          }],
+          failedHtlcLocks: [{ hashlock: hFailed, reason: 'expired' }],
+        }),
+      ],
+      executeAccountOutboundBatch: async () => ({ proposals: [], generatedAdmissions: [] }),
+      discardEntityFrameAttempt: async () => {},
+      executeEntityBooksBatch: async () => {},
+    };
+
+    await runAccountAuthorityEntityStage(
+      host,
+      {
+        provider,
+        ownerEntityId: owner,
+        ownerSignerId: signer,
+        occurrence: { kind: 'local-event', ordinal: 1 },
+        deferProposal: false,
+      },
+      async () => {
+        const stage = (host as { accountAuthorityEntityStage: any }).accountAuthorityEntityStage;
+        await stage.beginEntityAccountFrame({
+          ownerEntityId: owner,
+          expectedAccountsRoot: state.accounts.rootHash(),
+          entityState: state,
+          entityContext: {} as never,
+          entityTxs: [tx0],
+          entityTimestamp: 100_000,
+          finalizedJHeight: 0,
+          accountForWrite: () => account,
+          createInboundAccount: () => { throw new Error('UNEXPECTED_CREATE'); },
+        });
+        // Advance inboundCursor past index 0.
+        await stage.executeAccountInput({
+          account,
+          input: tx0.data,
+          entityTimestamp: 100_000,
+          finalizedJHeight: 0,
+        });
+        expect(stage.hasPreStage1OutboundLock(peer, hPre, true)).toBe(true);
+        expect(stage.hasPreStage1OutboundLock(peer, hCommitted, true)).toBe(true);
+        expect(stage.hasPreStage1OutboundLock(peer, hFailed, true)).toBe(true);
+        expect(stage.hasPreStage1OutboundLock(peer, hOther, true)).toBe(false);
+        expect(stage.hasPreStage1OutboundLock(peer, hCommitted, false)).toBe(false);
+      },
+    );
+  });
+
+  test('RC10 1.7: selectProposableEntityTxs defers cross-j policy conflicts before filtering, and relayPreparedFrameIfReady rejects wrong-hash handover frame', async () => {
+    const peer = entityHex(0xc1);
+    const otherPeer = entityHex(0xc3);
+    const signer = addrHex(0xc2);
+    const env = createEmptyEnv('rc10-1-7-policy');
+    const draftState = makeEntityState(entityHex(0xc0), signer);
+    const entityId = await getEntityConfigBoardHash(env, draftState.config);
+    const state = makeEntityState(entityId, signer);
+    const otherAccountInput = {
+      type: 'accountInput' as const,
+      data: {
+        fromEntityId: otherPeer,
+        toEntityId: entityId,
+        kind: 'proposal' as const,
+        proposal: { frame: { height: 1, accountTxs: [] }, sig: '0x' },
+      },
+    };
+    const crossJSetupWithPolicyCmd = {
+      type: 'entityCommand' as const,
+      data: {
+        authorSignerId: signer,
+        boardHash: entityId,
+        boardEpoch: 0,
+        nonce: 1,
+        hanko: '0x00',
+        txs: [
+          { type: 'registerCrossJurisdictionSwap' as const, data: { route: { orderId: 'rc10-ord-1' } } },
+          { type: 'setAccountCreditPolicy' as const, data: { counterpartyEntityId: peer, usdCreditLimitMinor: 100n } },
+        ],
+      },
+    };
+    const peerAccountInput = {
+      type: 'accountInput' as const,
+      data: {
+        fromEntityId: peer,
+        toEntityId: entityId,
+        kind: 'proposal' as const,
+        proposal: { frame: { height: 1, accountTxs: [] }, sig: '0x' },
+      },
+    };
+    // Direct policy update followed by peer accountInput is filtered out when policy stays.
+    const directPolicy = {
+      type: 'setAccountCreditPolicy' as const,
+      data: { counterpartyEntityId: peer, usdCreditLimitMinor: 100n },
+    };
+    const filtered = await selectProposableEntityTxs(env, state, [directPolicy as never, peerAccountInput as never]);
+    expect(filtered.txs).toEqual([directPolicy as never]);
+    expect(filtered.reason).toBe('COUNTERPARTY_CREDIT_POLICY_PRIORITY');
+
+    // When selectCrossJCommitPhaseTxs defers the cross-J setup command carrying setAccountCreditPolicy,
+    // withoutCounterpartyCreditPolicyConflicts runs afterward and retains peerAccountInput.
+    const crossJPhase = await selectProposableEntityTxs(
+      env,
+      state,
+      [otherAccountInput as never, crossJSetupWithPolicyCmd as never, peerAccountInput as never],
+    );
+    expect(crossJPhase.txs).toEqual([otherAccountInput as never, peerAccountInput as never]);
+    expect(crossJPhase.reason).toBe('CROSS_J_ACCOUNT_COMMIT_PRIORITY');
+
+    // relayPreparedFrameIfReady: if handover state returns a wrong-hash frame and workingReplica.state
+    // also cannot supply the expected hash, it must fail loudly with ENTITY_PREPARED_RELAY_FRAME_MISSING.
+    const expectedHash = entityHex(0xc9);
+    const workingReplica = {
+      entityId,
+      signerId: signer,
+      state,
+      mempool: [],
+      pendingLeaderCertificate: {
+        targetHeight: 1,
+        toView: 1,
+        nextLeaderId: signer,
+        preparedFrameHash: expectedHash,
+        votes: new Map(),
+      },
+    };
+    await expect(
+      relayPreparedFrameIfReady(
+        {
+          env: env as never,
+          entityInput: { entityId, signerId: signer, entityTxs: [] } as never,
+          entityOutbox: [],
+          workingReplica: workingReplica as never,
+        },
+        true,
+        false,
+      ),
+    ).rejects.toThrow(`ENTITY_PREPARED_RELAY_FRAME_MISSING:expected=${expectedHash}:actual=none`);
+  });
+
+  test('RC10 1.8: missing probe header and empty rewind summary fail loudly without clearing watcher session', async () => {
+    const entityId = entityHex(0xd0);
+    const signer = addrHex(0xd1);
+    const dep = addrHex(0xd2);
+    const reg = addrHex(0xd3);
+    const jurisdiction = {
+      name: 'RegTest',
+      address: 'rpc://reg-test',
+      chainId: 31_337,
+      depositoryAddress: dep,
+      entityRegistryAddress: reg,
+    };
+    const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
+    const env = createEmptyEnv('rc10-1-8-watcher');
+    const state = makeEntityState(entityId, signer);
+    state.config.jurisdiction = jurisdiction;
+    state.lastFinalizedJHeight = 0;
+    state.lastFinalizedJBlockHash = ethers.ZeroHash;
+    const replicaKey = `${entityId}:${signer}`;
+    const jHistory = recordValidatorJHistory(
+      undefined,
+      {
+        jurisdictionRef,
+        baseHeight: 0,
+        scannedThroughHeight: 6,
+        tipBlockHash: entityHex(0xe6),
+        headers: [
+          { jHeight: 1, jBlockHash: entityHex(0xe1) },
+          { jHeight: 2, jBlockHash: entityHex(0xe2) },
+          { jHeight: 3, jBlockHash: entityHex(0xe3) },
+          { jHeight: 4, jBlockHash: entityHex(0xe4) },
+          { jHeight: 5, jBlockHash: entityHex(0xe5) },
+          { jHeight: 6, jBlockHash: entityHex(0xe6) },
+        ],
+        blocks: [],
+      } as never,
+      state,
+    );
+    env.state.eReplicas.set(replicaKey, {
+      entityId,
+      signerId: signer,
+      state,
+      jHistory,
+      mempool: [],
+    } as never);
+    env.state.jReplicas.set(`31337:${dep}`, {
+      name: 'RegTest',
+      chainId: 31_337,
+      contracts: {
+        depository: dep,
+        entityRegistry: reg,
+      },
+    } as never);
+
+    // Direct summary test: empty rewind on already-finalized replica returns { rewoundReplicaKeys: [], purgedTransientCount: 0 }.
+    const finalizedState = makeEntityState(entityHex(0xd8), signer);
+    finalizedState.config.jurisdiction = jurisdiction;
+    finalizedState.lastFinalizedJHeight = 5;
+    finalizedState.lastFinalizedJBlockHash = entityHex(0xe5);
+    finalizedState.jHistoryFinality = {
+      jurisdictionRef,
+      finalizedThroughHeight: 5,
+      tipBlockHash: entityHex(0xe5),
+      eventHistoryRoot: ethers.ZeroHash,
+    };
+    const finalizedKey = `${entityHex(0xd8)}:${signer}`;
+    const finalizedEnv = createEmptyEnv('rc10-1-8-empty');
+    finalizedEnv.state.eReplicas.set(finalizedKey, {
+      entityId: entityHex(0xd8),
+      signerId: signer,
+      state: finalizedState,
+      jHistory: recordValidatorJHistory(
+        undefined,
+        {
+          jurisdictionRef,
+          baseHeight: 0,
+          scannedThroughHeight: 5,
+          tipBlockHash: entityHex(0xe5),
+          headers: [{ jHeight: 5, jBlockHash: entityHex(0xe5) }],
+          blocks: [],
+        } as never,
+        finalizedState,
+      ),
+      mempool: [],
+    } as never);
+    finalizedEnv.state.jReplicas.set(`31337:${dep}`, {
+      name: 'RegTest',
+      chainId: 31_337,
+      contracts: {
+        depository: dep,
+        entityRegistry: reg,
+      },
+    } as never);
+    expect(() =>
+      enqueueJHistoryRewindForReplicaKeysWithSummary(finalizedEnv, 6, entityHex(0xf6), [finalizedKey], dep, 31_337),
+    ).toThrow(`J_HISTORY_REWIND_TARGET_NOT_PRIVATE:${finalizedKey}`);
+
+    finalizedEnv.runtimeMempool.runtimeTxs.push({
+      type: 'observeJRange',
+      data: {
+        entityId: entityHex(0xd8),
+        signerId: signer,
+        jurisdictionRef,
+        fromHeight: 6,
+        scannedThroughHeight: 7,
+      },
+    } as never);
+    expect(
+      enqueueJHistoryRewindForReplicaKeysWithSummary(finalizedEnv, 6, entityHex(0xf6), [finalizedKey], dep, 31_337),
+    ).toEqual({ rewoundReplicaKeys: [], purgedTransientCount: 1 });
+
+    const session = {
+      lastSyncedBlock: 5,
+      pendingRewindReplicaKeys: [],
+      pendingBlocks: new Map(),
+      txCounter: { _seenLogs: { set: new Set<string>(), order: [] } },
+      boardAnchorAudits: new Map(),
+      reserveAnchorAudits: new Map(),
+      debtAnchorAudits: new Map(),
+      nonceAnchorAudits: new Map(),
+      debtProvenanceAudits: new Map(),
+      provenValues: new Map(),
+    } as never;
+    const services = {
+      mode: 'memory',
+      chainId: 31_337,
+      depositoryAddress: dep,
+      entityRegistryAddress: reg,
+      readBlockHeaders: async (heights: number[]) =>
+        heights.flatMap((h) => {
+          if (h === 5) return [{ jHeight: 5, jBlockHash: entityHex(0xf5) }];
+          if (h === 6) return [{ jHeight: 6, jBlockHash: entityHex(0xe6) }];
+          return [];
+        }),
+    } as never;
+
+    await expect(
+      auditWatcherCanonicalState(session, env, 5, services, () => {}),
+    ).rejects.toThrow('J_HISTORY_PROBE_HEADER_MISSING:height=1');
   });
 });
