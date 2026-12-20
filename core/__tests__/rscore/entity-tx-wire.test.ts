@@ -31,8 +31,8 @@ const proof: CrossJurisdictionCloseProof = {
 };
 const route: CrossJurisdictionSwapRoute = {
   orderId: 'order-1', makerEntityId: A, hubEntityId: B,
-  source: { jurisdiction: 'j1', entityId: A, counterpartyEntityId: B, tokenId: 1, amount: 5n },
-  target: { jurisdiction: 'j2', entityId: B, counterpartyEntityId: A, tokenId: 2, amount: 7n },
+  source: { jurisdiction: `stack:1:${ADDRESS}`, entityId: A, counterpartyEntityId: B, tokenId: 1, amount: 5n },
+  target: { jurisdiction: `stack:2:${ADDRESS}`, entityId: B, counterpartyEntityId: A, tokenId: 2, amount: 7n },
   sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 20 },
   targetDisputeConfig: { leftResponseSeconds: 30, rightResponseSeconds: 40 },
   status: 'intent', createdAt: 100, updatedAt: 101,

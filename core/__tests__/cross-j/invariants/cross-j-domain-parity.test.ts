@@ -175,3 +175,49 @@ test('a route has one expiry and keeps its memo as written', () => {
     expect(cloneCrossJurisdictionRoute({ ...complete(), memo, error: memo })).toMatchObject({ memo, error: memo });
   }
 });
+
+const closeProof = {
+  orderId: 'order-1', routeHash: HASH, sourcePullId: HASH, targetPullId: HASH, fillRatio: 1,
+  cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n, binaryHash: HASH, closeMode: 'pure_cancel' as const,
+};
+const reveal = { fillRatio: 1, fullSecret: HASH, reveals: [HASH, HASH, HASH, HASH] as [string, string, string, string] };
+const record = { fillRatio: 1, revealedAt: 1 };
+
+test('an intent states opening terms only', () => {
+  // The route hash covers none of these, and a stored one stopped the hub at its expiry sweep.
+  const progress = {
+    fillSeq: 0, cumulativeFillRatio: 1, fillNumerator: 1n, fillDenominator: 1n, filledSourceAmount: 1n,
+    filledTargetAmount: 1n, executionSourceAmount: 1n, executionTargetAmount: 1n, claimedRatio: 1,
+    sourceClaimed: 1n, targetClaimed: 1n, sourceCloseProof: closeProof, targetCloseProof: closeProof,
+    pendingClearRequestedAt: 1, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
+    sourceRegistryRecord: record, targetRegistryRecord: record, pendingSourceRegistryReveal: reveal,
+    pendingTargetRegistryReveal: reveal, settledAt: 1,
+  };
+  for (const [field, value] of Object.entries(progress)) {
+    const supplied = { ...complete(), [field]: value };
+    expect(() => assertCrossJurisdictionSwapRoute(supplied, 'TEST_ROUTE')).toThrow(`TEST_ROUTE_INTENT_${field}`);
+    expect(() => assertCrossJurisdictionSwapRoute({ ...supplied, status: 'settled' }, 'TEST_ROUTE')).not.toThrow();
+  }
+});
+
+test('a close proof ratio above the protocol maximum is refused at the boundary', () => {
+  const settled = (fillRatio: number) => ({
+    ...complete(), status: 'settled' as const, sourceCloseProof: { ...closeProof, fillRatio },
+  });
+  expect(() => assertCrossJurisdictionSwapRoute(settled(65_535), 'TEST_ROUTE')).not.toThrow();
+  expect(() => assertCrossJurisdictionSwapRoute(settled(65_536), 'TEST_ROUTE')).toThrow('TEST_ROUTE_SOURCE_CLOSE_RATIO');
+});
+
+test('a leg names its stack in one spelling', () => {
+  const address = `0x${'ab'.repeat(20)}`;
+  const leg = (jurisdiction: string) => ({ ...complete(), source: { ...route().source, jurisdiction } });
+  for (const jurisdiction of [`stack:1:${address}`, `stack:${Number.MAX_SAFE_INTEGER}:${address}`]) {
+    expect(() => assertCrossJurisdictionSwapRoute(leg(jurisdiction), 'TEST_ROUTE')).not.toThrow();
+  }
+  for (const jurisdiction of [
+    'foo', 'stack:1', `stack:0:${address}`, `stack:01:${address}`, `stack:+1:${address}`, `stack::${address}`,
+    `STACK:1:${address}`, `stack:1:0x${'AB'.repeat(20)}`, `stack:9007199254740992:${address}`, `stack:1:${address}0`,
+  ]) {
+    expect(() => assertCrossJurisdictionSwapRoute(leg(jurisdiction), 'TEST_ROUTE')).toThrow('TEST_ROUTE_SOURCE_JURISDICTION');
+  }
+});

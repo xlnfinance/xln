@@ -74,6 +74,31 @@ const IDENTITIES: &[&str] = &[
     "targetSignerId",
     "bookHubSignerId",
 ];
+/// An intent states opening terms only. The route hash does not cover these
+/// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+const PROGRESS: &[&str] = &[
+    "fillSeq",
+    "cumulativeFillRatio",
+    "fillNumerator",
+    "fillDenominator",
+    "filledSourceAmount",
+    "filledTargetAmount",
+    "executionSourceAmount",
+    "executionTargetAmount",
+    "claimedRatio",
+    "sourceClaimed",
+    "targetClaimed",
+    "sourceCloseProof",
+    "targetCloseProof",
+    "pendingClearRequestedAt",
+    "sourceRegistryFillRatio",
+    "targetRegistryFillRatio",
+    "sourceRegistryRecord",
+    "targetRegistryRecord",
+    "pendingSourceRegistryReveal",
+    "pendingTargetRegistryReveal",
+    "settledAt",
+];
 const INTEGERS: &[&str] = &[
     "createdAt",
     "updatedAt",
@@ -206,6 +231,11 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             ],
             &format!("{code}_RISK"),
         )?;
+    }
+    if matches!(get(fields, "status"), Some(CanonicalValue::String(status)) if status == "intent")
+        && let Some(key) = PROGRESS.iter().find(|key| get(fields, key).is_some())
+    {
+        return Err(format!("{code}_INTENT_{key}"));
     }
     Ok(())
 }

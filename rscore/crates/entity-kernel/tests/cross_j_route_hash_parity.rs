@@ -505,3 +505,114 @@ fn route_jurisdictions_trim_the_ecmascript_set() {
     assert_eq!(hash("\u{feff}"), hash(""));
     assert!(hash("\u{85}").is_err());
 }
+
+/// Same cases and codes as `cross-j-domain-parity.test.ts`.
+#[test]
+fn an_intent_states_opening_terms_only() {
+    let check = xln_rscore_engine::cross_j_route::require_route_shape;
+    let canonical =
+        xln_rscore_engine::cross_j_route::canonical_route(&route(None)).expect("canonical");
+    let code = |suffix: &str| Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{suffix}"));
+    let one = || {
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(1).expect("number"),
+        )
+    };
+    let amount = || CanonicalValue::BigInt(1.into());
+    let object = |fields: Vec<(&str, CanonicalValue)>| {
+        CanonicalValue::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect(),
+        )
+    };
+    let close_proof = |ratio: u64| {
+        object(vec![
+            ("orderId", string("order-1")),
+            ("routeHash", string("0x01")),
+            ("sourcePullId", string("0x01")),
+            ("targetPullId", string("0x01")),
+            (
+                "fillRatio",
+                CanonicalValue::Number(
+                    xln_rscore_protocol::CanonicalNumber::try_from_u64(ratio).expect("number"),
+                ),
+            ),
+            ("cumulativeSourceAmount", amount()),
+            ("cumulativeTargetAmount", amount()),
+            ("binaryHash", string("0x01")),
+            ("closeMode", string("pure_cancel")),
+        ])
+    };
+    let record = || object(vec![("fillRatio", one()), ("revealedAt", one())]);
+    let reveal = || {
+        object(vec![
+            ("fillRatio", one()),
+            ("fullSecret", string("0x01")),
+            ("reveals", CanonicalValue::Array(vec![string("0x01"); 4])),
+        ])
+    };
+    for (name, value) in [
+        ("fillSeq", one()),
+        ("cumulativeFillRatio", one()),
+        ("fillNumerator", amount()),
+        ("fillDenominator", amount()),
+        ("filledSourceAmount", amount()),
+        ("filledTargetAmount", amount()),
+        ("executionSourceAmount", amount()),
+        ("executionTargetAmount", amount()),
+        ("claimedRatio", one()),
+        ("sourceClaimed", amount()),
+        ("targetClaimed", amount()),
+        ("sourceCloseProof", close_proof(1)),
+        ("targetCloseProof", close_proof(1)),
+        ("pendingClearRequestedAt", one()),
+        ("sourceRegistryFillRatio", one()),
+        ("targetRegistryFillRatio", one()),
+        ("sourceRegistryRecord", record()),
+        ("targetRegistryRecord", record()),
+        ("pendingSourceRegistryReveal", reveal()),
+        ("pendingTargetRegistryReveal", reveal()),
+        ("settledAt", one()),
+    ] {
+        let mut supplied = canonical.clone();
+        put(&mut supplied, name, value);
+        assert_eq!(check(&supplied), code(&format!("INTENT_{name}")));
+        put(&mut supplied, "status", string("settled"));
+        assert_eq!(check(&supplied), Ok(()));
+    }
+    let mut settled = canonical.clone();
+    put(&mut settled, "status", string("settled"));
+    put(&mut settled, "sourceCloseProof", close_proof(65_535));
+    assert_eq!(check(&settled), Ok(()));
+    put(&mut settled, "sourceCloseProof", close_proof(65_536));
+    assert_eq!(check(&settled), code("SOURCE_CLOSE_RATIO"));
+
+    let address = format!("0x{}", "ab".repeat(20));
+    let leg = |jurisdiction: String| {
+        let mut supplied = canonical.clone();
+        put(
+            object_mut(&mut supplied, "source"),
+            "jurisdiction",
+            string(&jurisdiction),
+        );
+        check(&supplied)
+    };
+    assert_eq!(leg(format!("stack:1:{address}")), Ok(()));
+    assert_eq!(leg(format!("stack:9007199254740991:{address}")), Ok(()));
+    for jurisdiction in [
+        "foo".to_string(),
+        "stack:1".into(),
+        format!("stack:0:{address}"),
+        format!("stack:01:{address}"),
+        format!("stack:+1:{address}"),
+        format!("stack::{address}"),
+        format!("STACK:1:{address}"),
+        format!("stack:1:0x{}", "AB".repeat(20)),
+        format!("stack:9007199254740992:{address}"),
+        format!("stack:1:{address}0"),
+    ] {
+        assert_eq!(leg(jurisdiction), code("SOURCE_JURISDICTION"));
+    }
+}

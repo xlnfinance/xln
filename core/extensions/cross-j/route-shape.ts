@@ -42,6 +42,17 @@ const bigintFields = [
   'executionSourceAmount', 'executionTargetAmount',
 ] as const;
 
+// An intent states opening terms only. The route hash does not cover these
+// fields, and a stored claim of progress stopped the hub at its expiry sweep.
+const PROGRESS = [
+  'fillSeq', 'cumulativeFillRatio', 'fillNumerator', 'fillDenominator',
+  'filledSourceAmount', 'filledTargetAmount', 'executionSourceAmount', 'executionTargetAmount',
+  'claimedRatio', 'sourceClaimed', 'targetClaimed', 'sourceCloseProof', 'targetCloseProof',
+  'pendingClearRequestedAt', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
+  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
+  'pendingTargetRegistryReveal', 'settledAt',
+] as const;
+
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
   if (typeof value !== 'string' || !allowed.includes(value)) throw new Error(code);
 };
@@ -52,6 +63,12 @@ const requireIdentity = (value: unknown, code: string): void => {
   if (!/^[!-~]+$/.test(requireString(value, code))) throw new Error(code);
 };
 
+/** The one spelling of a stack. Another spelling names the same chain under a different hash. */
+const requireStack = (value: unknown, code: string): void => {
+  const match = /^stack:([1-9]\d*):0x[0-9a-f]{40}$/.exec(requireString(value, code));
+  if (!match || !Number.isSafeInteger(Number(match[1]))) throw new Error(code);
+};
+
 const validateLeg = (value: unknown, code: string): void => {
   const leg = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
@@ -60,7 +77,7 @@ const validateLeg = (value: unknown, code: string): void => {
     [],
     `${code}_FIELDS`,
   );
-  requireIdentity(leg['jurisdiction'], `${code}_JURISDICTION`);
+  requireStack(leg['jurisdiction'], `${code}_JURISDICTION`);
   requireString(leg['entityId'], `${code}_ENTITY`);
   requireString(leg['counterpartyEntityId'], `${code}_COUNTERPARTY`);
   requireBoundaryInteger(leg['tokenId'], `${code}_TOKEN`, 1);
@@ -98,7 +115,7 @@ const validateCloseProof = (value: unknown, code: string): void => {
   for (const field of ['orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'binaryHash']) {
     requireString(proof[field], `${code}_${field}`);
   }
-  requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0);
+  if (requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0) > 0xffff) throw new Error(`${code}_RATIO`);
   requireBigInt(proof['cumulativeSourceAmount'], `${code}_SOURCE`, 0n);
   requireBigInt(proof['cumulativeTargetAmount'], `${code}_TARGET`, 0n);
   requireLiteral(proof['closeMode'], ['full', 'partial_cancel_remainder', 'pure_cancel'], `${code}_MODE`);
@@ -182,4 +199,7 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['riskMode'] !== undefined) requireLiteral(route['riskMode'], [
     'fully_collateralized', 'partially_collateralized', 'credit_line', 'unsecured_internalized',
   ], `${code}_RISK`);
+  if (route['status'] === 'intent') {
+    for (const field of PROGRESS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
+  }
 }

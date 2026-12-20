@@ -107,6 +107,23 @@ pub(super) fn identity(value: Option<&CanonicalValue>, code: &str) -> Result<(),
     }
 }
 
+/// The one spelling of a stack. Another spelling names the same chain under a different hash.
+pub(super) fn stack(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
+    let canonical = |text: &str| {
+        let (chain, address) = text.strip_prefix("stack:")?.split_once(":0x")?;
+        let digits = chain.bytes().all(|byte| byte.is_ascii_digit()) && !chain.starts_with('0');
+        let chain = chain.parse::<u64>().ok()?;
+        let hex = address
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        (digits && chain <= JS_MAX_SAFE_INTEGER && address.len() == 40 && hex).then_some(())
+    };
+    match value {
+        Some(CanonicalValue::String(text)) if canonical(text).is_some() => Ok(()),
+        _ => Err(code.into()),
+    }
+}
+
 pub(super) fn integer(
     value: Option<&CanonicalValue>,
     code: &str,

@@ -14,7 +14,6 @@ mod persistent_node;
 mod persistent_records;
 mod radix;
 mod rlp;
-mod text;
 mod tokens;
 mod units;
 mod value;
@@ -47,8 +46,7 @@ pub use radix::{
     encode_raw_text_key, hash_branch16, hash_extension16, hash_leaf, pack_path16,
 };
 pub use rlp::RlpWriter;
-pub use text::trim_ecmascript;
 pub use value::{
     CanonicalNumber, CanonicalNumberError, CanonicalValue, JS_MAX_SAFE_INTEGER, ValueEncodingError,
-    encode_account_state_value, write_account_state_value,
+    encode_account_state_value, trim_ecmascript, write_account_state_value,
 };
