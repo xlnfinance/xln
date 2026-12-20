@@ -1,7 +1,8 @@
 //! Restart each participant from its own native store after each refusal.
 //! The peer relay transfers every emitted account input between steps.
 use super::super::projection::{
-    DurableProjection, ProjectedRuntimeFrame, ProjectionMode, canonical_state, project_durable_frame,
+    DurableProjection, ProjectedRuntimeFrame, ProjectionMode, canonical_state,
+    project_durable_frame,
 };
 use super::*;
 use crate::machine::tests::{
