@@ -1,11 +1,10 @@
 import { safeStringify } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
-import { fetchTextWithTimeout, hubProxyHeaders, hubResponseHeaders, readHubApiProxyTimeoutMs } from '../proxy';
+import { fetchTextWithTimeout, hubResponseHeaders, readHubApiProxyTimeoutMs } from '../proxy';
 
 type HubApiRouteDependencies = {
-  clientIp?: (request: Request) => string;
   host: string;
-  getHubChildByEntityId: (entityId: string) => HubChild | null;
+  getHubChildByEntityId: (entityId: string) => Pick<HubChild, 'apiPort'> | null;
   pollAllHubHealth: () => Promise<void>;
   proxyHubApi: (
     request: Request,
@@ -24,9 +23,10 @@ export const createHubApiRoutes = (
     request: Request,
     url: URL,
     headers: Record<string, string>,
+    operatorAuthorized: boolean,
   ) => Promise<Response | null>;
 } => {
-  const findHub = async (entityId: string): Promise<HubChild | null> => {
+  const findHub = async (entityId: string): Promise<Pick<HubChild, 'apiPort'> | null> => {
     const cached = dependencies.getHubChildByEntityId(entityId);
     if (cached) return cached;
     await dependencies.pollAllHubHealth();
@@ -47,12 +47,16 @@ export const createHubApiRoutes = (
     request: Request,
     url: URL,
     headers: Record<string, string>,
+    operatorAuthorized: boolean,
   ): Promise<Response | null> => {
     if (
       url.pathname !== '/api/hub/account-status' ||
       request.method !== 'GET'
     ) {
       return null;
+    }
+    if (!operatorAuthorized) {
+      return new Response(safeStringify({ error: 'Operator access required' }), { status: 403, headers });
     }
     const hubEntityId = String(
       url.searchParams.get('hubEntityId') || '',
@@ -84,7 +88,8 @@ export const createHubApiRoutes = (
     try {
       const { response, text } = await fetchTextWithTimeout(
         childUrl.toString(),
-        { method: 'GET', headers: hubProxyHeaders(request, dependencies.clientIp) },
+        // Private operator read on a managed child. Never relay the caller's headers or credentials.
+        { method: 'GET', redirect: 'error' },
         readHubApiProxyTimeoutMs('/api/account/status'),
       );
       return new Response(text, {

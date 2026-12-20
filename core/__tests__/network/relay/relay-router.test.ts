@@ -6,7 +6,7 @@ import { verifyProfileSignature } from '../../../entity/profile/profile-signing'
 import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
-import { relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
+import { forgetRelaySocketRuntimeId, relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
 import {
   createRelayStore,
   storeVerifiedJurisdictionAnnouncement,
@@ -208,6 +208,67 @@ test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted',
   await relayRoute({ ...config, send: next.send }, next, signedHello(RUNTIME_A, SEED_A, KEY_A));
   expect(store.clients.get(id)?.ws).toBe(next);
   expect(store.missedRelayTargets.has(id)).toBe(false);
+});
+
+const missedInput = (from: string, to: string) => ({
+  type: 'entity_inputs',
+  id: 'missed-input',
+  from,
+  to,
+  fromEncryptionPubKey: from === RUNTIME_A ? KEY_A : KEY_B,
+  encrypted: true,
+  payload: new Uint8Array([1]),
+});
+
+test('closing a sender removes only its outgoing waits and preserves its own waiting peers', async () => {
+  const store = createRelayStore('test');
+  const a = { readyState: 1, send: () => 1 };
+  const b = { readyState: 1, send: () => 1 };
+  const ready: RuntimeWsMessage[] = [];
+  const config = {
+    store, localRuntimeId: SERVER_RUNTIME_ID,
+    send: (_ws: unknown, raw: Uint8Array) => {
+      const message = deserializeWsMessage(raw);
+      if (message.type === 'peer_ready') ready.push(message);
+      return message.type === 'entity_inputs' ? 0 : 1;
+    },
+  };
+  await relayRoute(config, a, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await relayRoute(config, b, signedHello(RUNTIME_B, SEED_B, KEY_B, '2'));
+  await relayRoute(config, a, missedInput(RUNTIME_A, SERVER_RUNTIME_ID));
+  await relayRoute(config, b, missedInput(RUNTIME_B, SERVER_RUNTIME_ID));
+  await relayRoute(config, b, missedInput(RUNTIME_B, RUNTIME_A));
+  expect(store.missedRelayTargets.get(SERVER_RUNTIME_ID)).toEqual(new Set([RUNTIME_A, RUNTIME_B]));
+
+  expect(forgetRelaySocketRuntimeId(store, a)).toBe(RUNTIME_A);
+  expect(store.missedRelayTargets.get(SERVER_RUNTIME_ID)).toEqual(new Set([RUNTIME_B]));
+  expect(store.missedRelayTargets.get(RUNTIME_A)).toEqual(new Set([RUNTIME_B]));
+  await relayRoute(config, { ...a }, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  expect(ready).toEqual([{ type: 'peer_ready', from: RUNTIME_A, to: RUNTIME_B }]);
+  expect(store.clients.get(RUNTIME_B)?.waitingFor).toEqual(new Set([SERVER_RUNTIME_ID]));
+  forgetRelaySocketRuntimeId(store, b);
+  expect(store.missedRelayTargets.size).toBe(0);
+});
+
+test('a late close preserves waits owned by the replacement socket', async () => {
+  const store = createRelayStore('test');
+  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => 1 };
+  const old = { readyState: 1, send: () => 1 };
+  const next = { ...old };
+  await relayRoute(config, old, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await relayRoute(config, old, missedInput(RUNTIME_A, SERVER_RUNTIME_ID));
+  expect(store.missedRelayTargets.has(SERVER_RUNTIME_ID)).toBe(true);
+  const pending = relayRoute(config, old, missedInput(RUNTIME_A, RUNTIME_B));
+  old.readyState = 3;
+  await relayRoute(config, next, signedHello(RUNTIME_A, SEED_A, KEY_A));
+  await pending;
+  expect(store.missedRelayTargets.size).toBe(0);
+  await relayRoute(config, next, missedInput(RUNTIME_A, RUNTIME_B));
+  expect(forgetRelaySocketRuntimeId(store, old)).toBeNull();
+  expect(store.clients.get(RUNTIME_A)?.ws).toBe(next);
+  expect(store.missedRelayTargets.get(RUNTIME_B)).toEqual(new Set([RUNTIME_A]));
+  forgetRelaySocketRuntimeId(store, next);
+  expect(store.missedRelayTargets.size).toBe(0);
 });
 
 describe('relay-router gossip fanout', () => {

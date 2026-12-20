@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { resolveRequestClientIp } from '../../../node/api/server/network/relay-direct';
 import { isLocalOperatorRequest } from '../../../node/api/server/health/redaction';
 import { createOrchestratorAdmission } from '../../../node/orchestrator/server/http-admission';
+import { createHubApiRoutes } from '../../../node/orchestrator/hub/hub-api-routes';
 import { hubProxyHeaders, hubResponseHeaders } from '../../../node/orchestrator/proxy';
 
 const loopback = '127.0.0.1';
@@ -55,4 +56,35 @@ test('eight wallets on one address can poll health together without using their 
   expect(health.every(slot => typeof slot === 'function')).toBe(true);
   expect(poll('/api/health')).toBeInstanceOf(Response);
   expect(typeof poll('/api/info')).toBe('function');
+});
+
+test('account status requires operator authority and reads the managed child locally', async () => {
+  const seen: URL[] = [];
+  const child = Bun.serve({
+    hostname: loopback,
+    port: 0,
+    fetch(request, server) {
+      seen.push(new URL(request.url));
+      const local = isLocalOperatorRequest(request, server.requestIP(request)?.address);
+      return Response.json({ local, credentials: request.headers.has('authorization') });
+    },
+  });
+  try {
+    const { handleHubAccountRequest } = createHubApiRoutes({
+      host: loopback,
+      getHubChildByEntityId: id => id === 'hub' ? { apiPort: child.port! } : null,
+      pollAllHubHealth: async () => { throw new Error('unexpected lookup'); },
+      proxyHubApi: async () => { throw new Error('unexpected public proxy'); },
+    });
+    const url = new URL('http://localhost/api/hub/account-status?hubEntityId=hub&counterpartyEntityId=user&tokenIds=1,2');
+    const request = new Request(url, { headers: { authorization: 'Bearer test', forwarded: 'for=example' } });
+    expect((await handleHubAccountRequest(request, url, {}, false))?.status).toBe(403);
+    expect(seen).toHaveLength(0);
+    const result = await handleHubAccountRequest(request, url, {}, true);
+    expect(result?.status).toBe(200);
+    expect(await result?.json()).toEqual({ local: true, credentials: false });
+    expect(seen.map(u => u.pathname + u.search)).toEqual(['/api/account/status?hubEntityId=hub&counterpartyEntityId=user&tokenIds=1%2C2']);
+  } finally {
+    child.stop(true);
+  }
 });

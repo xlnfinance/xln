@@ -21,6 +21,7 @@ import {
   storeVerifiedJurisdictionAnnouncement,
   DEFAULT_GOSSIP_SYNC_LIMIT,
   registerClient,
+  unregisterClient,
 } from './store';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
@@ -64,8 +65,11 @@ const PEER_ONLY_MESSAGE_TYPES = new Set([
 const MAX_MISSED_RELAY_TARGETS = 10_000;
 const MAX_MISSED_SENDERS_PER_TARGET = 256;
 
-const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): boolean => {
+const recordMissedRelayTarget = (context: RelayRouteContext): boolean => {
+  const { config: { store }, ws, toKey: targetKey, fromKey: senderKey } = context;
   if (!targetKey || !senderKey || targetKey === senderKey) return false;
+  const sender = store.clients.get(senderKey);
+  if (sender?.ws !== ws) return false;
   const byTarget = store.missedRelayTargets;
   let senders = byTarget.get(targetKey);
   if (!senders) {
@@ -75,6 +79,7 @@ const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey
   }
   if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET && !senders.has(senderKey)) return false;
   senders.add(senderKey);
+  (sender.waitingFor ??= new Set()).add(targetKey);
   return true;
 };
 
@@ -89,6 +94,7 @@ const notifyMissedRelayWaiters = (
   for (const senderKey of waiters) {
     if (senderKey === targetKey) continue;
     const waiter = store.clients.get(senderKey);
+    waiter?.waitingFor?.delete(targetKey);
     if (!waiter || waiter.ws.readyState !== 1) continue;
     if (getRememberedSocketRuntimeId(waiter.ws) !== senderKey) continue;
     const sent = send(waiter.ws, serializeWsMessage({ type: 'peer_ready', from: targetKey, to: senderKey }));
@@ -158,9 +164,7 @@ export const forgetRelaySocketRuntimeId = (store: RelayStore, ws: RelaySocketLik
   delete (ws as RememberedRelaySocket)[SOCKET_RUNTIME_ID];
   delete (ws as AuthenticatedRelaySocket)[SOCKET_AUTH_BINDING];
   delete (ws as GossipBudgetRelaySocket)[SOCKET_GOSSIP_BUDGET];
-  if (!id || store.clients.get(id)?.ws !== ws) return null;
-  store.clients.delete(id);
-  return id;
+  return id && unregisterClient(store, id, ws) ? id : null;
 };
 
 const markDuplicateClosingSocket = (ws: unknown): void => {
@@ -708,8 +712,8 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
 };
 
 const rejectDelivery = (context: RelayRouteContext, error: string): void => {
-  const { config, ws, id, to, toKey, fromKey } = context;
-  const tracked = error === 'RELAY_ENTITY_INPUTS_INVALID' || recordMissedRelayTarget(config.store, toKey, fromKey);
+  const { config, ws, id, to } = context;
+  const tracked = error === 'RELAY_ENTITY_INPUTS_INVALID' || recordMissedRelayTarget(context);
   const sent = config.send(
     ws,
     serializeWsMessage({ type: 'error', error, ...(id ? { inReplyTo: id } : {}), ...(to ? { to } : {}) }),
