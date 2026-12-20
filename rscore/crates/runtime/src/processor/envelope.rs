@@ -232,22 +232,16 @@ impl RuntimeDurableEnvelope {
         exact_fields(
             machine_object,
             &["infrastructure", "jReplicas", "runtimeConfig", "runtimeId"],
-            &[
-                "activeJurisdiction",
-                "networkInbox",
-                "pendingNetworkOutputs",
-                "pendingOutputs",
-            ],
+            &["activeJurisdiction", "pendingNetworkOutputs"],
             "machine",
         )?;
-        for field in ["networkInbox", "pendingNetworkOutputs", "pendingOutputs"] {
-            if let Some(value) = machine_object.get(field) {
-                let rows = value
-                    .as_array()
-                    .ok_or_else(|| RuntimeDurableEnvelopeError::Array(field.into()))?;
-                if !rows.is_empty() {
-                    return Err(RuntimeDurableEnvelopeError::TransportState(field.into()));
-                }
+        let field = "pendingNetworkOutputs";
+        if let Some(value) = machine_object.get(field) {
+            let rows = value
+                .as_array()
+                .ok_or_else(|| RuntimeDurableEnvelopeError::Array(field.into()))?;
+            if !rows.is_empty() {
+                return Err(RuntimeDurableEnvelopeError::TransportState(field.into()));
             }
         }
         let runtime_id = string(machine_object, "runtimeId")?.to_string();
@@ -1326,15 +1320,23 @@ mod tests {
     }
 
     #[test]
-    fn browser_and_nonempty_transport_state_are_rejected() {
+    fn browser_and_transport_state_are_rejected() {
         let mut browser = fixture();
         browser["browserVMState"] = json!({});
         assert!(matches!(
             RuntimeDurableEnvelope::decode(&browser, [0; 32]),
             Err(RuntimeDurableEnvelopeError::Unsupported { .. })
         ));
+        for field in ["networkInbox", "pendingOutputs"] {
+            let mut retired = fixture();
+            retired[field] = json!([]);
+            assert!(matches!(
+                RuntimeDurableEnvelope::decode(&retired, [0; 32]),
+                Err(RuntimeDurableEnvelopeError::Unsupported { .. })
+            ));
+        }
         let mut transport = fixture();
-        transport["pendingOutputs"] = json!([{}]);
+        transport["pendingNetworkOutputs"] = json!([{}]);
         assert!(matches!(
             RuntimeDurableEnvelope::decode(&transport, [0; 32]),
             Err(RuntimeDurableEnvelopeError::TransportState(_))
