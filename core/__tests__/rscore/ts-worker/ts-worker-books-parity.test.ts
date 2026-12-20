@@ -9,6 +9,7 @@ import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksu
 
 const id = (byte: string): string => `0x${byte.repeat(64)}`;
 const OWNER = id('a');
+const neighbor = id('1').slice(0, -1) + 'f';
 
 const fixture = () => {
   const first = id('1');
@@ -18,6 +19,7 @@ const fixture = () => {
     paybook: {
       entries: new Map([
         [first, { hashlock: first, pendingFee: 2n, createdTimestamp: 1 }],
+        [neighbor, { hashlock: neighbor, pendingFee: 7n, createdTimestamp: 1 }],
         [removed, { hashlock: removed, createdTimestamp: 1 }],
       ]),
       feesEarned: 4n,
@@ -34,7 +36,12 @@ const fixture = () => {
     createdTimestamp: 2,
   });
   program.openSlot().deletePaybookEntry(state, removed);
+  const other = second.slice(0, -1) + 'f';
+  program.openSlot().putPaybookEntry(state, other, { hashlock: other, createdTimestamp: 2 });
+  program.openSlot().deletePaybookEntry(state, second);
+  program.openSlot().putPaybookEntry(state, second, { hashlock: second, createdTimestamp: 3 });
   program.openSlot().addPaybookFees(state, 2n);
+  program.openSlot().addPaybookFees(state, 3n);
   return { state, program };
 };
 
@@ -54,7 +61,9 @@ const run = async (workerCount: 1 | 4) => {
       owningEntityIsHub: false,
       inputs: [],
     });
+    const untouched = state.paybook.entries.get(neighbor);
     const result = await coordinator.applyBookIntents(state, program.slots());
+    expect(state.paybook.entries.get(neighbor)).toBe(untouched);
     return { state, result };
   } finally {
     coordinator.close();
@@ -70,6 +79,8 @@ test('Book worker W1/W4 equals the positional local oracle', async () => {
   expect(w1.state.paybook).toEqual(oracle.state.paybook);
   expect(w4.state.paybook).toEqual(oracle.state.paybook);
   expect(w1.state.paybook).toEqual(w4.state.paybook);
+  expect([...w4.state.paybook.entries.keys()]).toEqual([...oracle.state.paybook.entries.keys()]);
+  expect(w4.state.paybook.feesEarned).toBe(9n);
   const digest = (value: unknown): string =>
     computeIntegrityDigest(encodeCanonicalConsensusBytes(value));
   expect(digest(w1.state.paybook)).toBe(digest(oracle.state.paybook));
