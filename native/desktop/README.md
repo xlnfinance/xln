@@ -32,7 +32,7 @@ Only the count reaches macOS. Returning to the wallet marks the current feed
 read on this device. Reloading or quitting starts a new count at the latest
 committed frame. Payment history remains available in Activity.
 
-If the window process exits unexpectedly, the menu shows **XLN · stopped**.
+If the window process exits unexpectedly, the menu shows **stopped** next to the pyramid.
 Choose **Open XLN** and unlock the wallet again to resume receiving payments.
 
 The loopback port is saved in `desktop-prefs.json` because local wallet

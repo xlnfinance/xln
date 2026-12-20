@@ -179,12 +179,7 @@ export function Shell({ children, layout: Layout }: {
       </a>
       <Palette />
       <nav className="rail" aria-label="Primary">
-        <div className="rail-brand" aria-hidden>
-          <span className="rail-mark">
-            <Logo size={17} />
-          </span>
-          <span className="rail-brand-name">xln</span>
-        </div>
+        <Logo className="rail-brand" size={32} />
         {NAV.map(item => (
           <NavLink
             key={item.to}
