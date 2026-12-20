@@ -79,7 +79,7 @@ export const KEY_ENTITY_CONTEXT_PAYLOAD = 0x14;
 export const KEY_RUNTIME_MACHINE_BRANCH = 0x15;
 /** Latest Runtime checkpoint Patricia leaf at its permanent protocol-key path. */
 export const KEY_RUNTIME_MACHINE_LEAF = 0x16;
-/** Runtime outbox body, written once under `(storedHeight, sha256)`. */
+/** Runtime outbox body, written once at `(storedHeight, position)`. */
 export const KEY_RUNTIME_OUTPUT_BODY = 0x1a;
 /** Exact Rust Account-authority checkpoint token, one per owning Entity. */
 const KEY_RSCORE_CHECKPOINT = 0x17;
