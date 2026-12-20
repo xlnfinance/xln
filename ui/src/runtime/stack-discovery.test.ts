@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { hubDirectoryLabel, parseHubDirectory } from '../../../frontend/src/lib/utils/onboarding/hub-directory';
+import { decodePublicHubResponse, hubDirectoryLabel, parseHubDirectory } from '../../../frontend/src/lib/utils/onboarding/hub-directory';
 import type { Stack } from './hosted';
 import { chooseFirstTestHub, firstTestHubs, settleStackDiscovery } from './stack-discovery';
 
@@ -82,4 +82,18 @@ test('display all discovered hubs, recommend only a positive online USDC route a
     expect(row?.routing?.recommended).not.toBe(true);
   }
   expect(() => parseHubDirectory({ hubs: [entry, entry] })).toThrow('HUB_DIRECTORY_DUPLICATE');
+});
+
+test('onboarding accepts directory metrics without treating them as evidence of a hub role', () => {
+  const identity = { entityId: h1.entityId, roleSource: 'verified-gossip-profile', metadata: {
+    isHub: true, jurisdiction: { name: jurisdiction.name, chainId: h1.chainId, depositoryAddress: h1.depositoryAddress },
+  } };
+  const read = (extra: object) => decodePublicHubResponse({
+    ok: true, count: 1, serverTime: 1, hubs: [{ ...identity, ...extra }],
+  }).hubs;
+  const hints = { routing: { recommended: true }, links: [{ roleSource: 'operator-config' }] };
+  expect(read({})).toEqual([identity]);
+  expect(read(hints)).toEqual([identity]);
+  expect(() => read({ ...hints, roleSource: 'unknown' })).toThrow('PUBLIC_HUB_AUTHORITY_INVALID');
+  expect(() => read({ ...hints, unknown: true })).toThrow('PUBLIC_HUB_EXTRA_FIELD');
 });

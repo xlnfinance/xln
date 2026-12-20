@@ -227,6 +227,7 @@ export function Pay() {
 	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known, local ? null : handleResolution);
 	const descriptionLocked = invoice !== null && invoiceNote(invoice).locked;
 	const validTarget = Boolean(target);
+	const selfPayment = Boolean(target && target.toLowerCase() === self.toLowerCase());
 	const suggestions = useMemo(() => {
 		if (validTarget) return [];
 		if (!query) return known;
@@ -433,7 +434,8 @@ export function Pay() {
 						</div>
 					</div>
 					<p className="note">
-						{!embedded ? 'A remote wallet handles this search. Local search requires an on-device wallet.'
+						{selfPayment ? 'Payments to yourself use the profiles already known to your wallet.'
+							: !embedded ? 'A remote wallet handles this search. Local search requires an on-device wallet.'
 							: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
 								: 'Your relay can see the recipient and amount while finding routes.'}
 					</p>

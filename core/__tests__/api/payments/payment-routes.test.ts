@@ -67,6 +67,15 @@ test('local quotes work offline and respect the payer Account even when publishe
   await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
 });
 
+test('self-payment searches the wallet graph even when relay discovery is selected', async () => {
+  const env = createEmptyEnv('payment-cycle-reader', 1);
+  env.gossip = createGossipLayer();
+  // An empty graph is a route miss, not a retryable relay outage.
+  const cycle = { ...query, targetEntityId: query.sourceEntityId, discovery: 'relay' } as const;
+  await expect(findPaymentRoutes(env, cycle)).rejects.toThrow('no payment route');
+  await expect(findPaymentRoutes(env, { ...query, discovery: 'relay' })).rejects.toThrow('relay is unavailable');
+});
+
 test('only explicit relay discovery names the payment before a separate directory refresh', async () => {
   const env = createEmptyEnv('payment-discovery-reader', 1);
   env.gossip = createGossipLayer();

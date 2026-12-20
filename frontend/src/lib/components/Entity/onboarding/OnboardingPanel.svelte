@@ -63,7 +63,8 @@ import { asTokenId } from "@xln/core/protocol/units";
     type OnboardingRuntimeProjection,
   } from './onboarding-runtime-input';
   import { hubDiscoveryJurisdictionKey } from './hub-discovery-profile';
-  import { readJsonUnknown, rejectExtraKeys, requireFiniteNumber, requireString, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
+  import { readJsonUnknown } from '#lib/utils/boundary/index.ts';
+  import { decodePublicHubResponse } from '#lib/utils/onboarding/hub-directory';
   import type {
     AccountRoleEvidence,
     AccountRoleEvidenceSource,
@@ -126,52 +127,6 @@ import { asTokenId } from "@xln/core/protocol/units";
     pref === 'manual' ? 0 : Number(pref);
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  type PublicHubResponse = {
-    ok: true;
-    count: number;
-    serverTime: number;
-    hubs: Array<{
-      entityId: string;
-      roleSource: AccountRoleEvidenceSource;
-      metadata: {
-        isHub: true;
-        jurisdiction?: { name: string; chainId?: number; depositoryAddress?: string; entityRegistryAddress?: string };
-      };
-    }>;
-  };
-
-  const decodePublicHubResponse = (value: unknown): PublicHubResponse => {
-    const record = requireUnknownRecord(value, 'PUBLIC_HUB_RESPONSE_INVALID');
-    rejectExtraKeys(record, ['ok', 'count', 'serverTime', 'hubs'], 'PUBLIC_HUB_RESPONSE_EXTRA_FIELD');
-    if (record['ok'] !== true || !Array.isArray(record['hubs'])) throw new Error('PUBLIC_HUB_RESPONSE_SHAPE_INVALID');
-    const hubs = record['hubs'].map((value) => {
-      const hub = requireUnknownRecord(value, 'PUBLIC_HUB_INVALID');
-      rejectExtraKeys(hub, ['entityId', 'runtimeId', 'name', 'bio', 'website', 'wsUrl', 'publicAccounts', 'metadata', 'lastUpdated', 'online', 'roleSource'], 'PUBLIC_HUB_EXTRA_FIELD');
-      const metadata = requireUnknownRecord(hub['metadata'], 'PUBLIC_HUB_METADATA_INVALID');
-      rejectExtraKeys(metadata, ['isHub', 'jurisdiction'], 'PUBLIC_HUB_METADATA_EXTRA_FIELD');
-      if (metadata['isHub'] !== true || (hub['roleSource'] !== 'operator-config' && hub['roleSource'] !== 'verified-gossip-profile')) throw new Error('PUBLIC_HUB_AUTHORITY_INVALID');
-      const rawJurisdiction = metadata['jurisdiction'];
-      let jurisdiction: PublicHubResponse['hubs'][number]['metadata']['jurisdiction'];
-      if (rawJurisdiction !== undefined) {
-        const item = requireUnknownRecord(rawJurisdiction, 'PUBLIC_HUB_JURISDICTION_INVALID');
-        rejectExtraKeys(item, ['name', 'chainId', 'depositoryAddress', 'entityRegistryAddress'], 'PUBLIC_HUB_JURISDICTION_EXTRA_FIELD');
-        jurisdiction = {
-          name: requireString(item['name'], 'PUBLIC_HUB_JURISDICTION_NAME_INVALID'),
-          ...(item['chainId'] === undefined ? {} : { chainId: requireFiniteNumber(item['chainId'], 'PUBLIC_HUB_JURISDICTION_CHAIN_ID_INVALID') }),
-          ...(item['depositoryAddress'] === undefined ? {} : { depositoryAddress: requireString(item['depositoryAddress'], 'PUBLIC_HUB_JURISDICTION_DEPOSITORY_INVALID') }),
-          ...(item['entityRegistryAddress'] === undefined ? {} : { entityRegistryAddress: requireString(item['entityRegistryAddress'], 'PUBLIC_HUB_JURISDICTION_PROVIDER_INVALID') }),
-        };
-      }
-      const decoded: PublicHubResponse['hubs'][number] = {
-        entityId: requireString(hub['entityId'], 'PUBLIC_HUB_ENTITY_ID_INVALID'),
-        roleSource: hub['roleSource'] === 'operator-config' ? 'operator-config' : 'verified-gossip-profile',
-        metadata: { isHub: true, ...(jurisdiction === undefined ? {} : { jurisdiction }) },
-      };
-      return decoded;
-    });
-    return { ok: true, count: requireFiniteNumber(record['count'], 'PUBLIC_HUB_COUNT_INVALID'), serverTime: requireFiniteNumber(record['serverTime'], 'PUBLIC_HUB_SERVER_TIME_INVALID'), hubs };
-  };
 
   type OnboardingTarget = OnboardingRuntimeTarget & { jurisdiction: string };
 

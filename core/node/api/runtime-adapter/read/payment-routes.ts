@@ -47,7 +47,9 @@ export const findPaymentRoutes = async (
 
   // Network refresh runs outside the committed-read lease; only the graph
   // search reads committed State, so only it holds the frame writer.
-  const { discovery } = query;
+  // A self-payment is a cycle in the wallet's own graph. Relay route requests
+  // require distinct endpoints, so they cannot refresh or rule out a cycle.
+  const discovery = query.discovery === 'relay' && sourceEntityId === targetEntityId ? 'local' : query.discovery;
   if (discovery === 'relay') {
     const received = await env.infrastructure?.p2p?.ensureRoutes(
       sourceEntityId, targetEntityId, amount, tokenId, undefined, 'relay',
