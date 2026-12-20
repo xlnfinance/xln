@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
-import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
+import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { engineAccountValueHash } from '../../../entity/state/engine-leaf/leaf-cache';
+import { peekEngineAccountLeaf } from '../../../entity/state/engine-leaf/leaf-registry';
+import { RSCORE_CUTOVER_VERIFY } from '../../../entity/state/engine-leaf/verify';
+import { getEntityAccountForWrite, PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createBookIntentProgram } from '../../../entity/books/book-intents';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { mergeEntityInputs } from '../../../entity/consensus/input/merge';
-import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
+import {
+  computeCanonicalEntityConsensusStateHash,
+  computeCanonicalEntityConsensusStateHashCold,
+} from '../../../entity/consensus/state-root';
 import { planSecretAcks } from '../../../entity/scheduler/wake/secret-ack-plan';
 import { createEmptyEnv } from '../../../runtime';
 import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
@@ -437,6 +444,41 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
       await authority?.close();
     }
   };
+
+  test('W4 reuses a locally verified proposal until the next Account write', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      putTestAccountDelta(f.account, { ...f.account.state.deltas.get(1)!, collateral: 100n });
+      f.account.mempool.push(makeDepositTx());
+      return f;
+    };
+    const inline = await runEntityFrameWithWorkers(build, 0);
+    const f = build();
+    const hash = engineAccountValueHash(f.state.entityId);
+    let proposedLeafReads = 0;
+    f.state.accounts = PersistentEntityAccountMap.fromEntries(f.state.accounts, f.state.entityId, account => {
+      if (account.pendingFrame) proposedLeafReads++;
+      return hash(account);
+    });
+    const { applied, root } = await runEntityFrameWithWorkers(() => f, 4);
+    const state = applied.newState;
+    expect(state.accounts.get(f.accountId)?.pendingFrame?.accountTxs).toEqual([makeDepositTx()]);
+    expect(state.accounts.get(f.accountId)?.mempool).toEqual([]);
+    expect(applied.outputs).toEqual(inline.applied.outputs);
+    expect(applied.storageChanges).toEqual(inline.applied.storageChanges);
+    expect(root).toBe(inline.root);
+    expect(root).toBe(computeCanonicalEntityConsensusStateHashCold(state));
+    expect(peekEngineAccountLeaf(state.entityId, f.accountId)).toBeUndefined();
+    expect(proposedLeafReads).toBe(RSCORE_CUTOVER_VERIFY ? 1 : 2);
+
+    const { rebalance } = getEntityAccountForWrite(state.accounts, f.accountId)!.shadow;
+    rebalance.submittedAtByToken = requirePersistentAccountStateMap(
+      rebalance.submittedAtByToken, 'rebalanceShadowSubmitted',
+    ).updated(1, 900);
+    const updated = computeCanonicalEntityConsensusStateHash(state);
+    expect(updated).not.toBe(root);
+    expect(updated).toBe(computeCanonicalEntityConsensusStateHashCold(state));
+  });
 
   test('case 1: [waitingAccount, downstream] unblocks waitingAccount at tail with W0===W1===W4', async () => {
     const build = () => {

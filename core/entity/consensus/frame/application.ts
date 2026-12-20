@@ -35,6 +35,8 @@ import { getNextSettlementNonce } from '../../../protocol/settlement/operations'
 import { getScheduledWakeFrameOrderError } from '../../scheduler/wake/scheduled-wake-validation';
 import { planSecretAcks } from '../../scheduler/wake/secret-ack-plan';
 import { createEntityFrameCandidateState } from '../../state-clone';
+import { forgetEngineAccountLeaf } from '../../state/engine-leaf/leaf-registry';
+import { RSCORE_CUTOVER_VERIFY } from '../../state/engine-leaf/verify';
 import { getEntityAccountForWrite } from '../../state/persistent-account-map';
 import { ensureEntityCollectionCandidate } from '../../state/persistent-collection-map';
 import { getAccountPerspective } from '../../../account/state/perspective';
@@ -597,6 +599,7 @@ type ProposePendingAccountFramesContext = {
   env: EntityRuntimeContext;
   accountConsensusContext: AccountConsensusContext;
   currentEntityState: EntityState;
+  verifiedOutboundAccounts: ReadonlySet<string> | undefined;
   proposableAccounts: ProposableAccountMap;
   forcedAccountInputs: ReadonlyMap<string, AccountInput>;
   allOutputs: EntityOutput[];
@@ -903,7 +906,11 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     const work = worklist.take();
     if (!work) break;
     const { accountId: accountKey, force } = work;
-    const account = getEntityAccountForWrite(currentEntityState.accounts, accountKey);
+    // The worker already installed these shells. Consuming its prepared result
+    // only reads them. A failed HTLC still claims its follow-up target for write.
+    const account = context.verifiedOutboundAccounts?.has(accountKey)
+      ? currentEntityState.accounts.get(accountKey)
+      : getEntityAccountForWrite(currentEntityState.accounts, accountKey);
     const { counterparty: cpId } = account
       ? getAccountPerspective(account.state, currentEntityState.entityId)
       : { counterparty: 'unknown' };
@@ -1547,7 +1554,11 @@ type PostEntityTxPhases = {
   accountsToProposeFramesCount: number;
 };
 
-const refreshChangedAccountCommitments = (state: EntityState, context: ApplyEntityTxsInOrderContext): void => {
+const refreshChangedAccountCommitments = (
+  state: EntityState,
+  context: ApplyEntityTxsInOrderContext,
+  verifiedOutboundAccounts: ReadonlySet<string> | undefined,
+): void => {
   const changedAccountIds = new Set(
     collectTouchedAccountIds(
       state.entityId,
@@ -1561,7 +1572,7 @@ const refreshChangedAccountCommitments = (state: EntityState, context: ApplyEnti
   // `storageChanges` also covers transactions such as openAccount that create
   // or mutate a leaf without proposing it until a later Entity frame.
   for (const accountId of changedAccountIds) {
-    invalidateEntityAccountCommitment(state, accountId);
+    if (!verifiedOutboundAccounts?.has(accountId)) invalidateEntityAccountCommitment(state, accountId);
   }
   scheduleChangedAccountBoardHankoRefreshes(
     state,
@@ -1642,11 +1653,23 @@ const applyPostEntityTxPhases = async (
           .map(([id]) => id),
       );
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.authority-outbound');
-  await context.env.accountAuthorityEntityStage?.prepareEntityAccountOutbound({
+  const stage = context.env.accountAuthorityEntityStage;
+  // Preserve a preview only when the local fold re-derived the worker leaves.
+  // Unclaimed accounts and inline proposals keep the normal write boundary.
+  const verifiedOutboundAccounts = RSCORE_CUTOVER_VERIFY && !crossJSetupPhase
+    && stage?.hasPreparedAccountProposal
+    && stage === context.accountConsensusContext.accountAuthorityExecutionScope
+    ? new Set<string>()
+    : undefined;
+  await stage?.prepareEntityAccountOutbound({
     entityState: currentEntityState,
     entityHeight: context.entityContext.height,
     accounts: currentEntityState.accounts,
-    accountForWrite: accountId => getEntityAccountForWrite(currentEntityState.accounts, accountId),
+    accountForWrite: accountId => {
+      const account = getEntityAccountForWrite(currentEntityState.accounts, accountId);
+      if (account) verifiedOutboundAccounts?.add(accountId);
+      return account;
+    },
     proposalAccountIds,
     ...(forcedProposalAccountIds && forcedProposalAccountIds.size > 0
       ? { forcedProposalAccountIds }
@@ -1654,6 +1677,11 @@ const applyPostEntityTxPhases = async (
     timestamp: currentEntityState.timestamp,
     jHeight: currentEntityState.lastFinalizedJHeight ?? 0,
   });
+  // Keep only the candidate's digest. Clear the shared registry before a
+  // proposal check can reject this attempt and discard the candidate.
+  if (verifiedOutboundAccounts) {
+    for (const id of verifiedOutboundAccounts) forgetEngineAccountLeaf(currentEntityState.entityId, id);
+  }
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.account-proposals');
   const accountsToProposeFramesCount = crossJSetupPhase
     ? 0
@@ -1661,6 +1689,7 @@ const applyPostEntityTxPhases = async (
         env: context.env,
         accountConsensusContext: context.accountConsensusContext,
         currentEntityState,
+        verifiedOutboundAccounts,
         proposableAccounts: context.proposableAccounts,
         forcedAccountInputs: context.forcedAccountInputs,
         allOutputs: context.allOutputs,
@@ -1671,11 +1700,9 @@ const applyPostEntityTxPhases = async (
       });
   context.env.accountAuthorityEntityStage?.finishEntityAccountFrame();
   markFrameProfile('accountProposals');
-  // Account proposal construction mutates the Account replica envelope
-  // (pending frame and Hanko state). Refresh each dirty leaf only
-  // after that final mutation. Doing it earlier would preserve a valid-looking
-  // but stale incremental Entity root.
-  refreshChangedAccountCommitments(currentEntityState, context);
+  // Any write after the worker's fold has already invalidated the candidate
+  // preview through getEntityAccountForWrite.
+  refreshChangedAccountCommitments(currentEntityState, context, verifiedOutboundAccounts);
   return {
     currentEntityState,
     orderbookStats,
