@@ -43,11 +43,11 @@ use crate::{
 mod cross_j_wal;
 mod lending_rejection;
 mod local_profile_publication;
-mod storage_chunks;
 mod origin_empty_route;
 mod outbox_snapshot;
 mod profile_wire;
 mod signed_profile;
+mod storage_chunks;
 mod storage_schema;
 #[path = "test_ws.rs"]
 mod test_ws;
