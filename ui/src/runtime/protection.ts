@@ -28,6 +28,18 @@ export type ProtectionReceipt = {
 };
 export type ProtectionResult = { receipts: ProtectionReceipt[]; errors: string[] };
 
+/** Exact wallet-wide scope shown before an appointment, independent of map order. */
+export function protectionAccounts(env: RuntimeReplica, shown?: readonly string[]): string[] {
+  const pairs = new Set<string>();
+  for (const { entityId, state } of env.state.eReplicas.values()) {
+    for (const peer of state.accounts.keys()) pairs.add(`${entityId.toLowerCase()} ↔ ${peer.toLowerCase()}`);
+  }
+  const current = [...pairs].sort();
+  if (shown && (!current.length || current.length !== shown.length ||
+      current.some((pair, index) => pair !== shown[index]))) throw new Error(REAPPOINT);
+  return current;
+}
+
 function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityContext[] {
   const signers = recoverySigners(env, seed);
   return [...env.state.eReplicas.values()].map(replica => {
@@ -229,12 +241,14 @@ export async function appointProtection(
   seed: string,
   towers: string[],
   current: () => boolean,
-  prior?: readonly ProtectionReceipt[],
+  consent: { accounts: readonly string[] } | { prior: readonly ProtectionReceipt[] },
   signal?: AbortSignal,
 ): Promise<ProtectionResult> {
-  const { height, base } = await withRuntimeCommittedRead(env, () => ({
-    height: env.state.height, base: watchedEntities(env, seed),
-  }));
+  const prior = 'prior' in consent ? consent.prior : undefined;
+  const { height, base } = await withRuntimeCommittedRead(env, () => {
+    if ('accounts' in consent) protectionAccounts(env, consent.accounts);
+    return { height: env.state.height, base: watchedEntities(env, seed) };
+  });
   const assertCurrent = () => {
     signal?.throwIfAborted();
     if (!current()) throw new Error(REAPPOINT);
@@ -242,17 +256,15 @@ export async function appointProtection(
   };
   const { entities, errors: preflightErrors } = await resolveProtectedEntities(env, seed, fetch, base);
   if (prior && preflightErrors.length) throw new Error(REAPPOINT);
-  if (prior) {
-    for (const entity of entities) {
-      if (!prior.some(row => row.entityId === entity.entityId)) continue;
-      const response = await fetch(entity.rpcUrl, {
-        method: 'POST', signal: signal ?? null, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_chainId', params: [], id: 1 }),
-      });
-      const chain: unknown = await response.json();
-      if (!response.ok || !isRecord(chain) || typeof chain['result'] !== 'string' ||
-          Number(chain['result']) !== entity.chainId) throw new Error(REAPPOINT);
-    }
+  for (const entity of entities) {
+    if (prior && !prior.some(row => row.entityId === entity.entityId)) continue;
+    const response = await fetch(entity.rpcUrl, {
+      method: 'POST', signal: signal ?? null, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_chainId', params: [], id: 1 }),
+    });
+    const chain: unknown = await response.json();
+    if (!response.ok || !isRecord(chain) || typeof chain['result'] !== 'string' ||
+        Number(chain['result']) !== entity.chainId) throw new Error(REAPPOINT);
   }
   let encrypted: Awaited<ReturnType<typeof encryptTip>> = null;
   const result: ProtectionResult = { receipts: [], errors: [...preflightErrors] };
@@ -301,7 +313,7 @@ export async function appointProtection(
           row.receipt.lookupKey === appointment.lookupKey && row.windowSeconds === scope.lastResortWindowSeconds)) {
           throw new Error(REAPPOINT);
         }
-        if (prior) await confirmAuthority(entity, peer, url, authority);
+        await confirmAuthority(entity, peer, url, authority);
         assertCurrent();
         const response = await fetch(towerRequestUrl(url, '/api/tower/appointment'), {
           method: 'PUT', signal: signal ?? null,

@@ -1,18 +1,28 @@
+import { getEmbeddedEnv } from '../runtime/adapter';
+import { protectionAccounts } from '../runtime/protection';
 import { syncProtection, useProtection } from '../runtime/protection-session';
 import { ErrorText } from './ErrorText';
 
 export function DisputeProtection({ towers, seed }: { towers: string[]; seed: string | undefined }) {
   const { receipts, busy, errors } = useProtection();
+  const env = getEmbeddedEnv();
+  const accounts = env && seed ? protectionAccounts(env) : [];
   return (
     <section data-testid="watchtower-coverage-lastresort">
       <h3 className="caps" style={{ marginTop: 20 }}>
         Dispute protection
       </h3>
       <p className="note">
-        You have the first half of each response window to yourself. Your tower can help in the second half.
-        While this wallet stays unlocked, Appoint lets these towers receive updated proofs for accounts they accept.
-        New accounts and changes to your board or permissions require a new appointment.
+        Only you can respond in the first half. Your tower can help in the second.
+        While unlocked, this wallet sends updated proofs for accepted accounts.
+        New accounts, permission changes and expired receipts require another appointment.
       </p>
+      {accounts.length > 0 && (
+        <details data-testid="protection-scope">
+          <summary>All accounts in this wallet · {accounts.length}</summary>
+          {accounts.map(pair => <p className="note mono" key={pair} style={{ overflowWrap: 'anywhere' }}>{pair}</p>)}
+        </details>
+      )}
       <p className="note" data-testid="protection-state">
         {receipts.length
           ? `${receipts.length} account appointment receipts received`
@@ -22,8 +32,8 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
       <button
         className="btn quiet"
         type="button"
-        disabled={busy || !seed || towers.length === 0}
-        onClick={() => void syncProtection(towers)}
+        disabled={busy || !accounts.length || !towers.length}
+        onClick={() => void syncProtection({ towers, accounts })}
         data-testid="protection-appoint"
       >
         {busy ? 'Appointing…' : receipts.length ? 'Update account protection' : towers.length === 0 ? 'Appoint dispute protection · add a tower first' : 'Appoint dispute protection'}

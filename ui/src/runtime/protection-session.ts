@@ -29,7 +29,7 @@ export function checkProtectionScope(): void {
 }
 
 /** Only the button passes a tower list. A timer can refresh verified pairs, never create a grant. */
-export async function syncProtection(requested?: string[]): Promise<void> {
+export async function syncProtection(requested?: { towers: string[]; accounts: string[] }): Promise<void> {
   const previous = useProtection.getState();
   if (previous.busy || (!requested && !previous.receipts.length)) return;
   const { activeVaultId, sessionSeeds } = useApp.getState();
@@ -38,7 +38,7 @@ export async function syncProtection(requested?: string[]): Promise<void> {
   const env = getEmbeddedEnv();
   const xln = peekXLN();
   if (!scope || !seed || !env || !xln || (requested
-    ? !requested.length || JSON.stringify(requested) !== JSON.stringify(activeTowers(activeVaultId))
+    ? !requested.towers.length || JSON.stringify(requested.towers) !== JSON.stringify(activeTowers(activeVaultId))
     : scope !== previous.scope)) {
     useProtection.setState({ ...empty, errors: [REAPPOINT] }, true);
     return;
@@ -46,7 +46,8 @@ export async function syncProtection(requested?: string[]): Promise<void> {
   const height = env.state.height;
   if (!requested && previous.height === height && Date.now() - previous.checkedAt < 30_000) return;
   const prior = requested ? undefined : previous.receipts;
-  const towers = requested ?? [...new Set(previous.receipts.map(row => row.url))];
+  const towers = requested?.towers ?? [...new Set(previous.receipts.map(row => row.url))];
+  const consent = requested ? { accounts: requested.accounts } : { prior: previous.receipts };
   const job: Session = { ...(requested ? empty : previous), scope, busy: true };
   useProtection.setState(job, true);
   const current = () => useProtection.getState() === job && scope === currentScope() && getEmbeddedEnv() === env;
@@ -54,7 +55,7 @@ export async function syncProtection(requested?: string[]): Promise<void> {
   const unsubscribe = useProtection.subscribe(next => { if (next !== job) cancel.abort(); });
   try {
     const result = await withTowerDeadline(cancel.signal, signal =>
-      appointProtection(xln, env, seed, towers, current, prior, signal), 60_000);
+      appointProtection(xln, env, seed, towers, current, consent, signal), 60_000);
     if (!current()) throw new Error(REAPPOINT);
     if (prior && result.errors.length) throw new Error(result.errors.join(' · '));
     const receipts = prior ? prior.map(row => result.receipts.find(next =>

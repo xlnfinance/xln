@@ -49,6 +49,10 @@ test(
       await page.getByTestId('watchtower-url').fill(tower);
       await page.getByTestId('watchtower-add').click();
       await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', WAIT);
+      const scope = page.getByTestId('protection-scope');
+      await scope.locator('summary').click();
+      await expect(scope).toContainText(hubId.toLowerCase());
+      await expect(page.getByTestId('protection-state')).toContainText('No appointments verified');
       await page.getByTestId('protection-appoint').click();
       await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
       await expect(page.getByRole('alert')).toHaveCount(0);

@@ -5,7 +5,7 @@ import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
 import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
 import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import {
-  acceptProtectionReceipt, protectionAuthority, protectionUpdates, REAPPOINT,
+  acceptProtectionReceipt, protectionAccounts, protectionAuthority, protectionUpdates, REAPPOINT,
   resolveProtectedEntities, type ProtectionReceipt,
 } from './protection';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
@@ -248,6 +248,22 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   });
+});
+
+test('manual appointment is bound to the displayed wallet accounts', () => {
+  const accounts = new Map([['PeerB', {}], ['PeerA', {}]]);
+  const env = { state: { eReplicas: new Map([['id', { entityId: 'Owner', state: { accounts } }]]) } } as unknown as RuntimeReplica;
+  const shown = protectionAccounts(env);
+  expect(shown).toEqual(['owner ↔ peera', 'owner ↔ peerb']);
+  accounts.delete('PeerB');
+  accounts.set('PeerB', {});
+  expect(protectionAccounts(env, shown)).toEqual(shown);
+  accounts.set('PeerC', {});
+  expect(() => protectionAccounts(env, shown)).toThrow(REAPPOINT);
+  accounts.delete('PeerA');
+  expect(() => protectionAccounts(env, shown)).toThrow(REAPPOINT);
+  accounts.clear();
+  expect(() => protectionAccounts(env, [])).toThrow(REAPPOINT);
 });
 
 test('refresh selects changed proofs for accepted pairs on the same tower only', () => {
