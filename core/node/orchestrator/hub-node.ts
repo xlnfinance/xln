@@ -10,7 +10,7 @@ import { buildPairHealth, planMeshBootstrapInputs, supportPeerProvisioningReady 
 import { buildHubBootstrapReserveHealth, ensureHubBootstrapReserves, getEntityJurisdictionName, type HubReserveDeps } from './hub/node/hub-reserves';
 import { createHubControlRequestHandler, handleHubHttpRequest, type HubHttpContext } from './hub/node/hub-http';
 import { createHubHttpAdmission, type HubSocketData } from './hub/node/http-admission';
-import { hubUnderPressure } from '../../runtime/admit/hub-pressure';
+import { createHubAdmission } from '../../runtime/admit/hub-pressure';
 import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';
 import { ethers } from 'ethers';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -1109,11 +1109,13 @@ const startHubHttpSurface = (
 ): HubHttpSurface => {
   const externalWalletApi = createHubExternalWalletApi(live);
   const directInputDebug: DirectInputDebugState = { lastSeen: null, lastError: null };
+  const hub = createHubAdmission(live.env);
   const directRuntimeWs = createHubDirectRuntimeRoute(
     live.env,
     resolvedArgs.seed,
     () => live.externalIngressReady,
     directInputDebug,
+    hub,
   );
   const handleRadapterWsMessage = createHubRadapterMessageHandler(
     live.env,
@@ -1157,7 +1159,7 @@ const startHubHttpSurface = (
     handleJurisdictions: url => handleHubJurisdictionsRequest(live.env, url),
     stackManagerController,
   };
-  const admit = createHubHttpAdmission(() => hubUnderPressure(live.env));
+  const admit = createHubHttpAdmission(hub.underPressure);
   type HubSocket = HubServerSocket & { data: HubSocketData };
   const server = Bun.serve<HubSocketData>({
     hostname: resolvedArgs.apiHost,

@@ -157,6 +157,7 @@ type DirectWsSession = {
   pendingInboundCount: number;
   pendingInboundBytes: number;
   terminated: boolean;
+  busyClosing?: boolean;
 };
 
 export type DirectRuntimeSessionState = Readonly<{
@@ -1122,7 +1123,7 @@ const enqueueDirectMessage = (
   raw: string | Buffer | ArrayBuffer,
 ): Promise<void> => {
   const session = context.sessions.get(ws);
-  if (!session || session.terminated) return Promise.resolve();
+  if (!session || session.terminated || session.busyClosing) return Promise.resolve();
   if (
     !session.handshakeDone
     && (typeof raw === 'string'
@@ -1137,10 +1138,9 @@ const enqueueDirectMessage = (
     return Promise.resolve();
   }
   const frameBytes = typeof raw === 'string' ? Buffer.byteLength(raw) : raw.byteLength;
-  if (
-    session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES
-    || (session.pendingInboundCount > 0 && session.pendingInboundBytes + frameBytes > MAX_PENDING_INBOUND_BYTES)
-  ) {
+  const full = session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES ||
+    (session.pendingInboundCount > 0 && session.pendingInboundBytes + frameBytes > MAX_PENDING_INBOUND_BYTES);
+  if (full && !context.admitFrame) {
     directWsLog.error('wire_message.inbound_queue_overflow', {
       runtimeId: session.runtimeId ?? null,
       pending: session.pendingInboundCount,
@@ -1154,10 +1154,13 @@ const enqueueDirectMessage = (
   }
   // Charge before decoding. A busy close must still drain earlier authenticated
   // frames, so it deliberately does not set session.terminated.
-  const slot = context.admitFrame && consumeToken(session.frameBudget)
+  const slot = context.admitFrame && !full && consumeToken(session.frameBudget)
     ? context.admitFrame(session.runtimeId, frameBytes)
     : null;
   if (context.admitFrame && !slot) {
+    session.busyClosing = true;
+    countOp('socket.directServer.close.hub-busy');
+    if (!session.handshakeDone) forgetSession(context, ws);
     ws.close(1013, 'hub-busy');
     return Promise.resolve();
   }

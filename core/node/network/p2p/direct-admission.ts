@@ -10,8 +10,11 @@ const createFrameBudget = (maxPending: number, maxBytes: number, rate: number, b
   let pendingBytes = 0;
   return {
     take(size: number): boolean {
-      if (pending >= maxPending || pendingBytes + size > maxBytes ||
-        !consumeToken(frames) || !consumeToken(bytes, size)) return false;
+      if (pending >= maxPending || pendingBytes + size > maxBytes || !consumeToken(frames)) return false;
+      if (!consumeToken(bytes, size)) {
+        frames.tokens++;
+        return false;
+      }
       pending++;
       pendingBytes += size;
       return true;

@@ -3,11 +3,12 @@ import { createEmptyEnv } from '../../../runtime';
 import { LIMITS } from '../../../config/constants';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
-import { hasHubAccount, hubUnderPressure } from '../../../runtime/admit/hub-pressure';
+import { createHubAdmission } from '../../../runtime/admit/hub-pressure';
 import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
 import { createDirectAdmission } from '../../../node/network/p2p/direct-admission';
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
-import { directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import { deserializeWsMessage, directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import { addReplica, makeJurisdiction, makeState } from '../../helpers/cross-j';
 import {
   buildCryptographicProfileFixture, certifySingleSignerProfileFixture, deriveSingleSignerFixtureEntityId,
@@ -18,27 +19,29 @@ const peerSeed = 'returning-user';
 
 test('live ingress counts J-fenced work, holds through a partial drain and isolates hubs', () => {
   const env = createEmptyEnv(hubSeed, 1);
+  const { underPressure } = createHubAdmission(env);
   const inputs = env.runtimeMempool.entityInputs;
   const max = LIMITS.MAX_RUNTIME_MEMPOOL_ENTITY_INPUTS;
   inputs.length = max * 0.8 - 1;
-  expect(hubUnderPressure(env)).toBe(false);
+  expect(underPressure()).toBe(false);
   env.infrastructure!.fencedInboundEntityInputs = { count: 1, entries: [] };
-  expect(hubUnderPressure(env)).toBe(true);
+  expect(underPressure()).toBe(true);
   delete env.infrastructure!.fencedInboundEntityInputs;
   inputs.length = max / 2 + 1;
-  expect(hubUnderPressure(env)).toBe(true);
-  expect(hubUnderPressure(createEmptyEnv('another-hub', 1))).toBe(false);
+  expect(underPressure()).toBe(true);
+  expect(createHubAdmission(createEmptyEnv('another-hub', 1)).underPressure()).toBe(false);
   inputs.length--;
-  expect(hubUnderPressure(env)).toBe(false);
+  expect(underPressure()).toBe(false);
   env.pendingNetworkOutputs = [];
   env.pendingNetworkOutputs.length = LIMITS.MAX_PENDING_NETWORK_OUTPUTS;
-  expect(hubUnderPressure(env)).toBe(true);
+  expect(underPressure()).toBe(true);
   env.pendingNetworkOutputs.length = 0;
-  expect(hubUnderPressure(env)).toBe(false);
+  expect(underPressure()).toBe(false);
 });
 
 const returningUser = () => {
   const env = createEmptyEnv(hubSeed, 1);
+  const { hasAccount } = createHubAdmission(env);
   const entityId = deriveSingleSignerFixtureEntityId(peerSeed);
   const profile = certifySingleSignerProfileFixture(
     buildCryptographicProfileFixture({ entityId, signingSeed: peerSeed, name: 'Returning user' }), peerSeed);
@@ -46,13 +49,13 @@ const returningUser = () => {
   env.gossip.setProfiles!([profile]);
   const routes = new Map([[entityId, { runtimeId, runtimeSignerId: runtimeId, runtimeEncPubKey, lastUpdated }]]);
   env.infrastructure!.verifiedProfileRoutes = routes;
-  expect(hasHubAccount(env, runtimeId)).toBe(false);
+  expect(hasAccount(runtimeId)).toBe(false);
   const id = deriveSingleSignerFixtureEntityId(hubSeed);
   const signer = env.runtimeId!;
   addReplica(env, makeState(id, signer, makeJurisdiction('Testnet', 31_337, 'dd', 'ee'), entityId), signer);
-  expect(hasHubAccount(env, runtimeId)).toBe(true);
+  expect(hasAccount(runtimeId)).toBe(true);
   routes.get(entityId)!.runtimeId = signer;
-  expect(hasHubAccount(env, runtimeId)).toBe(false);
+  expect(hasAccount(runtimeId)).toBe(false);
   routes.get(entityId)!.runtimeId = runtimeId;
   return env;
 };
@@ -62,29 +65,48 @@ const until = async (done: () => boolean) => {
   expect(done()).toBe(true);
 };
 
-test('a busy hub admits an authenticated returning user before reopening to new users', async () => {
+const openHub = () => {
   const env = returningUser();
   const runtimeId = env.runtimeId!;
+  const received: number[] = [];
+  const resume = Promise.withResolvers<void>();
+  let queued = 0;
   const route = createDirectRuntimeWsRoute({
     runtimeId, runtimeSeed: hubSeed,
-    hub: { underPressure: () => hubUnderPressure(env), hasAccount: id => hasHubAccount(env, id) },
-    onEntityInputs: () => { throw new Error('Unexpected input'); },
+    hub: createHubAdmission(env),
+    onEntityInputs: async (_from, envelope) => {
+      received.push(envelope.sourceRuntimeHeight);
+      await resume.promise;
+    },
   });
   route.setReady(true);
-  const server = Bun.serve({
+  const server = Bun.serve<{ type: 'direct-runtime' }>({
     hostname: '127.0.0.1', port: 0,
     fetch(request, ref) {
       const result = route.maybeUpgrade(request, ref);
       return result.handled ? result.response : new Response('No route', { status: 404 });
     },
-    websocket: route.websocket,
+    websocket: {
+      ...route.websocket,
+      message(ws, raw) {
+        const work = route.websocket.message(ws, raw);
+        if (deserializeWsMessage(raw).type === 'entity_inputs' && ++queued === 2) ws.close(1013, 'hub-busy');
+        return work;
+      },
+    },
   });
   const client = (seed: string) => new RuntimeWsClient({
     url: `ws://127.0.0.1:${server.port}/ws`, seed, signerId: '1',
     runtimeId: deriveSignerAddressSync(seed, '1').toLowerCase(),
     helloAudience: directRuntimeWsAudience(runtimeId),
     encryptionKeyPair: deriveEncryptionKeyPair(seed),
+    getTargetEncryptionKey: () => deriveEncryptionKeyPair(hubSeed).publicKey,
   });
+  return { env, runtimeId, route, client, received, resume, server };
+};
+
+test('a busy hub admits an authenticated returning user before reopening to new users', async () => {
+  const { env, route, client, server } = openHub();
   const existing = client(peerSeed);
   const newcomer = client('new-user');
   try {
@@ -120,4 +142,30 @@ test('handshakes and unknown peers cannot spend the account frame reserve', () =
   reserved!.release(1024);
   hello!.release(1024);
   shared!.release(bytes);
+});
+
+test('1013 close drains both authenticated frames in order while the first handler waits', async () => {
+  const { runtimeId, route, client, received, resume, server } = openHub();
+  const existing = client(peerSeed);
+  try {
+    await existing.connect();
+    await until(() => existing.canDeliver());
+    for (const height of [1, 2]) {
+      const envelope = decodeRuntimeEntityInputsEnvelope({
+        sourceRuntimeId: deriveSignerAddressSync(peerSeed, '1').toLowerCase(),
+        sourceRuntimeHeight: height, sourceRuntimeTimestamp: height,
+        entityInputs: [{ entityId: deriveSingleSignerFixtureEntityId(hubSeed), runtimeId, signerId: runtimeId, entityTxs: [] }],
+      });
+      expect(existing.sendEntityInputsRaw(runtimeId, envelope)).toBe(true);
+    }
+    await until(() => route.getSessionState().length === 0);
+    expect(received).toEqual([1]);
+    resume.resolve();
+    await until(() => received.length === 2);
+    expect(received).toEqual([1, 2]);
+  } finally {
+    resume.resolve();
+    await existing.closeAndWait();
+    await server.stop(true);
+  }
 });
