@@ -337,6 +337,7 @@ describe('Wave 3 networking hardening regressions', () => {
         overflowClosed.push({ code, reason });
       },
     };
+    route.websocket.open(overflowWs);
     const pending: Array<Promise<void>> = [];
     for (let index = 0; index < 1030; index += 1) {
       pending.push(route.websocket.message(overflowWs, 'not-json-keeps-queue-moving').catch(() => undefined));
@@ -354,6 +355,7 @@ describe('Wave 3 networking hardening regressions', () => {
         preauthClosed.push({ code, reason });
       },
     };
+    route.websocket.open(preauthWs);
     await route.websocket.message(preauthWs, 'x'.repeat(MAX_WS_PREAUTH_MESSAGE_BYTES + 1));
     expect(preauthClosed).toEqual([{ code: 4008, reason: 'preauth-message-too-large' }]);
 

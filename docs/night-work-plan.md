@@ -8,7 +8,7 @@ The owner reserved the first half of each response window for direct action. A t
 
 Studio passed both React protection and restore scenarios, nine TypeScript credit cases and both Rust repayment tests. The isolated XLNC rehearsal on the production host completed both handovers with nine operator directories. Independent operators and live network timing remain outstanding. See the [verification log](completed-testnet-work.md).
 
-Four failures from the earlier core run involved obsolete timing and gas assertions and a generated test directory. The focused checks passed after correction. Use a new complete run for promotion. Earlier review comments remain evidence only. Neon reported no weekly allocation and the required six approvals are outstanding. Do not substitute an older model.
+Four failures from the earlier core run involved obsolete timing and gas assertions and a generated test directory. The focused checks passed after correction. Use a new complete run for promotion. Earlier review comments remain evidence only. On 20 December the owner authorized the integrator to review this joint public testnet release without external quorum. No external votes are claimed. The exception ends with this rollout and grants no mainnet authority.
 
 ## Public baseline on 20 December 2026 at 13:52 UTC
 
@@ -18,7 +18,7 @@ RC11 (`f2c1edeba`) failed the runtime clock and gas send-site checks. The [compl
 
 ## Promotion sequence
 
-Use the [release checklist](../todo.md) for outstanding work. Verify a clean candidate against current main. Collect the core gate, Rust checks, browser acceptance and six independent reviews on that commit. Push only when approved, verify the exact push CI, then run the [deployment checks](deployment/deployment.md) including `bun run gate:predeploy`.
+Use the [release checklist](../todo.md) for outstanding work. Verify a clean candidate against current main. Collect the core gate, Rust checks, browser acceptance and integrator review on that commit. Push after these pass, verify the exact push CI, then run the [deployment checks](deployment/deployment.md) including `bun run gate:predeploy`.
 
 For the public testnet use a fresh stand, retain the previous stand and verify its backup and rollback path. Keep keys and custody identity intact. Compare both served wallets, dashboard and backend with the candidate. Check deposits, transfers, both simulated jurisdictions and the separate XLNC devnet. Sepolia and mainnet are separate decisions.
 

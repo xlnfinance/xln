@@ -176,28 +176,37 @@ describe('isolated E2E first-failure diagnostics', () => {
 
   test('captures HTTP forensics in parallel and writes every endpoint failure explicitly', async () => {
     const outputDir = temporaryRoot('xln-e2e-forensics-');
+    // No request can succeed until every endpoint is in flight. A serial
+    // collector will time out on health even on an otherwise idle machine.
+    const arrivals = new Set<string>();
+    let release = () => {};
+    const allStarted = new Promise<void>(resolve => { release = resolve; });
+    let finish = () => {};
+    const stalled = new Promise<void>(resolve => { finish = resolve; });
     const server = Bun.serve({
       port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname;
+        arrivals.add(path);
+        if (arrivals.size === 5) release();
+        await allStarted;
         if (path === '/api/health') return Response.json({ ok: true });
         if (path === '/api/debug/incidents') return Response.json({ ok: true, incidents: [] });
         if (path === '/api/debug/entities') return new Response('{"entities":', { status: 200 });
         if (path === '/api/debug/events') return new Response('unavailable', { status: 503 });
-        await Bun.sleep(250);
+        await stalled;
         return Response.json({ events: [] });
       },
     });
     try {
-      const startedAt = performance.now();
       await expect(
         captureE2EHttpForensics({
           apiUrl: `http://127.0.0.1:${server.port}`,
           outputDir,
-          timeoutMs: 40,
+          timeoutMs: 500,
         }),
       ).rejects.toThrow('E2E_FAILURE_FORENSICS_INCOMPLETE');
-      expect(performance.now() - startedAt).toBeLessThan(150);
+      expect(arrivals.size).toBe(5);
       expect(JSON.parse(readFileSync(join(outputDir, 'health.json'), 'utf8'))).toEqual({ ok: true });
       expect(JSON.parse(readFileSync(join(outputDir, 'incidents.json'), 'utf8'))).toEqual({
         ok: true,
@@ -208,6 +217,8 @@ describe('isolated E2E first-failure diagnostics', () => {
       expect(readFileSync(join(outputDir, 'activity.error.txt'), 'utf8')).toContain('Timeout');
       expect(existsSync(join(outputDir, 'receipts-unknown.error.txt'))).toBe(false);
     } finally {
+      release();
+      finish();
       server.stop(true);
     }
   });

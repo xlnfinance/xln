@@ -10,7 +10,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
   `usdReferenceTokens`, hub fan-out, account creation, rebalance and credit requests.
   Use the [authority vectors](rscore/fixtures/entity-kernel/usd-reference-anchor-v1.json) and test delayed delivery through both network adapters.
 - [ ] Exercise renewal after payment in Svelte and the board rotation and revocation flows in both browsers. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
-- [ ] Obtain the six independent reviews on the final commit. Resolve all required changes and repeat the checks on the resulting revision.
+- [ ] Record the integrator review and test receipts on the final public testnet candidate under the [one-release owner decision](docs/night-work-plan.md).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
 - [ ] Run `bun run gate:predeploy` on clean source before authorized testnet deployment.

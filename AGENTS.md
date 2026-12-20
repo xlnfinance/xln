@@ -55,6 +55,7 @@
   reviews of the same committed SHA by fresh Claude, GLM through pi, Grok 4.7 XHigh through
   cursor-agent and Kimi 3.1 Pro or newer through pi. The joint release also requires
   Gemini Neon XHigh and Astra on that SHA. Verify exact versions in provider receipts.
+  For the current public testnet only, the owner authorized [integrator review](docs/night-work-plan.md) instead on 20 December.
   All other changes require green tests. Honor additional requested reviews.
 - Silence is never approval. Reproduce findings. After a second AMEND write invariants and
   counterexample tests before changing the implementation again. Follow the [review procedure
