@@ -492,12 +492,23 @@ fn queue_cancel(
     account_id: &str,
     offer_id: &str,
     comment: String,
-) {
+) -> Result<(), EntityKernelError> {
     let key = (account_id.to_string(), offer_id.to_string());
+    let route = state
+        .offers
+        .get(&key)
+        .and_then(|offer| offer.cross_jurisdiction.clone());
     if !state.resolving_offers.insert(key) {
-        return;
+        return Ok(());
     }
     mark_order_suspended_in_cache(state, account_id, offer_id);
+    // A cross-j order leaves through its pull: no Account accepts a resolve of it.
+    if let Some(route) = route {
+        effects.cross_jurisdiction_fills.push(
+            crate::cross_j::build_cross_jurisdiction_cancel_fill(offer_id, route)?,
+        );
+        return Ok(());
+    }
     effects.account_txs.push((
         account_id.to_string(),
         AccountTx::SwapResolve {
@@ -520,6 +531,7 @@ fn queue_cancel(
             resting_quantized_want: None,
         },
     ));
+    Ok(())
 }
 
 fn index_order_pair(state: &mut OrderbookState, pair_id: &str, order_id: &str) {
@@ -706,7 +718,7 @@ fn apply_cancel_requests(
             account_id,
             offer_id,
             "cancel_request".to_string(),
-        );
+        )?;
     }
     flush_all_book_pages(state)?;
     Ok(())
@@ -1011,7 +1023,7 @@ fn sweep_pair(
             &account_id,
             &offer_id,
             format!("outside-anchor-band:{}", order.price_ticks),
-        );
+        )?;
     }
     Ok(())
 }
@@ -1138,7 +1150,7 @@ fn process_events(
                 &account,
                 &offer,
                 "counterparty-capacity".into(),
-            );
+            )?;
         }
     }
     let trades = events
@@ -1236,7 +1248,7 @@ fn process_events(
             &materialized.account_id,
             &current_offer.offer_id,
             comment,
-        );
+        )?;
         return Ok(());
     }
     if current_offer.cross_jurisdiction.is_some() {
@@ -1522,7 +1534,7 @@ fn prepare_offer(
             account_id,
             &offer.offer_id,
             "token-decimals-mismatch".into(),
-        );
+        )?;
         return Ok(None);
     }
     let context = execution.deterministic;
@@ -1535,7 +1547,7 @@ fn prepare_offer(
                 account_id,
                 &offer.offer_id,
                 code.to_string(),
-            );
+            )?;
             return Ok(None);
         }
         Err(error) => return Err(error),
@@ -1549,7 +1561,7 @@ fn prepare_offer(
             account_id,
             &offer.offer_id,
             "pair-decimals-mismatch".to_string(),
-        );
+        )?;
         return Ok(None);
     }
     let (policy, has_explicit_policy) =
@@ -1586,7 +1598,7 @@ fn prepare_offer(
                 account_id,
                 &offer.offer_id,
                 format!("outside-anchor-band:{}", offer.price_ticks),
-            );
+            )?;
             return Ok(None);
         }
     }
@@ -1978,7 +1990,7 @@ pub(crate) fn prepare_orderbook_outputs(
                     account_id,
                     &offer.offer_id,
                     code.to_string(),
-                );
+                )?;
                 effect_slots[ordinal] = Some(rejected);
             }
             Err(error) => return Err(error),

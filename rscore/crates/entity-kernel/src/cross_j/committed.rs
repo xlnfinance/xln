@@ -409,6 +409,17 @@ fn committed_pull_close(
     let local = normalized(&state.entity_id);
     let counterparty = normalized(counterparty);
     let (leg, source_hub_committed) = pull_role(&route, &local, &counterparty, pull_id)?;
+    let target_hub_committed =
+        nested_text(&route, "target", "entityId").is_some_and(|value| normalized(value) == local);
+    // Each Account checks only its own leg of the proof. A user hears the other leg's terms from the Hub,
+    // so wrong ones refuse both closes. A Hub wrote its own close, and there they are a broken invariant.
+    let refuse = |detail: String| {
+        if source_hub_committed || target_hub_committed {
+            committed_invalid(kind, detail)
+        } else {
+            EntityKernelError::RejectedEntityTx { kind, detail }
+        }
+    };
     // The Account layer verified the reveal against this commitment; the
     // mirror only decodes the carried ratio (TS `decodeHashLadderBinary`).
     let ratio = xln_rscore_engine::decode_hash_ladder_ratio(binary)
@@ -425,10 +436,7 @@ fn committed_pull_close(
                 EntityTxKind::CrossPullClose,
             )?))
     {
-        return Err(committed_invalid(
-            kind,
-            format!("PROOF_MISMATCH:{order_id}"),
-        ));
+        return Err(refuse(format!("PROOF_MISMATCH:{order_id}")));
     }
     // ONE economics rule (TS = Rust): both cumulative amounts are the proof
     // ratio projected onto the route totals; the ratio never rolls back.
@@ -447,10 +455,7 @@ fn committed_pull_close(
         || bigint(proof, "cumulativeSourceAmount") != Some(project("source")?)
         || bigint(proof, "cumulativeTargetAmount") != Some(project("target")?)
     {
-        return Err(committed_invalid(
-            kind,
-            format!("ECONOMICS_MISMATCH:{order_id}"),
-        ));
+        return Err(refuse(format!("ECONOMICS_MISMATCH:{order_id}")));
     }
     if terminal_route(&route) {
         if !close_proof_matches(field(&route, "sourceCloseProof"), proof) {
@@ -467,8 +472,6 @@ fn committed_pull_close(
     }
     // Only a hub mirror must already be in the clearing states (the hub
     // authored the clear); a user's mirror learns everything from the close.
-    let target_hub_committed =
-        nested_text(&route, "target", "entityId").is_some_and(|value| normalized(value) == local);
     if ratio > 0 && (source_hub_committed || target_hub_committed) {
         let allowed = if leg == "source" {
             matches!(text(&route, "status"), Some("clearing" | "clear_requested"))

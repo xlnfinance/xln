@@ -39,6 +39,10 @@ fn resolve_canonical_offer(
             offer_id: tx.offer_id.to_owned(),
         });
     };
+    // A cross-j offer settles only through its pull, so a resolve can never strand the sibling leg.
+    if offer.cross_jurisdiction().is_some() {
+        return Err(rejected("SWAP_RESOLVE_CROSS_J_OFFER"));
+    }
     let canonical = CanonicalOffer {
         quantized_give: offer.quantized_give().clone(),
         quantized_want: offer.quantized_want().clone(),

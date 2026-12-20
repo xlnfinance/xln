@@ -594,14 +594,14 @@ describe('cross-jurisdiction hashledger swap', () => {
         entityId: sourceUser,
         counterpartyEntityId: sourceHub,
         tokenId: 1,
-        amount: 100n,
+        amount: 1_000_000n,
       },
       target: {
         jurisdiction: jref(targetJ),
         entityId: targetHub,
         counterpartyEntityId: targetUser,
         tokenId: 2,
-        amount: 90n,
+        amount: 900_000_000_000_000_000n,
       },
       status: 'intent',
       createdAt: 10_000,
@@ -675,10 +675,10 @@ describe('cross-jurisdiction hashledger swap', () => {
         cumulativeFillRatio: 32_768,
         fillNumerator: 1n,
         fillDenominator: 2n,
-        filledSourceAmount: 50n,
-        filledTargetAmount: 45n,
-        executionSourceAmount: 50n,
-        executionTargetAmount: 45n,
+        filledSourceAmount: 500_000n,
+        filledTargetAmount: 450_000_000_000_000_000n,
+        executionSourceAmount: 500_000n,
+        executionTargetAmount: 450_000_000_000_000_000n,
       };
       next.crossJurisdictionSwaps?.set(baseRoute.orderId, clearingRoute);
       const account = getEntityAccountForWrite(next.accounts, sourceUser);

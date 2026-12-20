@@ -946,7 +946,7 @@ fn cross_j_r4_h45_empty_wake_materializes_committed_intent() -> Result<(), Runti
         &xln_rscore_entity_kernel::proposer_opening_legs(&state.entity, 10_000)
             .unwrap()
             .into_iter()
-            .map(|leg| (leg, 1_000.into()))
+            .map(|leg| (leg, (1_000.into(), 1)))
             .collect(),
         &Default::default(),
         false,

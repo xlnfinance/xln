@@ -1008,6 +1008,32 @@ test('a replayed ancestor close pair with a mutated close proof still raises a s
   expect(committedPulls(user)).toEqual([[], []]);
 });
 
+// Each Account checks only its own leg, so the hub can sign two equal proofs that misstate the other one.
+test('a first close pair that misstates one leg is refused whole and the user keeps running', async () => {
+  for (const field of ['cumulativeSourceAmount', 'cumulativeTargetAmount'] as const) {
+    const { hub, user, run, outbound } = await closeInFlight(async () => []);
+    const envelopes = dispatch(outbound);
+    const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+    const before = committedPulls(user);
+    const misstated = await Promise.all(receive(outbound, pair).map(async input => {
+      const copy = structuredClone(input);
+      for (const tx of copy.entityTxs ?? []) {
+        if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+        for (const accountTx of tx.data.proposal.frame.accountTxs) {
+          if (accountTx.type === 'cross_pull_close') accountTx.data.proof[field] += 1n;
+        }
+      }
+      await resignHubProposal(hub, copy);
+      return copy;
+    }));
+    await run(user.env, misstated);
+    expect(committedPulls(user)).toEqual(before);
+    await run(user.env, [
+      { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, AMOUNT + 10n)] },
+    ]);
+  }
+});
+
 // Cryptographic adversarial control: valid committed tx subset wrapped in a bad Hanko signature.
 test('a replayed ancestor opening pair with a tampered frameHanko still raises a structural mismatch incident', async () => {
   const { hub, user, run, settle, openingInputs } = await captureOpeningPair();

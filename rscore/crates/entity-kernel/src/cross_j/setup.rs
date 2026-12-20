@@ -109,6 +109,34 @@ pub(super) fn require_known_tokens(
     Ok(())
 }
 
+/// Why no Account ever accepts this order, whatever its state. Asked before the intent is stored.
+fn permanent_offer_refusal(
+    route: &CanonicalValue,
+    order_id: &str,
+    source_user: &str,
+    kind: EntityTxKind,
+) -> Result<Option<String>, EntityKernelError> {
+    if text(route, "makerEntityId").map(normalized).as_deref() != Some(source_user) {
+        return Ok(Some("Cross-j swap maker must be the source user".into()));
+    }
+    let terms = |leg| {
+        let leg = field(route, leg).ok_or_else(|| invalid(kind, "LEG_MISSING"))?;
+        let decimals = crate::canonical_token_decimals(required_u32(leg, "tokenId", kind)?)
+            .ok_or_else(|| invalid(kind, "TOKEN_METADATA_MISSING"))?;
+        Ok::<_, EntityKernelError>((required_bigint(leg, "amount", kind)?, decimals))
+    };
+    let (source, source_decimals) = terms("source")?;
+    let (target, target_decimals) = terms("target")?;
+    let source_is_base = xln_rscore_engine::cross_j_route::canonical_source_is_base(route)
+        .map_err(|detail| rejected(kind, detail))?;
+    Ok(xln_rscore_engine::cross_j_offer_terms_error(
+        order_id,
+        source_is_base,
+        (&source, source_decimals),
+        (&target, target_decimals),
+    ))
+}
+
 /// The route must quote the clock this exact source Account committed.
 fn source_clock_error(
     account_views: &AccountViews,
@@ -266,6 +294,12 @@ fn prepare_intent(
         ));
     }
     require_known_tokens(&route, kind)?;
+    if let Some(refusal) = permanent_offer_refusal(&route, &order_id, source_user, kind)? {
+        return Err(rejected(
+            kind,
+            format!("CROSS_J_RAW_PREPARE_OFFER_INVALID:{refusal}"),
+        ));
+    }
     if route_runtime_expired(&route, state.timestamp) {
         return Ok(status(format!("❌ Cross-j prepare {order_id} expired")));
     }

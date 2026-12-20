@@ -73,10 +73,11 @@ fn nested_text<'a>(value: &'a CanonicalValue, parent: &str, name: &str) -> Optio
     text(value.field(parent)?, name)
 }
 
+/// Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 fn required_order_id(value: &CanonicalValue) -> Result<String, CrossJOpeningSelectionError> {
-    let order_id = normalized(text(value, "orderId").unwrap_or_default());
+    let order_id = text(value, "orderId").unwrap_or_default();
     (!order_id.is_empty())
-        .then_some(order_id)
+        .then(|| order_id.to_string())
         .ok_or(CrossJOpeningSelectionError::OrderIdRequired)
 }
 
@@ -201,7 +202,7 @@ fn cross_j_legs(
             _ => close.and_then(|order_id| routes?.get(order_id)),
         };
         let is_opening = opening.is_some();
-        let (Some(order_id), Some(route)) = (opening.or(close.map(normalized)), route) else {
+        let (Some(order_id), Some(route)) = (opening.or(close.map(str::to_string)), route) else {
             continue;
         };
         let sibling = sibling_binding(entity_id, &order_id, route)?;
@@ -357,9 +358,8 @@ pub fn select_cross_j_opening_proposal(
             .iter()
             .filter_map(cross_j_close_order_id)
             .filter(|order_id| {
-                let order_id = normalized(order_id);
-                legs.iter().any(|legs| legs.closes.contains(&order_id))
-                    && !closes.contains(&order_id)
+                legs.iter().any(|legs| legs.closes.contains(*order_id))
+                    && !closes.contains(*order_id)
             })
             .map(str::to_string)
             .collect(),
