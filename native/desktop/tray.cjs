@@ -9,12 +9,12 @@ function unreadUpdate(previous, values, hidden) {
 
 function trayStatus(unread, stopped) {
 	if (stopped) return {
-		title: 'XLN · stopped',
+		title: 'stopped',
 		hint: 'This Mac is no longer receiving payments. Choose Open XLN and unlock your wallet to resume.',
 		payload: null,
 	};
 	const payload = unread ? paymentNotification(unread) : null;
-	return { title: unread ? `XLN · ${unread}` : 'XLN', hint: payload?.body ?? 'Open XLN', payload };
+	return { title: unread ? String(unread) : '', hint: payload?.body ?? 'Open XLN', payload };
 }
 
 // This menu never opens a wallet on the user's behalf. At login even the
@@ -43,7 +43,12 @@ function loginMenuItem(app, dialog) {
 function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting }) {
 	const { app, dialog, ipcMain, Menu, nativeImage, Notification, Tray } = require('electron');
 	const mac = process.platform === 'darwin';
-	const tray = new Tray(mac ? nativeImage.createEmpty() : nativeImage.createFromPath(iconPath));
+	const icon = nativeImage.createFromPath(iconPath);
+	if (mac) {
+		if (icon.isEmpty() || icon.getSize().width !== 18 || !icon.getScaleFactors().includes(2)) throw new Error('XLN_TRAY_ICON_INVALID');
+		icon.setTemplateImage(true);
+	}
+	const tray = new Tray(icon);
 	const menu = Menu.buildFromTemplate([
 		{ label: 'Open XLN', click: showWallet },
 		{ label: 'Hide wallet', click: () => getWindow()?.hide() },
