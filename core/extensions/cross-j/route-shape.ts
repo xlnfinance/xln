@@ -27,8 +27,6 @@ const OPTIONAL = [
   'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
 ] as const;
 
-// The route hash commits these as written, but a stored route trims them. A
-// padded one would no longer match its own hash and stop the hub that kept it.
 const identityFields = [
   'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'bookOwnerEntityId', 'venueId',
   'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
@@ -48,6 +46,12 @@ const requireLiteral = (value: unknown, allowed: readonly string[], code: string
   if (typeof value !== 'string' || !allowed.includes(value)) throw new Error(code);
 };
 
+// The route hash trims and lower-cases identity text. Visible ASCII makes both
+// steps exact in either engine, so a stored route still matches its own hash.
+const requireIdentity = (value: unknown, code: string): void => {
+  if (!/^[!-~]+$/.test(requireString(value, code))) throw new Error(code);
+};
+
 const validateLeg = (value: unknown, code: string): void => {
   const leg = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
@@ -56,7 +60,7 @@ const validateLeg = (value: unknown, code: string): void => {
     [],
     `${code}_FIELDS`,
   );
-  requireString(leg['jurisdiction'], `${code}_JURISDICTION`);
+  requireIdentity(leg['jurisdiction'], `${code}_JURISDICTION`);
   requireString(leg['entityId'], `${code}_ENTITY`);
   requireString(leg['counterpartyEntityId'], `${code}_COUNTERPARTY`);
   requireBoundaryInteger(leg['tokenId'], `${code}_TOKEN`, 1);
@@ -111,7 +115,7 @@ const validateDomain = (value: unknown, code: string): void => {
   requireLiteral(domain['protocol'], ['xln-cross-j'], `${code}_PROTOCOL`);
   requireLiteral(domain['hashSchema'], ['route-domain'], `${code}_SCHEMA`);
   for (const field of Object.keys(domain)) {
-    if (field !== 'protocol' && field !== 'hashSchema') requireString(domain[field], `${code}_${field}`);
+    if (field !== 'protocol' && field !== 'hashSchema') requireIdentity(domain[field], `${code}_${field}`);
   }
 };
 
@@ -150,11 +154,7 @@ export function assertCrossJurisdictionSwapRoute(
 ): asserts value is CrossJurisdictionSwapRoute {
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
-  for (const field of identityFields) {
-    if (route[field] === undefined) continue;
-    const text = requireString(route[field], `${code}_${field}`);
-    if (text !== text.trim()) throw new Error(`${code}_${field}`);
-  }
+  for (const field of identityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
   for (const field of ['error', 'memo']) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
   for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
@@ -172,6 +172,8 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['targetRegistryRecord'] !== undefined) validateRegistryRecord(route['targetRegistryRecord'], `${code}_TARGET_REGISTRY`);
   if (route['pendingSourceRegistryReveal'] !== undefined) validatePendingReveal(route['pendingSourceRegistryReveal'], `${code}_PENDING_SOURCE`);
   if (route['pendingTargetRegistryReveal'] !== undefined) validatePendingReveal(route['pendingTargetRegistryReveal'], `${code}_PENDING_TARGET`);
+  const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
+  if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',
     'clearing', 'settled', 'cancelled', 'expired',

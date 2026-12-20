@@ -382,48 +382,100 @@ fn route_entity_ids_are_refused_unless_already_canonical() {
         ] {
             assert_eq!(
                 with(leg, name, &value),
-                Err(format!("ENTITY_ID_INVALID:{value}")),
+                Err(format!("FINTECH-SAFETY: Invalid EntityId format: {value}")),
                 "{leg:?}.{name}"
             );
         }
     }
 }
 
-/// The route hash commits this text as written, but a stored route trims it. Same cases as
-/// `cross-j-domain-parity.test.ts`.
-#[test]
-fn padded_route_identities_are_refused_at_the_boundary() {
-    let with = |name: &str, value: &str| {
-        let mut supplied = route(None);
-        let CanonicalValue::Object(fields) = &mut supplied else {
-            panic!("route")
-        };
-        fields.retain(|(key, _)| key != name);
-        fields.push((name.into(), string(value)));
-        xln_rscore_engine::cross_j_route::require_route_shape(&supplied)
+fn object_mut<'a>(value: &'a mut CanonicalValue, name: &str) -> &'a mut CanonicalValue {
+    let CanonicalValue::Object(fields) = value else {
+        panic!("object")
     };
-    for name in [
-        "orderId",
-        "makerEntityId",
-        "hubEntityId",
-        "routeHash",
-        "venueId",
-        "sourceSignerId",
-        "sourceHubSignerId",
-        "targetHubSignerId",
-        "targetSignerId",
-        "bookHubSignerId",
+    &mut fields.iter_mut().find(|(key, _)| key == name).unwrap().1
+}
+
+fn put(value: &mut CanonicalValue, name: &str, entry: CanonicalValue) {
+    let CanonicalValue::Object(fields) = value else {
+        panic!("object")
+    };
+    fields.retain(|(key, _)| key != name);
+    fields.push((name.into(), entry));
+}
+
+/// Identity text is visible ASCII, so both engines trim and fold it alike. Same
+/// cases and codes as `cross-j-domain-parity.test.ts`.
+#[test]
+fn route_identities_are_visible_ascii() {
+    let check = xln_rscore_engine::cross_j_route::require_route_shape;
+    let canonical =
+        xln_rscore_engine::cross_j_route::canonical_route(&route(None)).expect("canonical");
+    assert_eq!(check(&canonical), Ok(()));
+    let code = |suffix: &str| Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{suffix}"));
+    for text in [
+        " ",
+        "\t",
+        "\u{feff}",
+        "\u{85}",
+        " value",
+        "value ",
+        "value\u{feff}",
+        "va lue",
+        "\u{c9}",
+        "\u{212a}",
     ] {
-        assert_eq!(with(name, "value"), Ok(()));
-        // U+0085 is not ECMAScript white space: TypeScript keeps it, so it is not padding.
-        assert_eq!(with(name, "value\u{85}"), Ok(()));
-        for padded in [" value", "value\u{feff}"] {
-            assert_eq!(
-                with(name, padded),
-                Err(format!("CROSS_J_SWAP_OFFER_ROUTE_{name}"))
-            );
+        for name in [
+            "orderId",
+            "makerEntityId",
+            "hubEntityId",
+            "bookOwnerEntityId",
+            "venueId",
+            "sourceSignerId",
+            "sourceHubSignerId",
+            "targetHubSignerId",
+            "targetSignerId",
+            "bookHubSignerId",
+            "routeHash",
+        ] {
+            let mut supplied = canonical.clone();
+            put(&mut supplied, name, string(text));
+            assert_eq!(check(&supplied), code(name));
         }
+        for name in [
+            "sourceStackId",
+            "targetStackId",
+            "sourceAssetRef",
+            "targetAssetRef",
+            "sourceEntityRegistryAddress",
+            "targetEntityRegistryAddress",
+            "sourceClauseEvaluatorAddress",
+            "targetClauseEvaluatorAddress",
+        ] {
+            let mut supplied = canonical.clone();
+            put(object_mut(&mut supplied, "domain"), name, string(text));
+            assert_eq!(check(&supplied), code(&format!("DOMAIN_{name}")));
+        }
+        let mut supplied = canonical.clone();
+        put(
+            object_mut(&mut supplied, "source"),
+            "jurisdiction",
+            string(text),
+        );
+        assert_eq!(check(&supplied), code("SOURCE_JURISDICTION"));
     }
+    let expiry = object_mut(&mut canonical.clone(), "expiresAt").clone();
+    let mut supplied = canonical.clone();
+    put(
+        &mut supplied,
+        "expiresAt",
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(1).expect("number"),
+        ),
+    );
+    assert_eq!(check(&supplied), code("TIME_EXPIRES"));
+    put(&mut supplied, "expiresAt", expiry);
+    assert_eq!(check(&supplied), Ok(()));
 }
 
 /// TypeScript trims U+FEFF from a jurisdiction and keeps U+0085, which then is no stack.

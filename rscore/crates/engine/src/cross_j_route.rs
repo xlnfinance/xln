@@ -146,7 +146,7 @@ fn entity_id(value: Option<&str>) -> Result<Token, String> {
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     });
     if !canonical {
-        return Err(format!("ENTITY_ID_INVALID:{value}"));
+        return Err(format!("FINTECH-SAFETY: Invalid EntityId format: {value}"));
     }
     Ok(Token::String(value.to_string()))
 }

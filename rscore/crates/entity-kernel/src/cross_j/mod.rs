@@ -464,10 +464,7 @@ fn prepared_route(
 ) -> Result<CanonicalValue, EntityKernelError> {
     let kind = EntityTxKind::MaterializeCrossJurisdictionSwap;
     let mut route = canonical_route(route, kind)?;
-    let expires = field(&route, "timePolicy")
-        .and_then(|policy| unsigned(policy, "runtimeExpiresAtMs"))
-        .or_else(|| unsigned(&route, "expiresAt"))
-        .unwrap_or(0);
+    let expires = unsigned(&route, "expiresAt").unwrap_or(0);
     if expires <= now {
         return Err(invalid(kind, format!("EXPIRES_AT_INVALID:{expires}:{now}")));
     }
@@ -541,11 +538,6 @@ fn prepared_route(
     )?;
     set(&mut route, "status", string("target_prepared"))?;
     set(&mut route, "updatedAt", number(now, kind, "TIMESTAMP")?)?;
-    set(
-        &mut route,
-        "expiresAt",
-        number(expires, kind, "EXPIRES_AT")?,
-    )?;
     Ok(route)
 }
 

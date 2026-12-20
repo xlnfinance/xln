@@ -1,6 +1,6 @@
 use xln_rscore_protocol::CanonicalValue;
 
-use super::primitives::{bigint, get, integer, literal, shape, string};
+use super::primitives::{bigint, get, identity, integer, literal, shape, string};
 
 pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
     let fields = shape(
@@ -15,8 +15,8 @@ pub(super) fn leg(value: Option<&CanonicalValue>, code: &str) -> Result<(), Stri
         &[],
         code,
     )?;
+    identity(get(fields, "jurisdiction"), &format!("{code}_JURISDICTION"))?;
     for (key, suffix) in [
-        ("jurisdiction", "JURISDICTION"),
         ("entityId", "ENTITY"),
         ("counterpartyEntityId", "COUNTERPARTY"),
     ] {
@@ -148,7 +148,7 @@ pub(super) fn domain(value: Option<&CanonicalValue>, code: &str) -> Result<(), S
     )?;
     for (key, value) in fields {
         if key != "protocol" && key != "hashSchema" {
-            string(Some(value), &format!("{code}_{key}"))?;
+            identity(Some(value), &format!("{code}_{key}"))?;
         }
     }
     Ok(())

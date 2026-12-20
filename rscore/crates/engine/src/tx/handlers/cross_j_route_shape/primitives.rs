@@ -1,5 +1,5 @@
 use num_bigint::BigInt;
-use xln_rscore_protocol::{CanonicalValue, JS_MAX_SAFE_INTEGER, trim_ecmascript};
+use xln_rscore_protocol::{CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 pub(super) type Fields = [(String, CanonicalValue)];
 
@@ -95,10 +95,15 @@ pub(super) fn string(value: Option<&CanonicalValue>, code: &str) -> Result<(), S
     }
 }
 
-pub(super) fn unpadded(value: &CanonicalValue, code: &str) -> Result<(), String> {
-    match value {
-        CanonicalValue::String(text) if !text.is_empty() && trim_ecmascript(text) == text => Ok(()),
-        _ => Err(code.into()),
+/// The route hash trims and lower-cases identity text. Visible ASCII makes both
+/// steps exact in either engine, so a stored route still matches its own hash.
+pub(super) fn identity(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
+    string(value, code)?;
+    if matches!(value, Some(CanonicalValue::String(text)) if text.bytes().all(|byte| byte.is_ascii_graphic()))
+    {
+        Ok(())
+    } else {
+        Err(code.into())
     }
 }
 

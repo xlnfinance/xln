@@ -7,7 +7,7 @@ mod objects;
 mod primitives;
 
 use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
-use primitives::{bigint, get, integer, literal, shape, string, unpadded};
+use primitives::{bigint, get, identity, integer, literal, shape, string};
 const REQUIRED: &[&str] = &[
     "orderId",
     "makerEntityId",
@@ -61,7 +61,6 @@ const OPTIONAL: &[&str] = &[
     "error",
     "memo",
 ];
-/// The route hash commits these as written, but a stored route trims them.
 const IDENTITIES: &[&str] = &[
     "orderId",
     "makerEntityId",
@@ -99,6 +98,13 @@ const BIGINTS: &[&str] = &[
     "executionTargetAmount",
 ];
 
+fn number_text(value: &CanonicalValue) -> Option<&str> {
+    match value {
+        CanonicalValue::Number(number) => Some(number.as_str()),
+        _ => None,
+    }
+}
+
 /// Returns only the TS rejection text; the caller wraps ACCOUNT_TX_VALIDATION.
 /// Sender-owned route metadata must never survive admission just because its
 /// canonical hash and paired pull were valid (e.g. a missing updatedAt).
@@ -107,7 +113,7 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let fields = shape(Some(value), REQUIRED, OPTIONAL, code)?;
     for key in IDENTITIES {
         if let Some(value) = get(fields, key) {
-            unpadded(value, &format!("{code}_{key}"))?;
+            identity(Some(value), &format!("{code}_{key}"))?;
         }
     }
     for key in ["error", "memo"] {
@@ -159,6 +165,12 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     for (key, suffix, validate) in nested {
         if let Some(value) = get(fields, key) {
             validate(Some(value), &format!("{code}_{suffix}"))?;
+        }
+    }
+    if let Some(CanonicalValue::Object(policy)) = get(fields, "timePolicy") {
+        let expiry = get(fields, "expiresAt").map_or(Some("0"), number_text);
+        if get(policy, "runtimeExpiresAtMs").and_then(number_text) != expiry {
+            return Err(format!("{code}_TIME_EXPIRES"));
         }
     }
     literal(

@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 import { assertCrossJurisdictionSwapRoute } from '../../../extensions/cross-j/route-shape';
-import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import {
+  buildPreparedCrossJurisdictionRoute,
+  cloneCrossJurisdictionRoute,
+  withCanonicalCrossJurisdictionRouteHash,
+} from '../../../extensions/cross-j';
 import { getCrossJurisdictionRouteRemainingAmounts } from '../../../extensions/cross-j/orderbook';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
@@ -87,17 +91,87 @@ test('explicit malformed domain addresses cannot hash as absent authorization', 
   }
 });
 
-test('a route is refused when the text its hash commits has outer white space', () => {
-  // A hub stored such a route trimmed, so its next hash differed and stopped the Runtime.
-  const supplied = { ...route(), venueId: 'venue', bookHubSignerId: 'book', routeHash: HASH };
-  expect(() => assertCrossJurisdictionSwapRoute(supplied, 'TEST_ROUTE')).not.toThrow();
-  for (const field of [
-    'orderId', 'makerEntityId', 'hubEntityId', 'routeHash', 'venueId', 'sourceSignerId',
-    'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'bookHubSignerId',
-  ] as const) {
-    for (const padded of [` ${supplied[field]}`, `${supplied[field]}\uFEFF`]) {
-      expect(() => assertCrossJurisdictionSwapRoute({ ...supplied, [field]: padded }, 'TEST_ROUTE'))
+// Invariant: a route the boundary accepts keeps its hash after it is stored, and the
+// hub that stored it can prepare it. A route that broke this stopped the hub's Runtime.
+const domain = {
+  protocol: 'xln-cross-j' as const, hashSchema: 'route-domain' as const,
+  sourceStackId: SOURCE, targetStackId: TARGET,
+  sourceAssetRef: `${SOURCE}:2`, targetAssetRef: `${TARGET}:1`,
+  sourceEntityRegistryAddress: `0x${'11'.repeat(20)}`, targetEntityRegistryAddress: `0x${'22'.repeat(20)}`,
+  sourceClauseEvaluatorAddress: `0x${'33'.repeat(20)}`, targetClauseEvaluatorAddress: `0x${'44'.repeat(20)}`,
+};
+const timePolicy = {
+  runtimeClock: 'unix_ms' as const, settlementClock: 'unix_seconds' as const,
+  deadlineConversion: 'floor_ms_to_unix_seconds' as const, finalityPolicy: 'absolute_pull_deadlines' as const,
+};
+const IDENTITIES = [
+  'orderId', 'makerEntityId', 'hubEntityId', 'bookOwnerEntityId', 'venueId', 'sourceSignerId',
+  'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId', 'bookHubSignerId',
+] as const;
+const HOSTILE = [
+  ' ', '\t', '\uFEFF', '\u0085', ' value', 'value ', 'value\uFEFF', 'va lue', '\u00C9', '\u212A', 'VALUE',
+];
+const complete = (): CrossJurisdictionSwapRoute => ({
+  ...route(), domain, timePolicy: { ...timePolicy, runtimeExpiresAtMs: 61_000 },
+  venueId: 'venue', bookHubSignerId: 'book', bookOwnerEntityId: route().hubEntityId,
+});
+
+const survivesStorage = (candidate: CrossJurisdictionSwapRoute): boolean => {
+  let stored: CrossJurisdictionSwapRoute;
+  try {
+    assertCrossJurisdictionSwapRoute(candidate, 'TEST_ROUTE');
+    stored = cloneCrossJurisdictionRoute(withCanonicalCrossJurisdictionRouteHash(candidate));
+  } catch {
+    return false;
+  }
+  assertCrossJurisdictionSwapRoute(stored, 'TEST_ROUTE');
+  const again = cloneCrossJurisdictionRoute(withCanonicalCrossJurisdictionRouteHash(stored));
+  expect(again).toEqual(stored);
+  expect(buildPreparedCrossJurisdictionRoute(stored, { runtimeSeed: 'seed', now: 1_000 }).expiresAt)
+    .toBe(candidate.expiresAt as number);
+  return true;
+};
+
+test('every route the boundary accepts keeps its hash in storage and can be prepared', () => {
+  expect(survivesStorage(complete())).toBe(true);
+  for (const text of HOSTILE) {
+    for (const field of IDENTITIES) survivesStorage({ ...complete(), [field]: text });
+    for (const field of Object.keys(domain)) {
+      survivesStorage({ ...complete(), domain: { ...domain, [field]: text } });
+    }
+    for (const leg of ['source', 'target'] as const) {
+      for (const value of [text, `${text}${route()[leg].jurisdiction}`, route()[leg].jurisdiction.replace('k', text)]) {
+        survivesStorage({ ...complete(), [leg]: { ...route()[leg], jurisdiction: value } });
+      }
+    }
+  }
+  for (const runtimeExpiresAtMs of [0, 1, 60_999, 61_001, 900_000]) {
+    survivesStorage({ ...complete(), timePolicy: { ...timePolicy, runtimeExpiresAtMs } });
+  }
+});
+
+test('route identities are visible ASCII, so both engines trim and fold them alike', () => {
+  for (const text of HOSTILE.filter(value => value !== 'VALUE')) {
+    for (const field of [...IDENTITIES, 'routeHash'] as const) {
+      expect(() => assertCrossJurisdictionSwapRoute({ ...complete(), [field]: text }, 'TEST_ROUTE'))
         .toThrow(`TEST_ROUTE_${field}`);
     }
+    for (const field of Object.keys(domain).slice(2)) {
+      expect(() => assertCrossJurisdictionSwapRoute({ ...complete(), domain: { ...domain, [field]: text } }, 'TEST_ROUTE'))
+        .toThrow(`TEST_ROUTE_DOMAIN_${field}`);
+    }
+    expect(() => assertCrossJurisdictionSwapRoute({ ...complete(), source: { ...route().source, jurisdiction: text } }, 'TEST_ROUTE'))
+      .toThrow('TEST_ROUTE_SOURCE_JURISDICTION');
+  }
+});
+
+test('a route has one expiry and keeps its memo as written', () => {
+  for (const runtimeExpiresAtMs of [0, 60_999, 61_001]) {
+    expect(() => assertCrossJurisdictionSwapRoute(
+      { ...complete(), timePolicy: { ...timePolicy, runtimeExpiresAtMs } }, 'TEST_ROUTE',
+    )).toThrow('TEST_ROUTE_TIME_EXPIRES');
+  }
+  for (const memo of [' rent', ' ']) {
+    expect(cloneCrossJurisdictionRoute({ ...complete(), memo, error: memo })).toMatchObject({ memo, error: memo });
   }
 });
