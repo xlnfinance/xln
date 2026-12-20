@@ -392,7 +392,9 @@ export const createSequentialTransportValueCodec = (): Readonly<{
     structuredClone: false,
   });
   return {
-    pack: value => asBytes(codec.pack(projectBinaryValue(value))),
+    // Private IPC transfers the buffer by ownership. Keep hex strings in place
+    // instead of cloning the entire graph for the wire/storage compression pass.
+    pack: value => asBytes(codec.pack(value)),
     unpack: bytes => codec.unpack(bytes),
   };
 };

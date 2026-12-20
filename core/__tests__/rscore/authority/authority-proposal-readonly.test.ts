@@ -85,7 +85,7 @@ test('resident proposal selection does not claim an unchanged Account for writin
           finalizedJHeight: 0,
         });
         await stage.executeEntityBooks({ entityState: state, slots: [] });
-        await stage.prepareEntityAccountOutbound({
+        const request = {
           entityState: state,
           entityHeight: 1,
           accounts: state.accounts,
@@ -93,7 +93,11 @@ test('resident proposal selection does not claim an unchanged Account for writin
           proposalAccountIds: [peer],
           timestamp: state.timestamp,
           jHeight: 0,
-        });
+        };
+        await stage.prepareEntityAccountOutbound(request);
+        await expect(stage.prepareEntityAccountOutbound(request)).rejects.toThrow(
+          'ACCOUNT_AUTHORITY_OUTBOUND_DUPLICATE',
+        );
       },
     );
     expect(state.accounts.rootHash()).toBe(rootBefore);

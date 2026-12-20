@@ -305,6 +305,17 @@ describe('binary decoders reject msgpack reference extensions', () => {
   });
 });
 
+test('ordered worker messages preserve exact typed values across repeated record shapes', () => {
+  const sender = createSequentialTransportValueCodec();
+  const receiver = createSequentialTransportValueCodec();
+  for (const amount of [1n << 200n, -(1n << 200n), 0n]) {
+    const key = `0x${'ab'.repeat(256)}`;
+    const value = { key, amount, rows: new Map([[key, new Set([amount])]]), bytes: new Uint8Array([0, 255]) };
+    const decoded = receiver.unpack(sender.pack(value));
+    expect(decoded).toEqual(value);
+  }
+});
+
 test('explicit invalid transport limits never select defaults or poison the cache', async () => {
   const { resolveRuntimeWsMaxMessageBytes } = await import('../../../node/network/p2p/ws-protocol');
   const previous = process.env['XLN_WS_MAX_MESSAGE_BYTES'];
