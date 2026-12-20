@@ -29,6 +29,19 @@ This record covers implemented changes and their focused checks. Public promotio
 
 A second device now displays the invited board’s local height, including zero, while the personal wallet is still active. The [two-device browser test](../ui/tests/e2e-tutorial-company.spec.ts) compares that label with the local replica before opening the board. The Studio run passed in 55.5 seconds. The label alone makes no claim about peer synchronization.
 
+## Disputes and recovery
+
+- [Court](../jurisdictions/solidity/Court.sol) and the [tower scheduler](../core/node/watchtower/action.ts) give the owner the first half of registration and execution. The shared tail is capped by the signed delegation. A late reveal shifts execution to the first second after the later deadline. An odd second belongs to the owner. The owner's own rights remain unchanged.
+- Studio ran 90 Hardhat cases including both orientations, direct owner execution, no prior registration, board rotation and XLNC governance. Five Foundry dispute tests passed. Both RPC tests passed on a local chain with a real clock. [Boundary tests](../jurisdictions/test/dispute/Depository-part-2.ts) exercise the first shared second.
+- A production tower simulates dispute starts and counter-disputes before sending. A mined revert updates the pending record for that transaction. [Sweep tests](../core/__tests__/security/watchtower/watchtower-hardening.test.ts) check the gas override, failed simulation and receipt reconciliation.
+- [Recovery discovery](../core/node/storage/recovery/discovery/index.ts) limits concurrent tower reads and isolates unreadable candidates. The wallets share receipt verification against the signer advertised by the tower. Expired proof of retention does not discard an otherwise usable backup.
+
+## Accounting and test infrastructure
+
+- The [cross-jurisdiction suite](../core/__tests__/cross-j/invariants/cross-j-overlapping-openings.test.ts) covers refusal of the target credit line and replay. The [Rust sequence](../rscore/crates/runtime/src/machine/tests/cross_j_pairs.rs) exercises partial repayments and redelivery. Its in-memory assertions do not establish recovery from disk.
+- Reserve simulation accepts a 20-byte treasury address and its canonical account identity. XLNC base fee calculation uses the parent gas limit. Governance challenges require a live proposal and a block at or after its notice boundary.
+- The distributed load generator requires a named environment to contact a remote stack. The current parallel unit runner, checkout protections and isolated production tests remain in place.
+
 ## Planning deliverables
 
 - [Wallet transition after network launch](deployment/wallet-transition.md) covers access, recovery, separation of test balances, explicit transaction approval and reversal. It changes no stored data.

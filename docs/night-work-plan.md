@@ -1,6 +1,14 @@
 # Release handoff
 
-## Verified on 20 December 2026 at 13:52 UTC
+## Local integration on 20 December 2026
+
+The two release histories joined at `150b91053`. The remaining local histories joined at `7cd38f36f` and `e6d5252ec`. Court sources are pinned to `ec26e5147` in the generated stack interface. Regenerate measurements only after committing any further Solidity source changes. No network contract was replaced.
+
+The owner reserved the first half of each response window for direct action. A tower may join in the last half, subject to a shorter delegation. Without a registered response, the starter can still close a reveal-free initial proof at timeout. The new timing rule limits the tower and does not extend the starter's deadline.
+
+The first integrated core run hit two timing failures. Both cases passed in focus after the timing updates. Use a new complete run for promotion. Earlier review comments remain evidence only. Neon reported no weekly allocation and the required six approvals are outstanding. Do not substitute an older model.
+
+## Public baseline on 20 December 2026 at 13:52 UTC
 
 GitHub main was `035316084f002397bec0977b6969a8c374f51719`. [Push CI #2146](https://github.com/xlnfinance/xln/actions/runs/50515612476) succeeded for that revision. The [public testnet](https://xln.finance/api/health) reported backend `6cc2125e53bf3cd74f11e13d3a3354d49f8f4359`, three hubs online, healthy core, system, custody and market maker. Check again before promotion.
 
