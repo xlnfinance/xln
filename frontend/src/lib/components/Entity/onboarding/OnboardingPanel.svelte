@@ -64,7 +64,7 @@ import { asTokenId } from "@xln/core/protocol/units";
   } from './onboarding-runtime-input';
   import { hubDiscoveryJurisdictionKey } from './hub-discovery-profile';
   import { readJsonUnknown } from '#lib/utils/boundary/index.ts';
-  import { decodePublicHubResponse } from '#lib/utils/onboarding/hub-directory';
+  import { decodePublicHubResponse } from '#lib/utils/onboarding/hub-directory.ts';
   import type {
     AccountRoleEvidence,
     AccountRoleEvidenceSource,
