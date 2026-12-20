@@ -33,6 +33,20 @@ const fromMap = <K, V>(
 ): PersistentRadixValueMap<K, V> => PersistentRadixValueMap.fromMap(entries, treeOptions);
 
 describe('PersistentRadixValueMap', () => {
+  test('unordered folds keep the last mutation by encoded key at every fanout', () => {
+    for (const radix of RADIX_MERKLE_RADICES) {
+      const base = fromEntries([['b', 'old']], { ...options, radix, keyBytes: k => options.keyBytes(k.toLowerCase()) });
+      const folded = base.foldMutations([
+        { kind: 'put', key: 'a', value: '1' }, { kind: 'delete', key: 'b' },
+        { kind: 'put', key: 'C', value: '2' }, { kind: 'put', key: 'B', value: '3' },
+        { kind: 'delete', key: 'c' }, { kind: 'put', key: 'A', value: '4' },
+      ]);
+      const sequential = base.removed('b').updated('B', '3').updated('A', '4');
+      expect([...folded]).toEqual([...sequential]);
+      expect(folded.rootHash()).toBe(sequential.rootHash());
+    }
+  });
+
   test('point lookup rejects mismatched compressed paths and lengths at every fanout', () => {
     for (const radix of RADIX_MERKLE_RADICES) {
       const tree = fromEntries([['abc0', 'left'], ['abc1', 'right'], ['xyz2', 'other']], { ...options, radix });

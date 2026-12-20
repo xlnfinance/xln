@@ -11,26 +11,15 @@ const bytes32 = (value: unknown, code: string): string => {
   return normalized;
 };
 
+const PREPARED_BINDING_KEYS = [
+  'accountFrameHash', 'accountHeight', 'amount', 'domain', 'envelopeHash', 'fromEntityId',
+  'hashlock', 'revealBeforeHeight', 'timelock', 'toEntityId', 'tokenId',
+].sort().join(',');
+
 export const validatePreparedHtlcBinding = (binding: PreparedHtlcEntry['binding']): string => {
-  if (
-    Object.keys(binding).sort().join(',') !==
-    [
-      'accountFrameHash',
-      'accountHeight',
-      'amount',
-      'domain',
-      'envelopeHash',
-      'fromEntityId',
-      'hashlock',
-      'revealBeforeHeight',
-      'timelock',
-      'toEntityId',
-      'tokenId',
-    ]
-      .sort()
-      .join(',')
-  )
+  if (Object.keys(binding).sort().join(',') !== PREPARED_BINDING_KEYS) {
     throw new Error('HTLC_PREPARED_BINDING_FIELDS_INVALID');
+  }
   bytes32(binding.fromEntityId, 'HTLC_PREPARED_FROM_ENTITY_INVALID');
   bytes32(binding.toEntityId, 'HTLC_PREPARED_TO_ENTITY_INVALID');
   bytes32(binding.accountFrameHash, 'HTLC_PREPARED_ACCOUNT_FRAME_INVALID');

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  assertBinaryPayload,
   canonicalizeBinaryPayload,
   canonicalConsensusValuesEqual,
   decodeBinaryPayload,
@@ -20,6 +21,22 @@ const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
  * bytes Bun produced before the pin, so Rust parity and stored hashes hold.
  */
 describe('binary codec byte form', () => {
+  test('input checks match preparation, including rejection paths through nested containers', () => {
+    const cyclic: unknown[] = [];
+    cyclic.push(cyclic);
+    const accessor = { get value() { throw new Error('unexpected getter'); } };
+    const symbols = { [Symbol('local')]: true, value: [undefined, 3n] };
+    const bad = [cyclic, accessor, new Array(2), Object.assign([1], { extra: 2 }), symbols,
+      { z: -0, a: NaN }, new Map([[{ id: Infinity }, 0]]), new Set([{ data: Symbol() }])];
+    for (const item of bad) {
+      let error = '';
+      try { canonicalizeBinaryPayload({ rows: [item] }); } catch (e) { error = String(e); }
+      expect(error).toContain('XLN_BINARY_CODEC_');
+      expect(() => assertBinaryPayload({ rows: [item] })).toThrow(error.slice('Error: '.length));
+    }
+    expect(() => assertBinaryPayload(symbols, { omitSymbolKeys: true })).not.toThrow();
+  });
+
   test('canonical hex keeps the exact extension across all length boundaries', () => {
     for (const [size, header] of [
       [16, 'd848'], [17, 'c71148'], [255, 'c7ff48'], [256, 'c8010048'],
