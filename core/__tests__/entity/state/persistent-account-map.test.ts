@@ -362,13 +362,16 @@ describe('PersistentEntityAccountMap', () => {
       },
     };
 
-    overlay.rootHash();
+    const signedRoot = overlay.rootHash();
     shell.pendingAccountInput.proposal.frameHanko = `0x${'11'.repeat(65)}`;
     shell.lastOutboundAckFrame.response.ack.frameHanko = `0x${'22'.repeat(65)}`;
 
     expect(shell.pendingAccountInput.proposal.frameHanko).toBe(`0x${'11'.repeat(65)}`);
     expect(shell.lastOutboundAckFrame.response.ack.frameHanko).toBe(`0x${'22'.repeat(65)}`);
     expect(base.get(RIGHT)?.pendingAccountInput).toBeUndefined();
+    const witnessed = overlay.snapshotCandidate();
+    expect(witnessed.rootHash()).toBe(signedRoot);
+    expect(overlay.sealCandidate()).toBe(witnessed);
   });
 
   test('dropping the hash projection reseals in-place pendingFrame onto the committed leaf', () => {

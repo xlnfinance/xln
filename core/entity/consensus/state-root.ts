@@ -303,7 +303,9 @@ export const computeEntityAccountLeafDigest = (
   projection: Readonly<Record<string, unknown>>,
 ): string => {
   for (const field of Object.keys(projection)) {
-    if (!ENTITY_ACCOUNT_LEAF_KEYS.has(field)) throw new Error(`ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:${field}`);
+    if (ENTITY_ACCOUNT_LEAF_KEYS.has(field)) continue;
+    const first = Object.keys(projection).sort(compareStableText).find(key => !ENTITY_ACCOUNT_LEAF_KEYS.has(key));
+    throw new Error(`ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:${first}`);
   }
   // The canonical encoder sorts object keys at every depth.
   const encoded = encodeAccountStateValue(projection);

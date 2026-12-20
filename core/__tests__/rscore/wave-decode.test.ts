@@ -237,7 +237,7 @@ describe('rscore staged wave decoder', () => {
     expect(computeEntityAccountLeafDigest(leaf)).toBe(
       '0x9ebc2fe7e0244f56fe21830968c1483f43e2d5c383b369ef14693051ea5f2540',
     );
-    expect(() => computeEntityAccountLeafDigest({ ...leaf, mempool: [] }))
+    expect(() => computeEntityAccountLeafDigest({ ...leaf, pendingFrame: {}, mempool: [] }))
       .toThrow('ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:mempool');
   });
 
