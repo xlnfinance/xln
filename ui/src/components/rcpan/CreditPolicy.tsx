@@ -155,6 +155,8 @@ export function CreditPolicy({
           relayUrlFor(resolveSiteBase()),
           counterpartyId,
           expectedJurisdictionRef,
+          adapter,
+          entityId,
         )
       : undefined;
     if (refresh && !observedQuotes) throw new Error('No market quotes. Limits unchanged.');

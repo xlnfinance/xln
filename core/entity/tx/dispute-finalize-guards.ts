@@ -239,9 +239,9 @@ const dropRefusedOpsFromBatch = (
   state: EntityState,
   pred: RefusedBatchPredicate,
   droppedDeposits: Deposits,
-  requireObservedOnChain = false,
+  preserveUnconfirmedCounters = false,
 ): number => {
-  const expiredCounters = scrubExpiredCounterDisputes(batch, state, requireObservedOnChain);
+  const expiredCounters = scrubExpiredCounterDisputes(batch, state, preserveUnconfirmedCounters);
   const { collateralToReserve, settlements, reserveToCollateral } = batch;
   batch.collateralToReserve = collateralToReserve.filter(op => pred.settles(op.counterparty.toLowerCase(), op.nonce));
   batch.settlements = settlements.filter(op => pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce));
@@ -289,8 +289,10 @@ export const scrubRefusedSentBatch = (
   jBatchState: NonNullable<EntityState['jBatchState']>,
 ): number => {
   const sent = jBatchState.sentBatch;
-  if (!sent || sent.terminalFailure) return 0;
-  const pred = makeRefusedBatchPredicate(state, true);
+  // Only a chain refusal can supersede a sent batch. Its replacement must
+  // respect local disputes too, while preserving unconfirmed counters.
+  if (!sent || !hasRefusedSentBatchOps(state, jBatchState)) return 0;
+  const pred = makeRefusedBatchPredicate(state);
   const droppedDeposits: Deposits = [];
   const remainingBatch = cloneJBatch(sent.batch);
   const droppedNonDeposits = dropRefusedOpsFromBatch(remainingBatch, state, pred, droppedDeposits, true);

@@ -594,6 +594,59 @@ describe('USD creditor credit policy', () => {
       .toContain('ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED');
   });
 
+  test('RIGHT repeats a lost credit refusal while its own proposal is pending', async () => {
+    const env = createEmptyEnv('credit-policy-collision');
+    installProofJurisdiction(env);
+    const propose = async (from: string, to: string, amount: bigint) => {
+      const account = makeAccount(from, [makeDelta(1, {
+        leftCreditLimit: 200n * ONE_USDC,
+        rightCreditLimit: 200n * ONE_USDC,
+      })]);
+      account.mempool = [{
+        type: 'direct_payment',
+        data: { tokenId: 1, amount, route: [to], fromEntityId: from, toEntityId: to, deliveryMode: 'direct' },
+      }];
+      const result = await proposeAccountFrame(createAccountConsensusContext(env), account, 2_000, 0);
+      expect(result.outcome).toBe('proposed');
+      return account;
+    };
+    const left = await propose(LEFT, RIGHT, 60n * ONE_USDC);
+    const right = await propose(RIGHT, LEFT, ONE_USDC);
+    const pending = right.pendingFrame?.stateHash;
+    const sent = left.pendingAccountInput;
+    if (sent?.kind !== 'ack_frame' || !sent.proposal.disputeHanko) throw new Error('EXPECTED_SIGNED_PROPOSAL');
+    const inbound: AccountInput = {
+      ...sent,
+      proposal: {
+        ...sent.proposal,
+        frameHanko: HANKO,
+        disputeHanko: { ...sent.proposal.disputeHanko, hanko: HANKO },
+      },
+    };
+    const state = makeEntityState(RIGHT, forkAccountReplicaShell(right), {
+      timestamp: 2_000,
+      policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
+    });
+    const ctx = {
+      ...createAccountConsensusContext(env, undefined, state),
+      verifyHanko: async () => ({ valid: true, entityId: LEFT }),
+    };
+    const receive = async () => {
+      const result = await applyAccountInput(ctx, right, inbound, {
+        entityTimestamp: 2_000, finalizedJHeight: 0, owningEntityIsHub: true, verifyHanko: ctx.verifyHanko,
+      });
+      if (!result.ok || result.response?.kind !== 'dispute') throw new Error('EXPECTED_CREDIT_REFUSAL');
+      return result.response.disputeHanko;
+    };
+    const refusal = await receive();
+    expect(refusal.proofNonce).toBe(sent.proposal.disputeHanko.proofNonce + 1);
+    const next = right.proofHeader.nextProofNonce;
+    expect(await receive()).toEqual(refusal);
+    expect(right.proofHeader.nextProofNonce).toBe(next);
+    expect(right.pendingFrame?.stateHash).toBe(pending);
+    expect(right.currentHeight).toBe(1);
+  });
+
   test('rejects inbound ACK without disputing when peer frame breaches local USD ceiling', async () => {
     const env = createEmptyEnv('credit-policy-inbound');
     installProofJurisdiction(env);
@@ -2106,5 +2159,11 @@ describe('USD creditor credit policy', () => {
     expect(fpA).toMatch(/^v1\|usd=50000000000\|age=\|fee=\|ts=1000\|caps=\|quotes=0x[0-9a-f]{64}$/);
     expect(fpA).toBe(fpB);
     expect(fpA).not.toBe(fpC);
+
+    const revision = (orderId: string, ownerId: string) => formatCreditorPolicyFingerprint(makeRecord([
+      { orderId, ownerId, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
+    ]));
+    expect(revision('desk,west', owner)).not.toBe(revision('desk', `west,${owner}`));
+    expect(revision('desk,west', owner)).not.toBe(revision('desk%2Cwest', owner));
   });
 });

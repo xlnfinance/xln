@@ -10,7 +10,7 @@
   import { asTokenId } from '@xln/core/protocol/units';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '../../../stores/errorLogStore';
-  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
+  import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
   import {
     getHubOpeningCredit,
     getNonOperatorHubOpeningCredit,
@@ -170,6 +170,8 @@
         resolveRelayUrls()[0],
         hubId,
         entityJurisdiction,
+        getRuntimeControllerAdapter(),
+        sourceEntityId,
       );
 
       if (lifetime.signal.aborted || discoveryKey !== hubDiscoveryProjection.discoveryKey) return;

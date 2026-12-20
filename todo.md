@@ -2,6 +2,8 @@
 
 This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roadmap](https://github.com/xlnfinance/xln/blob/main/docs/roadmap.md) for longer-term plans.
 
+[Completed work and verification references](docs/completed-testnet-work.md)
+
 ## Next on main
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
@@ -9,8 +11,6 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
   Match both served wallet builds and the backend to that revision. Retain post-deploy health.
 - [ ] Verify organizations, custody, both wallets, personal payment with an unfinished 2/2 board,
   Mac background receipt, backup recovery and both swap legs on the same candidate.
-- [ ] Plan automatic user transition from testnet to mainnet after network launch, preserving
-  account access and recovery without carrying test balances into real funds.
 
 ## Testnet acceptance
 
@@ -26,10 +26,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Check custody ledger generation and simulated coins first. If still pending, arrange an authorized fresh testnet migration. Preserve signed hub state, check unassigned receipts and fund the maker through test deposits.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
 - [ ] Prove on the public testnet that a lost board seat comes back from its member's brainvault or mnemonic.
-- [ ] A device that accepts an invitation after its board moved past height 0 stays at height 0 while the wallet says "connected": show the real state.
 - [ ] A 2-of-2 board whose follower signed a timeout vote under the old rule waits forever; the new rule never creates that vote. Clear it with the fresh testnet, and decide whether a leader waits a full timeout from when its work arrived.
 - [ ] Re-run all nine profile-limit cases from `flood-limits-wip` on the candidate. Record remaining failures.
-- [ ] Svelte vs React parity matrix & PRO inspector roadmap: [svelte-react-parity.md](docs/ui/svelte-react-parity.md) (keep `frontend/` untouched).
 - [ ] Verify custody identity continuity through an authorized file-based rollout. Use
   `/var/lib/xln/rdb/secrets/custody.seed` without `XLN_MESH_RUNTIME_SEEDS_JSON` in the shell.
   Reinstall `pm2-logrotate` if still required and compare `custody.entityId` in `/api/health` before and after.

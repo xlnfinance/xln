@@ -16,6 +16,7 @@ import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-co
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
 import { generateLazyEntityId } from '../../entity/factory';
+import { createStructuredLogger } from '../../support/logger';
 import { prepareSignedBatch } from '../../hanko/batch';
 import { createEmptyBatch } from '../../jurisdiction/machine/batch';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
@@ -1049,6 +1050,7 @@ type SweepContractFactory = NonNullable<WatchtowerSweepOptions['contractFactory'
 
 type WatchtowerSweepContext = {
   store: WatchtowerStore;
+  revealAppointments: readonly LastResortTowerAppointment[];
   towerWallet: Wallet;
   txWaitTimeoutMs: number;
   rpcTimeoutMs: number;
@@ -1159,13 +1161,17 @@ type RevealReceiptCandidate = {
   isCurrentAppointment: boolean;
 };
 
+type PendingBatches = Map<bigint, Set<string>>;
+
 type InFlightPaymentReveals = {
   directPendingHashlocks: Set<string>;
-  inFlightByNonce: Map<bigint, Set<string>>;
+  batchesByEntity: Map<string, PendingBatches>;
   unparsedInFlightBatches: number;
+  batchNonceUncertain: boolean;
 };
 
 const IN_FLIGHT_PROBE_CHUNK_SIZE = 16;
+const revealLog = createStructuredLogger('watchtower.reveal');
 
 const parseReceiptHashlocks = (payloadDigest: string | undefined): string[] =>
   (payloadDigest?.toLowerCase().split(',') ?? [])
@@ -1177,22 +1183,16 @@ const collectInFlightRevealCandidates = async (
   appointment: LastResortTowerAppointment,
   chainId: number,
   depositoryAddress: string,
-  includeDepositoryPeers: boolean,
+  directHashlocks?: ReadonlySet<string>,
 ): Promise<RevealReceiptCandidate[]> => {
   const matchingAppointments = new Map<string, LastResortTowerAppointment>([
     [appointment.lookupKey, appointment],
   ]);
-  if (includeDepositoryPeers) {
-    const normalizedDepository = depositoryAddress.toLowerCase();
-    for (const candidate of await context.store.listLatestLastResortAppointments()) {
-      const watch = candidate.lastResortPayload?.watch;
-      if (
-        candidate.towerMode === 'delayed_last_resort'
-        && watch?.chainId === chainId
-        && watch.depositoryAddress?.toLowerCase() === normalizedDepository
-      ) {
-        matchingAppointments.set(candidate.lookupKey, candidate);
-      }
+  const normalizedDepository = depositoryAddress.toLowerCase();
+  for (const candidate of context.revealAppointments) {
+    const watch = candidate.lastResortPayload.watch;
+    if (watch?.chainId === chainId && watch.depositoryAddress?.toLowerCase() === normalizedDepository) {
+      matchingAppointments.set(candidate.lookupKey, candidate);
     }
   }
   const seenTxHashes = new Set<string>();
@@ -1208,6 +1208,10 @@ const collectInFlightRevealCandidates = async (
         || typeof entry.txHash !== 'string'
         || !entry.txHash.startsWith('0x')
       ) continue;
+      // Direct sends only need peers with the same hashlock. Batches also
+      // need unrelated transactions that may reserve the next Entity nonce.
+      if (directHashlocks && !isCurrentAppointment &&
+        !parseReceiptHashlocks(entry.payloadDigest).some(hash => directHashlocks.has(hash))) continue;
       const txKey = entry.txHash.toLowerCase();
       if (seenTxHashes.has(txKey)) continue;
       seenTxHashes.add(txKey);
@@ -1240,7 +1244,6 @@ const probeInFlightRevealTx = async (
 const recordInFlightRevealTx = (
   result: InFlightPaymentReveals,
   appointment: LastResortTowerAppointment,
-  normalizedTowerEntity: string,
   hasDirectSecretReveal: boolean,
   candidate: RevealReceiptCandidate,
   pending: unknown,
@@ -1265,10 +1268,12 @@ const recordInFlightRevealTx = (
       parsedName = undefined;
     }
   }
-  if (parsedName === 'processBatch' && parsedBatchEntity === normalizedTowerEntity && parsedBatchNonce !== undefined) {
-    const nonceSet = result.inFlightByNonce.get(parsedBatchNonce) ?? new Set<string>();
+  if (parsedName === 'processBatch' && parsedBatchEntity !== undefined && parsedBatchNonce !== undefined) {
+    const batches = result.batchesByEntity.get(parsedBatchEntity) ?? new Map<bigint, Set<string>>();
+    const nonceSet = batches.get(parsedBatchNonce) ?? new Set<string>();
     for (const hashlock of hashlocks) nonceSet.add(hashlock);
-    result.inFlightByNonce.set(parsedBatchNonce, nonceSet);
+    batches.set(parsedBatchNonce, nonceSet);
+    result.batchesByEntity.set(parsedBatchEntity, batches);
     return;
   }
   const matchesCurrent =
@@ -1276,12 +1281,12 @@ const recordInFlightRevealTx = (
     && entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence
     && entry.triggerHint === appointment.lastResortPayload.triggerHint;
   if (parsedName === 'revealSecret') {
-    if (matchesCurrent) {
-      for (const hashlock of hashlocks) result.directPendingHashlocks.add(hashlock);
-    }
+    // The Depository records one timestamp per hashlock across all Accounts.
+    for (const hashlock of hashlocks) result.directPendingHashlocks.add(hashlock);
     return;
   }
-  if (parsedName === undefined && matchesCurrent && !entry.payloadDigest?.includes(',') && hasDirectSecretReveal) {
+  if (parsedName !== undefined) return;
+  if (!entry.payloadDigest?.includes(',') && hasDirectSecretReveal) {
     for (const hashlock of hashlocks) result.directPendingHashlocks.add(hashlock);
   } else if (entry.payloadDigest?.includes(',') || !hasDirectSecretReveal) {
     result.unparsedInFlightBatches += 1;
@@ -1297,14 +1302,14 @@ const getInFlightPaymentReveals = async (
   appointment: LastResortTowerAppointment,
   chainId: number,
   depositoryAddress: string,
-  towerEntity: string,
   hasDirectSecretReveal: boolean,
-  options?: { includeDepositoryPeers?: boolean },
+  directHashlocks?: ReadonlySet<string>,
 ): Promise<InFlightPaymentReveals> => {
   const result: InFlightPaymentReveals = {
     directPendingHashlocks: new Set<string>(),
-    inFlightByNonce: new Map<bigint, Set<string>>(),
+    batchesByEntity: new Map(),
     unparsedInFlightBatches: 0,
+    batchNonceUncertain: false,
   };
   const sender = provider as WatchtowerRpcSender;
   if (typeof sender.send !== 'function') return result;
@@ -1314,18 +1319,26 @@ const getInFlightPaymentReveals = async (
     appointment,
     chainId,
     depositoryAddress,
-    options?.includeDepositoryPeers ?? true,
+    directHashlocks,
   );
-  const normalizedTowerEntity = towerEntity.toLowerCase();
   for (let i = 0; i < candidates.length; i += IN_FLIGHT_PROBE_CHUNK_SIZE) {
     const chunk = candidates.slice(i, i + IN_FLIGHT_PROBE_CHUNK_SIZE);
-    const probed = await Promise.all(chunk.map(candidate => probeInFlightRevealTx(context, requiredSender, candidate)));
+    const probed = await Promise.all(chunk.map(async candidate => {
+      try {
+        return await probeInFlightRevealTx(context, requiredSender, candidate);
+      } catch (error) {
+        if (candidate.isCurrentAppointment || !hasDirectSecretReveal) throw error;
+        // Keep the other successful probes, but never guess the batch nonce.
+        result.batchNonceUncertain = true;
+        revealLog.warn('peer_probe_failed', { chainId, txHash: candidate.txHash });
+        return null;
+      }
+    }));
     for (const item of probed) {
       if (!item) continue;
       recordInFlightRevealTx(
         result,
         appointment,
-        normalizedTowerEntity,
         hasDirectSecretReveal,
         item.candidate,
         item.pending,
@@ -1872,24 +1885,49 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   }
   if (unrevealed.length === 0) return false;
   const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
-  const includeDepositoryPeers = Boolean(entityNonces && processBatch) && (unrevealed.length > 1 || !revealSecret);
+  const needsBatchNonce = Boolean(entityNonces && processBatch) && (unrevealed.length > 1 || !revealSecret);
   const inFlight = await getInFlightPaymentReveals(
-    context, provider, appointment, remedy.chainId, remedy.depositoryAddress, towerEntity,
-    Boolean(revealSecret), { includeDepositoryPeers },
+    context, provider, appointment, remedy.chainId, remedy.depositoryAddress,
+    Boolean(revealSecret), needsBatchNonce ? undefined : new Set(unrevealed.map(item => item.hashlock)),
   );
   const coveredInFlightHashlocks = new Set<string>(inFlight.directPendingHashlocks);
   let nextNonce: bigint | undefined;
-  if (entityNonces && (includeDepositoryPeers || inFlight.inFlightByNonce.size > 0)) {
-    const onChainNonce = BigInt(await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs));
-    nextNonce = onChainNonce + 1n;
-    while (inFlight.inFlightByNonce.has(nextNonce)) {
-      for (const h of inFlight.inFlightByNonce.get(nextNonce) ?? []) coveredInFlightHashlocks.add(h);
-      nextNonce += 1n;
+  if (entityNonces) {
+    // A pending reveal covers the same hashlock across Accounts, but a batch
+    // after a gap cannot execute. Check continuity on its own Entity only.
+    const coverContiguous = async (entity: string, batches?: PendingBatches): Promise<bigint> => {
+      const nonce = await withWatchtowerRpcTimeout(entityNonces(entity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
+      let next = BigInt(nonce) + 1n;
+      while (batches?.has(next)) {
+        for (const hash of batches.get(next) ?? []) coveredInFlightHashlocks.add(hash);
+        next += 1n;
+      }
+      return next;
+    };
+    const active = towerEntity.toLowerCase();
+    const own = inFlight.batchesByEntity.get(active);
+    if ((needsBatchNonce && !inFlight.batchNonceUncertain) || own) {
+      nextNonce = await coverContiguous(towerEntity, own);
+    }
+    const foreign = [...inFlight.batchesByEntity].filter(([entity, batches]) =>
+      entity !== active && [...batches.values()].some(hashes => unrevealed.some(item =>
+        !coveredInFlightHashlocks.has(item.hashlock) && hashes.has(item.hashlock)
+      ))
+    );
+    for (let i = 0; i < foreign.length; i += IN_FLIGHT_PROBE_CHUNK_SIZE) {
+      await Promise.all(foreign.slice(i, i + IN_FLIGHT_PROBE_CHUNK_SIZE).map(async ([entity, batches]) => {
+        try {
+          await coverContiguous(entity, batches);
+        } catch {
+          // An unverifiable peer batch must not suppress this tower's reveal.
+          revealLog.warn('peer_nonce_read_failed', { chainId: remedy.chainId, entity });
+        }
+      }));
     }
   }
   const pendingUnrevealed = unrevealed.filter(item => !coveredInFlightHashlocks.has(item.hashlock));
   if (pendingUnrevealed.length === 0) return false;
-  const useProcessBatch = Boolean(entityNonces && processBatch) && (pendingUnrevealed.length > 1 || !revealSecret);
+  const useProcessBatch = needsBatchNonce && !inFlight.batchNonceUncertain && (pendingUnrevealed.length > 1 || !revealSecret);
   if (revealSecret && !useProcessBatch) return broadcastDirectReveals(opened, revealSecret, pendingUnrevealed);
   if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   const resolvedNextNonce = nextNonce ?? (
@@ -2153,8 +2191,9 @@ export const runWatchtowerSweep = async (
   const txSendTimeoutMs = options?.rpcTimeoutMs !== undefined
     ? rpcTimeoutMs
     : WATCHTOWER_TX_SEND_TIMEOUT_MS;
-  const lastResortAppointments = (await store.listLatestLastResortAppointments())
-    .filter((appointment) => appointment.towerMode === 'delayed_last_resort')
+  const revealAppointments = (await store.listLatestLastResortAppointments())
+    .filter((appointment) => appointment.towerMode === 'delayed_last_resort');
+  const lastResortAppointments = revealAppointments
     .filter((appointment) => !options?.lookupKey || appointment.lookupKey === options.lookupKey);
 
   let submitted = 0;
@@ -2182,6 +2221,7 @@ export const runWatchtowerSweep = async (
   const contractFactory = options?.contractFactory ?? defaultContractFactory;
   const context: WatchtowerSweepContext = {
     store,
+    revealAppointments,
     towerWallet,
     txWaitTimeoutMs,
     rpcTimeoutMs,

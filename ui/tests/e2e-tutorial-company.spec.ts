@@ -271,7 +271,13 @@ async function connectDevice(page: Page, phone: Page, entityId: string, name: st
   await expect(review).toContainText(name, { timeout: 15_000 });
   await expect(review).toContainText('Required voting weight · 2');
   await review.getByTestId('board-device-join').click();
-  await expect(review).toContainText('This device is connected');
+  // The personal wallet is still active. Read this board’s local height even if it is still zero.
+  const status = review.getByTestId('board-device-status');
+  await expect(status).toHaveText(/^Invitation accepted · Local board height [0-9]+$/);
+  await expect.poll(async () => {
+    const local = await boardHead(phone, entityId);
+    return local && (await status.textContent()) === `Invitation accepted · Local board height ${local.height}`;
+  }).toBe(true);
   await expect(review).toContainText('Save a new encrypted wallet backup');
   await review.getByTestId('board-device-open').click();
   expect((await readWalletIdentity(phone)).entityId).toBe(entityId);

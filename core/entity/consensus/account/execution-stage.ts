@@ -256,6 +256,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private frameFinished = false;
   private frameOutboundPrepared = false;
   private frameBooksExecuted = false;
+  private frameStartAccounts?: AccountAuthorityFrameBeginRequest['accounts'];
   private inboundRequests: AccountAuthorityInboundBatchRequest[] = [];
   private inboundPreStates: AccountAuthorityInboundPreState[] = [];
   private inboundResults: HandleAccountInputResult[] = [];
@@ -356,6 +357,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     // head, not a third Account phase. Rust reconciles its held path-copy
     // candidate from expectedAccountsRoot before applying this batch.
     this.resetFrameQueues();
+    this.frameStartAccounts = request.accounts;
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
     this.inboundRequests = inboundArrivals(request.entityTxs).flatMap(arrival => {
@@ -705,19 +707,13 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   hasPreStage1OutboundLock(accountId: string, hashlock: string, iAmLeft: boolean): boolean {
     const normalizedAccount = toEntityId(accountId);
     const key = hashlock.toLowerCase();
-    let checkedInitialPreState = false;
+    // A settlement can remove a lock even when the peer sent no AccountInput.
+    let initialLocks: AccountAuthorityInboundPreState['locks'] | undefined =
+      this.frameStartAccounts?.get(normalizedAccount)?.state.locks;
     for (let i = 0; i < this.inboundRequests.length; i += 1) {
       const expected = this.inboundRequests[i];
       if (!expected || expected.accountId !== normalizedAccount) continue;
-      const preState = this.inboundPreStates[i];
-      if (!checkedInitialPreState && preState) {
-        checkedInitialPreState = true;
-        const direct = preState.locks.get(key) ?? preState.locks.get(hashlock);
-        if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
-        for (const lock of preState.locks.values()) {
-          if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
-        }
-      }
+      initialLocks ??= this.inboundPreStates[i]?.locks;
       const materialized = this.inboundResults[i];
       if (materialized) {
         if (materialized.committedFrames?.some(cf =>
@@ -728,9 +724,16 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         )) return true;
         if (
           materialized.ok
+          && (expected.account.state.leftEntity === this.ownerEntityId) === iAmLeft
           && materialized.failedHtlcLocks?.some(f => f.hashlock.toLowerCase() === key)
         ) return true;
       }
+    }
+    if (!initialLocks) return false;
+    const direct = initialLocks.get(key) ?? initialLocks.get(hashlock);
+    if (direct?.senderIsLeft === iAmLeft) return true;
+    for (const lock of initialLocks.values()) {
+      if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
     }
     return false;
   }

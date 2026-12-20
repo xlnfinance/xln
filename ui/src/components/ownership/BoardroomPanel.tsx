@@ -11,9 +11,11 @@ import {
 } from '../../runtime/financial/boardroom';
 import { shortId } from '../../runtime/format';
 import { ConnectDevices } from './BoardConsent';
+import { boardDeviceStatus } from '../wallet-screen';
 import { BoardDraftEditor } from './BoardDraftEditor';
 
 type BoardCoreView = {
+	height: number;
 	config: ConsensusConfig;
 	proposals: Map<string, Proposal>;
 };
@@ -60,6 +62,8 @@ export function BoardroomPanel({
 		: 0n;
 	const isDirector = myWeight > 0n;
 	const otherSeats = (config?.validators ?? []).map(normalize).filter(seat => seat !== me);
+	const creator = normalize(config?.validators[0] ?? '') === me;
+	const pending = !boardReady && otherSeats.length > 0 ? boardDeviceStatus(core?.height, creator) : null;
 	const totalWeight = config
 		? config.validators.reduce((sum, v) => sum + (config.shares[v] ?? config.shares[normalize(v)] ?? 0n), 0n)
 		: 0n;
@@ -101,9 +105,9 @@ export function BoardroomPanel({
 			) : !boardReady ? (
 				<>
 					<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
-						{otherSeats.length > 0 ? 'Waiting for quorum. The board starts once the required signers are online together. Keep this entity unfunded until then.' : 'Syncing registered board in Jurisdiction. Governance actions unlock once board certification commits.'}
+						{pending ? `${pending.title}. ${pending.note}` : 'Syncing registered board in Jurisdiction. Governance actions unlock once board certification commits.'}
 					</p>
-					{otherSeats.length > 0 && normalize(config?.validators[0] ?? '') === me ? <ConnectDevices entityId={entityId} seats={otherSeats} /> : null}
+					{pending && creator ? <ConnectDevices entityId={entityId} seats={otherSeats} /> : null}
 				</>
 			) : (
 				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 10 }}>

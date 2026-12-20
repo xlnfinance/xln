@@ -966,7 +966,18 @@ pub fn apply_incoming_frame_after_precheck(
             None => policy.transition_error(account.replica(), &candidate)?,
         }
     {
-        let can_refuse = !unproven
+        // RIGHT may have sent a refusal at n+1 while keeping its pending
+        // frame. Repeat that answer only if LEFT still outranks that frame.
+        let repeats_refusal = unproven
+            && dispute.as_ref().is_some_and(|proof| {
+                proof.nonce.checked_add(1) == Some(own_rank.0)
+                    && own_rank.1 == proof.proposer_is_left
+                    && account
+                        .pending()
+                        .and_then(|pending| pending.proposal_dispute())
+                        .is_some_and(|pending| proof.rank() > pending.rank())
+            });
+        let can_refuse = (!unproven || repeats_refusal)
             && account.current_height() > 0
             && !has_signed_settlement(account)?
             && expected_proof_body_hash.is_some()

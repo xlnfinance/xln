@@ -14,7 +14,7 @@ import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet, type WalletView } from '../runtime/views';
 import { Logo } from './Logo';
-import { walletScreen } from './wallet-screen';
+import { boardDeviceStatus, walletScreen } from './wallet-screen';
 import { EntitySwitcher } from './EntitySwitcher';
 import { isNumbered } from '../runtime/financial/ownership';
 import { ShellSwitcher } from './ShellSwitcher';
@@ -88,6 +88,8 @@ export function Shell({ children, layout: Layout }: {
   );
   const pendingBoard = boardReady && isNumbered(wallet.entityId) && (config?.validators.length ?? 0) > 1 && !board?.height;
   const screen = walletScreen(pathname, boardReady, pendingBoard, assets.ready);
+  const creator = Boolean(wallet.signerId) && config?.validators?.[0]?.toLowerCase() === wallet.signerId;
+  const pending = pendingBoard ? boardDeviceStatus(board?.height, creator) : null;
   const showContent = screen !== 'loading';
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
@@ -114,13 +116,13 @@ export function Shell({ children, layout: Layout }: {
       {/* Preserve a flow's draft during refresh/entity changes without showing
           stale balances or allowing commands before the new snapshot is ready. */}
       <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
-        {screen === 'quorum' ? (
+        {screen === 'quorum' && pending ? (
           <section className="screen" data-testid="quorum-pending">
-            <EntitySwitcher name={wallet.name} status="Waiting for quorum" />
+            <EntitySwitcher name={wallet.name} status={pending.title} />
             <div className="card">
-              <h2>Waiting for quorum</h2>
-              <p>The board starts once the required signers are online together. Payments, deposits and receiving open after that.</p>
-              <Link className="btn" to="/ownership">Connect devices</Link>
+              <h2>{pending.title}</h2>
+              <p>{pending.note}</p>
+              <Link className="btn" to="/ownership">{creator ? 'Connect devices' : 'View governance'}</Link>
             </div>
           </section>
         ) : contentMounted || showContent ? children : null}

@@ -1,0 +1,35 @@
+# Completed testnet work · 20 December 2026
+
+This record covers implemented changes and their focused checks. Public promotion is tracked in the [release checklist](../todo.md). Test results from earlier candidates cover only those revisions.
+
+## Account credit and payments
+
+| Outcome | Evidence |
+|---|---|
+| An account can apply a shared USD ceiling together with stricter token limits. A reduced ceiling prevents new borrowing while repayment remains possible. | [USD policy tests](../core/__tests__/account/credit-policy/usd-credit-policy.test.ts) |
+| Both user orientations repay after a refused proposal. Repeated delivery does not apply repayment twice. | [TypeScript](../core/__tests__/entity/account/refused-frame.test.ts) and [Rust](../rscore/crates/engine/tests/account_consensus/refused_frame.rs). The RC8 Studio run covered four cases per implementation. TypeScript reloaded documents. Rust restarted both processes in two cases. |
+| An outstanding proposal can coexist with a repeated credit refusal. The second response leaves the pending proposal and proof counter intact. | The simultaneous-proposal tests in both policy suites above |
+| The UI derives the default asset selection and the opening command from the same numeric amount. Decimal padding no longer changes the selection. | [Opening logic](../ui/src/runtime/financial/hub-opening.ts) and [three-hub browser scenario](../tests/e2e/product/e2e-user-journey.spec.ts) at widths 1280 and 390 |
+| A relay quote uses the selected creditor's registered token precision. An unverified pair cannot borrow another network's decimals. | [Quote selection](../frontend/src/lib/components/Trading/observed-quote-books.ts) and [onboarding cases](../tests/frontend/onboarding/hub-discovery-profile.test.ts) |
+| Distinct order identifiers containing delimiters produce distinct policy revisions in both engines. | [TypeScript](../core/account/credit-policy/evaluate.ts) and [Rust](../rscore/crates/entity-kernel/src/account/credit_policy.rs) |
+| A bounded route search can return a capacity-checked path when equal-cost prefixes consume the forward search budget. | [TypeScript pathfinder](../core/pathfinding/pathfinding.ts) and [Rust projection](../rscore/crates/runtime/src/projection/payment_routes/mod.rs) |
+
+## Recovery and delivery
+
+| Outcome | Evidence |
+|---|---|
+| Processing one checkpoint barrier keeps a second reference to that same barrier queued. | [Frame preparation](../core/runtime/frame/lifecycle/prepare.ts) |
+| A missing historical midpoint does not consume the search path to a recently created observer. Earlier retained snapshots remain reachable across long gaps. | [Reserve accounting cases](../custody/tests/journal/reserve-auto-accounting.test.ts) include both ends of sparse histories. These fixtures measure lookup behavior, not database latency. |
+| A replacement batch excludes disputed deposits and releases their submitted markers. Only an observed refusal can supersede the sent batch. | [TypeScript](../core/entity/tx/dispute-finalize-guards.ts) and [Rust](../rscore/crates/entity-kernel/src/j_batch/scrub.rs) |
+| The watchtower bounds scheduling delay when a lookup stalls. It checks outstanding reveals and avoids guessing a batch nonce after a failed peer lookup. | [Timer tests](../core/__tests__/security/watchtower/watchtower-sweep-health.test.ts) and [delivery tests](../core/__tests__/security/watchtower/watchtower-last-resort.test.ts) |
+| Board refresh rejects contradictory hashes for the same dispute nonce while retaining support for valid post-refusal acknowledgments at different nonces. | [Board refresh cases](../core/__tests__/security/authority/board-rotation-account-hanko-refresh.test.ts) |
+| Gas coverage tracks the actual direct reveal sender. Runtime cadence checks wait for the commit and loop drain before checking its timing. | [Send-site inventory](../core/__tests__/jurisdiction/rpc/gas/gas-cap-send-sites.test.ts) and [runtime timing](../core/__tests__/runtime/ingress/runtime-ingress-timestamp.test.ts) |
+
+## Board invitations
+
+A second device now displays the invited board’s local height, including zero, while the personal wallet is still active. The [two-device browser test](../ui/tests/e2e-tutorial-company.spec.ts) compares that label with the local replica before opening the board. The Studio run passed in 55.5 seconds. The label alone makes no claim about peer synchronization.
+
+## Planning deliverables
+
+- [Wallet transition after network launch](deployment/wallet-transition.md) covers access, recovery, separation of test balances, explicit transaction approval and reversal. It changes no stored data.
+- [Wallet parity matrix and inspector roadmap](ui/svelte-react-parity.md) documents remaining product differences.

@@ -420,8 +420,20 @@ const evaluateIncomingLocalCreditorPolicy = (
       nonce: Number(account.currentDisputeProofNonce ?? 0),
       proposerIsLeft: account.currentDisputeProofProposerIsLeft,
     }));
+  // RIGHT keeps its pending frame after signing a refusal at n+1. On
+  // redelivery LEFT must still outrank the original pending proposal.
+  const pendingProof = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  const repeatsRefusal = unprovenCollision
+    && pendingProof !== undefined
+    && validatedCounterpartyDisputeHanko !== undefined
+    && account.currentDisputeProofNonce === validatedCounterpartyDisputeHanko.nonce + 1
+    && account.currentDisputeProofProposerIsLeft === validatedCounterpartyDisputeHanko.proposerIsLeft
+    && beatsDisputeProof(validatedCounterpartyDisputeHanko, {
+      nonce: pendingProof.proofNonce,
+      proposerIsLeft: pendingProof.proposerIsLeft,
+    });
   const canRefuseCreditFrame =
-    !unprovenCollision
+    (!unprovenCollision || repeatsRefusal)
     && account.currentHeight > 0
     && !hasSignedSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined

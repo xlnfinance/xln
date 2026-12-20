@@ -1,6 +1,16 @@
 import { expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { boardDeviceStatus } from './wallet-screen';
+
+test('an invitation never implies the device has caught up to the board', () => {
+  expect(boardDeviceStatus(undefined).title).toBe('Waiting for the local board record');
+  const pending = boardDeviceStatus(0);
+  expect(pending.title).toBe('Local board height 0');
+  expect(pending.note).toContain('no signed board frames');
+  expect(boardDeviceStatus(0, true).title).toBe('Waiting for quorum');
+  expect(boardDeviceStatus(7).title).toBe('Local board height 7');
+});
 
 test('keys, backup and the RPC setting stay reachable before any balance is read', async () => {
   const g = globalThis as Record<string, unknown>;

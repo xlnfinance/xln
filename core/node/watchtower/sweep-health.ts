@@ -68,10 +68,13 @@ type IntervalSweepOptions = {
 
 const SWEEP_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const MIN_SWEEP_INTERVAL_MS = 250;
-const RESOLVE_DELAY_TIMEOUT_MS = 1_000;
+// Appointment windows are positive whole seconds. When their length is
+// unknown, schedule for half the shortest valid window.
+const UNKNOWN_WINDOW_DELAY_MS = 500;
+const WINDOW_LOOKUP_TIMEOUT_MS = 1_000;
 
 /**
- * Guarantees at least two sweep attempts inside the shortest active
+ * Targets two sweep attempts inside the shortest active
  * `lastResortWindowSeconds` while leaving the configured ceiling unchanged
  * whenever every window is >= 2 * intervalMs.
  */
@@ -94,6 +97,22 @@ export const disabledIntervalSweep = (intervalMs: number): IntervalSweep => ({
   close: () => {},
 });
 
+type WindowLookup = { stale: boolean; release?: () => void };
+
+async function waitForWindow(current: WindowLookup, done: Promise<void>, waitMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    done,
+    new Promise<void>(resolve => {
+      current.release = resolve;
+      timer = setTimeout(resolve, waitMs);
+      timer.unref?.();
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  delete current.release;
+}
+
 /** Timer chain: the next tick is scheduled only after this one finished. */
 export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep => {
   const { events, log } = options;
@@ -103,26 +122,35 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   let nextPruneAt = Date.now() + SWEEP_PRUNE_INTERVAL_MS;
   const health = createSweepHealthTracker();
 
-  const resolveNextDelayMs = async (): Promise<number> => {
+  // Only the first waiter subscribes to a store read. A permanently pending
+  // read must not retain a new Promise.race handler on every sweep.
+  let pendingRearmFireAt = Infinity;
+  let lookup: WindowLookup | undefined;
+  let lastDelayMs: number | undefined;
+  const unknownWindowMs = Math.min(options.intervalMs, UNKNOWN_WINDOW_DELAY_MS);
+
+  const resolveNextDelayMs = async (from: number): Promise<number> => {
     const resolveDelayMs = options.resolveDelayMs;
     if (!resolveDelayMs) return options.intervalMs;
-    const timeoutMs = Math.min(options.intervalMs, RESOLVE_DELAY_TIMEOUT_MS);
-    let delayTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const candidate = await Promise.race([
-        Promise.resolve().then(() => resolveDelayMs()),
-        new Promise<number>(resolve => {
-          delayTimer = setTimeout(() => resolve(options.intervalMs), timeoutMs);
-          delayTimer.unref?.();
-        }),
-      ]);
-      if (!Number.isFinite(candidate)) return options.intervalMs;
-      return Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(options.intervalMs, Math.floor(candidate)));
-    } catch {
-      return options.intervalMs;
-    } finally {
-      if (delayTimer !== undefined) clearTimeout(delayTimer);
-    }
+    const cadenceLimitMs = lastDelayMs ?? unknownWindowMs;
+    if (lookup) return cadenceLimitMs;
+
+    const current: WindowLookup = { stale: false };
+    lookup = current;
+    const done = Promise.resolve().then(resolveDelayMs).then(candidate => {
+      if (!closed && !current.stale && Number.isFinite(candidate)) {
+        lastDelayMs = Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(options.intervalMs, Math.floor(candidate)));
+      }
+    }, () => {
+      // Keep the most recent cadence for this set of appointments.
+    }).finally(() => { lookup = undefined; });
+
+    // A slow successful read can inform the next sweep even after we stop
+    // waiting. Never spend more than the remaining sweep budget on this read.
+    const target = Math.min(from + cadenceLimitMs, pendingRearmFireAt);
+    const waitMs = Math.min(WINDOW_LOOKUP_TIMEOUT_MS, target - Date.now());
+    if (waitMs > 0) await waitForWindow(current, done, waitMs);
+    return lastDelayMs ?? unknownWindowMs;
   };
 
   const arm = (delayMs: number): void => {
@@ -155,7 +183,6 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   };
 
   let running = false;
-  let pendingRearmFireAt = Infinity;
 
   const tick = async (): Promise<void> => {
     if (closed || running) return;
@@ -175,7 +202,7 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       log.error(events.failed, { error: message });
     } finally {
       if (!closed) {
-        const cadenceMs = await resolveNextDelayMs();
+        const cadenceMs = await resolveNextDelayMs(sweepStartedAt);
         const now = Date.now();
         const targetFireAt = Math.min(sweepStartedAt + cadenceMs, pendingRearmFireAt);
         pendingRearmFireAt = Infinity;
@@ -193,15 +220,23 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
 
   const rearm = (): void => {
     if (closed || !options.resolveDelayMs) return;
-    void resolveNextDelayMs().then(delayMs => {
+    const requestedAt = Date.now();
+    // An appointment may shorten the window to one second. An older read
+    // cannot establish a safe cadence for this new set of appointments.
+    lastDelayMs = undefined;
+    if (lookup) {
+      lookup.stale = true;
+      lookup.release?.();
+    }
+    void resolveNextDelayMs(requestedAt).then(delayMs => {
       if (closed) return;
-      const targetAt = Date.now() + delayMs;
+      const targetAt = requestedAt + delayMs;
       if (running) {
         pendingRearmFireAt = Math.min(pendingRearmFireAt, targetAt);
         return;
       }
       if (targetAt < nextFireAt) {
-        arm(delayMs);
+        arm(Math.max(0, targetAt - Date.now()));
       }
     });
   };
@@ -215,6 +250,7 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     rearm,
     close: () => {
       closed = true;
+      lookup?.release?.();
       pendingRearmFireAt = Infinity;
       nextFireAt = Infinity;
       if (timer) clearTimeout(timer);

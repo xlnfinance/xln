@@ -143,7 +143,9 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       }
       const disputeConfig = accountDisputeConfig(pair);
       const observedQuotes = verifiedHub
-        ? await fetchRelayObservedQuoteBooks(relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction))
+        ? await fetchRelayObservedQuoteBooks(
+            relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction), adapter, wallet.entityId,
+          )
         : undefined;
       if (
         !mountedRef.current ||

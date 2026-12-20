@@ -14,7 +14,8 @@ import {
   reviewDeviceInvitation,
   type ReviewedBoardInvitation,
 } from '../../runtime/financial/board-devices';
-import { switchActiveEntity } from '../../runtime/entities';
+import { switchActiveEntity, useServedEntities } from '../../runtime/entities';
+import { boardDeviceStatus } from '../wallet-screen';
 import { ErrorText } from '../ErrorText';
 import { ScanSheet } from '../ScanSheet';
 import { CopyId } from '../CopyId';
@@ -171,6 +172,9 @@ export function ConnectDevices({ entityId, seats }: { entityId: string; seats: r
 function JoinDevice({ text }: { text: string }) {
   const [review, setReview] = useState<ReviewedBoardInvitation>();
   const [joined, setJoined] = useState(false);
+  // The personal wallet stays active until the user opens governance.
+  const local = useServedEntities(joined).find(entity => entity.entityId === review?.entityId.toLowerCase());
+  const status = boardDeviceStatus(local?.height);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -208,7 +212,8 @@ function JoinDevice({ text }: { text: string }) {
           <BoardMembers {...review} />
           {joined ? (
             <>
-              <strong role="status">This device is connected</strong>
+              <strong role="status" data-testid="board-device-status">Invitation accepted · {status.title}</strong>
+              <p className="note">{status.note}</p>
               <p className="note">
                 Save a new encrypted wallet backup. Your passphrase alone cannot restore this organization.
               </p>
@@ -216,6 +221,7 @@ function JoinDevice({ text }: { text: string }) {
                 type="button"
                 className="btn primary"
                 data-testid="board-device-open"
+                disabled={!local}
                 onClick={() => switchActiveEntity(review.entityId)}
               >
                 Open governance

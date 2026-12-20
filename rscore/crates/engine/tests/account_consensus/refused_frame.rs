@@ -661,7 +661,7 @@ fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
             }),
         })
     };
-    for user_is_left in [true, false] {
+    for (user_is_left, collision) in [(true, false), (false, false), (true, true)] {
         let (left, right) =
             parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
         let (mut user, mut hub) = if user_is_left {
@@ -676,10 +676,19 @@ fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
         let pay_1 = payment(&user.entity_id, &hub.entity_id, 1);
         let over = propose(&mut user, vec![pay_1], START + 1);
         let over_in = incoming_with_dispute(&over, &user.identity);
+        if collision {
+            let repayment = payment(&hub.entity_id, &user.entity_id, 1);
+            let _ = propose(&mut hub, vec![repayment], START + 1);
+        }
         let proof = refusal(receive(&mut hub, &user, over_in.clone(), START + 1));
         assert_eq!(proof.nonce, over.dispute.as_ref().expect("proof").nonce + 1);
         let again = refusal(receive(&mut hub, &user, over_in, START + 2));
         assert_eq!(again, proof);
+        if collision {
+            assert!(hub.account.pending().is_some());
+            assert_eq!(hub.account.next_proof_nonce(), proof.nonce + 1);
+            continue;
+        }
         let envelope = envelope(&user.account, hub.identity.entity_id());
         let outcome =
             apply_standalone_dispute(&mut user.account, &envelope, CLOCK, proof.clone(), None)

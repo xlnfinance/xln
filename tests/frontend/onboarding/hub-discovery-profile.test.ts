@@ -15,8 +15,9 @@ import {
   hubHasPublishedRuntimeRoute,
   isSameEntityId,
 } from '../../../frontend/src/lib/components/Entity/onboarding/hub-discovery-profile';
-import { observedQuoteBook } from '../../../frontend/src/lib/components/Trading/observed-quote-books';
+import { fetchRelayObservedQuoteBooksByHub, observedQuoteBook } from '../../../frontend/src/lib/components/Trading/observed-quote-books';
 import { getHubOpeningCredit } from '../../../frontend/src/lib/utils/onboarding/onboardingPreferences';
+import { normalizeObservedQuoteBooks } from '../../../core/account/credit-policy';
 import { asTokenId } from '../../../core/protocol/units';
 import { readFileSync } from 'node:fs';
 
@@ -159,6 +160,18 @@ test('hub open-account command builds an explicit RuntimeInput batch', () => {
   ]);
 });
 
+test('all onboarding hubs share a bounded creditor read and skip incomplete context', async () => {
+  const ref = hubDiscoveryJurisdictionKey(JURISDICTION);
+  const hubs = [HUB, `0x${'aa'.repeat(32)}`];
+  let reads = 0;
+  const stalled = { read: <T>() => { reads++; return new Promise<T>(() => {}); } };
+  const result = await fetchRelayObservedQuoteBooksByHub('/relay', hubs, ref, stalled, SOURCE, ['1/2'], 10);
+  expect(reads).toBe(1);
+  expect(result.size).toBe(0);
+  const incomplete = { read: async <T>() => ({ entityId: SOURCE } as T) };
+  expect((await fetchRelayObservedQuoteBooksByHub('/relay', hubs, ref, incomplete, SOURCE)).size).toBe(0);
+});
+
 test('only the selected hub and chain-qualified depository supply opening credit prices', () => {
   const ref = hubDiscoveryJurisdictionKey(JURISDICTION);
   const source = { hubEntityId: HUB, jurisdictionRef: ref };
@@ -167,19 +180,25 @@ test('only the selected hub and chain-qualified depository supply opening credit
     pairId: '1/2', jurisdictionRef: ref, sources: [source], asks: [],
     bids: [{ price: '2500', size: '5', total: '5', quotes: [quote] }],
   };
+  const stable = { asset: 'USDC', tokenId: 1, address: '0x' + '66'.repeat(20) } as const;
+  const weth = { asset: 'WETH', tokenId: 2, address: '0x' + '77'.repeat(20) } as const;
+  const jurisdiction = { ...JURISDICTION, usdReferenceTokens: [stable, weth] };
+  const creditor = { entityId: SOURCE, timestamp: 10, config: { jurisdiction } };
+  const readBook = (book: Parameters<typeof observedQuoteBook>[0], hub: string, stack: string) =>
+    observedQuoteBook(book, hub, stack, creditor);
   for (const other of [
     '', 'stack:' + JURISDICTION.depositoryAddress, ref.replace('31337', '1'), ref.replace('5555', 'aaaa'),
   ]) {
-    expect(observedQuoteBook(snapshot, HUB, other)).toBeUndefined();
-    expect(observedQuoteBook({ ...snapshot, jurisdictionRef: other }, HUB, ref)).toBeUndefined();
-    expect(observedQuoteBook({ ...snapshot, sources: [{ ...source, jurisdictionRef: other }] }, HUB, ref)).toBeUndefined();
+    expect(readBook(snapshot, HUB, other)).toBeUndefined();
+    expect(readBook({ ...snapshot, jurisdictionRef: other }, HUB, ref)).toBeUndefined();
+    expect(readBook({ ...snapshot, sources: [{ ...source, jurisdictionRef: other }] }, HUB, ref)).toBeUndefined();
   }
-  expect(observedQuoteBook(snapshot, SOURCE, ref)).toBeUndefined();
-  expect(observedQuoteBook({ ...snapshot, sources: [source, source] }, HUB, ref)).toBeUndefined();
+  expect(readBook(snapshot, SOURCE, ref)).toBeUndefined();
+  expect(readBook({ ...snapshot, sources: [source, source] }, HUB, ref)).toBeUndefined();
   const debtOrder = { ...quote, ownerId: HUB, orderId: HUB + ':1' };
   const bids = [{ ...snapshot.bids[0]!, quotes: [debtOrder] }];
-  expect(observedQuoteBook({ ...snapshot, bids }, HUB, ref)).toBeUndefined();
-  const book = observedQuoteBook(snapshot, HUB, ref);
+  expect(readBook({ ...snapshot, bids }, HUB, ref)).toBeUndefined();
+  const book = readBook(snapshot, HUB, ref);
   expect(book?.bids).toEqual([{ ...quote, priceTicks: '2500' }]);
   const observedQuotes = { '1/2': book! };
   const opening = buildHubOpenAccountRuntimeInput({
@@ -191,10 +210,10 @@ test('only the selected hub and chain-qualified depository supply opening credit
     data: { counterpartyEntityId: HUB, maxRebalanceFeeBps: 0, observedQuotes },
   });
   // Direct observedQuoteBook boundary checks: invalid/empty hub, mixed-case ref, negative pair, extra keys, dup after #64
-  expect(observedQuoteBook({ ...snapshot, sources: [{ hubEntityId: '', jurisdictionRef: ref }] }, '', ref)).toBeUndefined();
-  expect(observedQuoteBook(snapshot, HUB, ref.toUpperCase())?.pairId).toBe('1/2');
-  expect(observedQuoteBook({ ...snapshot, pairId: '-1/2' }, HUB, ref)).toBeUndefined();
-  expect(observedQuoteBook({
+  expect(readBook({ ...snapshot, sources: [{ hubEntityId: '', jurisdictionRef: ref }] }, '', ref)).toBeUndefined();
+  expect(readBook(snapshot, HUB, ref.toUpperCase())?.pairId).toBe('1/2');
+  expect(readBook({ ...snapshot, pairId: '-1/2' }, HUB, ref)).toBeUndefined();
+  expect(readBook({
     ...snapshot,
     bids: [{ price: '2500', size: '5', total: '5', quotes: [{ ...quote, extraField: 'drop-me' } as never] }],
   }, HUB, ref)?.bids[0]).toEqual({ ...quote, priceTicks: '2500' });
@@ -202,10 +221,33 @@ test('only the selected hub and chain-qualified depository supply opening credit
     ...quote,
     orderId: index === 64 ? `${SOURCE}:0` : `${SOURCE}:${index}`,
   }));
-  expect(observedQuoteBook({
+  expect(readBook({
     ...snapshot,
     bids: [{ price: '2500', size: '65', total: '65', quotes: sixtyFiveWithDup }],
   }, HUB, ref)).toBeUndefined();
+  // Slot 2 may instead be an unverified 8-decimal asset. Never infer 18 from its ID.
+  const unverified = { ...jurisdiction, usdReferenceTokens: [stable] };
+  expect(observedQuoteBook(snapshot, HUB, ref, { ...creditor, config: { jurisdiction: unverified } })).toBeUndefined();
+  const trx = { ...jurisdiction, usdReferenceTokens: [stable, { ...weth, asset: 'TRX' as const }] };
+  expect(observedQuoteBook(snapshot, HUB, ref, { ...creditor, config: { jurisdiction: trx } }))
+    .toMatchObject({ baseTokenDecimals: 6, quoteTokenDecimals: 6 });
+  expect(observedQuoteBook(snapshot, HUB, ref, {
+    ...creditor, config: { jurisdiction: { ...jurisdiction, chainId: 1 } },
+  })).toBeUndefined();
+  // A past frame is not the clock for a new quote. Runtime validation still uses the applying frame.
+  const now = Date.now();
+  const idle = { ...creditor, timestamp: now - 120_000 };
+  const placed = (placedAt: number) => observedQuoteBook({
+    ...snapshot,
+    bids: [{ ...snapshot.bids[0]!, quotes: [{ ...quote, placedAt }] }],
+  }, HUB, ref, idle);
+  expect(placed(now - 60_000)?.bids[0]?.placedAt).toBe(now - 60_000);
+  expect(placed(now + 60_000)).toBeUndefined();
+  expect(() => normalizeObservedQuoteBooks(observedQuotes, jurisdiction, 9)).toThrow('OBSERVED_QUOTES_ORDER_INVALID');
+  expect(normalizeObservedQuoteBooks(observedQuotes, jurisdiction, 10)).toEqual(observedQuotes);
+  const policies = opening.entityInputs[0]!.entityTxs.filter(tx => tx.type === 'setAccountCreditPolicy');
+  expect(policies).toHaveLength(2);
+  expect(policies[0]?.data.observedQuotes).toBeUndefined();
   // Explicit committedRoles.get(counterparty) === false veto in opening builders
   expect(() => buildHubOpenAccountRuntimeInput({
     sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB, ...roleInputs(false),
@@ -733,7 +775,7 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(source).toContain('ensureHubOpenAccountProfileReady({');
   expect(source).toContain('await fetchRelayObservedQuoteBooks(');
   expect(source).toContain('...(observedQuotes ? { observedQuotes } : {})');
-  expect(source).toContain("import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore'");
+  expect(source).toContain("import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore'");
   expect(source).toContain('adapterMode: $runtimeControllerHandle.mode');
   expect(source).toContain('authLevel: $runtimeControllerHandle.authLevel');
   expect(source).toContain('hubDiscoveryProjection.localHubs');

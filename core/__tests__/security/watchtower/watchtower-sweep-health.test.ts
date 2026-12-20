@@ -362,7 +362,91 @@ test('RC6: mid-sweep rearm never spawns overlapping ticks or a zero-delay spin l
   expect(starts[2]! - completions[1]!).toBeGreaterThanOrEqual(650);
 });
 
+test('a failed window lookup cannot defer the next sweep to a long configured interval', async () => {
+  let lookups = 0;
+  let runs = 0;
+  const sweep = startIntervalSweep({
+    intervalMs: 60_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.window_lookup'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => {
+      // The initial lookup rejects after the timeout. The next one fails immediately.
+      if (++lookups === 1) await Bun.sleep(1_100);
+      throw new Error('appointment list unavailable');
+    },
+    run: async () => {
+      runs += 1;
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  try {
+    await Bun.sleep(2_000);
+    expect(runs).toBeGreaterThanOrEqual(2);
+  } finally {
+    sweep.close();
+  }
+}, 5_000);
+
+test('a slow successful window read restores the long cadence after the first short sweep', async () => {
+  let lookups = 0;
+  let runs = 0;
+  const sweep = startIntervalSweep({
+    intervalMs: 30_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.slow_window'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => {
+      if (++lookups > 1) throw new Error('transient lookup failure');
+      await Bun.sleep(700);
+      return 30_000;
+    },
+    run: async () => {
+      runs += 1;
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  await Bun.sleep(2_200);
+  expect(lookups).toBe(2);
+  expect(runs).toBe(2);
+  // A new appointment invalidates the previous 30s result even if reads fail.
+  sweep.rearm();
+  await Bun.sleep(850);
+  expect(runs).toBeGreaterThanOrEqual(3);
+}, 5_000);
+
+test('rearm ignores an old long window returned after a new appointment', async () => {
+  let lookups = 0;
+  let runs = 0;
+  const sweep = startIntervalSweep({
+    intervalMs: 30_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.stale_window'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => {
+      if (++lookups > 1) return new Promise<number>(() => {});
+      await Bun.sleep(150);
+      return 30_000;
+    },
+    run: async () => {
+      runs += 1;
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  await Bun.sleep(50);
+  sweep.rearm();
+  await Bun.sleep(1_300);
+  expect(lookups).toBe(2);
+  expect(runs).toBeGreaterThanOrEqual(2);
+});
+
 test('RC11: never-resolving resolveDelayMs bounds cleanly and keeps sweeping', async () => {
+  let lookups = 0;
   let runs = 0;
   const sweep = startIntervalSweep({
     intervalMs: 400,
@@ -370,7 +454,10 @@ test('RC11: never-resolving resolveDelayMs bounds cleanly and keeps sweeping', a
     log: createStructuredLogger('test.watchtower.resolve_delay_timeout'),
     lock: createSerialLock(),
     prune: async () => undefined,
-    resolveDelayMs: () => new Promise<number>(() => {}),
+    resolveDelayMs: () => {
+      lookups += 1;
+      return new Promise<number>(() => {});
+    },
     run: async () => {
       runs += 1;
       return { items: 1, itemErrors: 0, fields: {} };
@@ -378,8 +465,11 @@ test('RC11: never-resolving resolveDelayMs bounds cleanly and keeps sweeping', a
   });
   cleanups.push(() => sweep.close());
   const startedAt = Date.now();
+  sweep.rearm();
+  sweep.rearm();
   await Bun.sleep(1_300);
   sweep.close();
+  expect(lookups).toBe(1);
   expect(Date.now() - startedAt).toBeLessThan(2_000);
   expect(runs).toBeGreaterThanOrEqual(1);
 });

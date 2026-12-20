@@ -341,6 +341,20 @@ fn cmp_utf16(left: &str, right: &str) -> std::cmp::Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
+// Match escapeObservedId in TS. Keep ordinary IDs unchanged and sort raw tuples.
+fn escape_observed_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if !id.contains(['%', ',', ';', '|', '[', ']']) {
+        return std::borrow::Cow::Borrowed(id);
+    }
+    id.replace('%', "%25")
+        .replace(',', "%2C")
+        .replace(';', "%3B")
+        .replace('|', "%7C")
+        .replace('[', "%5B")
+        .replace(']', "%5D")
+        .into()
+}
+
 fn format_observed_order_side(book: &Value, side: &str) -> Checked<String> {
     let Some(Value::Array(rows)) = book.field(side) else {
         return Err(format!("CREDIT_FINGERPRINT_SIDE:{side}"));
@@ -370,6 +384,8 @@ fn format_observed_order_side(book: &Value, side: &str) -> Checked<String> {
     Ok(orders
         .into_iter()
         .map(|(order_id, owner_id, price_ticks, qty_lots, placed_at)| {
+            let order_id = escape_observed_id(order_id);
+            let owner_id = escape_observed_id(owner_id);
             format!("{order_id},{owner_id},{price_ticks},{qty_lots},{placed_at}")
         })
         .collect::<Vec<_>>()
@@ -540,7 +556,8 @@ impl CreditState {
         };
         if let Some(books) = self.fields[2].as_deref() {
             for (key, raw) in object(books)? {
-                let book = parse_book(key, raw, Some(anchors))?;
+                // As for peer books, usd_minor checks current precision per valuation.
+                let book = parse_book(key, raw, None)?;
                 let (a, b) = (book.base_id, book.quote_id);
                 market.books.insert((a.min(b), a.max(b)), book);
             }
@@ -635,7 +652,9 @@ impl CreditState {
             books: default_books,
         });
         for (peer, row) in object(policies)? {
-            let (policy, peer_quotes) = parse_policy(row, Some(anchors))?;
+            // A stored book may predate an anchor change. Preserve peer scope and
+            // let CreditMarket::usd_minor reject only the affected pair as Missing.
+            let (policy, peer_quotes) = parse_policy(row, None)?;
             let market = if peer_quotes.is_empty() {
                 Arc::clone(&default_market)
             } else {
@@ -804,7 +823,16 @@ mod tests {
             ("baseTokenDecimals".into(), stored_number(18).unwrap()),
             ("quoteTokenDecimals".into(), stored_number(8).unwrap()),
             ("bids".into(), Value::Array(vec![])),
-            ("asks".into(), Value::Array(vec![])),
+            (
+                "asks".into(),
+                Value::Array(vec![Value::Object(vec![
+                    ("orderId".into(), Value::String("ask".into())),
+                    ("ownerId".into(), Value::String("maker".into())),
+                    ("priceTicks".into(), Value::String("1000000".into())),
+                    ("qtyLots".into(), Value::String("1".into())),
+                    ("placedAt".into(), stored_number(90).unwrap()),
+                ])]),
+            ),
         ]);
         let quotes = Value::Object(vec![("1/2".into(), book)]);
         let command = Value::Object(vec![
@@ -822,6 +850,12 @@ mod tests {
         state
             .configure(&peer, &command, 100, &reference(8))
             .unwrap();
+        let other = format!("0x{}", "cd".repeat(32));
+        let plain = Value::Object(vec![(
+            "usdCreditLimitMinor".into(),
+            Value::BigInt(200.into()),
+        )]);
+        state.configure(&other, &plain, 100, &reference(8)).unwrap();
         let [policies, times, quotes] = state.storage_fields();
         assert_eq!(quotes, None);
         let restored =
@@ -835,6 +869,32 @@ mod tests {
             parse_policy(peer_policy, Some(&reference(8))).unwrap().1[&(1, 2)].quote_decimals,
             8
         );
+
+        let slice = crate::EntityStateSlice::empty(format!("0x{}", "01".repeat(32)), 1);
+        let a = xln_rscore_batch::AccountId::from_bytes([0xab; 32]);
+        let b = xln_rscore_batch::AccountId::from_bytes([0xcd; 32]);
+        let original = restored.contexts(&slice, &reference(8)).unwrap();
+        assert_eq!(
+            original[&a].market.usd_minor(2, &1.into(), &peer, 110, 100),
+            Ok(1.into())
+        );
+        for shared in [None, command.field("observedQuotes")] {
+            let credit =
+                CreditState::from_storage(policies.as_ref(), times.as_ref(), shared).unwrap();
+            let contexts = credit.contexts(&slice, &reference(6)).unwrap();
+            assert_eq!(contexts[&a].policy.usd_limit_minor, Some(100.into()));
+            assert_eq!(contexts[&b].policy.usd_limit_minor, Some(200.into()));
+            assert_eq!(
+                contexts[&a].market.usd_minor(2, &1.into(), &peer, 110, 100),
+                Err(xln_rscore_engine::credit_policy::QuoteError::Missing)
+            );
+            assert_eq!(
+                contexts[&b]
+                    .market
+                    .usd_minor(1, &1.into(), &other, 110, 100),
+                Ok(1.into())
+            );
+        }
     }
 
     #[test]
@@ -1062,15 +1122,16 @@ mod tests {
             decimals: 6,
             usd_micros: 1_000_000,
         }]);
-        let make_order = |id: &str, price_ticks: &str| {
+        let order_for = |id: &str, owner_id: &str, price_ticks: &str| {
             Value::Object(vec![
                 ("orderId".into(), Value::String(id.into())),
-                ("ownerId".into(), Value::String(owner.clone())),
+                ("ownerId".into(), Value::String(owner_id.into())),
                 ("priceTicks".into(), Value::String(price_ticks.into())),
                 ("qtyLots".into(), Value::String("5000000".into())),
                 ("placedAt".into(), stored_number(900).unwrap()),
             ])
         };
+        let make_order = |id: &str, price_ticks: &str| order_for(id, &owner, price_ticks);
         let make_cmd = |asks: Vec<Value>| {
             Value::Object(vec![
                 (
@@ -1154,5 +1215,29 @@ mod tests {
         )
         .unwrap();
         assert_ne!(fp_a, fp_c);
+
+        // Same timestamp, different order and owner IDs. A stale edit must fail.
+        assert_eq!(escape_observed_id("%[,;|]"), "%25%5B%2C%3B%7C%5D");
+        let mut state = CreditState::default();
+        let first = make_cmd(vec![make_order("desk,west", "1000000000")]);
+        state.configure(&peer, &first, 1_000, &anchors).unwrap();
+        let prior = format_creditor_policy_fingerprint(
+            state.fields[0].as_deref().and_then(|m| m.field(&peer)),
+        )
+        .unwrap();
+        let second = make_cmd(vec![order_for(
+            "desk",
+            &format!("west,{owner}"),
+            "1000000000",
+        )]);
+        state.configure(&peer, &second, 1_000, &anchors).unwrap();
+        let edit = Value::Object(vec![
+            ("usdCreditLimitMinor".into(), Value::BigInt(100.into())),
+            ("expectedPolicyFingerprint".into(), Value::String(prior)),
+        ]);
+        assert_eq!(
+            state.configure(&peer, &edit, 1_001, &anchors),
+            Err("ACCOUNT_CREDIT_POLICY_STALE_REVISION".into())
+        );
     }
 }

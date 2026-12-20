@@ -461,7 +461,8 @@ test('one uncertified Account cannot block BoardActivated Hanko refreshes for ce
   expect(restored.state.jNonce).toBe(migratedUncertified.state.jNonce);
 });
 
-test('partial bilateral dispute evidence never emits a frame-only board Hanko refresh', () => {
+test.each(['missing peer', 'same nonce with different dispute hashes'])(
+  'board refresh rejects inconsistent bilateral dispute evidence: %s', evidence => {
   const env = createEmptyEnv('board-hanko-refresh-partial-dispute');
   const sourceEntityId = digest('a4');
   const counterpartyId = digest('a5');
@@ -475,6 +476,14 @@ test('partial bilateral dispute evidence never emits a frame-only board Hanko re
   account.currentDisputeProofBodyHash = digest('e3');
   account.currentDisputeProofNonce = 4;
   account.currentDisputeProofHanko = '0x03';
+  if (evidence === 'same nonce with different dispute hashes') {
+    account.currentDisputeProofProposerIsLeft = false;
+    account.counterpartyDisputeProofProposerIsLeft = false;
+    account.counterpartyDisputeProofHanko = '0x04';
+    account.counterpartyDisputeProofNonce = 4;
+    account.counterpartyDisputeProofBodyHash = digest('e3');
+    account.counterpartyDisputeHash = digest('e4');
+  }
   env.state.eReplicas.set(`${counterpartyId}:${signerId}`, {
     entityId: counterpartyId,
     signerId,

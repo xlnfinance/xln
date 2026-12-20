@@ -1464,7 +1464,8 @@ const prepareEntityFrameWorkingSet = async (
     entityState: currentEntityState,
     entityContext,
     entityTxs,
-    accounts: currentEntityState.accounts,
+    // Retain the parent map for pre-Stage-1 reads while writes go to the candidate.
+    accounts: normalized.accounts,
     accountForWrite: accountId => getEntityAccountForWrite(currentEntityState.accounts, accountId),
     createInboundAccount: input => {
       let resolution: ReturnType<typeof resolveInboundAccount>;

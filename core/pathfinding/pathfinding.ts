@@ -123,7 +123,7 @@ export class PathFinder {
     // drop valid routes when many cheaper prefixes traverse the same hub.
     const MAX_PATHFINDER_POPS = 4_096;
     const HOP_TIE_BREAKER_SCALE = 1_024n;
-    const { settledMinReq, frontierFloor } = this.buildTargetMinInbound(
+    const { settledMinReq, frontierFloor, nextHop } = this.buildTargetMinInbound(
       source,
       target,
       amount,
@@ -235,12 +235,39 @@ export class PathFinder {
       }
     }
 
+    // Equal-cost prefixes can consume the forward budget before reaching a target.
+    if (routes.length === 0 && maxRoutes > 0 && !isSelfRoute) {
+      const route = this.buildReverseRoute(source, target, nextHop, amount, tokenId);
+      if (route && this.capacityFits(route, tokenId, Boolean(fundingAccountId), firstHopMaxCapacity)) {
+        routes.push(route);
+      }
+    }
+
     // Sort routes by total fee, then fewer hops
     return routes.sort((a, b) => {
       if (a.totalFee < b.totalFee) return -1;
       if (a.totalFee > b.totalFee) return 1;
       return a.hops.length - b.hops.length;
     });
+  }
+
+  private buildReverseRoute(
+    source: string,
+    target: string,
+    nextHop: ReadonlyMap<string, string>,
+    amount: bigint,
+    tokenId: number,
+  ): PaymentRoute | null {
+    const path = [source];
+    let current = source;
+    for (let hop = 0; hop < HTLC.MAX_HOPS; hop++) {
+      const next = nextHop.get(current);
+      if (!next || path.includes(next)) return null;
+      path.push(next);
+      if (next === target) return this.buildRoute(path, amount, tokenId);
+      current = next;
+    }
+    return null;
   }
 
   private buildTargetMinInbound(
@@ -250,7 +277,7 @@ export class PathFinder {
     tokenId: number,
     fundingAccountId?: string,
     firstHopMaxCapacity?: (nextHop: string) => bigint,
-  ): { settledMinReq: Map<string, bigint>; frontierFloor: bigint | null } {
+  ): { settledMinReq: Map<string, bigint>; frontierFloor: bigint | null; nextHop: Map<string, string> } {
     const incoming = new Map<string, AccountEdge[]>();
     const edgeCapacity = (edge: AccountEdge): bigint => {
       if (edge.from === source && !fundingAccountId && firstHopMaxCapacity) {
@@ -279,6 +306,7 @@ export class PathFinder {
     const MAX_REVERSE_POPS = 16_384;
     const minReq = new Map<string, bigint>([[target, amount]]);
     const settledMinReq = new Map<string, bigint>();
+    const nextHop = new Map<string, string>();
     const queue = new DeterministicMinHeap<{ node: string; req: bigint }>();
     queue.push(amount, { node: target, req: amount });
     let reversePops = 0;
@@ -308,11 +336,12 @@ export class PathFinder {
         const known = minReq.get(edge.from);
         if (known === undefined || upstreamReq < known) {
           minReq.set(edge.from, upstreamReq);
+          nextHop.set(edge.from, current.node);
           queue.push(upstreamReq, { node: edge.from, req: upstreamReq });
         }
       }
     }
-    return { settledMinReq, frontierFloor };
+    return { settledMinReq, frontierFloor, nextHop };
   }
 
   private capacityFits(

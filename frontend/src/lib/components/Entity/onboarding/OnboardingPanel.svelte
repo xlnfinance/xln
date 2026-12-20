@@ -9,8 +9,8 @@ import { asTokenId } from "@xln/core/protocol/units";
   import { onMount } from 'svelte';
   import { createEventDispatcher } from 'svelte';
   import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
-  import { fetchRelayObservedQuoteBooks } from '../../Trading/observed-quote-books';
-  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
+  import { fetchRelayObservedQuoteBooksByHub } from '../../Trading/observed-quote-books';
+  import { getRuntimeControllerAdapter, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
   import { resolveConfiguredApiBase, resolveRelayUrls, submitRuntimeInput, xlnFunctions } from '../../../stores/xlnStore';
   import {
     activeRuntime,
@@ -689,10 +689,9 @@ import { asTokenId } from "@xln/core/protocol/units";
 
     const ref = target.jurisdictionKey || '';
     const relay = resolveRelayUrls()[0];
-    const observedQuotesByHub = new Map(await Promise.all(readyCandidates.map(async id => {
-      const hubId = normalizeEntityId(id);
-      return [hubId, await fetchRelayObservedQuoteBooks(relay, hubId, ref)] as const;
-    })));
+    const observedQuotesByHub = await fetchRelayObservedQuoteBooksByHub(
+      relay, readyCandidates.map(id => normalizeEntityId(id)), ref, getRuntimeControllerAdapter(), target.entityId,
+    );
     const refreshedSelection = await waitForCandidates();
     const sameTarget = getRuntimeOnboardingTargets().some(current =>
       current.entityId === target.entityId && current.signerId === target.signerId &&

@@ -301,6 +301,8 @@ export async function openFirstHubAccount(
         stack.relayUrl,
         hub.entityId,
         getJurisdictionIdentityRef(entityJurisdiction),
+        requireAdapter(),
+        entityId,
       );
       assertSessionOwned(owns);
       // The user (or another tab) may have opened this Account while the

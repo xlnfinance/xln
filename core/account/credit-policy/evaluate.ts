@@ -384,10 +384,13 @@ const compareObservedOrderTuples = (
   || compareCodeUnits(left.qtyLots, right.qtyLots)
   || compareCodeUnits(String(left.placedAt), String(right.placedAt));
 
+// Match escape_observed_id in Rust. Keep ordinary IDs unchanged and sort raw tuples.
+const escapeObservedId = (id: string): string => id.replace(/[%,;|[\]]/g, encodeURIComponent);
+
 const formatObservedOrderSide = (orders: readonly ObservedMarketQuoteOrderRecord[]): string =>
   [...orders]
     .sort(compareObservedOrderTuples)
-    .map(order => `${order.orderId},${order.ownerId},${order.priceTicks},${order.qtyLots},${order.placedAt}`)
+    .map(order => `${escapeObservedId(order.orderId)},${escapeObservedId(order.ownerId)},${order.priceTicks},${order.qtyLots},${order.placedAt}`)
     .join(';');
 
 const observedQuotesDigest = (

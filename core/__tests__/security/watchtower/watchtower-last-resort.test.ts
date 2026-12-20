@@ -1099,7 +1099,9 @@ test('a chain call that never answers fails its appointment instead of stalling 
   await store.close();
 }, 5_000);
 
-test('unmined processBatch payment reveals coordinate nonces across appointments on the same depository', async () => {
+const runRevealPair = async (
+  mode: 'contiguous' | 'foreign' | 'timeout' | 'shared' | 'foreign-shared' | 'foreign-direct' | 'foreign-gap',
+) => {
   const towerWallet = Wallet.createRandom();
   const tempRoot = join(process.cwd(), '.tmp-tests', `tower-last-resort-batch-nonce-${Date.now()}`);
   tempRoots.push(tempRoot);
@@ -1231,11 +1233,15 @@ test('unmined processBatch payment reveals coordinate nonces across appointments
   };
 
   const scenarioA = await makeRevealAppointment('appt-a', `0x${'bb'.repeat(32)}`, [`0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`]);
-  const scenarioB = await makeRevealAppointment('appt-b', `0x${'cc'.repeat(32)}`, [`0x${'03'.repeat(32)}`, `0x${'04'.repeat(32)}`]);
+  const shared = `0x${'01'.repeat(32)}`;
+  const scenarioB = await makeRevealAppointment('appt-b', `0x${'cc'.repeat(32)}`, [
+    (mode === 'shared' || mode.startsWith('foreign-')) ? shared : `0x${'03'.repeat(32)}`, `0x${'04'.repeat(32)}`,
+  ]);
   await store.upsertAppointment(scenarioA.appointment);
   await store.upsertAppointment(scenarioB.appointment);
 
   const submittedNonces: bigint[] = [];
+  const directSecrets: string[] = [];
   const pendingTxs = new Map<string, { input: string }>();
   let nextTxIdx = 1;
   const accountByKey = new Map<string, unknown>([
@@ -1257,7 +1263,10 @@ test('unmined processBatch payment reveals coordinate nonces across appointments
       },
       call: async () => `0x${'00'.repeat(32)}`,
       send: async (method: string, params: unknown[]) => {
-        if (method === 'eth_getTransactionReceipt') return null;
+        if (method === 'eth_getTransactionReceipt') {
+          if (mode === 'timeout' && pendingTxs.has(String(params[0]))) return new Promise<never>(() => {});
+          return null;
+        }
         if (method === 'eth_getTransactionByHash') {
           return pendingTxs.get(String(params[0]).toLowerCase()) ?? null;
         }
@@ -1267,23 +1276,77 @@ test('unmined processBatch payment reveals coordinate nonces across appointments
     contractFactory: () => ({
       entityRegistry: async () => registryAddress,
       clauseEvaluator: async () => evaluatorAddress,
-      secretReveals: async () => 0n,
-      entityNonces: async () => 5n,
+      secretReveals: async (hash: string) => {
+        const single = mode === 'shared' || (mode === 'foreign-direct' && pendingTxs.size > 0);
+        return single && hash !== hashHtlcSecret(shared) ? 99n : 0n;
+      },
+      revealSecret: async (secret: string) => {
+        directSecrets.push(secret);
+        const hash = `0x${(0xb0 + nextTxIdx++).toString(16).padStart(64, '0')}`;
+        pendingTxs.set(hash, { input: depositoryInterface.encodeFunctionData('revealSecret', [secret]) });
+        return { hash, wait: async () => null };
+      },
+      entityNonces: async (entity: string) => mode === 'foreign-gap' && entity === watchedEntityId ? 3n : 5n,
       _accounts: async (key: string) => (accountByKey.get(key.toLowerCase()) as { account: unknown }).account,
       watchtowerCounterDispute: async () => ({ hash: `0x${(0xd0 + nextTxIdx++).toString(16).padStart(64, '0')}`, wait: async () => null }),
       processBatch: async (towerEntity: string, encodedBatch: string, hankoData: string, nextNonce: bigint) => {
         submittedNonces.push(nextNonce);
         const txHash = `0x${(0xa0 + nextTxIdx++).toString(16).padStart(64, '0')}`;
-        const input = depositoryInterface.encodeFunctionData('processBatch', [towerEntity, encodedBatch, hankoData, nextNonce]);
+        // A previous tower's pending batch on the same Depository owns a different nonce sequence.
+        const sender = mode.startsWith('foreign') ? watchedEntityId : towerEntity;
+        const input = depositoryInterface.encodeFunctionData('processBatch', [sender, encodedBatch, hankoData, nextNonce]);
         pendingTxs.set(txHash.toLowerCase(), { input });
         return { hash: txHash, wait: async () => null };
       },
     }),
   });
 
+  await store.close();
+  expect(sweepResult.errors).toBe(0);
+  expect(sweepResult.scanned).toBe(2);
+  return { sweepResult, submittedNonces, directSecrets, shared };
+};
+
+test('unmined processBatch payment reveals coordinate nonces across appointments on the same depository', async () => {
+  const { sweepResult, submittedNonces } = await runRevealPair('contiguous');
   expect(sweepResult).toEqual({ scanned: 2, submitted: 2, skipped: 0, errors: 0 });
   expect(submittedNonces).toEqual([6n, 7n]);
-  await store.close();
+}, 5_000);
+
+test('a pending batch from another Entity cannot advance the active tower nonce', async () => {
+  const { submittedNonces } = await runRevealPair('foreign');
+  expect(submittedNonces).toEqual([6n, 6n]);
+}, 5_000);
+
+test('a foreign batch covers the shared payment while the other payment goes directly', async () => {
+  const { submittedNonces, directSecrets, shared } = await runRevealPair('foreign-shared');
+  expect(submittedNonces).toEqual([6n]);
+  expect(directSecrets).toHaveLength(1);
+  expect(directSecrets).not.toContain(shared);
+}, 5_000);
+
+test('a single direct payment already covered by a foreign batch needs no second send', async () => {
+  const { submittedNonces, directSecrets } = await runRevealPair('foreign-direct');
+  expect(submittedNonces).toEqual([6n]);
+  expect(directSecrets).toEqual([]);
+}, 5_000);
+
+test('a nonce gap on the foreign Entity leaves the shared payment uncovered', async () => {
+  const { submittedNonces, directSecrets } = await runRevealPair('foreign-gap');
+  expect(submittedNonces).toEqual([6n, 6n]);
+  expect(directSecrets).toEqual([]);
+}, 5_000);
+
+test('a peer receipt timeout falls back to direct reveals without guessing a batch nonce', async () => {
+  const { submittedNonces, directSecrets } = await runRevealPair('timeout');
+  expect(submittedNonces).toEqual([6n]);
+  expect(new Set(directSecrets).size).toBe(2);
+}, 5_000);
+
+test('a shared payment hashlock needs only one pending direct reveal across appointments', async () => {
+  const { submittedNonces, directSecrets, shared } = await runRevealPair('shared');
+  expect(submittedNonces).toEqual([]);
+  expect(directSecrets).toEqual([shared]);
 }, 5_000);
 
 test('RC11: payment reveal recovers from a nonce gap by re-broadcasting at contiguous nextNonce', async () => {

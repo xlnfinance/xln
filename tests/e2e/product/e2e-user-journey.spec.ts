@@ -109,7 +109,26 @@ test.describe('E2E User Journey', () => {
         await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
         const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
         await sheet.getByTestId('open-account-target').fill(hub.id);
-        await sheet.getByTestId('open-account-credit').fill('0');
+        const viewport = index === 0 ? { width: 1280, height: 860 } : { width: 390, height: 844 };
+        await page.setViewportSize(viewport);
+        const credit = sheet.getByTestId('open-account-credit');
+        const scope = sheet.getByTestId('open-multi-asset-defaults');
+        await expect(scope).toBeVisible();
+        await expect(scope).toBeChecked();
+        await credit.fill('50000.00');
+        await expect(scope).toBeChecked();
+        await scope.uncheck();
+        await credit.fill('50000');
+        await expect(scope).not.toBeChecked();
+        await scope.check();
+        await credit.fill('49999');
+        await expect(scope).toBeDisabled();
+        await expect(scope).not.toBeChecked();
+        await credit.fill('0');
+        await expect(scope).not.toBeChecked();
+        await expect(scope).toBeDisabled();
+        await expect.poll(() => sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        await info.attach('credit-scope-' + viewport.width, { body: await sheet.screenshot(), contentType: 'image/png' });
         await sheet.getByRole('button', { name: 'Propose account', exact: true }).click();
         await expect(page.getByTestId('account-row')).toHaveCount(index + 2);
       }

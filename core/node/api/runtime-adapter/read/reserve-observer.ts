@@ -220,7 +220,13 @@ async function findIntermediateAnchor(
       if (state) break;
     }
     if (!state) {
-      const rightCap = probes + Math.ceil((probeCap - probes) / 2);
+      // Preserve enough probes for one descent to the newest checkpoint.
+      // Halving the remaining budget alone strands observers created near
+      // the tip after only eight empty midpoints, regardless of history size.
+      const tip = checkpoints ? checkpoints.length - 1 : currentRuntimeHeight;
+      const depth = rangeHi === tip ? Math.ceil(Math.log2(rangeHi - mid + 1)) : 0;
+      const rightBudget = Math.max(depth, Math.ceil((probeCap - probes) / 2));
+      const rightCap = Math.min(probeCap, probes + rightBudget);
       const later = await searchRange(mid + 1, rangeHi, checkpoints, rightCap);
       if (later) return later;
       return searchRange(rangeLo, floor - 1, checkpoints, probeCap);

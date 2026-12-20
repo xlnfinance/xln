@@ -1093,17 +1093,30 @@ describe('runtime ingress timestamp', () => {
     await processRuntime(env);
     expect(env.state.eReplicas.get(`${delayedEntityId}:${delayedSignerId}`)).toBeUndefined();
 
+    // Replica visibility precedes the post-commit cadence update. Wait for
+    // this frame to finish instead of sampling the middle of a slow commit.
+    const committed = Promise.withResolvers<void>();
+    let firstVisibleCommit: number | undefined;
+    const unsubscribe = registerRuntimeFrameCommitCallback(env, () => {
+      if (!env.state.eReplicas.has(`${delayedEntityId}:${delayedSignerId}`)) return;
+      firstVisibleCommit ??= getPerfMs();
+      committed.resolve();
+    });
     const stop = startRuntimeLoop(env, { tickDelayMs: 1 });
     try {
       await sleep(20);
-      expect(env.state.eReplicas.get(`${delayedEntityId}:${delayedSignerId}`)).toBeUndefined();
-
-      await sleep(100);
-      expect(env.state.eReplicas.get(`${delayedEntityId}:${delayedSignerId}`)).toBeDefined();
-      expect(env.infrastructure?.lastFrameStartedAt).toBeGreaterThanOrEqual(cadenceBaseline + 60);
+      if (getPerfMs() < cadenceBaseline + 60) {
+        expect(env.state.eReplicas.get(`${delayedEntityId}:${delayedSignerId}`)).toBeUndefined();
+      }
+      expect(await waitForPromiseBeforeTimeout(committed.promise, 2500)).toBe(true);
+      expect(firstVisibleCommit).toBeGreaterThanOrEqual(cadenceBaseline + 60);
     } finally {
+      unsubscribe();
       stop();
+      await env.infrastructure?.loopPromise;
     }
+    expect(env.state.eReplicas.get(`${delayedEntityId}:${delayedSignerId}`)).toBeDefined();
+    expect(env.infrastructure?.lastFrameStartedAt).toBeGreaterThanOrEqual(cadenceBaseline + 60);
   });
 
   test('runtime frame cadence is immediate after processing already consumed the period', () => {

@@ -1745,7 +1745,7 @@ test('Counterexample F: observer finality refreshes /api/health independently of
   }
 }, 25_000);
 
-test.each([3, 10_000, 15_000, 2_000_000])('sparse historical anchor survives missing runtime heights up to %i', async height => {
+test.each([3, 10_000, 15_000, 65_536, 65_537, 2_000_000])('sparse historical anchor survives missing runtime heights up to %i', async height => {
   const r2rBatch = encodeJBatch(single('r2r'));
   const fx = await fixture(r2rBatch, 1201n, 10);
   const env = createEmptyEnv(seed);
@@ -1788,12 +1788,20 @@ test.each([3, 10_000, 15_000, 2_000_000])('sparse historical anchor survives mis
   const page = await readReservePage(
     {
       env,
+      ...(height === 65_536 ? { listCheckpoints: async () => Array.from({ length: 8192 }, (_, i) => 8 * (i + 1)) } : {}),
       ...(height === 2_000_000 ? { listCheckpoints: async () => [1_800_000, 2000, 0, height + 1, 19] } : {}),
       loadEntityState: async (_id: string, runtimeHeight: number) => {
         reads += 1;
         if (height === 2_000_000) {
           if (reads > 3) throw new Error('indexed anchor exceeded three reads');
           return runtimeHeight === 2000 ? state200 : runtimeHeight === 1_800_000 ? state310 : null;
+        }
+        // The observer was only created during the last 128 frames. A
+        // missing midpoint must not exhaust the path to the populated suffix.
+        if (height === 65_536 || height === 65_537) {
+          if (height === 65_536 && reads > 32) throw new Error('retained checkpoint missed');
+          if (runtimeHeight < 65_409) return null;
+          return runtimeHeight <= 65_448 ? state200 : state310;
         }
         if (height === 3) return runtimeHeight === 1 ? state200 : runtimeHeight === 2 ? null : state310;
         if (height === 15_000) return runtimeHeight === 2_000 ? state200 : runtimeHeight >= 12_001 ? state310 : null;

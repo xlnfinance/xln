@@ -199,7 +199,7 @@ fn drop_refused_ops_from_batch(
     accounts: &AccountViews,
     known_accounts: &crate::KnownAccounts,
     latches: &mut Latches,
-    require_observed_on_chain: bool,
+    preserve_unconfirmed_counters: bool,
 ) -> usize {
     let view = |peer: &[u8; 32]| {
         let account = accounts.get(&encode_hex_prefixed(peer))?;
@@ -208,15 +208,13 @@ fn drop_refused_ops_from_batch(
     let in_dispute = |peer: &[u8; 32]| {
         view(peer)
             .and_then(|view| view.active_dispute.as_ref())
-            .is_some_and(|active| {
-                !require_observed_on_chain || active.bool_field("observedOnChain") == Some(true)
-            })
+            .is_some()
     };
     let settles = |peer: &[u8; 32], nonce: U256| {
         !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
     };
     let mut dropped =
-        scrub_expired_counter_disputes(batch, now_sec, accounts, require_observed_on_chain);
+        scrub_expired_counter_disputes(batch, now_sec, accounts, preserve_unconfirmed_counters);
     dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
         !settles(&op.counterparty, op.nonce)
     });
@@ -349,6 +347,11 @@ pub(crate) fn scrub_refused_sent_batch(
     accounts: &AccountViews,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Latches, EntityKernelError> {
+    // Only a chain refusal can supersede a sent batch. Its replacement must
+    // respect local disputes too, while preserving unconfirmed counters.
+    if !has_refused_sent_batch(state, accounts)? {
+        return Ok(Latches::new());
+    }
     let owner = fixed_hex::<32>(&state.entity_id, "j_broadcast", "entityId")?;
     let now_sec = state.timestamp / 1_000;
     let mut latches = Latches::new();
@@ -358,9 +361,6 @@ pub(crate) fn scrub_refused_sent_batch(
     let Some(sent) = lane.sent_batch.as_ref() else {
         return Ok(latches);
     };
-    if sent.terminal_failure.is_some() {
-        return Ok(latches);
-    }
     let mut remainder = sent.batch.clone();
     let dropped = drop_refused_ops_from_batch(
         &mut remainder,
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn sent_batch_scrub_ignores_unobserved_local_dispute_placeholder() {
+    fn sent_batch_scrub_respects_local_disputes_only_after_chain_refusal() {
         let owner = [0x10; 32];
         let peer = [0x22; 32];
         let mut state = EntityStateSlice::empty(encode_hex_prefixed(&owner), 1);
@@ -626,11 +626,51 @@ mod tests {
             status: crate::j_batch::JBatchStatus::Sent,
             ..Default::default()
         });
-        let views = dispute_accounts(peer, false, 0);
+        let peer_id = encode_hex_prefixed(&peer);
+        state.known_accounts.insert(peer_id.clone());
+        let mut views = dispute_accounts(peer, false, 0);
         let mut events = Vec::new();
         let latches = scrub_refused_sent_batch(&mut state, &views, &mut events).unwrap();
         assert!(latches.is_empty());
         assert!(state.j_batch_state.as_ref().unwrap().sent_batch.is_some());
+
+        // An observed dispute on another peer forces replacement. Drop the
+        // locally frozen deposit too, but keep the counter with a missing view.
+        let refused = [0x33; 32];
+        let missing = [0x44; 32];
+        views.extend(dispute_accounts(refused, true, 100));
+        let lane = state.j_batch_state.as_mut().unwrap();
+        let batch = &mut lane.sent_batch.as_mut().unwrap().batch;
+        batch.reserve_to_collateral[0]
+            .pairs
+            .push(crate::j_batch::EntityAmount {
+                entity: refused,
+                amount: U256::from(2),
+            });
+        batch
+            .counter_disputes
+            .push(crate::j_batch::CounterDisputeProof {
+                counterentity: missing,
+                initial_nonce: U256::one(),
+                initial_proofbody_hash: [1; 32],
+                counter_nonce: U256::from(2),
+                proposer_is_left: true,
+                counter_proofbody: body(),
+                sig: Vec::new(),
+            });
+        let latches = drop_refused_ops(&mut state, &views, &mut events).unwrap();
+        assert_eq!(latches, vec![release_submitted(peer_id, 1)]);
+        let lane = state.j_batch_state.as_ref().unwrap();
+        assert!(lane.sent_batch.is_none());
+        assert!(lane.recovery_batches.is_empty());
+        assert!(lane.batch.reserve_to_collateral.is_empty());
+        assert_eq!(lane.batch.counter_disputes[0].counterentity, missing);
+        assert_eq!(
+            lane.superseded_batches[0].batch.reserve_to_collateral[0]
+                .pairs
+                .len(),
+            2
+        );
     }
 
     #[test]

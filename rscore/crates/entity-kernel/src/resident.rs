@@ -6053,16 +6053,13 @@ mod tests {
                 tx: AccountTx::DirectPayment {
                     token_id: TokenId::new(1).expect("token 1"),
                     amount: BigInt::from(50),
-                    route: vec![
-                        source.clone(),
-                        next_hop.clone(),
-                        format!("0x{}", "66".repeat(32)),
-                    ],
+                    // The sender strips itself from the entity route before committing.
+                    route: vec![local.clone(), next_hop.clone()],
                     description: None,
                     from_entity_id: source.clone(),
-                    to_entity_id: format!("0x{}", "66".repeat(32)),
+                    to_entity_id: local.clone(),
                     delivery_mode: xln_rscore_engine::DeliveryMode::Trusted,
-                    trusted_gateway_entity_id: Some(next_hop.clone()),
+                    trusted_gateway_entity_id: Some(local.clone()),
                 },
                 outputs: Vec::new(),
             }],

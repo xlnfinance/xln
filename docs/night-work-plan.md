@@ -1,8 +1,13 @@
 # Release handoff
 
-- **Revision** — 2026-12-19 14:12 UTC. GitHub main and the clean testnet backend matched `6cc2125e53bf3cd74f11e13d3a3354d49f8f4359`. The local deployment guard was not live.
-- **Last green** — The unchanged `3b2ec13d3` fix passed 21 local core scenarios and 323 React tests. On main, both [Core](https://github.com/xlnfinance/xln/actions/runs/50496950027/job/155811634712) and [React](https://github.com/xlnfinance/xln/actions/runs/50496950027/job/155811634925) passed. Local harness checks passed `bun run check` and 157 focused tests.
-- **First unresolved check** — [Push CI #2145](https://github.com/xlnfinance/xln/actions/runs/50496950027) was still running after rollout. Earlier [#2144](https://github.com/xlnfinance/xln/actions/runs/50492746184) failed `ahb` settlement and React discovery. Neither server health nor individual jobs certify the release.
-- **Evidence** — GitHub jobs above and local `.logs/scenarios-parallel/20261219-210614-387/`. No complete mainnet receipt.
-- **Next command** — `bun scripts/verification/require-green-ci.ts 6cc2125e53bf3cd74f11e13d3a3354d49f8f4359`. If main advanced, refresh the candidate, CI and served identities.
-- **Remaining** — [Queue](../todo.md), integrate guard, gate core, verify exact push CI, predeploy, authorized testnet rollout, served assets and live health, full mainnet gate including recovery and endurance. No mainnet authorization.
+## Verified on 20 December 2026 at 13:52 UTC
+
+GitHub main was `035316084f002397bec0977b6969a8c374f51719`. [Push CI #2146](https://github.com/xlnfinance/xln/actions/runs/50515612476) succeeded for that revision. The [public testnet](https://xln.finance/api/health) reported backend `6cc2125e53bf3cd74f11e13d3a3354d49f8f4359`, three hubs online, healthy core, system, custody and market maker. Check again before promotion.
+
+RC11 (`f2c1edeba`) failed the runtime clock and gas send-site checks. The [completed work log](completed-testnet-work.md) records the fixes and focused evidence. Studio exercised the three-hub journey at 1280 and 390 pixels and the two-device board invitation before integration. Earlier results cover only the code executed.
+
+## Promotion sequence
+
+Use the [release checklist](../todo.md) for outstanding work. Verify a clean candidate against current main. Collect the core gate, Rust checks, browser acceptance and six independent reviews on that commit. Push only when approved, verify the exact push CI, then run the [deployment checks](deployment/deployment.md) including `bun run gate:predeploy`.
+
+For the public testnet use a fresh stand, retain the previous stand and verify its backup and rollback path. Keep keys and custody identity intact. Compare both served wallets, dashboard and backend with the candidate. Check deposits, transfers, both simulated jurisdictions and the separate XLNC devnet. Sepolia and mainnet are separate decisions.

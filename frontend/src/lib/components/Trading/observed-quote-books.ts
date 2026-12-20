@@ -1,5 +1,8 @@
-import { getSwapPairOrientation, getTokenInfo } from '@xln/core/account/utils';
+import { getSwapPairOrientation } from '@xln/core/account/utils';
 import type { ObservedMarketQuoteBookRecord, ObservedMarketQuoteOrderRecord } from '@xln/core/account/credit-policy/types';
+import { entityTokenUsdAnchors, getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import type { JurisdictionConfig, RuntimeAdapter } from '@xln/core/node/api/public/runtime-module';
+import { asTokenId, MAX_TOKEN_ID } from '@xln/core/protocol/units';
 import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
 import type { RelayMarketSnapshotPayload, RelayMarketSource } from '@xln/core/node/network/relay/market/aggregate';
 import type { MarketSideLevel } from '@xln/core/node/network/relay/market/snapshot';
@@ -49,6 +52,12 @@ const toObservedOrders = (
   return out;
 };
 
+type Creditor = {
+  entityId: string;
+  timestamp: number;
+  config: { jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'usdReferenceTokens'> };
+};
+
 type MarketBook = Pick<RelayMarketSnapshotPayload, 'pairId' | 'jurisdictionRef' | 'bids' | 'asks'> & {
   sources: readonly Pick<RelayMarketSource, 'hubEntityId' | 'jurisdictionRef'>[];
 };
@@ -58,10 +67,16 @@ export function observedQuoteBook(
   snapshot: MarketBook,
   hubEntityId: string,
   expectedRef: string,
-  maxPlacedAtMs = Date.now(),
+  creditor: Creditor,
 ): ObservedMarketQuoteBookRecord | undefined {
   const debtor = hubEntityId.trim().toLowerCase();
   const normalizedRef = expectedRef.trim().toLowerCase();
+  const jurisdiction = creditor.config?.jurisdiction;
+  if (!Number.isSafeInteger(creditor.timestamp) || creditor.timestamp < 0 ||
+      getJurisdictionIdentityRef(jurisdiction) !== normalizedRef) return undefined;
+  // An idle Entity's last frame can predate every live order. Screen future
+  // orders here. The runtime checks the signed update against its frame time.
+  const maxPlacedAtMs = Date.now();
   const [source] = snapshot.sources;
   if (!/^0x[0-9a-f]{64}$/.test(debtor) || !parseJurisdictionStackIdentity(normalizedRef) ||
       snapshot.jurisdictionRef.trim().toLowerCase() !== normalizedRef ||
@@ -76,39 +91,91 @@ export function observedQuoteBook(
       !POSITIVE_INT_TEXT_RE.test(parts[0]) || !POSITIVE_INT_TEXT_RE.test(parts[1])) return undefined;
   const a = Number(parts[0]);
   const b = Number(parts[1]);
-  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b <= 0 || a === b) return undefined;
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b <= 0 || a > MAX_TOKEN_ID || b > MAX_TOKEN_ID || a === b) return undefined;
   const pair = getSwapPairOrientation(a, b);
   if (pair.pairId !== snapshot.pairId) return undefined;
+  // Registry IDs are local to a Depository. Only committed reference rows prove
+  // decimals here. An unverified asset must never borrow a catalog slot's scale.
+  const anchor = entityTokenUsdAnchors(jurisdiction);
+  const base = anchor(asTokenId(pair.baseTokenId));
+  const quote = anchor(asTokenId(pair.quoteTokenId));
+  if (base.kind !== 'anchored' || quote.kind !== 'anchored') return undefined;
   return {
     pairId: pair.pairId,
-    baseTokenDecimals: getTokenInfo(pair.baseTokenId).decimals,
-    quoteTokenDecimals: getTokenInfo(pair.quoteTokenId).decimals,
+    baseTokenDecimals: base.decimals,
+    quoteTokenDecimals: quote.decimals,
     bids,
     asks,
   };
 }
 
-/**
- * Fetches fresh non-debtor resting orderbook quotes from the stack relay with a
- * tight deadline. Returns undefined cleanly when offline or unsupported.
- */
+type QuoteBooks = Record<string, ObservedMarketQuoteBookRecord>;
+
 export async function fetchRelayObservedQuoteBooks(
   relayUrl: string | null | undefined,
   hubEntityId: string,
   expectedJurisdictionRef: string,
+  adapter: RuntimeAdapter | null,
+  entityId: string,
   pairIds: readonly string[] = ['1/2'],
   timeoutMs = 1_200,
-): Promise<Record<string, ObservedMarketQuoteBookRecord> | undefined> {
-  if (!relayUrl || typeof WebSocket === 'undefined' || pairIds.length === 0) return undefined;
-  const expectedRef = expectedJurisdictionRef.trim().toLowerCase();
-  if (!parseJurisdictionStackIdentity(expectedRef)) return undefined;
-  const resolution = resolveOrderbookRelayWsUrl(
-    relayUrl,
-    typeof window === 'undefined' ? null : window.location,
+): Promise<QuoteBooks | undefined> {
+  const hub = hubEntityId.trim().toLowerCase();
+  const books = await fetchRelayObservedQuoteBooksByHub(
+    relayUrl, [hub], expectedJurisdictionRef, adapter, entityId, pairIds, timeoutMs,
   );
-  const url = resolution.url;
-  if (!url) return undefined;
-  const debtorLower = hubEntityId.trim().toLowerCase();
+  return books.get(hub);
+}
+
+/** One creditor read and one deadline shared by the read and every relay subscription. */
+export async function fetchRelayObservedQuoteBooksByHub(
+  relayUrl: string | null | undefined,
+  hubEntityIds: readonly string[],
+  expectedJurisdictionRef: string,
+  adapter: Pick<RuntimeAdapter, 'read'> | null,
+  entityId: string,
+  pairIds: readonly string[] = ['1/2'],
+  timeoutMs = 1_200,
+): Promise<Map<string, QuoteBooks>> {
+  const books = new Map<string, QuoteBooks>();
+  const expectedRef = expectedJurisdictionRef.trim().toLowerCase();
+  if (!relayUrl || !adapter || !hubEntityIds.length || !pairIds.length ||
+      !parseJurisdictionStackIdentity(expectedRef)) return books;
+  const owner = entityId.trim().toLowerCase();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  });
+  try {
+    const creditor = await Promise.race([
+      adapter.read<Creditor>('entity/' + encodeURIComponent(owner)),
+      deadline,
+    ]);
+    if (!creditor || creditor.entityId?.toLowerCase() !== owner ||
+        getJurisdictionIdentityRef(creditor.config?.jurisdiction) !== expectedRef) return books;
+    const { url } = resolveOrderbookRelayWsUrl(relayUrl, typeof window === 'undefined' ? null : window.location);
+    if (!url || typeof WebSocket === 'undefined') return books;
+    const hubs = new Set(hubEntityIds.map(id => id.trim().toLowerCase()));
+    await Promise.all([...hubs].map(async hub => {
+      const quotes = await subscribeToBooks(url, hub, expectedRef, creditor, pairIds, deadline);
+      if (quotes) books.set(hub, quotes);
+    }));
+  } catch (error) {
+    console.warn('Unable to verify the creditor market context. Skipping optional quotes.', error);
+  } finally {
+    clearTimeout(timer);
+  }
+  return books;
+}
+
+function subscribeToBooks(
+  url: string,
+  debtorLower: string,
+  expectedRef: string,
+  creditor: Creditor,
+  pairIds: readonly string[],
+  deadline: Promise<undefined>,
+): Promise<QuoteBooks | undefined> {
   const wanted = new Set(pairIds);
   const collected: Record<string, ObservedMarketQuoteBookRecord> = {};
 
@@ -118,7 +185,6 @@ export async function fetchRelayObservedQuoteBooks(
     const finish = () => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
       try {
         socket?.close();
       } catch {
@@ -126,7 +192,7 @@ export async function fetchRelayObservedQuoteBooks(
       }
       resolve(Object.keys(collected).length > 0 ? collected : undefined);
     };
-    const timer = setTimeout(finish, timeoutMs);
+    void deadline.then(finish);
     try {
       socket = new WebSocket(url);
     } catch {
@@ -151,7 +217,7 @@ export async function fetchRelayObservedQuoteBooks(
       try {
         const msg = decodeMarketWireResponse(typeof event.data === 'string' ? event.data : String(event.data));
         if (msg.type !== 'market_snapshot' || !wanted.has(msg.payload.pairId)) return;
-        const book = observedQuoteBook(msg.payload, debtorLower, expectedRef, Date.now());
+        const book = observedQuoteBook(msg.payload, debtorLower, expectedRef, creditor);
         if (!book) return;
         collected[book.pairId] = book;
         if (Object.keys(collected).length >= wanted.size) finish();

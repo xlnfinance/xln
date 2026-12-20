@@ -627,11 +627,20 @@ fn materialize_decrypted_one(
                     .get(&paybook_key)
                     .cloned()
                     .unwrap_or_default();
-                let raw_base = account
-                    .unclamped_available_out_capacity
-                    .as_ref()
-                    .or(account.available_out_capacity.as_ref())
-                    .unwrap_or(&account.out_capacity);
+                // Adding back an obligation requires the signed balance. A clamped
+                // zero can hide a deficit from other outstanding hashlocks.
+                let raw_base = match &account.unclamped_available_out_capacity {
+                    Some(raw) => raw,
+                    None if existing_obligation.sign() == Sign::NoSign => account
+                        .available_out_capacity
+                        .as_ref()
+                        .unwrap_or(&account.out_capacity),
+                    None => match account.available_out_capacity.as_ref() {
+                        // Clamping preserves strictly positive headroom.
+                        Some(available) if available.sign() == Sign::Plus => available,
+                        _ => return Ok(reject(input.binding, "insufficient_capacity")),
+                    },
+                };
                 let reserved = batch_reserved.get(&key).cloned().unwrap_or_default();
                 let prior_extra = extra_reserved_by_hashlock
                     .get(&paybook_key)
@@ -1271,7 +1280,7 @@ mod tests {
         let make_env =
             |out_capacity: i64,
              available: i64,
-             unclamped: i64,
+             unclamped: Option<i64>,
              obligations: BTreeMap<(String, u16, String), BigInt>| {
                 HtlcMaterializeEnvironment {
                     payment: super::super::PaymentTiming::local(Some(10_000)),
@@ -1288,7 +1297,7 @@ mod tests {
                             out_capacity: BigInt::from(out_capacity),
                             in_capacity: BigInt::from(0),
                             available_out_capacity: Some(BigInt::from(available)),
-                            unclamped_available_out_capacity: Some(BigInt::from(unclamped)),
+                            unclamped_available_out_capacity: unclamped.map(BigInt::from),
                         },
                     )]),
                     pre_input_reservations: BTreeMap::new(),
@@ -1299,13 +1308,23 @@ mod tests {
         let h1 = format!("0x{}", "a1".repeat(32));
         let h2 = format!("0x{}", "b2".repeat(32));
 
+        let fresh = materialize_decrypted_htlc_entries(
+            vec![make_row(&h1, 0x06, 40)],
+            &make_env(100, 40, None, BTreeMap::new()),
+        )
+        .expect("no existing obligation");
+        assert!(matches!(
+            fresh[0].outcome,
+            HtlcPreparedOutcome::Forward { .. }
+        ));
+
         // (a) out_capacity = 0, existing_obligation = 100 -> rejects forward_amount = 100.
         let case_a = materialize_decrypted_htlc_entries(
             vec![make_row(&h1, 0x01, 100)],
             &make_env(
                 0,
                 0,
-                -100,
+                Some(-100),
                 BTreeMap::from([((next_hop.clone(), 7, h1.clone()), BigInt::from(100))]),
             ),
         )
@@ -1316,23 +1335,25 @@ mod tests {
         ));
 
         // (b) out_capacity = 100, H1 = 80, H2 = 80 -> rejects H1 forward of 80.
-        let case_b = materialize_decrypted_htlc_entries(
-            vec![make_row(&h1, 0x02, 80)],
-            &make_env(
-                100,
-                0,
-                -60,
-                BTreeMap::from([
-                    ((next_hop.clone(), 7, h1.clone()), BigInt::from(80)),
-                    ((next_hop.clone(), 7, h2.clone()), BigInt::from(80)),
-                ]),
-            ),
-        )
-        .expect("case b");
-        assert!(matches!(
-            case_b[0].outcome,
-            HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
-        ));
+        for signed_balance in [Some(-60), None] {
+            let case_b = materialize_decrypted_htlc_entries(
+                vec![make_row(&h1, 0x02, 80)],
+                &make_env(
+                    100,
+                    0,
+                    signed_balance,
+                    BTreeMap::from([
+                        ((next_hop.clone(), 7, h1.clone()), BigInt::from(80)),
+                        ((next_hop.clone(), 7, h2.clone()), BigInt::from(80)),
+                    ]),
+                ),
+            )
+            .expect("case b");
+            assert!(matches!(
+                case_b[0].outcome,
+                HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
+            ));
+        }
 
         // (c) two frames in one batch carrying the same hashlock H (forward_amount = 80,
         // existing_obligation = 0, out_capacity = 100) reserve 80 once, leaving 20 for H2.
@@ -1342,7 +1363,7 @@ mod tests {
                 make_row(&h1, 0x04, 80),
                 make_row(&h2, 0x05, 20),
             ],
-            &make_env(100, 100, 100, BTreeMap::new()),
+            &make_env(100, 100, Some(100), BTreeMap::new()),
         )
         .expect("case c");
         assert_eq!(case_c.len(), 3);

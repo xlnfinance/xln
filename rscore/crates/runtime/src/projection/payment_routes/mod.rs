@@ -99,13 +99,19 @@ impl<T: Eq> PartialOrd for HeapEntry<T> {
     }
 }
 
-fn min_inbound_to_target(
-    edges: &[Edge],
+struct ReverseSearch<'a> {
+    settled_min_inbound: std::collections::BTreeMap<String, BigInt>,
+    frontier_floor: Option<BigInt>,
+    next_hop: std::collections::BTreeMap<&'a str, &'a str>,
+}
+
+fn min_inbound_to_target<'a>(
+    edges: &'a [Edge],
     source: &str,
     target: &str,
     amount: &BigInt,
     funding: Option<&str>,
-) -> Result<(std::collections::BTreeMap<String, BigInt>, Option<BigInt>), String> {
+) -> Result<ReverseSearch<'a>, String> {
     const MAX_REVERSE_POPS: usize = 16_384;
     let mut incoming: std::collections::BTreeMap<&str, Vec<&Edge>> =
         std::collections::BTreeMap::new();
@@ -128,6 +134,7 @@ fn min_inbound_to_target(
     let mut min_req: std::collections::BTreeMap<String, BigInt> = std::collections::BTreeMap::new();
     let mut settled_min_req: std::collections::BTreeMap<String, BigInt> =
         std::collections::BTreeMap::new();
+    let mut next_hop = std::collections::BTreeMap::new();
     min_req.insert(target.to_owned(), amount.clone());
     let mut queue = std::collections::BinaryHeap::new();
     let mut seq = 0_u64;
@@ -171,6 +178,7 @@ fn min_inbound_to_target(
                 .is_none_or(|known| upstream_req < *known)
             {
                 min_req.insert(e.from.clone(), upstream_req.clone());
+                next_hop.insert(e.from.as_str(), e.to.as_str());
                 queue.push(HeapEntry {
                     key: upstream_req,
                     seq,
@@ -180,7 +188,11 @@ fn min_inbound_to_target(
             }
         }
     }
-    Ok((settled_min_req, frontier_floor))
+    Ok(ReverseSearch {
+        settled_min_inbound: settled_min_req,
+        frontier_floor,
+        next_hop,
+    })
 }
 
 pub fn search(
@@ -199,8 +211,11 @@ pub fn search(
     let target = target_lower.as_str();
     let funding = funding_lower.as_deref();
     let is_self_route = source == target;
-    let (settled_min_inbound, frontier_floor) =
-        min_inbound_to_target(edges, source, target, amount, funding)?;
+    let ReverseSearch {
+        settled_min_inbound,
+        frontier_floor,
+        next_hop,
+    } = min_inbound_to_target(edges, source, target, amount, funding)?;
     if !is_self_route && frontier_floor.is_none() && !settled_min_inbound.contains_key(source) {
         return Ok(Vec::new());
     }
@@ -287,6 +302,26 @@ pub fn search(
             }
         }
     }
+    // Equal-cost prefixes can consume the forward budget before reaching a target.
+    // Each reverse link points to an already settled node, so it cannot form a cycle.
+    if routes.is_empty() && !is_self_route {
+        let mut path = vec![source.to_owned()];
+        let mut current = source;
+        while path.len() <= MAX_HOPS {
+            let Some(&next) = next_hop.get(current) else {
+                break;
+            };
+            path.push(next.to_owned());
+            if next == target {
+                let route = build(edges, path, amount)?;
+                if fits(edges, &route, funding) {
+                    routes.push(route);
+                }
+                break;
+            }
+            current = next;
+        }
+    }
     routes.sort_by(|a, b| {
         a.total
             .cmp(&b.total)
@@ -337,6 +372,30 @@ mod rc10_tests {
         assert!(!routes.is_empty(), "expected cheap route to be found");
         assert_eq!(routes[0].path, vec!["s", "cheap", "t"]);
         assert_eq!(routes[0].total, BigInt::from(110));
+    }
+
+    #[test]
+    fn equal_cost_fanout_retains_a_route_before_any_target_is_discovered() {
+        let mut edges = Vec::new();
+        for i in 0..16 {
+            edges.push(mk_edge("s", &format!("a{i}"), 10_000, 0));
+            for j in 0..16 {
+                edges.push(mk_edge(&format!("a{i}"), &format!("b{j}"), 10_000, 1));
+                edges.push(mk_edge(&format!("b{i}"), &format!("c{j}"), 10_000, 0));
+            }
+            edges.push(mk_edge(&format!("c{i}"), "d", 10_000, 0));
+        }
+        edges.push(mk_edge("d", "t", 10_000, 0));
+        for (from, to) in [("s", "p"), ("p", "q"), ("q", "r"), ("r", "u"), ("u", "t")] {
+            edges.push(mk_edge(from, to, 10_000, u64::from(to == "t")));
+        }
+        let routes = search(&edges, "s", "t", &BigInt::from(100), None).unwrap();
+        let route = routes.first().expect("five-hop route");
+        assert_eq!(route.path.len(), 6);
+        assert_eq!(route.path[0], "s");
+        assert_eq!(route.path[5], "t");
+        assert_eq!(route.total, BigInt::from(101));
+        assert!(fits(&edges, route, None));
     }
 
     #[test]

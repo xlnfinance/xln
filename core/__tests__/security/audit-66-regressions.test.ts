@@ -1449,6 +1449,42 @@ describe('Audit 66-item closing regressions', () => {
     expect(state.jBatchState.sentBatch).toBeDefined();
   });
 
+  test('RC11: a replacement drops locally disputed deposits and releases their submitted latch', () => {
+    const owner = entityHex(0x71);
+    const peer = entityHex(0x72);
+    const state = makeState(owner, addrHex(0x01), makeJurisdiction('Local', 31_337, 'dd', 'ee'), peer);
+    const account = getTestAccountForWrite(state, peer);
+    account.state.jNonce = 1;
+    account.activeDispute = { observedOnChain: false, disputeTimeout: 0 } as never;
+    account.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
+      account.shadow.rebalance.submittedAtByToken,
+      'rebalanceShadowSubmitted',
+    ).updated(1, 1_000);
+    const batch = initJBatch().batch;
+    batch.collateralToReserve.push({ counterparty: peer, tokenId: 1, amount: 2n, nonce: 1, sig: '0x' });
+    batch.reserveToCollateral.push({ tokenId: 1, receivingEntity: owner, pairs: [{ entity: peer, amount: 5n }] });
+    batch.revealSecrets.push({ transformer: addrHex(0x73), secret: entityHex(0x74) });
+    const lane = initJBatch();
+    lane.status = 'sent';
+    lane.sentBatch = {
+      batch,
+      batchHash: entityHex(0x75),
+      encodedBatch: '0x',
+      entityNonce: 1,
+      firstSubmittedAt: 1_000,
+      lastSubmittedAt: 1_000,
+      submitAttempts: 1,
+    };
+    state.jBatchState = lane;
+    expect(scrubRefusedSentBatch({} as never, state, lane)).toBe(2);
+    expect(lane.sentBatch).toBeUndefined();
+    expect(lane.batch.revealSecrets).toEqual(batch.revealSecrets);
+    expect(lane.batch.reserveToCollateral).toHaveLength(0);
+    expect(lane.recoveryBatches ?? []).toHaveLength(0);
+    expect(lane.supersededBatches?.[0]?.batch.reserveToCollateral).toHaveLength(1);
+    expect(state.accounts.get(peer)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(false);
+  });
+
   test('RC8: hasRefusedSentBatchOps drops finalized counterDispute and preserves missing account', () => {
     const peer = entityHex(0x81);
     const makeSent = () => ({
@@ -1493,6 +1529,38 @@ describe('Audit 66-item closing regressions', () => {
     expect(hasRefusedSentBatchOps(finalizedAccount, finalizedAccount.jBatchState)).toBe(true);
     expect(scrubRefusedSentBatch({} as never, finalizedAccount, finalizedAccount.jBatchState)).toBe(1);
     expect(finalizedAccount.jBatchState.sentBatch).toBeUndefined();
+  });
+
+  test('RC11: equal-cost fanout retains a route before any target is discovered', () => {
+    const nodes = new Set<string>();
+    const edges = new Map<string, AccountEdge[]>();
+    const add = (from: string, to: string, baseFee = 0n): void => {
+      nodes.add(from).add(to);
+      const list = edges.get(from) ?? [];
+      list.push({ from, to, baseFee, capacity: 10_000n, tokenId: 1, feePPM: 0, disabled: false });
+      edges.set(from, list);
+    };
+    for (let i = 0; i < 16; ++i) {
+      add('s', 'a' + i);
+      for (let j = 0; j < 16; ++j) {
+        add('a' + i, 'b' + j, 1n);
+        add('b' + i, 'c' + j);
+      }
+      add('c' + i, 'd');
+    }
+    add('d', 't');
+    add('s', 'p');
+    add('p', 'q');
+    add('q', 'r');
+    add('r', 'u');
+    add('u', 't', 1n);
+    const finder = new PathFinder({ nodes, edges, accountCapacities: new Map() });
+    const [route] = finder.findRoutes('s', 't', 100n, 1);
+    expect(route?.hops).toHaveLength(5);
+    expect(route?.path[0]).toBe('s');
+    expect(route?.path[5]).toBe('t');
+    expect(route?.totalAmount).toBe(101n);
+    expect(finder.findRoutes('s', 't', 100n, 1, 0)).toHaveLength(0);
   });
 
   test('RC10 1.5: PathFinder tight A* fee lower bound handles 64x64 high downstream fee and rescues target routes under 17-hub clique budget exhaustion', () => {
@@ -1559,6 +1627,7 @@ describe('Audit 66-item closing regressions', () => {
     const hCommitted = entityHex(0xb4);
     const hFailed = entityHex(0xb5);
     const hOther = entityHex(0xb6);
+    const quietPeer = entityHex(0xb7);
     const account = makeAccount(owner, peer);
     account.state.locks = requirePersistentAccountStateMap(account.state.locks, 'locks').updated(hPre, {
       lockId: hPre,
@@ -1572,7 +1641,12 @@ describe('Audit 66-item closing regressions', () => {
       createdTimestamp: 1_000,
     });
     const state = makeEntityState(owner, signer);
-    state.accounts = PersistentEntityAccountMap.fromEntries([[peer, account]], owner, computeEntityAccountValueHash);
+    const quiet = makeAccount(owner, quietPeer);
+    quiet.state.locks = account.state.locks;
+    const parentAccounts = PersistentEntityAccountMap.fromEntries(
+      [[peer, account], [quietPeer, quiet]], owner, computeEntityAccountValueHash,
+    );
+    state.accounts = parentAccounts;
     const tx0 = {
       type: 'accountInput' as const,
       data: { fromEntityId: peer, toEntityId: owner, kind: 'dispute' as const, dispute: { reason: 'TEST' } } as never,
@@ -1612,6 +1686,7 @@ describe('Audit 66-item closing regressions', () => {
         await stage.beginEntityAccountFrame({
           ownerEntityId: owner,
           expectedAccountsRoot: state.accounts.rootHash(),
+          accounts: parentAccounts,
           entityState: state,
           entityContext: {} as never,
           entityTxs: [tx0],
@@ -1630,6 +1705,9 @@ describe('Audit 66-item closing regressions', () => {
         expect(stage.hasPreStage1OutboundLock(peer, hPre, true)).toBe(true);
         expect(stage.hasPreStage1OutboundLock(peer, hCommitted, true)).toBe(true);
         expect(stage.hasPreStage1OutboundLock(peer, hFailed, true)).toBe(true);
+        expect(stage.hasPreStage1OutboundLock(peer, hFailed, false)).toBe(false);
+        expect(stage.hasPreStage1OutboundLock(quietPeer, hPre, true)).toBe(true);
+        expect(stage.hasPreStage1OutboundLock(quietPeer, hPre, false)).toBe(false);
         expect(stage.hasPreStage1OutboundLock(peer, hOther, true)).toBe(false);
         expect(stage.hasPreStage1OutboundLock(peer, hCommitted, false)).toBe(false);
       },
