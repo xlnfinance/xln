@@ -28,9 +28,14 @@ hash; replacing one subset changes later replayed output. Until those envelopes
 converge, retain the previous checkpoint and ordered WAL. This may extend WAL
 retention for multi-validator runtimes; never discard evidence to force a cut.
 
-There is one authoritative LevelDB for the current graph, Runtime WAL, outbox,
-and authoritative heads. Entity and Account certified-frame history is stored
-in separate history databases and read on demand. History is never live state.
+Current is the working Runtime with all local Entity and Account replicas at
+the published height H. One authoritative LevelDB holds the materialized
+graph at M, the Runtime WAL, outbox, snapshots and HEAD. Separate history
+indexes can be rebuilt.
+
+For any retained committed height h, choose the newest verified snapshot or
+materialization at or below h. Apply only the subsequent WAL through h.
+Historical reads MUST preserve the live head and MUST NOT dispatch effects.
 
 ## 2. One graph in RAM and on disk
 
@@ -384,9 +389,10 @@ diff blobs, overlays, history arrays, activity logs, or repeated output bodies.
 An outbox record is keyed by deterministic output identity. Creation of a frame
 and its new outbox records is one synced batch. Dispatch is at-least-once and
 starts only after commit. Receivers deduplicate by identity. A terminal receipt
-is committed before the outbox entry may be deleted. Recovery restores every
-non-terminal entry and resumes delivery; duplicate delivery is acceptable,
-loss of a committed output is forbidden.
+must commit before a message leaves the durable pending set. Its original
+position and bytes MUST remain recoverable at every retained height where it
+was pending, including before a merge or replacement. Live recovery resumes
+every pending delivery. Duplicate delivery is acceptable. Loss is forbidden.
 
 The same ordered outbox includes local recipients. Enqueuing a local ACK or
 proposal is volatile admission, not delivery: a frame cap can defer that input
@@ -435,42 +441,39 @@ A crash before materialization replays frames from the previous materialized
 root. A crash after materialization opens the new graph and replays only later
 frames. No mixed graph/head can be authoritative.
 
-Materialization does not wait for every local validator replica to converge.
-A stale or broken local replica is its operator's recovery problem and MUST NOT
-stall an otherwise valid Runtime WAL commit.
+If local replicas cannot share a checkpoint under §1, defer materialization
+and any dependent snapshot. This MUST NOT stall a valid Runtime WAL commit.
 
 ## 11. Epochs and retention
 
-The default epoch cadence is `10_000` Runtime frames and is configurable. Epoch
-rotation:
+Publish the first snapshot at the first eligible height. The next is due
+`10_000` frames after the last published snapshot by default. Verify each
+snapshot before publishing it. Retain all history by default. With an explicit
+retention limit, preserve the oldest retained base and every frame and payload
+needed to reconstruct the interval through H.
 
-1. materializes accumulated changes;
-2. verifies the current Runtime root;
-3. writes a fresh DB from the current canonical graph records;
-4. writes and syncs its genesis head/root;
-5. reopens and verifies it;
-6. atomically publishes the active-epoch pointer;
-7. retains the previous epoch and WAL according to operator policy.
+For a physical epoch rotation, materialize the changes and verify the Runtime
+root. Write a fresh DB from canonical graph records, sync its genesis head
+and root, then reopen and verify it. Publish the active epoch atomically
+and retain the previous epoch and WAL according to operator policy.
 
 The previous epoch MUST remain bootable until the new epoch is verified.
 Runtime WAL, Entity history and Account history have independent configurable
 retention. Rotation never implies immediate deletion.
 
-Required configuration:
+Storage configuration
 
-- `materializePeriodFrames`, default `100`; a new browser Runtime persists `1`,
-  because a wallet reopens on every unlock and reload and must not replay up to
-  99 frames through full consensus each time;
-- `epochPeriodFrames`, default `10_000`;
-- `epochPeriodBytes`, default `0` (disabled until measured);
-- `maxFrameInputRecords`, operator-configurable;
-- `maxStorageRecordBytes`, default and protocol maximum `10_000` (an operator
-  may lower it, never raise it for an existing network);
-- `minFrameDelayMs`, default `0`; an optional batching delay is measured rather
-  than assumed and does not change frame semantics;
-- WAL retention by frames, bytes, time or explicit archive policy;
-- Entity/Account history retention;
-- cold-load integrity verification, enabled by default.
+- `materializePeriodFrames` defaults to `100`. A new browser Runtime persists
+  `1` to keep unlock and reload fast.
+- `snapshotPeriodFrames` defaults to `10_000`.
+- `retainSnapshots` and `epochMaxBytes` are unlimited by default.
+- Operators can configure `maxFrameInputRecords` and lower the default
+  `maxStorageRecordBytes` of `10_000`, the protocol maximum.
+- `minFrameDelayMs` defaults to `0`. Measure any batching delay and keep
+  frame semantics unchanged.
+- Operators can configure WAL retention by frames, bytes, time or archive
+  policy and select Entity and Account history retention.
+- Cold-load integrity verification is enabled by default.
 
 ## 12. Recovery algorithm
 

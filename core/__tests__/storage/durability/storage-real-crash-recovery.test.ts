@@ -6,12 +6,16 @@ import {
   closeInfraDb,
   closeRuntimeDb,
   createEmptyEnv,
+  enqueueRuntimeInput,
   getRuntimeWalDb,
   getRuntimeStorageDb,
   loadEnvFromDB,
+  loadEnvFromStorageByReplay,
+  processRuntime,
   saveEnvToDB,
   tryOpenStorageDb,
 } from '../../../runtime';
+import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
 import { deriveSignerAddressSync, verifyAccountSignature } from '../../../account/crypto';
 import { requireEntityEncryptionPrivateKey } from '../../../entity/auth/crypto';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
@@ -58,13 +62,11 @@ import {
   keySnapshotGraphPrefix,
   keySnapshotReplicaMetaPrefix,
 } from '../../../node/storage/keys';
-import type {
-  StorageReplicaMeta,
-  StorageRuntimeConfig,
-} from '../../../node/storage/types';
+import { validateStorageReplicaMeta } from '../../../node/storage/replica/replica-meta-validation';
+import type { StorageRuntimeConfig } from '../../../node/storage/types';
 
 const fixture = join(import.meta.dir, '..', '..', 'fixtures/storage/storage-crash-boundary-child.ts');
-const namespaces: Array<{ dbRoot: string; runtimeId: string }> = [];
+const namespaces: string[] = [];
 const config: Required<StorageRuntimeConfig> = {
   enabled: true,
   snapshotPeriodFrames: 1,
@@ -75,15 +77,33 @@ const config: Required<StorageRuntimeConfig> = {
   accountMerkleRadix: 16,
 };
 
-const cleanupRuntimeStorage = (dbRoot: string, runtimeId: string): void => {
-  const namespacePath = join(dbRoot, runtimeId);
-  rmSync(namespacePath, { recursive: true, force: true });
-  rmSync(`${namespacePath}-storage-current`, { recursive: true, force: true });
-  rmSync(`${namespacePath}-storage-previous`, { recursive: true, force: true });
-  rmSync(`${namespacePath}-wal`, { recursive: true, force: true });
-  rmSync(`${namespacePath}-history-views`, { recursive: true, force: true });
-  rmSync(`${namespacePath}-events`, { recursive: true, force: true });
-  rmSync(`${namespacePath}-infra`, { recursive: true, force: true });
+afterEach(() => {
+  for (const id of namespaces.splice(0)) {
+    for (const suffix of ['', '-storage-current', '-storage-previous', '-wal', '-history-views', '-events', '-infra']) {
+      rmSync(join(dbRootPath, id + suffix), { recursive: true, force: true });
+    }
+  }
+});
+
+const crashAt = async (
+  boundary: StoragePersistenceBoundary | 'after-leader-certificate',
+  mode: 'first-frame' | 'ordinary-tail' | 'rotation' = 'rotation',
+) => {
+  mkdirSync(dbRootPath, { recursive: true });
+  const seed = `storage ${mode} ${boundary} ${process.pid} ${crypto.randomUUID()}`;
+  const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
+  namespaces.push(runtimeId);
+  const child = Bun.spawn({
+    cmd: [process.execPath, fixture, seed, boundary, mode],
+    cwd: join(import.meta.dir, '..', '..', '..', '..'),
+    env: { ...process.env, XLN_DB_PATH: dbRootPath },
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  expect(exitCode, stderr).toBe(137);
+  expect(child.signalCode, stderr).toBe('SIGKILL');
+  return { runtimeId, seed };
 };
 
 const countSnapshotBodyKeys = async (db: ReturnType<typeof getRuntimeWalDb>, height: number): Promise<number> => {
@@ -99,38 +119,9 @@ const countSnapshotBodyKeys = async (db: ReturnType<typeof getRuntimeWalDb>, hei
   return count;
 };
 
-afterEach(() => {
-  while (namespaces.length > 0) {
-    const namespace = namespaces.pop()!;
-    cleanupRuntimeStorage(namespace.dbRoot, namespace.runtimeId);
-  }
-});
-
 describe('real process storage crash recovery', () => {
   test('restores frame one from the authoritative materialized graph before snapshot publication', async () => {
-    const dbRoot = dbRootPath;
-    mkdirSync(dbRoot, { recursive: true });
-    const boundary: StoragePersistenceBoundary = 'after-authoritative-commit';
-    const seed = `storage first frame crash ${process.pid} deterministic seed`;
-    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-    namespaces.push({ dbRoot, runtimeId });
-    cleanupRuntimeStorage(dbRoot, runtimeId);
-
-    const child = Bun.spawn({
-      cmd: [process.execPath, fixture, seed, boundary],
-      cwd: join(import.meta.dir, '..', '..', '..', '..'),
-      env: {
-        ...process.env,
-        XLN_DB_PATH: dbRoot,
-        XLN_STORAGE_CRASH_ON_FIRST_FRAME: '1',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await child.exited;
-    const stderr = await new Response(child.stderr).text();
-    expect(exitCode, stderr).toBe(137);
-    expect(child.signalCode, stderr).toBe('SIGKILL');
+    const { runtimeId, seed } = await crashAt('after-authoritative-commit', 'first-frame');
 
     const restored = await loadEnvFromDB(runtimeId, seed);
     if (!restored) throw new Error('frame-one crash fixture did not restore');
@@ -143,10 +134,7 @@ describe('real process storage crash recovery', () => {
         candidate.entityId === entityId && candidate.signerId === signerB,
       );
       expect(replica?.state.height).toBe(1);
-      // htlcNotes is RAM-only and not persisted in replica meta; after
-      // restore the map is reconstructed from the runtime WAL, not from
-      // a snapshot of the live replica. A null/undefined value is correct.
-      expect(replica?.htlcNotes).toBeUndefined();
+      expect(replica).not.toHaveProperty('htlcNotes');
       const head = await readStorageHead(getRuntimeWalDb(restored));
       expect(head?.latestSnapshotHeight).toBe(0);
       expect(head?.latestMaterializedHeight).toBe(1);
@@ -157,23 +145,7 @@ describe('real process storage crash recovery', () => {
   }, 30_000);
 
   test('a SIGKILL with a pending leader certificate restores both signed votes from the WAL tail', async () => {
-    const dbRoot = dbRootPath;
-    mkdirSync(dbRoot, { recursive: true });
-    const seed = `storage leader votes ${process.pid} deterministic seed`;
-    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-    namespaces.push({ dbRoot, runtimeId });
-    cleanupRuntimeStorage(dbRoot, runtimeId);
-    const child = Bun.spawn({
-      cmd: [process.execPath, fixture, seed, 'after-leader-certificate'],
-      cwd: join(import.meta.dir, '..', '..', '..', '..'),
-      env: { ...process.env, XLN_DB_PATH: dbRoot },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await child.exited;
-    const stderr = await new Response(child.stderr).text();
-    expect(exitCode, stderr).toBe(137);
-    expect(child.signalCode, stderr).toBe('SIGKILL');
+    const { runtimeId, seed } = await crashAt('after-leader-certificate');
     const restored = await loadEnvFromDB(runtimeId, seed);
     if (!restored) throw new Error('leader vote crash fixture did not restore');
     try {
@@ -202,6 +174,56 @@ describe('real process storage crash recovery', () => {
     }
   }, 30_000);
 
+  test('SIGKILL between snapshots preserves one J attempt and its history after loss of the current DB', async () => {
+    const { runtimeId, seed } = await crashAt('after-authoritative-commit', 'ordinary-tail');
+    rmSync(`${join(dbRootPath, runtimeId)}-storage-current`, { recursive: true });
+
+    const restored = await loadEnvFromDB(runtimeId, seed);
+    if (!restored) throw new Error('ordinary WAL tail did not restore');
+    const outbox = structuredClone(restored.infrastructure?.pendingCommittedJOutbox ?? []);
+    try {
+      const wal = getRuntimeWalDb(restored);
+      expect(await readStorageHead(wal)).toMatchObject({
+        latestHeight: 2, latestMaterializedHeight: 1, latestSnapshotHeight: 1,
+      });
+      expect(restored.state.height).toBe(2);
+      expect((await readStorageFrameRecord(wal, 2))?.canonicalStateHash).toBe(computeCanonicalStateHashFromEnv(restored));
+      expect(outbox).toHaveLength(1);
+      expect(outbox[0]?.jTxs).toHaveLength(1);
+      const batch = outbox[0]?.jTxs[0];
+      if (batch?.type !== 'batch') throw new Error('J batch missing from WAL tail');
+      expect(batch.data.runtimeSubmitAttempt).toMatchObject({ attemptNumber: 1, attemptedAt: restored.state.timestamp });
+      expect(restored.state.eReplicas.get(`${batch.entityId}:${runtimeId}`)?.jSubmitState).toMatchObject({
+        entityNonce: 1, submitAttempts: 1, lastSubmittedAt: restored.state.timestamp, batchHash: batch.data.batchHash,
+      });
+
+      // Advance the materialized graph. Height two must still replay from snapshot one.
+      enqueueRuntimeInput(restored, { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] });
+      await processRuntime(restored, []);
+      const head = await readStorageHead(wal);
+      expect(head).toMatchObject({ latestHeight: 3, latestMaterializedHeight: 3, latestSnapshotHeight: 1 });
+      expect(await readStorageHead(getRuntimeStorageDb(restored))).toEqual(head);
+    } finally {
+      await closeRuntimeDb(restored);
+      await closeInfraDb(restored);
+    }
+
+    for (const height of [1, 2, 3]) {
+      const replay = await loadEnvFromStorageByReplay(runtimeId, seed, height, { readOnly: true });
+      if (!replay) throw new Error(`missing replay at height ${height}`);
+      try {
+        expect(replay.env.state.height).toBe(height);
+        expect(replay.checkpointHeight).toBe(height === 3 ? 3 : 1);
+        const frame = await readStorageFrameRecord(getRuntimeWalDb(replay.env), height);
+        expect(frame?.canonicalStateHash).toBe(computeCanonicalStateHashFromEnv(replay.env));
+        expect(replay.env.infrastructure?.pendingCommittedJOutbox ?? []).toEqual(height === 1 ? [] : outbox);
+      } finally {
+        await closeRuntimeDb(replay.env);
+        await closeInfraDb(replay.env);
+      }
+    }
+  }, 30_000);
+
   for (const boundary of [
     'after-authoritative-commit',
     'after-current-cache-commit',
@@ -214,24 +236,7 @@ describe('real process storage crash recovery', () => {
     'after-snapshot-current-head',
   ] satisfies StoragePersistenceBoundary[]) {
     test(`restores exact replica progress after SIGKILL during forced epoch rotation ${boundary}`, async () => {
-      const dbRoot = dbRootPath;
-      mkdirSync(dbRoot, { recursive: true });
-      const seed = `storage real crash ${process.pid} ${boundary} deterministic seed`;
-      const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-      namespaces.push({ dbRoot, runtimeId });
-      cleanupRuntimeStorage(dbRoot, runtimeId);
-
-      const child = Bun.spawn({
-        cmd: [process.execPath, fixture, seed, boundary],
-        cwd: join(import.meta.dir, '..', '..', '..', '..'),
-        env: { ...process.env, XLN_DB_PATH: dbRoot },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const exitCode = await child.exited;
-      const stderr = await new Response(child.stderr).text();
-      expect(exitCode, stderr).toBe(137);
-      expect(child.signalCode, stderr).toBe('SIGKILL');
+      const { runtimeId, seed } = await crashAt(boundary);
 
       const restored = await loadEnvFromDB(runtimeId, seed);
       if (!restored) throw new Error('real crash fixture did not restore');
@@ -250,7 +255,7 @@ describe('real process storage crash recovery', () => {
         expect(requireEntityEncryptionPrivateKey(restored, entityId))
           .toBe(expectedKeys.privateKey);
         expect(replica && Object.hasOwn(replica, 'entityEncPrivKey')).toBeFalse();
-        expect(replica?.htlcNotes).toBeUndefined();
+        expect(replica).not.toHaveProperty('htlcNotes');
         // The full certified H1 head is the durable replica-meta endpoint:
         // restore installs it exactly (storage/recovery/entities.ts) and the
         // next checkpoint lineage plan requires it to be present
@@ -308,7 +313,7 @@ describe('real process storage crash recovery', () => {
           .toBe(expectedKeys.privateKey);
         expect(submitReplica && Object.hasOwn(submitReplica, 'entityEncPrivKey'))
           .toBeFalse();
-        expect(submitReplica?.htlcNotes).toBeUndefined();
+        expect(submitReplica).not.toHaveProperty('htlcNotes');
         const certifiedBoardHash = submitReplica
           ? resolveObserverCertifiedBoardHash(
               submitReplica.state,
@@ -376,25 +381,7 @@ describe('real process storage crash recovery', () => {
   }
 
   test('snapshot cleanup fails loud when HEAD publishes a manifest-less body', async () => {
-    const dbRoot = dbRootPath;
-    mkdirSync(dbRoot, { recursive: true });
-    const boundary: StoragePersistenceBoundary = 'after-snapshot-body-batch';
-    const seed = `storage published orphan corruption ${process.pid} deterministic seed`;
-    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-    namespaces.push({ dbRoot, runtimeId });
-    cleanupRuntimeStorage(dbRoot, runtimeId);
-
-    const child = Bun.spawn({
-      cmd: [process.execPath, fixture, seed, boundary],
-      cwd: join(import.meta.dir, '..', '..', '..', '..'),
-      env: { ...process.env, XLN_DB_PATH: dbRoot },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await child.exited;
-    const stderr = await new Response(child.stderr).text();
-    expect(exitCode, stderr).toBe(137);
-    expect(child.signalCode, stderr).toBe('SIGKILL');
+    const { runtimeId, seed } = await crashAt('after-snapshot-body-batch');
 
     const restored = await loadEnvFromDB(runtimeId, seed);
     if (!restored) throw new Error('published orphan corruption fixture did not restore');
@@ -421,24 +408,7 @@ describe('real process storage crash recovery', () => {
     'after-snapshot-manifest',
   ] satisfies StoragePersistenceBoundary[]) {
     test(`next writer collects the unpublished snapshot after SIGKILL ${boundary}`, async () => {
-      const dbRoot = dbRootPath;
-      mkdirSync(dbRoot, { recursive: true });
-      const seed = `storage orphan cleanup ${process.pid} ${boundary} deterministic seed`;
-      const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-      namespaces.push({ dbRoot, runtimeId });
-      cleanupRuntimeStorage(dbRoot, runtimeId);
-
-      const child = Bun.spawn({
-        cmd: [process.execPath, fixture, seed, boundary],
-        cwd: join(import.meta.dir, '..', '..', '..', '..'),
-        env: { ...process.env, XLN_DB_PATH: dbRoot },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const exitCode = await child.exited;
-      const stderr = await new Response(child.stderr).text();
-      expect(exitCode, stderr).toBe(137);
-      expect(child.signalCode, stderr).toBe('SIGKILL');
+      const { runtimeId, seed } = await crashAt(boundary);
 
       const restored = await loadEnvFromDB(runtimeId, seed);
       if (!restored) throw new Error('snapshot orphan cleanup fixture did not restore');
@@ -473,26 +443,8 @@ describe('real process storage crash recovery', () => {
   }
 
   test('rebuilds a completely deleted current cache from published history', async () => {
-    const dbRoot = dbRootPath;
-    mkdirSync(dbRoot, { recursive: true });
-    const boundary: StoragePersistenceBoundary = 'after-snapshot-current-head';
-    const seed = `storage cache rebuild ${process.pid} deterministic seed`;
-    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-    namespaces.push({ dbRoot, runtimeId });
-    cleanupRuntimeStorage(dbRoot, runtimeId);
-
-    const child = Bun.spawn({
-      cmd: [process.execPath, fixture, seed, boundary],
-      cwd: join(import.meta.dir, '..', '..', '..', '..'),
-      env: { ...process.env, XLN_DB_PATH: dbRoot },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await child.exited;
-    const stderr = await new Response(child.stderr).text();
-    expect(exitCode, stderr).toBe(137);
-    expect(child.signalCode, stderr).toBe('SIGKILL');
-    rmSync(`${join(dbRoot, runtimeId)}-storage-current`, { recursive: true, force: true });
+    const { runtimeId, seed } = await crashAt('after-snapshot-current-head');
+    rmSync(`${join(dbRootPath, runtimeId)}-storage-current`, { recursive: true, force: true });
 
     const restored = await loadEnvFromDB(runtimeId, seed);
     if (!restored) throw new Error('deleted-cache fixture did not restore from history');
@@ -513,10 +465,9 @@ describe('real process storage crash recovery', () => {
       // Shared storage materializes the certified Entity lineage, not an
       // arbitrary validator-local replica selected by Map insertion order.
       const restoredState = buildCertifiedEntityHeadPlan(restored).lookup.get(entityId)?.state;
-      const expectedSharedState = restoredState ? { ...restoredState } : restoredState;
-      if (expectedSharedState) {
-        delete (expectedSharedState as Record<string, unknown>)[ENTITY_FRAME_EVENT_COLLECTOR];
-      }
+      if (!restoredState) throw new Error('missing certified Entity state');
+      const expectedSharedState = { ...restoredState };
+      Reflect.deleteProperty(expectedSharedState, ENTITY_FRAME_EVENT_COLLECTOR);
       expect(rebuiltState).toEqual(expectedSharedState);
       expect(rebuiltState
         ? resolveObserverCertifiedBoardHash(
@@ -536,27 +487,8 @@ describe('real process storage crash recovery', () => {
   }, 30_000);
 
   test('rejects replica metadata mutated outside the atomic frame commit', async () => {
-    const dbRoot = dbRootPath;
-    mkdirSync(dbRoot, { recursive: true });
-    const boundary: StoragePersistenceBoundary = 'after-snapshot-current-head';
-    const seed = `storage meta digest corruption ${process.pid} deterministic seed`;
-    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-    namespaces.push({ dbRoot, runtimeId });
-    cleanupRuntimeStorage(dbRoot, runtimeId);
+    const { runtimeId, seed } = await crashAt('after-snapshot-current-head');
 
-    const child = Bun.spawn({
-      cmd: [process.execPath, fixture, seed, boundary],
-      cwd: join(import.meta.dir, '..', '..', '..', '..'),
-      env: { ...process.env, XLN_DB_PATH: dbRoot },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const exitCode = await child.exited;
-    const stderr = await new Response(child.stderr).text();
-    expect(exitCode, stderr).toBe(137);
-    expect(child.signalCode, stderr).toBe('SIGKILL');
-
-    const signerA = deriveSignerAddressSync(seed, '1').toLowerCase();
     const signerB = deriveSignerAddressSync(seed, '2').toLowerCase();
     const entityId = generateNumberedEntityId(2).toLowerCase();
     const probe = createEmptyEnv(seed);
@@ -565,7 +497,7 @@ describe('real process storage crash recovery', () => {
     const historyDb = getRuntimeWalDb(probe);
     await historyDb.open();
     const key = keyLiveReplicaMeta(entityId, signerB);
-    const meta = decodeBuffer<StorageReplicaMeta>(await historyDb.get(key));
+    const meta = validateStorageReplicaMeta(decodeBuffer(await historyDb.get(key)), 'crash fixture');
     await historyDb.put(key, encodeBuffer({ ...meta, lastConsensusProgressAt: 99_999 }), { sync: true });
     await closeRuntimeDb(probe);
     await closeInfraDb(probe);
@@ -578,25 +510,7 @@ describe('real process storage crash recovery', () => {
 
   for (const corruption of ['missing', 'tampered'] as const) {
     test(`halts fresh restore on ${corruption} authoritative certified-board node`, async () => {
-      const dbRoot = dbRootPath;
-      mkdirSync(dbRoot, { recursive: true });
-      const boundary: StoragePersistenceBoundary = 'after-snapshot-current-head';
-      const seed = `storage certified board ${corruption} ${process.pid} deterministic seed`;
-      const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-      namespaces.push({ dbRoot, runtimeId });
-      cleanupRuntimeStorage(dbRoot, runtimeId);
-
-      const child = Bun.spawn({
-        cmd: [process.execPath, fixture, seed, boundary],
-        cwd: join(import.meta.dir, '..', '..', '..', '..'),
-        env: { ...process.env, XLN_DB_PATH: dbRoot },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const exitCode = await child.exited;
-      const stderr = await new Response(child.stderr).text();
-      expect(exitCode, stderr).toBe(137);
-      expect(child.signalCode, stderr).toBe('SIGKILL');
+      const { runtimeId, seed } = await crashAt('after-snapshot-current-head');
 
       const entityId = generateNumberedEntityId(2).toLowerCase();
       const probe = createEmptyEnv(seed);
@@ -633,7 +547,7 @@ describe('real process storage crash recovery', () => {
         for (const key of rootKeys) await historyDb.del(key, { sync: true });
       } else {
         const node: CertifiedBoardPatriciaNode = rootRow.node;
-        const tampered: CertifiedBoardPatriciaNode = node.type === 'branch'
+        const tampered = node.type === 'branch'
           ? { ...node, left: node.right, right: node.left }
           : {
               ...node,
@@ -648,7 +562,7 @@ describe('real process storage crash recovery', () => {
 
       // Remove the rebuildable cache so no stale current-only node can mask an
       // authoritative history failure during the new restore attempt.
-      rmSync(`${join(dbRoot, runtimeId)}-storage-current`, { recursive: true, force: true });
+      rmSync(`${join(dbRootPath, runtimeId)}-storage-current`, { recursive: true, force: true });
       await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow(
         corruption === 'missing'
           ? /(?:CERTIFIED_BOARD_PATH_NODE_MISSING|STORAGE_VERIFY_SNAPSHOT_DOC_COUNT_MISMATCH)/

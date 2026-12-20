@@ -1,51 +1,43 @@
-# Storage Map
+# Runtime storage map
 
-> Normative protocol: [`../wal.md`](../wal.md). This page is a file map only.
-> Complete-frame blobs, `StorageDoc` graphs, `runtime-machine-graph`, and
-> snapshot+diff recovery are non-canonical.
+This is the TypeScript implementation map for `core/node/storage/`.
+[WAL and recovery](../wal.md) defines the protocol.
 
-This folder implements `RuntimeStore`: one `commitFrame` that syncs a thin
-Runtime WAL record, and `recover` / `rotateEpoch` over the same typed Patricia
-graph that live execution uses.
+## Current, WAL and snapshots
 
-## What it does
+- **Current** is the working state of R, every local E replica and its A records
+  at the last published height H. Reads of live state use these objects.
+- **WAL** commits each Runtime frame, replay context, ordered outgoing messages
+  and HEAD together before dispatch. The same database holds the latest
+  materialized graph at M ≤ H. The separate `-storage-current` directory is
+  updated afterwards and can be rebuilt. Its graph alone may lag H.
+- **Snapshots** preserve verified bases at earlier heights. The first is due
+  at height 1 and the next after 10,000 more frames by default. Materialization
+  is due every 100 frames by default, or every frame for a new browser wallet.
+  If replica evidence cannot share one graph, keep committing frames and defer
+  the cut. A configured byte threshold can trigger an earlier snapshot and
+  directory rotation.
 
-- commits one RuntimeFrame per `sync:true` (header + input records + outbox refs)
-- accumulates dirty Patricia/header `set/delete` ops and materializes every 100 frames
-- recovers by materialized graph + WAL replay with Hanko verification
-- rotates a new epoch DB from live canonical records every 10k frames
-- materializes history views after WAL commit; history is a rebuildable index, never authority
+## Reading a committed height h
 
-## Persistence roles
+Choose the newest verified base ≤ h among the retained snapshots and M.
+Replay the ordered WAL through h without dispatching effects or moving H.
+Restore the outbox as it stood at h, including messages acknowledged later.
+Only a live restart resumes delivery.
 
-1. Authoritative LevelDB: current graph headers/branches/leaves, Runtime WAL, outbox, HEAD.
-2. History DBs: certified Entity/Account frames, rebuildable from WAL bytes.
-3. RAM overlay: dirty mutations only; never written. Crash rebuilds it from graph + WAL inputs.
+By default history is unlimited. Publishing a snapshot does not discard
+history. If the operator explicitly limits retention, keep the oldest retained
+base and every frame and payload needed from that height through H.
 
-`localhost:8080` uses the daemon Runtime and this LevelDB store. An in-browser
-Runtime is an explicit ephemeral mode until the same `RuntimeStore` exists on IndexedDB.
+## Code and regression tests
 
-## Main files
+- `index.ts` writes the WAL and materialized graph, then publishes verified snapshots.
+- `database/lifecycle.ts` copies snapshot rows and applies retention limits.
+- `recovery/journal/replay.ts` selects a base and replays to the requested height.
+- `wal/outbox-payload.ts` currently stores the complete ordered outbox per frame.
+- `history/` contains rebuildable read models.
 
-- `index.ts` — `commitFrame` orchestration
-- `types.ts` — `RuntimeFrame` and storage records
-- `codec/` — exact encode/decode; the only LevelDB write path
-- `wal/` — frame hash, outbox CAS payloads, checkpoint headers
-- `read/` — recover/hydrate from typed nodes
-- `commit/` — batch assembly and safety
-- `database/` — epoch handles, lifecycle, LevelDB
-- `history/` — rebuildable certified-frame indexes
-- `queries/` — inspection APIs over history/WAL
-
-Overlays and the Patricia engine live in `core/protocol/state/`, not here.
-
-## Called by
-
-- `runtime.ts`
-- `radapter/` read paths
-
-## Calls into
-
-- `protocol/state/persistent-radix-value-map.ts`
-- `protocol/state/radix-overlay.ts`
-- Entity/Account/Book typed maps
+In `core/__tests__/storage/durability/`, `browser-wallet-restore-cadence.test.ts`
+compares every height with live commits across several snapshots.
+`storage-real-crash-recovery.test.ts` kills the writer between commits and
+publication, reopens without the current directory and checks historical reads.

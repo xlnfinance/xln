@@ -60,12 +60,12 @@ import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import {
   readStorageHead,
   saveRuntimeFrameToStorage,
-  type StoragePersistenceBoundary,
 } from '../../../node/storage';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { KEY_HEAD } from '../../../node/storage/keys';
 import { getPerfMs } from '../../../support/time';
-import type { CertifiedRegistrationEvidence, JReplica } from '../../../types/jurisdiction-runtime';
+import type { RuntimeInput } from '../../../runtime/types';
+import type { CertifiedRegistrationEvidence } from '../../../types/jurisdiction-runtime';
 import type { CertifiedEntityFrameLink, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
@@ -75,17 +75,18 @@ import {
   installCanonicalRegistrationEvidence,
 } from '../../helpers/registration-evidence';
 
-const [seed, boundary] = Bun.argv.slice(2);
+const [seed, boundary, mode] = Bun.argv.slice(2);
+const ordinaryTail = mode === 'ordinary-tail';
 if (!seed || !boundary) throw new Error('seed and persistence boundary are required');
-const crashOnFirstFrame = process.env['XLN_STORAGE_CRASH_ON_FIRST_FRAME'] === '1';
+const crashOnFirstFrame = mode === 'first-frame';
 
 const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
-const signerA = deriveSignerAddressSync(seed, '1').toLowerCase();
+const signerA = runtimeId;
 const signerB = deriveSignerAddressSync(seed, '2').toLowerCase();
 registerSignerKey(seed, signerA, deriveSignerKeySync(seed, '1'));
 registerSignerKey(seed, signerB, deriveSignerKeySync(seed, '2'));
 const entityId = generateNumberedEntityId(2).toLowerCase();
-const jurisdiction: JurisdictionConfig = {
+const jurisdiction = {
   name: 'storage-real-crash-boundary',
   address: 'browservm://storage-real-crash-boundary',
   depositoryAddress: '0x000000000000000000000000000000000000dead',
@@ -93,7 +94,7 @@ const jurisdiction: JurisdictionConfig = {
   entityRegistryDeploymentBlock: 1,
   registrationBlock: 2,
   chainId: 31337,
-};
+} satisfies JurisdictionConfig;
 
 const blockHash = (byte: string): string => `0x${byte.repeat(32)}`;
 const uint256Hash = (value: number): string => `0x${BigInt(value).toString(16).padStart(64, '0')}`;
@@ -145,6 +146,7 @@ const buildCertifiedBoardRangeTx = (
   let eventHistoryRoot = state.jHistoryFinality?.eventHistoryRoot ?? EMPTY_J_HISTORY_ROOT;
   const grouped = new Map<number, JurisdictionEvent[]>();
   for (const event of events) {
+    if (event.blockNumber === undefined) throw new Error('crash fixture block number missing');
     grouped.set(event.blockNumber, [...(grouped.get(event.blockNumber) ?? []), event]);
   }
   const blocks = Array.from(grouped.entries()).sort(([left], [right]) => left - right).map(([
@@ -152,7 +154,8 @@ const buildCertifiedBoardRangeTx = (
     blockEvents,
   ]) => {
     const eventsHash = canonicalJurisdictionEventsHash(blockEvents);
-    const jBlockHash = blockEvents[0]!.blockHash;
+    const jBlockHash = blockEvents[0]?.blockHash;
+    if (!jBlockHash) throw new Error('crash fixture block hash missing');
     eventHistoryRoot = foldJHistoryRoot(eventHistoryRoot, [{
       jurisdictionRef,
       jHeight: height,
@@ -280,7 +283,7 @@ env.runtimeConfig = {
     // below. Do not persist the earlier synthetic construction steps as if
     // they were a replayable Runtime frame.
     enabled: false,
-    snapshotPeriodFrames: 1,
+    snapshotPeriodFrames: ordinaryTail ? 100 : 1,
     retainSnapshots: 1,
     epochMaxBytes: 1_000_000_000,
     materializePeriodFrames: 1_000,
@@ -296,7 +299,7 @@ env.state.jReplicas.set(jurisdiction.name, {
   mempool: [],
   blockDelayMs: 0,
   lastBlockTimestamp: 0,
-  rpcs: [jurisdiction.address!],
+  rpcs: [jurisdiction.address],
   position: { x: 0, y: 0, z: 0 },
   contracts: {
     depository: jurisdiction.depositoryAddress,
@@ -305,7 +308,7 @@ env.state.jReplicas.set(jurisdiction.name, {
     clauseEvaluator: '0x000000000000000000000000000000000000de17',
   },
   watcherConfirmationDepth: 0,
-} as JReplica);
+});
 const entityConfig = {
   mode: 'proposer-based' as const,
   threshold: 2n,
@@ -408,7 +411,7 @@ replica.state = certifiedHeightOne.state;
 replica.certifiedFrameHead = certifiedHeightOne.link;
 replica.lastConsensusProgressAt = 12_345;
 const observedBlockHash = `0x${'ab'.repeat(32)}`;
-replica.jHistory = pruneFinalizedValidatorJHistory({
+const history = pruneFinalizedValidatorJHistory({
   jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
   scannedThroughHeight: 7,
   contiguousThroughHeight: 7,
@@ -419,6 +422,8 @@ replica.jHistory = pruneFinalizedValidatorJHistory({
     return [height, height === 7 ? observedBlockHash : blockHash(height.toString(16).padStart(2, '0'))];
   })),
 }, replica.state.lastFinalizedJHeight);
+if (!history) throw new Error('crash fixture J history missing');
+replica.jHistory = history;
 const jPrefixHeads = new Map([signerA, signerB].map((signerId) => {
   const attestation = buildLocalJPrefixAttestation(env, {
     ...replica,
@@ -434,7 +439,7 @@ if (!replica.jPrefixRound.certificate) {
 
 const sentBatch = firstReplica.state.jBatchState?.sentBatch;
 if (!sentBatch) throw new Error('crash fixture certified sent batch missing');
-const { batch, encodedBatch, batchHash } = sentBatch;
+const { batchHash } = sentBatch;
 const quorumHanko = await buildQuorumHanko(
   env,
   entityId,
@@ -457,36 +462,31 @@ proposerReplica.hankoWitness = new Map([[batchHash, {
   createdAt: env.state.timestamp,
 }]]);
 
-for (const localReplica of env.state.eReplicas.values()) {
-  localReplica.jHistory = pruneFinalizedValidatorJHistory(
-    localReplica.jHistory,
-    localReplica.state.lastFinalizedJHeight,
-  );
-}
-
-env.runtimeConfig.storage = { ...env.runtimeConfig.storage, enabled: true };
-applyRuntimeStorageChanges(env, [{ family: 'entity', entityId }]);
-await saveRuntimeFrameToStorage({
-    entityContexts: new Map(),
+const saveFrame = async (currentFrameInput: RuntimeInput, crash: boolean) => {
+  for (const local of env.state.eReplicas.values()) {
+    const pruned = pruneFinalizedValidatorJHistory(local.jHistory, local.state.lastFinalizedJHeight);
+    if (pruned) local.jHistory = pruned;
+  }
+  applyRuntimeStorageChanges(env, [{ family: 'entity', entityId }]);
+  await saveRuntimeFrameToStorage({
     env,
-    currentFrameInput: { runtimeTxs: [], entityInputs: [] },
+    currentFrameInput,
+    entityContexts: new Map(),
     tryOpenDb: tryOpenStorageDb,
     getRuntimeDb: getRuntimeStorageDb,
     tryOpenRuntimeWalDb,
     getRuntimeWalDb,
     getPerfMs,
-    formatPerfMs: (value) => Math.round(value * 1_000) / 1_000,
-    ...(crashOnFirstFrame
-      ? {
-          onPersistenceBoundary: (reached: StoragePersistenceBoundary) => {
-            if (reached === boundary) process.kill(process.pid, 'SIGKILL');
-          },
-        }
-      : {}),
-});
-if (crashOnFirstFrame) {
-  throw new Error(`first-frame fault boundary was not reached: ${boundary}`);
-}
+    formatPerfMs: value => value.toFixed(3),
+    onPersistenceBoundary: reached => {
+      if (crash && reached === boundary) process.kill(process.pid, 'SIGKILL');
+    },
+  });
+  if (crash) throw new Error(`fault boundary was not reached: ${boundary}`);
+};
+
+env.runtimeConfig.storage = { ...env.runtimeConfig.storage, enabled: true };
+await saveFrame({ runtimeTxs: [], entityInputs: [] }, crashOnFirstFrame);
 const historyHead = await readStorageHead(getRuntimeWalDb(env));
 const currentHead = await readStorageHead(getRuntimeStorageDb(env));
 if (!historyHead || !currentHead) throw new Error('crash fixture epoch head missing');
@@ -509,16 +509,18 @@ if (boundary === 'after-leader-certificate') {
   if (voted?.pendingLeaderCertificate?.votes.size !== 2) throw new Error('crash fixture quorum not reached');
   process.kill(process.pid, 'SIGKILL');
 }
-await getRuntimeWalDb(env).put(
+if (!ordinaryTail) {
+  await getRuntimeWalDb(env).put(
     KEY_HEAD,
     encodeBuffer({ ...historyHead, epochReplayBytes: historyHead.epochMaxBytes }),
     { sync: true },
-);
-await getRuntimeStorageDb(env).put(
+  );
+  await getRuntimeStorageDb(env).put(
     KEY_HEAD,
     encodeBuffer({ ...currentHead, epochReplayBytes: currentHead.epochMaxBytes }),
     { sync: true },
-);
+  );
+}
 // Live process() assigns the new Runtime frame's height and timestamp before
 // applying its input. Replay does the same, so attempt bytes stay identical.
 env.state.height += 1;
@@ -526,32 +528,5 @@ env.state.timestamp += 1;
 const [retry] = collectDueJSubmitRuntimeTxs(env, env.state.timestamp);
 if (!retry) throw new Error('crash fixture J-submit retry missing');
 registerPendingCommittedJOutbox(env, await applyRuntimeTx(env, retry, { isReplay: true }));
-const appliedRuntimeInput = { runtimeTxs: [retry], entityInputs: [] };
-applyRuntimeStorageChanges(env, [{ family: 'entity', entityId }]);
-
-for (const localReplica of env.state.eReplicas.values()) {
-  localReplica.jHistory = pruneFinalizedValidatorJHistory(
-    localReplica.jHistory,
-    localReplica.state.lastFinalizedJHeight,
-  );
-}
-
-await saveRuntimeFrameToStorage({
-    entityContexts: new Map(),
-    env,
-    // WAL stores causal inputs, not a duplicate full RuntimeReplica. The live mutation
-    // above deliberately bypasses process() so this crash fixture must provide
-    // the exact input that deterministically rebuilds the durable J attempt.
-    currentFrameInput: appliedRuntimeInput,
-    tryOpenDb: tryOpenStorageDb,
-    getRuntimeDb: getRuntimeStorageDb,
-    tryOpenRuntimeWalDb,
-    getRuntimeWalDb,
-    getPerfMs,
-    formatPerfMs: (value) => Math.round(value * 1_000) / 1_000,
-    onPersistenceBoundary: (reached) => {
-      if (reached !== boundary) return;
-      process.kill(process.pid, 'SIGKILL');
-    },
-});
-throw new Error(`fault boundary was not reached: ${boundary}`);
+// Replay must rebuild the durable J attempt from the same causal input.
+await saveFrame({ runtimeTxs: [retry], entityInputs: [] }, true);

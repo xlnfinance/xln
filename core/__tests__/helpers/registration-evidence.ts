@@ -125,7 +125,7 @@ export const installCanonicalRegisteredBoardAuthority = async (
     jurisdiction,
     state.entityId,
     boardHash,
-    { activationHeight: options.activationHeight },
+    options.activationHeight === undefined ? {} : { activationHeight: options.activationHeight },
   );
   const foundationHeight = Number(
     jurisdiction.entityRegistryDeploymentBlock ?? evidence.activationHeight - 1,

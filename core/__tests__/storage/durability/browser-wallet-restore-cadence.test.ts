@@ -2,11 +2,13 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { accountInputAck } from '../../../account/consensus/flush';
 import { deriveDelta } from '../../../account/utils';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import {
   closeInfraDb, closeRuntimeDb, createEmptyEnv, enqueueRuntimeInput, getRuntimeWalDb, loadEnvFromDB, processRuntime,
+  listPersistedCheckpointHeights, loadEnvFromStorageByReplay, readPersistedStorageHead, registerRuntimeFrameCommitCallback,
   handleInboundP2PEntityInput, hasRuntimeWork, registerRuntimePublishedCallback,
   resumeRuntimeAfterPersistenceQuiesce, setRuntimeDeliveryReady, startRuntimeLoop, stopRuntimeLoopAndWait,
   validateRuntimeInputAdmission,
@@ -15,10 +17,11 @@ import { BROWSER_RUNTIME_STORAGE_CONFIG, readRuntimeMetadata } from '../../../ru
 import { generateHookPings } from '../../../runtime/loop/loop-work';
 import { rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { initCrontab, scheduleHook } from '../../../entity/scheduler';
+import { compareStableText } from '../../../protocol/serialization';
 import { LIMITS } from '../../../config/constants';
 import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { computeCanonicalEntityHashesFromEnv, computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { readStorageFrameRecord } from '../../../node/storage';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { keyFrame } from '../../../node/storage/keys';
@@ -41,7 +44,12 @@ type Inspect = (restored: RuntimeReplica, user: Owner, hub: Owner) => Promise<vo
 
 type ReplayMeta = { checkpointHeight: number; latestHeight: number; replayedFrameCount: number };
 
-const restoreAfterPayments = async (storage: Record<string, number>, ending: Ending = 'clean', inspect?: Inspect) => {
+const restoreAfterPayments = async (
+  storage: Record<string, number>,
+  ending: Ending = 'clean',
+  inspect?: Inspect,
+  onCommit?: (env: RuntimeReplica) => void,
+) => {
   const seed = `browser-restore-cadence-${process.pid}-${Date.now()}-${storage['materializePeriodFrames']}`;
   const env = createEmptyEnv(seed);
   const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
@@ -81,6 +89,7 @@ const restoreAfterPayments = async (storage: Record<string, number>, ending: End
   const drain = async () => {
     for (let step = 0; step < 12; step += 1) await processRuntime(env, []);
   };
+  if (onCommit) registerRuntimeFrameCommitCallback(env, () => onCommit(env));
   enqueueRuntimeInput(env, {
     runtimeTxs: [user, hub].map(({ entityId, signerId }) => createTestEntityImportRuntimeTx(env, {
       entityId, signerId, data: { isProposer: true, config: {
@@ -158,6 +167,61 @@ test('the browser cadence recovers an Account frame still awaiting its peer', as
   // Entity replicas are quiescent with only an Account proposal in flight.
   expect(pending.meta.replayedFrameCount).toBe(0);
 }, 60_000);
+
+test('each historical height restores both sides of the Account and the exact ordered outbox', async () => {
+  // Capture immutable observations at publication, before dispatch can change the live queue.
+  const observe = (env: RuntimeReplica) => ({
+    height: env.state.height,
+    runtimeHash: computeCanonicalStateHashFromEnv(env),
+    entities: computeCanonicalEntityHashesFromEnv(env),
+    accounts: [...env.state.eReplicas.values()].flatMap(replica =>
+      [...replica.state.accounts.values()].map(account => ({
+        owner: replica.entityId,
+        root: account.currentFrame.accountStateRoot,
+        frame: account.currentFrame.stateHash,
+        pending: account.pendingFrame?.stateHash,
+        delta: account.state.deltas.get(1)?.offdelta,
+      })),
+    ).sort((a, b) => compareStableText(a.owner, b.owner)),
+    outbox: encodeBuffer(env.pendingNetworkOutputs ?? [], { omitSymbolKeys: true }),
+    acks: (env.pendingNetworkOutputs ?? []).flatMap(row =>
+      (row.entityTxs ?? []).flatMap(tx => tx.type === 'accountInput' ? accountInputAck(tx.data)?.frameHash ?? [] : []),
+    ),
+  });
+  const live: ReturnType<typeof observe>[] = [];
+  const storage = { materializePeriodFrames: 3, snapshotPeriodFrames: 6, canonicalHashPeriodFrames: 1 };
+  await restoreAfterPayments(storage, 'pending-account-frame', async env => {
+    const head = await readPersistedStorageHead(env);
+    if (!head) throw new Error('Missing storage head');
+    const { latestHeight, latestMaterializedHeight: materialized, latestSnapshotHeight } = head;
+    const snapshots = await listPersistedCheckpointHeights(env);
+    expect(live.map(view => view.height)).toEqual(Array.from({ length: latestHeight }, (_, i) => i + 1));
+    expect(snapshots).toEqual(live.filter(view => (view.height - 1) % storage.snapshotPeriodFrames === 0)
+      .map(view => view.height));
+    expect(snapshots.length).toBeGreaterThan(1);
+    expect(materialized).toBeGreaterThan(latestSnapshotHeight);
+    expect(latestHeight).toBeGreaterThan(materialized);
+    const acknowledged = live.filter(view => view.accounts.some(a => a.pending && view.acks.includes(a.pending)));
+    expect(acknowledged.length).toBeGreaterThanOrEqual(PAYMENTS);
+    for (const expected of live) {
+      const h = expected.height;
+      const replay = await loadEnvFromStorageByReplay(env.runtimeId, env.runtimeSeed, h, {
+        readOnly: true, borrowRuntimeWalFrom: env,
+      });
+      if (!replay) throw new Error(`Missing history at height ${h}`);
+      try {
+        const snapshot = Math.max(...snapshots.filter(height => height <= h));
+        expect(replay.checkpointHeight).toBe(h >= materialized ? materialized : snapshot);
+        expect(observe(replay.env), `Runtime height ${h}`).toEqual(expected);
+      } finally {
+        await closeRuntimeDb(replay.env);
+        await closeInfraDb(replay.env);
+      }
+    }
+    expect(observe(env)).toEqual(live.at(-1)!);
+    expect(await readPersistedStorageHead(env)).toEqual(head);
+  }, env => live.push(observe(env)));
+}, 30_000);
 
 test('a restored browser runtime holds HTLC admission behind the j-catchup fence', async () => {
   await restoreAfterPayments({ ...BROWSER_RUNTIME_STORAGE_CONFIG }, 'clean', async (restored, user, hub) => {
