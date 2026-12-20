@@ -80,17 +80,13 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   const env = session.env;
   const pending = session.pendingAnchor;
   if (pending) {
-    const isCommitted = (replicaKey: string): boolean =>
-      env.state.eReplicas.get(replicaKey)?.state.jHistoryFinality?.finalizedThroughHeight === pending.height;
-    const committed = pending.replicaKeys.every(isCommitted);
-    if (!committed) {
-      const uncommitted = pending.replicaKeys.filter(replicaKey => !isCommitted(replicaKey));
+    const uncommitted = pending.replicaKeys.filter(replicaKey =>
+      env.state.eReplicas.get(replicaKey)?.state.jHistoryFinality?.finalizedThroughHeight !== pending.height);
+    if (uncommitted.length > 0) {
       if (uncommitted.some(replicaKey => isJAnchorQueued(env, replicaKey, pending.height))) return true;
-      // The proposer dropped the anchor on local state it refuses: nothing was
-      // admitted and the cursor never moved, so full history resumes from it.
-      if (uncommitted.length !== pending.replicaKeys.length) {
-        throw new Error(`J_ANCHOR_START_PARTIALLY_REFUSED:${pending.height}:${uncommitted.join(',')}`);
-      }
+      // A proposer dropped the anchor on local state it refuses. The cursor
+      // never moved, so full history resumes from the lowest replica; a replica
+      // that committed the anchor takes no page at or below it.
       session.pendingAnchor = null;
       request.emitDebug({ event: 'j_watch_anchor_refused', height: pending.height, replicas: uncommitted });
       return false;
