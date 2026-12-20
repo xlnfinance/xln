@@ -61,3 +61,13 @@ test('Git failure and a changed HEAD cannot attest a clean run, and initial dirt
     .toThrow('WALLET_GATE_REVISION_CHANGED');
   expect(readWalletRevision(import.meta.dir, { ...before, dirty: true }).dirty).toBe(true);
 });
+
+test('a wallet rerun proves exactly one named case without crediting a whole journey', () => {
+  const row = { ...spec(payment), title: 'pay once' };
+  const verify = (raw: unknown) => verifyWalletReport(raw, [payment], undefined, row.title);
+  expect(verify(report(row))).toEqual({ passed: 1, files: [] });
+  expect(() => verify(report({ ...row, title: 'pay once more' }))).toThrow('WALLET_REPORT_WRONG_TITLE');
+  expect(() => verify(report(row, { ...row, id: 'second' }))).toThrow('WALLET_REPORT_NOT_EXACT');
+  row.tests[0]!.results[0]!.retry = 1;
+  expect(() => verify(report(row))).toThrow('WALLET_REPORT_TEST_NOT_PASSED');
+});

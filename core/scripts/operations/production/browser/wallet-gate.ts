@@ -200,7 +200,7 @@ const summarizeBrowserFailure = (reportPath: string, logPath: string, repoRoot: 
 };
 
 /** A filtered run is diagnostic. Only whole, observed, passing files can enter the journey ledger. */
-export const verifyWalletReport = (raw: unknown, tests: readonly string[], grep?: string) => {
+export const verifyWalletReport = (raw: unknown, tests: readonly string[], grep?: string, exactTitle?: string) => {
   const report = requireBoundaryRecord(raw, 'WALLET_REPORT_INVALID');
   const stats = requireBoundaryRecord(report['stats'], 'WALLET_REPORT_STATS_MISSING');
   const passed = requireBoundaryInteger(stats['expected'], 'WALLET_REPORT_NO_PASSES', 1);
@@ -217,6 +217,7 @@ export const verifyWalletReport = (raw: unknown, tests: readonly string[], grep?
       for (const item of requireArray(suite['specs'], 'WALLET_REPORT_SPECS')) {
         const spec = requireBoundaryRecord(item, 'WALLET_REPORT_SPEC');
         const file = spec['file'];
+        if (exactTitle !== undefined && spec['title'] !== exactTitle) throw new Error('WALLET_REPORT_WRONG_TITLE');
         const id = spec['id'];
         if (typeof file !== 'string' || !tests.includes(file)) throw new Error('WALLET_REPORT_UNEXPECTED_FILE');
         if (typeof id !== 'string' || !id || ids.has(id)) throw new Error('WALLET_REPORT_SPEC_ID');
@@ -238,7 +239,8 @@ export const verifyWalletReport = (raw: unknown, tests: readonly string[], grep?
   };
   visit(report['suites']);
   if (ids.size !== passed) throw new Error('WALLET_REPORT_COUNT_MISMATCH');
-  if (grep !== undefined) return { passed, files: [] };
+  if (exactTitle !== undefined && (passed !== 1 || tests.length !== 1)) throw new Error('WALLET_REPORT_NOT_EXACT');
+  if (grep !== undefined || exactTitle !== undefined) return { passed, files: [] };
   if (files.size !== tests.length) throw new Error('WALLET_REPORT_MISSING_FILE');
   return { passed, files: [...files] };
 };
@@ -253,11 +255,15 @@ const ARTIFACT_TESTS = new Set([
 ]);
 
 /** Reuse the production stand and its leased ports; all children share its cleanup owner. */
-export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => {
+export const runWalletBrowserGate = async (input: WalletGate): Promise<string | undefined> => {
   const tests = input.tests.split(',');
   const ui = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] ?? 'react';
   if (ui !== 'react' && ui !== 'svelte') throw new Error('WALLET_UI_INVALID');
   const grep = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_GREP'];
+  const exactTitle = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_EXACT'];
+  if (exactTitle !== undefined && (!exactTitle.trim() || tests.length !== 1 || grep !== undefined))
+    throw new Error('WALLET_EXACT_ARGUMENT_INVALID');
+  const pattern = exactTitle?.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&') ?? grep?.replaceAll('.', '[.]');
   const trace = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_TRACE'];
   if (trace !== undefined && trace !== 'on') throw new Error('WALLET_TRACE_ARGUMENT_INVALID');
   if (grep !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,255}$/.test(grep)) {
@@ -274,6 +280,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   )
     throw new Error('WALLET_ARTIFACT_ARGUMENT_INVALID');
   // A supplied archive can be tested here but its bytes need not come from HEAD.
+  if (exactTitle !== undefined && artifactDir !== undefined) throw new Error('WALLET_EXACT_REQUIRES_SOURCE');
   const before = grep === undefined && artifactDir === undefined ? readWalletRevision(input.repoRoot) : undefined;
   // Source runs rebuild this candidate; artifact runs preserve the supplied release bytes.
   if (artifactDir === undefined)
@@ -425,7 +432,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
           ...(grep === undefined ? ['--forbid-only'] : []),
           '--reporter=list,json',
           ...(trace === 'on' ? ['--trace=on'] : []),
-          ...(grep === undefined ? [] : ['--grep', grep.replaceAll('.', '[.]')]),
+          ...(pattern === undefined ? [] : ['--grep', pattern]),
           '--output',
           join(input.workDir, 'wallet-artifacts'),
           ...tests.map(test => `ui/tests/${test}`),
@@ -440,7 +447,10 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     throw error;
   }
   const raw: unknown = JSON.parse(readFileSync(report, 'utf8'));
-  const { passed, files } = verifyWalletReport(raw, tests, grep);
+  const { passed, files } = verifyWalletReport(raw, tests, grep, exactTitle);
   if (before && files.length) recordWalletGateQaRun(input.repoRoot, files, gateStartedAt, before);
   console.log(`WALLET_BROWSER_GATE_OK passed=${passed} skipped=0 report=${report}`);
+  if (exactTitle === undefined) return undefined;
+  readWalletRevision(input.repoRoot, before);
+  return 'ui/tests/' + tests[0] + '::' + exactTitle;
 };

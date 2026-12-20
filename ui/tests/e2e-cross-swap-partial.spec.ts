@@ -31,7 +31,7 @@ const RECEIVE_TOKENS = [
 ] as const;
 const WETH_LOT = getSwapLotScaleForDecimals(18);
 const REMAINDER = 2_000_000_000_000_000_000n; // 2 WETH beyond the best bid
-const FAUCET_SPARE = 1_000_000_000_000_000_000n; // covers a collateral fee charged in WETH
+const FAUCET_SPARE = 1_000_000_000_000_000_000n; // keep a positive balance even while the full offer is held
 const PRICE_SCALE = 10_000n;
 const MAX_FILL_RATIO = 65_535n;
 
@@ -56,6 +56,7 @@ const readLeg = (page: Page, leg: Leg, atHeight?: number) =>
       );
       return {
         height: account.currentHeight,
+        maxRebalanceFeeBps: account.creditorPolicy?.maxRebalanceFeeBps,
         root: account.currentFrame.accountStateRoot,
         owned: derived ? String(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit) : '0',
         inCapacity: derived ? String(derived.inCapacity) : '0',
@@ -74,29 +75,32 @@ const readLeg = (page: Page, leg: Leg, atHeight?: number) =>
     { ...leg, atHeight },
   );
 
-/** Collateral fees prepaid inside signed Account frames after `fromHeight`. */
-const readCollateralFees = (page: Page, leg: Leg, fromHeight: number, toHeight: number) =>
-  page.evaluate(
-    async ({ entityId, hubId, tokenId, fromHeight, toHeight }) => {
+type LegSnapshot = Awaited<ReturnType<typeof readLeg>>;
+
+/** A zero fee cap disables automatic requests. Check every signed frame on both legs. */
+async function expectManualRebalance(page: Page, leg: Leg, before: LegSnapshot, after: LegSnapshot) {
+  expect(after.maxRebalanceFeeBps).toBe(0);
+  expect(after.height).toBeGreaterThan(before.height);
+  const frames = await page.evaluate(
+    async ({ entityId, hubId, fromHeight, toHeight }) => {
       const debug = (window as DebugWindow).__xln;
       const env = debug?.env();
       if (!debug || !env) throw new Error('Wallet diagnostics unavailable');
-      const frames = await (
+      const history = await (
         await debug.xln()
       ).readPersistedAccountFrameHistory(env, entityId, hubId, toHeight, { maxAccountHeight: toHeight });
-      const committed = frames.filter(frame => frame.height > fromHeight);
-      if (committed.some(frame => frame.accountTxs.some(tx => tx.type === 'rebalance_refund')))
-        throw new Error('UNEXPECTED_REBALANCE_REFUND');
-      return committed.flatMap(frame =>
-        frame.accountTxs.flatMap(tx =>
-          tx.type === 'request_collateral' && (tx.data.feeTokenId ?? tx.data.tokenId) === tokenId
-            ? [String(tx.data.feeAmount)]
-            : [],
-        ),
-      );
+      return history.filter(frame => frame.height > fromHeight).map(frame => ({
+        height: frame.height,
+        requests: frame.accountTxs.map(tx => tx.type).filter(type =>
+          type === 'request_collateral' || type === 'rebalance_refund'),
+      }));
     },
-    { ...leg, fromHeight, toHeight },
+    { ...leg, fromHeight: before.height, toHeight: after.height },
   );
+  expect(frames.sort((a, b) => a.height - b.height)).toEqual(
+    Array.from({ length: after.height - before.height }, (_, i) => ({ height: before.height + i + 1, requests: [] })),
+  );
+}
 
 async function stackIds(page: Page) {
   const hubs = (await (await page.request.get('/api/hubs')).json()) as {
@@ -344,7 +348,11 @@ test(
     console.log('CROSS_PARTIAL_MATCHED_MS', Date.now() - started, remainderLots);
     // Fill progress stays hub-internal until the close: the wallet still holds
     // the whole order on both legs.
-    expect(BigInt((await readLeg(page, source)).holds)).toBe(take.effectiveGive);
+    // Only live account reads expose the fee cap. Historical frames below prove what was actually charged.
+    const [sourceOpen, targetOpen] = await Promise.all([readLeg(page, source), readLeg(page, target)]);
+    expect(BigInt(sourceOpen.holds)).toBe(take.effectiveGive);
+    expect(sourceOpen.maxRebalanceFeeBps).toBe(0);
+    expect(targetOpen.maxRebalanceFeeBps).toBe(0);
 
     // Cancel the rest: the hub closes the order at its committed fill.
     await row.getByTestId('cross-order-cancel-clear').click();
@@ -379,18 +387,13 @@ test(
       filledTarget: expectedFilledTarget.toString(),
     });
     expect(targetAfter.routes.find(entry => entry.orderId === orderId)).toEqual(settled);
-    const [sourceFeeRequests, targetFeeRequests] = await Promise.all([
-      readCollateralFees(page, source, sourceBefore.height, sourceAfter.height),
-      readCollateralFees(page, target, targetBefore.height, targetAfter.height),
+    await Promise.all([
+      expectManualRebalance(page, source, sourceBefore, sourceAfter),
+      expectManualRebalance(page, target, targetBefore, targetAfter),
     ]);
-    expect(targetFeeRequests, 'exactly one signed target collateral fee in this close interval').toHaveLength(1);
-    const sourceFees = sourceFeeRequests.reduce((sum, fee) => sum + BigInt(fee), 0n).toString();
-    const targetFees = targetFeeRequests.reduce((sum, fee) => sum + BigInt(fee), 0n).toString();
-    expect(BigInt(targetFees)).toBeGreaterThan(0n);
-    expect(BigInt(targetFees)).toBeLessThan(expectedFilledTarget);
-    // Only the filled part leaves; the unfilled remainder returns to the wallet.
-    expect(BigInt(sourceBefore.owned) - BigInt(sourceAfter.owned)).toBe(expectedFilledSource + BigInt(sourceFees));
-    expect(BigInt(targetAfter.owned) + BigInt(targetFees)).toBe(expectedFilledTarget);
+    // No paid collateral was authorized. Only the filled part leaves, and the target receives it in full.
+    expect(BigInt(sourceBefore.owned) - BigInt(sourceAfter.owned)).toBe(expectedFilledSource);
+    expect(BigInt(targetAfter.owned) - BigInt(targetBefore.owned)).toBe(expectedFilledTarget);
     // Compare current replicas: J finality may advance after the close snapshot.
     // The independent exact close economics above must still hold.
     const bilateral = await Promise.all([
@@ -409,10 +412,6 @@ test(
         sourceAfter,
         targetBefore,
         targetAfter,
-        sourceFees,
-        targetFees,
-        sourceFeeRequests,
-        targetFeeRequests,
         bilateral,
         errors,
         consoleErrors,

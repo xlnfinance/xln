@@ -13,6 +13,7 @@ import {
   readSelectiveRerunLedger,
   recordSelectiveRerunFailure,
   recordSelectiveRerunPass,
+  exactRerunCommand,
   selectiveE2ETarget,
 } from '../../../scripts/e2e/harness/selective-rerun/ledger';
 
@@ -28,6 +29,17 @@ const withLedger = (run: (path: string) => void): void => {
 };
 
 describe('selective rerun ledger', () => {
+  test('wallet reruns use the owning UI and preserve the exact title', () => {
+    const title = "user's wallet pays $5";
+    for (const [file, ui] of [['e2e-file-restore.spec.ts', 'react'], ['lending/e2e-svelte-principal.spec.ts', 'svelte']] as const) {
+      const args = exactRerunCommand('e2e', selectiveE2ETarget('ui/tests/' + file, title));
+      expect(args).toContain('XLN_LOCAL_PROD_SMOKE_WALLET_UI=' + ui);
+      expect(args).toContain('XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=' + file);
+      expect(args).toContain('XLN_LOCAL_PROD_SMOKE_WALLET_EXACT=' + title);
+      expect(args.at(-1)).toBe('prod:smoke:local');
+    }
+  });
+
   test('printed exact rerun preserves a title as one shell argument', () =>
     withLedger(path => {
       const target = selectiveE2ETarget('tests/e2e/example.spec.ts', "user's wallet pays $5");

@@ -2,6 +2,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { runNativeRestartWorker } from './native-restart';
+import { recordSelectiveRerunPass } from '../../e2e/harness/selective-rerun/ledger';
 import { runWalletBrowserGate } from './browser/wallet-gate';
 import type { startLocalGrowth } from '../../../node/orchestrator/mesh/local-growth';
 import { parseProfile } from '../../../entity/profile';
@@ -1823,7 +1824,7 @@ const main = async (): Promise<void> => {
 
   await runAuthorityCheckpointRestart();
   await runProductionSwapLoadSmoke();
-  if (walletTests) await runWalletBrowserGate({
+  const exactWalletPass = walletTests && await runWalletBrowserGate({
     tests: walletTests, repoRoot, workDir, rpcPort, apiPort, ...(localBridge ? { custodyPort } : {}),
     start: (name, command, args, env) => startManaged(name, command, args, env).proc,
   });
@@ -1927,6 +1928,7 @@ const main = async (): Promise<void> => {
   console.log(
     `[local-prod-smoke] bootstrapHash=${metrics.bootstrapHash} runtimeStateHash=${metrics.runtimeStateHash} entityStateHash=${metrics.entityStateHash} metrics=${metricsPath}`,
   );
+  if (exactWalletPass) recordSelectiveRerunPass('e2e', exactWalletPass);
   console.log('[local-prod-smoke] green');
 };
 

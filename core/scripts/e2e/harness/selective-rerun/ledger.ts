@@ -217,22 +217,32 @@ export type BroadRunLedgerFilter = Readonly<{
   targets?: readonly string[];
 }>;
 
+// The root Playwright project cannot discover ui/tests. Both wallets use the private two-chain stand.
+export function exactRerunCommand(kind: SelectiveRerunKind, target: string): string[] {
+  if (kind === 'scenario') return ['bun', 'core/scenarios/run.ts', target, '--mode=rpc', '--single'];
+  const wallet = /^ui\/tests\/((?:[a-z0-9-]+\/)*e2e-[a-z0-9-]+\.spec\.ts)::(.+)$/.exec(target);
+  if (wallet) {
+    const file = wallet[1]!;
+    const ui = /(?:^|\/)e2e-svelte-/.test(file) ? 'svelte' : 'react';
+    return [
+      'bun', 'run', 'stand:run', '--reason', 'wallet-rerun', '--timeout-ms', '240000', '--', 'env',
+      'XLN_LOCAL_PROD_SMOKE_WALLET_UI=' + ui,
+      'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=' + file,
+      'XLN_LOCAL_PROD_SMOKE_WALLET_EXACT=' + wallet[2],
+      'bun', 'run', 'prod:smoke:local',
+    ];
+  }
+  return [
+    'bun', 'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts', '--shards=1', '--workers-per-shard=1',
+    '--pw-files=' + target, '--strict-browser-health', '--preserve-artifacts',
+  ];
+}
+
 const assertNoUnresolvedReruns = (unresolved: readonly SelectiveRerunEntry[]): void => {
   if (unresolved.length === 0) return;
   const table = unresolved
     .map(entry => {
-      const command =
-        entry.kind === 'scenario'
-          ? ['bun', 'core/scenarios/run.ts', entry.target, '--mode=rpc', '--single']
-          : [
-              'bun',
-              'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts',
-              '--shards=1',
-              '--workers-per-shard=1',
-              `--pw-files=${entry.target}`,
-              '--strict-browser-health',
-              '--preserve-artifacts',
-            ];
+      const command = exactRerunCommand(entry.kind, entry.target);
       const rerun = command.map(shellQuote).join(' ');
       return `${entry.kind}\t${entry.target}\t${entry.failedCodeHash.slice(0, 12)}\t${entry.reason}\n  ${rerun}`;
     })
