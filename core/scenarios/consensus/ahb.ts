@@ -29,7 +29,7 @@ import {
   resolveScenarioJurisdictionAddress,
 } from '../harness/boot';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
-import { checkSolvency, assertRuntimeIdle, drainRuntime, enableStrictScenario, advanceScenarioTime, advanceScenarioPastDisputeTimeout, readScenarioJurisdictionUnix, ensureSignerKeysFromSeed, requireRuntimeSeed, formatUSD, formatTokenMoney, syncChain, commitRuntimeInput } from '../harness/helpers';
+import { registerRoutingHubs, checkSolvency, assertRuntimeIdle, drainRuntime, enableStrictScenario, advanceScenarioTime, advanceScenarioPastDisputeTimeout, readScenarioJurisdictionUnix, ensureSignerKeysFromSeed, requireRuntimeSeed, formatUSD, formatTokenMoney, syncChain, commitRuntimeInput } from '../harness/helpers';
 import { formatRuntime } from '../../qa/runtime-ascii';
 import { announce, tell } from '../harness/narration';
 import { disputeWindowText } from '../harness/story';
@@ -130,6 +130,8 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         env,
         createJReplica(env, DEMO_JURISDICTION_NAME, jadapter.addresses.depository),
         jadapter,
+        // Manual collateral demo. Do not advertise a USD feed that would also trigger autonomous sweeps.
+        [],
       );
       jadapter.startWatching(env);
     }
@@ -228,6 +230,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     if (!alice || !hub || !bob) {
       throw new Error('Failed to create all entities');
     }
+    await registerRoutingHubs(env, hub);
     let carol: { id: string; signer: string; name: string; boardHash: string } | null = null;
 
     const { getSignerPublicKey, getSignerPrivateKey } = await import('../../account/crypto');

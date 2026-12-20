@@ -34,7 +34,6 @@ import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { withDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
 import { openRuntimeTraceScopeForTesting } from '../../runtime/observability/runtime-trace';
 import { ethers } from 'ethers';
-import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
 import type { SentJBatch } from '../../jurisdiction/machine/batch';
 
 const USDC = 1;
@@ -348,35 +347,30 @@ export async function runSettleRebalance(runtimeReplica: RuntimeReplica): Promis
   console.log('\n--- TEST 5: Payment Imbalances ---');
   console.log = quietLog;
 
-  // Alice → Hub → Bob: $8K
-  await process(env, [{
-    entityId: alice.id, signerId: alice.signer,
-    entityTxs: [withDeterministicHtlcTestSecret({
-      type: 'htlcPayment', data: {
-        targetEntityId: bob.id, tokenId: USDC, amount: usd(8_000),
-        maxSenderDebit: quoteHtlcPaymentRoute(env.gossip.getProfiles(), [alice.id, hub.id, bob.id], USDC, usd(8_000)).senderLockAmount,
-        route: [alice.id, hub.id, bob.id], description: 'Alice→Bob $8K',
-        deliveryMode: 'instant',
-      }
-    }, `0x${'84'.repeat(32)}`)]
-  }]);
-  for (let i = 0; i < 6; i++) await process(env);
-  await convergeScenario(env);
-
-  // Charlie → Hub → Dave: $12K
-  await process(env, [{
-    entityId: charlie.id, signerId: charlie.signer,
-    entityTxs: [withDeterministicHtlcTestSecret({
-      type: 'htlcPayment', data: {
-        targetEntityId: dave.id, tokenId: USDC, amount: usd(12_000),
-        maxSenderDebit: quoteHtlcPaymentRoute(env.gossip.getProfiles(), [charlie.id, hub.id, dave.id], USDC, usd(12_000)).senderLockAmount,
-        route: [charlie.id, hub.id, dave.id], description: 'Charlie→Dave $12K',
-        deliveryMode: 'instant',
-      }
-    }, `0x${'85'.repeat(32)}`)]
-  }]);
-  for (let i = 0; i < 6; i++) await process(env);
-  await convergeScenario(env);
+  // Build the four imbalances with separate bilateral HTLCs. This Entity becomes a routing
+  // hub only in phase 6, when it must sweep both sides of the mixed batch together.
+  const pay = async (from: RegisteredEntity, to: RegisteredEntity, amount: bigint, secretByte: string) => {
+    const before = findReplica(env, to.id)[1].state.accounts.get(from.id)?.state.deltas.get(USDC);
+    assert(before, `Missing ${from.name} → ${to.name} baseline`, env);
+    const left = isLeftEntity(to.id, from.id);
+    const initial = before.offdelta;
+    await process(env, [{
+      entityId: from.id, signerId: from.signer,
+      entityTxs: [withDeterministicHtlcTestSecret({
+        type: 'htlcPayment', data: {
+          targetEntityId: to.id, tokenId: USDC, amount, maxSenderDebit: amount,
+          route: [from.id, to.id], description: `${from.name} → ${to.name}`, deliveryMode: 'instant',
+        },
+      }, `0x${secretByte.repeat(32)}`)],
+    }]);
+    await convergeScenario(env);
+    const after = findReplica(env, to.id)[1].state.accounts.get(from.id)?.state.deltas.get(USDC);
+    assert(after && after.offdelta - initial === (left ? amount : -amount), `Incorrect ${from.name} → ${to.name} credit`, env);
+  };
+  await pay(alice, hub, usd(8_000), '84');
+  await pay(hub, bob, usd(8_000), '85');
+  await pay(charlie, hub, usd(12_000), '86');
+  await pay(hub, dave, usd(12_000), '87');
 
   console.log = originalLog;
   console.log('--- TEST 5 PASSED: imbalances created ---');

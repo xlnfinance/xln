@@ -19,16 +19,30 @@ type WalletGate = {
   start(name: string, command: string, args: string[], env: Record<string, string>): ChildProcess;
 };
 
-const waitForService = async (child: ChildProcess, url: string): Promise<void> => {
-  const deadline = Date.now() + 20_000;
+const waitForService = async (child: ChildProcess, url: string, towerSigner?: string): Promise<void> => {
+  // Cold tower startup includes opening the store. Keep the outer wallet gate deadline unchanged.
+  const deadline = Date.now() + (towerSigner ? 40_000 : 20_000);
   let last = 'wallet server has not answered';
   while (Date.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`WALLET_GATE_SERVICE_EXITED:${url}`);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`WALLET_GATE_SERVICE_EXITED:${url}:${child.exitCode ?? child.signalCode}`);
+    }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return;
-      last = `HTTP ${response.status}`;
+      const response = await fetch(url, { redirect: 'error', keepalive: false, signal: AbortSignal.timeout(2_000) });
+      if (response.ok && towerSigner) {
+        const status = requireBoundaryRecord(await response.json(), 'WALLET_GATE_SERVICE_INVALID_HEALTH');
+        if (status['service'] !== 'xln-watchtower' || status['signerAddress'] !== towerSigner.toLowerCase()) {
+          throw new Error(`WALLET_GATE_SERVICE_IDENTITY_MISMATCH:${url}`);
+        }
+        if (status['ok'] === true) return;
+        last = 'tower not healthy';
+      } else {
+        await response.body?.cancel();
+        if (response.ok) return;
+        last = `HTTP ${response.status}`;
+      }
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith('WALLET_GATE_SERVICE_')) throw error;
       last = error instanceof Error ? error.message : String(error);
     }
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -323,7 +337,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
       ]).join(','),
     },
   );
-  await waitForService(tower, `${towerOrigin}/api/tower/healthz`);
+  await waitForService(tower, `${towerOrigin}/api/tower/healthz`, towerSigner.address);
   const env = {
     NODE_ENV: artifactDir === undefined ? 'development' : 'production',
     VITE_DEV_PORT: String(port),

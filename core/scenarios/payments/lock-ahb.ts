@@ -18,7 +18,7 @@
 import type { RuntimeReplica } from '../../runtime/types';
 import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
-import { checkAccountConservation, getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, assert, assertBilateralSync, getOffdelta, processJEvents, converge, syncChain, commitRuntimeInput, setScenarioStorageEnabled } from '../harness/helpers';
+import { publishHubPeer, registerRoutingHubs, checkAccountConservation, getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, assert, assertBilateralSync, getOffdelta, processJEvents, converge, syncChain, commitRuntimeInput, setScenarioStorageEnabled } from '../harness/helpers';
 import { bindScenarioJReplica, ensureJAdapter, registerEntities, createJReplica, createJurisdictionConfig, DEMO_JURISDICTION_NAME, getScenarioJAdapter, isScenarioJAdapterMissingError, resolveScenarioBoardSigner } from '../harness/boot';
 import { formatRuntime } from '../../qa/runtime-ascii';
 import { isLeftEntity } from '../../account/utils';
@@ -75,6 +75,8 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         env,
         createJReplica(env, jReplicaName, jadapter.addresses.depository),
         jadapter,
+        // Manual collateral demo. Do not advertise a USD feed that would also trigger autonomous sweeps.
+        [],
       );
       jadapter.startWatching(env);
       jurisdiction = createJurisdictionConfig(
@@ -109,6 +111,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     if (!alice || !hub || !bob) {
       throw new Error('Failed to create all entities');
     }
+    await registerRoutingHubs(env, hub);
 
     // Signer wallet helper (for real ERC20 deposit flow)
     const { getSignerPrivateKey } = await import('../../account/crypto');
@@ -1152,6 +1155,8 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     await processJEvents(env);
     await converge(env);
 
+    await registerRoutingHubs(env, hub2);
+
     // Fund Hub2
     await process(env, [{
       entityId: hub2.id,
@@ -1242,6 +1247,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     ]);
     await converge(env);
 
+    await publishHubPeer(env, hub2, hub.id);
     console.log('✅ 4-hop topology ready: Alice ↔ Hub ↔ Hub2 ↔ Bob\n');
 
     // Create 4-hop HTLC: Alice → Hub → Hub2 → Bob (bypassing Bob's original Hub connection)

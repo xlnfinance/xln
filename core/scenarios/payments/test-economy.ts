@@ -3,6 +3,7 @@
  * Simplifies creating N hubs + M users with accounts for testing
  */
 
+import { publishHubPeer, registerRoutingHubs } from '../harness/helpers';
 import type { RuntimeReplica } from '../../runtime/types';
 import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
 import type { EntityInput } from '../../entity/types';
@@ -113,6 +114,7 @@ export async function createEconomy(
     entity.id = registration.id;
     entity.signer = registration.signer;
   }
+  await registerRoutingHubs(env, ...hubs);
 
   console.log(`   ✅ Created ${hubs.length} hubs, ${all.length - hubs.length} users\n`);
 
@@ -158,7 +160,7 @@ export async function openAccount(
       type: 'openAccount',
       data: {
         targetEntityId: entityB.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(entityA.id, false, entityB.id, false),
+        disputeConfig: defaultAccountDisputeConfigForParties(entityA.id, entityA.type === 'hub', entityB.id, entityB.type === 'hub'),
         rebalancePolicy: {
           r2cRequestSoftLimit: creditLimit,
           hardLimit: creditLimit,
@@ -222,6 +224,7 @@ export async function connectEconomy(
     for (let j = i + 1; j < hubs.length; j++) {
       const rightHub = requireEconomyEntity(hubs[j], `hub[${j}]`);
       await openAccount(env, leftHub, rightHub, creditLimit, tokenId);
+      await publishHubPeer(env, rightHub, leftHub.id);
       console.log(`   ✅ ${leftHub.name} ↔ ${rightHub.name}`);
     }
   }
@@ -232,7 +235,9 @@ export async function connectEconomy(
     const hub = requireEconomyEntity(hubs[h], `hub[${h}]`);
     const hubUsers = users[h] ?? [];
     for (const user of hubUsers) {
-      await openAccount(env, hub, user, creditLimit, tokenId);
+      // The opener owns the explicit policy. Keep customer payouts free of an unrelated
+      // automatic collateral request until the agreed credit limit is reached.
+      await openAccount(env, user, hub, creditLimit, tokenId);
       console.log(`   ✅ ${hub.name} ↔ ${user.name}`);
     }
   }

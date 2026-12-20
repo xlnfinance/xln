@@ -36,7 +36,7 @@ const FAILURE_CHARS = 300;
 /**
  * `<spec>:<line> <first assertion line>` from the output a failed step printed:
  * the wallet stand's `<spec>:<line>:<title> :: <error>`, a Bun test failure or a
- * Playwright list report. Output without a test location yields its last three lines.
+ * Playwright list report. Keep service startup errors ahead of generic script exit lines.
  */
 export const describeGateFailure = (output: string, root = process.cwd()): string => {
   const lines = Bun.stripANSI(output)
@@ -53,7 +53,10 @@ export const describeGateFailure = (output: string, root = process.cwd()): strin
   const after = lines.findIndex((line, index) => index >= errorAt && TEST_LOCATION.test(line));
   const locatedAt = after === -1 ? lines.findLastIndex(line => TEST_LOCATION.test(line)) : after;
   const location = TEST_LOCATION.exec(lines[locatedAt] ?? '');
-  if (!location) return lines.slice(-3).join(' | ').slice(-FAILURE_CHARS);
+  if (!location) {
+    const failure = lines.find(line => /^(?:[Ee]rror: )?WALLET_GATE_(?:SERVICE_|PROCESS_FAILED:.* :: )/.test(line));
+    return failure ? failure.slice(0, FAILURE_CHARS) : lines.slice(-3).join(' | ').slice(-FAILURE_CHARS);
+  }
   const sameLine = lines[locatedAt]!.slice(location.index + location[0].length).split(' :: ')[1];
   const assertion = sameLine ?? lines[errorAt] ?? lines[locatedAt]!;
   return `${location[1]}:${location[2]} ${assertion}`.slice(0, FAILURE_CHARS);

@@ -28,6 +28,39 @@ export const getProcess = async () => {
   return _process;
 };
 
+// Routing admission requires a committed hub role. A display name alone grants no forwarding rights.
+export async function registerRoutingHubs(
+  env: RuntimeReplica,
+  ...hubs: { id: string; signer: string }[]
+): Promise<void> {
+  const process = await getProcess();
+  await process(env, hubs.map(({ id, signer }): EntityInput => ({
+    entityId: id,
+    signerId: signer,
+    entityTxs: [{ type: 'setHubConfig', data: { termNoticePeriodSeconds: 2 } }],
+  })));
+  for (const { id } of hubs) {
+    if (!findReplica(env, id)[1].state.profile.isHub) throw new Error(`SCENARIO_HUB_NOT_COMMITTED:${id}`);
+  }
+}
+
+// The opener pins its side at creation. A hub pair also needs a signed pin from the responder.
+export async function publishHubPeer(
+  env: RuntimeReplica,
+  responder: { id: string; signer: string },
+  openerId: string,
+): Promise<void> {
+  const process = await getProcess();
+  await process(env, [{
+    entityId: responder.id,
+    signerId: responder.signer,
+    entityTxs: [{
+      type: 'profile-update',
+      data: { profile: { entityId: responder.id }, pinPublicAccount: openerId },
+    }],
+  }]);
+}
+
 // Preferred scenario ingress for anything that should become a durable
 // runtime frame. Direct applyRuntimeInput is only for replay/debug code that is
 // intentionally bypassing WAL commit semantics.

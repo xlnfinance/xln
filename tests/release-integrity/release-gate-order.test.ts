@@ -201,6 +201,27 @@ describe('release gate ordering', () => {
     }
   });
 
+  test('CI reports the failing service when Playwright has not started yet', () => {
+    const reason = 'error: WALLET_GATE_SERVICE_NOT_READY:http://127.0.0.1:20003/api/tower/healthz:HTTP 503';
+    expect(describeGateFailure([
+      reason,
+      '    at waitForService (wallet-gate.ts:36:13)',
+      'Bun v1.4.3 (Linux x64)',
+      'error: script "prod:smoke:local" exited with code 1',
+      'error: script "stand:run" exited with code 1',
+    ].join('\n'))).toBe(reason);
+  });
+
+  test('a Playwright helper failure keeps the locator when the stack lacks a spec path', () => {
+    const failure = 'error: WALLET_GATE_PROCESS_FAILED:browser:1:null :: ui/tests/swap-cancellation.ts:37:cancel :: missing label';
+    expect(describeGateFailure([
+      failure,
+      'error: WALLET_GATE_PROCESS_FAILED:browser:1:null',
+      'error: script "prod:smoke:local" exited with code 1',
+      'error: script "stand:run" exited with code 1',
+    ].join('\n'))).toBe(failure);
+  });
+
   test('a red gate step is annotated with its spec, line and first assertion', () => {
     const root = '/work/xln';
     expect(describeGateFailure([

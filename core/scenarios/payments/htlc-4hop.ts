@@ -6,7 +6,7 @@
 
 import type { RuntimeReplica } from '../../runtime/types';
 import { createEconomy, connectEconomy, testHtlcRoute, type EconomyEntity } from './test-economy';
-import { usd, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica } from '../harness/helpers';
+import { formatTokenMoney, usd, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica } from '../harness/helpers';
 import { bindScenarioJReplica, ensureJAdapter, createJReplica, getScenarioJAdapter, isScenarioJAdapterMissingError } from '../harness/boot';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { createRngFromEnv } from '../harness/seeded-rng';
@@ -18,10 +18,6 @@ function assert(condition: boolean, message: string): void {
     throw new Error(`❌ ASSERT: ${message}`);
   }
   console.log(`✅ ${message}`);
-}
-
-function abs(value: bigint): bigint {
-  return value < 0n ? -value : value;
 }
 
 function requireEconomyEntity(entity: EconomyEntity | undefined, label: string): EconomyEntity {
@@ -82,14 +78,12 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   // Connect accounts
   await connectEconomy(env, hubs, users, usd(200_000), USDC_TOKEN_ID);
 
-  // Test 4-hop route with CONCURRENT PAYMENTS: Alice → Hub1 → Hub2 → Hub3 → Bob
+  // Test 4-hop route with SEQUENTIAL PAYMENTS: Alice → Hub1 → Hub2 → Hub3 → Bob
   console.log('\n═══════════════════════════════════════');
-  console.log('🚀 TESTING 4-HOP HTLC WITH CONCURRENT PAYMENTS');
+  console.log('🚀 TESTING 4-HOP HTLC WITH SEQUENTIAL PAYMENTS');
   console.log('═══════════════════════════════════════\n');
 
   const route = [hub1, hub2, hub3];
-  // H9 AUDIT FIX: Test multiple concurrent HTLCs to stress the routing
-  // Sequential (same hashlock) due to capacity hold conflicts
   const paymentAmounts = [
     usd(10_000),  // Payment 1
     usd(15_000),  // Payment 2
@@ -105,7 +99,7 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
     await testHtlcRoute(env, alice, bob, route, paymentAmounts[i]!, USDC_TOKEN_ID, `Payment ${i + 1}/${paymentAmounts.length}`, htlc);
   }
 
-  console.log(`\n✅ All ${paymentAmounts.length} concurrent payments processed!\n`);
+  console.log(`\n✅ All ${paymentAmounts.length} payments processed!\n`);
 
   // Verify settlement
   console.log('🔍 Verifying 4-hop settlement...\n');
@@ -127,7 +121,9 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   console.log(`   Hub2-Hub3: ${hub2Hub3Account?.state.locks.size || 0}`);
   console.log(`   Hub3-Bob: ${hub3BobAccount?.state.locks.size || 0}\n`);
 
-  assert((aliceHub1Account?.state.locks.size || 0) === 0, 'All locks cleared after concurrent payments');
+  for (const [index, account] of [aliceHub1Account, hub1Hub2Account, hub2Hub3Account, hub3BobAccount].entries()) {
+    assert(account?.state.locks.size === 0, `Hop ${index + 1} has no pending locks`);
+  }
 
   const totalFeesEarned = hub1Rep.state.paybook.feesEarned +
                           hub2Rep.state.paybook.feesEarned +
@@ -139,11 +135,6 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   console.log(`   Hub3: ${hub3Rep.state.paybook.feesEarned}`);
   console.log(`   Total earned: ${totalFeesEarned}`);
   console.log(`   Expected: dynamic (directional fees)\n`);
-
-  if (totalFeesEarned === 0n) {
-    console.log(`   ⚠️  No fees collected - likely direct route was used`);
-    console.log(`      Or forwarding didn't trigger (check envelope processing)\n`);
-  }
 
   // Verify deltas (total across all payments)
   const aliceHub1Delta = aliceHub1Account?.state.deltas.get(USDC_TOKEN_ID);
@@ -162,29 +153,19 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   // Bob received = -offdelta from Hub3's perspective
   const bobReceived = -(hub3BobDelta?.offdelta || 0n);
 
-  // Exact-receive semantics:
-  // - receiver should not get more than the quoted amount
-  // - sender pays at least what the receiver gets
-  // - spread should match intermediary fees up to rounding
   const spread = alicePaid - bobReceived;
-  const feeRoundingTolerance = 10n ** 13n;
-  const feeDelta = abs(spread - totalFeesEarned);
-  assert(bobReceived > 0n, `Bob received a positive amount: ${bobReceived}`);
-  assert(bobReceived <= totalPaymentAmount, `Bob received no more than the quoted amount: ${bobReceived} <= ${totalPaymentAmount}`);
-  assert(bobReceived === totalPaymentAmount, `Bob received the exact quoted amount: ${bobReceived} === ${totalPaymentAmount}`);
-  assert(alicePaid >= totalPaymentAmount, `Alice paid at least the quoted amount plus route fees: ${alicePaid} >= ${totalPaymentAmount}`);
-  assert(alicePaid >= bobReceived, `Alice covered Bob's received amount and fees: ${alicePaid} >= ${bobReceived}`);
+  assert(bobReceived === totalPaymentAmount, `Bob received exactly ${bobReceived} of ${totalPaymentAmount}`);
   assert(totalFeesEarned > 0n, `Intermediaries earned non-zero fees: ${totalFeesEarned}`);
-  assert(feeDelta <= feeRoundingTolerance, `Fee spread matches earned fees within rounding: |${spread} - ${totalFeesEarned}| <= ${feeRoundingTolerance}`);
+  assert(spread === totalFeesEarned, `Sender debit minus recipient credit equals fees: ${spread} === ${totalFeesEarned}`);
 
   console.log('═══════════════════════════════════════');
-  console.log('✅ 4-HOP CONCURRENT HTLC TEST PASSED!');
-  console.log(`   Payments: ${paymentAmounts.length} concurrent (stress test)`);
+  console.log('✅ 4-HOP HTLC TEST PASSED!');
+  console.log(`   Payments: ${paymentAmounts.length} sequential`);
   console.log(`   Route: ${route.length + 2} entities (${route.length} intermediate hops)`);
   console.log(`   Privacy: RSA-OAEP encrypted envelopes (each hop only sees nextHop)`);
-  console.log(`   Fees: $${Number(totalFeesEarned) / 1e18} total (${paymentAmounts.length} payments × 3 hops)`);
+  console.log(`   Fees: ${formatTokenMoney(USDC_TOKEN_ID, totalFeesEarned)} total (${paymentAmounts.length} payments × 3 hops)`);
   console.log(`   Settlement: All ${paymentAmounts.length} payments atomic via secret revelation`);
-  console.log(`   Total volume: $${Number(totalPaymentAmount) / 1e18}`);
+  console.log(`   Total volume: ${formatTokenMoney(USDC_TOKEN_ID, totalPaymentAmount)}`);
   console.log('═══════════════════════════════════════\n');
   } finally {
     env.scenarioMode = prevScenarioMode ?? false;

@@ -30,7 +30,7 @@ import {
   createJurisdictionConfig,
   registerEntities,
 } from '../harness/boot';
-import { getOffdelta, converge, assert, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed } from '../harness/helpers';
+import { registerRoutingHubs, getOffdelta, converge, assert, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed } from '../harness/helpers';
 import { isLeftEntity } from '../../account/utils';
 import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
 import { openRuntimeTraceScopeForTesting } from '../../runtime/observability/runtime-trace';
@@ -98,6 +98,7 @@ export async function rapidFire(env: RuntimeReplica): Promise<void> {
     throw new Error('RAPID_FIRE_ENTITY_REGISTRATION_INCOMPLETE');
   }
   const entities = [alice, hub, bob];
+  await registerRoutingHubs(env, hub);
 
   console.log(`  ✅ Created: ${entities.map(e => e.name).join(', ')}\n`);
 

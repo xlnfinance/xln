@@ -10,7 +10,7 @@ import { generateLazyEntityId } from '../../entity/factory';
 import { getSignerPrivateKey } from '../../account/crypto';
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
 import { bindScenarioJReplica, createJReplica, resolveScenarioBoardSigner } from '../harness/boot';
-import { setScenarioStorageEnabled, requireRuntimeSeed, findReplica, processJEvents } from '../harness/helpers';
+import { registerRoutingHubs, setScenarioStorageEnabled, requireRuntimeSeed, findReplica, processJEvents } from '../harness/helpers';
 import { createDirectRuntimeWsRoute } from '../../node/network/p2p/direct-runtime-bun';
 import { RuntimeWsClient } from '../../node/network/p2p/ws-client';
 import { RuntimeP2P } from '../../node/network/p2p/p2p';
@@ -130,6 +130,7 @@ export const createRecoveryNetwork = async (
   const bun = (globalThis as typeof globalThis & { Bun?: Pick<typeof import('bun'), 'serve'> }).Bun;
   if (!bun) throw new Error('HTLC_RECOVERY_REQUIRES_BUN_SERVER');
   const hub = await importActor(env, adapter, jurisdiction);
+  await registerRoutingHubs(env, hub);
   const alice = await createPeer(hub, 'alice', jurisdiction);
   const bob = await createPeer(hub, 'bob', jurisdiction);
   const actors = [hub, alice, bob];

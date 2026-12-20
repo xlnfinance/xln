@@ -34,7 +34,7 @@ export async function verifyRestingSwapCancellation(
   const requested = (quotedWant * 25_000_000n * 11n) / (quotedGive * 10n);
   await give.fill('25');
   await want.fill(formatUnits(requested, 18));
-  await expect(page.getByText(/To receive this, you let .* owe you up to/)).toBeVisible();
+  await expect(page.getByText(/To receive this, you let .* owe you up to/)).toHaveCount(0);
   await expect(page.getByTestId('swap-submit')).toBeEnabled();
   const ticket = {
     give: parseUnits(await give.inputValue(), 6).toString(),
@@ -54,7 +54,10 @@ export async function verifyRestingSwapCancellation(
   expect(before.usdc).toBe('100000000');
   expect(before.weth).toBe('0');
   expect(before.offers).toBe(0);
-  expect(before.wethCredit).toBe('0');
+  // The new hub already granted the WETH line. A resting order must not replace it.
+  expect(before.wethCredit).toBe(parseUnits('20', 18).toString());
+  expect(before.wethCapacity).toBe(before.wethCredit);
+  expect(BigInt(prepared.want)).toBeLessThanOrEqual(BigInt(before.wethCapacity));
   await page.getByTestId('swap-submit').click();
   await expect
     .poll(
@@ -76,7 +79,7 @@ export async function verifyRestingSwapCancellation(
   expect(order.resolves).toHaveLength(0);
   expect(resting.usdc).toBe(before.usdc);
   expect(resting.weth).toBe(before.weth);
-  expect(resting.wethCredit).toBe(String(order.originalWantAmount));
+  expect(resting.wethCredit).toBe(before.wethCredit);
   expect(BigInt(before.usdcSpendable) - BigInt(resting.usdcSpendable)).toBe(order.originalGiveAmount);
   expect(resting.holds.find(hold => hold.tokenId === 1)?.outgoing).toBe(String(order.originalGiveAmount));
 
@@ -104,7 +107,8 @@ export async function verifyRestingSwapCancellation(
   expect(canceled.usdc).toBe(before.usdc);
   expect(canceled.weth).toBe(before.weth);
   expect(canceled.usdcSpendable).toBe(before.usdcSpendable);
-  expect(canceled.wethCredit).toBe(resting.wethCredit);
+  expect(canceled.wethCredit).toBe(before.wethCredit);
+  expect(canceled.wethCapacity).toBe(before.wethCapacity);
   expect(canceled.holds.every(hold => hold.outgoing === '0' && hold.incoming === '0')).toBe(true);
   const closed = await readOrders(page, hubId);
   expect(closed.items).toHaveLength(1);
