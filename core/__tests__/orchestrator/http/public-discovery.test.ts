@@ -128,6 +128,16 @@ describe('public discovery', () => {
     expect(list()).toEqual([
       { ...expected, counterpartyId: TRON_HUB_ID }, { ...expected, counterpartyId: TESTNET_HUB_ID },
     ]);
+    const other = structuredClone({ lastInfo: left.lastInfo, lastHealth: left.lastHealth });
+    const third = '0x' + 'c7'.repeat(32);
+    other.lastInfo!.entityId = third;
+    other.lastInfo!.hubEntities![0]!.entityId = third;
+    other.lastHealth!.entityId = third;
+    const pairs = other.lastHealth!.mesh!.pairs!;
+    pairs.push(pairs[0]!);
+    expect(buildPublicHubDiscoveryPayload({
+      hubChildren: [{ ...left, ...other }, left, right], relayStore, defaultJurisdiction: null, serverTime: 42_000,
+    }).hubs.flatMap(hub => hub.links ?? [])).toEqual(list());
     expect(list(71_000)).toEqual([]);
     const reverse = right.lastHealth!.mesh!.pairs![0]!;
     for (const invalid of [

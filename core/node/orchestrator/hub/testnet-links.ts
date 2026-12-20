@@ -62,7 +62,7 @@ export const attachTestnetLinks = (hubs: PublicHubDiscoveryHub[], children: HubC
         health?.entityId !== id || health.runtimeId !== runtimeId || health.runtime?.halted !== false ||
         !pairs?.length || pairs.length > MAX_PROFILE_ADVERTISED_ACCOUNTS) continue;
     const byPeer = new Map(pairs.map(pair => [pair.counterpartyId, pair]));
-    if (byPeer.size !== pairs.length || owners.has(id)) return;
+    if (byPeer.size !== pairs.length || owners.has(id)) continue;
     owners.set(id, { hub, stack, pairs: byPeer });
   }
   for (const [id, owner] of owners) {

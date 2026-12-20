@@ -8,7 +8,7 @@ import { resolveSiteBase } from '../runtime/http';
 import { HUB_SAMPLE_MS, hubSamples, type HubSample } from '../runtime/financial/route-capacity';
 import { Icon } from '../components/Icons';
 import { getAdapter } from '../runtime/adapter';
-import { formatExactMoney } from '../runtime/format';
+import { formatAmount, formatExactMoney } from '../runtime/format';
 import { formatSettlementDuration } from '../runtime/financial/payment-receipt-view';
 import { ROUTE_TIMINGS_KEY, routeKey, routeTimings, type RouteTiming } from '../runtime/financial/route-timings';
 
@@ -91,6 +91,8 @@ export function PaymentRoutes({
   testStack, tokenId, local, revision,
 }: Props) {
   const samples = useHubSamples(testStack, tokenId, decimals, local, revision);
+  const sampleTime = Math.min(...routes.flatMap(route =>
+    route.hops.map(hop => samples.get(hop.from + '>' + hop.to)?.at ?? Infinity)));
   const fastest = instant && routes[0] && timings.has(routeKey(routes[0]));
   return (
     <section aria-label="Payment routes" className="pay-paths" data-testid="pay-route-options">
@@ -132,12 +134,9 @@ export function PaymentRoutes({
               if (!sample) return null;
               return (
                 <span key={from + to} className="pay-link-capacity" data-testid="pay-hub-capacity">
-                  <span className="meta">
-                    <span>{nameOf(from)} → {nameOf(to)}</span>
-                    <span>≈ {formatExactMoney(sample.derived.outCapacity, decimals)} {symbol}</span>
-                  </span>
+                  <span>{nameOf(from)} → {nameOf(to)}</span>
                   <DeltaBar derived={sample.derived} tokenId={tokenId} />
-                  <span className="note">Before holds · {new Date(sample.at).toLocaleTimeString()} · Δ rounded to 100</span>
+                  <span>≈ {formatAmount(sample.derived.outCapacity, decimals)} {symbol}</span>
                 </span>
               );
             })}
@@ -152,6 +151,12 @@ export function PaymentRoutes({
           </button>
         );
       })}
+      {Number.isFinite(sampleTime) && (
+        <p className="note pay-stamp" data-testid="pay-sample-time">
+          Hub estimates at {new Date(sampleTime).toLocaleTimeString()}, before holds.
+          {' '}Off-chain balances rounded to the nearest 100 {symbol}.
+        </p>
+      )}
     </section>
   );
 }

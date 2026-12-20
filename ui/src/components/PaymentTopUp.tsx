@@ -14,15 +14,18 @@ export function PaymentTopUp({
 	draft,
 	requiredAmount,
 	routeAccount,
+	selectedId,
+	setSelectedId,
 }: {
 	wallet: WalletView;
 	draft: PaymentDraft;
 	requiredAmount: bigint;
 	routeAccount: AccountView | null;
+	selectedId: string;
+	setSelectedId: (id: string) => void;
 }) {
 	const navigate = useNavigate();
 	const discovery = useApp(s => s.routeDiscovery);
-	const [selectedId, setSelectedId] = useState('');
 	const [quote, setQuote] = useState<{ key: string; route: PaymentRouteQuote } | null>(null);
 	const [quoteError, setQuoteError] = useState('');
 	const accounts = wallet.accounts.filter(account => !account.disputed);

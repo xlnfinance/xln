@@ -75,6 +75,7 @@ export function Pay() {
 	const [refreshing, setRefreshing] = useState(false);
 	const [revision, setRevision] = useState(0);
 	const [quote, setQuote] = useState<{ key: string; routes: PaymentRouteQuote[]; at: Date } | null>(null);
+	const [fundingAccount, setFundingAccount] = useState('');
 	const [manualPath, setManualPath] = useState<string | null>(null);
 	const [routeError, setRouteError] = useState<string | null>(null);
 	const [quoting, setQuoting] = useState(false);
@@ -266,6 +267,10 @@ export function Pay() {
 	};
 
 	useEffect(() => {
+		setFundingAccount('');
+	}, [self, target, tokenId, invoiceIdentity]);
+
+	useEffect(() => {
 		setManualPath(null);
 	}, [self, target, tokenId, parsedAmount, deliveryMode, discovery, invoiceIdentity]);
 
@@ -429,7 +434,7 @@ export function Pay() {
 					</div>
 					<p className="note">
 						{!embedded ? 'A remote wallet handles this search. Local search requires an on-device wallet.'
-							: local ? 'Search saved profiles on this device. Sending still uses the network.'
+							: local ? 'Search saved profiles on this device. Refresh downloads a shared list. Sending uses the network.'
 								: 'Your relay can see the recipient and amount while finding routes.'}
 					</p>
 					{local && embedded && <button className="btn quiet sm" type="button" data-testid="pay-refresh-profiles" onClick={refreshProfiles} disabled={sending || refreshing}>
@@ -688,13 +693,13 @@ export function Pay() {
 							</p>
 						)}
 						{routes && quote && usable.length > 0 && (
-							<p className="note pay-stamp">Quoted {quote.at.toLocaleTimeString()} · Capacity can change before settlement.</p>
+							<p className="note pay-stamp">Quoted {quote.at.toLocaleTimeString()} · Capacity can change.</p>
 						)}
 					</div>
 					{modeError && <p role="alert" className="note">{modeError}</p>}
 					{validTarget && parsedAmount && !quoting && !enoughCapacity && !manualUnavailable && !(routes?.length && !eligible.length) ? (
 						<PaymentTopUp
-							key={quoteKey} wallet={wallet}
+							wallet={wallet} selectedId={fundingAccount} setSelectedId={setFundingAccount}
 							draft={{ entityId: self, to: target, amount: amountInputText(parsedAmount, meta.decimals), tokenId, description, deliveryMode }}
 							requiredAmount={chosen?.senderAmount ?? parsedAmount} routeAccount={hopAccount}
 						/>

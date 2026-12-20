@@ -153,6 +153,8 @@ test.describe('wallet UI payment', () => {
       const best = page.getByTestId('pay-route-0');
       await expect(best).toBeVisible();
       await expect(best).toHaveAttribute('aria-pressed', 'true');
+      await expect(best.getByTestId('pay-hub-capacity').first()).toContainText('USDC');
+      await expect(page.getByTestId('pay-sample-time')).toContainText('before holds');
       await expect(page.getByRole('radio', { name: /Instant/ })).toBeChecked();
       await best.click();
       await page.getByRole('button', { name: 'Use automatic' }).click();
@@ -165,6 +167,7 @@ test.describe('wallet UI payment', () => {
       await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
       await page.getByTestId('pay-source-relay').click();
       await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+      await expect(best.getByTestId('pay-hub-capacity').first()).toBeVisible();
       await page.screenshot({ path: 'tests/test-results/ui-pay.png', fullPage: true });
       const viewport = page.viewportSize();
       if (!viewport) throw new Error('Expected a wallet viewport');
