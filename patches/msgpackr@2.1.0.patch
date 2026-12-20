@@ -1,0 +1,11 @@
+diff --git a/unpack.js b/unpack.js
+--- a/unpack.js
++++ b/unpack.js
+@@ -1,6 +1,6 @@
+ var decoder;
+ try {
+-	decoder = new TextDecoder();
++	decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+ } catch(error) {}
+ var src;
+ var srcEnd;

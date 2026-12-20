@@ -57,6 +57,15 @@ describe('runtime J ingress admission', () => {
     }]))).toThrow('Unknown J jurisdiction');
   });
 
+  test('refuses local Runtime text that the WAL cannot read back', () => {
+    const named = (profileName: string): RuntimeInput => ({
+      runtimeTxs: [{ type: 'importReplica', entityId: `0x${'11'.repeat(32)}`, signerId: 's', data: { profileName } } as never],
+      entityInputs: [],
+    });
+    expect(() => validateRuntimeInputAdmission(env(), named('\uD800'))).toThrow('RUNTIME_TX_0');
+    expect(() => validateRuntimeInputAdmission(env(), named('\u{1F600}'))).not.toThrow('RUNTIME_TX_0');
+  });
+
   test('admits one maximum canonical Entity J-range plus its Runtime envelope', () => {
     expect(MAX_RUNTIME_J_INPUT_BYTES).toBeGreaterThan(MAX_ENTITY_FRAME_J_RANGE_BYTES);
     const atomicRange = tx() as JTx & { padding: string };

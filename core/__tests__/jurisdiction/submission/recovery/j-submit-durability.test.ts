@@ -720,8 +720,9 @@ describe('durable validator-local J submit state', () => {
 
 test('a submit failure message reads back from the WAL exactly as it was committed', () => {
   // Replay compares the stored text; half a surrogate pair came back as U+FFFD and stopped the restart.
-  for (const message of ['\uD800', `a${'\u{1F600}'.repeat(3_000)}`, '\u{1F600}'.repeat(3_000), 'revert \u{1F600}']) {
+  for (const message of ['\uD800', `a${'\u{1F600}'.repeat(3_000)}`, '\u{1F600}'.repeat(3_000), 'revert \u{1F600}', `\uFEFF\uFEFF${'a'.repeat(70)}`]) {
     const bounded = truncateSubmitFailureMessage(message);
+    expect(truncateSubmitFailureMessage(bounded)).toBe(bounded);
     expect(bounded.length).toBeLessThanOrEqual(MAX_SUBMIT_FAILURE_MESSAGE_CHARS);
     expect(decodeBinaryPayload(encodeBinaryPayload({ bounded }))).toEqual({ bounded });
   }

@@ -373,6 +373,7 @@
   "type": "module",
   "private": true,
   "patchedDependencies": {
+    "msgpackr@2.1.0": "patches/msgpackr@2.1.0.patch",
     "tronweb@6.5.1": "patches/tronweb@6.5.1.patch"
   },
   "overrides": {

@@ -117,3 +117,11 @@ describe('binary codec byte form', () => {
     expect(hex(row())).toContain('cd'.repeat(32));
   });
 });
+
+test('text of any length keeps a leading U+FEFF through the codec', () => {
+  // msgpackr's own decoder dropped it above 64 bytes, so a replayed frame had another hash.
+  for (const length of [0, 10, 61, 62, 70, 5_000]) {
+    const text = `\uFEFF\uFEFF${'a'.repeat(length)}`;
+    expect(decodeBinaryPayload(encodeBinaryPayload({ text }))).toEqual({ text });
+  }
+});

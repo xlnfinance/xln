@@ -168,7 +168,9 @@ const validateRuntimeInputAdmission = (
     );
   }
   const importedSigners = new Map<string, Set<string>>();
-  for (const tx of runtimeInput.runtimeTxs) {
+  for (const [index, tx] of runtimeInput.runtimeTxs.entries()) {
+    // An embedded wallet enqueues directly, without the wire decoder's check.
+    validateStorageSafeValue(tx, `RUNTIME_TX_${index}`);
     if (tx.type !== 'importReplica') continue;
     const entityId = String(tx.entityId || '').toLowerCase();
     const signerId = String(tx.signerId || '').trim();
@@ -178,7 +180,6 @@ const validateRuntimeInputAdmission = (
     importedSigners.set(entityId, signers);
   }
   runtimeInput.entityInputs.forEach((input, index) => {
-    // An embedded wallet enqueues directly, without the wire decoder's check.
     validateStorageSafeValue(input.entityTxs, `RUNTIME_ENTITY_INPUT_${index}_TXS`);
     for (const tx of input.entityTxs ?? []) {
       assertScheduledWakeTxAuthorized(tx, false);
