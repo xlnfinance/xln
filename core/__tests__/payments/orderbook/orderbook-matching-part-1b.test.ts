@@ -2064,4 +2064,18 @@ describe('orderbook matching execution mapping', () => {
       ['maker', true], ['taker', true], ['unfilled', false],
     ]);
   });
+
+  test('a self-trade after a fill closes the cross taker remainder', () => {
+    const offers = [
+      makeCrossLifecycleOffer('maker', MAKER_ACCOUNT, MAKER_ENTITY, 1, 10n, 0, 1),
+      makeCrossLifecycleOffer('own-ask', ALICE_MAKER_ACCOUNT, ALICE, 1, 10n, 0, 2),
+      makeCrossLifecycleOffer('taker', ALICE_TAKER_ACCOUNT, ALICE, 0, 20n, 0, 3),
+    ];
+    const state = createOrderbookFrameCandidate(makeCrossLifecycleState(offers) as unknown as EntityState);
+    const result = processCommittedOrderbookSwaps(state, offers as unknown as NormalizedOrderbookOffer[]);
+
+    expect(result.crossJurisdictionFills.map(fill => [fill.offerId, fill.cancelRemainder])).toEqual([
+      ['maker', false], ['taker', true],
+    ]);
+  });
 });

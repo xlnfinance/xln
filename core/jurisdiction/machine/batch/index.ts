@@ -236,6 +236,7 @@ export function getDraftBatchReserveDelta(entityId: string, batch: JBatch | null
 }
 
 export {
+  draftFreeReserves,
   getOpenOutgoingDebtTotals,
   simulateDraftBatchReserveAvailability,
   type LockedOwnControlConfig,

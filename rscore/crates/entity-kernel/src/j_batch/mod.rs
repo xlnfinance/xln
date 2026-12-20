@@ -25,6 +25,7 @@ pub(crate) use encode::{
     encoded_batch_too_large,
 };
 pub use encode::{encode_j_batch, encode_proof_body};
+pub(crate) use reserve::draft_free_reserves;
 pub use reserve::{
     DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation, LockedOwnControl,
     simulate_draft_batch_reserve_availability,

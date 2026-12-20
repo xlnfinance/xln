@@ -1168,7 +1168,6 @@ fn process_events(
         })
         .collect();
     if !rejects.is_empty()
-        && trades == 0
         && let Some(route) = &current_offer.cross_jurisdiction
     {
         // TS `processCrossOrderbookOffer`: an expected lifecycle reject cancels
@@ -1195,6 +1194,16 @@ fn process_events(
                 "ORDERBOOK_LIVE_PROJECTION_REJECT:{}:{reasons}",
                 current_offer.offer_id
             )));
+        }
+        if trades > 0 {
+            // A self-trade after a fill ends the taker: its remainder leaves with the fill.
+            return process_cross_jurisdiction_events(
+                state,
+                effects,
+                events,
+                current_order_id,
+                true,
+            );
         }
         let key = (
             materialized.account_id.clone(),

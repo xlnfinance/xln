@@ -6,7 +6,8 @@ use xln_rscore_engine::{Delta, Side, TokenId};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::j_batch::{
-    JBatchState, SentJBatch, has_reserve_to_collateral_room, scheduled_batch_room,
+    JBatchState, SentJBatch, draft_free_reserves, has_reserve_to_collateral_room,
+    scheduled_batch_room,
 };
 use crate::{
     AccountEnvelopeMutation, CanonicalEntityTx, EntityKernelError, EntityKernelOutput,
@@ -450,7 +451,13 @@ fn collect_r2c_targets(
             .cmp(&right.requested_at)
             .then(right.amount.cmp(&left.amount)),
     });
-    let mut reserves = state.reserves.clone();
+    let draft = state.j_batch_state.as_ref().map(|lane| lane.batch.clone());
+    let mut reserves = draft_free_reserves(
+        fixed_entity_id(&state.entity_id)?,
+        &state.reserves,
+        &draft.unwrap_or_default(),
+        state.out_debts_by_token.as_ref(),
+    )?;
     let mut funded = Vec::new();
     for mut target in targets {
         if funded.len() == HUB_MAX_R2C_PER_TICK {
@@ -569,7 +576,7 @@ fn collect_c2r(
     room: usize,
     usd_anchors: &EntityTokenUsdAnchors,
     effects: &mut Vec<EntityKernelOutput>,
-) -> Result<(Vec<C2rPlan>, Vec<String>), EntityKernelError> {
+) -> Result<(Vec<C2rPlan>, Vec<String>, bool), EntityKernelError> {
     let mut plans = Vec::new();
     let mut executable = Vec::new();
     for view in views {
@@ -654,8 +661,9 @@ fn collect_c2r(
     }
     plans.sort_by(|left, right| right.total_amount.cmp(&left.total_amount));
     plans.truncate(HUB_MAX_C2R_PER_TICK);
+    let waits_for_room = executable.len() > room;
     executable.truncate(HUB_MAX_C2R_PER_TICK.min(room));
-    Ok((plans, executable))
+    Ok((plans, executable, waits_for_room))
 }
 
 fn self_output(state: &EntityStateSlice, txs: Vec<LocalEntityOutputTx>) -> Vec<LocalEntityOutput> {
@@ -688,11 +696,14 @@ pub(crate) fn apply_hub_rebalance(
     let strategy = config(state)?;
     let lane = state.j_batch_state.get_or_insert_with(Default::default);
     let can_touch_batch = lane.sent_batch.is_none();
+    // A recovered batch leaves first and spends reserve that the draft cannot see.
+    let can_fund = can_touch_batch && lane.recovery_batches.is_empty();
     let mut envelope_mutations = Vec::new();
     let mut effects = Vec::new();
     let targets = collect_r2c_targets(state, views, strategy, usd_anchors, &mut effects)?;
     let mut queued_r2c = 0_usize;
-    if can_touch_batch {
+    let mut waits_for_room = false;
+    if can_fund {
         let receiving = fixed_entity_id(&state.entity_id)?;
         for target in targets {
             let account_id = target.account_id.clone();
@@ -707,6 +718,7 @@ pub(crate) fn apply_hub_rebalance(
                     U256::from(token_id),
                 )
             }) {
+                waits_for_room = true;
                 continue;
             }
             if !crate::local_control::try_queue_reserve_to_collateral(
@@ -752,7 +764,7 @@ pub(crate) fn apply_hub_rebalance(
         .j_batch_state
         .as_ref()
         .map_or(0, |lane| scheduled_batch_room(&lane.batch));
-    let (plans, executable) = collect_c2r(
+    let (plans, executable, c2r_waits_for_room) = collect_c2r(
         state,
         views,
         can_touch_batch,
@@ -834,9 +846,12 @@ pub(crate) fn apply_hub_rebalance(
         .j_batch_state
         .as_ref()
         .is_some_and(|batch| !batch.recovery_batches.is_empty());
-    // A full draft is work too: nothing scheduled fits until it leaves.
-    let full = can_touch_batch && room == 0;
-    let has_batch_work = queued_r2c > 0 || !executable.is_empty() || recovered || full;
+    // Work that found no room waits for the draft, so the draft leaves.
+    let has_batch_work = queued_r2c > 0
+        || !executable.is_empty()
+        || recovered
+        || waits_for_room
+        || c2r_waits_for_room;
     let sent_batch_pending = state
         .j_batch_state
         .as_ref()
@@ -1141,7 +1156,7 @@ mod tests {
             deltas: [(token, delta)].into_iter().collect(),
         };
         effects.clear();
-        let (plans, executable) = collect_c2r(
+        let (plans, executable, _) = collect_c2r(
             &state,
             &[view],
             true,
@@ -1296,9 +1311,16 @@ mod tests {
 
     #[test]
     fn scheduled_work_takes_only_what_the_draft_leaves_free() {
-        for (queued, spent, funded, executed) in
-            [(48, 1, 1, 1), (49, 1, 1, 0), (50, 1, 0, 0), (1, 900, 0, 1)]
-        {
+        // (transfers in the draft, amount of each, recovered batch, request, deposit, executes, broadcast)
+        for (queued, spent, recovered, request, deposit, executed, broadcast) in [
+            (48, 1, false, true, 400, 1, true),
+            (49, 1, false, true, 400, 0, true),
+            (50, 1, false, true, 0, 0, true),
+            (50, 1, false, false, 0, 0, false),
+            (1, 900, false, true, 100, 1, true),
+            (1, 1_000, false, true, 0, 1, true),
+            (0, 0, true, true, 0, 1, true),
+        ] {
             let mut state = hub_state(100);
             state.reserves.insert(1, BigInt::from(1_000_u64));
             let transfer = crate::j_batch::ReserveToReserve {
@@ -1307,7 +1329,17 @@ mod tests {
                 amount: U256::from(spent),
             };
             let mut lane = JBatchState::default();
-            lane.batch.reserve_to_reserve = vec![transfer; queued];
+            lane.batch.reserve_to_reserve = vec![transfer.clone(); queued];
+            // It leaves first and may spend the same reserve, so nothing is drafted beside it.
+            if recovered {
+                lane.recovery_batches = vec![crate::j_batch::JBatch {
+                    reserve_to_reserve: vec![crate::j_batch::ReserveToReserve {
+                        amount: U256::from(900),
+                        ..transfer
+                    }],
+                    ..Default::default()
+                }];
+            }
             state.j_batch_state = Some(lane);
             let mut ready = r2c_view(0x33, 1, 1);
             ready.requested_rebalance.clear();
@@ -1327,17 +1359,31 @@ mod tests {
                 ),
                 ("rightHanko".into(), CanonicalValue::String("0x12".into())),
             ]));
-            let views = [r2c_view(0x22, 400, 1), ready];
+            let views = if request {
+                vec![r2c_view(0x22, 400, 1), ready]
+            } else {
+                Vec::new()
+            };
             let result = apply_hub_rebalance(&mut state, &views, &catalog_anchors(), false)
                 .expect("a spent or full draft never stops the wake");
             let batch = &state.j_batch_state.as_ref().expect("batch").batch;
-            assert_eq!(batch.reserve_to_collateral.len(), funded);
-            assert_eq!(result.envelope_mutations.len(), funded);
+            let pairs = batch
+                .reserve_to_collateral
+                .iter()
+                .flat_map(|operation| operation.pairs.iter().map(|pair| pair.amount))
+                .collect::<Vec<_>>();
+            let expected = if deposit > 0 {
+                vec![U256::from(deposit)]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(pairs, expected, "draft of {queued} x {spent}");
+            assert_eq!(result.envelope_mutations.len(), usize::from(deposit > 0));
             let events = result.effects.iter().map(diagnostic_event);
             let count = |name| events.clone().filter(|event| *event == name).count();
             assert_eq!(count("c2r_settle_execute_queued"), executed);
-            // A full draft leaves too, or the request would wait for ever.
-            assert_eq!(count("j_broadcast_queued"), 1);
+            // Work that found no room needs the draft to leave.
+            assert_eq!(count("j_broadcast_queued"), usize::from(broadcast));
         }
     }
 
