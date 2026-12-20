@@ -32,8 +32,9 @@ type DeadlineEntry = {
 type DeadlineIndex = {
   heap: DeadlineEntry[];
   /**
-   * Deadlines taken out of the heap for a wake that is now queued. They stay out until publish,
-   * so the hook ping that runs after apply cannot emit the same wake a second time.
+   * Deadlines taken out of the heap for a wake that is queued. Until publish they stay out and
+   * their replicas count as queued: the hook ping that runs after apply cannot see a wake the
+   * frame deferred into its detached input, and apply may have derived that replica again.
    */
   consumed: DeadlineEntry[];
   generations: Map<string, number>;
@@ -219,19 +220,18 @@ export const rebuildScheduledWakeIndex = (env: RuntimeReplica): void => {
 
 export const refreshScheduledWakeIndex = (env: RuntimeReplica, entityIds?: ReadonlySet<string>): void => {
   const index = getIndex(env);
-  if (!index.initialized) {
+  // Without named Entities every replica is derived again and no queued wake stays held.
+  if (!index.initialized || !entityIds) {
     rebuildScheduledWakeIndex(env);
     return;
   }
-  const normalized = entityIds
-    ? new Set([...entityIds].map(entityId => entityId.toLowerCase()))
-    : null;
+  const normalized = new Set([...entityIds].map(entityId => entityId.toLowerCase()));
   const liveKeys = new Set<string>();
   for (const replica of env.state.eReplicas.values()) {
     const key = replicaKey(replica.entityId, replica.signerId);
     liveKeys.add(key);
     const indexedReplica = index.replicas.get(key);
-    if (!indexedReplica || indexedReplica !== replica || !normalized || normalized.has(replica.entityId.toLowerCase())) {
+    if (!indexedReplica || indexedReplica !== replica || normalized.has(replica.entityId.toLowerCase())) {
       refreshReplica(env, replica);
     }
   }
@@ -294,15 +294,17 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
   }
 
   const index = getIndex(env);
+  for (const entry of index.consumed) queued.add(replicaKey(entry.entityId, entry.signerId));
   while (true) {
     const entry = peekValidDeadline(env);
     if (!entry || entry.dueAt > now) break;
     heapPop(index.heap);
-    // A branch below that derives the replica again replaces this entry, and publish skips it.
-    index.consumed.push(entry);
     const key = replicaKey(entry.entityId, entry.signerId);
     const replica = index.replicas.get(key);
-    if (!replica || queued.has(key)) continue;
+    if (!replica || queued.has(key)) {
+      index.consumed.push(entry);
+      continue;
+    }
     const leaderTimeout = pendingLeaderTimeout(env, replica);
     const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
     const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
@@ -333,19 +335,19 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
         signerId: replica.signerId,
         leaderTimeoutVote: vote,
       });
+      index.consumed.push(entry);
       queued.add(key);
-      continue;
-    }
-    const dueJobs = collectDueScheduledWakeJobs(replica.state, now, entityNeedsPeriodicWake(replica));
-    if (dueJobs.length === 0) {
-      refreshReplica(env, replica);
       continue;
     }
     // Jobs are advisory diagnostics. Execution recomputes and drains the full
     // canonical due set from EntityState at frame timestamp.
-    const jobs = dueJobs.slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
+    const jobs = collectDueScheduledWakeJobs(replica.state, now, entityNeedsPeriodicWake(replica))
+      .slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
     const firstJob = jobs[0];
-    if (!firstJob) continue;
+    if (!firstJob) {
+      refreshReplica(env, replica);
+      continue;
+    }
     const tx: ScheduledWakeTx = {
       type: 'scheduledWake',
       data: {
@@ -357,6 +359,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     };
     Object.defineProperty(tx, LOCAL_SCHEDULED_WAKE, { value: true, enumerable: false });
     inputs.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [tx] });
+    index.consumed.push(entry);
     queued.add(key);
   }
   return inputs;
