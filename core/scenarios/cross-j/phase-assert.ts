@@ -1,3 +1,6 @@
+import { isLeftEntity } from '../../account/utils';
+import { CROSS_J_MAX_FILL_RATIO } from '../../extensions/cross-j';
+import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { asTokenId } from '../../protocol/units';
 /**
  * Fail-fast phase asserts for cross-j dual-Runtime scenarios / e2e.
@@ -182,6 +185,20 @@ export const assertCrossJOrderbooksReady = (
     env,
   );
 
+  assert(
+    offer?.maxFee === 0n && offer.minNetReceive === sourceRoute!.target.amount,
+    `phase=ORDERBOOK cross-j offer must deliver the full target orderId=${orderId}`, env,
+  );
+  for (const [leg, account] of [[sourceRoute!.source, sourceAccount!], [sourceRoute!.target, targetAccount!]] as const) {
+    const delta = account.state.deltas.get(leg.tokenId);
+    const leftPays = isLeftEntity(leg.entityId, leg.counterpartyEntityId);
+    assert(
+      delta?.offdelta === 0n && delta.leftHold === (leftPays ? leg.amount : 0n) &&
+      delta.rightHold === (leftPays ? 0n : leg.amount),
+      `phase=ORDERBOOK exact hold token=${leg.tokenId} amount=${leg.amount}`, env,
+    );
+  }
+
   // Cross-j book row on the book owner (usually source hub / book hub).
   const bookOwnerId = String(
     sourceRoute!.bookOwnerEntityId || sourceRoute!.hubEntityId || sourceHubEntityId,
@@ -201,17 +218,65 @@ export const assertCrossJOrderbooksReady = (
   return sourceRoute!;
 };
 
-export const assertCrossJSettled = (
+/** Fresh dual-Runtime accounts carry only this scenario's swaps. A pure cancel
+ * must leave them at zero before they are reused for the exact full fill. */
+export const crossJOutcomeReady = (
   env: RuntimeReplica,
   orderId: string,
-  sourceHubEntityId: string,
-): void => {
-  const hub = getEntityReplicaById(env, sourceHubEntityId);
-  const status = hub?.state.crossJurisdictionSwaps?.get(orderId)?.status;
-  assert(
-    status === 'settled' || status === 'cancelled',
-    `phase=SETTLED status=${status ?? 'ABSENT'} orderId=${orderId}`,
-    env,
-  );
-  ok(`phase=SETTLED orderId=${orderId} status=${status}`);
+  role: 'hubs' | 'users',
+  sourceActor: string,
+  targetActor: string,
+  expected: 'cancelled' | 'settled',
+  reverse = false,
+): boolean => {
+  const first = getEntityReplicaById(env, sourceActor)?.state.crossJurisdictionSwaps?.get(orderId);
+  const second = getEntityReplicaById(env, targetActor)?.state.crossJurisdictionSwaps?.get(orderId);
+  if (!first || !second) return false;
+  const paid = expected === 'settled';
+  const label = `phase=${expected} role=${role} orderId=${orderId}`;
+  const usdc = asTokenId(1);
+  const weth = asTokenId(2);
+  const sourceToken = reverse ? weth : usdc;
+  const targetToken = reverse ? usdc : weth;
+  // Independent fixture at 2,500 USDC per WETH. Do not reuse the order's USD conversion.
+  const usdcAmount = 1_000_000_000n;
+  const wethAmount = 400_000_000_000_000_000n;
+  const sourceAmount = reverse ? wethAmount : usdcAmount;
+  const targetAmount = reverse ? usdcAmount : wethAmount;
+  for (const [route, leg, actor] of [[first, 'source', sourceActor], [second, 'target', targetActor]] as const) {
+    if (!['cancelled', 'expired', 'settled'].includes(route.status)) return false;
+    assert(route.status === expected, `${label} ${leg} outcome=${route.status}`, env);
+    const { entityId: payer, counterpartyEntityId: receiver, tokenId, amount } = route[leg];
+    const localPays = (role === 'users') === (leg === 'source');
+    const peer = localPays ? receiver : payer;
+    const account = getAccountReplica(env, actor, peer);
+    if (!account || !isAccountWriteLaneIdle(account)) return false;
+    const delta = account.state.deltas.get(tokenId);
+    const proof = leg === 'source' ? route.sourceCloseProof : route.targetCloseProof;
+    assert(
+      actor === (localPays ? payer : receiver) && !!first.routeHash && route.routeHash === first.routeHash &&
+      route.source.tokenId === sourceToken && route.target.tokenId === targetToken &&
+      route.source.amount === sourceAmount && route.target.amount === targetAmount,
+      `${label} ${leg} signed route and exact amounts`, env,
+    );
+    assert(
+      proof?.orderId === orderId && proof.routeHash === route.routeHash &&
+      proof.closeMode === (paid ? 'full' : 'pure_cancel') &&
+      proof.fillRatio === (paid ? CROSS_J_MAX_FILL_RATIO : 0) &&
+      proof.cumulativeSourceAmount === (paid ? sourceAmount : 0n) &&
+      proof.cumulativeTargetAmount === (paid ? targetAmount : 0n),
+      `${label} ${leg} close proof`, env,
+    );
+    const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), paid ? amount : 0n);
+    assert(
+      delta?.offdelta === movement && delta.leftHold === 0n && delta.rightHold === 0n &&
+      (account.state.pulls?.size ?? 0) === 0 && !account.state.swapOffers.has(orderId),
+      `${label} ${leg} offdelta=${delta?.offdelta} expected=${movement} all holds released`, env,
+    );
+  }
+  if (role === 'hubs') {
+    const owner = getEntityReplicaById(env, first.bookOwnerEntityId || first.hubEntityId);
+    assert(!!owner && !hasCrossJurisdictionBookOrder(owner.state, first), `${label} book cleared`, env);
+  }
+  return true;
 };

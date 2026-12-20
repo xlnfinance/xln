@@ -11,6 +11,20 @@ This directory contains the browser-facing tests and shared Playwright helpers. 
 | L3 browser e2e | Real user flows in Playwright against isolated local stacks. Use as a release gate after L1/L2 are green, not as the first debugger for a known narrow failure. | `bun run test:e2e:fast` |
 | L4 contracts | Solidity jurisdiction contracts and core/contract proof compatibility. | `bun run test:contracts:full` |
 
+## Payment changes
+
+Run `bun run test:payments:fast` on the test host. It runs the balance, failure, refund,
+replay and cross-jurisdiction suites, then eight isolated RPC scenarios without Playwright.
+Use `bun run test:scenarios:payments` for just the RPC phase. Use the same Anvil build
+as Studio (1.7.1). The debt-history check in `ahb` requires the chain history contract.
+
+The cross-jurisdiction scenario first cancels an unmatched order and checks both holds.
+It then matches two orders for 1,000 USDC and 0.4 WETH and checks both Runtime processes.
+This covers an XLN swap. A withdrawal to an external chain needs its own receipt.
+
+After a failure, rerun the exact failing case first. For a release run the full gates,
+including the browser tests for actual wallet actions and recovery.
+
 ## Daily Commands
 
 ```bash

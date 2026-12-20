@@ -26,7 +26,7 @@ import { ethers } from 'ethers';
 import { createRngFromEnv } from '../harness/seeded-rng';
 import { generateLazyEntityId } from '../../entity/factory';
 import { withDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
-import { htlcRouteConvergenceCycleBudget } from './test-economy';
+import { captureHtlcRoute, htlcRouteConvergenceCycleBudget } from './test-economy';
 import { readEntityFrameEventMessages } from '../../entity/frame-events';
 import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
@@ -1252,6 +1252,9 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
 
     // Create 4-hop HTLC: Alice → Hub → Hub2 → Bob (bypassing Bob's original Hub connection)
     const payment4Hop = usd(25_000);
+    const route4Hop = [alice.id, hub.id, hub2.id, bob.id];
+    const paymentCheck = captureHtlcRoute(env, route4Hop, USDC_TOKEN_ID, payment4Hop);
+    const bypassedDelta = getOffdelta(env, hub.id, bob.id, USDC_TOKEN_ID);
     console.log(`🔒 Alice initiates 4-hop HTLC: Alice → Hub → Hub2 → Bob ($25k)\n`);
 
     const htlc4 = rng.nextHashlock(); // Deterministic secret/hashlock for 4-hop
@@ -1263,10 +1266,10 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'htlcPayment',
         data: {
           targetEntityId: bob.id,
-          route: [alice.id, hub.id, hub2.id, bob.id], // Explicit 4-hop route
+          route: route4Hop,
           tokenId: USDC_TOKEN_ID,
           amount: payment4Hop,
-          maxSenderDebit: quoteHtlcPaymentRoute(env.gossip.getProfiles(), [alice.id, hub.id, hub2.id, bob.id], USDC_TOKEN_ID, payment4Hop).senderLockAmount,
+          maxSenderDebit: paymentCheck.senderLockAmount,
           deliveryMode: 'async',
           description: '4-hop onion routing test',
           hashlock: htlc4.hashlock,
@@ -1279,24 +1282,10 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
 
     console.log('🔍 Verifying 4-hop settlement...\n');
 
-    const [, aliceRep4Hop] = findReplica(env, alice.id);
-    const [, hub2Rep] = findReplica(env, hub2.id);
-
-    // Check locks cleared
-    const aliceHubAccount4Hop = aliceRep4Hop.state.accounts.get(hub.id);
-    const aliceHubLockCount = aliceHubAccount4Hop?.state.locks.size || 0;
-
-    console.log(`   Locks after 4-hop: Alice-Hub=${aliceHubLockCount}`);
-    console.log(`   Alice-Hub mempool: ${aliceHubAccount4Hop?.mempool.length || 0}`);
-    console.log(`   Alice-Hub pendingFrame: ${aliceHubAccount4Hop?.pendingFrame?.height || 'none'}\n`);
-
-    assert(aliceHubLockCount === 0, '4-hop: All locks cleared after reveal');
+    paymentCheck.assertSettled('Alice to Bob via both hubs');
+    assert(getOffdelta(env, hub.id, bob.id, USDC_TOKEN_ID) === bypassedDelta,
+      'The bypassed Hub-Bob account did not move');
     tell(env, LOCK_ROUTES.threeHopDone(payment4Hop));
-
-    // Check fees (Hub and Hub2 should have earned)
-    const [, hubRep4Hop] = findReplica(env, hub.id);
-    console.log(`   Hub total fees: ${hubRep4Hop.state.paybook.feesEarned}`);
-    console.log(`   Hub2 fees: ${hub2Rep.state.paybook.feesEarned}\n`);
 
     console.log('✅ 4-HOP HTLC VERIFIED - Privacy-preserving multi-hop routing works!\n');
 

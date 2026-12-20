@@ -3,7 +3,7 @@
  * Simplifies creating N hubs + M users with accounts for testing
  */
 
-import { publishHubPeer, registerRoutingHubs } from '../harness/helpers';
+import { assert, assertBilateralSync, findReplica, publishHubPeer, registerRoutingHubs } from '../harness/helpers';
 import type { RuntimeReplica } from '../../runtime/types';
 import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
 import type { EntityInput } from '../../entity/types';
@@ -14,6 +14,8 @@ import {
 } from '../harness/boot';
 import { withDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
 import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
+import { isLeftEntity } from '../../protocol/identity/entity-id';
+import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 
 export interface EconomyEntity {
   id: string;
@@ -282,9 +284,47 @@ export const htlcRouteConvergenceCycleBudget = (intermediaryCount: number): numb
     + terminalReceiptFrame;
 };
 
-/**
- * Test HTLC payment through economy
- */
+/** Snapshot the quoted transfer and balances before a single payment on a quiet route. */
+export function captureHtlcRoute(env: RuntimeReplica, route: string[], tokenId: number, amount: bigint) {
+  const quote = quoteHtlcPaymentRoute(env.gossip.getProfiles(), route, tokenId, amount);
+  const state = (id: string) => findReplica(env, id)[1].state;
+  const legs = route.slice(0, -1).map((from, i) => {
+    const to = route[i + 1]!;
+    const forward = i === 0 ? quote.senderLockAmount : quote.hopForwardAmounts.get(from);
+    const before = state(from).accounts.get(to)?.state.deltas.get(tokenId)?.offdelta;
+    if (before === undefined || forward === undefined) throw new Error(`HTLC_MISSING_LEG:${from}:${to}`);
+    if (state(to).accounts.get(from)?.state.deltas.get(tokenId)?.offdelta !== before) {
+      throw new Error(`HTLC_START_BALANCE_MISMATCH:${from}:${to}`);
+    }
+    return {
+      from, to, forward, feesBefore: state(from).paybook.feesEarned,
+      expected: before + deriveTransferOffdeltaChange(isLeftEntity(from, to), forward),
+    };
+  });
+  assert(amount > 0n && legs.at(-1)?.forward === amount, 'The quote preserves the requested recipient amount');
+  return {
+    senderLockAmount: quote.senderLockAmount,
+    assertSettled(label: string) {
+      for (const [i, leg] of legs.entries()) {
+        const { from, to, expected } = leg;
+        const hop = `${label} hop ${i + 1}`;
+        assertBilateralSync(env, from, to, tokenId, hop);
+        const outgoing = state(from).accounts.get(to)!;
+        const incoming = state(to).accounts.get(from)!;
+        const actual = outgoing.state.deltas.get(tokenId)!.offdelta;
+        assert(actual === expected, `${hop} offdelta ${actual} expected ${expected}`);
+        assert([outgoing, incoming].every(a => !a.pendingFrame && a.state.locks.size === 0),
+          `${hop} settled on both replicas`);
+        if (i === 0) continue;
+        const fee = state(from).paybook.feesEarned - leg.feesBefore;
+        const expectedFee = legs[i - 1]!.forward - leg.forward;
+        assert(fee === expectedFee, `${hop} fee ${fee} expected ${expectedFee}`);
+      }
+    },
+  };
+}
+
+/** Test HTLC payment through economy. */
 export async function testHtlcRoute(
   env: RuntimeReplica,
   from: EconomyEntity,
@@ -301,19 +341,16 @@ export async function testHtlcRoute(
   console.log(`🔒 Testing HTLC: ${from.name} → ${route.map(e => e.name).join(' → ')} → ${to.name}`);
   console.log(`   Amount: ${amount}, Hops: ${route.length}\n`);
 
+  const path = [from.id, ...route.map(entity => entity.id), to.id];
+  const paymentCheck = captureHtlcRoute(env, path, tokenId, amount);
   const rawPayment = {
     type: 'htlcPayment' as const,
     data: {
       targetEntityId: to.id,
-      route: [from.id, ...route.map(e => e.id), to.id],
+      route: path,
       tokenId,
       amount,
-      maxSenderDebit: quoteHtlcPaymentRoute(
-        env.gossip.getProfiles(),
-        [from.id, ...route.map(entity => entity.id), to.id],
-        tokenId,
-        amount,
-      ).senderLockAmount,
+      maxSenderDebit: paymentCheck.senderLockAmount,
       deliveryMode: 'async' as const,
       description,
       ...(opts?.hashlock ? { hashlock: opts.hashlock } : {}),
@@ -333,5 +370,6 @@ export async function testHtlcRoute(
   // distinct durable R-frames. Budget the bounded pipeline by route depth;
   // productive frames must not look like a stuck transport.
   await converge(env, Math.max(10, htlcRouteConvergenceCycleBudget(route.length)));
+  paymentCheck.assertSettled(description);
   console.log(`   ✅ HTLC complete\n`);
 }
