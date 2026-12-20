@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { addMessage, clearEntityFrameEvents, readEntityFrameEventMessages } from '../../../entity/frame-events';
 
 import {
   commitEntityFrameCandidateState,
@@ -16,6 +17,17 @@ import {
 import { entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
 
 describe('Entity frame shell overlay', () => {
+  test('nested candidates inherit events while clearing and adding stay local', () => {
+    const source = makeState(entity('01'), 'validator', makeJurisdiction('events', 31_337, 'a1', 'a2'), entity('02'));
+    addMessage(source, 'first');
+    const candidate = createEntityFrameCandidateState(source);
+    expect(readEntityFrameEventMessages(candidate)).toEqual(['first']);
+    clearEntityFrameEvents(candidate);
+    addMessage(candidate, 'next');
+    expect(readEntityFrameEventMessages(source)).toEqual(['first']);
+    expect(readEntityFrameEventMessages(candidate)).toEqual(['next']);
+  });
+
   test('growing collection reads stay clean and explicit writes fork one sealed leaf', () => {
     type Entry = { status: string; nested: { count: number } };
     const base = PersistentEntityCollectionMap.from<Entry>(new Map([

@@ -69,7 +69,8 @@ export const reuseAccountStateMap = <Key extends AccountStateMapKey, Value>(
   }
   let next = previous as PersistentAccountStateMap<Key, Value>;
   for (const [key, entry] of value) {
-    if (next.has(key) && plainValueEquals(next.get(key), entry)) continue;
+    const stored = next.get(key);
+    if (plainValueEquals(stored, entry) && (stored !== undefined || next.has(key))) continue;
     next = next.updated(key, entry);
   }
   if (next.size !== value.size) {

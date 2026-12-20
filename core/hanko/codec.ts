@@ -20,6 +20,7 @@ import {
   ECDSA_RECOVER_RESULT_BYTES,
   recoverAddressesBatch,
 } from '../protocol/crypto/crypto-pool';
+import { RecencyMemo } from '../support/collections/recency-memo';
 import { countOp } from '../support/performance/op-counters';
 
 // Wire type: tuple(bytes32[],bytes,tuple(bytes32,uint256[],uint256[],uint256,uint32,uint32,uint32)[],bytes[])
@@ -31,17 +32,9 @@ import { countOp } from '../support/performance/op-counters';
 // their ACK echoes. A 2048-entry clear-all cache repeatedly discarded the
 // same signatures mid-wave and paid secp recovery again. Keep a bounded
 // rolling working set large enough for several concurrent waves.
-const MEMO_MAX_ENTRIES = 16_384;
-const decodedEnvelopes = new Map<string, HankoEnvelope>();
-const recoveredSignatures = new Map<string, readonly HankoRecoveredSignature[]>();
-const memoSet = <T>(memo: Map<string, T>, key: string, value: T): T => {
-  if (memo.size >= MEMO_MAX_ENTRIES) {
-    const oldest = memo.keys().next();
-    if (!oldest.done) memo.delete(oldest.value);
-  }
-  memo.set(key, value);
-  return value;
-};
+const decodedEnvelopes = new RecencyMemo<string, HankoEnvelope>(8_192);
+const recoveredSignatures = new RecencyMemo<string, readonly HankoRecoveredSignature[]>(8_192);
+
 const freezeClaim = (claim: HankoWireClaim): HankoWireClaim => {
   Object.freeze(claim.entityIndexes);
   Object.freeze(claim.weights);
@@ -215,7 +208,7 @@ const decodeClaim = (value: unknown, index: number): HankoWireClaim => {
 export const decodeHankoEnvelope = (encoded: HankoString): HankoEnvelope => {
   const memoized = decodedEnvelopes.get(encoded);
   if (memoized) return memoized;
-  return memoSet(decodedEnvelopes, encoded, decodeHankoEnvelopeUncached(encoded));
+  return decodedEnvelopes.set(encoded, decodeHankoEnvelopeUncached(encoded));
 };
 
 const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
@@ -344,7 +337,7 @@ export const recoverHankoSignatures = (
   const key = `${digest}|${packed}`;
   const memoized = recoveredSignatures.get(key);
   if (memoized) return memoized;
-  return memoSet(recoveredSignatures, key, recoverHankoSignaturesUncached(digest, packed));
+  return recoveredSignatures.set(key, recoverHankoSignaturesUncached(digest, packed));
 };
 
 const recoverHankoSignaturesUncached = (
@@ -434,7 +427,7 @@ export const primeRecoveredHankoSignatures = async (
       return Object.freeze({ signerEntityId, signature });
     });
     if (!valid) continue;
-    memoSet(recoveredSignatures, plan.key, Object.freeze(recovered));
+    recoveredSignatures.set(plan.key, Object.freeze(recovered));
     primed += 1;
   }
   countOp('hanko.prime.primed', primed);

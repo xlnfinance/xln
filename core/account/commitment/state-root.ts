@@ -13,6 +13,7 @@ import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { hexToBytes } from '../../support/bytes/hex-bytes';
 import { assertAccountJClaimAccumulatorState } from '../j-claims/j-claim-accumulator';
 import { createStructuredLogger } from '../../support/logger';
+import { RecencyMemo } from '../../support/collections/recency-memo';
 import { getPerfMs } from '../../support/time';
 import { observePerfCount } from '../../support/performance/profile';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
@@ -304,8 +305,7 @@ type AccountStateRootMemo = {
   root: string;
 };
 
-const ACCOUNT_STATE_ROOT_MEMO_MAX = 4_096;
-const accountStateRootMemos = new Map<AccountState, AccountStateRootMemo>();
+const accountStateRootMemos = new RecencyMemo<AccountState, AccountStateRootMemo>(2_048);
 
 const ACCOUNT_ROOT_COLLECTION_FIELDS = [
   'deltas',
@@ -357,10 +357,6 @@ const readAccountStateRootMemo = (account: AccountState): AccountStateRootMemo |
 };
 
 const writeAccountStateRootMemo = (account: AccountState, memo: AccountStateRootMemo): boolean => {
-  if (accountStateRootMemos.size >= ACCOUNT_STATE_ROOT_MEMO_MAX && !accountStateRootMemos.has(account)) {
-    const oldest = accountStateRootMemos.keys().next();
-    if (!oldest.done) accountStateRootMemos.delete(oldest.value);
-  }
   accountStateRootMemos.set(account, memo);
   return true;
 };
