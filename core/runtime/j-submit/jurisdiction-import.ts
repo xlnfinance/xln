@@ -227,7 +227,7 @@ const validateImportResult = (
   ) {
     throw new Error(`IMPORT_J_RESULT_DEPLOYMENT_BLOCK_MISMATCH:${pending.importId}`);
   }
-  if (!isBrowserVM && BigInt(raw.blockNumber) < BigInt(raw.entityRegistryDeploymentBlock - 1)) {
+  if (!isBrowserVM && raw.rpcs.length > 0 && BigInt(raw.blockNumber) < BigInt(raw.entityRegistryDeploymentBlock - 1)) {
     throw new Error(
       `IMPORT_J_RESULT_BLOCK_BEFORE_DEPLOYMENT:${raw.blockNumber}:${raw.entityRegistryDeploymentBlock}`,
     );

@@ -80,10 +80,7 @@ export const prepareRuntimeFrameInput = async (
   ) {
     mempool.queuedAt = undefined;
   }
-  frame.inputDrained =
-    mempool.runtimeTxs.length === 0 &&
-    mempool.entityInputs.length === 0 &&
-    (mempool.jInputs?.length ?? 0) === 0;
+  frame.inputDrained = true;
 
   const timestamp = queuedAt ?? env.state.timestamp ?? 0;
   const jEventPrioritized = (deps.prioritizeJEventFrame ?? prioritizeJEventFrame)(input, mempool, timestamp);

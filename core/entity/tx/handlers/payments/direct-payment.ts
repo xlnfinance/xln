@@ -140,6 +140,9 @@ export const handleDirectPaymentEntityTx = async (
   if (!account) throw directPaymentRejected('NEXT_HOP_ACCOUNT_MISSING', nextHop);
   const available = committedAvailableOutboundCapacity(newState, nextHop, entityTx.data.tokenId, {
     bookIntentSlot,
+    hasStage1SettledOutboundLock: env.accountAuthorityEntityStage
+      ? (hashlock, iAmLeft) => env.accountAuthorityEntityStage?.hasPreStage1OutboundLock?.(nextHop, hashlock, iAmLeft) ?? false
+      : undefined,
   });
   if (available < entityTx.data.amount) {
     if (atomicCommand) {

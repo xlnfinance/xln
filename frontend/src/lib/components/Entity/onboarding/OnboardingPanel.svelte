@@ -693,12 +693,17 @@ import { asTokenId } from "@xln/core/protocol/units";
       const hubId = normalizeEntityId(id);
       return [hubId, await fetchRelayObservedQuoteBooks(relay, hubId, ref)] as const;
     })));
+    const refreshedSelection = await waitForCandidates();
     const sameTarget = getRuntimeOnboardingTargets().some(current =>
       current.entityId === target.entityId && current.signerId === target.signerId &&
       current.jurisdictionKey === ref && current.isHub === target.isHub);
-    if (!sameTarget || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
+    if (!sameTarget || !refreshedSelection.required || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
         readyCandidates.some(id => hasProjectedCounterpartyAccount(target.entityId, id)) ||
-        readyCandidates.some(id => runtimeProjection.committedRolesByEntityId[normalizeEntityId(id)] === false)) {
+        readyCandidates.some(id => {
+          const normalized = normalizeEntityId(id);
+          const ev = refreshedSelection.roleEvidenceByEntityId[normalized];
+          return runtimeProjection.committedRolesByEntityId[normalized] === false || ev?.isHub !== true || ev.source !== 'operator-config';
+        })) {
       throw new Error('Wallet or hub selection changed. Review setup again.');
     }
 
@@ -709,7 +714,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       extendMultiAssetDefaults: true,
       observedQuotesByHub,
       hubRoleEvidenceByEntityId: Object.fromEntries(readyCandidates.map((hubEntityId) => {
-        const evidence = selection.roleEvidenceByEntityId[normalizeEntityId(hubEntityId)];
+        const evidence = refreshedSelection.roleEvidenceByEntityId[normalizeEntityId(hubEntityId)];
         if (!evidence) throw new Error(`ONBOARDING_HUB_ROLE_MISSING:${hubEntityId}`);
         return [hubEntityId, evidence];
       })),

@@ -1711,12 +1711,6 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   if (toReveal.length === 0) return false;
   const useProcessBatch = Boolean(entityNonces && processBatch) && (toReveal.length > 1 || !revealSecret);
   if (revealSecret && !useProcessBatch) {
-    if (toReveal.length === 1) {
-      const only = toReveal[0];
-      if (!only) return false;
-      await sendAndRecord(opened, 'payment_reveal', revealSecret(only.secret), 'WATCHTOWER_REVEAL_SEND', only.hashlock);
-      return true;
-    }
     const broadcast: Array<{ tx: WatchtowerTx; txHash: string; hashlock: string }> = [];
     for (const { hashlock, secret } of toReveal) {
       const tx = await withWatchtowerRpcTimeout(revealSecret(secret), 'WATCHTOWER_REVEAL_SEND', context.txSendTimeoutMs);

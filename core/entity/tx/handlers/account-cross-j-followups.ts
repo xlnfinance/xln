@@ -437,7 +437,7 @@ const applyCommittedFillProgress = (
     cumulativeExecutionSourceAmount: fill.cumulativeExecutionSourceAmount,
     cumulativeExecutionTargetAmount: fill.cumulativeExecutionTargetAmount,
   }, state.timestamp, 'CROSS_J_FILL_PROGRESS_INVALID');
-  applyCrossJurisdictionExecutionProgress(nextRoute, fill);
+  applyCrossJurisdictionExecutionProgress(nextRoute, fill, route);
   transitionCrossJurisdictionRouteStatus(route, nextRoute.status, state.timestamp);
   Object.assign(route, nextRoute);
   if (isCrossJurisdictionFillTerminal(route, { nextRatio: ratio, cancelRemainder: fill.cancelRemainder })) {

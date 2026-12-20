@@ -431,10 +431,7 @@ impl CreditState {
                 return Err("ACCOUNT_CREDIT_POLICY_STALE_REVISION".into());
             }
         }
-        if let Some(fee) = command
-            .field("maxRebalanceFeeBps")
-            .or_else(|| previous?.field("maxRebalanceFeeBps"))
-        {
+        if let Some(fee) = command.field("maxRebalanceFeeBps") {
             row.push(("maxRebalanceFeeBps".into(), fee.clone()));
         }
         if let Some(books) = command.field("observedQuotes") {
@@ -455,7 +452,9 @@ impl CreditState {
             if !normalized.is_empty() {
                 row.push(("observedQuotes".into(), Value::Object(normalized)));
             }
-        } else if let Some(prev_quotes) = previous.and_then(|p| p.field("observedQuotes")) {
+        } else if command.field("expectedPolicyFingerprint").is_some()
+            && let Some(prev_quotes) = previous.and_then(|p| p.field("observedQuotes"))
+        {
             row.push(("observedQuotes".into(), prev_quotes.clone()));
         }
         let policy = Value::Object(row);
@@ -913,5 +912,37 @@ mod tests {
             ),
         ]);
         state.configure(&peer, &valid, 2_000, &anchors).unwrap();
+    }
+
+    #[test]
+    fn full_replace_without_fingerprint_clears_omitted_fee_bps() {
+        let peer = format!("0x{}", "cc".repeat(32));
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let mut state = CreditState::default();
+        let initial = Value::Object(vec![
+            (
+                "usdCreditLimitMinor".into(),
+                Value::BigInt(50_000_000_000u64.into()),
+            ),
+            (
+                "maxRebalanceFeeBps".into(),
+                Value::Number(xln_rscore_protocol::CanonicalNumber::from_u16(100)),
+            ),
+        ]);
+        state.configure(&peer, &initial, 1_000, &anchors).unwrap();
+        assert_eq!(state.max_rebalance_fee_bps(&peer).unwrap(), 100);
+        let replace = Value::Object(vec![(
+            "usdCreditLimitMinor".into(),
+            Value::BigInt(50_000_000_000u64.into()),
+        )]);
+        state.configure(&peer, &replace, 2_000, &anchors).unwrap();
+        assert_eq!(
+            state.max_rebalance_fee_bps(&peer).unwrap(),
+            DEFAULT_MAX_REBALANCE_FEE_BPS
+        );
     }
 }

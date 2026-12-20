@@ -5196,7 +5196,16 @@ fn apply_clear_request(
                 "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
             )));
         };
-        if !view.active {
+        let can_register_on_chain_reveal = view.dispute.as_ref().is_some_and(|dispute| {
+            dispute.status == "disputed" && dispute.active_dispute.is_some()
+        }) && ratio > 0
+            && field(&route, "sourcePull").is_some_and(|pull| {
+                unsigned(pull, "deadline")
+                    .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
+            })
+            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "pendingSourceRegistryReveal").is_none();
+        if !view.active && !can_register_on_chain_reveal {
             // Never disclose the hash-ladder binary through cross_pull_close while
             // the source Account is frozen/disputed; the on-chain dispute owns it.
             let tail = &source_user[source_user.len().saturating_sub(4)..];
@@ -5453,10 +5462,23 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
         market.previous_fill_ratio
     };
 
-    // Dust depends on actual remaining execution. A full ladder step already
-    // closes the route, so it only carries the matcher's explicit cancellation.
-    let source_left = &market.source_total - &next_source;
-    let target_left = &market.target_total - &next_target;
+    // Dust depends on the reserved remainder (max of executed and rounded claim),
+    // matching `cross_jurisdiction_market` so no unexecutable stub stays open.
+    let projected_source = scaled_amount(&market.source_total, &numerator, &denominator);
+    let projected_target = scaled_amount(&market.target_total, &numerator, &denominator);
+    let (eff_source, eff_target) = if stepped {
+        (
+            (&projected_source).max(&next_source),
+            (&projected_target).max(&next_target),
+        )
+    } else {
+        (
+            (&market.filled_source).max(&next_source),
+            (&market.filled_target).max(&next_target),
+        )
+    };
+    let source_left = (&market.source_total - eff_source).max(BigInt::from(0));
+    let target_left = (&market.target_total - eff_target).max(BigInt::from(0));
     let (base, quote) = match market.side {
         Side::Ask => (source_left, target_left),
         Side::Bid => (target_left, source_left),
@@ -6750,6 +6772,7 @@ mod tests {
         let views = BTreeMap::from([(
             "target-user".to_string(),
             crate::local_financial::LocalAccountFinancialView {
+                stage1_settled_outbound_lock_ids: Default::default(),
                 dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
                 lending: Default::default(),
                 active: false,

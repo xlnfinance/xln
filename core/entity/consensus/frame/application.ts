@@ -190,6 +190,12 @@ const applyRuntimeOutput = async (
   if (isSelfRuntimeContinuationOutput(tx.data.sourceEntityId, tx.data.targetEntityId, tx.data.entityTxs)) {
     consumePendingSelfContinuations(currentEntityState, tx.data.entityTxs);
   }
+  if (tx.data.entityTxs.length > 1) {
+    return applyStagedEntityTxsAtomically(context, currentEntityState, tx.data.entityTxs, {
+      authorizedRuntimeOutput: true,
+      atomicCommand: true,
+    });
+  }
   return applyEntityTxsInOrder({
     ...context,
     entityTxs: tx.data.entityTxs,
@@ -202,29 +208,12 @@ const applyAtomicCommandTxs = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
   txs: EntityTx[],
-): Promise<EntityState> => {
-  const bookCheckpoint = context.bookIntents.checkpoint();
-  const authorityCheckpoint = context.env.accountAuthorityEntityStage?.checkpoint?.();
-  if (txs.length > 1 || txs.some(tx => tx.type === 'propose' || tx.type === 'vote')) {
-    return applyStagedEntityTxsAtomically(context, state, txs, {
-      authorizedCommand: true,
-      authorizedCollective: undefined,
-      atomicCommand: txs.length > 1,
-    });
-  }
-  try {
-    return await applyEntityTxsInOrder({
-      ...context,
-      entityTxs: txs,
-      currentEntityState: state,
-      authorizedCommand: true,
-    });
-  } catch (error) {
-    context.bookIntents.rollbackTo(bookCheckpoint);
-    if (authorityCheckpoint) context.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
-    throw error;
-  }
-};
+): Promise<EntityState> =>
+  applyStagedEntityTxsAtomically(context, state, txs, {
+    authorizedCommand: true,
+    authorizedCollective: undefined,
+    atomicCommand: txs.length > 1,
+  });
 
 const applyStagedEntityTxsAtomically = async (
   context: ApplyEntityTxsInOrderContext,

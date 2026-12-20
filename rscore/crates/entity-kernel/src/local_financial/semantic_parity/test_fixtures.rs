@@ -19,6 +19,7 @@ pub(crate) fn account_view() -> LocalAccountFinancialView {
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
+        stage1_settled_outbound_lock_ids: Default::default(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),

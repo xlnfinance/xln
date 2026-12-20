@@ -179,8 +179,8 @@ pub fn edges(
                     && funding.is_some_and(|f| f.eq_ignore_ascii_case(to)))
             {
                 edges.push(Edge {
-                    from: from.into(),
-                    to: to.into(),
+                    from: from.to_ascii_lowercase(),
+                    to: to.to_ascii_lowercase(),
                     capacity: out.clone(),
                     base,
                     ppm,
@@ -197,8 +197,8 @@ pub fn edges(
             {
                 let (ppm, base) = fee(other, &inbound, &out)?;
                 pending_mirrors.push(Edge {
-                    from: to.into(),
-                    to: from.into(),
+                    from: to.to_ascii_lowercase(),
+                    to: from.to_ascii_lowercase(),
                     capacity: inbound,
                     base,
                     ppm,

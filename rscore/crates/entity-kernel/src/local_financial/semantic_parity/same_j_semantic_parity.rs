@@ -67,6 +67,7 @@ fn state(has_account: bool) -> EntityStateSlice {
 
 fn account_view() -> LocalAccountFinancialView {
     LocalAccountFinancialView {
+        stage1_settled_outbound_lock_ids: Default::default(),
         dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
         lending: crate::lendbook::tests::view().lending,
         active: true,

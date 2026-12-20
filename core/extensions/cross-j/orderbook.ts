@@ -619,14 +619,18 @@ const computeCrossJurisdictionFillPlan = (
         `target=${previousExecutedTarget}+${executionTargetAmount}/${targetTotal}`,
     );
   }
-  const sourceRemaining = sourceTotal - nextExecutedSource;
-  const targetRemaining = targetTotal - nextExecutedTarget;
-  const baseRemaining = meta.side === 1 ? sourceRemaining : targetRemaining;
-  const quoteRemaining = meta.side === 1 ? targetRemaining : sourceRemaining;
   const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
-  const unmatchableRemainder = crossJurisdictionExecutableQtyLotsForDimensions(
-    baseTokenDecimals, quoteTokenDecimals, baseRemaining, quoteRemaining, meta.priceTicks,
-  ) === 0n;
+  const isUnmatchableCrossRemainder = (reservedSource: bigint, reservedTarget: bigint): boolean => {
+    const sourceRem = sourceTotal > reservedSource ? sourceTotal - reservedSource : 0n;
+    const targetRem = targetTotal > reservedTarget ? targetTotal - reservedTarget : 0n;
+    const baseRem = meta.side === 1 ? sourceRem : targetRem;
+    const quoteRem = meta.side === 1 ? targetRem : sourceRem;
+    return crossJurisdictionExecutableQtyLotsForDimensions(
+      baseTokenDecimals, quoteTokenDecimals, baseRem, quoteRem, meta.priceTicks,
+    ) === 0n;
+  };
+  const subStepReservedSource = previousSourceClaimed > nextExecutedSource ? previousSourceClaimed : nextExecutedSource;
+  const subStepReservedTarget = previousTargetClaimed > nextExecutedTarget ? previousTargetClaimed : nextExecutedTarget;
   const baseInstruction: CrossJurisdictionFillInstruction = {
     accountId,
     offerId,
@@ -634,7 +638,7 @@ const computeCrossJurisdictionFillPlan = (
     route: meta.route,
     fillSeq: currentFillSeq(meta.route) + 1,
     fillRatio: previousCumulativeRatio,
-    cancelRemainder: fill.cancelRemainder === true || unmatchableRemainder,
+    cancelRemainder: fill.cancelRemainder === true || isUnmatchableCrossRemainder(subStepReservedSource, subStepReservedTarget),
     executionSourceAmount,
     executionTargetAmount,
   };
@@ -651,14 +655,18 @@ const computeCrossJurisdictionFillPlan = (
   const ratioBig = BigInt(fillRatio);
   const max = BigInt(CROSS_J_MAX_FILL_RATIO);
   const project = (total: bigint): bigint => (ratioBig >= max ? total : (total * ratioBig) / max);
-  if (project(sourceTotal) <= previousSourceClaimed || project(targetTotal) <= previousTargetClaimed) {
+  const projectedSource = project(sourceTotal);
+  const projectedTarget = project(targetTotal);
+  if (projectedSource <= previousSourceClaimed || projectedTarget <= previousTargetClaimed) {
     return { stepped: null, subStep: baseInstruction };
   }
+  const steppedReservedSource = projectedSource > nextExecutedSource ? projectedSource : nextExecutedSource;
+  const steppedReservedTarget = projectedTarget > nextExecutedTarget ? projectedTarget : nextExecutedTarget;
   return {
     stepped: {
       ...baseInstruction,
       fillRatio,
-      cancelRemainder: fill.cancelRemainder === true || (fillRatio < CROSS_J_MAX_FILL_RATIO && unmatchableRemainder),
+      cancelRemainder: fill.cancelRemainder === true || (fillRatio < CROSS_J_MAX_FILL_RATIO && isUnmatchableCrossRemainder(steppedReservedSource, steppedReservedTarget)),
     },
     subStep: null,
   };

@@ -168,46 +168,66 @@ const snapshotFromState = (
   certifiedBoardProof: null,
 });
 
+const SPARSE_PROBE_LINEAR_LIMIT = 4_096;
+const INTERMEDIATE_ANCHOR_PROBE_BUDGET = 256;
+
+const isValidAnchorState = (
+  state: EntityState,
+  expected: { chainId: number; depositoryAddress: string },
+): boolean => {
+  const jur = state.config.jurisdiction;
+  const sameStack = Boolean(
+    jur
+      && requireJurisdictionChainId(jur.chainId) === expected.chainId
+      && jur.depositoryAddress.toLowerCase() === expected.depositoryAddress,
+  );
+  return (
+    sameStack
+    && state.jHistoryFinality?.finalizedThroughHeight === state.lastFinalizedJHeight
+    && isNonZeroBytes32Hex(state.jHistoryFinality.tipBlockHash)
+  );
+};
+
 async function probeHighestEntityStateAtOrBelow(
   loadEntityState: NonNullable<RuntimeAdapterResolveContext['loadEntityState']>,
   entityId: string,
   lo: number,
   hi: number,
 ): Promise<{ probe: number; state: EntityState | null }> {
+  if (hi - lo <= SPARSE_PROBE_LINEAR_LIMIT) {
+    for (let p = hi; p >= lo; p -= 1) {
+      const state = await loadEntityState(entityId, p);
+      if (state) return { probe: p, state };
+    }
+    return { probe: lo, state: null };
+  }
   const atHi = await loadEntityState(entityId, hi);
   if (atHi) return { probe: hi, state: atHi };
-  let step = 1;
-  let nullFloor = hi;
-  let foundHeight = -1;
-  let foundState: EntityState | null = null;
-  while (nullFloor > lo) {
-    const candidate = Math.max(lo, nullFloor - step);
-    const state = await loadEntityState(entityId, candidate);
-    if (state) {
-      foundHeight = candidate;
-      foundState = state;
-      break;
+  const atLo = await loadEntityState(entityId, lo);
+  if (atLo) {
+    let searchLo = lo + 1;
+    let searchHi = hi - 1;
+    let bestHeight = lo;
+    let bestState = atLo;
+    while (searchLo <= searchHi) {
+      const mid = searchLo + Math.floor((searchHi - searchLo) / 2);
+      const state = await loadEntityState(entityId, mid);
+      if (state) {
+        bestHeight = mid;
+        bestState = state;
+        searchLo = mid + 1;
+      } else {
+        searchHi = mid - 1;
+      }
     }
-    nullFloor = candidate;
-    step *= 2;
+    return { probe: bestHeight, state: bestState };
   }
-  if (!foundState) return { probe: lo, state: null };
-  let searchLo = foundHeight + 1;
-  let searchHi = nullFloor - 1;
-  let bestHeight = foundHeight;
-  let bestState = foundState;
-  while (searchLo <= searchHi) {
-    const mid = searchLo + Math.floor((searchHi - searchLo) / 2);
-    const state = await loadEntityState(entityId, mid);
-    if (state) {
-      bestHeight = mid;
-      bestState = state;
-      searchLo = mid + 1;
-    } else {
-      searchHi = mid - 1;
-    }
+  const suffixStart = Math.max(lo, hi - SPARSE_PROBE_LINEAR_LIMIT + 1);
+  for (let p = hi - 1; p >= suffixStart; p -= 1) {
+    const state = await loadEntityState(entityId, p);
+    if (state) return { probe: p, state };
   }
-  return { probe: bestHeight, state: bestState };
+  return { probe: lo, state: null };
 }
 
 async function findIntermediateAnchor(
@@ -218,29 +238,26 @@ async function findIntermediateAnchor(
   expected: { chainId: number; depositoryAddress: string },
   configuredHubIds: ReadonlySet<string> | null,
 ): Promise<RuntimeAdapterReserveObserverSnapshot | null> {
-  if (!ctx.loadEntityState || currentRuntimeHeight < 1) return null;
-  let lo = 1;
-  let hi = currentRuntimeHeight;
-  let best: EntityState | null = null;
-  while (lo <= hi) {
-    const mid = lo + Math.floor((hi - lo) / 2);
-    const { probe, state } = await probeHighestEntityStateAtOrBelow(ctx.loadEntityState, entityId, lo, mid);
-    if (!state || state.lastFinalizedJHeight < startHeight) { lo = mid + 1; continue; }
-    if (state.lastFinalizedJHeight <= startHeight + MAX_PROOF_DESCENDANTS) {
-      const jur = state.config.jurisdiction;
-      const sameStack = jur && requireJurisdictionChainId(jur.chainId) === expected.chainId && jur.depositoryAddress.toLowerCase() === expected.depositoryAddress;
-      if (
-        sameStack &&
-        state.jHistoryFinality?.finalizedThroughHeight === state.lastFinalizedJHeight &&
-        isNonZeroBytes32Hex(state.jHistoryFinality.tipBlockHash)
-      ) {
-        best = state;
-      }
-      lo = mid + 1;
-    } else {
-      hi = probe - 1;
+  const load = ctx.loadEntityState;
+  if (!load || currentRuntimeHeight < 1) return null;
+  let probes = 0;
+  const searchRange = async (rangeLo: number, rangeHi: number): Promise<EntityState | null> => {
+    if (rangeLo > rangeHi || probes >= INTERMEDIATE_ANCHOR_PROBE_BUDGET) return null;
+    probes += 1;
+    const mid = rangeLo + Math.floor((rangeHi - rangeLo) / 2);
+    const { probe, state } = await probeHighestEntityStateAtOrBelow(load, entityId, rangeLo, mid);
+    if (!state || state.lastFinalizedJHeight < startHeight) {
+      return mid < rangeHi ? searchRange(mid + 1, rangeHi) : null;
     }
-  }
+    if (state.lastFinalizedJHeight > startHeight + MAX_PROOF_DESCENDANTS) {
+      return probe > rangeLo ? searchRange(rangeLo, probe - 1) : null;
+    }
+    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi) : null;
+    if (rightBest) return rightBest;
+    if (isValidAnchorState(state, expected)) return state;
+    return probe > rangeLo ? searchRange(rangeLo, probe - 1) : null;
+  };
+  const best = await searchRange(1, currentRuntimeHeight);
   return best ? detachRuntimeAdapterPayload(snapshotFromState(ctx, best, configuredHubIds)) : null;
 }
 
@@ -324,7 +341,10 @@ export async function readReservePage(
       configuredHubIds,
     );
     if (!intermediate) throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_CURSOR_GAP:${startHeight}:${latestAnchor}`);
-    observer = intermediate;
+    observer = {
+      ...intermediate,
+      hubEntityIds: [...new Set([...intermediate.hubEntityIds, ...currentObserver.hubEntityIds])],
+    };
   }
 
   const tipHeight = observer.lastFinalizedJHeight;

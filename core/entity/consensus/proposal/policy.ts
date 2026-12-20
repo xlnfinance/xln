@@ -213,6 +213,19 @@ const findCreditPolicyConflictInSequence = (
       if (conflict) return conflict;
       continue;
     }
+    if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
+      const conflict = findCreditPolicyConflictInSequence(state, tx.data.action.data.txs, updated);
+      if (conflict) return conflict;
+      continue;
+    }
+    if (tx.type === 'vote' && tx.data.choice === 'yes') {
+      const proposal = state.proposals.get(tx.data.proposalId);
+      if (proposal?.action.type === 'entity_transaction') {
+        const conflict = findCreditPolicyConflictInSequence(state, proposal.action.data.txs, updated);
+        if (conflict) return conflict;
+      }
+      continue;
+    }
     collectCreditPolicyCounterpartiesFromEntityTx(state, tx, updated);
   }
   return null;
@@ -381,6 +394,16 @@ const collectTxPaymentDebits = (
   return summary;
 };
 
+const CAPACITY_OR_DISPUTE_ESCAPE_TX_TYPES = new Set<EntityTx['type']>([
+  ...DISPUTE_RECOVERY_TX_TYPES,
+  'r2c',
+  'extendCredit',
+  'setAccountCreditPolicy',
+  'requestCollateral',
+  'settle_propose',
+  'settle_approve',
+]);
+
 const containsDisputeRecoveryTx = (state: EntityState, tx: EntityTx): boolean => {
   if (DISPUTE_RECOVERY_TX_TYPES.has(tx.type)) return true;
   if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
@@ -393,6 +416,20 @@ const containsDisputeRecoveryTx = (state: EntityState, tx: EntityTx): boolean =>
     }
   }
   return nestedEntityTxs(tx).some(nested => containsDisputeRecoveryTx(state, nested));
+};
+
+const containsCapacityOrDisputeEscapeTx = (state: EntityState, tx: EntityTx): boolean => {
+  if (CAPACITY_OR_DISPUTE_ESCAPE_TX_TYPES.has(tx.type)) return true;
+  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
+    return tx.data.action.data.txs.some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
+  }
+  if (tx.type === 'vote' && tx.data.choice === 'yes') {
+    const proposal = state.proposals.get(tx.data.proposalId);
+    if (proposal?.action.type === 'entity_transaction') {
+      return proposal.action.data.txs.some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
+    }
+  }
+  return nestedEntityTxs(tx).some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
 };
 
 const expandCandidateWithStagedVotes = (
@@ -460,13 +497,19 @@ const evaluateCandidateLocalCapacity = (
     const pendingFrameStalled = typeof account?.pendingFrame?.timestamp === 'number'
       && account.pendingFrame.timestamp > 0
       && proposalTimestamp - account.pendingFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS;
+    const queueStalled = pendingFrameStalled
+      || (!account?.pendingFrame
+        && (account?.mempool?.length ?? 0) > 0
+        && typeof account?.currentFrame?.timestamp === 'number'
+        && account.currentFrame.timestamp > 0
+        && proposalTimestamp - account.currentFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS);
     const localAccountReady = account !== undefined
       && canProcessAccountTxForDisputeStatus(account.status)
       && !hasSignedSettlement(account);
     if (
       localAccountReady
       && !authorHasDisputeEscape
-      && !pendingFrameStalled
+      && !queueStalled
       && committedAvail >= estimate.amount
       && localAvail < estimate.amount
     ) {
@@ -489,8 +532,8 @@ const deferPaymentsBlockedByLocalAccountQueues = (
   for (const [index, candidate] of candidates.entries()) {
     if (candidate.authorKey === null) continue;
     if (
-      getEffectiveHtlcFrameTxs(state, [candidate.tx]).some(effective => containsDisputeRecoveryTx(state, effective))
-      || containsDisputeRecoveryTx(state, candidate.tx)
+      getEffectiveHtlcFrameTxs(state, [candidate.tx]).some(effective => containsCapacityOrDisputeEscapeTx(state, effective))
+      || containsCapacityOrDisputeEscapeTx(state, candidate.tx)
     ) {
       lastDisputeEscapeIndexByAuthor.set(candidate.authorKey, index);
     }

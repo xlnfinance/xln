@@ -192,6 +192,12 @@ pub fn search(
 ) -> Result<Vec<Route>, String> {
     const MAX_HOPS: usize = 100;
     const HOP_TIE_BREAKER_SCALE: u64 = 1_024;
+    let source_lower = source.to_ascii_lowercase();
+    let target_lower = target.to_ascii_lowercase();
+    let funding_lower = funding.map(str::to_ascii_lowercase);
+    let source = source_lower.as_str();
+    let target = target_lower.as_str();
+    let funding = funding_lower.as_deref();
     let is_self_route = source == target;
     let (settled_min_inbound, frontier_floor) =
         min_inbound_to_target(edges, source, target, amount, funding)?;

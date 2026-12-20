@@ -436,6 +436,7 @@ export const validatePreparedHtlcPayment = (
   infraContext: EntityInfraContext | undefined,
   hasPaybookEntry: (hashlock: string) => boolean = hashlock => state.paybook.entries.has(hashlock),
   bookIntentSlot?: BookIntentSlotWriter,
+  hasStage1SettledOutboundLock?: (accountId: string, hashlock: string, iAmLeft: boolean) => boolean,
 ): PreparedOriginatedHtlcPayment => {
   assertRawHtlcPayment(tx);
   if (!infraContext) rejectHtlcPayment('HTLC_PAYMENT_INFRA_CONTEXT_REQUIRED');
@@ -463,6 +464,9 @@ export const validatePreparedHtlcPayment = (
   }
   const available = committedAvailableOutboundCapacity(state, prepared.nextHopEntityId, prepared.tokenId, {
     bookIntentSlot,
+    hasStage1SettledOutboundLock: hasStage1SettledOutboundLock
+      ? (hashlock, iAmLeft) => hasStage1SettledOutboundLock(prepared.nextHopEntityId, hashlock, iAmLeft)
+      : undefined,
   });
   if (available < prepared.senderLockAmount) {
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);

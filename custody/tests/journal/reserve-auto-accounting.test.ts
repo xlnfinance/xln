@@ -2306,11 +2306,20 @@ test('Astra 6.3 P1 #2: outbox reconciles reorged pending block on re-enqueue and
       if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
       throw new Error(`unexpected rpc ${method}`);
     };
-    const fetchOk = (async () =>
-      new Response(JSON.stringify({ ok: true }), {
+    let recordedInCustody = false;
+    const fetchOk = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const payload = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>;
+      if (Object.hasOwn(payload, 'eventKey') && !Object.hasOwn(payload, 'evidence') && !recordedInCustody) {
+        return new Response(JSON.stringify({ ok: false, error: 'CUSTODY_RESERVE_NOT_RECORDED' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
-      })) as unknown as typeof fetch;
+      });
+    }) as typeof fetch;
 
     expect(
       await outbox.flush('http://127.0.0.1:2', {
@@ -2347,6 +2356,30 @@ test('Astra 6.3 P1 #2: outbox reconciles reorged pending block on re-enqueue and
     expect(row?.delivered_at).not.toBeNull();
     expect(row?.failed_at).toBeNull();
     expect(() => outbox.enqueue({ ...entry50, blockNumber: 52 })).toThrow('CUSTODY_OUTBOX_BINDING_CONFLICT');
+    const prunedKey = outbox.enqueue({
+      ...entry50,
+      nonce: 1612n,
+      batchHash: computeBatchHankoHash(BigInt(chainId), depository, reserveExample.issuer, r2rBatch, 1612n),
+      txHash: id('astra63-pruned-tx'),
+      blockNumber: 50,
+      tag: { description: 'Reorg pruned | uid:usr_reorg', hanko: '0x' + '2b'.repeat(65) },
+    });
+    receiptOutage = true;
+    recordedInCustody = true;
+    expect(
+      await outbox.flush('http://127.0.0.1:2', {
+        tipHeight: 307,
+        tipConfirmedFinalized: true,
+        chainId,
+        depository,
+        rpcSend,
+        fetchImpl: fetchOk,
+      }),
+    ).toEqual({ delivered: 1, failed: 0 });
+    expect(
+      outbox.db.query<{ delivered_at: number | null }, [string]>('SELECT delivered_at FROM reserve_outbox WHERE event_key = ?').get(prunedKey)
+        ?.delivered_at,
+    ).not.toBeNull();
   } finally {
     outbox.close();
     rmSync(dir, { recursive: true, force: true });
@@ -2682,7 +2715,11 @@ test('counterexample: verifyRecordedReserveAttribution checks full multi-hub hub
   })).rejects.toThrow('CUSTODY_RESERVE_OBSERVER');
 });
 
-test('counterexample: outbox delivers late { eventKey, tag } past 256 blocks and keeps RPC null unmatched pending', async () => {
+test.each(['null', 'throw'])('outbox probes late attribution past 256 blocks with RPC %s and retries unknown keys', async mode => {
+  const missingReceipt: RpcSend = async () => {
+    if (mode === 'throw') throw new Error('RPC_HISTORY_UNAVAILABLE');
+    return null;
+  };
   const dir = mkdtempSync(join(tmpdir(), 'custody-outbox-late-'));
   const outboxPath = join(dir, 'outbox.sqlite');
   const outbox = new ReserveDepositOutbox(outboxPath);
@@ -2709,13 +2746,13 @@ test('counterexample: outbox delivers late { eventKey, tag } past 256 blocks and
       chainId,
       depository,
       fetchImpl: mockFetch,
-      rpcSend: async () => null,
+      rpcSend: missingReceipt,
     });
     expect(unfinalizedNullRes).toEqual({ delivered: 0, failed: 1 });
     expect(outbox.pending().map(entry => entry.eventKey)).toEqual([eventKey]);
     expect(sentPayloads).toEqual([]);
 
-    // 2) Confirmed finalized domain + pruned RPC (null) + Custody 400 NOT_RECORDED:
+    // 2) Confirmed finalized domain + pruned RPC + Custody 400 NOT_RECORDED:
     // attempts { eventKey, tag } and keeps pending (failed_at = NULL) for retry.
     const notRecordedRes = await outbox.flush('http://127.0.0.1:9', {
       tipHeight: 300,
@@ -2731,13 +2768,13 @@ test('counterexample: outbox delivers late { eventKey, tag } past 256 blocks and
         },
         { preconnect: () => {} },
       ) as typeof fetch,
-      rpcSend: async () => null,
+      rpcSend: missingReceipt,
     });
     expect(notRecordedRes).toEqual({ delivered: 0, failed: 1 });
     expect(outbox.pending().map(entry => entry.eventKey)).toEqual([eventKey]);
     expect(sentPayloads).toEqual([{ eventKey, tag }]);
 
-    // 3) Confirmed finalized domain + pruned RPC (null) + Custody 200 { ok: true }:
+    // 3) Confirmed finalized domain + pruned RPC + Custody 200 { ok: true }:
     // delivers late attribution even when sender RPC pruned the receipt.
     sentPayloads.length = 0;
     const prunedDeliveredRes = await outbox.flush('http://127.0.0.1:9', {
@@ -2746,7 +2783,7 @@ test('counterexample: outbox delivers late { eventKey, tag } past 256 blocks and
       chainId,
       depository,
       fetchImpl: mockFetch,
-      rpcSend: async () => null,
+      rpcSend: missingReceipt,
     });
     expect(prunedDeliveredRes).toEqual({ delivered: 1, failed: 0 });
     expect(outbox.pending()).toEqual([]);

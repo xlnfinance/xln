@@ -889,6 +889,7 @@ mod committed_tests {
 
     fn financial_view(workspace: CanonicalValue) -> LocalAccountFinancialView {
         LocalAccountFinancialView {
+            stage1_settled_outbound_lock_ids: Default::default(),
             dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
             lending: Default::default(),
             active: true,

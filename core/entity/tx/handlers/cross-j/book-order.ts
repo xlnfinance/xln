@@ -143,7 +143,7 @@ const applyNewBookProgress = (
     cumulativeExecutionSourceAmount: data.cumulativeExecutionSourceAmount,
     cumulativeExecutionTargetAmount: data.cumulativeExecutionTargetAmount,
   }, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
-  applyCrossJurisdictionExecutionProgress(next, data);
+  applyCrossJurisdictionExecutionProgress(next, data, route);
   if (data.cancelRemainder) {
     transitionCrossJurisdictionRouteStatus(next, 'clear_requested', now);
     next.clearingPolicy = 'cancel_and_clear';

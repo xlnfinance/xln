@@ -63,6 +63,7 @@ pub(crate) fn view() -> LocalAccountFinancialView {
         },
     );
     LocalAccountFinancialView {
+        stage1_settled_outbound_lock_ids: Default::default(),
         lending,
         dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
         active: true,

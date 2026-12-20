@@ -83,6 +83,7 @@ export interface AccountAuthorityEntityStageCapability extends AccountAuthorityE
   stagedAccountTxs(accountId: string): readonly import('../types/account').AccountTx[];
   checkpoint?(): AccountAuthorityEntityStageCheckpoint;
   rollbackTo?(checkpoint: AccountAuthorityEntityStageCheckpoint): void;
+  hasPreStage1OutboundLock?(accountId: string, hashlock: string, iAmLeft: boolean): boolean;
   peekInboundPreState?(
     accountId: string,
     input: import('../types/account').AccountInput,

@@ -1672,6 +1672,31 @@ impl ResidentConsensusEngine {
     /// TypeScript's `validatePreparedHtlcPayment`; it never materializes or
     /// copies an Account replica at the Entity coordinator.
     /// Pre-ingress point reads for the parent Entity's routed-refund guard.
+    pub fn committed_outbound_htlc_lock_ids(
+        &mut self,
+        requests: Vec<(AccountId, Vec<String>)>,
+    ) -> Result<BTreeMap<AccountId, BTreeSet<String>>, BatchError> {
+        Ok(self
+            .forest
+            .read_head(requests, |_, account, ids| {
+                let owner = account.replica().owner_side();
+                let locks = ids
+                    .into_iter()
+                    .filter(|id| {
+                        account
+                            .replica()
+                            .state()
+                            .htlc_lock(id)
+                            .is_some_and(|lock| lock.sender() == owner)
+                    })
+                    .map(|id| id.to_ascii_lowercase())
+                    .collect();
+                Ok(locks)
+            })?
+            .into_iter()
+            .collect())
+    }
+
     pub fn head_htlc_locks(
         &mut self,
         requests: Vec<(AccountId, Vec<String>)>,

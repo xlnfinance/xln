@@ -4266,64 +4266,64 @@ fn defer_rows_of_credit_policy_changes(
     work: &mut cross_j_commit_phase::CommitPhaseWorkSelection,
 ) -> Result<(), RuntimeMachineError> {
     let mut updated = BTreeSet::<String>::new();
-    let mut to_defer = Vec::<usize>::new();
+    let mut deferred_signers = BTreeSet::<String>::new();
+    let mut actions = Vec::<(usize, bool)>::new();
     for (index, item) in work.selected.iter().enumerate() {
-        match item {
+        let decoded;
+        let (txs, signer): (&[LocalEntityTx], _) = match item {
             EntityPendingWork::Account { row, .. } => {
                 let peer = xln_rscore_protocol::hex_util::encode_hex_prefixed(
                     &row.input.envelope.from_entity_id,
                 );
                 if updated.contains(&peer) {
-                    to_defer.push(index);
+                    actions.push((index, false));
                 }
+                continue;
             }
-            EntityPendingWork::LocalBatch { native, .. } => {
-                let mut trial = updated.clone();
-                if nested_credit_policy_conflict(state, native, &mut trial) {
-                    to_defer.push(index);
-                } else {
-                    updated = trial;
-                }
-            }
+            EntityPendingWork::LocalOpenAccount(_) => continue,
+            EntityPendingWork::LocalBatch { native, .. } => (native, None),
             EntityPendingWork::ProposerMaterialized { native, .. } => {
-                let mut trial = updated.clone();
-                if nested_credit_policy_conflict(
-                    state,
-                    std::slice::from_ref(native.as_ref()),
-                    &mut trial,
-                ) {
-                    to_defer.push(index);
-                } else {
-                    updated = trial;
-                }
+                (std::slice::from_ref(native.as_ref()), None)
             }
-            EntityPendingWork::Command { command, .. } => {
-                let mut trial = updated.clone();
-                if nested_credit_policy_conflict(state, &command.native_txs, &mut trial) {
-                    to_defer.push(index);
-                } else {
-                    updated = trial;
-                }
-            }
+            EntityPendingWork::Command { command, .. } => (
+                &command.native_txs,
+                Some(command.author_signer_id.trim().to_ascii_lowercase()),
+            ),
             EntityPendingWork::Projected(raw_tx) => {
-                if let Ok(Some(decoded)) = decode_local_entity_tx(raw_tx) {
-                    let mut trial = updated.clone();
-                    if nested_credit_policy_conflict(
-                        state,
-                        std::slice::from_ref(&decoded),
-                        &mut trial,
-                    ) {
-                        to_defer.push(index);
-                    } else {
-                        updated = trial;
-                    }
-                }
+                let Ok(Some(tx)) = decode_local_entity_tx(raw_tx) else {
+                    continue;
+                };
+                decoded = tx;
+                (std::slice::from_ref(&decoded), None)
             }
-            EntityPendingWork::LocalOpenAccount(_) => {}
+        };
+        if signer
+            .as_ref()
+            .is_some_and(|id| deferred_signers.contains(id))
+        {
+            actions.push((index, false));
+            continue;
+        }
+        // An internal conflict cannot be resolved by retrying this same batch.
+        let refuse = nested_credit_policy_conflict(state, txs, &mut BTreeSet::new());
+        if !refuse {
+            let mut trial = updated.clone();
+            if !nested_credit_policy_conflict(state, txs, &mut trial) {
+                updated = trial;
+                continue;
+            }
+        }
+        actions.push((index, refuse));
+        if let Some(id) = signer {
+            deferred_signers.insert(id);
         }
     }
-    for index in to_defer.into_iter().rev() {
-        work.defer_selected(index)?;
+    for (index, refuse) in actions.into_iter().rev() {
+        if refuse {
+            work.refuse_selected(index)?;
+        } else {
+            work.defer_selected(index)?;
+        }
     }
     Ok(())
 }

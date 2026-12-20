@@ -3655,6 +3655,35 @@ fn apply_resident_entity_round_core_attempt(
             .contexts(&state, &creditor_anchors)
             .map_err(EntityKernelError::output)?,
     );
+    let mut pre_stage1_outbound_locks = BTreeMap::<String, BTreeSet<String>>::new();
+    let row_accounts: BTreeSet<AccountId> = rows.iter().map(|row| row.account_id).collect();
+    if !row_accounts.is_empty() {
+        let mut pre_req = BTreeMap::<AccountId, Vec<String>>::new();
+        for (_, entry) in state.paybook.entries.iter() {
+            if entry.outbound_settled || entry.secret.is_some() {
+                continue;
+            }
+            let Some(peer) = entry.outbound_entity.as_deref() else {
+                continue;
+            };
+            let peer_id = account_id(peer)?;
+            if row_accounts.contains(&peer_id) {
+                pre_req
+                    .entry(peer_id)
+                    .or_default()
+                    .push(entry.hashlock.to_ascii_lowercase());
+            }
+        }
+        if !pre_req.is_empty() {
+            for (peer_id, locks) in
+                accounts.committed_outbound_htlc_lock_ids(pre_req.into_iter().collect())?
+            {
+                if !locks.is_empty() {
+                    pre_stage1_outbound_locks.insert(account_text(peer_id), locks);
+                }
+            }
+        }
+    }
     let inbound = accounts.entity_inbound_unsealed(
         EntityInboundRequest {
             owner_entity_id,
@@ -4294,6 +4323,16 @@ fn apply_resident_entity_round_core_attempt(
                     error => error,
                 })?;
                 accumulated.project(&mut views);
+                for (peer, pre_locks) in &pre_stage1_outbound_locks {
+                    if let Some(view) = views.get_mut(peer) {
+                        for lock_id in pre_locks {
+                            if !view.htlc_locks.contains_key(lock_id) {
+                                view.stage1_settled_outbound_lock_ids
+                                    .insert(lock_id.clone());
+                            }
+                        }
+                    }
+                }
                 let phase_started = Instant::now();
                 let mut next = apply_entity_transitions(
                     state,

@@ -1269,6 +1269,7 @@ pub(crate) fn apply_entity_transitions(
                         .iter()
                         .map(|tx| tx.kind == crate::EntityTxKind::JBroadcast),
                 )?;
+                let nested_atomic = atomic_command || output.entity_txs.len() > 1;
                 for nested in output.entity_txs.into_iter().rev() {
                     let decoded = crate::decode_local_entity_tx(&nested)?.ok_or_else(|| {
                         EntityKernelError::local(
@@ -1289,7 +1290,7 @@ pub(crate) fn apply_entity_transitions(
                             tx: decoded,
                         },
                         nested_manual,
-                        atomic_command,
+                        nested_atomic,
                     ));
                 }
             }

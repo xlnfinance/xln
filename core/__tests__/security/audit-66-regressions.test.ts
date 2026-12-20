@@ -24,6 +24,8 @@ import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../runti
 import { applyRuntimeTx } from '../../runtime/tx/tx-handlers';
 import { createCheckpointBarrierRuntimeTx } from '../../runtime/checkpoint/barrier';
 import { prepareRuntimeFrameInput } from '../../runtime/frame/lifecycle/prepare';
+import { createFrameExecutionState } from '../../runtime/frame/intake/execution-state';
+import { restoreUndurableRuntimeInput } from '../../runtime/frame/intake/recovery';
 import { buildStarterArguments } from '../../entity/tx/handlers/dispute/start-evidence';
 import { buildAccountProofBodyFromJurisdictions } from '../../account/consensus/helpers';
 import { getEntityConfigBoardHash } from '../../hanko/signing';
@@ -1045,17 +1047,33 @@ describe('Audit 66-item closing regressions', () => {
     const barrier = createCheckpointBarrierRuntimeTx();
     const input = { runtimeTxs: [txA], entityInputs: [] };
     const mempool = { runtimeTxs: [txA, barrier], entityInputs: [] };
-    const frame = {
-      inputDrained: false,
-      inputForRequeue: undefined,
-    } as never;
+    const frame = createFrameExecutionState();
     const profile = {
       metrics: { runtimeTxs: 0, entityInputs: 0, entityTxs: 0, jInputs: 0 },
       mark: () => {},
     } as never;
     await prepareRuntimeFrameInput(env, { maxEntityTxsPerFrame: 0, maxEntityInputsPerFrame: 0 } as never, input, mempool, 1_000, frame, profile);
     expect(mempool.runtimeTxs).toEqual([barrier]);
-    expect((frame as { inputDrained: boolean }).inputDrained).toBe(false);
+    expect(frame.inputDrained).toBe(true);
+
+    const liveEnv = createEmptyEnv(TEST_MNEMONIC);
+    frame.transaction = {
+      liveEnv,
+      frameMempool: mempool,
+      liveFrameEventBaseLength: 0,
+      published: false,
+    };
+    await restoreUndurableRuntimeInput({
+      frame,
+      liveEnv,
+      attemptedEnv: env,
+      runtimeInput: input,
+      mempoolQueuedAt: 1_000,
+      frameTimestampBeforeTick: 1_000,
+      discardMalformedRemoteInput: () => null,
+      discardedError: error => error,
+    }, new Error('transient commit failure'));
+    expect(liveEnv.runtimeMempool?.runtimeTxs).toEqual([txA, barrier]);
   });
 
   test('RC5: PathFinder binary min-heap handles wide equal-cost fan-in rapidly', () => {
@@ -1272,6 +1290,7 @@ describe('Audit 66-item closing regressions', () => {
     expect(input.runtimeTxs).toEqual([otherTx]);
     expect(mempool.runtimeTxs).toContain(rewindB);
     expect(mempool.runtimeTxs).not.toContain(otherTx);
+    expect(frame.inputDrained).toBe(true);
   });
 
   test('RC7: PathFinder enforces firstHopMaxCapacity before counting toward maxRoutes', () => {
@@ -1337,5 +1356,51 @@ describe('Audit 66-item closing regressions', () => {
     expect(hasRefusedSentBatchOps(state, state.jBatchState)).toBe(false);
     expect(scrubRefusedSentBatch({} as never, state, state.jBatchState)).toBe(0);
     expect(state.jBatchState.sentBatch).toBeDefined();
+  });
+
+  test('RC8: hasRefusedSentBatchOps drops finalized counterDispute and preserves missing account', () => {
+    const peer = entityHex(0x81);
+    const makeSent = () => ({
+      ...initJBatch(),
+      sentBatch: {
+        batch: {
+          ...initJBatch().batch,
+          counterDisputes: [{
+            counterentity: peer,
+            initialNonce: 1n,
+            initialProofbodyHash: entityHex(0x82),
+            counterNonce: 2n,
+            proposerIsLeft: true,
+            counterProofbody: {} as never,
+            sig: '0x',
+          }],
+        },
+        batchHash: entityHex(0x83),
+        encodedBatch: '0x',
+        entityNonce: 1,
+        firstSubmittedAt: 1_000,
+        lastSubmittedAt: 1_000,
+        submitAttempts: 1,
+      },
+      status: 'sent' as const,
+    });
+    const missingAccount = {
+      entityId: entityHex(0x80),
+      timestamp: 50_000,
+      accounts: new Map(),
+      jBatchState: makeSent(),
+    } as never;
+    expect(hasRefusedSentBatchOps(missingAccount, missingAccount.jBatchState)).toBe(false);
+    expect(scrubRefusedSentBatch({} as never, missingAccount, missingAccount.jBatchState)).toBe(0);
+
+    const finalizedAccount = {
+      entityId: entityHex(0x80),
+      timestamp: 50_000,
+      accounts: new Map([[peer, { state: { jNonce: 0 }, activeDispute: undefined } as never]]),
+      jBatchState: makeSent(),
+    } as never;
+    expect(hasRefusedSentBatchOps(finalizedAccount, finalizedAccount.jBatchState)).toBe(true);
+    expect(scrubRefusedSentBatch({} as never, finalizedAccount, finalizedAccount.jBatchState)).toBe(1);
+    expect(finalizedAccount.jBatchState.sentBatch).toBeUndefined();
   });
 });

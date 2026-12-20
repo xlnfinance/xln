@@ -56,15 +56,12 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const target = peerRead.data?.find(summary => summary.entityId.toLowerCase() === targetId);
   const verifiedHub = target?.isHub === true;
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
+  const [extendAllAssets, setExtendAllAssets] = useState(true);
   const [policy] = useState(readSavedCollateralPolicy);
   const [autoCollateral, setAutoCollateral] = useState(false);
   const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
   const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
-  // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
-  const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
-  const hubCredit = verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
-  const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
   const existing = new Set(wallet.accounts.map(account => account.counterpartyId));
   const jurisdiction = wallet.frame?.activeEntity?.core.config.jurisdiction;
   const hubs = new Map(
@@ -72,6 +69,11 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       .filter(entry => sameJurisdictionIdentity(jurisdiction, entry))
       .map(entry => [entry.entityId.toLowerCase(), entry]),
   );
+  const isOperatorHub = hubs.has(targetId);
+  // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
+  const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
+  const hubCredit = isOperatorHub && verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
+  const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
   const candidates = [
     ...new Set([
       ...hubs.keys(),
@@ -141,7 +143,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         return;
       }
       if (verifiedHub) {
-        const useDefaults = typedCredit === null;
+        const useDefaults = isOperatorHub && extendAllAssets && hubCredit > 0n && creditAmount === hubCredit;
         const customUsdMinor = resolveOpeningUsdCreditLimitMinor({
           useDefaults,
           creditAmount,
@@ -290,6 +292,20 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           </p>
         ) : null}
       </div>
+      {verifiedHub && isOperatorHub ? (
+        <div className="field">
+          <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
+            <span className="t">Extend shared $50,000 limit across all default hub assets</span>
+            <input
+              type="checkbox"
+              checked={extendAllAssets && hubCredit > 0n && creditText.trim() === amountInputText(hubCredit, meta.decimals)}
+              disabled={busy !== null || hubCredit <= 0n || creditText.trim() !== amountInputText(hubCredit, meta.decimals)}
+              onChange={event => setExtendAllAssets(event.target.checked)}
+              data-testid="open-multi-asset-defaults"
+            />
+          </label>
+        </div>
+      ) : null}
       {verifiedHub ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>

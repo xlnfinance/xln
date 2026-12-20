@@ -82,7 +82,11 @@ pub(crate) fn committed_available_outbound_capacity(
             .htlc_locks
             .get(&lower_hashlock)
             .or_else(|| view.htlc_locks.get(&entry.hashlock));
-        if committed_lock.is_some_and(|lock| lock.sender() == view.owner_side) {
+        if committed_lock.is_some_and(|lock| lock.sender() == view.owner_side)
+            || view
+                .stage1_settled_outbound_lock_ids
+                .contains(&lower_hashlock)
+        {
             return;
         }
         uncommitted += paybook_outbound_obligation(entry);

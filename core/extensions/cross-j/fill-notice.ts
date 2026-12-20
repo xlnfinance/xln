@@ -37,11 +37,12 @@ export const buildCrossJurisdictionFillNoticeTx = (
 export const applyCrossJurisdictionExecutionProgress = (
   route: CrossJurisdictionSwapRoute,
   data: CrossJurisdictionFillProgressData,
+  priorRoute: CrossJurisdictionSwapRoute = route,
 ): void => {
   const source = data.cumulativeExecutionSourceAmount;
   const target = data.cumulativeExecutionTargetAmount;
-  const priorSource = route.executionSourceAmount ?? getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount;
-  const priorTarget = route.executionTargetAmount ?? getCrossJurisdictionCommittedFillAmounts(route).filledTargetAmount;
+  const priorSource = priorRoute.executionSourceAmount ?? getCrossJurisdictionCommittedFillAmounts(priorRoute).filledSourceAmount;
+  const priorTarget = priorRoute.executionTargetAmount ?? getCrossJurisdictionCommittedFillAmounts(priorRoute).filledTargetAmount;
   const unchanged = source === priorSource && target === priorTarget;
   const strictlyAdvanced = source > priorSource && target > priorTarget;
   const invalid = data.cancelRemainder ? !(unchanged || strictlyAdvanced) : !strictlyAdvanced;

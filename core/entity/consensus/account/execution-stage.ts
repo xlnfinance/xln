@@ -702,6 +702,22 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     return this.stagedTxs.get(toEntityId(accountId)) ?? [];
   }
 
+  hasPreStage1OutboundLock(accountId: string, hashlock: string, iAmLeft: boolean): boolean {
+    const normalizedAccount = toEntityId(accountId);
+    const key = hashlock.toLowerCase();
+    for (let i = this.inboundCursor; i < this.inboundRequests.length; i += 1) {
+      const expected = this.inboundRequests[i];
+      const preState = this.inboundPreStates[i];
+      if (!expected || !preState || expected.accountId !== normalizedAccount) continue;
+      const direct = preState.locks.get(key) ?? preState.locks.get(hashlock);
+      if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
+      for (const lock of preState.locks.values()) {
+        if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) return true;
+      }
+    }
+    return false;
+  }
+
   peekInboundPreState(
     accountId: string,
     input: AccountInput,

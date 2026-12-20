@@ -2,6 +2,7 @@ import { getSignerAddress, signAccountFrame, verifyAccountSignature } from '../.
 import { deriveAccountWatchSeed, normalizeAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
 import { getBookOrder, getBookSideLevels } from '../../books/swap';
 import type { ObservedMarketQuoteBookRecord, ObservedMarketQuoteOrderRecord } from '../../account/credit-policy/types';
+import { normalizeObservedQuoteBooks } from '../../account/credit-policy';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   accountStateDomainFromJurisdiction,
@@ -396,6 +397,7 @@ const extractObservedQuotesFromLocalHub = (
   if (!hubReplica?.state.orderbookExt) return undefined;
   const ext = hubReplica.state.orderbookExt;
   const placedMap = hubReplica.state.orderQuotePlacedAt;
+  const maxPlacedAtMs = Math.max(state.timestamp, env.state?.timestamp ?? 0);
   const snapshot: Record<string, ObservedMarketQuoteBookRecord> = {};
   const extractSide = (
     pairId: string,
@@ -412,6 +414,7 @@ const extractObservedQuotesFromLocalHub = (
         if (!owner || owner === debtorLower || orderId.trim().toLowerCase().startsWith(`${debtorLower}:`)) continue;
         const placedAt = placedMap?.[pairId]?.[orderId] ?? 0;
         if (!Number.isSafeInteger(placedAt) || placedAt <= 0) continue;
+        if (maxPlacedAtMs > 0 && placedAt > maxPlacedAtMs) continue;
         out.push({
           orderId,
           ownerId: owner,
@@ -435,13 +438,24 @@ const extractObservedQuotesFromLocalHub = (
     const bids = extractSide(pairId, book, 0);
     const asks = extractSide(pairId, book, 1);
     if (bids.length === 0 && asks.length === 0) continue;
-    snapshot[pairId] = {
+    const candidate: ObservedMarketQuoteBookRecord = {
       pairId,
       baseTokenDecimals: dims.baseTokenDecimals,
       quoteTokenDecimals: dims.quoteTokenDecimals,
       bids,
       asks,
     };
+    try {
+      const normalized = normalizeObservedQuoteBooks(
+        { [pairId]: candidate },
+        targetJurisdiction,
+        maxPlacedAtMs > 0 ? maxPlacedAtMs : undefined,
+      );
+      const bookRecord = normalized?.[pairId];
+      if (bookRecord) snapshot[pairId] = bookRecord;
+    } catch {
+      continue;
+    }
   }
   return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 };
@@ -450,6 +464,7 @@ const materializeLocallyAuthoredEntityTx = (
   env: EntityRuntimeContext,
   state: EntityState,
   tx: EntityTx,
+  explicitQuoteCounterparties?: ReadonlySet<string>,
 ): EntityTx => {
   if (tx.type === 'directPayment') {
     const route = requireCommittedDirectPaymentRoute({
@@ -460,7 +475,16 @@ const materializeLocallyAuthoredEntityTx = (
     return { ...tx, data: { ...tx.data, route } };
   }
   if (tx.type === 'setAccountCreditPolicy') {
-    if (tx.data.observedQuotes !== undefined || state.orderbookExt) return tx;
+    const counterpartyLower = String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase();
+    const shouldExtract =
+      tx.data.observedQuotes === undefined
+      && !state.orderbookExt
+      && tx.data.usdCreditLimitMinor !== null
+      && tx.data.usdCreditLimitMinor > 0n
+      && tx.data.expectedPolicyFingerprint === undefined
+      && !state.accountCreditPolicies?.[counterpartyLower]
+      && !explicitQuoteCounterparties?.has(counterpartyLower);
+    if (!shouldExtract) return tx;
     const observedQuotes = extractObservedQuotesFromLocalHub(env, state, tx.data.counterpartyEntityId);
     return observedQuotes ? { ...tx, data: { ...tx.data, observedQuotes } } : tx;
   }
@@ -513,7 +537,13 @@ export const prepareLocallyAuthoredEntityTxs = (
     userRun = [];
     userRunKind = null;
   };
-  const materializedTxs = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx));
+  const explicitQuoteCounterparties = new Set<string>();
+  for (const tx of txs) {
+    if (tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined) {
+      explicitQuoteCounterparties.add(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase());
+    }
+  }
+  const materializedTxs = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx, explicitQuoteCounterparties));
   for (const tx of mergeEntityCommandTransactions(materializedTxs)) {
     if (tx.type === 'entityCommand') {
       flushUserRun();

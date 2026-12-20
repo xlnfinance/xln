@@ -195,6 +195,7 @@ fn route_from(state: &EntityStateSlice, tx: &CanonicalEntityTx) -> Option<Canoni
 
 fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
     LocalAccountFinancialView {
+        stage1_settled_outbound_lock_ids: Default::default(),
         dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
         lending: Default::default(),
         active: true,

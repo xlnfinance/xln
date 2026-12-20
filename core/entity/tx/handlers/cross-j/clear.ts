@@ -186,11 +186,18 @@ const requestFilledRouteReveal = (
     addMessage(newState, `❌ Cross-j clear ${orderId} blocked: no source account with ${route.source.entityId}`);
     return { newState, outputs, accountTxs };
   }
-  if ((account.status ?? 'active') !== 'active') {
+  const sourcePull = route.sourcePull;
+  const canRegisterOnChainReveal =
+    account.status === 'disputed'
+    && Boolean(account.activeDispute)
+    && Boolean(sourcePull)
+    && route.sourceRegistryFillRatio === undefined
+    && !route.pendingSourceRegistryReveal
+    && Math.floor(Number(newState.timestamp) / 1000) <= Number(sourcePull?.deadline ?? 0);
+  if ((account.status ?? 'active') !== 'active' && !canRegisterOnChainReveal) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} deferred: source Account ${accountId.slice(-4)} is not active`);
     return { newState, outputs, accountTxs };
   }
-  const sourcePull = route.sourcePull;
   if (!sourcePull || !account.state.pulls?.has(sourcePull.pullId)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: source pull already closed`);
     return { newState, outputs, accountTxs };

@@ -296,7 +296,7 @@ export class ReserveDepositOutbox {
           if (reconciled.kind === 'confirmed') effectiveBlock = reconciled.blockNumber;
           if (opts.tipHeight - effectiveBlock > MAX_PROOF_DESCENDANTS) {
             const confirmedPastWindow = reconciled.kind === 'confirmed' && !reconcileRpcFailed;
-            const prunedDomainProbe = canExpire && !reconcileRpcFailed && reconciled.kind === 'unmatched';
+            const prunedDomainProbe = canExpire && (reconcileRpcFailed || reconciled.kind === 'unmatched');
             if (confirmedPastWindow || prunedDomainProbe) {
               // Inclusion is either positively confirmed past the 256-descendant proof
               // window, or the finalized domain is confirmed while the sender RPC pruned

@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
+import { deriveDelta } from '../../../account/utils';
 import { signEntityHashes } from '../../../hanko/signing';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { selectFinalProof } from '../../../entity/tx/handlers/dispute/finalize-proof';
@@ -657,36 +658,52 @@ test('an opening frame holds nothing a clock can refuse, so an offline peer can 
 describe.each(SIDES)('local USD credit-policy refusal and repayment for a $side user', ({ userIsLeft }) => {
   const DEBT_PAY = 20_101n; // Spends user's 20_001n collateral in openNet plus 100n debt.
 
-  test('refuses over-cap micro-debt without dispute or requeue, survives duplicate delivery, and settles repayment', async () => {
-    const net = await openNet(userIsLeft);
-    const { env, hub, user } = net;
-    await settle(net, await local(env, hub, [{
-      type: 'setAccountCreditPolicy',
-      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 100n, tokenHardLimits: { 1: 1_000n } },
-    }], START), START);
-    await settle(net, await pay(net, user, hub, DEBT_PAY, START + 1), START + 1);
-    const paid = accountOf(hub, user).currentFrame;
-    await settle(net, await local(env, hub, [{
-      type: 'setAccountCreditPolicy',
-      data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits: { 1: 1_000n } },
-    }], START + 2), START + 2);
-    restart(hub, user);
-    restart(user, hub);
-    const sent = await pay(net, user, hub, 1n, START + 3);
-    const refused = await deliver(net, sent, START + 4);
-    expect(refusals(refused)).toHaveLength(1);
-    expect(await deliver(net, sent, START + 5)).toEqual(refused);
-    expect(accountOf(hub, user).currentFrame.stateHash).toBe(paid.stateHash);
-    // Repeated refusal + withdrawal must evict the over-cap intent without re-queueing
-    // (RIGHT retries once in case LEFT answered an earlier nonce via isBelowRefusal).
-    await settle(net, refused, START + 6);
-    expect(accountOf(user, hub).pendingFrame).toBeUndefined();
-    expect(accountOf(user, hub).mempool).toEqual([]);
-    expect(accountOf(user, hub).currentFrame.stateHash).toBe(paid.stateHash);
-    await settle(net, await pay(net, hub, user, 100n, START + 7), START + 7);
-    expect(heights(net)).toEqual([paid.height + 1, paid.height + 1]);
-    expectConverged(net);
-  });
+  test.each([{ reload: false }, { reload: true }])(
+    'refuses duplicate over-cap debt and settles repayment once (reload=$reload)',
+    async ({ reload }) => {
+      const debt = 1_000_000n;
+      const tokenHardLimits = { 1: 10n * debt };
+      const net = await openNet(userIsLeft);
+      const { env, hub, user } = net;
+      await settle(net, await local(env, hub, [{
+        type: 'setAccountCreditPolicy',
+        data: { counterpartyEntityId: user.id, usdCreditLimitMinor: debt, tokenHardLimits },
+      }], START), START);
+      const position = () => deriveDelta(accountOf(user, hub).state.deltas.get(1)!, userIsLeft);
+      const collateral = position().outCollateral;
+      const afterCollateral = balance(user, hub) - collateral;
+      await settle(net, await pay(net, user, hub, collateral + debt, START + 1), START + 1);
+      expect(position().inOwnCredit).toBe(debt);
+      const paid = accountOf(hub, user).currentFrame;
+      await settle(net, await local(env, hub, [{
+        type: 'setAccountCreditPolicy',
+        data: { counterpartyEntityId: user.id, usdCreditLimitMinor: 0n, tokenHardLimits },
+      }], START + 2), START + 2);
+      if (reload) {
+        restart(hub, user);
+        restart(user, hub);
+      }
+      const sent = await pay(net, user, hub, 1n, START + 3);
+      const refused = await deliver(net, sent, START + 4);
+      expect(refusals(refused)).toHaveLength(1);
+      expect(await deliver(net, sent, START + 5)).toEqual(refused);
+      expect(accountOf(hub, user).currentFrame.stateHash).toBe(paid.stateHash);
+      // Repeated refusal + withdrawal must evict the over-cap intent without re-queueing
+      // (RIGHT retries once in case LEFT answered an earlier nonce via isBelowRefusal).
+      await settle(net, refused, START + 6);
+      expect(accountOf(user, hub).pendingFrame).toBeUndefined();
+      expect(accountOf(user, hub).mempool).toEqual([]);
+      expect(accountOf(user, hub).currentFrame.stateHash).toBe(paid.stateHash);
+      expect(position().inOwnCredit).toBe(debt);
+      const repayment = await pay(net, hub, user, debt, START + 7);
+      await settle(net, repayment, START + 7);
+      await settle(net, repayment, START + 8);
+      expect(position().inOwnCredit).toBe(0n);
+      expect([balance(user, hub), balance(hub, user)]).toEqual([afterCollateral, -afterCollateral]);
+      expect(heights(net)).toEqual([paid.height + 1, paid.height + 1]);
+      expectConverged(net);
+    },
+  );
 
   test('refuses over-cap HTLC lock without requeue and clears pending state', async () => {
     const net = await openNet(userIsLeft);

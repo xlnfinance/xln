@@ -20,8 +20,9 @@ export function counterpartyFeePolicy(
 ): RebalanceFeePolicy | null {
   const snapshot = account?.state.rebalanceFeePolicies?.get(tokenId)?.[isLeft ? 'right' : 'left'];
   if (!snapshot || !account) return null;
-  const atMs = nowMs === undefined ? account.currentFrame.timestamp : Math.max(account.currentFrame.timestamp, nowMs);
-  const policy = effectiveRebalanceTerms(snapshot, atMs);
+  const policy = nowMs === undefined
+    ? effectiveRebalanceTerms(snapshot, account.currentFrame.timestamp)
+    : effectiveRebalanceTerms(snapshot, Math.max(account.currentFrame.timestamp, nowMs));
   return { policyVersion: policy.policyVersion, baseFee: policy.baseFee, gasFee: policy.gasFee, liquidityFeeBps: policy.liquidityFeeBps };
 }
 

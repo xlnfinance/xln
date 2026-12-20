@@ -151,13 +151,15 @@ const scrubExpiredCounterDisputes = (
 ): number => {
   const before = batch.counterDisputes.length;
   batch.counterDisputes = batch.counterDisputes.filter(({ counterentity }) => {
-    const active = state.accounts.get(counterentity.toLowerCase())?.activeDispute;
+    const account = state.accounts.get(counterentity.toLowerCase());
     if (requireObservedOnChain) {
+      if (!account) return true;
+      const active = account.activeDispute;
       if (!active) return false;
       if (active.observedOnChain !== true || active.disputeTimeout <= 0) return true;
       return state.timestamp < Number(active.disputeTimeout) * 1000;
     }
-    const timeout = active?.disputeTimeout;
+    const timeout = account?.activeDispute?.disputeTimeout;
     return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
   });
   return before - batch.counterDisputes.length;
@@ -265,8 +267,10 @@ export const hasRefusedSentBatchOps = (
   const pred = makeRefusedBatchPredicate(state, true);
   const nowSec = Math.floor(state.timestamp / 1000);
   if (sent.batch.counterDisputes.some(op => {
-    const active = state.accounts.get(op.counterentity.toLowerCase())?.activeDispute;
-    return active?.observedOnChain === true && active.disputeTimeout > 0 && nowSec >= active.disputeTimeout;
+    const account = state.accounts.get(op.counterentity.toLowerCase());
+    if (!account) return false;
+    const active = account.activeDispute;
+    return !active || (active.observedOnChain === true && active.disputeTimeout > 0 && nowSec >= active.disputeTimeout);
   })) return true;
   if (sent.batch.collateralToReserve.some(op => !pred.settles(op.counterparty.toLowerCase(), op.nonce))) return true;
   if (sent.batch.settlements.some(op => !pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce))) return true;

@@ -306,14 +306,11 @@ export const handleSetAccountCreditPolicyEntityTx = (
       `ACCOUNT_CREDIT_POLICY_STALE_REVISION:${counterpartyId}`,
     );
   }
-  const previousPolicy = readAccountCreditorPolicy(entityState, counterpartyId);
-  const resolvedFeeBps = maxRebalanceFeeBps !== undefined
-    ? maxRebalanceFeeBps
-    : previousPolicy?.maxRebalanceFeeBps;
+  const resolvedFeeBps = maxRebalanceFeeBps;
   const normalizedQuotes = observedQuotes !== undefined
     ? normalizeObservedQuoteBooks(observedQuotes, entityState.config.jurisdiction, entityState.timestamp)
     : undefined;
-  const resolvedQuotes = normalizedQuotes ?? previousRecord?.observedQuotes;
+  const resolvedQuotes = normalizedQuotes ?? (expectedPolicyFingerprint !== undefined ? previousRecord?.observedQuotes : undefined);
   const record = normalizeAccountCreditPolicyRecord(
     {
       usdCreditLimitMinor,

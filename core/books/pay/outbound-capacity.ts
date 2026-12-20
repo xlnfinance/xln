@@ -45,6 +45,7 @@ const hasCommittedOutboundLock = (
 export type CommittedOutboundCapacityOptions = Readonly<{
   bookIntentSlot?: BookIntentSlotWriter | undefined;
   batchReserved?: bigint | undefined;
+  hasStage1SettledOutboundLock?: ((hashlock: string, iAmLeft: boolean) => boolean) | undefined;
 }>;
 
 /**
@@ -76,6 +77,7 @@ export const committedAvailableOutboundCapacity = (
   for (const entry of entries) {
     if (!isUnsettledOutboundPaybookEntry(entry, normalizedAccountId, tokenId)) continue;
     if (hasCommittedOutboundLock(account, entry.hashlock, iAmLeft)) continue;
+    if (options?.hasStage1SettledOutboundLock?.(entry.hashlock, iAmLeft)) continue;
     uncommittedPaybookLocks += paybookOutboundObligation(entry);
   }
   const frameDebit = options?.bookIntentSlot?.getFrameOutboundDebit(normalizedAccountId, tokenId) ?? 0n;

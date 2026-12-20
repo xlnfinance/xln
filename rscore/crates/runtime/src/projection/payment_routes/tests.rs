@@ -186,3 +186,28 @@ fn reverse_search_exhaustion_preserves_reachable_route_via_frontier_floor() {
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0].path, vec!["s", "z_hub", "t"]);
 }
+
+#[test]
+fn search_normalizes_mixed_case_endpoints_against_lowercased_edges() {
+    let edges = vec![
+        Edge {
+            from: "0xaaaa".into(),
+            to: "0xbbbb".into(),
+            capacity: BigInt::from(500),
+            base: BigInt::from(0),
+            ppm: 0,
+            to_is_hub: true,
+        },
+        Edge {
+            from: "0xbbbb".into(),
+            to: "0xcccc".into(),
+            capacity: BigInt::from(500),
+            base: BigInt::from(0),
+            ppm: 0,
+            to_is_hub: false,
+        },
+    ];
+    let routes = search(&edges, "0xAAAA", "0xCCCC", &BigInt::from(100), None).unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].path, vec!["0xaaaa", "0xbbbb", "0xcccc"]);
+}

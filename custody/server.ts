@@ -494,10 +494,21 @@ const syncReserveDeposits = async (): Promise<boolean> => {
     throw new Error(`CUSTODY_RESERVE_STACK_MISMATCH:${initialStackKey}:${pageStackKey}`);
   }
   observeFinalizedJHeight(page.observer);
+  const itemObserver = applyHubAllowlist(page.observer);
   for (const item of page.items) {
     const batch = await verifyHankoBatchReceipt(page.observer.observerState, item.evidence);
-    const transfer = decodeVerifiedReserveTransfer(batch, item.encodedBatch, page.observer);
-    if (transfer.kind === 'r2c' && (CUSTODY_HUB_IDS === null || !CUSTODY_HUB_IDS.has(transfer.hubEntityId))) {
+    let transfer: ReturnType<typeof decodeVerifiedReserveTransfer>;
+    try {
+      transfer = decodeVerifiedReserveTransfer(batch, item.encodedBatch, itemObserver);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/^CUSTODY_RESERVE_(BATCH_SIZE|BATCH_HASH|BATCH_ENCODING|SINGLE_OPERATION_REQUIRED|RECIPIENT|ASSET|AMOUNT|COLLATERAL_PAIR)$/.test(reason)) {
+        custodyLog.warn('reserve.item_rejected', { reason });
+        continue;
+      }
+      throw error;
+    }
+    if (transfer.kind === 'r2c' && (CUSTODY_HUB_IDS === null || !CUSTODY_HUB_IDS.has(transfer.hubEntityId.toLowerCase()))) {
       custodyLog.warn('reserve.hub_filtered', { eventKey: transfer.eventKey, hubEntityId: transfer.hubEntityId });
       continue;
     }
