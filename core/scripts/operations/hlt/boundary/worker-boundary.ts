@@ -11,13 +11,18 @@ import {
   type HltEnvironmentManifest,
 } from './environment-manifest';
 import { canonicalAccountDisputeConfig } from '../../../../account/config/dispute-config';
+import { MAX_REBALANCE_FEE_BPS_LIMIT } from '../../../../account/credit-policy/types';
 import { validateAccountDeltas } from '../../../../account/validation/delta-validation';
 import { decodeAccountFrame } from '../../../../account/validation/frame-validation';
 import type { AccountState, Delta } from '../../../../types/account';
 import {
+  requireArray,
+  requireBigInt,
+  requireBoolean,
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
+  requireString,
 } from '../../../../protocol/boundary-validation';
 import {
   assertProductionSwapFullySettled,
@@ -339,6 +344,7 @@ const ACCOUNT_VIEW_REQUIRED = [
   'lendingBalances',
 ] as const;
 const ACCOUNT_VIEW_OPTIONAL = [
+  'creditorPolicy',
   'publicPinned',
   'pendingFrame',
   'pendingAccountInput',
@@ -392,6 +398,43 @@ const requireCanonicalEntityId = (value: unknown, code: string): string => {
   return entityId;
 };
 
+// Live views include the local evaluation. Historical views omit it.
+const validateCreditorEvaluation = (value: unknown, left: string, right: string): void => {
+  const code = 'PRODUCTION_SWAP_LOAD_ACCOUNT_CREDITOR_POLICY_INVALID';
+  const policy = requireBoundaryRecord(value, code);
+  const amounts = ['usdCreditLimitMinor', 'usdUsedMinor', 'usdRemainingMinor'];
+  requireExactBoundaryKeys(policy, [
+    'entityId', 'counterpartyId', 'evaluatedAt', 'status', 'reduceOnly', ...amounts,
+    'maxQuoteAgeMs', 'maxRebalanceFeeBps', 'policyFingerprint', 'tokens',
+  ], [], code);
+  const { entityId, counterpartyId } = policy;
+  if (!(entityId === left && counterpartyId === right || entityId === right && counterpartyId === left)) throw new Error(code);
+  requireBoundaryInteger(policy['evaluatedAt'], code);
+  requireBoolean(policy['reduceOnly'], code);
+  requireString(policy['policyFingerprint'], code);
+  if (policy['maxQuoteAgeMs'] !== null) requireBoundaryInteger(policy['maxQuoteAgeMs'], code, 1);
+  if (requireBoundaryInteger(policy['maxRebalanceFeeBps'], code) > MAX_REBALANCE_FEE_BPS_LIMIT) throw new Error(code);
+  for (const key of amounts) if (policy[key] !== null) requireBigInt(policy[key], code, 0n);
+  const quoteErrors = ['missing_quote', 'stale_quote', 'insufficient_quote_depth'];
+  const statuses = ['unconfigured', 'ok', 'over_usd_limit', 'over_token_hard_limit', ...quoteErrors];
+  if (!statuses.includes(requireString(policy['status'], code))) throw new Error(code);
+  for (const raw of requireArray(policy['tokens'], code)) {
+    const token = requireBoundaryRecord(raw, code);
+    const optional = ['additionalCreditMinor', 'availableReceiveMinor'];
+    requireExactBoundaryKeys(token, [
+      'tokenId', 'debtMinor', 'peerCreditLimitMinor', 'hardLimitMinor', 'usdMinor', 'quoteStatus', 'quoteUpdatedAt',
+    ], optional, code);
+    requireBoundaryInteger(token['tokenId'], code);
+    for (const key of ['debtMinor', 'peerCreditLimitMinor']) requireBigInt(token[key], code, 0n);
+    for (const key of ['hardLimitMinor', 'usdMinor']) if (token[key] !== null) requireBigInt(token[key], code, 0n);
+    for (const key of optional) if (Object.hasOwn(token, key)) requireBigInt(token[key], code, 0n);
+    if (token['quoteUpdatedAt'] !== null) requireBoundaryInteger(token['quoteUpdatedAt'], code);
+    if (!['usd_anchor', 'quoted', 'unexposed', ...quoteErrors].includes(requireString(token['quoteStatus'], code))) {
+      throw new Error(code);
+    }
+  }
+};
+
 const decodeAccountView = (value: unknown): LoadAccountProjection => {
   const account = requireBoundaryRecord(value, 'PRODUCTION_SWAP_LOAD_ACCOUNT_INVALID');
   requireExactBoundaryKeys(
@@ -411,6 +454,7 @@ const decodeAccountView = (value: unknown): LoadAccountProjection => {
   const leftEntity = requireCanonicalEntityId(state['leftEntity'], 'PRODUCTION_SWAP_LOAD_ACCOUNT_LEFT_INVALID');
   const rightEntity = requireCanonicalEntityId(state['rightEntity'], 'PRODUCTION_SWAP_LOAD_ACCOUNT_RIGHT_INVALID');
   if (leftEntity >= rightEntity) throw new Error('PRODUCTION_SWAP_LOAD_ACCOUNT_ORDER_INVALID');
+  if (Object.hasOwn(account, 'creditorPolicy')) validateCreditorEvaluation(account['creditorPolicy'], leftEntity, rightEntity);
   const dispute = requireBoundaryRecord(state['disputeConfig'], 'PRODUCTION_SWAP_LOAD_ACCOUNT_DISPUTE_CONFIG_INVALID');
   requireExactBoundaryKeys(
     dispute,

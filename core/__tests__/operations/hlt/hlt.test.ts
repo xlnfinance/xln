@@ -1,3 +1,4 @@
+import { evaluateAccountCreditorPolicy } from '../../../account/credit-policy';
 import { deriveSameOrderbookPriceBandBounds } from '../../../books/swap/price-band';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -241,6 +242,18 @@ describe('production swap load evidence', () => {
     expect(item.mempool).toEqual([]);
     expect(item.mempoolCount).toBe(3);
     expect(item.lendingRisk.has(1)).toBe(true);
+    const policy = evaluateAccountCreditorPolicy({
+      entityId: leftEntity, timestamp: 1, config: {}, accounts: new Map([[rightEntity, account]]),
+    }, rightEntity);
+    const live = compactAccountDocForView(account, policy);
+    expect(decodeAccountPage(singleAccountViewPage(rightEntity, live, 1))).toEqual(decoded);
+    expect(policy.tokens).toHaveLength(1);
+    const decodePolicy = (creditorPolicy: unknown) =>
+      decodeAccountPage({ ...page, items: [{ ...live, creditorPolicy }] });
+    expect(() => decodePolicy({ ...policy, futureField: 1 })).toThrow('extra=futureField');
+    expect(() => decodePolicy({ ...policy, usdUsedMinor: 1 })).toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_CREDITOR');
+    expect(() => decodePolicy({ ...policy, tokens: [{ ...policy.tokens[0], debtMinor: '1' }] }))
+      .toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_CREDITOR');
     const { lendingRisk: _lendingRisk, ...withoutRisk } = item;
     expect(() => decodeAccountPage({ ...page, items: [withoutRisk] }))
       .toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_FIELDS_INVALID:missing=lendingRisk');
