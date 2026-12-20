@@ -2613,16 +2613,27 @@ fn external_entity_group_has_no_admitted_work(
     {
         return Ok(false);
     }
-    if metadata.get("jHistory").is_some() {
-        let height = local_j_prefix_attestable_height(
+    if let Some(history) = metadata.get("jHistory") {
+        let base = slot.state.entity.last_finalized_j_height;
+        let decode_error = |error| {
+            RuntimeMachineError::ReplicaMetadata(format!("J_PREFIX_HISTORY_DECODE:{error}"))
+        };
+        let Some(through) = local_j_prefix_attestable_height(
             metadata,
-            slot.state.entity.last_finalized_j_height,
+            base,
             slot.state.entity.j_history_finality.is_some(),
         )
-        .map_err(|error| {
-            RuntimeMachineError::ReplicaMetadata(format!("J_PREFIX_HISTORY_DECODE:{error}"))
-        })?;
-        if height != Some(slot.state.entity.last_finalized_j_height) {
+        .map_err(decode_error)?
+        else {
+            return Ok(false);
+        };
+        // TS hasDueLocalJPrefixAdvance: a bare wake cannot turn headers into an Entity frame.
+        if through > base
+            && j_history_map_heights(history, "eventBlocks")
+                .map_err(decode_error)?
+                .into_iter()
+                .any(|height| height > base && height <= through)
+        {
             return Ok(false);
         }
     }
@@ -7018,11 +7029,13 @@ mod tests {
 
     #[test]
     fn only_a_registered_entity_certifies_a_header_only_scan_in_its_next_frame() {
-        header_only_scan_then_entity_frame(false);
-        header_only_scan_then_entity_frame(true);
+        for registered in [false, true] {
+            header_only_scan_then_entity_frame(registered, false);
+            header_only_scan_then_entity_frame(registered, true);
+        }
     }
 
-    fn header_only_scan_then_entity_frame(registered: bool) {
+    fn header_only_scan_then_entity_frame(registered: bool, wake: bool) {
         let mut runtime =
             crate::machine::tests::replica(crate::RuntimeLimits::hlt()).expect("runtime replica");
         let entity_id = crate::machine::tests::owner_bytes();
@@ -7079,11 +7092,17 @@ mod tests {
                 .is_some(),
             registered
         );
+        // An empty wake may share a header-only watcher update without starting an Entity frame.
+        let mut entity_inputs = Vec::new();
+        if wake {
+            let input = super::empty_entity_input(entity_id, &observation.signer_id);
+            entity_inputs.push(RuntimeEntityInput::decode(input).expect("empty wake"));
+        }
         let result = super::apply_runtime(
             runtime,
             RuntimeInput {
                 runtime_txs: vec![RuntimeTx::ObserveJRange(observation)],
-                entity_inputs: Vec::new(),
+                entity_inputs,
                 frame: RuntimeFrameContext {
                     timestamp: 100,
                     entity_contexts: std::collections::BTreeMap::new(),
