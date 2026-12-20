@@ -265,21 +265,21 @@ const collapseFoldItems = <K, V>(
   options: PersistentRadixValueMapOptions<K, V>,
   mutations: readonly RadixFoldMutation<K, V>[],
 ): FoldItem<K, V>[] => {
-  const last = new Map<string, FoldItem<K, V>>();
-  for (const mutation of mutations) {
+  const items = mutations.map((mutation): FoldItem<K, V> => {
     const key = options.ownKey(mutation.key);
     const keyBytes = Uint8Array.from(options.keyBytes(key));
     if (keyBytes.length === 0) throw new Error('PERSISTENT_RADIX_KEY_EMPTY');
-    const hex = radixBytesKey(keyBytes);
-    last.set(hex, {
+    return {
       kind: mutation.kind,
       key,
       keyBytes,
       path: radixPathSlots(keyBytes, options.radix),
       ...(mutation.kind === 'put' ? { value: options.ownValue(mutation.value) } : {}),
-    });
-  }
-  return [...last.values()].sort((left, right) => compareBytes(left.keyBytes, right.keyBytes));
+    };
+  });
+  // Equal byte keys keep input order in a stable sort. Only the last write survives.
+  items.sort((a, b) => compareBytes(a.keyBytes, b.keyBytes));
+  return items.filter((item, i) => i + 1 === items.length || !radixBytesEqual(item.keyBytes, items[i + 1]!.keyBytes));
 };
 
 const prepareSortedFoldItems = <K, V>(

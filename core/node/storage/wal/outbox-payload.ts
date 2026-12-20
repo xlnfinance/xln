@@ -13,7 +13,7 @@
  * returns later is stored again under the later height. Pruning relies on it.
  */
 
-import { sha256 } from '@noble/hashes/sha2.js';
+import { computeIntegrityBytes, createIntegrityHasher } from '../../../support/bytes/integrity-checksum';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import { decodeRoutedEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import {
@@ -77,7 +77,7 @@ const computeRuntimeOutputsDigest = (
   if (rows.length > MAX_RUNTIME_OUTPUT_ROWS) {
     throw new Error(`STORAGE_RUNTIME_OUTPUT_COUNT_MAX:${rows.length}`);
   }
-  const digest = sha256.create();
+  const digest = createIntegrityHasher();
   digest.update(OUTBOX_DIGEST_DOMAIN);
   digest.update(u32(rows.length));
   for (const row of rows) {
@@ -212,7 +212,7 @@ export const prepareRuntimeOutputRows = (
   }
   const encoded = encodeRuntimeOutputs(outputs);
   const commitment = { count: encoded.length, digest: computeRuntimeOutputsDigest(encoded) };
-  const bodies = encoded.map(value => ({ value, hash: Buffer.from(sha256(value)) }));
+  const bodies = encoded.map(value => ({ value, hash: Buffer.from(computeIntegrityBytes(value)) }));
   // First position of each body the parent frame already references.
   const carried = new Map<string, number>();
   for (const [position, ref] of (previous?.refs ?? []).entries()) {

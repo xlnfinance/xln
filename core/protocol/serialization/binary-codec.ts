@@ -178,7 +178,7 @@ const projectBinaryObject = (value: object): unknown => {
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return value;
   const projected = Object.create(prototype) as Record<string, unknown>;
-  for (const [key, entry] of Object.entries(value)) projected[key] = projectBinaryValue(entry);
+  for (const key of Object.keys(value)) projected[key] = projectBinaryValue((value as Record<string, unknown>)[key]);
   return projected;
 };
 
