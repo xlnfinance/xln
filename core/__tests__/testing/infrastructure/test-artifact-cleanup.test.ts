@@ -25,6 +25,13 @@ const writeFile = (root: string, relativePath: string, body = 'x'): void => {
   writeFileSync(path, body, 'utf8');
 };
 
+// The parent treats existence as readiness. Publish only the complete PID record.
+const publishReady = (path: string, record: string): string => [
+  `const ready = ${JSON.stringify(path)};`,
+  `writeFileSync(ready + '.tmp', JSON.stringify(${record}));`,
+  "renameSync(ready + '.tmp', ready);",
+].join('\n');
+
 const waitForFile = async (path: string, timeoutMs = 5_000): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(path)) {
@@ -428,11 +435,11 @@ describe('test artifact cleanup', () => {
     const readyPath = join(root, 'child-ready.json');
     const activeArtifact = join(root, 'db-tmp/runtime/active.ldb');
     const childProbe = [
-      "import { mkdirSync, writeFileSync } from 'node:fs';",
+      "import { mkdirSync, renameSync, writeFileSync } from 'node:fs';",
       "const root = String(process.env.XLN_TEST_LEASE_PROBE_ROOT || '');",
       "mkdirSync(`${root}/db-tmp/runtime`, { recursive: true });",
       "writeFileSync(`${root}/db-tmp/runtime/active.ldb`, 'live-runtime-data');",
-      "writeFileSync(`${root}/child-ready.json`, JSON.stringify({ pid: process.pid }));",
+      publishReady(readyPath, '{ pid: process.pid }'),
       'setInterval(() => undefined, 1_000);',
     ].join('\n');
     const wrapper = spawn(process.execPath, [
@@ -496,10 +503,9 @@ describe('test artifact cleanup', () => {
       const readyPath = join(root, 'process-group-ready.json');
       const childProbe = [
         "import { spawn } from 'node:child_process';",
-        "import { writeFileSync } from 'node:fs';",
-        "const root = String(process.env.XLN_TEST_LEASE_PROBE_ROOT || '');",
+        "import { renameSync, writeFileSync } from 'node:fs';",
         "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1_000)'], { stdio: 'ignore' });",
-        "writeFileSync(`${root}/process-group-ready.json`, JSON.stringify({ childPid: process.pid, grandchildPid: grandchild.pid }));",
+        publishReady(readyPath, '{ childPid: process.pid, grandchildPid: grandchild.pid }'),
         'setInterval(() => undefined, 1_000);',
       ].join('\n');
       const wrapper = spawn(process.execPath, [
