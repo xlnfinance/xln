@@ -155,6 +155,8 @@ pub struct ControlBoardProposal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct E2r {
+    /// Whose reserve the deposit credits; `None` is this Entity.
+    pub target_entity: Option<[u8; 32]>,
     pub contract_text: String,
     pub contract_address: [u8; 20],
     pub token_type: u8,
@@ -293,6 +295,18 @@ fn render_hex(bytes: &[u8]) -> String {
 fn decode_e2r(
     entries: &[(String, CanonicalValue)],
 ) -> Result<LocalEntityControlTx, EntityKernelError> {
+    let target_entity = optional_string(entries, "targetEntityId", "e2r")?
+        .filter(|target| !target.is_empty())
+        .map(|target| {
+            let canonical = trim_ecmascript(&target).to_ascii_lowercase();
+            let id = fixed_hex::<32>(&canonical, "e2r", "targetEntityId")?;
+            // The contract reads a zero recipient as the sender, so it is refused.
+            if id == [0; 32] {
+                return Err(invalid("e2r", "targetEntityId:ZERO"));
+            }
+            Ok(id)
+        })
+        .transpose()?;
     let contract = string(entries, "contractAddress", "e2r")?;
     let contract_address = fixed_hex::<20>(&contract, "e2r", "contractAddress")?;
     if contract_address.iter().all(|byte| *byte == 0) {
@@ -306,6 +320,7 @@ fn decode_e2r(
         .map_err(|_| invalid("e2r", "tokenType:UINT8"))?;
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
+        target_entity,
         contract_text: contract,
         contract_address,
         token_type,
@@ -1325,7 +1340,10 @@ fn apply_e2r(
     tx: E2r,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<(), EntityKernelError> {
-    let entity = fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?;
+    let entity = match tx.target_entity {
+        Some(target) => target,
+        None => fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?,
+    };
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
     require_room(&batch.batch, "e2r")?;
     batch
@@ -2982,6 +3000,46 @@ mod tests {
                 message: "📦 Queued E→R: 7 via 0x22222222... (use j_broadcast to commit)".into(),
             }]
         );
+    }
+
+    #[test]
+    fn e2r_credits_the_named_recipient_and_refuses_an_invalid_one() {
+        let decoded = |target: &str| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::E2r,
+                object(vec![
+                    (
+                        "contractAddress",
+                        CanonicalValue::String(format!("0x{}", "22".repeat(20))),
+                    ),
+                    ("targetEntityId", CanonicalValue::String(target.into())),
+                    ("amount", CanonicalValue::BigInt(7.into())),
+                ]),
+            )
+            .expect("tx");
+            decode_local_entity_control_tx(&tx)
+        };
+        let credited = |target: &str| {
+            let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+            apply_local_entity_control_tx(
+                &mut state,
+                decoded(target).expect("decode").expect("control"),
+                &mut Vec::new(),
+                &authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("apply");
+            let batch = state.j_batch_state.expect("batch").batch;
+            batch.external_token_to_reserve[0].entity
+        };
+        let recipient = format!("0x{}", "ab".repeat(32));
+        assert_eq!(credited(&recipient), [0xab; 32]);
+        assert_eq!(credited(&format!(" 0x{} ", "AB".repeat(32))), [0xab; 32]);
+        assert_eq!(credited(""), [0x11; 32]);
+        assert!(decoded(" ").is_err());
+        assert!(decoded("0xab").is_err());
+        assert!(decoded(&format!("0x{}", "00".repeat(32))).is_err());
     }
 
     #[test]

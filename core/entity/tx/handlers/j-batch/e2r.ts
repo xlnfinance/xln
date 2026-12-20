@@ -15,10 +15,11 @@ export async function handleE2R(
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> {
   const { contractAddress, amount, targetEntityId } = entityTx.data;
   const recipientEntityId = targetEntityId ? targetEntityId.trim().toLowerCase() : entityState.entityId;
-  if (targetEntityId !== undefined && !isValidEntityId(recipientEntityId)) {
+  // The contract reads a zero recipient as the sender, so it is refused instead of meaning two things.
+  if (targetEntityId !== undefined && (!isValidEntityId(recipientEntityId) || BigInt(recipientEntityId) === 0n)) {
     throw new MalformedEntityFrameInputError(
       'e2r',
-      `INVALID_ENTITY_ID: e2r targetEntityId must be bytes32 hex, got "${String(targetEntityId)}"`,
+      `INVALID_ENTITY_ID: e2r targetEntityId must be non-zero bytes32 hex, got "${String(targetEntityId)}"`,
     );
   }
   const tokenType = typeof entityTx.data.tokenType === 'number' ? entityTx.data.tokenType : 0;
