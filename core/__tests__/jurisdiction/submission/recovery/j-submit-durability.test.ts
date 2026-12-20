@@ -350,6 +350,37 @@ describe('durable validator-local J submit state', () => {
     });
   });
 
+  test('a watcher poll held by RPC cooldown does not hold the submit and the frame writer', async () => {
+    const { env, jOutbox } = await commitAttempt();
+    let pollCalls = 0;
+    let submitCalls = 0;
+    let endCooldown!: () => void;
+    const coolingPoll = new Promise<void>(resolve => { endCooldown = resolve; });
+    installSubmitAdapter(env, {
+      pollNow: () => {
+        pollCalls += 1;
+        return coolingPoll;
+      },
+      submitTx: async () => {
+        submitCalls += 1;
+        return { success: true, events: [] };
+      },
+    } as JAdapter);
+    const queued: Parameters<typeof applyRuntimeTx>[1][] = [];
+
+    await submitRuntimeJOutbox(env, jOutbox, {
+      enqueueRuntimeInputs: (_target, _inputs, runtimeTxs) => queued.push(...(runtimeTxs ?? [])),
+    });
+    endCooldown();
+
+    expect({ pollCalls, submitCalls }).toEqual({ pollCalls: 2, submitCalls: 1 });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      type: 'recordJSubmitResult',
+      data: { outcome: 'submitted' },
+    });
+  }, 10_000);
+
   test('structured adapter failure and bounded message survive the durable replica snapshot', async () => {
     const { env, replica, jOutbox } = await commitAttempt();
     const batchTx = jOutbox[0]?.jTxs[0];
