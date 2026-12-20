@@ -13,7 +13,7 @@ import { validateEntityInputPayload } from '../../../entity/consensus/replica-va
 import { entityInputMergeKey } from '../../../entity/consensus/input/merge';
 import { getEntityInputPhaseCombinationError } from '../../../entity/consensus/input/phase-views';
 import { validateEntityTx } from '../../../entity/tx-validation';
-import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+import { assertBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import {
   requireBoundaryInteger,
   requireExactBoundaryKeys,
@@ -154,7 +154,7 @@ export const decodeEntityOutput = (
  */
 export const assertWireEntityInput = (input: RoutedEntityInput, code: string): void => {
   input.entityTxs?.forEach((tx, index) => validateEntityTx(tx, `${code}_TX_${index}`));
-  canonicalizeBinaryPayload(input);
+  assertBinaryPayload(input);
   entityInputMergeKey(input);
 };
 
