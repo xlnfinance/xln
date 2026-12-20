@@ -87,7 +87,7 @@ test('display all discovered hubs, recommend only a positive online USDC route a
 test('onboarding accepts directory metrics without treating them as evidence of a hub role', () => {
   const identity = { entityId: h1.entityId, roleSource: 'verified-gossip-profile', metadata: {
     isHub: true, jurisdiction: { name: jurisdiction.name, chainId: h1.chainId, depositoryAddress: h1.depositoryAddress },
-  } };
+  } } as const;
   const read = (extra: object) => decodePublicHubResponse({
     ok: true, count: 1, serverTime: 1, hubs: [{ ...identity, ...extra }],
   }).hubs;
