@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { toRuntimeOutputsDigest } from '../../../protocol/hashes';
 import { createEmptyEnv } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { localOutputIncludedIn, retireAppliedLocalOutputs } from '../../../runtime/delivery/local-outbox';
@@ -48,7 +49,7 @@ test('WAL outbox and each body match portable SHA-256 for ordered, repeated and 
       expect(index.refs[i]?.hash).toEqual(Buffer.from(sha256(bytes)));
       expected.update(word(bytes.length)).update(bytes);
     }
-    expect(commitment.digest).toBe('0x' + Buffer.from(expected.digest()).toString('hex'));
+    expect(commitment.digest).toBe(toRuntimeOutputsDigest('0x' + Buffer.from(expected.digest()).toString('hex')));
   }
 });
 
