@@ -1,3 +1,5 @@
+import { consumeToken, createTokenBucket, type TokenBucket } from '../../api/runtime-adapter/security/rate-limit';
+import { createDirectAdmission } from './direct-admission';
 import { retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import { accountInputProposal } from '../../../account/consensus/flush';
@@ -53,6 +55,8 @@ type DirectRuntimeWsOptions = {
   runtimeSeed: Uint8Array | string;
   path?: string;
   helloSkewMs?: number;
+  /** Hub-only, after proof of Runtime identity and before advertising readiness. */
+  hub?: { underPressure: () => boolean; hasAccount: (runtimeId: string) => boolean };
   onEntityInputs: (
     from: string,
     envelope: RuntimeEntityInputsEnvelope,
@@ -147,6 +151,8 @@ type DirectWsSession = {
    *  envelope through a second route after Bun accepted it. */
   consecutiveBackpressuredSends: number;
   backpressureStartedAt: number;
+  helloTimer?: ReturnType<typeof setTimeout>;
+  frameBudget: TokenBucket;
   inboundQueue: Promise<void>;
   pendingInboundCount: number;
   pendingInboundBytes: number;
@@ -171,10 +177,13 @@ type DirectRuntimeWsContext = {
   sessions: Map<DirectWebSocket, DirectWsSession>;
   sessionsByRuntime: Map<string, DirectWsSession>;
   helloChallenges: ReturnType<typeof createHelloChallengeRegistry>;
+  admitFrame: ReturnType<typeof createDirectAdmission> | null;
   localReady: boolean;
   readinessListeners: Set<(runtimeId: string, ready: boolean) => void>;
 };
 
+const MAX_HELLOS = 8_192;
+const MAX_PEERS = 16_384;
 const DEFAULT_HELLO_SKEW_MS = 5 * 60 * 1000;
 const MAX_PENDING_INBOUND_FRAMES = 1024;
 const MAX_PENDING_INBOUND_BYTES = 32 * 1024 * 1024;
@@ -356,6 +365,7 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
     lastSeen: Date.now(),
     consecutiveBackpressuredSends: 0,
     backpressureStartedAt: 0,
+    frameBudget: createTokenBucket(2_048, 2_048),
     inboundQueue: Promise.resolve(),
     pendingInboundCount: 0,
     pendingInboundBytes: 0,
@@ -395,6 +405,7 @@ const forgetSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): vo
   context.helloChallenges.forget(ws);
   const session = context.sessions.get(ws);
   if (!session) return;
+  clearTimeout(session.helloTimer);
   context.sessions.delete(ws);
   if (session.runtimeId && context.sessionsByRuntime.get(session.runtimeId)?.ws === ws) {
     context.sessionsByRuntime.delete(session.runtimeId);
@@ -446,6 +457,7 @@ const rememberRuntimeSession = (
     forgetSession(context, existing.ws);
   }
   session.runtimeId = runtimeId;
+  clearTimeout(session.helloTimer);
   session.handshakeDone = true;
   session.lastSeen = Date.now();
   context.sessionsByRuntime.set(runtimeId, session);
@@ -717,6 +729,14 @@ const handleHandshake = async (
   if (!binding || authError) {
     send(ws, { type: 'error', error: authError || 'Hello challenge missing, expired, or already consumed' });
     ws.close();
+    return true;
+  }
+  const peers = context.sessionsByRuntime.size;
+  const hub = context.options.hub;
+  if (hub && (peers >= MAX_PEERS ||
+    ((peers >= MAX_PEERS * 0.8 || hub.underPressure()) && !hub.hasAccount(normalizedFrom)))) {
+    forgetSession(context, ws);
+    ws.close(1013, 'hub-busy');
     return true;
   }
   session.authAudience = binding.audience;
@@ -1101,8 +1121,8 @@ const enqueueDirectMessage = (
   ws: DirectWebSocket,
   raw: string | Buffer | ArrayBuffer,
 ): Promise<void> => {
-  const session = ensureSession(context, ws);
-  if (session.terminated) return Promise.resolve();
+  const session = context.sessions.get(ws);
+  if (!session || session.terminated) return Promise.resolve();
   if (
     !session.handshakeDone
     && (typeof raw === 'string'
@@ -1132,6 +1152,15 @@ const enqueueDirectMessage = (
     closePeerSession(context, session, 4008, 'inbound-queue-overflow');
     return Promise.resolve();
   }
+  // Charge before decoding. A busy close must still drain earlier authenticated
+  // frames, so it deliberately does not set session.terminated.
+  const slot = context.admitFrame && consumeToken(session.frameBudget)
+    ? context.admitFrame(session.runtimeId, frameBytes)
+    : null;
+  if (context.admitFrame && !slot) {
+    ws.close(1013, 'hub-busy');
+    return Promise.resolve();
+  }
   session.pendingInboundCount += 1;
   session.pendingInboundBytes += frameBytes;
   const next = session.inboundQueue
@@ -1152,6 +1181,7 @@ const enqueueDirectMessage = (
       closePeerSession(context, session, 1011, 'direct-message-failure');
     })
     .finally(() => {
+      slot?.release(frameBytes);
       session.pendingInboundCount = Math.max(0, session.pendingInboundCount - 1);
       session.pendingInboundBytes = Math.max(0, session.pendingInboundBytes - frameBytes);
     });
@@ -1167,6 +1197,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
   if (deriveSignerAddressSync(options.runtimeSeed, '1').toLowerCase() !== serverRuntimeId) {
     throw new Error('DIRECT_RUNTIME_WS_SIGNING_KEY_MISMATCH');
   }
+  const maxPayloadLength = resolveRuntimeWsMaxMessageBytes();
   const context: DirectRuntimeWsContext = {
     options,
     routePath: options.path || '/ws',
@@ -1175,6 +1206,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
     sessions: new Map(),
     sessionsByRuntime: new Map(),
     helloChallenges: createHelloChallengeRegistry(),
+    admitFrame: options.hub ? createDirectAdmission(maxPayloadLength, options.hub.hasAccount) : null,
     localReady: false,
     readinessListeners: new Set(),
   };
@@ -1234,15 +1266,25 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       if (request.headers.get('upgrade') !== 'websocket' || url.pathname !== context.routePath) {
         return { handled: false };
       }
+      if (options.hub && (context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
+        context.sessionsByRuntime.size >= MAX_PEERS)) {
+        return { handled: true, response: new Response('Hub busy', { status: 503, headers: { 'Retry-After': '1' } }) };
+      }
       const upgraded = serverRef.upgrade(request, { data: { type: 'direct-runtime' } });
       return upgraded
         ? { handled: true }
         : { handled: true, response: new Response('WebSocket upgrade failed', { status: 400 }) };
     },
     websocket: {
-      maxPayloadLength: resolveRuntimeWsMaxMessageBytes(),
+      maxPayloadLength,
       open(ws: DirectWebSocket): void {
-        ensureSession(context, ws);
+        const session = ensureSession(context, ws);
+        if (options.hub) {
+          session.helloTimer = setTimeout(() => {
+            forgetSession(context, ws);
+            ws.close(1013, 'hello-timeout');
+          }, 10_000);
+        }
         context.helloChallenges.issue(ws, directRuntimeWsAudience(context.serverRuntimeId));
       },
       message: (ws: DirectWebSocket, raw: string | Buffer | ArrayBuffer): Promise<void> =>

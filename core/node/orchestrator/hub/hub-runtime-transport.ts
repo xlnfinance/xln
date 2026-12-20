@@ -32,6 +32,7 @@ import {
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { applyTransportPeerFailurePolicy } from '../../network/p2p/transport-peer-failure-policy';
+import { hasHubAccount, hubUnderPressure } from '../../../runtime/admit/hub-pressure';
 import { requestRuntimeLoopWake } from '../../../runtime/mempool/input-queue';
 import { enqueuePeerReadyProposeAccountsNow } from '../../../runtime/mempool/propose-accounts-now';
 import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/envelope';
@@ -235,6 +236,7 @@ export const createHubDirectRuntimeRoute = (
   route = createDirectRuntimeWsRoute({
     runtimeId: String(env.runtimeId || ''),
     runtimeSeed,
+    hub: { underPressure: () => hubUnderPressure(env), hasAccount: id => hasHubAccount(env, id) },
     signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(env, to, envelope),
     getLocalProfiles: async () => {
       const p2p = env.infrastructure?.p2p;

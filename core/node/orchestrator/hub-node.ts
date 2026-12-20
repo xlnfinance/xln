@@ -9,6 +9,8 @@ import {
 import { buildPairHealth, planMeshBootstrapInputs, supportPeerProvisioningReady } from './hub/node/hub-mesh-plan';
 import { buildHubBootstrapReserveHealth, ensureHubBootstrapReserves, getEntityJurisdictionName, type HubReserveDeps } from './hub/node/hub-reserves';
 import { createHubControlRequestHandler, handleHubHttpRequest, type HubHttpContext } from './hub/node/hub-http';
+import { createHubHttpAdmission, type HubSocketData } from './hub/node/http-admission';
+import { hubUnderPressure } from '../../runtime/admit/hub-pressure';
 import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';
 import { ethers } from 'ethers';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -58,7 +60,7 @@ import { restoredRuntimeRouteRelocated } from './mesh/restored-gossip-route';
 import { readInheritedChildSecrets, resolveChildSecret } from '../../support/process/child-secrets';
 import { findMissingRpcContractCode } from './bootstrap/contract-readiness';
 import { parseShardJurisdictions } from './j-select/jurisdictions';
-import { isLocalOperatorRequest, publicLocalHubHealth, resolveSocketPeerAddress } from '../api/server/health/redaction';
+import { publicLocalHubHealth, resolveSocketPeerAddress } from '../api/server/health/redaction';
 import {
   deriveRuntimeAdapterCapabilityToken,
   registerRuntimeAdapterAuthSeed,
@@ -1155,51 +1157,63 @@ const startHubHttpSurface = (
     handleJurisdictions: url => handleHubJurisdictionsRequest(live.env, url),
     stackManagerController,
   };
-  const server = Bun.serve<NonNullable<HubServerSocket['data']>>({
+  const admit = createHubHttpAdmission(() => hubUnderPressure(live.env));
+  type HubSocket = HubServerSocket & { data: HubSocketData };
+  const server = Bun.serve<HubSocketData>({
     hostname: resolvedArgs.apiHost,
     port: resolvedArgs.apiPort,
     idleTimeout: 120,
     maxRequestBodySize: PROFILE_CONTROL_BODY_MAX_BYTES,
     async fetch(request, serverRef) {
+      const url = new URL(request.url);
+      const slot = admit(
+        request,
+        url,
+        resolveSocketPeerAddress(serverRef, request),
+        request.headers.has('authorization') ? () => hasDaemonControlAuth(request, live.env) : null,
+      );
+      if (slot instanceof Response) return slot;
       const releaseHttp = httpDrain.begin();
+      let rpcUpgraded = false;
       try {
-        const url = new URL(request.url);
-        const operatorAuthorized =
-          isLocalOperatorRequest(request, resolveSocketPeerAddress(serverRef, request)) ||
-          hasDaemonControlAuth(request, live.env);
-        if (request.headers.get('upgrade') === 'websocket' && url.pathname === '/rpc') {
-          return serverRef.upgrade(request, { data: { type: 'rpc' } })
-            ? undefined
-            : new Response('WebSocket upgrade failed', { status: 400 });
+        if (slot.type === 'rpc') {
+          rpcUpgraded = serverRef.upgrade(request, { data: slot });
+          return rpcUpgraded ? undefined : new Response('WebSocket upgrade failed', { status: 400 });
         }
         const directUpgrade = directRuntimeWs.maybeUpgrade(request, serverRef);
         if (directUpgrade.handled) return directUpgrade.response;
-        return await handleHubHttpRequest(context, request, url, operatorAuthorized);
+        return await handleHubHttpRequest(context, request, url, slot.operatorAuthorized);
       } finally {
+        if (!rpcUpgraded) slot.release();
         releaseHttp();
       }
     },
     websocket: {
       maxPayloadLength: directRuntimeWs.websocket.maxPayloadLength,
-      open(ws: HubServerSocket) {
+      open(ws: HubSocket) {
         if (ws.data?.type === 'rpc') {
           attachRuntimeAdapterTicker(live.env, registerEnvChangeCallback);
           return;
         }
         directRuntimeWs.websocket.open(ws);
       },
-      message(ws: HubServerSocket, raw: string | Buffer | ArrayBuffer) {
+      message(ws: HubSocket, raw: string | Buffer | ArrayBuffer) {
         if (ws.data?.type === 'rpc') {
+          if (!ws.data.admitMessage(raw)) {
+            ws.close(1013, 'hub-busy');
+            return;
+          }
           handleRadapterWsMessage(ws, raw);
           return;
         }
         return directRuntimeWs.websocket.message(ws, raw);
       },
-      drain(ws: HubServerSocket) {
+      drain(ws: HubSocket) {
         if (ws.data?.type !== 'rpc') directRuntimeWs.websocket.drain(ws);
       },
-      close(ws: HubServerSocket, code: number, reason: string) {
+      close(ws: HubSocket, code: number, reason: string) {
         if (ws.data?.type === 'rpc') {
+          ws.data.release();
           forgetRuntimeAdapterClient(ws);
           return;
         }

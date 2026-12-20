@@ -26,6 +26,7 @@ export interface GossipLayer {
   getProfile: (entityId: string) => Profile | undefined;
   /** O(1) direct transport lookup by authenticated Runtime id. */
   getProfileByRuntimeId: (runtimeId: string) => Profile | undefined;
+  getEntityIdsByRuntimeId: (runtimeId: string) => Iterable<string>;
   getProfiles: () => Profile[];
   getJurisdictions: () => JurisdictionGossipAnnouncement[];
   getHubs: () => Profile[];
@@ -167,6 +168,7 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     announceJurisdiction,
     getProfile,
     getProfileByRuntimeId,
+    getEntityIdsByRuntimeId: id => runtimeProfiles.get(normalizeRuntimeIdKey(id))?.keys() ?? [],
     getProfiles,
     getJurisdictions,
     getHubs,

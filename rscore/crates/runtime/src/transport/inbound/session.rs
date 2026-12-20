@@ -92,7 +92,8 @@ pub(super) fn accept(
     shared: Arc<SharedIngress>,
 ) -> Result<AcceptedSession, RuntimeTransportError> {
     stream
-        .set_nodelay(true)
+        .set_nonblocking(false)
+        .and_then(|()| stream.set_nodelay(true))
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
     stream
         .set_read_timeout(Some(shared.config.io_timeout))
@@ -124,6 +125,7 @@ pub(super) fn accept(
     )?;
     let hello = read_value(&mut socket)?;
     let accepted = accept_hello(&shared, &hello, &challenge, &audience)?;
+    super::listener::finish_handshake(&shared, serial)?;
     let peer_guard = register_peer(&shared, &accepted.peer_runtime_id)?;
     // Authenticated: certified Entity frames may now arrive at full size.
     socket.set_config(|config| {

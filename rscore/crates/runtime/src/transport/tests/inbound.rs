@@ -343,7 +343,7 @@ fn full_writer_queue_applies_backpressure_without_dropping_the_batch() {
         .set_delivery_ready(true)
         .expect("fixture J startup complete");
     let hub_runtime_id = ingress.runtime_id().to_owned();
-    let mut users = ["backpressure-a", "backpressure-b"].map(|seed| {
+    let dial = |seed: &str| {
         let runtime_id = derive_local_runtime_id(seed, "user").expect("user runtime id");
         let session = DirectSession::connect(SessionConfig {
             url: &format!("ws://{}/ws", ingress.local_address()),
@@ -354,10 +354,11 @@ fn full_writer_queue_applies_backpressure_without_dropping_the_batch() {
             identity: &encryption_identity(seed),
             io_timeout: Duration::from_secs(3),
             max_message_bytes: 32 * 1024 * 1024,
-        })
-        .expect("user dials hub");
-        (runtime_id, session)
-    });
+        });
+        session.map(|session| (runtime_id, session))
+    };
+    let mut users =
+        ["backpressure-a", "backpressure-b"].map(|seed| dial(seed).expect("user dials hub"));
     for (runtime_id, session) in &mut users {
         wait_for_open_session(&ingress, runtime_id);
         session
@@ -372,6 +373,8 @@ fn full_writer_queue_applies_backpressure_without_dropping_the_batch() {
     assert_eq!(blocked.backpressure_events, 1);
     assert_eq!(blocked.pending_batches_high_water, 2);
     assert_eq!(blocked.queue_rejections, 0);
+    assert!(dial("backpressure-c").is_err());
+    assert_eq!(ingress.metrics().open_sessions, 2);
 
     let received = [0, 1].map(|_| {
         ingress
@@ -394,6 +397,11 @@ fn full_writer_queue_applies_backpressure_without_dropping_the_batch() {
     assert_eq!(metrics.pending_batches, 0);
     assert!(metrics.backpressure_wait_micros > 0);
     assert!(metrics.backpressure_wait_max_micros > 0);
+    let (peer, session) = dial("backpressure-c").expect("admission resumes after drain");
+    wait_for_open_session(&ingress, &peer);
+    assert_eq!(ingress.metrics().rejected_sessions, 1);
+    assert_eq!(ingress.metrics().open_sessions, 3);
+    session.close();
     for (_, session) in users {
         session.close();
     }

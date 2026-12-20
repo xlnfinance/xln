@@ -5,6 +5,7 @@
 //! Runtime writer; transport threads never mutate Runtime state and never send
 //! a delivery receipt.
 
+mod admission;
 pub(in crate::transport) mod envelope;
 pub(in crate::transport) mod frame;
 mod gossip;
@@ -14,7 +15,7 @@ mod reply;
 pub(in crate::transport) mod session;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
@@ -97,7 +98,6 @@ struct IngressCounters {
     rejected_sessions: AtomicU64,
     accepted_batches: AtomicU64,
     accepted_entity_inputs: AtomicU64,
-    pending_batches: AtomicU64,
     pending_batches_high_water: AtomicU64,
     backpressure_events: AtomicU64,
     backpressure_wait_micros: AtomicU64,
@@ -129,7 +129,8 @@ pub(super) struct SharedIngress {
     local_ready: AtomicBool,
     profiles: RwLock<PublishedProfiles>,
     active_peers: Mutex<BTreeSet<String>>,
-    sockets: Mutex<BTreeMap<u64, TcpStream>>,
+    sockets: Mutex<listener::Sockets>,
+    pending_batches: admission::PendingBatches,
     replies: InboundSessionTable,
     last_error: Mutex<Option<String>>,
     fatal_error: Mutex<Option<String>>,
@@ -180,7 +181,8 @@ impl DirectRuntimeIngress {
             local_ready: AtomicBool::new(false),
             profiles: RwLock::new(PublishedProfiles::default()),
             active_peers: Mutex::new(BTreeSet::new()),
-            sockets: Mutex::new(BTreeMap::new()),
+            sockets: Mutex::default(),
+            pending_batches: admission::PendingBatches::new(config.queue_capacity),
             replies: InboundSessionTable::default(),
             last_error: Mutex::new(None),
             fatal_error: Mutex::new(None),
@@ -249,10 +251,7 @@ impl DirectRuntimeIngress {
         self.check_fatal()?;
         match self.receiver.recv_timeout(timeout) {
             Ok(value) => {
-                self.shared
-                    .counters
-                    .pending_batches
-                    .fetch_sub(1, Ordering::Relaxed);
+                self.shared.pending_batches.release();
                 Ok(Some(value))
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -274,10 +273,7 @@ impl DirectRuntimeIngress {
         self.check_fatal()?;
         match self.receiver.try_recv() {
             Ok(value) => {
-                self.shared
-                    .counters
-                    .pending_batches
-                    .fetch_sub(1, Ordering::Relaxed);
+                self.shared.pending_batches.release();
                 Ok(Some(value))
             }
             Err(TryRecvError::Empty) => Ok(None),
@@ -309,7 +305,7 @@ impl DirectRuntimeIngress {
             rejected_sessions: counters.rejected_sessions.load(Ordering::Relaxed),
             accepted_batches: counters.accepted_batches.load(Ordering::Relaxed),
             accepted_entity_inputs: counters.accepted_entity_inputs.load(Ordering::Relaxed),
-            pending_batches: counters.pending_batches.load(Ordering::Relaxed),
+            pending_batches: self.shared.pending_batches.count(),
             pending_batches_high_water: counters.pending_batches_high_water.load(Ordering::Relaxed),
             backpressure_events: counters.backpressure_events.load(Ordering::Relaxed),
             backpressure_wait_micros: counters.backpressure_wait_micros.load(Ordering::Relaxed),
@@ -392,11 +388,7 @@ fn enqueue_batch(
 ) -> Result<(), RuntimeTransportError> {
     let input_count = u64::try_from(batch.entity_inputs.len())
         .map_err(|_| RuntimeTransportError::Inbound("input-count".into()))?;
-    let pending = shared
-        .counters
-        .pending_batches
-        .fetch_add(1, Ordering::Relaxed)
-        .saturating_add(1);
+    let pending = shared.pending_batches.reserve();
     shared
         .counters
         .pending_batches_high_water
@@ -439,10 +431,7 @@ fn enqueue_batch(
                         .fetch_add(1, Ordering::Relaxed);
                 }
                 if shared.stop.load(Ordering::Acquire) {
-                    shared
-                        .counters
-                        .pending_batches
-                        .fetch_sub(1, Ordering::Relaxed);
+                    shared.pending_batches.release();
                     return Err(RuntimeTransportError::Inbound("writer-stopped".into()));
                 }
                 batch = returned;
@@ -452,10 +441,7 @@ fn enqueue_batch(
                 unreachable!("batch enqueue returns its own event")
             }
             Err(TrySendError::Disconnected(_)) => {
-                shared
-                    .counters
-                    .pending_batches
-                    .fetch_sub(1, Ordering::Relaxed);
+                shared.pending_batches.release();
                 shared
                     .counters
                     .queue_rejections
@@ -472,11 +458,7 @@ fn enqueue_gossip(
     shared: &SharedIngress,
     mut gossip: InboundGossipAnnouncement,
 ) -> Result<(), RuntimeTransportError> {
-    let pending = shared
-        .counters
-        .pending_batches
-        .fetch_add(1, Ordering::Relaxed)
-        .saturating_add(1);
+    let pending = shared.pending_batches.reserve();
     shared
         .counters
         .pending_batches_high_water
@@ -489,10 +471,7 @@ fn enqueue_gossip(
             Ok(()) => return Ok(()),
             Err(TrySendError::Full(InboundRuntimeEvent::GossipAnnouncement(returned))) => {
                 if shared.stop.load(Ordering::Acquire) {
-                    shared
-                        .counters
-                        .pending_batches
-                        .fetch_sub(1, Ordering::Relaxed);
+                    shared.pending_batches.release();
                     return Err(RuntimeTransportError::Inbound("writer-stopped".into()));
                 }
                 gossip = returned;
@@ -502,10 +481,7 @@ fn enqueue_gossip(
                 unreachable!("gossip enqueue returns its own event")
             }
             Err(TrySendError::Disconnected(_)) => {
-                shared
-                    .counters
-                    .pending_batches
-                    .fetch_sub(1, Ordering::Relaxed);
+                shared.pending_batches.release();
                 return Err(RuntimeTransportError::Inbound(
                     "writer-channel-disconnected".into(),
                 ));
