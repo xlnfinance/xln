@@ -210,7 +210,7 @@ test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted',
   expect(store.missedRelayTargets.has(id)).toBe(false);
 });
 
-test('offline destinations reclaim disconnected senders without displacing a live waiter', async () => {
+test('offline destinations reclaim disconnected senders and a full table disconnects nobody', async () => {
   const store = createRelayStore(SERVER_RUNTIME_ID);
   const closed: number[] = [];
   const socket = { send: () => 1, readyState: 1, close: (code?: number) => { closed.push(code ?? 0); } };
@@ -240,10 +240,19 @@ test('offline destinations reclaim disconnected senders without displacing a liv
   pending.delete(target);
   pending.set('also-live', new Set([sender]));
   await request();
-  expect(closed).toEqual([1013]);
+  expect(closed).toEqual([]);
   expect(pending.size).toBe(10_000);
-  expect(pending.get('1')).toEqual(new Set([sender]));
-  expect(pending.has(target)).toBe(false);
+  expect(pending.has('1')).toBe(false);
+  expect(pending.get('2')).toEqual(new Set([sender]));
+  expect(pending.get(target)).toEqual(new Set([sender]));
+
+  const live = Array.from({ length: 256 }, (_, i) => 'live-' + i);
+  for (const id of live) store.clients.set(id, store.clients.get(sender)!);
+  pending.delete('also-live');
+  pending.set(target, new Set(live));
+  await request();
+  expect(closed).toEqual([]);
+  expect(pending.get(target)).toEqual(new Set(live));
 });
 
 describe('relay-router gossip fanout', () => {

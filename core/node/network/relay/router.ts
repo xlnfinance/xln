@@ -70,33 +70,33 @@ const pruneDisconnected = (store: RelayStore, senders: Set<string>): void => {
   for (const id of senders) if (!store.clients.has(id)) senders.delete(id);
 };
 
-const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): boolean => {
-  if (!targetKey || !senderKey || targetKey === senderKey) return false;
+const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): void => {
+  if (!targetKey || !senderKey || targetKey === senderKey) return;
   const byTarget = store.missedRelayTargets;
   let senders = byTarget.get(targetKey);
   if (!senders) {
     // Rotate one bounded bucket per new target under pressure. The next
     // registration will inspect a different bucket even if all senders stayed.
+    // A full table drops the oldest one: a stranger must not hold every place.
     if (byTarget.size >= MAX_MISSED_RELAY_TARGETS * 0.8) {
       const oldest = byTarget.entries().next().value;
       if (oldest) {
         const [target, waiting] = oldest;
+        const full = byTarget.size >= MAX_MISSED_RELAY_TARGETS;
         pruneDisconnected(store, waiting);
         byTarget.delete(target);
-        if (waiting.size) byTarget.set(target, waiting);
+        if (waiting.size && !full) byTarget.set(target, waiting);
       }
-      if (byTarget.size >= MAX_MISSED_RELAY_TARGETS) return false;
     }
     senders = new Set();
     byTarget.set(targetKey, senders);
   }
-  if (senders.has(senderKey)) return true;
+  if (senders.has(senderKey)) return;
   if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET) {
     pruneDisconnected(store, senders);
-    if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET) return false;
+    if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET) return;
   }
   senders.add(senderKey);
-  return true;
 };
 
 const notifyMissedRelayWaiters = (
@@ -730,13 +730,13 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
 
 const rejectDelivery = (context: RelayRouteContext, error: string): void => {
   const { config, ws, id, to, toKey, fromKey } = context;
-  const tracked = error === 'RELAY_ENTITY_INPUTS_INVALID' || recordMissedRelayTarget(config.store, toKey, fromKey);
+  if (error !== 'RELAY_ENTITY_INPUTS_INVALID') recordMissedRelayTarget(config.store, toKey, fromKey);
   const sent = config.send(
     ws,
     serializeWsMessage({ type: 'error', error, ...(id ? { inReplyTo: id } : {}), ...(to ? { to } : {}) }),
   );
-  // Never evict earlier readiness requests or leave a sender waiting for an untracked wake.
-  if (!tracked || classifyWebSocketSendResult(sent) === 'dropped') ws.close?.(1013, 'relay-busy');
+  // Other senders can fill the waiter table, so a missing place never costs this one its session.
+  if (classifyWebSocketSendResult(sent) === 'dropped') ws.close?.(1013, 'relay-busy');
 };
 
 const forwardEntityInputs = (context: RelayRouteContext): boolean => {
