@@ -319,7 +319,7 @@ fn route_order_id(kind: EntityTxKind, route: &CanonicalValue) -> Result<&str, En
 }
 
 fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
+    trim_ecmascript(value).to_ascii_lowercase()
 }
 
 fn cross_j_event_invalid(detail: impl Into<String>) -> EntityKernelError {
@@ -1802,7 +1802,7 @@ fn local_binding_error(
         let name = jurisdiction.and_then(|value| text(value, "name"));
         return Ok(Some(format!(
             "route jurisdiction {} does not match local jurisdiction {}",
-            stack.trim(),
+            trim_ecmascript(stack),
             name.unwrap_or_default()
         )));
     }

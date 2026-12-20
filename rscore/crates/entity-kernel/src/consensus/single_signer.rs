@@ -132,7 +132,7 @@ impl EntitySingleSigner {
         threshold: u128,
         delays: BoardDelays,
     ) -> Result<Self, EntityCertificationError> {
-        let signer = signer_id.trim().to_lowercase();
+        let signer = crate::cross_j::trim_ecmascript(signer_id).to_lowercase();
         if signer.is_empty() {
             return Err(EntityCertificationError::SignerIdEmpty);
         }
@@ -156,7 +156,7 @@ impl EntitySingleSigner {
         threshold: u128,
         delays: BoardDelays,
     ) -> Result<Self, EntityCertificationError> {
-        let signer = signer_id.trim().to_lowercase();
+        let signer = crate::cross_j::trim_ecmascript(signer_id).to_lowercase();
         if signer.is_empty() {
             return Err(EntityCertificationError::SignerIdEmpty);
         }

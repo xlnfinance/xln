@@ -4,6 +4,7 @@ use sha3::{Digest, Keccak256};
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
+use crate::cross_j::trim_ecmascript;
 use crate::j_batch::{
     EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, MAX_R2C_PAIRS,
     MAX_R2C_PAIRS_TOTAL, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
@@ -645,9 +646,8 @@ pub fn decode_local_entity_control_tx(
                 u32::try_from(safe_u64(spread_entries, name, kind, 0)?)
                     .map_err(|_| invalid(kind, format!("{name}:UINT32")))
             };
-            let quote_authority = string(entries, "usdQuoteAuthorityEntityId", kind)?
-                .trim()
-                .to_ascii_lowercase();
+            let quote_authority = string(entries, "usdQuoteAuthorityEntityId", kind)?;
+            let quote_authority = trim_ecmascript(&quote_authority).to_ascii_lowercase();
             fixed_hex::<32>(&quote_authority, kind, "usdQuoteAuthorityEntityId")?;
             let min_trade_size = match field(entries, "minTradeSize") {
                 Some(CanonicalValue::BigInt(value)) => value.clone(),
@@ -723,7 +723,7 @@ pub fn decode_local_entity_control_tx(
 }
 
 fn normalized_name(raw: Option<&str>, entity_id: &str) -> String {
-    if let Some(name) = raw.map(str::trim).filter(|name| !name.is_empty()) {
+    if let Some(name) = raw.map(trim_ecmascript).filter(|name| !name.is_empty()) {
         return name.to_string();
     }
     let suffix = entity_id
@@ -986,7 +986,7 @@ fn apply_set_hub_config(
         None => previous_version,
     };
     let hub_name = optional_string(entries, "hubName", "setHubConfig")?
-        .map(|name| name.trim().to_string())
+        .map(|name| trim_ecmascript(&name).to_string())
         .filter(|name| !name.is_empty())
         .or_else(|| match previous_hub_field(previous, "hubName") {
             Some(CanonicalValue::String(name)) => Some(name.clone()),
@@ -1797,7 +1797,7 @@ fn apply_propose(
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityTx>, EntityKernelError> {
     let authority = governance_authority(authority)?;
-    let proposer = tx.proposer.trim().to_ascii_lowercase();
+    let proposer = trim_ecmascript(&tx.proposer).to_ascii_lowercase();
     let proposer_power = authority
         .config
         .shares
@@ -1876,7 +1876,7 @@ fn apply_vote(
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityTx>, EntityKernelError> {
     let authority = governance_authority(authority)?;
-    let voter = tx.voter.trim().to_ascii_lowercase();
+    let voter = trim_ecmascript(&tx.voter).to_ascii_lowercase();
     if !authority.config.shares.contains_key(&voter) {
         return Err(invalid(
             "vote",
@@ -2260,7 +2260,7 @@ pub(crate) fn apply_control_with_paybook(
                 return Ok(result);
             }
             events.push(EntityFrameEvent::Text {
-                validator_id: from.trim().to_lowercase(),
+                validator_id: trim_ecmascript(&from).to_lowercase(),
                 message,
             });
         }

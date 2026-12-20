@@ -34,7 +34,8 @@ pub(super) fn validate_nonce_state(
         )));
     }
     for (signer, record) in &state.by_signer {
-        if signer.is_empty() || signer.trim().to_lowercase() != *signer {
+        let canonical = crate::cross_j::trim_ecmascript(signer).to_lowercase();
+        if signer.is_empty() || canonical != *signer {
             return Err(invalid("ENTITY_COMMAND_NONCE_STATE_SIGNER_INVALID"));
         }
         if current && signer != &board.signer_id {
@@ -147,10 +148,8 @@ pub fn canonical_entity_command_nonces(
     }
     let mut rows = Vec::with_capacity(state.by_signer.len());
     for (signer, record) in &state.by_signer {
-        if signer.is_empty()
-            || signer.trim().to_lowercase() != *signer
-            || record.nonce < BigInt::from(1_u8)
-        {
+        let canonical = crate::cross_j::trim_ecmascript(signer).to_lowercase();
+        if signer.is_empty() || canonical != *signer || record.nonce < BigInt::from(1_u8) {
             return Err(invalid("ENTITY_COMMAND_NONCE_STATE_VALUE_INVALID"));
         }
         fixed_hex::<32>(

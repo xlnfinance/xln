@@ -560,6 +560,63 @@ fn oversized_token_approval_matches_ts_rejection_without_mutation() {
     oversized_token_reject("lendingApprove", "LENDING_FACILITY_ACCOUNT_UNAVAILABLE");
 }
 #[test]
+fn hub_and_intent_ids_trim_the_ecmascript_set_like_ts() {
+    const ID: &str = "lend-0123456789abcdef";
+    let close = |hub: &str, id: &str| {
+        let mut state = EntityStateSlice::empty(HUB, 1000);
+        state.known_accounts.insert(PEER.into());
+        let tx = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::LendingClosePosition,
+            obj(vec![("hubEntityId", s(hub)), ("positionId", s(id))]),
+        )
+        .unwrap();
+        crate::local_financial::apply_local_entity_financial_txs(
+            &mut state,
+            &mut crate::paybook::PaybookChanges::default(),
+            vec![crate::LocalEntityFinancialTx::LendingCommand(tx)],
+            &DeterministicContext::hlt_default(),
+            &BTreeMap::from([(PEER.into(), view())]),
+            None,
+            &crate::EntityTokenUsdAnchors::empty(),
+            None,
+        )
+    };
+    // U+FEFF is ECMAScript white space: TS trims it from either id and queues the close.
+    let queued = |hub: &str, position: &str| {
+        let result = close(hub, position).unwrap();
+        let expected = AccountTx::LendingCloseRequest {
+            position_id: ID.into(),
+            hub_entity_id: PEER.into(),
+            lender_entity_id: HUB.into(),
+        };
+        assert_eq!(result.account_txs, [(PEER.to_string(), expected)]);
+        let message = format!("Lending position close requested: {position}");
+        let status = crate::EntityFrameEvent::Status { message };
+        assert_eq!(result.events, [status]);
+    };
+    for hub in [format!("\u{feff}{PEER}"), format!("{PEER}\u{feff}")] {
+        queued(&hub, ID);
+    }
+    for position in [format!("\u{feff}{ID}"), format!("{ID}\u{feff}")] {
+        queued(PEER, &position);
+    }
+    // U+0085 is not: TS keeps it, finds no Account for that hub and refuses that id.
+    let refused = |hub: &str, position: &str, expected: String| {
+        assert!(
+            matches!(close(hub, position), Err(crate::EntityKernelError::RejectedEntityTx { detail, .. }) if detail == expected),
+            "{expected}"
+        );
+    };
+    for hub in [format!("\u{85}{PEER}"), format!("{PEER}\u{85}")] {
+        let expected = format!("LENDING_HUB_ACCOUNT_MISSING:{hub}");
+        refused(&hub, ID, expected);
+    }
+    for position in [format!("\u{85}{ID}"), format!("{ID}\u{85}")] {
+        let expected = format!("LENDING_INTENT_ID_INVALID:{position}");
+        refused(PEER, &position, expected);
+    }
+}
+#[test]
 fn repayment_raw_tokens_commit_entity_then_reject_at_account_like_ts() {
     let fixture = lending_oracle::lending_oracle("entity-kernel/lending-tokens");
     for row in fixture

@@ -218,7 +218,7 @@ fn authorize_intent(
         "targetHubSignerId",
         "targetSignerId",
     ] {
-        if text(route, signer).is_none_or(|signer| signer.trim().is_empty()) {
+        if text(route, signer).is_none_or(|signer| trim_ecmascript(signer).is_empty()) {
             return refuse(&format!("CROSS_J_{signer}_MISSING"));
         }
     }

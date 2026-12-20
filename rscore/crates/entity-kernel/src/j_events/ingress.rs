@@ -9,6 +9,7 @@ use xln_rscore_engine::{
 };
 use xln_rscore_protocol::CanonicalNumber;
 
+use crate::cross_j::trim_ecmascript;
 use crate::j_batch::JBatchTerminalFailure;
 use crate::{
     AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityFrameEvent,
@@ -853,7 +854,7 @@ fn validate_external_wallet_audience(
         .config
         .validators
         .iter()
-        .any(|validator| validator.trim().eq_ignore_ascii_case(&owner))
+        .any(|validator| trim_ecmascript(validator).eq_ignore_ascii_case(&owner))
     {
         return Err(invalid(format!("EXTERNAL_WALLET_OWNER_NOT_SIGNER:{owner}")));
     }
@@ -952,7 +953,7 @@ fn apply_wallet_delta(
         .config
         .validators
         .iter()
-        .any(|validator| validator.trim().eq_ignore_ascii_case(&owner_hex));
+        .any(|validator| trim_ecmascript(validator).eq_ignore_ascii_case(&owner_hex));
     if !is_signer {
         if let Some(wallet) = state.external_wallet.as_mut() {
             wallet.remove_owner(&event.owner)?;

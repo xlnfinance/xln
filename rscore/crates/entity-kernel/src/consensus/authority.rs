@@ -77,7 +77,7 @@ pub enum EntityAuthorityError {
 }
 
 fn normalized_signer(value: &str) -> Result<String, EntityAuthorityError> {
-    let signer = value.trim().to_lowercase();
+    let signer = crate::cross_j::trim_ecmascript(value).to_lowercase();
     if signer.is_empty() {
         return Err(EntityAuthorityError::SignerEmpty);
     }
@@ -420,7 +420,7 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
                     "ADDRESS_REQUIRED:{key}"
                 )));
             };
-            let address = address.trim().to_ascii_lowercase();
+            let address = crate::cross_j::trim_ecmascript(&address).to_ascii_lowercase();
             if address.is_empty() {
                 return Err(EntityAuthorityError::Jurisdiction(format!(
                     "ADDRESS_REQUIRED:{key}"

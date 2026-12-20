@@ -59,7 +59,7 @@ struct SiblingBinding {
 }
 
 fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
+    super::trim_ecmascript(value).to_ascii_lowercase()
 }
 
 fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {

@@ -55,9 +55,8 @@ pub(super) fn string(value: &CanonicalValue, code: &str) -> Result<String, Entit
 }
 
 pub(super) fn signer(value: &CanonicalValue) -> Result<String, EntityCommandError> {
-    let signer = string(value, "ENTITY_COMMAND_AUTHOR_SIGNER_ID_REQUIRED")?
-        .trim()
-        .to_lowercase();
+    let signer = string(value, "ENTITY_COMMAND_AUTHOR_SIGNER_ID_REQUIRED")?;
+    let signer = crate::cross_j::trim_ecmascript(&signer).to_lowercase();
     (!signer.is_empty())
         .then_some(signer)
         .ok_or_else(|| invalid("ENTITY_COMMAND_AUTHOR_SIGNER_ID_REQUIRED"))
@@ -67,7 +66,7 @@ pub(super) fn fixed_hex<const N: usize>(
     value: &str,
     code: &str,
 ) -> Result<[u8; N], EntityCommandError> {
-    let normalized = value.trim().to_ascii_lowercase();
+    let normalized = crate::cross_j::trim_ecmascript(value).to_ascii_lowercase();
     decode_canonical_hex_array(&normalized).ok_or_else(|| invalid(format!("{code}:{normalized}")))
 }
 
@@ -75,7 +74,7 @@ pub(super) fn canonical_hex<const N: usize>(
     value: &CanonicalValue,
     code: &str,
 ) -> Result<String, EntityCommandError> {
-    let value = string(value, code)?.trim().to_lowercase();
+    let value = crate::cross_j::trim_ecmascript(&string(value, code)?).to_lowercase();
     fixed_hex::<N>(&value, code)?;
     Ok(value)
 }

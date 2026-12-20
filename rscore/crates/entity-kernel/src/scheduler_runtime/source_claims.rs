@@ -58,7 +58,7 @@ fn has_fill(route: &CanonicalValue) -> Result<bool, EntityKernelError> {
 fn local_source<'a>(route: &'a CanonicalValue, owner: &str) -> Option<&'a CanonicalValue> {
     let source = route.field("source")?;
     let hub = source.text_field("counterpartyEntityId")?;
-    hub.trim()
+    crate::cross_j::trim_ecmascript(hub)
         .eq_ignore_ascii_case(owner.trim())
         .then_some(source)
 }
@@ -86,9 +86,8 @@ pub fn source_claims_due(
         }
         let user = source
             .text_field("entityId")
-            .ok_or_else(|| invalid("CROSS_J_SOURCE_ENTITY_MISSING"))?
-            .trim()
-            .to_ascii_lowercase();
+            .ok_or_else(|| invalid("CROSS_J_SOURCE_ENTITY_MISSING"))?;
+        let user = crate::cross_j::trim_ecmascript(user).to_ascii_lowercase();
         if state.known_accounts.contains(&user) {
             peers.insert(account_id(&user)?);
         }

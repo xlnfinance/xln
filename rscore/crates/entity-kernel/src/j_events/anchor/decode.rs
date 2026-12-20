@@ -108,7 +108,7 @@ impl Anchor {
         data: &V,
     ) -> Result<Self> {
         fields(data, 9)?;
-        let signer = text(data, "from")?.trim().to_lowercase();
+        let signer = crate::cross_j::trim_ecmascript(text(data, "from")?).to_lowercase();
         if signer != authority.leader_state.active_validator_id {
             return Err(invalid("J_ANCHOR_NOT_ACTIVE_PROPOSER"));
         }
@@ -121,7 +121,8 @@ impl Anchor {
         let chain = height(jurisdiction, "chainId")?;
         let depository = byte_field(jurisdiction, "depositoryAddress")?;
         let jurisdiction_ref = format!("stack:{chain}:{}", hex(&depository));
-        if text(data, "jurisdictionRef")?.trim().to_lowercase() != jurisdiction_ref {
+        let claimed_ref = crate::cross_j::trim_ecmascript(text(data, "jurisdictionRef")?);
+        if claimed_ref.to_lowercase() != jurisdiction_ref {
             return Err(invalid("J_ANCHOR_JURISDICTION_MISMATCH"));
         }
         let base = jurisdiction

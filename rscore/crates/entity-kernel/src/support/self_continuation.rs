@@ -74,8 +74,9 @@ impl EntityStateSlice {
         outputs: &[LocalEntityOutput],
     ) -> Result<(), EntityKernelError> {
         for output in outputs {
-            if output.entity_id.trim().is_empty()
-                || !output.entity_id.trim().eq_ignore_ascii_case(self.entity_id.trim())
+            let target = crate::cross_j::trim_ecmascript(&output.entity_id);
+            if target.is_empty()
+                || !target.eq_ignore_ascii_case(self.entity_id.trim())
                 || !output.entity_txs.iter().all(|tx| matches!(
                     tx, LocalEntityOutputTx::Projected(tx) if is_self_runtime_continuation_kind(tx.kind)
                 ))
