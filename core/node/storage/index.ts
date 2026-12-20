@@ -23,7 +23,7 @@ import {
   buildBookDeletionsFromOverlay,
   buildDocPuts,
   buildEntityStatePuts,
-  mergeOverlayRecordsIntoEnv,
+  prepareStorageOverlay,
   storageRefsFromOverlay,
 } from './schema/overlay-docs';
 import { storageOverlayRecordKey } from '../../protocol/state/overlay';
@@ -863,7 +863,10 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
   const frameOverlayRecords = state.currentStorageOverlayMarks instanceof Map
     ? Array.from(state.currentStorageOverlayMarks.values(), record => ({ ...record }))
     : [];
-  const overlayRecords = mergeOverlayRecordsIntoEnv(options.env, []);
+  const verbose =
+    ['1', 'true'].includes(String(process.env['XLN_STORAGE_VERBOSE'] ?? '').toLowerCase()) &&
+    options.env.quietRuntimeLogs !== true;
+  const { overlayRecords, overlayStats } = prepareStorageOverlay(options.env, shouldMaterialize, verbose);
   const frameTouched = storageRefsFromOverlay(frameOverlayRecords);
   checkpoint('overlay');
   const checkpointedLineagePlan = shouldMaterialize
@@ -899,6 +902,7 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
     planningMs,
     planningStages,
     overlayRecords,
+    overlayStats,
     frameTouched,
     checkpointedLineagePlan,
     lineagePlan,
@@ -1709,18 +1713,12 @@ const finishStorageFrameSave = (
     snapshot: snapshot.snapshotMs,
     total: options.getPerfMs() - prepared.openStartedAt,
   };
-  const verbose =
-    ['1', 'true'].includes(
-      String(process.env['XLN_STORAGE_VERBOSE'] ?? '').toLowerCase(),
-    ) && options.env.quietRuntimeLogs !== true;
-  if (verbose) {
+  if (prepared.overlayStats) {
     storageLog.info('persist.frame', {
       runtimeId: String(options.env.runtimeId || '').slice(0, 12),
       frame: options.env.state.height,
-      puts: prepared.overlayRecords.length,
-      dels: prepared.overlayRecords.filter(
-        record => record.family === 'book' && record.deleted === true,
-      ).length,
+      puts: prepared.overlayStats.puts,
+      dels: prepared.overlayStats.dels,
       frameBytes: frame.frameBuffer.byteLength,
       snapshotBytes: snapshot.snapshotBytes,
       retainedWalBytes: snapshot.retainedWalBytes,
@@ -1728,7 +1726,7 @@ const finishStorageFrameSave = (
       accounts: prepared.frameTouched.touchedAccounts.size,
       books: prepared.frameTouched.touchedBookEntities.size,
       materialized: prepared.shouldMaterialize,
-      overlayRecords: prepared.overlayRecords.length,
+      overlayRecords: prepared.overlayStats.puts,
       highSignals: frame.highSignalEvents,
       snapDocs: snapshot.snapshotDocs,
       epochRotated: snapshot.epochRotated,

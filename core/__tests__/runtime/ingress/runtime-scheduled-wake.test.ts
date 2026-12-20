@@ -544,6 +544,26 @@ describe('runtime scheduled wake', () => {
     ).rejects.toThrow('SCHEDULED_WAKE_FRAME_ORDER_INVALID');
   });
 
+  test('an early poll preserves tied deadlines and queued wake deduplication', () => {
+    const env = createEmptyEnv('scheduled-wake-tied-deadlines');
+    const proposer = signerId('41');
+    const dueAt = 9_000;
+    const ids = [entityId('22'), entityId('11')];
+    for (const id of ids) {
+      const state = makeState(id, proposer, 1_000);
+      scheduleHook(state.crontabState!, { id: 'due', triggerAt: dueAt, type: 'watchdog', data: {} });
+      env.state.eReplicas.set(`${id}:${proposer}`, makeReplica(state, proposer, true));
+    }
+
+    expect(createDueScheduledWakeInputs(env, dueAt - 1)).toEqual([]);
+    expect(getNextScheduledWakeTimestamp(env)).toBe(dueAt);
+    const due = createDueScheduledWakeInputs(env, dueAt);
+    expect(due.map(input => input.entityId)).toEqual([entityId('11'), entityId('22')]);
+    env.runtimeMempool.entityInputs.push(...due);
+    refreshScheduledWakeIndex(env, new Set(ids));
+    expect(createDueScheduledWakeInputs(env, dueAt)).toEqual([]);
+  });
+
   test('indexes imported replicas and invalidates detached replicas without rebuilding the loop', () => {
     const env = createEmptyEnv('scheduled-wake-index-sync-test');
     env.state.timestamp = 10_000;
