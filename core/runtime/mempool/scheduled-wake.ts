@@ -31,6 +31,11 @@ type DeadlineEntry = {
 
 type DeadlineIndex = {
   heap: DeadlineEntry[];
+  /**
+   * Deadlines taken out of the heap for a wake that is now queued. They stay out until publish,
+   * so the hook ping that runs after apply cannot emit the same wake a second time.
+   */
+  consumed: DeadlineEntry[];
   generations: Map<string, number>;
   replicas: Map<string, EntityReplica>;
   initialized: boolean;
@@ -40,6 +45,10 @@ const LOCAL_SCHEDULED_WAKE = Symbol.for('xln.runtime.scheduled-wake.local');
 
 const replicaKey = (entityId: string, signerId: string): string =>
   `${entityId.toLowerCase()}:${signerId.toLowerCase()}`;
+
+/** A heap entry counts only while no later derivation of its replica replaced it. */
+const isCurrentDeadline = (index: DeadlineIndex, entry: DeadlineEntry): boolean =>
+  index.generations.get(replicaKey(entry.entityId, entry.signerId)) === entry.generation;
 
 const compareDeadline = (left: DeadlineEntry, right: DeadlineEntry): number =>
   left.dueAt - right.dueAt ||
@@ -95,7 +104,7 @@ const getIndex = (env: RuntimeReplica): DeadlineIndex => {
   if (!env.infrastructure) env.infrastructure = {};
   let index = env.infrastructure.scheduledWakeIndex;
   if (!index) {
-    index = { heap: [], generations: new Map(), replicas: new Map(), initialized: false };
+    index = { heap: [], consumed: [], generations: new Map(), replicas: new Map(), initialized: false };
     env.infrastructure.scheduledWakeIndex = index;
   }
   return index;
@@ -197,9 +206,11 @@ const refreshReplica = (env: RuntimeReplica, replica: EntityReplica): void => {
   }
 };
 
+/** Derives every replica from scratch. Loop start and restore use it; a frame never does. */
 export const rebuildScheduledWakeIndex = (env: RuntimeReplica): void => {
   const index = getIndex(env);
   index.heap = [];
+  index.consumed = [];
   index.generations.clear();
   index.replicas.clear();
   index.initialized = true;
@@ -234,14 +245,32 @@ export const refreshScheduledWakeIndex = (env: RuntimeReplica, entityIds?: Reado
   }
 };
 
+/**
+ * Publish boundary of a frame. Afterwards the index equals a full rebuild, at the cost of the
+ * replicas the frame replaced: an unchanged replica keeps its entry, and a consumed deadline
+ * returns to the heap as it is.
+ */
+export const settleScheduledWakeIndex = (env: RuntimeReplica): void => {
+  refreshScheduledWakeIndex(env, new Set());
+  const index = getIndex(env);
+  for (const entry of index.consumed) {
+    if (isCurrentDeadline(index, entry)) heapPush(index.heap, entry);
+  }
+  index.consumed = [];
+  // Each derivation leaves its predecessor in the heap. Drop them before they outnumber the live
+  // entries: a sorted array is a valid heap.
+  if (index.heap.length > 2 * index.replicas.size) {
+    index.heap = index.heap.filter(entry => isCurrentDeadline(index, entry)).sort(compareDeadline);
+  }
+};
+
 const peekValidDeadline = (env: RuntimeReplica): DeadlineEntry | null => {
   const index = getIndex(env);
   if (!index.initialized) rebuildScheduledWakeIndex(env);
   while (true) {
     const entry = index.heap[0];
     if (!entry) break;
-    const currentGeneration = index.generations.get(replicaKey(entry.entityId, entry.signerId));
-    if (currentGeneration === entry.generation) return entry;
+    if (isCurrentDeadline(index, entry)) return entry;
     heapPop(index.heap);
   }
   return null;
@@ -269,6 +298,8 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const entry = peekValidDeadline(env);
     if (!entry || entry.dueAt > now) break;
     heapPop(index.heap);
+    // A branch below that derives the replica again replaces this entry, and publish skips it.
+    index.consumed.push(entry);
     const key = replicaKey(entry.entityId, entry.signerId);
     const replica = index.replicas.get(key);
     if (!replica || queued.has(key)) continue;

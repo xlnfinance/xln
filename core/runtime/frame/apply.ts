@@ -61,6 +61,10 @@ const collectChangedEntityIds = (
     entityInput.entityId ? [entityInput.entityId.toLowerCase()] : []),
 ]);
 
+/** A J observation edits its replica in place: only the Entity id shows the change. */
+const collectJObservedEntityIds = (input: RuntimeInput): string[] =>
+  input.runtimeTxs.flatMap(tx =>
+    tx.type === 'observeJRange' || tx.type === 'rewindJHistory' ? [tx.data.entityId.toLowerCase()] : []);
 
 const recordApplyEgress = (
   profile: RuntimeProcessProfile,
@@ -131,10 +135,10 @@ export const applyPreparedRuntimeFrame = async (
       deferredEntityInputs = result.deferredEntityInputs;
       frame.entityContexts = result.entityContexts;
       changedEntityIds = collectChangedEntityIds(input, result.appliedRuntimeInput);
-      // Output planning runs due hooks before publish performs its full rebuild.
+      // Output planning runs due hooks before publish settles the index.
       // Refresh changed replicas now so hooks scheduled by this frame can enter
       // the next Runtime input without waiting for an unrelated later tick.
-      refreshScheduledWakeIndex(env, changedEntityIds);
+      refreshScheduledWakeIndex(env, new Set([...changedEntityIds, ...collectJObservedEntityIds(input)]));
       profile.mark('fingerprints');
     } finally {
       setApplyAllowed(env, false);

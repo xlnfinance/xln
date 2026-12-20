@@ -551,6 +551,13 @@ interface RuntimeInfrastructure {
       signerId: string;
       generation: number;
     }>;
+    /** Deadlines taken for a queued wake; publish returns them to the heap. */
+    consumed: Array<{
+      dueAt: number;
+      entityId: string;
+      signerId: string;
+      generation: number;
+    }>;
     generations: Map<string, number>;
     replicas: Map<string, EntityReplica>;
     initialized: boolean;

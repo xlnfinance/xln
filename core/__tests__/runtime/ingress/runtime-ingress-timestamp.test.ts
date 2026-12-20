@@ -827,8 +827,8 @@ describe('runtime ingress timestamp', () => {
       type: 'watchdog',
       data: {},
     });
-    // Production rebuilds this ephemeral index after every committed frame.
-    // This fixture mutates committed state directly, so mirror that boundary.
+    // Production derives this ephemeral index again for every replica a frame replaces.
+    // This fixture mutates committed state in place, so derive it here.
     rebuildScheduledWakeIndex(env);
     let committedScheduledWake = false;
     registerRuntimeFrameCommitCallback(env, ({ runtimeInput }) => {

@@ -24,8 +24,10 @@ import {
   createDueScheduledWakeInputs,
   entityNeedsPeriodicWake,
   getNextScheduledWakeTimestamp,
+  rebuildScheduledWakeIndex,
   refreshScheduledWakeIndex,
 } from '../../../runtime/mempool/scheduled-wake';
+import { createRuntimeFrameTransaction, publishRuntimeFrameTransaction } from '../../../runtime/frame/transaction';
 import { MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, type ScheduledWakeTx } from '../../../entity/scheduler/wake/scheduled-wake-validation';
 import { safeStringify } from '../../../protocol/serialization';
 import { computeCanonicalEntityHash } from '../../../node/storage/canonical-hash';
@@ -618,6 +620,93 @@ describe('runtime scheduled wake', () => {
     const inputs = createDueScheduledWakeInputs(env, env.state.timestamp);
     expect(inputs).toHaveLength(1);
     expect(inputs[0]?.entityTxs[0]?.data.jobs).toEqual([{ kind: 'hook', id: 'replacement:due', dueAt: 9_000 }]);
+  });
+
+  test('a published frame derives only the replicas it replaced and still equals a full rebuild', () => {
+    type Env = ReturnType<typeof createEmptyEnv>;
+    const env = createEmptyEnv('scheduled-wake-incremental-index');
+    env.state.timestamp = 1_000;
+    const proposer = signerId('86');
+    const [touched, untouched] = [entityId('84'), entityId('85')];
+    const key = (id: string): string => `${id}:${proposer}`;
+    const install = (id: string, hookAt?: number): void => {
+      const state = makeState(id, proposer, env.state.timestamp);
+      if (hookAt !== undefined) {
+        scheduleHook(state.crontabState!, { id: 'wake', triggerAt: hookAt, type: 'watchdog', data: {} });
+      }
+      env.state.eReplicas.set(key(id), makeReplica(state, proposer, true));
+    };
+    const indexOf = (target: Env) => {
+      const index = target.infrastructure?.scheduledWakeIndex;
+      if (!index) throw new Error('TEST_SCHEDULED_WAKE_INDEX_MISSING');
+      return index;
+    };
+    // The deadline the index holds for each replica: all a wake poll can observe.
+    const deadlines = (target: Env): Record<string, number> => {
+      const index = indexOf(target);
+      return Object.fromEntries(
+        index.heap
+          .filter(entry => index.generations.get(`${entry.entityId}:${entry.signerId}`) === entry.generation)
+          .map((entry): [string, number] => [`${entry.entityId}:${entry.signerId}`, entry.dueAt]),
+      );
+    };
+    const fullRebuild = (): Record<string, number> => {
+      const fresh = createEmptyEnv('scheduled-wake-full-rebuild');
+      for (const [replicaKey, replica] of env.state.eReplicas) fresh.state.eReplicas.set(replicaKey, replica);
+      rebuildScheduledWakeIndex(fresh);
+      return deadlines(fresh);
+    };
+    // One frame as the Runtime runs it: apply consumes the detached input, installs the next
+    // replica object of the Entity it changed and refreshes that Entity. Publish settles the index.
+    const commitFrame = (hookAt?: number): void => {
+      const frame = createRuntimeFrameTransaction(env);
+      frame.frameMempool.entityInputs = [];
+      install(touched, hookAt);
+      refreshScheduledWakeIndex(env, new Set([touched]));
+      publishRuntimeFrameTransaction(frame);
+    };
+
+    install(touched);
+    install(untouched, 50_000);
+    rebuildScheduledWakeIndex(env);
+    const index = indexOf(env);
+    const untouchedEntry = index.heap.find(entry => entry.entityId === untouched);
+    expect(untouchedEntry).toBeDefined();
+
+    // A generation counts the derivations of one replica since the last full rebuild.
+    const expectSettled = (derivations: number, expected: Record<string, number>): void => {
+      expect(deadlines(env)).toEqual(expected);
+      expect(deadlines(env)).toEqual(fullRebuild());
+      expect(getNextScheduledWakeTimestamp(env)).toBe(Math.min(...Object.values(expected)));
+      expect(index.generations.get(key(touched))).toBe(1 + derivations);
+      expect(index.generations.get(key(untouched))).toBe(1);
+      expect(index.heap.find(entry => entry.entityId === untouched)).toBe(untouchedEntry);
+      expect(index.heap.length).toBeLessThanOrEqual(2 * index.replicas.size);
+    };
+
+    commitFrame(40_000);
+    expectSettled(1, { [key(touched)]: 40_000, [key(untouched)]: 50_000 });
+    // Each earlier deadline leaves the replaced entry behind the live one.
+    commitFrame(30_000);
+    expectSettled(2, { [key(touched)]: 30_000, [key(untouched)]: 50_000 });
+    commitFrame(20_000);
+    expectSettled(3, { [key(touched)]: 20_000, [key(untouched)]: 50_000 });
+    commitFrame(900);
+    expectSettled(4, { [key(touched)]: 900, [key(untouched)]: 50_000 });
+
+    // The due wake is queued and its frame leaves it queued. The deadline is out of the heap
+    // until publish, then back without another derivation.
+    const wakes = createDueScheduledWakeInputs(env, env.state.timestamp);
+    expect(wakes.map(input => input.entityId)).toEqual([touched]);
+    expect(deadlines(env)).toEqual({ [key(untouched)]: 50_000 });
+    env.runtimeMempool.entityInputs.push(...wakes);
+    publishRuntimeFrameTransaction(createRuntimeFrameTransaction(env));
+    expectSettled(4, { [key(touched)]: 900, [key(untouched)]: 50_000 });
+    expect(createDueScheduledWakeInputs(env, env.state.timestamp)).toEqual([]);
+
+    // The frame that applies the wake drains the hook.
+    commitFrame();
+    expectSettled(5, { [key(untouched)]: 50_000 });
   });
 
   test('bounds advisory jobs while draining every due hook from canonical state', async () => {

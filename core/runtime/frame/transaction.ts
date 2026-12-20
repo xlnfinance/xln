@@ -1,7 +1,7 @@
 import type { RuntimeInput, RuntimeReplica } from '../types';
 import { requireRuntimeMempool } from '../mempool/input-queue';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import { rebuildScheduledWakeIndex } from '../mempool/scheduled-wake';
+import { settleScheduledWakeIndex } from '../mempool/scheduled-wake';
 import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
 import {
   readRuntimeFrameEvents,
@@ -88,7 +88,7 @@ export const publishRuntimeFrameTransaction = (
   state.wakeRequested =
     state.wakeRequested === true ||
     runtimeInputHasQueuedWork(mergedMempool);
-  rebuildScheduledWakeIndex(liveEnv);
+  settleScheduledWakeIndex(liveEnv);
   for (const { adapter } of getLiveJAdapterEntries(liveEnv)) {
     adapter.setBlockTimestamp?.(liveEnv.state.timestamp);
   }
