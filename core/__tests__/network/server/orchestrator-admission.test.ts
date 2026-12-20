@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
 import { resolveRequestClientIp } from '../../../node/api/server/network/relay-direct';
 import { isLocalOperatorRequest } from '../../../node/api/server/health/redaction';
-import { createHubApiRoutes } from '../../../node/orchestrator/hub/hub-api-routes';
-import type { HubChild } from '../../../node/orchestrator/orchestrator-types';
 import { createOrchestratorAdmission } from '../../../node/orchestrator/server/http-admission';
 import { createHubApiRoutes } from '../../../node/orchestrator/hub/hub-api-routes';
 import { hubProxyHeaders, hubResponseHeaders } from '../../../node/orchestrator/proxy';
@@ -35,12 +33,12 @@ test('an authorized account status request reaches the hub as its local operator
   try {
     const { handleHubAccountRequest } = createHubApiRoutes({
       host: loopback,
-      getHubChildByEntityId: () => ({ apiPort: hub.port }) as HubChild,
+      getHubChildByEntityId: () => ({ apiPort: hub.port! }),
       pollAllHubHealth: async () => {},
       proxyHubApi: async () => new Response(null, { status: 500 }),
     });
     const request = make('192.0.2.4', '/api/hub/account-status?hubEntityId=0x01&counterpartyEntityId=0x02');
-    const response = await handleHubAccountRequest(request, new URL(request.url), {});
+    const response = await handleHubAccountRequest(request, new URL(request.url), {}, true);
     expect(response?.status).toBe(200);
   } finally {
     hub.stop(true);
