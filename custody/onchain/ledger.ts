@@ -16,24 +16,10 @@ import { localAnchor, peekReceiptBatchIssuer, verifyHankoBatchReceipt, type Hank
 
 const RESERVE_CURSOR_KEY = 'reserve_j_height';
 const RESERVE_CUTOVER_KEY = 'reserve_cutover_j_height';
-const POSITIVE_INT_PATTERN = /^[1-9][0-9]*$/;
 
 export const reserveCursorHeight = (store: CustodyStore): number => store.getStateNumber(RESERVE_CURSOR_KEY, 0);
 
-export const reserveCutoverHeight = (store: CustodyStore): number | null => {
-  const row = store.db
-    .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key = ?1')
-    .get(RESERVE_CUTOVER_KEY);
-  if (!row) return null;
-  if (!POSITIVE_INT_PATTERN.test(row.value)) {
-    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
-  }
-  const value = Number(row.value);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
-  }
-  return value;
-};
+export const reserveCutoverHeight = (store: CustodyStore): number | null => store.getReserveCutoverHeight();
 
 /** Permanently binds this ledger to the observer entity and reserve jurisdiction stack. */
 export function bindReserveObserverDomain(store: CustodyStore, observerState: EntityState): string {

@@ -93,11 +93,25 @@ export class RelaySlot {
       this.onDrain = undefined;
     } else if (!congested) return;
     if (this.pool.buffered <= this.pool.maxPayload) {
+      let hasError = false;
+      let firstError: unknown;
       for (const [slot, notify] of this.pool.waiters) {
+        if (this.pool.buffered > this.pool.maxPayload) break;
         this.pool.waiters.delete(slot);
+        if (slot.closed) continue;
         if (slot.buffered) slot.onDrain = notify;
-        else notify();
+        else {
+          try {
+            notify();
+          } catch (error) {
+            if (!hasError) {
+              hasError = true;
+              firstError = error;
+            }
+          }
+        }
       }
+      if (hasError) throw firstError;
     }
   }
 

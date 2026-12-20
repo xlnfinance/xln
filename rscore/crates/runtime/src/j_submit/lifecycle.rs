@@ -277,24 +277,16 @@ pub(super) fn attempt_value(
             "signerId".into(),
             Value::String(hex(&attempt.sealed.signer_id)),
         ),
-        (
-            "runtimeSubmitAttempt".into(),
-            json!({
-                "attemptId": attempt.attempt_id,
-                "attemptNumber": attempt.attempt_number,
-                "attemptedAt": attempt.attempted_at,
-                "batchGeneration": attempt.batch_generation,
-            }),
-        ),
+    ]);
+    let mut metadata = serde_json::Map::from_iter([
+        ("attemptId".into(), json!(attempt.attempt_id)),
+        ("attemptNumber".into(), json!(attempt.attempt_number)),
+        ("attemptedAt".into(), json!(attempt.attempted_at)),
+        ("batchGeneration".into(), json!(attempt.batch_generation)),
     ]);
     if let Some(raw) = &attempt.raw_transaction {
-        data.get_mut("runtimeSubmitAttempt")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("rawTransaction".into(), Value::String(raw.clone()));
+        metadata.insert("rawTransaction".into(), Value::String(raw.clone()));
     }
-    let metadata = data["runtimeSubmitAttempt"].as_object_mut().unwrap();
     if !attempt.competing_transactions.is_empty() {
         metadata.insert(
             "competingTransactions".into(),
@@ -310,6 +302,7 @@ pub(super) fn attempt_value(
     if let Some(bps) = attempt.requested_gas_bump_bps {
         metadata.insert("requestedGasBumpBps".into(), json!(bps));
     }
+    data.insert("runtimeSubmitAttempt".into(), Value::Object(metadata));
     if let Some(fees) = &attempt.fee_overrides {
         data.insert("feeOverrides".into(), fee_value(fees));
     }

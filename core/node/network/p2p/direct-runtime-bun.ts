@@ -1266,7 +1266,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
     ): DeliveryResult => sendEntityInputsDelivery(context, targetRuntimeId, envelope, ingressTimestamp),
     maybeUpgrade(request: Request, serverRef: DirectUpgradeServer): DirectUpgradeDecision {
       const url = new URL(request.url);
-      if (request.headers.get('upgrade') !== 'websocket' || url.pathname !== context.routePath) {
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== context.routePath) {
         return { handled: false };
       }
       if (options.hub && (context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||

@@ -2737,14 +2737,17 @@ fn truncate_failure(value: String) -> String {
     }
     let suffix = format!("...[truncated:{length}]");
     let keep = 4_096_usize.saturating_sub(suffix.encode_utf16().count());
-    let mut units = value.encode_utf16().take(keep).collect::<Vec<_>>();
-    while String::from_utf16(&units).is_err() {
-        units.pop();
+    let mut used = 0_usize;
+    let mut end = 0_usize;
+    for (idx, ch) in value.char_indices() {
+        let width = ch.len_utf16();
+        if used + width > keep {
+            break;
+        }
+        used += width;
+        end = idx + ch.len_utf8();
     }
-    format!(
-        "{}{suffix}",
-        String::from_utf16(&units).expect("valid truncation")
-    )
+    format!("{}{suffix}", &value[..end])
 }
 
 #[derive(Debug, Error)]

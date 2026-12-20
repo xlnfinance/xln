@@ -129,12 +129,10 @@ pub(super) fn accept(
     super::listener::finish_handshake(&shared, serial)?;
     let peer_guard = match register_peer(&shared, &accepted.peer_runtime_id, SessionSide::Server) {
         Err(RuntimeTransportError::HubBusy) => {
-            socket
-                .close(Some(CloseFrame {
-                    code: CloseCode::Again,
-                    reason: "hub-busy".into(),
-                }))
-                .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
+            let _ = socket.close(Some(CloseFrame {
+                code: CloseCode::Again,
+                reason: "hub-busy".into(),
+            }));
             return Err(RuntimeTransportError::HubBusy);
         }
         result => result?,

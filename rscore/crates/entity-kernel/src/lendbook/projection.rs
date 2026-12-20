@@ -97,16 +97,19 @@ pub fn summarize_lending_state(
         }
         loans.push(row);
     }
-    let sort = |rows: &mut Vec<V>, id: &str| {
-        rows.sort_by(|a, b| {
-            number(b, "updatedAt")
-                .unwrap()
-                .cmp(&number(a, "updatedAt").unwrap())
-                .then_with(|| text(a, id).unwrap().cmp(text(b, id).unwrap()))
-        });
+    let sort = |rows: &mut Vec<V>, id: &str| -> Result<(), E> {
+        let mut keyed = Vec::with_capacity(rows.len());
+        for row in rows.drain(..) {
+            let updated_at = number(&row, "updatedAt")?;
+            let row_id = text(&row, id)?.to_owned();
+            keyed.push((updated_at, row_id, row));
+        }
+        keyed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        rows.extend(keyed.into_iter().map(|(_, _, row)| row));
+        Ok(())
     };
-    sort(&mut savings, "positionId");
-    sort(&mut loans, "loanId");
+    sort(&mut savings, "positionId")?;
+    sort(&mut loans, "loanId")?;
     let terms = book
         .terms
         .iter()

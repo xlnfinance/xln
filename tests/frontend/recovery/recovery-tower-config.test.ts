@@ -770,3 +770,67 @@ test('local runtime backup file is parsed as an explicit recovery candidate', as
   expect(candidate.runtimeHeight).toBe(44);
   expect(candidate.signerCount).toBe(1);
 });
+
+test('Svelte collectWatchedEntities includes deduplicated additionalSignerDerivationIndices for M-of-N entities', async () => {
+  const entityId = `0x${'cc'.repeat(32)}`;
+  const signer0 = deriveTestAddress(0);
+  const signer1 = deriveTestAddress(1);
+  const outsider = deriveTestAddress(2);
+  const registryAddress = `0x${'33'.repeat(20)}`;
+  const depositoryAddress = `0x${'44'.repeat(20)}`;
+  const env = {
+    activeJurisdiction: 'Local',
+    state: {
+      jReplicas: new Map([
+        [
+          'Local',
+          {
+            name: 'Local',
+            chainId: 31337,
+            rpcs: ['http://127.0.0.1:8545'],
+            contracts: { depository: depositoryAddress, entityRegistry: registryAddress },
+          },
+        ],
+      ]),
+      eReplicas: new Map([
+        [
+          `${entityId}:${signer0}`,
+          {
+            entityId,
+            signerId: signer0,
+            state: {
+              entityId,
+              accounts: new Map(),
+              config: {
+                validators: [signer0, signer1],
+                jurisdiction: { name: 'Local', address: 'jreplica://Local', chainId: 31337, entityRegistryAddress: registryAddress },
+              },
+            },
+          },
+        ],
+      ]),
+    },
+  } as unknown as RuntimeReplica;
+  const runtime: Runtime = {
+    id: signer0,
+    label: 'Multisig Runtime',
+    seed: testMnemonic,
+    signers: [
+      { index: 0, derivationIndex: 0, address: signer0, name: 'Signer 0', entityId, jurisdiction: 'Local' },
+      { index: 1, derivationIndex: 3, address: signer1, name: 'Signer 1', entityId: `0x${'dd'.repeat(32)}`, jurisdiction: 'Local' },
+      { index: 2, derivationIndex: 3, address: signer1, name: 'Signer 1 Dup', entityId: `0x${'ee'.repeat(32)}`, jurisdiction: 'Local' },
+      { index: 3, derivationIndex: 7, address: outsider, name: 'Outsider', entityId: `0x${'ff'.repeat(32)}`, jurisdiction: 'Local' },
+    ],
+    activeSignerIndex: 0,
+    createdAt: 1,
+  };
+  const { entities, failures } = await collectWatchedEntities(
+    runtime,
+    env,
+    (async () => new Response(safeStringify({ jsonrpc: '2.0', id: 1, result: `0x${'00'.repeat(32)}` }), { status: 200 })) as unknown as typeof fetch,
+  );
+  expect(failures).toEqual([]);
+  expect(entities).toHaveLength(1);
+  expect(entities[0]?.signerDerivationIndex).toBe(0);
+  expect(entities[0]?.additionalSignerDerivationIndices).toEqual([0, 3]);
+});

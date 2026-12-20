@@ -6,7 +6,7 @@ import { verifyProfileSignature } from '../../../entity/profile/profile-signing'
 import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
-import { relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
+import { forgetRelaySocketRuntimeId, relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
 import {
   createRelayStore,
   storeVerifiedJurisdictionAnnouncement,
@@ -997,5 +997,76 @@ describe('relay-router gossip fanout', () => {
 
     expect([...store.gossipProfiles.keys()]).toEqual([ENTITY_A.toLowerCase()]);
     expect(store.debugEvents.some(event => event.reason === 'GOSSIP_PROFILE_RUNTIME_BINDING')).toBe(true);
+  });
+
+  test('bounds missed relay targets per sender and frees them on disconnect without blocking honest peers', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const closedBySocket = new Map<FakeWs, Array<{ code?: number; reason?: string }>>();
+    const config = {
+      store,
+      localRuntimeId: SERVER_RUNTIME_ID,
+      send: () => 1,
+    };
+    const makeSocket = (label: string): FakeWs => ({
+      label,
+      readyState: 1,
+      close(code?: number, reason?: string) {
+        const list = closedBySocket.get(this) ?? [];
+        list.push({ code, reason });
+        closedBySocket.set(this, list);
+      },
+    });
+    const wsAbuser = makeSocket('abuser');
+    const wsHonest = makeSocket('honest');
+    const targetFor = (index: number) => `0x${index.toString(16).padStart(40, '0')}`;
+
+    await relayRoute(config, wsAbuser, signedHello(RUNTIME_A, SEED_A, KEY_A));
+    await relayRoute(config, wsHonest, signedHello(RUNTIME_B, SEED_B, KEY_B));
+
+    for (let i = 1; i <= 256; i++) {
+      await relayRoute(config, wsAbuser, {
+        type: 'entity_inputs',
+        id: `miss-${i}`,
+        from: RUNTIME_A,
+        fromEncryptionPubKey: KEY_A,
+        to: targetFor(i),
+        encrypted: true,
+        payload: new Uint8Array([1]),
+        entityId: ENTITY_B,
+        txs: 1,
+      });
+    }
+    expect(closedBySocket.get(wsAbuser) ?? []).toEqual([]);
+    expect(store.missedRelayTargets.size).toBe(256);
+
+    await relayRoute(config, wsAbuser, {
+      type: 'entity_inputs',
+      id: 'miss-257',
+      from: RUNTIME_A,
+      fromEncryptionPubKey: KEY_A,
+      to: targetFor(257),
+      encrypted: true,
+      payload: new Uint8Array([1]),
+      entityId: ENTITY_B,
+      txs: 1,
+    });
+    expect(closedBySocket.get(wsAbuser)).toEqual([{ code: 1013, reason: 'relay-busy' }]);
+
+    expect(forgetRelaySocketRuntimeId(store, wsAbuser)).toBe(RUNTIME_A.toLowerCase());
+    expect(store.missedRelayTargets.size).toBe(0);
+
+    await relayRoute(config, wsHonest, {
+      type: 'entity_inputs',
+      id: 'honest-1',
+      from: RUNTIME_B,
+      fromEncryptionPubKey: KEY_B,
+      to: targetFor(999),
+      encrypted: true,
+      payload: new Uint8Array([1]),
+      entityId: ENTITY_B,
+      txs: 1,
+    });
+    expect(closedBySocket.get(wsHonest) ?? []).toEqual([]);
+    expect(store.missedRelayTargets.size).toBe(1);
   });
 });

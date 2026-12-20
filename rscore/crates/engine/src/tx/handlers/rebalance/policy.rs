@@ -241,11 +241,14 @@ pub(crate) fn announced_policy(
             || liquidity_fee_bps > old.liquidity_fee_bps()
             || notice_period_seconds < old.notice_period_seconds()
     });
-    let effective_at = committed_timestamp.checked_add(if worse {
-        active.unwrap().notice_period_seconds() * 1000 + ACCOUNT_NETWORK_ALLOWANCE_MS
-    } else {
-        0
-    });
+    let delay_ms = match (worse, active) {
+        (true, Some(old)) => old
+            .notice_period_seconds()
+            .checked_mul(1_000)?
+            .checked_add(ACCOUNT_NETWORK_ALLOWANCE_MS)?,
+        _ => 0,
+    };
+    let effective_at = committed_timestamp.checked_add(delay_ms);
     let effective_at = effective_at.filter(|value| *value <= 9_007_199_254_740_991)?;
     let previous = if worse {
         active.map(|old| {

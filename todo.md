@@ -6,11 +6,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 ## Next on main
 
-- [ ] Verify full user and hub parity on the joint candidate. Include USD pricing from committed
-  `usdReferenceTokens`, hub fan-out, account creation, rebalance and credit requests.
-  Use the [authority vectors](rscore/fixtures/entity-kernel/usd-reference-anchor-v1.json) and test delayed delivery through both network adapters.
 - [ ] Exercise renewal after payment in Svelte and the board rotation and revocation flows in both browsers. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
-- [ ] Record the integrator review and test receipts on the final public testnet candidate under the [one-release owner decision](docs/night-work-plan.md).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
 - [ ] Run `bun run gate:predeploy` on clean source before authorized testnet deployment.
@@ -33,14 +29,11 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
 - [ ] Prove on the public testnet that a lost board seat comes back from its member's brainvault or mnemonic.
 - [ ] A 2-of-2 board whose follower signed a timeout vote under the old rule waits forever; the new rule never creates that vote. Clear it with the fresh testnet, and decide whether a leader waits a full timeout from when its work arrived.
-- [ ] Re-run all nine profile-limit cases from `flood-limits-wip` on the candidate. Record remaining failures.
 - [ ] Verify custody identity continuity through an authorized file-based rollout. Use
   `/var/lib/xln/rdb/secrets/custody.seed` without `XLN_MESH_RUNTIME_SEEDS_JSON` in the shell.
   Reinstall `pm2-logrotate` if still required and compare `custody.entityId` in `/api/health` before and after.
   Verify `grep -c XLN_MESH_RUNTIME_SEEDS_JSON ~/.pm2/dump.pm2 ~/.pm2/dump.pm2.bak` reports
   zero for both saved snapshots. Retain only redacted evidence.
-- [ ] Anvil receives the chain mnemonic on its command line, readable by any local process listing; pass it by file before real funds.
-- [ ] Check the Svelte wallet and the scan and paste paths for a payment link judged before the first view frame.
 - [ ] Custody: hot-key withdrawal signer on our server, real-network adapters, reserve comparison against chain.
 - [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
 - [ ] For a future registry only, offer a fixed supply by default or opt in at creation to increases by a strict majority of B voting weight or circulating C. Bind the choice to the signed charter. Cover replay, snapshots, additional issuance and existing organizations before deployment. The current registry fixes each supply at 100 billion.
@@ -54,7 +47,6 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Demonstrate the C-elected Board and 1 → 4 → 9 handovers on independent Besu hosts. Check each 3-of-4 combination, first successor commit, quorum loss, recovery and replay. Keep C liquid. No service bond in the candidate.
 - [ ] Prove a voted limit at 525,600 through proposal, import, wallet verification and independent replay. Test a cancelled release at the staging boundary on a synchronized local node. Keep installation and data transitions out of 0.2.
 - [ ] Exercise funded competing D relayers, duplicate suppression, failed gas costs and cross-jurisdiction settlement. Reconcile the Foundation's primary proceeds independently of secondary sales.
-- [ ] Reproduce the issuer's first C collateral deposit after the concurrent reserve-admission changes land. A treasury address must resolve to its canonical 32-byte identity. Preserve the contract lock on own C outflows when external C circulates.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
 - [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
 

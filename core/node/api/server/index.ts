@@ -908,7 +908,7 @@ const handleHttpRequest = async (
   server: Server<RelaySocketData>,
 ): Promise<Response | undefined> => {
   const pathname = new URL(req.url).pathname;
-  if (req.headers.get('upgrade') === 'websocket') {
+  if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
     const wsType = pathname === '/relay' ? 'relay' : pathname === '/rpc' ? 'rpc' : null;
     const startupResponse = wsType ? runtimeTransportStartupResponse(serverBootPhase) : null;
     if (startupResponse) return startupResponse;

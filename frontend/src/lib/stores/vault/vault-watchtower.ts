@@ -143,9 +143,20 @@ export async function collectWatchedEntities(
       continue;
     }
 
+    const validatorAddresses = new Set(
+      (replica.state.config.validators ?? []).map(address => String(address).toLowerCase()),
+    );
+    const additionalSignerDerivationIndices = [
+      ...new Set(
+        (runtime.signers || [])
+          .filter(entry => validatorAddresses.has(String(entry.address).toLowerCase()))
+          .map(entry => getSignerDerivationIndex(entry)),
+      ),
+    ];
     entities.push({
       entityId,
       signerDerivationIndex: getSignerDerivationIndex(signer),
+      ...(additionalSignerDerivationIndices.length > 1 ? { additionalSignerDerivationIndices } : {}),
       chainId,
       depositoryAddress,
       rpcUrl,

@@ -25,6 +25,7 @@ import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { createPushStore, type PushStore } from './push/store';
 import { createPushSender, type PushSenderConfig } from './push/sender';
 import { createStructuredLogger } from '../../support/logger';
+import { safeStringify } from '../../protocol/serialization';
 import { startParentLivenessWatch } from '../../support/process/parent-watch';
 import {
   adaptiveWatchtowerDelayMs,
@@ -55,6 +56,8 @@ export type StandaloneWatchtowerOptions = {
   pushDbPath?: string;
   pushSweepIntervalMs?: number;
   pushSender?: PushSenderConfig;
+  maxWritesPerMinute?: number;
+  rateLimitLoopback?: boolean;
 };
 
 export type StandaloneWatchtowerServer = {
@@ -74,6 +77,55 @@ type StandaloneWatchtowerContext = {
   sweepLock: SerialLock;
   operatorApiEnabled: boolean;
   operatorToken: string;
+  writeRateLimiter: WriteRateLimiter;
+};
+
+type WriteRateLimiter = Readonly<{
+  allow(ip: string): boolean;
+}>;
+
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_TRACKED_IPS = 10_000;
+const DEFAULT_MAX_WRITES_PER_MINUTE = 120;
+
+const isLoopbackIp = (ip: string): boolean =>
+  ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+
+const refreshHit = (hits: Map<string, number[]>, ip: string, recent: number[]): void => {
+  hits.delete(ip);
+  hits.set(ip, recent);
+};
+
+export const createWriteRateLimiter = (
+  maxWritesPerMinute: number,
+  rateLimitLoopback: boolean,
+  maxTrackedIps = RATE_MAX_TRACKED_IPS,
+): WriteRateLimiter => {
+  const hits = new Map<string, number[]>();
+  let lastSweepAt = 0;
+  return {
+    allow(ip: string): boolean {
+      if (!rateLimitLoopback && isLoopbackIp(ip)) return true;
+      const now = Date.now(), cutoff = now - RATE_WINDOW_MS;
+      const prior = hits.get(ip);
+      const recent = prior ? prior.filter(ts => ts > cutoff) : [];
+      if (recent.length >= maxWritesPerMinute) {
+        refreshHit(hits, ip, recent);
+        return false;
+      }
+      if (!prior && hits.size >= maxTrackedIps) {
+        if (now - lastSweepAt >= RATE_WINDOW_MS) {
+          lastSweepAt = now;
+          for (const [trackedIp, timestamps] of hits) if (timestamps.every(ts => ts <= cutoff)) hits.delete(trackedIp);
+        }
+        const oldestKey = hits.size >= maxTrackedIps ? hits.keys().next().value : undefined;
+        if (oldestKey !== undefined) hits.delete(oldestKey);
+      }
+      recent.push(now);
+      refreshHit(hits, ip, recent);
+      return true;
+    },
+  };
 };
 
 const watchtowerLog = createStructuredLogger('watchtower.standalone');
@@ -237,12 +289,19 @@ const handleHealth = async (
   }), { status: ok ? 200 : 503, headers: WATCHTOWER_JSON_HEADERS });
 };
 
+const rateLimitedResponse = (): Response => new Response(
+  safeStringify({ ok: false, error: 'TOWER_RATE_LIMITED' }),
+  { status: 429, headers: { ...WATCHTOWER_JSON_HEADERS, 'retry-after': '60' } },
+);
+
 const handlePublicTowerRoute = async (
-  context: StandaloneWatchtowerContext,
-  request: Request,
-  pathname: string,
+  context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
 ): Promise<Response | null> => {
   const { store } = context;
+  const isWriteRoute =
+    (request.method === 'PUT' && (pathname === '/api/tower/appointment' || pathname === '/api/tower/board-expiry')) ||
+    (request.method === 'POST' && pathname === '/api/recovery/complaint' && process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'] === '1');
+  if (isWriteRoute && !context.writeRateLimiter.allow(clientIp)) return rateLimitedResponse();
   if (pathname === '/api/tower/appointment' && request.method === 'PUT') {
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
     // A sweeping tower refuses an RPC it would refuse on every later sweep.
@@ -301,25 +360,23 @@ const handleOperatorRoute = async (
 };
 
 const handlePushRoute = async (
-  context: StandaloneWatchtowerContext,
-  request: Request,
-  pathname: string,
+  context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
 ): Promise<Response | null> => {
-  if (pathname === '/api/push/register' && (request.method === 'PUT' || request.method === 'POST')) {
-    if (!context.pushStore) return pushDisabled();
-    const { allowedRpcUrls } = context.options;
-    return withCors(await handlePushRegister(request, context.pushStore, rpcUrl => {
-      assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls);
-    }));
-  }
-  if (pathname !== '/api/push/unregister' || request.method !== 'POST') return null;
+  const isRegister = pathname === '/api/push/register' && (request.method === 'PUT' || request.method === 'POST');
+  if (!isRegister && (pathname !== '/api/push/unregister' || request.method !== 'POST')) return null;
   if (!context.pushStore) return pushDisabled();
-  return withCors(await handlePushUnregister(request, context.pushStore));
+  if (!context.writeRateLimiter.allow(clientIp)) return rateLimitedResponse();
+  if (!isRegister) return withCors(await handlePushUnregister(request, context.pushStore));
+  const { allowedRpcUrls } = context.options;
+  return withCors(await handlePushRegister(request, context.pushStore, rpcUrl => {
+    assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls);
+  }));
 };
 
 const handleWatchtowerRequest = async (
   context: StandaloneWatchtowerContext,
   request: Request,
+  clientIp: string,
 ): Promise<Response> => {
   const pathname = new URL(request.url).pathname;
   if (request.method === 'OPTIONS') {
@@ -328,11 +385,11 @@ const handleWatchtowerRequest = async (
   if (pathname === '/' || pathname === '/healthz' || pathname === '/api/tower/healthz') {
     return handleHealth(context);
   }
-  const publicResponse = await handlePublicTowerRoute(context, request, pathname);
+  const publicResponse = await handlePublicTowerRoute(context, request, pathname, clientIp);
   if (publicResponse) return publicResponse;
   const operatorResponse = await handleOperatorRoute(context, request, pathname);
   if (operatorResponse) return operatorResponse;
-  const pushResponse = await handlePushRoute(context, request, pathname);
+  const pushResponse = await handlePushRoute(context, request, pathname, clientIp);
   return pushResponse ?? new Response('Not found', {
     status: 404,
     headers: WATCHTOWER_CORS_HEADERS,
@@ -384,6 +441,11 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   const pushScheduler = pushStore
     ? startPushWatchSweep(pushStore, options, pushSender)
     : disabledIntervalSweep(0);
+  const rawRateLimit = options.maxWritesPerMinute;
+  const maxWritesPerMinute = rawRateLimit !== undefined && Number.isSafeInteger(rawRateLimit) && rawRateLimit > 0
+    ? rawRateLimit
+    : DEFAULT_MAX_WRITES_PER_MINUTE;
+  const writeRateLimiter = createWriteRateLimiter(maxWritesPerMinute, options.rateLimitLoopback === true);
   const context: StandaloneWatchtowerContext = {
     options,
     store,
@@ -394,6 +456,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     sweepLock,
     operatorApiEnabled,
     operatorToken,
+    writeRateLimiter,
   };
 
   const server = Bun.serve({
@@ -402,7 +465,10 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     // Bun enforces this before route code runs. Match the appointment envelope
     // limit so a valid configured recovery bundle is never rejected upstream.
     maxRequestBodySize: resolveAppointmentBodyLimit(store),
-    fetch: request => handleWatchtowerRequest(context, request),
+    fetch: (request, serverInstance) => {
+      const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
+      return handleWatchtowerRequest(context, request, remoteIp);
+    },
   });
 
   watchtowerLog.info('service.listen', {

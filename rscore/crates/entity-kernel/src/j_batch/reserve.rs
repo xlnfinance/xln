@@ -799,3 +799,97 @@ pub fn simulate_draft_batch_reserve_availability_with_control(
     }
     Ok(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::j_batch::{
+        EntityAmount, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve,
+    };
+
+    #[test]
+    fn first_control_collateral_deposit_allowed_until_external_control_circulates() {
+        let issuer = [0x12_u8; 32];
+        let counterparty = [0x22_u8; 32];
+        let mut treasury = [0_u8; 32];
+        treasury[12..].copy_from_slice(&[0xab_u8; 20]);
+        let reserves = BTreeMap::from([(7_u16, BigInt::from(9))]);
+
+        let mut r2c_batch = JBatch::default();
+        r2c_batch.reserve_to_collateral.push(ReserveToCollateral {
+            token_id: U256::from(7),
+            receiving_entity: issuer,
+            pairs: vec![EntityAmount {
+                entity: counterparty,
+                amount: U256::from(5),
+            }],
+        });
+
+        // Unlocked (before external C circulates): issuer's first C collateral deposit succeeds.
+        let unlocked =
+            simulate_draft_batch_reserve_availability(issuer, &reserves, &r2c_batch, None).unwrap();
+        assert!(unlocked.issues.is_empty());
+        assert_eq!(unlocked.reserves_by_token.get(&7), Some(&BigInt::from(4)));
+
+        // Locked (external C circulates): r2c, r2r, and non-treasury r2e fail; treasury r2e passes.
+        let locked = LockedOwnControl {
+            token_ids: BTreeSet::from([7_u16]),
+            treasury_entity_id: treasury,
+        };
+        let locked_r2c = simulate_draft_batch_reserve_availability_with_control(
+            issuer,
+            &reserves,
+            &r2c_batch,
+            None,
+            Some(&locked),
+        )
+        .unwrap();
+        assert_eq!(locked_r2c.issues.len(), 1);
+        assert_eq!(
+            locked_r2c.issues[0].op_type,
+            DraftBatchReserveOpType::ReserveToCollateral
+        );
+
+        let mut r2r_batch = JBatch::default();
+        r2r_batch.reserve_to_reserve.push(ReserveToReserve {
+            receiving_entity: counterparty,
+            token_id: U256::from(7),
+            amount: U256::from(5),
+        });
+        let locked_r2r = simulate_draft_batch_reserve_availability_with_control(
+            issuer,
+            &reserves,
+            &r2r_batch,
+            None,
+            Some(&locked),
+        )
+        .unwrap();
+        assert_eq!(locked_r2r.issues.len(), 1);
+        assert_eq!(
+            locked_r2r.issues[0].op_type,
+            DraftBatchReserveOpType::ReserveToReserve
+        );
+
+        let mut r2e_treasury = JBatch::default();
+        r2e_treasury
+            .reserve_to_external_token
+            .push(ReserveToExternalToken {
+                receiving_entity: treasury,
+                token_id: U256::from(7),
+                amount: U256::from(5),
+            });
+        let allowed_r2e = simulate_draft_batch_reserve_availability_with_control(
+            issuer,
+            &reserves,
+            &r2e_treasury,
+            None,
+            Some(&locked),
+        )
+        .unwrap();
+        assert!(allowed_r2e.issues.is_empty());
+        assert_eq!(
+            allowed_r2e.reserves_by_token.get(&7),
+            Some(&BigInt::from(4))
+        );
+    }
+}

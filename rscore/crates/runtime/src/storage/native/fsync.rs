@@ -9,6 +9,8 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusty_leveldb::env::{Env, FileLock, Logger, RandomAccess};
 use rusty_leveldb::{PosixDiskEnv, Result as LevelDbResult};
@@ -18,9 +20,25 @@ use super::NativeStorageError;
 /// `rusty-leveldb` 4.0.1 maps a synchronous write to `Write::flush`, but a
 /// plain `File::flush` is not an fsync. This Env makes every LevelDB flush a
 /// real `sync_all`, including WAL, SST and MANIFEST writers.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct DurableEnv {
     inner: PosixDiskEnv,
+    dir_dirty: Arc<AtomicBool>,
+}
+
+impl DurableEnv {
+    pub(super) fn new(dir_dirty: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: PosixDiskEnv::new(),
+            dir_dirty,
+        }
+    }
+}
+
+impl Default for DurableEnv {
+    fn default() -> Self {
+        Self::new(Arc::new(AtomicBool::new(true)))
+    }
 }
 
 struct DurableWriter(File);
@@ -51,11 +69,13 @@ impl Env for DurableEnv {
             .truncate(true)
             .write(true)
             .open(path)?;
+        self.dir_dirty.store(true, Ordering::Release);
         Ok(Box::new(DurableWriter(file)))
     }
 
     fn open_appendable_file(&self, path: &Path) -> LevelDbResult<Box<dyn Write>> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
+        self.dir_dirty.store(true, Ordering::Release);
         Ok(Box::new(DurableWriter(file)))
     }
 
@@ -72,20 +92,36 @@ impl Env for DurableEnv {
     }
 
     fn delete(&self, path: &Path) -> LevelDbResult<()> {
-        self.inner.delete(path)
+        let result = self.inner.delete(path);
+        if result.is_ok() {
+            self.dir_dirty.store(true, Ordering::Release);
+        }
+        result
     }
 
     fn mkdir(&self, path: &Path) -> LevelDbResult<()> {
-        self.inner.mkdir(path)
+        let result = self.inner.mkdir(path);
+        if result.is_ok() {
+            self.dir_dirty.store(true, Ordering::Release);
+        }
+        result
     }
 
     fn rmdir(&self, path: &Path) -> LevelDbResult<()> {
-        self.inner.rmdir(path)
+        let result = self.inner.rmdir(path);
+        if result.is_ok() {
+            self.dir_dirty.store(true, Ordering::Release);
+        }
+        result
     }
 
     fn rename(&self, old: &Path, new: &Path) -> LevelDbResult<()> {
         sync_file(old)?;
-        self.inner.rename(old, new)
+        let result = self.inner.rename(old, new);
+        if result.is_ok() {
+            self.dir_dirty.store(true, Ordering::Release);
+        }
+        result
     }
 
     fn lock(&self, path: &Path) -> LevelDbResult<FileLock> {
@@ -117,4 +153,54 @@ pub(super) fn sync_database_directory(path: &Path) -> Result<(), NativeStorageEr
 
 fn sync_file(path: &Path) -> LevelDbResult<()> {
     Ok(OpenOptions::new().read(true).open(path)?.sync_all()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_dirty_tracks_only_directory_entry_mutations() {
+        let dir =
+            std::env::temp_dir().join(format!("xln-rscore-durable-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+
+        let dirty = Arc::new(AtomicBool::new(true));
+        let env = DurableEnv::new(Arc::clone(&dirty));
+        assert!(dirty.swap(false, Ordering::AcqRel));
+
+        let file_a = dir.join("wal.log");
+        let mut writer = env.open_writable_file(&file_a).expect("open writable");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+        writer.write_all(b"frame-1").expect("write frame 1");
+        writer.flush().expect("flush frame 1");
+        assert!(!dirty.load(Ordering::Acquire));
+        writer.write_all(b"frame-2").expect("write frame 2");
+        writer.flush().expect("flush frame 2");
+        assert!(!dirty.load(Ordering::Acquire));
+        drop(writer);
+
+        let mut appender = env.open_appendable_file(&file_a).expect("open appendable");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+        appender.write_all(b"frame-3").expect("append frame 3");
+        appender.flush().expect("flush frame 3");
+        assert!(!dirty.load(Ordering::Acquire));
+        drop(appender);
+
+        let file_b = dir.join("wal-renamed.log");
+        env.rename(&file_a, &file_b).expect("rename file");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+
+        env.delete(&file_b).expect("delete file");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+
+        let sub = dir.join("nested");
+        env.mkdir(&sub).expect("mkdir");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+        env.rmdir(&sub).expect("rmdir");
+        assert!(dirty.swap(false, Ordering::AcqRel));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

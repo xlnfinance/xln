@@ -769,7 +769,7 @@ const createMarketMakerHttpHandler =
       const url = new URL(request.url);
       const pathname = url.pathname;
       const operatorAuthorized = isLocalOperatorRequest(request, resolveSocketPeerAddress(server, request));
-      if (request.headers.get('upgrade') === 'websocket' && pathname === '/rpc') {
+      if (request.headers.get('upgrade')?.toLowerCase() === 'websocket' && pathname === '/rpc') {
         if (server.upgrade(request, { data: { type: 'rpc' } })) return;
         return new Response('WebSocket upgrade failed', { status: 400 });
       }

@@ -9,9 +9,7 @@ import { assertJBatchWithinContractLimits } from '../../../jurisdiction/machine/
 import { createStructuredLogger } from '../../../support/logger';
 
 const hydrationLog = createStructuredLogger('storage.hydration');
-import {
-  withDefinedProperty,
-} from './entity-core-boundary';
+import { withDefinedProperty } from './entity-core-boundary';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import {
@@ -104,11 +102,7 @@ export const hydrateAccountDocFromStorage = (
     ...doc.state,
     deltas: persistentAccountMap('deltas', doc.state.deltas, previous?.state.deltas),
     locks: persistentAccountMap('locks', doc.state.locks, previous?.state.locks),
-    swapOffers: persistentAccountMap(
-      'swapOffers',
-      doc.state.swapOffers,
-      previous?.state.swapOffers,
-    ),
+    swapOffers: persistentAccountMap('swapOffers', doc.state.swapOffers, previous?.state.swapOffers),
     ...(doc.state.pulls ? { pulls: persistentAccountMap('pulls', doc.state.pulls, previous?.state.pulls) } : {}),
     ...(doc.state.subcontracts
       ? { subcontracts: persistentAccountMap(

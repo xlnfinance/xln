@@ -7,6 +7,7 @@ import { readDestination, xlnLoginMessage, type XlnDestination, type XlnLoginReq
 
 const REQUEST_SECONDS = 180;
 const MAX_CODE_ATTEMPTS = 5;
+const MAX_PENDING_LOGINS = 2_048;
 const randomId = (): string => randomBytes(32).toString('hex');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -134,6 +135,10 @@ export class XlnLogin {
       if (this.store.destinationApproved(userId, destination)) return reply({ approved: true });
     }
     this.cancelPending(req);
+    if (this.logins.size >= MAX_PENDING_LOGINS) {
+      const oldest = this.logins.keys().next().value;
+      if (oldest !== undefined) this.logins.delete(oldest);
+    }
     const id = randomId();
     const browser = randomId();
     const expiresAt = Date.now() + REQUEST_SECONDS * 1000;

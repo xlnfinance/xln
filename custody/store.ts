@@ -124,6 +124,18 @@ function xlnAsset(tokenId: number) {
 /** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
 export const CUSTODY_SCHEMA_VERSION = 5;
 
+export function parseReserveCutoverHeight(rawValue: string | null | undefined): number | null {
+  if (rawValue === null || rawValue === undefined) return null;
+  if (!POSITIVE_INT_PATTERN.test(rawValue)) {
+    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${rawValue}`);
+  }
+  const parsed = Number(rawValue);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${rawValue}`);
+  }
+  return parsed;
+}
+
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
@@ -504,23 +516,15 @@ export class CustodyStore {
     return readAvailable(this.db, userId, tokenId);
   }
 
-  private readReserveCutoverHeight(): number | null {
+  getReserveCutoverHeight(): number | null {
     const row = this.db
       .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key = ?1')
       .get('reserve_cutover_j_height');
-    if (!row) return null;
-    if (!POSITIVE_INT_PATTERN.test(row.value)) {
-      throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
-    }
-    const parsed = Number(row.value);
-    if (!Number.isSafeInteger(parsed) || parsed < 1) {
-      throw new Error(`CUSTODY_RESERVE_CUTOVER_INVALID:${row.value}`);
-    }
-    return parsed;
+    return parseReserveCutoverHeight(row?.value);
   }
 
   private claimTaggedPendingInTxn(targetUserId?: string): number {
-    const cutover = this.readReserveCutoverHeight();
+    const cutover = this.getReserveCutoverHeight();
     if (this.requireReserveCutover && cutover === null) return 0;
     const rows =
       cutover !== null
@@ -559,36 +563,23 @@ export class CustodyStore {
   }
 
   private creditWaitingInTxn(): void {
-    const cutover = this.readReserveCutoverHeight();
+    const cutover = this.getReserveCutoverHeight();
+    const reserveClause =
+      cutover !== null
+        ? 'AND (reserve_transfer IS NULL OR frame_height > ?)'
+        : this.requireReserveCutover
+          ? 'AND reserve_transfer IS NULL'
+          : '';
+    const sql = `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+      AND (length(amount_minor), amount_minor) >= (?, ?)
+      ${reserveClause}
+      RETURNING user_id, amount_minor`;
     for (const asset of XLN_ASSETS) {
       const floor = depositFloor(this.db, asset)?.toString();
       if (floor === undefined) continue;
-      const open =
-        cutover !== null
-          ? this.db
-              .query<{ user_id: string; amount_minor: string }, [number, number, string, number]>(
-                `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
-                  AND (length(amount_minor), amount_minor) >= (?, ?)
-                  AND (reserve_transfer IS NULL OR frame_height > ?)
-                  RETURNING user_id, amount_minor`,
-              )
-              .all(asset.tokenId, floor.length, floor, cutover)
-          : this.requireReserveCutover
-            ? this.db
-                .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
-                  `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
-                    AND (length(amount_minor), amount_minor) >= (?, ?)
-                    AND reserve_transfer IS NULL
-                    RETURNING user_id, amount_minor`,
-                )
-                .all(asset.tokenId, floor.length, floor)
-            : this.db
-                .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
-                  `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
-                    AND (length(amount_minor), amount_minor) >= (?, ?)
-                    RETURNING user_id, amount_minor`,
-                )
-                .all(asset.tokenId, floor.length, floor);
+      const params: (number | string)[] = [asset.tokenId, floor.length, floor];
+      if (cutover !== null) params.push(cutover);
+      const open = this.db.query<{ user_id: string; amount_minor: string }, (number | string)[]>(sql).all(...params);
       for (const row of open) {
         this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
         this.scheduleDepositWake(row.user_id);
@@ -659,7 +650,7 @@ export class CustodyStore {
           }
         }
         if (target.reserve_transfer !== null) {
-          const cutover = this.readReserveCutoverHeight();
+          const cutover = this.getReserveCutoverHeight();
           if (
             (this.requireReserveCutover && cutover === null) ||
             (cutover !== null && (target.frame_height === null || target.frame_height <= cutover))
@@ -1262,8 +1253,12 @@ export class CustodyStore {
   getStateNumber(key: string, defaultValue = 0): number {
     const row = this.db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key = ?1').get(key);
     if (!row) return defaultValue;
-    const parsed = Number(row.value);
-    return Number.isFinite(parsed) ? parsed : defaultValue;
+    const raw = row.value.trim();
+    const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new Error(`CUSTODY_STATE_NUMBER_CORRUPT:${key}`);
+    }
+    return parsed;
   }
 
   setStateNumber(key: string, value: number): void {

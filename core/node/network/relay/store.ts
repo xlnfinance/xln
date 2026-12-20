@@ -50,6 +50,8 @@ type RelayClient = {
   ws: RelaySocketLike;
   runtimeId: string;
   lastSeen: number;
+  /** Reverse index of this session's outgoing peer_ready requests. */
+  waitingFor?: Set<string>;
   /** Consecutive forwardToRemoteRuntime sends that landed in Bun's backpressure
    *  queue (send() returned -1) while this socket still reported open. A
    *  queued send is not a delivery failure — retrying the same envelope risks
@@ -660,13 +662,25 @@ export const getProfileBatchPage = (
 // Client registry
 // ---------------------------------------------------------------------------
 
+export const unregisterClient = (store: RelayStore, key: string, ws: RelaySocketLike): boolean => {
+  const client = store.clients.get(key);
+  if (client?.ws !== ws) return false;
+  for (const target of client.waitingFor ?? []) {
+    const senders = store.missedRelayTargets.get(target);
+    if (senders?.delete(key) && !senders.size) store.missedRelayTargets.delete(target);
+  }
+  store.clients.delete(key);
+  return true;
+};
+
 export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySocketLike): boolean => {
   const key = normalizeRuntimeKey(runtimeId);
   if (!key) return false;
   const existing = store.clients.get(key);
-  if (existing && existing.ws !== ws) {
+  if (existing?.ws === ws) return true;
+  if (existing) {
     if (!isRelaySocketOpen(existing.ws)) {
-      store.clients.delete(key);
+      unregisterClient(store, key, existing.ws);
     } else {
       pushDebugEvent(store, {
         event: 'ws_duplicate_runtime_rejected',

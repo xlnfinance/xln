@@ -44,7 +44,7 @@ export const createHubHttpAdmission = (underPressure: () => boolean) => {
     if (!local && verifyAdmin && !authAttempts.admit(ip, now)) return busy();
     const operatorAuthorized = local || (verifyAdmin?.() ?? false);
     const budget = operatorAuthorized ? operatorBudget : publicBudget;
-    const upgrade = request.headers.get('upgrade') === 'websocket';
+    const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const direct = upgrade && url.pathname === '/ws';
     const rpc = upgrade && url.pathname === '/rpc';
     const health = url.pathname === '/api/health' && (request.method === 'GET' || request.method === 'HEAD');

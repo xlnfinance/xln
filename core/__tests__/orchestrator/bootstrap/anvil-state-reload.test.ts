@@ -221,12 +221,19 @@ test('a chain with its own mnemonic gives the public test accounts nothing and l
       await Bun.sleep(50);
     }
     const ownAccount = HDNodeWallet.fromPhrase(own.mnemonic!.phrase, undefined, "m/44'/60'/0'/0/0").address;
+    const ownLastAccount = HDNodeWallet.fromPhrase(own.mnemonic!.phrase, undefined, "m/44'/60'/0'/0/9").address;
+    expect(await rpcCall(rpcUrl, 'eth_accounts')).toEqual([]);
+    const anvilCmd = spawnSync('ps', ['-p', String(child.pid), '-o', 'command='], { encoding: 'utf8' }).stdout;
+    expect(anvilCmd).not.toContain('--mnemonic');
+    expect(anvilCmd).not.toContain(own.mnemonic!.phrase);
     expect(await rpcCall(rpcUrl, 'eth_getBalance', [STACK_DEPLOYER, 'latest'])).toBe('0x0');
     expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownAccount, 'latest'])))).toBeGreaterThan(0n);
+    expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownLastAccount, 'latest'])))).toBeGreaterThan(0n);
     // The orchestrator empties the chain before it deploys the contracts; the keys must survive that.
     await rpcCall(rpcUrl, 'anvil_reset');
     expect(await rpcCall(rpcUrl, 'eth_getBalance', [STACK_DEPLOYER, 'latest'])).toBe('0x0');
     expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownAccount, 'latest'])))).toBeGreaterThan(0n);
+    expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownLastAccount, 'latest'])))).toBeGreaterThan(0n);
     const listeners = spawnSync('sh', [join(REPO_ROOT, 'scripts/lib/lsof.sh'), '-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout;
     expect(listeners).toContain(`127.0.0.1:${port}`);
     expect(listeners).not.toContain(`*:${port}`);

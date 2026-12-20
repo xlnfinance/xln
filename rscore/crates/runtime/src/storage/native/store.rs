@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rusty_leveldb::{DB, LdbIterator, Options, WriteBatch};
@@ -32,6 +34,7 @@ pub struct NativeRuntimeStore {
     config: NativeStorageConfig,
     pub(super) head: StorageHead,
     pub(super) poisoned: bool,
+    dir_dirty: Arc<AtomicBool>,
     /// RAM mirror of the logical checkpoint path-node rows. Derived state:
     /// populated lazily from `path_node_rows` and advanced by exactly the
     /// `node_changes` that `persist_frame` makes durable, so cadence reads
@@ -67,8 +70,9 @@ impl NativeRuntimeStore {
             return Err(NativeStorageError::CheckpointPeriod);
         }
         let path = path.as_ref().to_path_buf();
+        let dir_dirty = Arc::new(AtomicBool::new(true));
         let env: Box<dyn rusty_leveldb::env::Env> = if config.durable_fsync {
-            Box::new(DurableEnv::default())
+            Box::new(DurableEnv::new(Arc::clone(&dir_dirty)))
         } else {
             Box::new(rusty_leveldb::PosixDiskEnv::new())
         };
@@ -93,6 +97,7 @@ impl NativeRuntimeStore {
             config,
             head,
             poisoned: false,
+            dir_dirty,
             checkpoint_path_nodes: None,
             runtime_machine_keys: None,
         })
@@ -411,16 +416,18 @@ impl NativeRuntimeStore {
             return Err(NativeStorageError::Database(error.to_string()));
         }
         let db_write_sync = elapsed(write_started);
-        let directory_sync = if self.config.durable_fsync {
-            let directory_started = profile.then(Instant::now);
-            if let Err(error) = sync_database_directory(&self.path) {
-                self.poisoned = true;
-                return Err(error);
-            }
-            elapsed(directory_started)
-        } else {
-            Duration::ZERO
-        };
+        let directory_sync =
+            if self.config.durable_fsync && self.dir_dirty.swap(false, Ordering::AcqRel) {
+                let directory_started = profile.then(Instant::now);
+                if let Err(error) = sync_database_directory(&self.path) {
+                    self.dir_dirty.store(true, Ordering::Release);
+                    self.poisoned = true;
+                    return Err(error);
+                }
+                elapsed(directory_started)
+            } else {
+                Duration::ZERO
+            };
         let post_commit_started = profile.then(Instant::now);
         match prepared.frame.checkpoint.as_mut() {
             Some(checkpoint) if checkpoint.full => {

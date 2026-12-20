@@ -178,3 +178,89 @@ test('openWalletSession notifies sessionLogoutListeners for evicted tokens and a
     store.close();
   }
 });
+
+test('ReserveDepositOutbox.flush bounds hanging HTTP body reads and keeps entries retryable', async () => {
+  const { ReserveDepositOutbox } = await import('./outbox');
+  const { computeBatchHankoHash } = await import('../../core/jurisdiction/machine/batch');
+  const outbox = new ReserveDepositOutbox(':memory:');
+  try {
+    const depository = '0x1111111111111111111111111111111111111111';
+    const payer = '0x' + '22'.repeat(32);
+    const encodedBatch = '0x01';
+    const batchHash = computeBatchHankoHash(31337n, depository, payer, encodedBatch, 1n);
+    const key = outbox.enqueue({
+      chainId: 31337,
+      depository,
+      payer,
+      nonce: 1n,
+      batchHash,
+      txHash: '0x' + '44'.repeat(32),
+      blockNumber: 10,
+      encodedBatch,
+      tag: { description: 'uid:user-1', hanko: '0x02' },
+    });
+    const hangingFetch: typeof fetch = Object.assign(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => {
+              controller.error(new DOMException('Aborted', 'AbortError'));
+            });
+          },
+        });
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+      fetch,
+    );
+    const result = await outbox.flush('http://127.0.0.1:9', {
+      tipHeight: 400,
+      tipConfirmedFinalized: true,
+      chainId: 31337,
+      depository,
+      httpTimeoutMs: 40,
+      fetchImpl: hangingFetch,
+      rpcSend: async method => {
+        if (method === 'eth_getTransactionReceipt') {
+          const { Depository__factory } = await import(
+            '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory'
+          );
+          const topic0 = Depository__factory.createInterface().getEvent('HankoBatchProcessed').topicHash;
+          return {
+            blockNumber: '0xa',
+            logs: [
+              {
+                address: depository,
+                topics: [topic0, payer, batchHash],
+                data: '0x' + '00'.repeat(31) + '01',
+              },
+            ],
+          };
+        }
+        return null;
+      },
+    });
+    expect(result.delivered).toBe(0);
+    expect(result.failed).toBe(1);
+    const pending = outbox.pending();
+    expect(pending.length).toBe(1);
+    expect(pending[0]?.eventKey).toBe(key);
+    expect(pending[0]?.attempts).toBe(1);
+  } finally {
+    outbox.close();
+  }
+});
+
+test('getStateNumber fails closed on corrupt persisted cursor values', () => {
+  const store = new CustodyStore(':memory:');
+  try {
+    expect(store.getStateNumber('reserve_j_height', 0)).toBe(0);
+    store.setStateNumber('reserve_j_height', 42);
+    expect(store.getStateNumber('reserve_j_height', 0)).toBe(42);
+    for (const bad of ['not-a-number', '-1', '1.5', '']) {
+      store.db.run("INSERT OR REPLACE INTO service_state (key, value) VALUES ('reserve_j_height', ?)", [bad]);
+      expect(() => store.getStateNumber('reserve_j_height', 0)).toThrow('CUSTODY_STATE_NUMBER_CORRUPT:reserve_j_height');
+    }
+  } finally {
+    store.close();
+  }
+});

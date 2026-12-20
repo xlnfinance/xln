@@ -248,6 +248,7 @@ const json = (body: unknown, init?: ResponseInit): Response => {
   const headers = new Headers(init?.headers || {});
   headers.set('Content-Type', 'application/json');
   headers.set('Cache-Control', 'no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
   return new Response(serializeTaggedJson(body), { ...init, headers });
 };
 
@@ -255,6 +256,7 @@ const html = (content: Bun.BunFile): Response => {
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set(
@@ -274,6 +276,7 @@ const svg = (content: string): Response => {
     headers: {
       'Content-Type': 'image/svg+xml; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 };
@@ -759,6 +762,15 @@ const admitReserveProof = createSessionCreationLimiter({
   globalLimit: 600,
   maxTrackedClients: 20_000,
 });
+const admitQr = createSessionCreationLimiter({
+  windowMs: 10_000,
+  perClientLimit: 60,
+  globalLimit: 600,
+  maxTrackedClients: 20_000,
+});
+const QR_CACHE_LIMIT = 256;
+const qrSvgCache = new Map<string, string>();
+const inFlightWithdrawals = new Map<string, Promise<void>>();
 const networkTimer = config.enabled.length && !simulation ? setInterval(syncNative, 2500) : null;
 if (networkTimer) void syncNative();
 
@@ -790,6 +802,9 @@ function replayResult(existing: WithdrawalRecord, token: (typeof XLN_ASSETS)[num
 
 async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: boolean) {
   if (simulation) return json({ error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
+  let releaseWithdrawal: () => void = () => {};
+  let withdrawalGate: Promise<void> | null = null;
+  let withdrawalId = '';
   try {
     const body = (await req.json()) as {
       targetEntityId?: string;
@@ -808,7 +823,18 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     const tokenId = token.tokenId;
     const amountMinor = atoms(body.amount, token);
 
-    const withdrawalId = quoteOnly ? '' : 'wd_' + requestId(session.userId, body.clientId);
+    withdrawalId = quoteOnly ? '' : 'wd_' + requestId(session.userId, body.clientId);
+    if (withdrawalId) {
+      while (true) {
+        const active = inFlightWithdrawals.get(withdrawalId);
+        if (!active) break;
+        await active;
+      }
+      withdrawalGate = new Promise<void>(resolve => {
+        releaseWithdrawal = resolve;
+      });
+      inFlightWithdrawals.set(withdrawalId, withdrawalGate);
+    }
     const replay = () => {
       const existing = withdrawalId ? store.getWithdrawalById(withdrawalId) : null;
       if (!existing) return null;
@@ -891,7 +917,11 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
 
     try {
       const queued = await submitWithdrawal(withdrawal);
-      if (!queued) return replay()!;
+      if (!queued) {
+        const replayed = replay();
+        if (replayed) return replayed;
+        throw new Error('WITHDRAWAL_STATE_MISSING');
+      }
       return json(
         {
           ok: true,
@@ -907,10 +937,16 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
         undefined,
       );
     } catch (error) {
-      if (store.getWithdrawalById(withdrawalId)?.status !== 'submitting') return replay()!;
+      if (store.getWithdrawalById(withdrawalId)?.status !== 'submitting') {
+        const replayed = replay();
+        if (replayed) return replayed;
+      }
       const terminal = isTerminalSubmissionRejection(error);
       if (terminal) {
-        if (!recordTerminalSubmissionRejection(withdrawalId, error)) return replay()!;
+        if (!recordTerminalSubmissionRejection(withdrawalId, error)) {
+          const replayed = replay();
+          if (replayed) return replayed;
+        }
       } else {
         scheduleSubmittingResume(1_000);
       }
@@ -927,6 +963,11 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     }
   } catch (error) {
     return json({ ok: false, error: publicMessage(error) }, { status: 400 });
+  } finally {
+    if (withdrawalId && withdrawalGate && inFlightWithdrawals.get(withdrawalId) === withdrawalGate) {
+      inFlightWithdrawals.delete(withdrawalId);
+    }
+    releaseWithdrawal();
   }
 }
 
@@ -992,17 +1033,28 @@ const server = Bun.serve({
     const directAddress = bunServer.requestIP(req)?.address ?? '';
     const clientId = resolveCustodySessionClientId(req, directAddress);
 
+    const isReserveDepositPost = req.method === 'POST' && pathname === '/api/reserve-deposit';
+    const login = loginService(url, directAddress);
+    if (!login) return json({ error: 'BRIDGE_ORIGIN_UNAVAILABLE' }, { status: 403 });
+
+    if (isReserveDepositPost) {
+      if (simulation) return json({ ok: false, error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
+      if (!admitReserveProof(clientId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
+      if (req.headers.get('cookie')) {
+        const unsafe = rejectUnsafeCustodyMutation(req, login.origin);
+        if (unsafe) return json({ ok: false, error: unsafe.code }, { status: unsafe.status });
+      } else if (req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        return json({ ok: false, error: 'CUSTODY_JSON_REQUIRED' }, { status: 415 });
+      }
+    }
+
     const bounded = await enforceBodyLimit(
       req,
-      req.method === 'POST' && pathname === '/api/reserve-deposit'
-        ? RESERVE_PROOF_MAX_BODY_BYTES
-        : ORDINARY_MAX_BODY_BYTES,
+      isReserveDepositPost ? RESERVE_PROOF_MAX_BODY_BYTES : ORDINARY_MAX_BODY_BYTES,
     );
     if (bounded instanceof Response) return bounded;
     req = bounded;
 
-    const login = loginService(url, directAddress);
-    if (!login) return json({ error: 'BRIDGE_ORIGIN_UNAVAILABLE' }, { status: 403 });
     const authResponse = await login.handle(req, clientId);
     if (authResponse) return authResponse;
 
@@ -1042,9 +1094,19 @@ const server = Bun.serve({
     }
 
     if (pathname === '/api/qr') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return json({ ok: false, error: 'METHOD_NOT_ALLOWED' }, { status: 405 });
+      }
+      if (!admitQr(clientId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
       const data = String(url.searchParams.get('data') || '').trim();
       if (!data || data.length > MAX_QR_LENGTH) {
         return json({ ok: false, error: 'INVALID_QR_DATA' }, { status: 400 });
+      }
+      const cached = qrSvgCache.get(data);
+      if (cached !== undefined) {
+        qrSvgCache.delete(data);
+        qrSvgCache.set(data, cached);
+        return svg(cached);
       }
       try {
         const markup = await QRCode.toString(data, {
@@ -1057,6 +1119,11 @@ const server = Bun.serve({
             light: '#ffffff',
           },
         });
+        if (qrSvgCache.size >= QR_CACHE_LIMIT) {
+          const oldest = qrSvgCache.keys().next().value;
+          if (oldest !== undefined) qrSvgCache.delete(oldest);
+        }
+        qrSvgCache.set(data, markup);
         return svg(markup);
       } catch (error) {
         return rejected(error);
@@ -1090,15 +1157,7 @@ const server = Bun.serve({
       }
     }
 
-    if (req.method === 'POST' && pathname === '/api/reserve-deposit') {
-      if (simulation) return json({ ok: false, error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
-      if (!admitReserveProof(clientId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
-      if (req.headers.get('cookie')) {
-        const unsafe = rejectUnsafeCustodyMutation(req, login.origin);
-        if (unsafe) return json({ ok: false, error: unsafe.code }, { status: unsafe.status });
-      } else if (req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-        return json({ ok: false, error: 'CUSTODY_JSON_REQUIRED' }, { status: 415 });
-      }
+    if (isReserveDepositPost) {
       try {
         const payload: unknown = await req.json();
         const resolveObs = async (payer?: string) => {

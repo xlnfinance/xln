@@ -18,6 +18,7 @@ import type { HankoReceiptEvidence } from './receipt';
 
 const HANKO_BATCH_TOPIC = Depository__factory.createInterface().getEvent('HankoBatchProcessed').topicHash.toLowerCase();
 const MAX_PROOF_DESCENDANTS = 256;
+const DEFAULT_OUTBOX_HTTP_TIMEOUT_MS = 15_000;
 const PERMANENT_OUTBOX_ERRORS = [
   'CUSTODY_RESERVE_BEFORE_CUTOVER',
   'CUSTODY_RESERVE_ALREADY_ASSIGNED',
@@ -53,7 +54,41 @@ type SendReserveTagOptions = {
   depository?: string;
   entry?: EnqueueReserveOutboxInput;
   fetchImpl?: typeof fetch;
+  httpTimeoutMs?: number;
 };
+
+async function fetchJsonBounded(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<{ status: number; ok: boolean; body: Record<string, unknown> | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const raw = await response.text();
+    let body: Record<string, unknown> | null = null;
+    if (raw.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        }
+      } catch {
+        body = null;
+      }
+    }
+    return { status: response.status, ok: response.ok, body };
+  } catch (error) {
+    if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+      throw new Error(`CUSTODY_OUTBOX_HTTP_TIMEOUT:${timeoutMs}`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const compactBlockHeader = (raw: Record<string, unknown>): Record<string, unknown> => {
   const { transactions: _t, uncles: _u, withdrawals: _w, ...compact } = raw;
@@ -274,9 +309,11 @@ export class ReserveDepositOutbox {
       depository?: string;
       rpcSend: RpcSend;
       fetchImpl?: typeof fetch;
+      httpTimeoutMs?: number;
     },
   ): Promise<{ delivered: number; failed: number }> {
     const post = opts.fetchImpl ?? fetch;
+    const httpTimeoutMs = opts.httpTimeoutMs ?? DEFAULT_OUTBOX_HTTP_TIMEOUT_MS;
     const tipConfirmedFinalized = opts.tipConfirmedFinalized === true;
     const filterChainId = opts.chainId;
     const filterDepository = opts.depository?.toLowerCase();
@@ -323,16 +360,21 @@ export class ReserveDepositOutbox {
               // the receipt: attempt late attribution via { eventKey, tag }. Custody
               // accepts only transfers it already recorded; unknown keys stay retryable
               // and never trigger terminal expiry during prunedDomainProbe.
-              let lateRes: Response;
+              let lateRes: { status: number; ok: boolean; body: Record<string, unknown> | null };
               try {
-                lateRes = await post(endpoint, {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({
-                    eventKey: entry.eventKey,
-                    tag: entry.tag,
-                  }),
-                });
+                lateRes = await fetchJsonBounded(
+                  post,
+                  endpoint,
+                  {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({
+                      eventKey: entry.eventKey,
+                      tag: entry.tag,
+                    }),
+                  },
+                  httpTimeoutMs,
+                );
               } catch (postError) {
                 if (prunedDomainProbe) {
                   const msg = postError instanceof Error ? postError.message : String(postError);
@@ -340,8 +382,8 @@ export class ReserveDepositOutbox {
                 }
                 throw postError;
               }
-              const body = (await lateRes.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
-              if (lateRes.status === 200 && body?.ok === true) {
+              const body = lateRes.body;
+              if (lateRes.status === 200 && body?.['ok'] === true) {
                 const updated = this.db.run(
                   'UPDATE reserve_outbox SET delivered_at = ?, last_error = NULL, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
                   [Date.now(), entry.eventKey],
@@ -349,8 +391,8 @@ export class ReserveDepositOutbox {
                 if (Number(updated.changes) === 1) delivered += 1;
                 continue;
               }
-              const errMsg = typeof body?.error === 'string'
-                ? body.error
+              const errMsg = typeof body?.['error'] === 'string'
+                ? body['error']
                 : `HTTP_${lateRes.status}:${lateRes.status === 200 ? 'DELIVERY_REJECTED' : 'DELIVERY_FAILED'}`;
               if (
                 confirmedPastWindow &&
@@ -425,14 +467,19 @@ export class ReserveDepositOutbox {
             { payer: entry.payer, batchHash: entry.batchHash, nonce: entry.nonce },
           );
         }
-        const response = await post(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ evidence, encodedBatch: entry.encodedBatch, tag: entry.tag }),
-        });
-        const body = (await response.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
-        if (response.status !== 200 || body?.ok !== true) {
-          const message = `HTTP_${response.status}:${String(body?.error ?? 'DELIVERY_REJECTED')}`;
+        const response = await fetchJsonBounded(
+          post,
+          endpoint,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ evidence, encodedBatch: entry.encodedBatch, tag: entry.tag }),
+          },
+          httpTimeoutMs,
+        );
+        const body = response.body;
+        if (response.status !== 200 || body?.['ok'] !== true) {
+          const message = `HTTP_${response.status}:${String(body?.['error'] ?? 'DELIVERY_REJECTED')}`;
           if (isPermanentRejection(response.status, message)) {
             const updated = this.db.run(
               'UPDATE reserve_outbox SET failed_at = ?, last_error = ?, attempts = attempts + 1 WHERE event_key = ? AND delivered_at IS NULL AND failed_at IS NULL',
@@ -466,12 +513,13 @@ type CustodyFinalizedAnchor = { height: number; chainId: number | null; deposito
 async function probeCustodyFinalizedAnchor(
   custodyBaseUrl: string,
   fetchImpl: typeof fetch,
+  httpTimeoutMs: number,
 ): Promise<CustodyFinalizedAnchor | null> {
   const healthUrl = `${custodyBaseUrl.replace(/\/+$/, '')}/api/health`;
   try {
-    const response = await fetchImpl(healthUrl, { method: 'GET' });
+    const response = await fetchJsonBounded(fetchImpl, healthUrl, { method: 'GET' }, httpTimeoutMs);
     if (!response.ok) return null;
-    const body = (await response.json().catch(() => null)) as {
+    const body = response.body as {
       custody?: { lastFinalizedJHeight?: unknown; chainId?: unknown; depository?: unknown };
     } | null;
     const height = body?.custody?.lastFinalizedJHeight;
@@ -517,7 +565,8 @@ export async function enqueueAndFlushReserveTag(options: SendReserveTagOptions):
       throw new Error('CUSTODY_OUTBOX_DOMAIN_REQUIRED');
     }
     const fetchImpl = options.fetchImpl ?? fetch;
-    const custodyAnchor = await probeCustodyFinalizedAnchor(options.custodyUrl, fetchImpl);
+    const httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_OUTBOX_HTTP_TIMEOUT_MS;
+    const custodyAnchor = await probeCustodyFinalizedAnchor(options.custodyUrl, fetchImpl, httpTimeoutMs);
     if (
       custodyAnchor !== null &&
       custodyAnchor.chainId !== null &&
@@ -577,6 +626,7 @@ export async function enqueueAndFlushReserveTag(options: SendReserveTagOptions):
       ...(filterDepository !== undefined ? { depository: filterDepository } : {}),
       rpcSend: options.rpcSend,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.httpTimeoutMs !== undefined ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
     });
     return { eventKey, delivered, failed, pendingCount: outbox.pending().length };
   } finally {

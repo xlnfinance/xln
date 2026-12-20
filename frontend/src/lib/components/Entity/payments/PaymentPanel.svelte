@@ -33,6 +33,8 @@
   } from '../payment-routing';
   import {
     emptyPaymentPanelView,
+    evaluatePaymentLinkJurisdiction,
+    FOREIGN_PAYMENT_LINK_ERROR,
     paymentRecipientProfiles,
     type PaymentPanelView,
     type PaymentReplicaView,
@@ -61,6 +63,7 @@
   let invoiceError = '';
   let invoiceLocked = false;
   let importedInvoiceIntent: ParsedXlnInvoice | null = null;
+  let heldInvoice: { raw: string; source: 'url' | 'input' | 'scan' } | null = null;
   let preInvoiceState: { amount: string; tokenId: number; description: string } | null = null;
   let pendingAutoRouteKey = '';
   let completedAutoRouteKey = '';
@@ -174,12 +177,51 @@
     return routePart.trim().toLowerCase() || null;
   }
 
+  function ingestParsedInvoice(
+    parsed: ParsedXlnInvoice,
+    rawInput: string,
+    source: 'url' | 'input' | 'scan',
+  ): boolean {
+    const verdict = evaluatePaymentLinkJurisdiction(parsed, paymentView);
+    if (verdict === 'hold') {
+      heldInvoice = { raw: rawInput, source };
+      invoiceValue = rawInput;
+      invoiceError = '';
+      scannerError = '';
+      return true;
+    }
+    if (verdict === 'reject') {
+      heldInvoice = null;
+      discardImportedInvoiceIntent();
+      targetEntityId = '';
+      invoiceError = FOREIGN_PAYMENT_LINK_ERROR;
+      if (source === 'scan') scannerError = FOREIGN_PAYMENT_LINK_ERROR;
+      return false;
+    }
+    heldInvoice = null;
+    applyInvoiceIntent(parsed);
+    return true;
+  }
+
+  $: if (heldInvoice && paymentView.viewFrameLoaded) {
+    const pending = heldInvoice;
+    heldInvoice = null;
+    try {
+      ingestParsedInvoice(parseXlnInvoice(pending.raw), pending.raw, pending.source);
+    } catch (error) {
+      discardImportedInvoiceIntent();
+      invoiceError = error instanceof Error ? error.message : String(error);
+      if (pending.source === 'scan') scannerError = invoiceError;
+      targetEntityId = '';
+    }
+  }
+
   function applyPaymentPrefillFromURL() {
     const hashRoute = getURLHashRoute();
     if (!hashRoute?.startsWith('pay/')) return;
     try {
       const parsed = parseXlnInvoice(window.location.href);
-      applyInvoiceIntent(parsed);
+      ingestParsedInvoice(parsed, window.location.href, 'url');
     } catch (error) {
       invoiceError = error instanceof Error ? error.message : String(error);
     }
@@ -221,6 +263,7 @@
       description = preInvoiceState.description;
     }
     importedInvoiceIntent = null;
+    heldInvoice = null;
     preInvoiceState = null;
     invoiceLocked = false;
     invoiceError = '';
@@ -262,6 +305,7 @@
       description = preInvoiceState.description;
     }
     importedInvoiceIntent = null;
+    heldInvoice = null;
     preInvoiceState = null;
     invoiceLocked = false;
     descriptionLocked = false;
@@ -293,8 +337,9 @@
     }
     try {
       const parsed = parseXlnInvoice(trimmed);
-      applyInvoiceIntent(parsed);
+      ingestParsedInvoice(parsed, trimmed, 'input');
     } catch (error) {
+      heldInvoice = null;
       discardImportedInvoiceIntent();
       invoiceError = error instanceof Error ? error.message : String(error);
       targetEntityId = '';
@@ -605,9 +650,10 @@
         if (raw) {
           try {
             const parsed = parseXlnInvoice(raw);
-            applyInvoiceIntent(parsed);
-            stopInvoiceScanner();
-            return;
+            if (ingestParsedInvoice(parsed, raw, 'scan')) {
+              stopInvoiceScanner();
+              return;
+            }
           } catch (error) {
             scannerError = error instanceof Error ? error.message : String(error);
           }
@@ -639,8 +685,7 @@
       const result = jsQR(imageData.data, imageData.width, imageData.height);
       if (!result?.data) throw new Error('No QR code found in image');
       const parsed = parseXlnInvoice(result.data);
-      applyInvoiceIntent(parsed);
-      stopInvoiceScanner();
+      if (ingestParsedInvoice(parsed, result.data, 'scan')) stopInvoiceScanner();
     } catch (error) {
       scannerError = error instanceof Error ? error.message : String(error);
     } finally {
@@ -1106,6 +1151,9 @@
     const priorRuntimeReceiptId = $runtimeCommandLatestReceipt?.receiptId ?? null;
     try {
       if (!activeIsLive) throw new Error('Payments are only available in LIVE mode');
+      if (importedInvoiceIntent && evaluatePaymentLinkJurisdiction(importedInvoiceIntent, paymentView) !== 'accept') {
+        throw new Error(FOREIGN_PAYMENT_LINK_ERROR);
+      }
       preflightError = null;
       const requireEncryption = usesConditionalDelivery(deliveryMode);
       if (requireEncryption) await ensureRecipientProfileReady();

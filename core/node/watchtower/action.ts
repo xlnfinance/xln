@@ -2153,6 +2153,10 @@ const processLastResortAppointment = async (
   const { rpcTimeoutMs } = context;
   const anchorCacheKey = `${watch.chainId}:${rpcUrl}:${watch.depositoryAddress.toLowerCase()}`;
   const account = await withWatchtowerRpcTimeout(depository._accounts(acctKey), 'WATCHTOWER_ACCOUNT_READ', rpcTimeoutMs);
+  if (String(account.disputeHash || '').toLowerCase() === ZERO_HASH) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
   const currentBlockNumber = await readProviderBlockNumber(provider, rpcTimeoutMs);
   const currentBlock = BigInt(currentBlockNumber);
   // Resolve timestamp by concrete block number. JsonRpcProvider can cache
@@ -2166,10 +2170,6 @@ const processLastResortAppointment = async (
     context.blockAnchorCache,
     anchorCacheKey,
   );
-  if (String(account.disputeHash || '').toLowerCase() === ZERO_HASH) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
 
   const disputeContext = await findActiveDisputeContext(
     provider,

@@ -566,16 +566,24 @@ async function uploadRuntimeRecoverySnapshot(
   const receiptSummaries: RuntimeRecoveryTowerReceiptSummary[] = [];
   const failureSummaries: RuntimeRecoveryTowerFailureSummary[] = [];
 
+  const putAppointment = async (towerUrl: string, body: unknown) => {
+    const response = await fetch(buildTowerRequestUrl(towerUrl, '/api/tower/appointment'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const payload = (await response.json().catch((err: unknown) => {
+      if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw err;
+      return {};
+    })) as { ok?: boolean; error?: string; receipt?: TowerReceiptV1 };
+    return { response, payload };
+  };
+
   for (const tower of towers) {
     try {
       const info = await fetchTowerServerInfo(tower.url);
-      const appointmentUrl = buildTowerRequestUrl(tower.url, '/api/tower/appointment');
-      const response = await fetch(appointmentUrl, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(appointment),
-      });
-      const payload = (await response.json()) as { ok: boolean; error?: string; receipt?: TowerReceiptV1 };
+      const { response, payload } = await putAppointment(tower.url, appointment);
       if (!response.ok || !payload.ok) {
         const errorText = String(payload.error || `HTTP_${response.status}`);
         errors.push(`${tower.url}:${errorText}`);
@@ -620,13 +628,17 @@ async function uploadRuntimeRecoverySnapshot(
       if (!towerSignerAddress) {
         throw new Error('TOWER_SIGNER_ADDRESS_MISSING');
       }
-      const lastResortAppointments = await buildDelayedLastResortAppointmentsForTower(
-        runtime,
-        env,
-        tower,
-        towerSignerAddress,
-        encrypted,
-      );
+      const buildDelayed = () =>
+        buildDelayedLastResortAppointmentsForTower(
+          runtime,
+          env,
+          tower,
+          towerSignerAddress,
+          encrypted,
+        );
+      const lastResortAppointments = ownership === 'frame-writer'
+        ? await buildDelayed()
+        : await withRuntimeCommittedRead(env, buildDelayed);
       // An account that cannot be appointed is reported; the others still upload.
       for (const failure of lastResortAppointments.failures) {
         const errorText = `${failure.entityId}:${failure.counterpartyId}:${failure.error}`;
@@ -634,37 +646,37 @@ async function uploadRuntimeRecoverySnapshot(
         failureSummaries.push(summarizeRuntimeRecoveryTowerFailure(tower, errorText, uploadCheckedAt));
       }
       for (const upload of lastResortAppointments.uploads) {
-        const appointmentUrl = buildTowerRequestUrl(tower.url, '/api/tower/appointment');
-        const response = await fetch(appointmentUrl, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(upload.appointment),
-        });
-        const payload = (await response.json()) as { ok: boolean; error?: string; receipt?: TowerReceiptV1 };
-        if (!response.ok || !payload.ok) {
-          const errorText = String(payload.error || `HTTP_${response.status}`);
-          if (errorText.startsWith('TOWER_QUOTA_EXCEEDED')) {
-            updateRuntimeRecoveryMetadata(normalizedRuntimeId, previousRecovery => ({
-              ...previousRecovery,
-              lastQuotaWarningAt: Date.now(),
-            }));
-            toasts.warning(
-              'Watchtower dispute backup quota exceeded. Last-resort coverage is incomplete until the runtime state shrinks or quota is raised.',
-              8_000,
-            );
+        try {
+          const { response, payload } = await putAppointment(tower.url, upload.appointment);
+          if (!response.ok || !payload.ok) {
+            const errorText = String(payload.error || `HTTP_${response.status}`);
+            if (errorText.startsWith('TOWER_QUOTA_EXCEEDED')) {
+              updateRuntimeRecoveryMetadata(normalizedRuntimeId, previousRecovery => ({
+                ...previousRecovery,
+                lastQuotaWarningAt: Date.now(),
+              }));
+              toasts.warning(
+                'Watchtower dispute backup quota exceeded. Last-resort coverage is incomplete until the runtime state shrinks or quota is raised.',
+                8_000,
+              );
+            }
+            throw new Error(`${upload.triggerHint}:${errorText}`);
           }
-          throw new Error(`${upload.triggerHint}:${errorText}`);
+          const receiptError = validateRuntimeRecoveryTowerReceipt(payload.receipt, {
+            height: upload.appointment.bundle.height,
+            bundleHash: upload.appointment.bundle.bundleHash,
+          });
+          if (receiptError) {
+            throw new Error(`${upload.triggerHint}:${receiptError}`);
+          }
+          const receipt = verifyTowerReceipt(payload.receipt, upload.appointment, towerSignerAddress);
+          receiptSummaries.push(summarizeRuntimeRecoveryTowerReceipt(tower, receipt));
+          maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(receipt.storedBytes || 0));
+        } catch (error) {
+          const errorText = error instanceof Error ? error.message : String(error);
+          activeTowerErrors.push(`${tower.url}:${errorText}`);
+          failureSummaries.push(summarizeRuntimeRecoveryTowerFailure(tower, errorText, uploadCheckedAt));
         }
-        const receiptError = validateRuntimeRecoveryTowerReceipt(payload.receipt, {
-          height: upload.appointment.bundle.height,
-          bundleHash: upload.appointment.bundle.bundleHash,
-        });
-        if (receiptError) {
-          throw new Error(`${upload.triggerHint}:${receiptError}`);
-        }
-        const receipt = verifyTowerReceipt(payload.receipt, upload.appointment, towerSignerAddress);
-        receiptSummaries.push(summarizeRuntimeRecoveryTowerReceipt(tower, receipt));
-        maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(receipt.storedBytes || 0));
       }
     } catch (error) {
       const errorText = error instanceof Error ? error.message : String(error);
