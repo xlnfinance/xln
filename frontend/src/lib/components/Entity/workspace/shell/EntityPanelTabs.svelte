@@ -77,7 +77,8 @@ import {
   type ReserveTransferAsset,
 } from "../../assets/entity-asset-catalog";
 import { requireTokenDecimals } from "../../token-metadata";
-import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, buildPendingBatchState, canBroadcastPendingBatch, formatBatchReserveIssue, projectPendingBatchReserves } from "../../payments/pending-batch-preview";
+import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, formatBatchReserveIssue } from "../../payments/pending-batch-preview";
+import { buildPendingBatchState, canBroadcastPendingBatch, projectPendingBatchReserves } from "../../move/pending-batch";
 import { createPendingBatchActionRunner, enqueuePendingBatchAction } from "../../payments/pending-batch-actions";
 import {
   buildAddTokenToAccountTx,

@@ -1,5 +1,5 @@
 import type { MoveEndpoint } from './../move-routes';
-import type { projectPendingBatchReserves } from '../payments/pending-batch-preview';
+import type { projectPendingBatchReserves } from './pending-batch';
 
 export type MoveBalanceRow = {
   externalBalance: bigint;
@@ -16,6 +16,15 @@ type MoveReserveSource = {
   reservePreview: ReturnType<typeof projectPendingBatchReserves>;
 };
 
+export function reserveMoveMax(input: MoveReserveSource, tokenId: number): bigint {
+  const { issue, reserveDelta, outgoingDebt, reserveToReserveCaps } = input.reservePreview;
+  if (issue) return 0n;
+  const net = input.reserveBalance(tokenId) + reserveDelta(tokenId) - outgoingDebt(tokenId);
+  if (net <= 0n) return 0n;
+  const cap = input.to === 'reserve' ? reserveToReserveCaps?.get(tokenId) : undefined;
+  return cap !== undefined && cap < net ? cap : net;
+}
+
 export function getMoveMaxAmountForEndpoint(input: MoveReserveSource & {
   from: MoveEndpoint;
   reserveToken: MoveReserveToken;
@@ -26,15 +35,8 @@ export function getMoveMaxAmountForEndpoint(input: MoveReserveSource & {
   switch (input.from) {
     case 'external':
       return input.externalToken?.balance ?? 0n;
-    case 'reserve': {
-      if (!input.reserveToken || input.reservePreview.issue) return 0n;
-      const tokenId = input.reserveToken.tokenId;
-      const { reserveDelta, outgoingDebt, reserveToReserveCaps } = input.reservePreview;
-      const net = input.reserveBalance(tokenId) + reserveDelta(tokenId) - outgoingDebt(tokenId);
-      if (net <= 0n) return 0n;
-      const cap = input.to === 'reserve' ? reserveToReserveCaps?.get(tokenId) : undefined;
-      return cap !== undefined && cap < net ? cap : net;
-    }
+    case 'reserve':
+      return input.reserveToken ? reserveMoveMax(input, input.reserveToken.tokenId) : 0n;
     case 'account':
       return input.reserveToken && input.sourceAccountId
         ? input.accountSpendable(input.sourceAccountId, input.reserveToken.tokenId)

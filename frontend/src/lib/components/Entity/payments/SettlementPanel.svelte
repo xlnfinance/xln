@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { countBatchOps } from "./pending-batch-preview";
+  import { countBatchOps } from "../move/pending-batch";
   import { requireBigInt } from "#lib/utils/boundary/index.ts";
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 

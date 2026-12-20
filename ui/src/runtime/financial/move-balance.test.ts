@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { initJBatch } from '../../../../core/jurisdiction/machine/batch';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
 import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
@@ -34,7 +35,7 @@ const frameFor = (state: EntityState): RuntimeAdapterViewFrame => ({
   },
 });
 const reserveAvailable = (frame: RuntimeAdapterViewFrame, tokenId: number): bigint =>
-  availableAt('reserve', { entityId: debtor, frame, accounts: [] }, tokenId, '', []);
+  availableAt('reserve', { entityId: debtor, frame, accounts: [] }, tokenId, '', [], 'external');
 
 test('Move subtracts all debts before bounded details, including the twenty-first token and claim', () => {
   const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
@@ -79,4 +80,33 @@ test('fully repaid debt stops reducing Move availability; missing debt never cre
   expect(after.activeEntity?.core.debtTotals.outgoing.has(1)).toBe(false);
   expect(reserveAvailable(after, 1)).toBe(100n);
   expect(reserveAvailable(after, 2)).toBe(0n);
+});
+
+test('Move MAX applies a signed debt release only at the settlement step and only to a known debt', () => {
+  const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  state.reserves.set(1, 500n);
+  applyDebtCreated(state, {
+    type: 'DebtCreated', blockNumber: 1, transactionHash: `0x${'44'.repeat(32)}`,
+    data: { creditor, debtor, tokenId: 1, amount: '200', debtIndex: 0, debtSeq: '7' },
+  });
+  state.jBatchState = initJBatch();
+  const settlement = {
+    leftEntity: creditor, rightEntity: debtor, sig: '0x1234', nonce: 1,
+    diffs: [{ tokenId: 1, leftDiff: 50n, rightDiff: -50n, collateralDiff: 0n, ondeltaDiff: 0n }],
+    forgiveDebts: [{ leftIsDebtor: false, tokenId: 1, debtIndex: 0, createdSeq: 7n }],
+  };
+  state.jBatchState.batch.settlements.push(settlement);
+  const frame = frameFor(state);
+  const max = (to: 'external' | 'account' | 'reserve') =>
+    availableAt('reserve', { entityId: debtor, frame, accounts: [] }, 1, '', [], to);
+  expect(frame.activeEntity?.core.jBatchState?.batch.settlements[0]?.sig).toBe('[redacted]');
+  expect(max('external')).toBe(450n);
+  expect(max('account')).toBe(450n);
+  expect(max('reserve')).toBe(0n);
+  frame.activeEntity?.core.outDebtsByToken?.clear();
+  expect(max('external')).toBe(0n);
+  settlement.sig = '';
+  expect(reserveAvailable(frameFor(state), 1)).toBe(0n);
+  settlement.forgiveDebts = [];
+  expect(reserveAvailable(frameFor(state), 1)).toBe(250n);
 });
