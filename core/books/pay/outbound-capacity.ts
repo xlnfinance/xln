@@ -33,10 +33,10 @@ const hasCommittedOutboundLock = (
 ): boolean => {
   const key = hashlock.toLowerCase();
   const direct = account.state.locks.get(key) ?? account.state.locks.get(hashlock);
-  if (direct !== undefined) return direct.senderIsLeft === iAmLeft;
+  if (direct !== undefined && direct.senderIsLeft === iAmLeft) return true;
   for (const lock of account.state.locks.values()) {
-    if (lock.hashlock.toLowerCase() === key) {
-      return lock.senderIsLeft === iAmLeft;
+    if (lock.hashlock.toLowerCase() === key && lock.senderIsLeft === iAmLeft) {
+      return true;
     }
   }
   return false;
@@ -45,6 +45,7 @@ const hasCommittedOutboundLock = (
 export type CommittedOutboundCapacityOptions = Readonly<{
   bookIntentSlot?: BookIntentSlotWriter | undefined;
   batchReserved?: bigint | undefined;
+  excludePaybookHashlock?: string | undefined;
   hasStage1SettledOutboundLock?: ((hashlock: string, iAmLeft: boolean) => boolean) | undefined;
 }>;
 
@@ -73,9 +74,11 @@ export const committedAvailableOutboundCapacity = (
   const entries = options?.bookIntentSlot
     ? options.bookIntentSlot.entriesOverlay(state)
     : state.paybook.entries.values();
+  const excludePaybookHashlock = options?.excludePaybookHashlock?.toLowerCase();
   let uncommittedPaybookLocks = 0n;
   for (const entry of entries) {
     if (!isUnsettledOutboundPaybookEntry(entry, normalizedAccountId, tokenId)) continue;
+    if (excludePaybookHashlock !== undefined && entry.hashlock.toLowerCase() === excludePaybookHashlock) continue;
     if (hasCommittedOutboundLock(account, entry.hashlock, iAmLeft)) continue;
     if (options?.hasStage1SettledOutboundLock?.(entry.hashlock, iAmLeft)) continue;
     uncommittedPaybookLocks += paybookOutboundObligation(entry);

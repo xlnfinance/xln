@@ -518,11 +518,11 @@ const entityTxAuthorizationKind = (tx: EntityTx): 'individual' | 'collective' =>
   throw new Error(`ENTITY_TX_AUTHORIZATION_CLASS_MISSING:${tx.type}`);
 };
 
-const partitionLocallyAuthoredEntityTxs = (
+const prepareMergedLocallyAuthoredEntityTxs = (
   env: EntityRuntimeContext,
   state: EntityState,
   txs: EntityTx[],
-): { mainTxs: EntityTx[]; trailingQuotePolicyTxs: EntityTx[] } => {
+): { mergedTxs: EntityTx[]; quoteFreePolicyCounterparties: Set<string> } => {
   const explicitQuoteCounterparties = new Set<string>();
   for (const tx of txs) {
     if (tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined) {
@@ -537,20 +537,7 @@ const partitionLocallyAuthoredEntityTxs = (
       quoteFreePolicyCounterparties.add(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase());
     }
   }
-  const mainTxs: EntityTx[] = [];
-  const trailingQuotePolicyTxs: EntityTx[] = [];
-  for (const tx of mergedTxs) {
-    if (
-      tx.type === 'setAccountCreditPolicy'
-      && tx.data.observedQuotes !== undefined
-      && quoteFreePolicyCounterparties.has(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase())
-    ) {
-      trailingQuotePolicyTxs.push(tx);
-    } else {
-      mainTxs.push(tx);
-    }
-  }
-  return { mainTxs, trailingQuotePolicyTxs };
+  return { mergedTxs, quoteFreePolicyCounterparties };
 };
 
 /**
@@ -578,8 +565,8 @@ export const prepareLocallyAuthoredEntityTxs = (
     userRun = [];
     userRunKind = null;
   };
-  const { mainTxs, trailingQuotePolicyTxs } = partitionLocallyAuthoredEntityTxs(env, state, txs);
-  for (const tx of mainTxs) {
+  const { mergedTxs, quoteFreePolicyCounterparties } = prepareMergedLocallyAuthoredEntityTxs(env, state, txs);
+  for (const tx of mergedTxs) {
     if (tx.type === 'entityCommand') {
       flushUserRun();
       let command: SignedEntityCommandV1;
@@ -614,19 +601,21 @@ export const prepareLocallyAuthoredEntityTxs = (
       continue;
     }
     const kind = entityTxAuthorizationKind(tx);
+    if (
+      tx.type === 'setAccountCreditPolicy'
+      && tx.data.observedQuotes !== undefined
+      && quoteFreePolicyCounterparties.has(String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase())
+    ) {
+      flushUserRun();
+      userRunKind = kind;
+      userRun.push(tx);
+      flushUserRun();
+      continue;
+    }
     if (userRunKind !== null && userRunKind !== kind) flushUserRun();
     userRunKind = kind;
     userRun.push(tx);
   }
   flushUserRun();
-  for (const quoteTx of trailingQuotePolicyTxs) {
-    const kind = entityTxAuthorizationKind(quoteTx);
-    const commandTxs = kind === 'collective'
-      ? [buildCollectiveEntityProposalTx(authorSignerId, [quoteTx])]
-      : [quoteTx];
-    const command = buildSignedEntityCommand(env, cursor, authorSignerId, commandTxs);
-    prepared.push(signedEntityCommandTx(command));
-    cursor = advanceEntityCommandNonce(cursor, command);
-  }
   return prepared;
 };

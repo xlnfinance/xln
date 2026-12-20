@@ -393,6 +393,10 @@ const evaluateIncomingPerTxCreditorRisk = async (
   return undefined;
 };
 
+type CreditorPolicyDecision =
+  | { kind: 'refuse'; result: HandleAccountInputResult }
+  | { kind: 'reject'; reason: string };
+
 const evaluateIncomingLocalCreditorPolicy = (
   context: AccountConsensusContext,
   account: AccountReplica,
@@ -404,7 +408,7 @@ const evaluateIncomingLocalCreditorPolicy = (
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   events: string[],
   perTxCreditorError?: string,
-): { kind: 'refuse'; result: HandleAccountInputResult } | { kind: 'reject'; reason: string } | undefined => {
+): CreditorPolicyDecision | undefined => {
   if (!receivedFrame.accountTxs.some(isIncomingCreditGatedAccountTx)) return undefined;
   const creditorError = perTxCreditorError ?? context.validateLocalCreditorRisk?.(account, validatedMachine);
   if (!creditorError) return undefined;
@@ -446,7 +450,7 @@ const evaluateIncomingLocalCreditorPolicy = (
   return { kind: 'reject', reason: creditorError };
 };
 
-const resolveIncomingCreditorAndDisputeHankoRejection = async (
+const evaluateIncomingCreditorPolicyOutcome = async (
   context: AccountConsensusContext,
   account: AccountReplica,
   validatedMachine: AccountReplica,
@@ -459,25 +463,14 @@ const resolveIncomingCreditorAndDisputeHankoRejection = async (
   accountJClaimNodeStore: AccountJClaimNodeStore,
   securityContext: AccountInputSecurityContext,
   events: string[],
-): Promise<HandleAccountInputResult | undefined> => {
+): Promise<CreditorPolicyDecision | undefined> => {
   const perTxCreditorError = await evaluateIncomingPerTxCreditorRisk(
     context, account, receivedFrame, proposerIsLeft, frameJHeight, accountJClaimNodeStore, securityContext,
   );
-  const creditorPolicy = evaluateIncomingLocalCreditorPolicy(
+  return evaluateIncomingLocalCreditorPolicy(
     context, account, validatedMachine, input, receivedFrame,
     proposerIsLeft, localProofBodyHash, validatedCounterpartyDisputeHanko, events, perTxCreditorError,
   );
-  if (creditorPolicy?.kind === 'refuse') return creditorPolicy.result;
-  const frameHankoError = getIncomingFrameDisputeHankoError(
-    validatedMachine,
-    localProofBodyHash,
-    validatedCounterpartyDisputeHanko,
-  );
-  if (frameHankoError) return accountInputValidationRejected(frameHankoError, events);
-  if (creditorPolicy?.kind === 'reject') {
-    return rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorPolicy.reason, events);
-  }
-  return undefined;
 };
 
 async function validateIncomingFrameOnDraft(
@@ -494,7 +487,6 @@ async function validateIncomingFrameOnDraft(
   const clonedMachine = accountTransitionView(transition);
   let sealed = false;
   const jClaimSession = createAccountJClaimSession(accountJClaimNodeStore);
-
   try {
     accountLog.debug('frame.receiver_validate', {
       height: receivedFrame.height,
@@ -503,22 +495,14 @@ async function validateIncomingFrameOnDraft(
     const replayResult = await timePerfPhase(
       'account.receive.replayTxs',
       () => replayIncomingFrameOnClone(
-        context,
-        clonedMachine,
-        input,
-        receivedFrame,
-        proposerIsLeft,
-        frameJHeight,
-        events,
-        jClaimSession,
-        securityContext,
+        context, clonedMachine, input, receivedFrame, proposerIsLeft, frameJHeight,
+        events, jClaimSession, securityContext,
       ),
     );
     if (replayResult.kind === 'return') {
       discardAccountTransition(transition);
       return replayResult;
     }
-
     // Preparing consumes only the ephemeral owner; it does not publish into the
     // Entity Account index. Hash the prepared persistent roots, never a draft
     // view whose collections intentionally expose no commitment authority.
@@ -540,14 +524,21 @@ async function validateIncomingFrameOnDraft(
       () => buildAccountProofBodyFromJurisdictions(context, validatedMachine),
     );
     const localProofBodyHash = proofResult.proofBodyHash;
-    const policyOrHankoRejection = await resolveIncomingCreditorAndDisputeHankoRejection(
+    const creditorPolicy = await evaluateIncomingCreditorPolicyOutcome(
       context, account, validatedMachine, input, receivedFrame, proposerIsLeft, frameJHeight,
       localProofBodyHash, validatedCounterpartyDisputeHanko, accountJClaimNodeStore, securityContext, events,
     );
-    if (policyOrHankoRejection) return { kind: 'return', result: policyOrHankoRejection };
-
+    if (creditorPolicy?.kind === 'refuse') return { kind: 'return', result: creditorPolicy.result };
+    const frameHankoError = getIncomingFrameDisputeHankoError(
+      validatedMachine,
+      localProofBodyHash,
+      validatedCounterpartyDisputeHanko,
+    );
+    if (frameHankoError) return { kind: 'return', result: accountInputValidationRejected(frameHankoError, events) };
+    if (creditorPolicy?.kind === 'reject') {
+      return { kind: 'return', result: rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorPolicy.reason, events) };
+    }
     logAcceptedIncomingFrame(input, receivedFrame);
-
     const accountJClaimNodeChanges = jClaimSession.changes();
     return {
       kind: 'continue',

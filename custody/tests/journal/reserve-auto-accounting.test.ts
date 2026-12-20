@@ -3130,3 +3130,71 @@ test('RC10 (astra-03 #2): pending_finality reports pendingCount === 1 and send-r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('RC11: sparse tail [1_001..2_000_000] still finds intermediate anchor at height 1_000 within 256-probe budget', async () => {
+  const r2rBatch = encodeJBatch(single('r2r'));
+  const fx = await fixture(r2rBatch, 502n, 10);
+  const env = createEmptyEnv(seed);
+  const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
+  const baseState = cloneEntityState(fx.context.observerState);
+  baseState.accounts = new Map() as never;
+  const chain = await buildChainBlocks(1, 200, id('sparse-tail-parent'), new Map([
+    [10, { txHash: id('tx-sparse-10'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 502n, encodedBatch: r2rBatch }],
+  ]));
+  const state200 = cloneEntityState(baseState);
+  state200.lastFinalizedJHeight = 200;
+  state200.jHistoryFinality = {
+    ...state200.jHistoryFinality!,
+    finalizedThroughHeight: 200,
+    tipBlockHash: String(chain.headers.get(200)!['hash']),
+  };
+  state200.certifiedBoardState = {
+    ...state200.certifiedBoardState!,
+    finalizedJHeight: 200,
+    finalizedJBlockHash: String(chain.headers.get(200)!['hash']),
+  };
+  const state310 = cloneEntityState(baseState);
+  state310.lastFinalizedJHeight = 310;
+  state310.jHistoryFinality = { ...state310.jHistoryFinality!, finalizedThroughHeight: 310, tipBlockHash: id('tip-310') };
+  state310.certifiedBoardState = { ...state310.certifiedBoardState!, finalizedJHeight: 310, finalizedJBlockHash: id('tip-310') };
+
+  env.state.height = 2_000_000;
+  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state: state310 } as never);
+  env.infrastructure = {
+    liveJAdapters: new Map([
+      [
+        state310.config.jurisdiction!.name,
+        {
+          provider: {
+            send: async (method: string, params: unknown[]) => {
+              if (method === 'eth_getBlockByNumber') {
+                const height = Number(BigInt(String(params[0])));
+                return chain.headers.get(height) ?? null;
+              }
+              if (method === 'eth_getBlockReceipts') {
+                const height = Number(BigInt(String(params[0])));
+                return chain.receipts.get(height) ?? [];
+              }
+              if (method === 'eth_getTransactionByHash') {
+                return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
+              }
+              throw new Error(`unexpected rpc ${method}`);
+            },
+          },
+        } as never,
+      ],
+    ]),
+  };
+
+  const page = await readReservePage(
+    {
+      env,
+      listCheckpoints: async () => [],
+      loadEntityState: async (_id: string, runtimeHeight: number) => (runtimeHeight === 1_000 ? state200 : null),
+    },
+    custodyEntityId,
+    { fromHeight: 1, limit: 64 },
+  );
+  expect(page.observer.lastFinalizedJHeight).toBe(200);
+  expect(page.items).toHaveLength(1);
+});

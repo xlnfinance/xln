@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use num_bigint::BigInt;
+use sha3::{Digest, Keccak256};
 use xln_rscore_engine::canonical_pair_orientation;
 use xln_rscore_engine::credit_policy::{
     CreditMarket, CreditPolicy, CreditorContext, DEFAULT_MAX_QUOTE_AGE_MS,
@@ -336,6 +337,68 @@ fn decimal(value: &Value) -> Checked<Value> {
     }
 }
 
+fn cmp_utf16(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
+fn format_observed_order_side(book: &Value, side: &str) -> Checked<String> {
+    let Some(Value::Array(rows)) = book.field(side) else {
+        return Err(format!("CREDIT_FINGERPRINT_SIDE:{side}"));
+    };
+    let mut orders = Vec::with_capacity(rows.len());
+    for row in rows {
+        let order_id = row
+            .text_field("orderId")
+            .ok_or("CREDIT_FINGERPRINT_ORDER_ID")?;
+        let owner_id = row
+            .text_field("ownerId")
+            .ok_or("CREDIT_FINGERPRINT_OWNER_ID")?;
+        let price_ticks = row
+            .text_field("priceTicks")
+            .ok_or("CREDIT_FINGERPRINT_PRICE")?;
+        let qty_lots = row.text_field("qtyLots").ok_or("CREDIT_FINGERPRINT_QTY")?;
+        let placed_at = number(row, "placedAt")?.to_string();
+        orders.push((order_id, owner_id, price_ticks, qty_lots, placed_at));
+    }
+    orders.sort_by(|left, right| {
+        cmp_utf16(left.0, right.0)
+            .then_with(|| cmp_utf16(left.1, right.1))
+            .then_with(|| cmp_utf16(left.2, right.2))
+            .then_with(|| cmp_utf16(left.3, right.3))
+            .then_with(|| cmp_utf16(&left.4, &right.4))
+    });
+    Ok(orders
+        .into_iter()
+        .map(|(order_id, owner_id, price_ticks, qty_lots, placed_at)| {
+            format!("{order_id},{owner_id},{price_ticks},{qty_lots},{placed_at}")
+        })
+        .collect::<Vec<_>>()
+        .join(";"))
+}
+
+fn observed_quotes_digest(raw_quotes: &Value) -> Checked<Option<String>> {
+    let mut pairs = object(raw_quotes)?.iter().collect::<Vec<_>>();
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    pairs.sort_by(|(left_pair, _), (right_pair, _)| cmp_utf16(left_pair, right_pair));
+    let mut formatted = Vec::with_capacity(pairs.len());
+    for (pair_id, book) in pairs {
+        let base_dec = number(book, "baseTokenDecimals")?;
+        let quote_dec = number(book, "quoteTokenDecimals")?;
+        let bids = format_observed_order_side(book, "bids")?;
+        let asks = format_observed_order_side(book, "asks")?;
+        formatted.push(format!(
+            "{pair_id}:{base_dec}/{quote_dec}:B[{bids}]:A[{asks}]"
+        ));
+    }
+    let canonical = formatted.join("|");
+    Ok(Some(format!(
+        "0x{}",
+        hex::encode(Keccak256::digest(canonical.as_bytes()))
+    )))
+}
+
 fn format_creditor_policy_fingerprint(previous: Option<&Value>) -> Checked<String> {
     let Some(record) = previous else {
         return Ok("unconfigured".into());
@@ -373,9 +436,13 @@ fn format_creditor_policy_fingerprint(previous: Option<&Value>) -> Checked<Strin
         .map(|(_, k, v)| format!("{k}:{v}"))
         .collect::<Vec<_>>()
         .join(",");
-    Ok(format!(
-        "v1|usd={usd}|age={age}|fee={fee}|ts={updated_at}|caps={caps_str}"
-    ))
+    let base = format!("v1|usd={usd}|age={age}|fee={fee}|ts={updated_at}|caps={caps_str}");
+    if let Some(raw_quotes) = record.field("observedQuotes")
+        && let Some(digest) = observed_quotes_digest(raw_quotes)?
+    {
+        return Ok(format!("{base}|quotes={digest}"));
+    }
+    Ok(base)
 }
 
 impl CreditState {
@@ -984,5 +1051,108 @@ mod tests {
             &contexts[&id_a].market,
             &contexts[&id_b].market
         ));
+    }
+
+    #[test]
+    fn policy_fingerprint_includes_canonical_observed_quotes_digest() {
+        let peer = format!("0x{}", "dd".repeat(32));
+        let owner = format!("0x{}", "cc".repeat(32));
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let make_order = |id: &str, price_ticks: &str| {
+            Value::Object(vec![
+                ("orderId".into(), Value::String(id.into())),
+                ("ownerId".into(), Value::String(owner.clone())),
+                ("priceTicks".into(), Value::String(price_ticks.into())),
+                ("qtyLots".into(), Value::String("5000000".into())),
+                ("placedAt".into(), stored_number(900).unwrap()),
+            ])
+        };
+        let make_cmd = |asks: Vec<Value>| {
+            Value::Object(vec![
+                (
+                    "usdCreditLimitMinor".into(),
+                    Value::BigInt(50_000_000_000u64.into()),
+                ),
+                (
+                    "observedQuotes".into(),
+                    Value::Object(vec![(
+                        "1/2".into(),
+                        Value::Object(vec![
+                            ("pairId".into(), Value::String("1/2".into())),
+                            ("baseTokenDecimals".into(), stored_number(18).unwrap()),
+                            ("quoteTokenDecimals".into(), stored_number(6).unwrap()),
+                            ("bids".into(), Value::Array(vec![])),
+                            ("asks".into(), Value::Array(asks)),
+                        ]),
+                    )]),
+                ),
+            ])
+        };
+        let mut state_a = CreditState::default();
+        state_a
+            .configure(
+                &peer,
+                &make_cmd(vec![
+                    make_order("ask-2", "2000000000"),
+                    make_order("ask-1", "1000000000"),
+                ]),
+                1_000,
+                &anchors,
+            )
+            .unwrap();
+        let mut state_b = CreditState::default();
+        state_b
+            .configure(
+                &peer,
+                &make_cmd(vec![
+                    make_order("ask-1", "1000000000"),
+                    make_order("ask-2", "2000000000"),
+                ]),
+                1_000,
+                &anchors,
+            )
+            .unwrap();
+        let fp_a = format_creditor_policy_fingerprint(
+            state_a.fields[0].as_deref().and_then(|m| m.field(&peer)),
+        )
+        .unwrap();
+        let fp_b = format_creditor_policy_fingerprint(
+            state_b.fields[0].as_deref().and_then(|m| m.field(&peer)),
+        )
+        .unwrap();
+        let expected_canonical = format!(
+            "1/2:18/6:B[]:A[ask-1,{owner},1000000000,5000000,900;ask-2,{owner},2000000000,5000000,900]"
+        );
+        let expected_digest = format!(
+            "0x{}",
+            hex::encode(Keccak256::digest(expected_canonical.as_bytes()))
+        );
+        assert_eq!(
+            fp_a,
+            format!("v1|usd=50000000000|age=|fee=|ts=1000|caps=|quotes={expected_digest}")
+        );
+        assert_eq!(fp_a, fp_b);
+
+        let mut state_c = CreditState::default();
+        state_c
+            .configure(
+                &peer,
+                &make_cmd(vec![
+                    make_order("ask-1", "1000000000"),
+                    make_order("ask-2", "2500000000"),
+                ]),
+                1_000,
+                &anchors,
+            )
+            .unwrap();
+        let fp_c = format_creditor_policy_fingerprint(
+            state_c.fields[0].as_deref().and_then(|m| m.field(&peer)),
+        )
+        .unwrap();
+        assert_ne!(fp_a, fp_c);
     }
 }

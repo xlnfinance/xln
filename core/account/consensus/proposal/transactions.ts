@@ -29,7 +29,11 @@ import {
 } from '../../tx/apply-types';
 import { accountTxRejectionMessage, assertNever, isLocallySentHtlcFailure } from '../../tx/apply-result';
 import { accountTxFrameDigest } from '../frame/hash';
-import { isClockRefusableAccountTx } from '../dispute/deadline-policy';
+import {
+  isClockRefusableAccountTx,
+  isCreditRefusableAccountTx,
+  isNonEvictableCrossJCreditAccountTx,
+} from '../dispute/deadline-policy';
 
 const accountLog = createStructuredLogger('account');
 
@@ -100,10 +104,16 @@ const OPTIMISTIC_ACCOUNT_TX_TYPES = new Set<AccountTx['type']>([
 export const proposalWindowCanUseOptimisticBatch = (txs: readonly AccountTx[]): boolean =>
   txs.length > 1 && txs.every(tx => OPTIMISTIC_ACCOUNT_TX_TYPES.has(tx.type));
 
+const hasMixedCrossJAndEvictableCredit = (txs: readonly AccountTx[]): boolean =>
+  txs.some(isCreditRefusableAccountTx) && txs.some(isNonEvictableCrossJCreditAccountTx);
+
 const shouldUseOptimisticProposalBatch = (
   txs: readonly AccountTx[],
   hasLocalCreditorPolicy: boolean,
-): boolean => !hasLocalCreditorPolicy && proposalWindowCanUseOptimisticBatch(txs);
+): boolean =>
+  !hasLocalCreditorPolicy
+  && proposalWindowCanUseOptimisticBatch(txs)
+  && !hasMixedCrossJAndEvictableCredit(txs);
 
 const isRefreshableStaleSettlementHanko = (
   account: AccountReplica,
@@ -342,7 +352,9 @@ const canGrowProposerDebtRisk = (candidateTx: AccountTx): boolean =>
 const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean =>
   isClockRefusableAccountTx(accepted) !== isClockRefusableAccountTx(candidate)
   || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
-  || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate));
+  || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate))
+  || (isCreditRefusableAccountTx(accepted) && isNonEvictableCrossJCreditAccountTx(candidate))
+  || (isNonEvictableCrossJCreditAccountTx(accepted) && isCreditRefusableAccountTx(candidate));
 
 const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
   acceptedTxs.some(accepted => breaksPairIsolation(accepted, tx));

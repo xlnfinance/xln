@@ -376,6 +376,7 @@ pub(super) fn materialize_inbound_htlc_context(
     let mut active_by_entity = BTreeMap::<String, bool>::new();
     let mut raw_by_hop_token = BTreeMap::<(String, u16), (BigInt, BigInt)>::new();
     let mut available_by_hop_token = BTreeMap::<(String, u16), BigInt>::new();
+    let mut unclamped_by_hop_token = BTreeMap::<(String, u16), BigInt>::new();
     let mut assertions = BTreeMap::<String, bool>::new();
     let mut existing_paybook_obligations = BTreeMap::<(String, u16, String), BigInt>::new();
     for (entity_id, tokens) in &requested {
@@ -410,7 +411,9 @@ pub(super) fn materialize_inbound_htlc_context(
                 }
             }
             let key = (entity_id.clone(), *token_id);
-            available_by_hop_token.insert(key.clone(), non_negative(&out_capacity - uncommitted));
+            let unclamped = &out_capacity - &uncommitted;
+            available_by_hop_token.insert(key.clone(), non_negative(unclamped.clone()));
+            unclamped_by_hop_token.insert(key.clone(), unclamped);
             raw_by_hop_token.insert(key, (in_capacity, out_capacity));
         }
     }
@@ -471,6 +474,9 @@ pub(super) fn materialize_inbound_htlc_context(
         let available = available_by_hop_token
             .remove(&key)
             .unwrap_or_else(|| out_capacity.clone());
+        let unclamped = unclamped_by_hop_token
+            .remove(&key)
+            .unwrap_or_else(|| out_capacity.clone());
         accounts.insert(
             key,
             PreparedAccountView {
@@ -478,6 +484,7 @@ pub(super) fn materialize_inbound_htlc_context(
                 out_capacity,
                 in_capacity,
                 available_out_capacity: Some(available),
+                unclamped_available_out_capacity: Some(unclamped),
             },
         );
     }

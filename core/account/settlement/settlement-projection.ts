@@ -74,5 +74,8 @@ export const projectSettlementDeltaOverrides = (
     delta.ondelta = ondelta;
   }
   for (const forgive of forgiveDebts) getProjected(forgive.tokenId);
+  for (const tokenId of workspaceHolds.keys()) {
+    if (account.state.deltas.has(tokenId)) getProjected(tokenId);
+  }
   return projected;
 };

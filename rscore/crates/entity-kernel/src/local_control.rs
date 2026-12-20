@@ -1560,13 +1560,14 @@ fn prepare_new_broadcast(
     accounts: &recovery::AccountViews,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<recovery::Latches, EntityKernelError> {
-    // Supersede an in-flight sentBatch if any op inside it is now refused by the chain;
-    // healthy in-flight batches still reject before touching the mutable draft.
-    let mut latches = crate::j_batch::scrub_refused_sent_batch(state, accounts, events)?;
+    // Reject healthy in-flight batches before touching the draft, but defer
+    // superseding a refused sentBatch until drop_refused_ops has scrubbed
+    // existing draft and recovery batches (requireObservedOnChain = false).
     if state
         .j_batch_state
         .as_ref()
         .is_some_and(|j| j.sent_batch.is_some())
+        && !crate::j_batch::has_refused_sent_batch(state, accounts)?
     {
         return Err(EntityKernelError::rejected(
             "j_broadcast",
@@ -1579,7 +1580,17 @@ fn prepare_new_broadcast(
             message: format!("🌉 Flushed {flushed} deferred hash-ladder reveal(s) into jBatch"),
         });
     }
-    latches.extend(crate::j_batch::drop_refused_ops(state, accounts, events)?);
+    let latches = crate::j_batch::drop_refused_ops(state, accounts, events)?;
+    if state
+        .j_batch_state
+        .as_ref()
+        .is_some_and(|j| j.sent_batch.is_some())
+    {
+        return Err(EntityKernelError::rejected(
+            "j_broadcast",
+            "SENT_BATCH_PENDING",
+        ));
+    }
     Ok(latches)
 }
 
@@ -3523,6 +3534,82 @@ mod tests {
         assert_eq!(
             state.j_batch_state.unwrap().batch.reserve_to_reserve[0].amount,
             U256::from(3)
+        );
+    }
+
+    #[test]
+    fn prepare_new_broadcast_scrubs_draft_before_superseding_sent_batch() {
+        let owner = [0x11; 32];
+        let account_x = [0x22; 32];
+        let account_y = [0x33; 32];
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 100_000);
+        state.j_batch_state = Some(JBatchState {
+            batch: JBatch {
+                reserve_to_collateral: vec![ReserveToCollateral {
+                    receiving_entity: owner,
+                    token_id: U256::from(1),
+                    pairs: vec![EntityAmount {
+                        entity: account_y,
+                        amount: U256::from(5),
+                    }],
+                }],
+                ..JBatch::default()
+            },
+            sent_batch: Some(SentJBatch {
+                batch: JBatch {
+                    reserve_to_collateral: vec![ReserveToCollateral {
+                        receiving_entity: owner,
+                        token_id: U256::from(1),
+                        pairs: vec![EntityAmount {
+                            entity: account_x,
+                            amount: U256::from(7),
+                        }],
+                    }],
+                    ..JBatch::default()
+                },
+                batch_hash: [0x44; 32],
+                encoded_batch: vec![],
+                entity_nonce: 1,
+                first_submitted_at: 1_000,
+                last_submitted_at: 1_000,
+                submit_attempts: 1,
+                fee_overrides: None,
+                transaction_hash: None,
+                last_failure: None,
+                terminal_failure: None,
+            }),
+            status: JBatchStatus::Sent,
+            ..JBatchState::default()
+        });
+        let mut accounts = recovery::AccountViews::new();
+        let mut view_x = crate::local_financial::test_fixtures::account_view();
+        let mut dispute_x = crate::local_financial::test_fixtures::dispute_view();
+        dispute_x.active_dispute = Some(CanonicalValue::Object(vec![(
+            "observedOnChain".into(),
+            CanonicalValue::Bool(true),
+        )]));
+        view_x.dispute = Some(dispute_x);
+        accounts.insert(format!("0x{}", "22".repeat(32)), view_x);
+
+        let mut view_y = crate::local_financial::test_fixtures::account_view();
+        let mut dispute_y = crate::local_financial::test_fixtures::dispute_view();
+        dispute_y.active_dispute = Some(CanonicalValue::Object(vec![(
+            "observedOnChain".into(),
+            CanonicalValue::Bool(false),
+        )]));
+        view_y.dispute = Some(dispute_y);
+        accounts.insert(format!("0x{}", "33".repeat(32)), view_y);
+
+        let mut events = Vec::new();
+        prepare_new_broadcast(&mut state, &accounts, &mut events).unwrap();
+        let lane = state.j_batch_state.as_ref().unwrap();
+        assert!(lane.sent_batch.is_none());
+        assert!(lane.batch.reserve_to_collateral.is_empty());
+        assert!(
+            lane.recovery_batches
+                .iter()
+                .all(|batch| batch.reserve_to_collateral.is_empty()),
+            "Account Y's refused draft op must be dropped before superseding sent_batch"
         );
     }
 

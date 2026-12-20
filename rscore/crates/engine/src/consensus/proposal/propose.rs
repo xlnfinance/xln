@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use crate::consensus::frame::hash::AccountFrame;
-use crate::consensus::incoming::deadline::is_clock_refusable;
+use crate::consensus::incoming::deadline::{
+    is_clock_refusable, is_credit_refusable, is_non_evictable_cross_j_credit_tx,
+};
 use crate::consensus::replica::{AccountConsensus, PendingFrame};
 use crate::consensus::signing::SigningIdentity;
 use crate::cross_j_route::{field, text};
@@ -278,14 +280,20 @@ pub(crate) fn execute_window(
     let mut unreached = Vec::new();
     for (index, admitted_tx) in window.into_iter().enumerate() {
         // Enforce pairwise frame isolation across every already-accepted tx so a
-        // neutral prefix never lets settlement Hanko mix with debt growth.
-        let other_kind = applied.iter().any(|accepted| {
-            is_clock_refusable(accepted) != is_clock_refusable(&admitted_tx)
-                || (crate::tx::handlers::settlement::is_settlement_hanko(accepted)
-                    && can_grow_proposer_debt_risk(&admitted_tx))
-                || (can_grow_proposer_debt_risk(accepted)
-                    && crate::tx::handlers::settlement::is_settlement_hanko(&admitted_tx))
-        });
+        // neutral prefix never lets settlement Hanko mix with debt growth or
+        // evictable credit mix with non-evictable cross-J credit.
+        let mixes_cross_j_and_evictable_credit = (is_credit_refusable(&admitted_tx)
+            && applied.iter().any(is_non_evictable_cross_j_credit_tx))
+            || (is_non_evictable_cross_j_credit_tx(&admitted_tx)
+                && applied.iter().any(is_credit_refusable));
+        let other_kind = mixes_cross_j_and_evictable_credit
+            || applied.iter().any(|accepted| {
+                is_clock_refusable(accepted) != is_clock_refusable(&admitted_tx)
+                    || (crate::tx::handlers::settlement::is_settlement_hanko(accepted)
+                        && can_grow_proposer_debt_risk(&admitted_tx))
+                    || (can_grow_proposer_debt_risk(accepted)
+                        && crate::tx::handlers::settlement::is_settlement_hanko(&admitted_tx))
+            });
         if !unreached.is_empty() || (!stop_on_rejection && other_kind) {
             unreached.push(admitted_tx);
             continue;

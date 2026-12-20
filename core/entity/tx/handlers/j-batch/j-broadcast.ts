@@ -35,7 +35,7 @@ import {
 } from '../../../../jurisdiction/machine/batch';
 import { findAccountKey } from '../../account-key';
 import { flushDeferredHashLadderReveals } from '../../j-events-htlc';
-import { dropRefusedOps, scrubRefusedSentBatch } from '../../dispute-finalize-guards';
+import { dropRefusedOps, hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
 import {
   getJurisdictionConfigName,
   requireRuntimeJurisdictionConfigByName,
@@ -276,11 +276,11 @@ export async function handleJBroadcast(
   const jOutputs: JInput[] = [];
 
   // A sentBatch holding an expired counter-dispute or disputed/stale settlement
-  // would revert on every retry; supersede it before rejecting as pending.
+  // would revert on every retry; defer superseding it until after we scrub the
+  // existing draft/recovery batches so refused draft ops are not promoted.
   // Healthy in-flight batches still reject untouched before mutating the draft.
-  if (newState.jBatchState) scrubRefusedSentBatch(env, newState, newState.jBatchState);
   const sent = newState.jBatchState?.sentBatch;
-  if (sent) {
+  if (sent && !hasRefusedSentBatchOps(newState, newState.jBatchState)) {
     throw rejectFailure('SENT_BATCH_PENDING',
       `SENT_BATCH_PENDING:nonce=${sent.entityNonce}:attempts=${sent.submitAttempts}`);
   }
@@ -292,8 +292,15 @@ export async function handleJBroadcast(
   }
 
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
+  // dropRefusedOps scrubs draft + recoveryBatches (requireObservedOnChain = false) first,
+  // then calls scrubRefusedSentBatch (requireObservedOnChain = true).
   const jBatchState = newState.jBatchState;
   if (jBatchState) dropRefusedOps(env, newState, jBatchState);
+  const remainingSent = newState.jBatchState?.sentBatch;
+  if (remainingSent) {
+    throw rejectFailure('SENT_BATCH_PENDING',
+      `SENT_BATCH_PENDING:nonce=${remainingSent.entityNonce}:attempts=${remainingSent.submitAttempts}`);
+  }
   if (!jBatchState || !hasJBatchWork(jBatchState)) {
     const msg = 'ℹ️ j_broadcast skipped: jBatch is empty';
     addMessage(newState, msg);

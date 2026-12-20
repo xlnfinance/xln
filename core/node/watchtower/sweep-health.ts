@@ -67,7 +67,8 @@ type IntervalSweepOptions = {
 };
 
 const SWEEP_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
-const MIN_SWEEP_INTERVAL_MS = 1_000;
+const MIN_SWEEP_INTERVAL_MS = 250;
+const RESOLVE_DELAY_TIMEOUT_MS = 1_000;
 
 /**
  * Guarantees at least two sweep attempts inside the shortest active
@@ -103,13 +104,24 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   const health = createSweepHealthTracker();
 
   const resolveNextDelayMs = async (): Promise<number> => {
-    if (!options.resolveDelayMs) return options.intervalMs;
+    const resolveDelayMs = options.resolveDelayMs;
+    if (!resolveDelayMs) return options.intervalMs;
+    const timeoutMs = Math.min(options.intervalMs, RESOLVE_DELAY_TIMEOUT_MS);
+    let delayTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const candidate = await options.resolveDelayMs();
+      const candidate = await Promise.race([
+        Promise.resolve().then(() => resolveDelayMs()),
+        new Promise<number>(resolve => {
+          delayTimer = setTimeout(() => resolve(options.intervalMs), timeoutMs);
+          delayTimer.unref?.();
+        }),
+      ]);
       if (!Number.isFinite(candidate)) return options.intervalMs;
       return Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(options.intervalMs, Math.floor(candidate)));
     } catch {
       return options.intervalMs;
+    } finally {
+      if (delayTimer !== undefined) clearTimeout(delayTimer);
     }
   };
 

@@ -147,7 +147,11 @@ pub(super) fn withdraw_refused_frame(
         return Ok(None);
     };
     let clock_refusable = !frame.txs.is_empty() && frame.txs.iter().all(is_clock_refusable);
-    let credit_refusable = frame.txs.iter().any(is_credit_refusable);
+    let credit_refusable = frame.txs.iter().any(is_credit_refusable)
+        && !frame
+            .txs
+            .iter()
+            .any(super::deadline::is_non_evictable_cross_j_credit_tx);
     let has_clock_credit_tx = frame
         .txs
         .iter()
@@ -159,7 +163,10 @@ pub(super) fn withdraw_refused_frame(
         .map(|proof| proof.nonce);
     // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
     // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
-    if (account.replica().owner_side() == Side::Left && !clock_refusable && !credit_refusable)
+    if (account.replica().owner_side() == Side::Left
+        && !below_own
+        && !clock_refusable
+        && !credit_refusable)
         || has_signed_settlement(account)?
         || proof.nonce != account.dispute().map_or(0, |own| own.nonce) + 1
         || committed_body(account)? != Some(proof.proof_body_hash)

@@ -59,7 +59,16 @@ import {
 } from '../../jurisdiction/adapter/events/history-rewind';
 import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
 import { applyCrossJurisdictionExecutionProgress } from '../../extensions/cross-j/fill-notice';
-import { makeAccount } from '../helpers/cross-j';
+import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import { handleRequestCrossJurisdictionClearEntityTx } from '../../entity/tx/handlers/cross-j/clear';
+import {
+  getTestAccountForWrite,
+  jref,
+  makeAccount,
+  makeJurisdiction,
+  makeState,
+  putTestAccountPull,
+} from '../helpers/cross-j';
 import type { EntityState } from '../../entity/types';
 import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/bundle/types';
 
@@ -1855,5 +1864,94 @@ describe('Audit 66-item closing regressions', () => {
     await expect(
       auditWatcherCanonicalState(session, env, 5, services, () => {}),
     ).rejects.toThrow('J_HISTORY_PROBE_HEADER_MISSING:height=1');
+  });
+
+  test('RC11: requestCrossJurisdictionClear allows disputed source account reveal past sourceClaimAt before deadline', () => {
+    const sourceHub = entityHex(0xa1);
+    const sourceUser = entityHex(0xa2);
+    const targetHub = entityHex(0xa3);
+    const targetUser = entityHex(0xa4);
+    const srcJur = makeJurisdiction('SrcChain', 31_337, 'dd', 'ee');
+    const dstJur = makeJurisdiction('DstChain', 31_338, 'aa', 'bb');
+    const state = makeState(sourceHub, addrHex(0x01), srcJur, sourceUser);
+    const sourceDeadline = 3_661;
+    const timestamp = crossJSourceClaimAt(sourceDeadline) + 100_000;
+    expect(timestamp).toBeLessThan(sourceDeadline * 1_000);
+    state.timestamp = timestamp;
+    const sourceAccount = getTestAccountForWrite(state, sourceUser);
+    sourceAccount.status = 'disputed';
+    sourceAccount.activeDispute = {
+      initialNonce: 1,
+      disputeTimeout: sourceDeadline + 600,
+      observedOnChain: true,
+    } as never;
+    putTestAccountPull(sourceAccount, 'pull-src-1', {
+      pullId: 'pull-src-1',
+      direction: 'incoming',
+      tokenId: 2,
+      maxAmount: 1_000n,
+      fullHash: entityHex(0x55),
+      partialRoot: entityHex(0x66),
+      deadline: sourceDeadline,
+      status: 'open',
+      createdAt: 1_000,
+      isCrossJurisdiction: true,
+    } as never);
+    const route = {
+      orderId: 'order-rc11-disputed',
+      makerEntityId: sourceUser,
+      hubEntityId: sourceHub,
+      source: {
+        jurisdiction: jref(srcJur),
+        entityId: sourceUser,
+        counterpartyEntityId: sourceHub,
+        tokenId: 2,
+        amount: 1_000n,
+      },
+      target: {
+        jurisdiction: jref(dstJur),
+        entityId: targetHub,
+        counterpartyEntityId: targetUser,
+        tokenId: 1,
+        amount: 1_000n,
+      },
+      sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
+      targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
+      sourcePull: {
+        pullId: 'pull-src-1',
+        fullHash: entityHex(0x55),
+        partialRoot: entityHex(0x66),
+        deadline: sourceDeadline,
+        tokenId: 2,
+        maxAmount: 1_000n,
+      },
+      targetPull: {
+        pullId: 'pull-dst-1',
+        fullHash: entityHex(0x55),
+        partialRoot: entityHex(0x66),
+        deadline: sourceDeadline + 3_600,
+        tokenId: 1,
+        maxAmount: 1_000n,
+      },
+      status: 'partially_filled',
+      fillNumerator: 1n,
+      fillDenominator: 1n,
+      filledSourceAmount: 1_000n,
+      filledTargetAmount: 1_000n,
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      expiresAt: 61_000,
+    };
+    state.crossJurisdictionSwaps!.set('order-rc11-disputed', route as never);
+
+    const env = createEmptyEnv('rc11-disputed-clear');
+    const result = handleRequestCrossJurisdictionClearEntityTx(
+      env as never,
+      state,
+      { type: 'requestCrossJurisdictionClear', data: { orderId: 'order-rc11-disputed' } } as never,
+      [],
+      true,
+    );
+    expect(result.newState.crossJurisdictionSwaps?.get('order-rc11-disputed')?.status).toBe('clear_requested');
   });
 });

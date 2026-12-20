@@ -22,7 +22,12 @@ import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
 import { REFUSED_FRAME_MIN_AGE_MS } from '../constants';
 import { accountInputProposal } from '../flush';
-import { isClockCreditRefusableAccountTx, isClockRefusableAccountTx, isCreditRefusableAccountTx } from '../dispute/deadline-policy';
+import {
+  isClockCreditRefusableAccountTx,
+  isClockRefusableAccountTx,
+  isCreditRefusableAccountTx,
+  isNonEvictableCrossJCreditAccountTx,
+} from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
   replaceLocalDisputeDraft,
@@ -136,7 +141,9 @@ export const withdrawRefusedFrame = (
   const pending = account.pendingFrame;
   if (!pending) return undefined;
   const clockRefusable = pending.accountTxs.length > 0 && pending.accountTxs.every(isClockRefusableAccountTx);
-  const creditRefusable = pending.accountTxs.some(isCreditRefusableAccountTx);
+  const creditRefusable =
+    pending.accountTxs.some(isCreditRefusableAccountTx)
+    && !pending.accountTxs.some(isNonEvictableCrossJCreditAccountTx);
   const belowOwn = isPendingBelowOwnProof(account);
   const pendingNonce = account.pendingAccountInput
     ? accountInputProposal(account.pendingAccountInput)?.disputeHanko?.proofNonce
@@ -145,7 +152,7 @@ export const withdrawRefusedFrame = (
   // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (
-    (localIsLeft && !clockRefusable && !creditRefusable)
+    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()

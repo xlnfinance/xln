@@ -25,6 +25,7 @@ import {
   DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR,
   DEFAULT_MAX_REBALANCE_FEE_BPS,
   evaluateAccountCreditorPolicy,
+  formatCreditorPolicyFingerprint,
   normalizeAccountCreditPolicyRecord,
   normalizeObservedQuoteBooks,
   USD_CREDIT_MINOR_SCALE,
@@ -2004,5 +2005,106 @@ describe('USD creditor credit policy', () => {
     expect(inner0.some(tx => tx.type === 'setAccountCreditPolicy' && tx.data.observedQuotes !== undefined)).toBe(false);
     expect(inner1.map(tx => tx.type)).toEqual(['setAccountCreditPolicy']);
     expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.observedQuotes?.['1/2']?.asks[0]?.orderId).toBe('mm:future');
+  });
+
+  test('RC11: prepareLocallyAuthoredEntityTxs preserves authored order when quote-bearing policy precedes revocation', () => {
+    const clientWallet = HDNodeWallet.createRandom();
+    const signerId = clientWallet.address.toLowerCase();
+    const clientId = generateLazyEntityId([signerId], 1n).toLowerCase();
+    const clientAccount = makeAccount(clientId, [makeDelta(1, { rightCreditLimit: 50_000n * ONE_USDC })]);
+    const clientState = makeEntityState(clientId, clientAccount, {
+      timestamp: 10_000,
+      withoutOrderbook: true,
+      isHub: false,
+      validator: signerId,
+    });
+    const env = createEmptyEnv('rc11-preserve-order');
+    env.runtimeSeed = 'test-seed';
+    registerSignerKey(env, signerId, Buffer.from(clientWallet.privateKey.slice(2), 'hex'));
+    const quoteBook: ObservedMarketQuoteBookRecord = {
+      pairId: '1/2',
+      baseTokenDecimals: 18,
+      quoteTokenDecimals: 6,
+      bids: [],
+      asks: [{
+        orderId: 'mm:order',
+        ownerId: THIRD,
+        priceTicks: (2_500n * ORDERBOOK_PRICE_SCALE).toString(),
+        qtyLots: '1000000',
+        placedAt: clientState.timestamp - 100,
+      }],
+    };
+    const prepared = prepareLocallyAuthoredEntityTxs(env, clientState, signerId, [
+      {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: 100_000n * USD_CREDIT_MINOR_SCALE,
+          observedQuotes: { '1/2': quoteBook },
+        },
+      },
+      {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: 0n,
+        },
+      },
+    ]);
+    expect(prepared).toHaveLength(2);
+    const cmd0 = prepared[0]!;
+    const cmd1 = prepared[1]!;
+    if (cmd0.type !== 'entityCommand' || cmd1.type !== 'entityCommand') {
+      throw new Error('EXPECTED_ENTITY_COMMANDS');
+    }
+    expect(cmd1.data.nonce).toBe(cmd0.data.nonce + 1n);
+    const unwrap = (cmd: typeof cmd0) =>
+      cmd.data.txs[0]?.type === 'propose' && cmd.data.txs[0].data.action.type === 'entity_transaction'
+        ? cmd.data.txs[0].data.action.data.txs
+        : cmd.data.txs;
+    const inner0 = unwrap(cmd0);
+    const inner1 = unwrap(cmd1);
+    expect(inner0).toHaveLength(1);
+    expect(inner1).toHaveLength(1);
+    expect(inner0[0]?.type === 'setAccountCreditPolicy' && inner0[0].data.usdCreditLimitMinor).toBe(100_000n * USD_CREDIT_MINOR_SCALE);
+    expect(inner0[0]?.type === 'setAccountCreditPolicy' && inner0[0].data.observedQuotes?.['1/2']?.asks[0]?.orderId).toBe('mm:order');
+    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.usdCreditLimitMinor).toBe(0n);
+    expect(inner1[0]?.type === 'setAccountCreditPolicy' && inner1[0].data.observedQuotes).toBeUndefined();
+  });
+
+  test('RC11: formatCreditorPolicyFingerprint includes canonical observedQuotes keccak256 digest', () => {
+    const owner = `0x${'cc'.repeat(32)}`;
+    const makeRecord = (asks: ObservedMarketQuoteBookRecord['asks']) =>
+      normalizeAccountCreditPolicyRecord(
+        { usdCreditLimitMinor: 50_000_000_000n },
+        1_000,
+        {
+          '1/2': {
+            pairId: '1/2',
+            baseTokenDecimals: 18,
+            quoteTokenDecimals: 6,
+            bids: [],
+            asks,
+          },
+        },
+      );
+    const noQuotes = normalizeAccountCreditPolicyRecord({ usdCreditLimitMinor: 50_000_000_000n }, 1_000);
+    expect(formatCreditorPolicyFingerprint(noQuotes)).toBe('v1|usd=50000000000|age=|fee=|ts=1000|caps=');
+
+    const fpA = formatCreditorPolicyFingerprint(makeRecord([
+      { orderId: 'ask-2', ownerId: owner, priceTicks: '2000000000', qtyLots: '5000000', placedAt: 900 },
+      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
+    ]));
+    const fpB = formatCreditorPolicyFingerprint(makeRecord([
+      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
+      { orderId: 'ask-2', ownerId: owner, priceTicks: '2000000000', qtyLots: '5000000', placedAt: 900 },
+    ]));
+    const fpC = formatCreditorPolicyFingerprint(makeRecord([
+      { orderId: 'ask-1', ownerId: owner, priceTicks: '1000000000', qtyLots: '5000000', placedAt: 900 },
+      { orderId: 'ask-2', ownerId: owner, priceTicks: '2500000000', qtyLots: '5000000', placedAt: 900 },
+    ]));
+    expect(fpA).toMatch(/^v1\|usd=50000000000\|age=\|fee=\|ts=1000\|caps=\|quotes=0x[0-9a-f]{64}$/);
+    expect(fpA).toBe(fpB);
+    expect(fpA).not.toBe(fpC);
   });
 });

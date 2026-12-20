@@ -1,5 +1,5 @@
 import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
-import { isIncomingCreditGatedAccountTx } from '../dispute/deadline-policy';
+import { isClockCreditRefusableAccountTx, isCreditRefusableAccountTx } from '../dispute/deadline-policy';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { isLeftEntity } from '../../utils';
@@ -191,7 +191,7 @@ export const evictRefusedPendingFrame = (
       failedDirectPayments.push({ data: tx.data, reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
-    } else if (!isIncomingCreditGatedAccountTx(tx)) {
+    } else if (!isCreditRefusableAccountTx(tx) && !isClockCreditRefusableAccountTx(tx)) {
       restoredTxs.push(tx);
     }
   }

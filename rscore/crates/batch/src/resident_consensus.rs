@@ -2265,17 +2265,18 @@ impl ResidentConsensusEngine {
                 let committed_locks = lock_ids
                     .into_iter()
                     .filter(|lock_id| {
-                        account
-                            .replica()
-                            .state()
+                        let state = account.replica().state();
+                        let lower = lock_id.to_ascii_lowercase();
+                        state
                             .htlc_lock(lock_id)
-                            .or_else(|| {
-                                account
-                                    .replica()
-                                    .state()
-                                    .htlc_lock(&lock_id.to_ascii_lowercase())
-                            })
                             .is_some_and(|lock| lock.sender() == owner_side)
+                            || state
+                                .htlc_lock(&lower)
+                                .is_some_and(|lock| lock.sender() == owner_side)
+                            || state.htlc_locks().any(|lock| {
+                                lock.sender() == owner_side
+                                    && lock.hashlock().as_str().eq_ignore_ascii_case(&lower)
+                            })
                     })
                     .collect();
                 Ok((active, capacities, committed_locks))

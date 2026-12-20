@@ -302,10 +302,10 @@ export const ensureLocalJPrefixAttestation = (
   }
   // On a multi-signer board, a signed JPrefixAttestation for this round is immutable:
   // never strip our previous vote and broadcast a conflicting one after a shallow reorg.
-  if (!authoritySingleSigner && sameRound && existing.attestations.has(sourceValidatorId)) return false;
+  if (!authoritySingleSigner && sameRound && Boolean(existing.attestations.get(sourceValidatorId)?.signature)) return false;
   const mergeBase = !sameRound
     ? undefined
-    : !localValid && authoritySingleSigner
+    : !localValid && (authoritySingleSigner || !existing.attestations.get(sourceValidatorId)?.signature)
       ? { ...existing, attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)) }
       : existing;
   replica.jPrefixRound = mergeJPrefixAttestations(

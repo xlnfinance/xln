@@ -241,7 +241,8 @@ test('adaptiveWatchtowerDelayMs guarantees two sweeps inside short last-resort w
   expect(adaptiveWatchtowerDelayMs(30_000, 60)).toBe(30_000);
   expect(adaptiveWatchtowerDelayMs(30_000, 30)).toBe(15_000);
   expect(adaptiveWatchtowerDelayMs(30_000, 10)).toBe(5_000);
-  expect(adaptiveWatchtowerDelayMs(30_000, 1)).toBe(1_000);
+  expect(adaptiveWatchtowerDelayMs(30_000, 1)).toBe(500);
+  expect(adaptiveWatchtowerDelayMs(30_000, 0.1)).toBe(250);
 });
 
 test('RC4: completing sweep never clobbers an earlier rearm deadline scheduled mid-sweep', async () => {
@@ -359,4 +360,26 @@ test('RC6: mid-sweep rearm never spawns overlapping ticks or a zero-delay spin l
   expect(maxInFlight).toBe(1);
   expect(starts.length).toBeGreaterThanOrEqual(3);
   expect(starts[2]! - completions[1]!).toBeGreaterThanOrEqual(650);
+});
+
+test('RC11: never-resolving resolveDelayMs bounds cleanly and keeps sweeping', async () => {
+  let runs = 0;
+  const sweep = startIntervalSweep({
+    intervalMs: 400,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.resolve_delay_timeout'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: () => new Promise<number>(() => {}),
+    run: async () => {
+      runs += 1;
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  const startedAt = Date.now();
+  await Bun.sleep(1_300);
+  sweep.close();
+  expect(Date.now() - startedAt).toBeLessThan(2_000);
+  expect(runs).toBeGreaterThanOrEqual(1);
 });

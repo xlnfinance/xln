@@ -242,15 +242,11 @@ fn drop_refused_ops_from_batch(
     dropped
 }
 
-/// Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses.
-pub(crate) fn has_refused_sent_batch_ops(
+fn has_refused_sent_batch_ops_with<'a>(
     owner: [u8; 32],
     now_sec: u64,
     j_batch_state: Option<&JBatchState>,
-    dispute_views: &std::collections::BTreeMap<
-        String,
-        xln_rscore_batch::ResidentAccountDisputeView,
-    >,
+    view: impl Fn(&[u8; 32]) -> Option<&'a xln_rscore_batch::ResidentAccountDisputeView>,
 ) -> bool {
     let Some(sent) = j_batch_state.and_then(|lane| lane.sent_batch.as_ref()) else {
         return false;
@@ -258,7 +254,6 @@ pub(crate) fn has_refused_sent_batch_ops(
     if sent.terminal_failure.is_some() {
         return false;
     }
-    let view = |peer: &[u8; 32]| dispute_views.get(&encode_hex_prefixed(peer));
     // An in-flight sentBatch may still be mined before a local DisputeStarted
     // placeholder lands on chain, so require observedOnChain == true.
     let in_dispute = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>| {
@@ -303,6 +298,49 @@ pub(crate) fn has_refused_sent_batch_ops(
                 .is_some_and(|peer| in_dispute(view(&peer)))
         })
     })
+}
+
+/// Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses.
+pub(crate) fn has_refused_sent_batch_ops(
+    owner: [u8; 32],
+    now_sec: u64,
+    j_batch_state: Option<&JBatchState>,
+    dispute_views: &std::collections::BTreeMap<
+        String,
+        xln_rscore_batch::ResidentAccountDisputeView,
+    >,
+) -> bool {
+    has_refused_sent_batch_ops_with(owner, now_sec, j_batch_state, |peer| {
+        dispute_views.get(&encode_hex_prefixed(peer))
+    })
+}
+
+/// Pure check against `AccountViews`: true when a non-quarantined `sentBatch`
+/// holds any op the chain now refuses (`observedOnChain == true`).
+pub(crate) fn has_refused_sent_batch(
+    state: &EntityStateSlice,
+    accounts: &AccountViews,
+) -> Result<bool, EntityKernelError> {
+    if state
+        .j_batch_state
+        .as_ref()
+        .and_then(|lane| lane.sent_batch.as_ref())
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let owner = fixed_hex::<32>(&state.entity_id, "j_broadcast", "entityId")?;
+    let now_sec = state.timestamp / 1_000;
+    Ok(has_refused_sent_batch_ops_with(
+        owner,
+        now_sec,
+        state.j_batch_state.as_ref(),
+        |peer| {
+            accounts
+                .get(&encode_hex_prefixed(peer))
+                .and_then(|view| view.dispute.as_ref())
+        },
+    ))
 }
 
 /// Supersede an in-flight sentBatch when it contains any operation now refused by the chain.

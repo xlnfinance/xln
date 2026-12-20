@@ -199,8 +199,13 @@ async function findIntermediateAnchor(
   const load = ctx.loadEntityState;
   if (!load || currentRuntimeHeight < 1) return null;
   let probes = 0;
-  const searchRange = async (rangeLo: number, rangeHi: number, checkpoints?: number[]): Promise<EntityState | null> => {
-    if (rangeLo > rangeHi || probes >= INTERMEDIATE_ANCHOR_PROBE_BUDGET) return null;
+  const searchRange = async (
+    rangeLo: number,
+    rangeHi: number,
+    checkpoints?: number[],
+    probeCap = INTERMEDIATE_ANCHOR_PROBE_BUDGET,
+  ): Promise<EntityState | null> => {
+    if (rangeLo > rangeHi || probes >= probeCap) return null;
     probes += 1;
     const mid = rangeLo + Math.floor((rangeHi - rangeLo) / 2);
     // Exact-height availability is sparse, so a miss says nothing about
@@ -215,20 +220,21 @@ async function findIntermediateAnchor(
       if (state) break;
     }
     if (!state) {
-      const later = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints) : null;
-      if (later || floor === rangeLo) return later;
-      return searchRange(rangeLo, floor - 1, checkpoints);
+      const rightCap = probes + Math.ceil((probeCap - probes) / 2);
+      const later = await searchRange(mid + 1, rangeHi, checkpoints, rightCap);
+      if (later) return later;
+      return searchRange(rangeLo, floor - 1, checkpoints, probeCap);
     }
     if (state.lastFinalizedJHeight < startHeight) {
-      return mid < rangeHi ? searchRange(mid + 1, rangeHi, checkpoints) : null;
+      return mid < rangeHi ? searchRange(mid + 1, rangeHi, checkpoints, probeCap) : null;
     }
     if (state.lastFinalizedJHeight > startHeight + MAX_PROOF_DESCENDANTS) {
-      return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints) : null;
+      return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints, probeCap) : null;
     }
-    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints) : null;
+    const rightBest = mid < rangeHi ? await searchRange(mid + 1, rangeHi, checkpoints, probeCap) : null;
     if (rightBest) return rightBest;
     if (isValidAnchorState(state, expected)) return state;
-    return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints) : null;
+    return probe > rangeLo ? searchRange(rangeLo, probe - 1, checkpoints, probeCap) : null;
   };
   // Prefer persisted snapshots to walking holes in a pruned journal.
   // Other heights may still be recoverable by replaying the WAL.

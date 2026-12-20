@@ -754,7 +754,7 @@ pub(super) fn apply_source_hub_fill_progress(
             kind,
             "CROSS_J_FILL_PROGRESS_INVALID",
         )?;
-        let (_, filled_source, filled_target) = committed_fill(&route, kind)?;
+        let (_, filled_source, filled_target) = super::committed_fill_amounts(&route, kind)?;
         let source_total =
             required_bigint(required_field(&route, "source", prefix)?, "amount", kind)?;
         let target_total =

@@ -1,3 +1,4 @@
+import { keccak256, toUtf8Bytes } from 'ethers';
 import { deriveDelta, getSwapPairOrientation } from '../../account/utils';
 import { accountLendingRisk } from '../../account/validation/lending-risk';
 import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-config';
@@ -370,6 +371,39 @@ const collectRawCreditorTokenRows = (
   return { rawTokens, unquotable, totalUsd };
 };
 
+const compareCodeUnits = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+const compareObservedOrderTuples = (
+  left: ObservedMarketQuoteOrderRecord,
+  right: ObservedMarketQuoteOrderRecord,
+): number =>
+  compareCodeUnits(left.orderId, right.orderId)
+  || compareCodeUnits(left.ownerId, right.ownerId)
+  || compareCodeUnits(left.priceTicks, right.priceTicks)
+  || compareCodeUnits(left.qtyLots, right.qtyLots)
+  || compareCodeUnits(String(left.placedAt), String(right.placedAt));
+
+const formatObservedOrderSide = (orders: readonly ObservedMarketQuoteOrderRecord[]): string =>
+  [...orders]
+    .sort(compareObservedOrderTuples)
+    .map(order => `${order.orderId},${order.ownerId},${order.priceTicks},${order.qtyLots},${order.placedAt}`)
+    .join(';');
+
+const observedQuotesDigest = (
+  observedQuotes: Readonly<Record<string, ObservedMarketQuoteBookRecord>> | undefined,
+): string | undefined => {
+  if (!observedQuotes) return undefined;
+  const entries = Object.entries(observedQuotes);
+  if (entries.length === 0) return undefined;
+  const canonical = entries
+    .sort(([leftPair], [rightPair]) => compareCodeUnits(leftPair, rightPair))
+    .map(([pairId, book]) =>
+      `${pairId}:${book.baseTokenDecimals}/${book.quoteTokenDecimals}:B[${formatObservedOrderSide(book.bids)}]:A[${formatObservedOrderSide(book.asks)}]`)
+    .join('|');
+  return keccak256(toUtf8Bytes(canonical)).toLowerCase();
+};
+
 export const formatCreditorPolicyFingerprint = (
   record: AccountCreditorPolicyRecord | undefined,
 ): string => {
@@ -378,14 +412,17 @@ export const formatCreditorPolicyFingerprint = (
     .sort(([a], [b]) => Number(a) - Number(b))
     .map(([tokenId, limit]) => `${tokenId}:${limit}`)
     .join(',');
-  return [
+  const parts = [
     'v1',
     `usd=${record.usdCreditLimitMinor ?? 'null'}`,
     `age=${record.maxQuoteAgeMs ?? ''}`,
     `fee=${record.maxRebalanceFeeBps ?? ''}`,
     `ts=${record.updatedAt}`,
     `caps=${sortedCaps}`,
-  ].join('|');
+  ];
+  const quotesHash = observedQuotesDigest(record.observedQuotes);
+  if (quotesHash !== undefined) parts.push(`quotes=${quotesHash}`);
+  return parts.join('|');
 };
 
 export const evaluateAccountCreditorPolicy = (

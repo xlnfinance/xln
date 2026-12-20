@@ -280,6 +280,7 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   const committedFill = getCrossJurisdictionCommittedFillAmounts(canonicalRoute);
   const ratio = committedFill.fillRatio;
   const accountId = findAccountKey(newState, canonicalRoute.source.entityId);
+  const sourceAccount = accountId ? newState.accounts.get(accountId) : undefined;
   // The user-side Account offer stays open until the pull close deletes it;
   // only a still-resting local book row has to leave before the reveal.
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {
@@ -289,7 +290,10 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   if (ratio <= 0) return requestPureCancel(context, canonicalRoute, accountId);
   // From here only a dispute settles the source pull. A target close without its source leg never leaves the
   // outbox and would freeze the target Account, so neither leg is queued.
-  if (deterministicEntityTimestamp(newState, env) >= crossJSourceClaimAt(canonicalRoute.sourcePull.deadline)) {
+  if (
+    (!sourceAccount || (sourceAccount.status ?? 'active') === 'active')
+    && deterministicEntityTimestamp(newState, env) >= crossJSourceClaimAt(canonicalRoute.sourcePull.deadline)
+  ) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: the fill is claimed on the source chain`);
     return { newState, outputs, accountTxs };
   }

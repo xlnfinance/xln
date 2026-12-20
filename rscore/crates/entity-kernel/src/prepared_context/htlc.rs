@@ -2,7 +2,7 @@
 mod origin_codec;
 pub use origin_codec::{encode_onion_layer, encrypt_opaque_htlc_layer};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use aes_gcm::aead::{Aead, Payload};
@@ -34,6 +34,7 @@ pub struct PreparedAccountView {
     pub out_capacity: BigInt,
     pub in_capacity: BigInt,
     pub available_out_capacity: Option<BigInt>,
+    pub unclamped_available_out_capacity: Option<BigInt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -574,7 +575,7 @@ fn materialize_decrypted_one(
     input: DecryptedHtlcMaterializeInput,
     env: &HtlcMaterializeEnvironment,
     batch_reserved: &BTreeMap<(String, u16), BigInt>,
-    reused_paybook: &BTreeSet<(String, u16, String)>,
+    extra_reserved_by_hashlock: &BTreeMap<(String, u16, String), BigInt>,
 ) -> Result<PreparedHtlcEntry, PreparedContextError> {
     match input.layer {
         DecryptedHtlcLayer::Reject { reason } => Ok(reject(input.binding, reason)),
@@ -621,22 +622,25 @@ fn materialize_decrypted_one(
                     input.binding.token_id,
                     input.binding.hashlock.to_ascii_lowercase(),
                 );
-                let existing_obligation = if reused_paybook.contains(&paybook_key) {
-                    BigInt::from(0)
-                } else {
-                    env.existing_paybook_obligations
-                        .get(&paybook_key)
-                        .cloned()
-                        .unwrap_or_default()
-                };
-                let base_available = account
-                    .available_out_capacity
+                let existing_obligation = env
+                    .existing_paybook_obligations
+                    .get(&paybook_key)
+                    .cloned()
+                    .unwrap_or_default();
+                let raw_base = account
+                    .unclamped_available_out_capacity
                     .as_ref()
+                    .or(account.available_out_capacity.as_ref())
                     .unwrap_or(&account.out_capacity);
                 let reserved = batch_reserved.get(&key).cloned().unwrap_or_default();
-                let effective_available =
-                    non_negative(&(base_available - reserved)) + &existing_obligation;
-                if effective_available < forward_amount {
+                let prior_extra = extra_reserved_by_hashlock
+                    .get(&paybook_key)
+                    .cloned()
+                    .unwrap_or_default();
+                let other_reserved = &reserved - &prior_extra;
+                let available_for_this_hashlock =
+                    non_negative(&(raw_base + &existing_obligation - &other_reserved));
+                if available_for_this_hashlock < forward_amount {
                     return Ok(reject(input.binding, "insufficient_capacity"));
                 }
                 let fee_ppm = directional_fee_ppm(env.routing_fee_ppm, account);
@@ -678,7 +682,7 @@ pub fn materialize_decrypted_htlc_entries(
     let mut output = Vec::<PreparedHtlcEntry>::with_capacity(inputs.len());
     let mut seen = std::collections::BTreeMap::<String, (usize, DecryptedHtlcLayer)>::new();
     let mut batch_reserved = BTreeMap::<(String, u16), BigInt>::new();
-    let mut reused_paybook = BTreeSet::<(String, u16, String)>::new();
+    let mut extra_reserved_by_hashlock = BTreeMap::<(String, u16, String), BigInt>::new();
     let mut next_res_idx = 0_usize;
     for (index, input) in inputs.into_iter().enumerate() {
         // Match TS `reserveIfAvailable`: apply all intervening local reservations
@@ -714,7 +718,8 @@ pub fn materialize_decrypted_htlc_entries(
             return Err(PreparedContextError::BindingConflict { key });
         }
         let layer_snapshot = input.layer.clone();
-        let entry = materialize_decrypted_one(input, env, &batch_reserved, &reused_paybook)?;
+        let entry =
+            materialize_decrypted_one(input, env, &batch_reserved, &extra_reserved_by_hashlock)?;
         if let HtlcPreparedOutcome::Forward {
             next_hop_entity_id,
             forward_amount,
@@ -726,19 +731,22 @@ pub fn materialize_decrypted_htlc_entries(
                 entry.binding.token_id,
                 entry.binding.hashlock.to_ascii_lowercase(),
             );
-            let existing_obligation = if reused_paybook.insert(paybook_key.clone()) {
-                env.existing_paybook_obligations
-                    .get(&paybook_key)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                BigInt::from(0)
-            };
-            let extra = forward_amount - &existing_obligation;
-            if extra > BigInt::from(0) {
+            let existing_obligation = env
+                .existing_paybook_obligations
+                .get(&paybook_key)
+                .cloned()
+                .unwrap_or_default();
+            let prior_extra = extra_reserved_by_hashlock
+                .get(&paybook_key)
+                .cloned()
+                .unwrap_or_default();
+            let new_extra = non_negative(&(forward_amount - &existing_obligation));
+            if new_extra > prior_extra {
+                let delta = &new_extra - &prior_extra;
+                extra_reserved_by_hashlock.insert(paybook_key, new_extra);
                 *batch_reserved
                     .entry((next_hop_entity_id.clone(), entry.binding.token_id))
-                    .or_default() += extra;
+                    .or_default() += delta;
             }
         }
         seen.insert(key, (output.len(), layer_snapshot));
@@ -824,7 +832,7 @@ mod tests {
                 pre_input_reservations: BTreeMap::new(),
                 existing_paybook_obligations: BTreeMap::new(),
             };
-            materialize_decrypted_one(input, &env, &BTreeMap::new(), &BTreeSet::new())
+            materialize_decrypted_one(input, &env, &BTreeMap::new(), &BTreeMap::new())
                 .expect("prepared")
                 .outcome
         };
@@ -974,6 +982,7 @@ mod tests {
                     out_capacity: BigInt::from(1_000),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: None,
+                    unclamped_available_out_capacity: None,
                 },
             ),
             (
@@ -983,6 +992,7 @@ mod tests {
                     out_capacity: BigInt::from(0),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: None,
+                    unclamped_available_out_capacity: None,
                 },
             ),
         ]);
@@ -1046,6 +1056,7 @@ mod tests {
                 out_capacity: BigInt::from(1_000),
                 in_capacity: BigInt::from(0),
                 available_out_capacity: Some(BigInt::from(100)),
+                unclamped_available_out_capacity: None,
             },
         )]);
         let materialized = materialize_decrypted_htlc_entries(
@@ -1103,6 +1114,7 @@ mod tests {
                     out_capacity: BigInt::from(100_000),
                     in_capacity: BigInt::from(0),
                     available_out_capacity: Some(BigInt::from(100_000)),
+                    unclamped_available_out_capacity: None,
                 },
             )]);
             HtlcMaterializeEnvironment {
@@ -1198,6 +1210,7 @@ mod tests {
                 in_capacity: BigInt::from(0),
                 // 60 is already accounted for by the existing paybook obligation, leaving 40.
                 available_out_capacity: Some(BigInt::from(40)),
+                unclamped_available_out_capacity: None,
             },
         )]);
         let existing_paybook_obligations = BTreeMap::from([(
@@ -1231,6 +1244,118 @@ mod tests {
         ));
         assert!(matches!(
             rows[1].outcome,
+            HtlcPreparedOutcome::Forward { .. }
+        ));
+    }
+
+    #[test]
+    fn rc11_unclamped_existing_obligation_and_same_hashlock_batch_dedup() {
+        let next_hop = format!("0x{}", "88".repeat(32));
+        let inner_envelope = OpaqueHtlcCiphertext::from_packed(vec![0x55; 48]).expect("inner");
+        let make_row = |hashlock: &str, frame_byte: u8, amount: u64| {
+            let mut binding = golden_binding();
+            binding.hashlock = hashlock.to_string();
+            binding.account_frame_hash = format!("0x{}", format!("{frame_byte:02x}").repeat(32));
+            binding.token_id = 7;
+            binding.amount = BigInt::from(amount + 100);
+            binding.timelock = BigInt::from(50_000);
+            DecryptedHtlcMaterializeInput {
+                binding,
+                layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Forward {
+                    next_hop: next_hop.clone(),
+                    inner_envelope: inner_envelope.clone(),
+                    forward_amount: BigInt::from(amount),
+                }),
+            }
+        };
+        let make_env =
+            |out_capacity: i64,
+             available: i64,
+             unclamped: i64,
+             obligations: BTreeMap<(String, u16, String), BigInt>| {
+                HtlcMaterializeEnvironment {
+                    payment: super::super::PaymentTiming::local(Some(10_000)),
+                    entity_encryption_public_key: [0; 32],
+                    entity_encryption_private_key: [0; 32],
+                    entity_timestamp: 1,
+                    last_finalized_j_height: 1,
+                    routing_fee_ppm: 1,
+                    routing_base_fee: BigInt::from(0),
+                    accounts: BTreeMap::from([(
+                        (next_hop.clone(), 7),
+                        PreparedAccountView {
+                            online: true,
+                            out_capacity: BigInt::from(out_capacity),
+                            in_capacity: BigInt::from(0),
+                            available_out_capacity: Some(BigInt::from(available)),
+                            unclamped_available_out_capacity: Some(BigInt::from(unclamped)),
+                        },
+                    )]),
+                    pre_input_reservations: BTreeMap::new(),
+                    existing_paybook_obligations: obligations,
+                }
+            };
+
+        let h1 = format!("0x{}", "a1".repeat(32));
+        let h2 = format!("0x{}", "b2".repeat(32));
+
+        // (a) out_capacity = 0, existing_obligation = 100 -> rejects forward_amount = 100.
+        let case_a = materialize_decrypted_htlc_entries(
+            vec![make_row(&h1, 0x01, 100)],
+            &make_env(
+                0,
+                0,
+                -100,
+                BTreeMap::from([((next_hop.clone(), 7, h1.clone()), BigInt::from(100))]),
+            ),
+        )
+        .expect("case a");
+        assert!(matches!(
+            case_a[0].outcome,
+            HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
+        ));
+
+        // (b) out_capacity = 100, H1 = 80, H2 = 80 -> rejects H1 forward of 80.
+        let case_b = materialize_decrypted_htlc_entries(
+            vec![make_row(&h1, 0x02, 80)],
+            &make_env(
+                100,
+                0,
+                -60,
+                BTreeMap::from([
+                    ((next_hop.clone(), 7, h1.clone()), BigInt::from(80)),
+                    ((next_hop.clone(), 7, h2.clone()), BigInt::from(80)),
+                ]),
+            ),
+        )
+        .expect("case b");
+        assert!(matches!(
+            case_b[0].outcome,
+            HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
+        ));
+
+        // (c) two frames in one batch carrying the same hashlock H (forward_amount = 80,
+        // existing_obligation = 0, out_capacity = 100) reserve 80 once, leaving 20 for H2.
+        let case_c = materialize_decrypted_htlc_entries(
+            vec![
+                make_row(&h1, 0x03, 80),
+                make_row(&h1, 0x04, 80),
+                make_row(&h2, 0x05, 20),
+            ],
+            &make_env(100, 100, 100, BTreeMap::new()),
+        )
+        .expect("case c");
+        assert_eq!(case_c.len(), 3);
+        assert!(matches!(
+            case_c[0].outcome,
+            HtlcPreparedOutcome::Forward { .. }
+        ));
+        assert!(matches!(
+            case_c[1].outcome,
+            HtlcPreparedOutcome::Forward { .. }
+        ));
+        assert!(matches!(
+            case_c[2].outcome,
             HtlcPreparedOutcome::Forward { .. }
         ));
     }

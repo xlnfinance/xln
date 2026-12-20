@@ -5181,7 +5181,7 @@ fn apply_clear_request(
             });
         }
         // Only a filled order needs a timely reveal. A pure cancel pays nobody.
-        if source_claim_due(&route, state.timestamp) {
+        if view.as_ref().is_none_or(|v| v.active) && source_claim_due(&route, state.timestamp) {
             return Ok(status_only(format!(
                 "🌉 Cross-j clear {order_id} ignored: the fill is claimed on the source chain"
             )));
@@ -7575,6 +7575,110 @@ mod tests {
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].account_id, "0xuser");
         assert!(reqs[0].dispute);
+    }
+
+    #[test]
+    fn request_cross_j_clear_allows_disputed_source_account_past_source_claim_due() {
+        let authority = authority(
+            "source-hub-signer",
+            1,
+            "0x1111111111111111111111111111111111111111",
+        );
+        let source_deadline = 3_661_u64;
+        let claim_due_ms = xln_rscore_engine::cross_j_route::source_claim_at_ms(source_deadline);
+        let now_ms = claim_due_ms + 100_000;
+        assert!(now_ms / 1_000 <= source_deadline);
+
+        let mut prepared = route("active", true);
+        set(
+            &mut prepared,
+            "fillNumerator",
+            CanonicalValue::BigInt(BigInt::from(1)),
+        )
+        .unwrap();
+        set(
+            &mut prepared,
+            "fillDenominator",
+            CanonicalValue::BigInt(BigInt::from(1)),
+        )
+        .unwrap();
+        set(
+            &mut prepared,
+            "filledSourceAmount",
+            CanonicalValue::BigInt(BigInt::from(1_000_000_000_000_000_000_u64)),
+        )
+        .unwrap();
+        set(
+            &mut prepared,
+            "filledTargetAmount",
+            CanonicalValue::BigInt(BigInt::from(2_000_000_u64)),
+        )
+        .unwrap();
+        let mut source_pull = field(&prepared, "sourcePull").unwrap().clone();
+        set(
+            &mut source_pull,
+            "fullHash",
+            string(&format!("0x{}", "55".repeat(32))),
+        )
+        .unwrap();
+        set(
+            &mut source_pull,
+            "partialRoot",
+            string(&format!("0x{}", "66".repeat(32))),
+        )
+        .unwrap();
+        set(&mut prepared, "sourcePull", source_pull).unwrap();
+        let mut target_pull = field(&prepared, "targetPull").unwrap().clone();
+        set(
+            &mut target_pull,
+            "fullHash",
+            string(&format!("0x{}", "55".repeat(32))),
+        )
+        .unwrap();
+        set(
+            &mut target_pull,
+            "partialRoot",
+            string(&format!("0x{}", "66".repeat(32))),
+        )
+        .unwrap();
+        set(&mut prepared, "targetPull", target_pull).unwrap();
+        let prepared =
+            canonical_route(&prepared, EntityTxKind::RequestCrossJurisdictionClear).unwrap();
+
+        let mut state = EntityStateSlice::empty("source-hub", now_ms);
+        state.known_accounts.insert("source-user".into());
+        let mut swaps = crate::EntityCanonicalCollection::empty();
+        swaps.insert("order-1".into(), prepared).unwrap();
+        state.cross_jurisdiction_swaps = Some(swaps);
+
+        let mut view = crate::local_financial::test_fixtures::account_view();
+        view.active = false;
+        let mut dispute = crate::local_financial::test_fixtures::dispute_view();
+        dispute.status = "disputed".into();
+        dispute.active_dispute = Some(obj(vec![("observedOnChain", CanonicalValue::Bool(true))]));
+        view.dispute = Some(dispute);
+        view.pulls.insert("source-pull".into(), obj(vec![]));
+        let accounts = std::collections::BTreeMap::from([("source-user".into(), view)]);
+        let clear_tx = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::RequestCrossJurisdictionClear,
+            obj(vec![("orderId", string("order-1"))]),
+        )
+        .unwrap();
+        apply_cross_jurisdiction_entity_txs(
+            &mut state,
+            &accounts,
+            &[clear_tx],
+            Some("source-hub-signer"),
+            &authority,
+        )
+        .expect("disputed clear past source_claim_due must succeed");
+        let updated = state
+            .cross_jurisdiction_swaps
+            .as_ref()
+            .unwrap()
+            .get("order-1")
+            .unwrap();
+        assert_eq!(text(updated, "status"), Some("clear_requested"));
     }
 }
 
