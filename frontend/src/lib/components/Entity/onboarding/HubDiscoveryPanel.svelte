@@ -149,17 +149,18 @@
         || (currentEnv ? requireSignerIdForEntity(currentEnv, entityId, 'hub-connect') : '');
       if (!signerId) throw new Error('No signer available for hub account setup');
 
+      const sourceEntityId = entityId;
       const isOperatorHub = hub.roleSource === 'operator-config';
-      const autoCollateral = autoFor === entityId + ':' + hubId;
+      const autoCollateral = autoFor === sourceEntityId + ':' + hubId;
       const creditAmount = isOperatorHub
         ? getHubOpeningCredit(asTokenId(1))
         : getNonOperatorHubOpeningCredit(asTokenId(1));
       const rebalancePolicy = autoCollateral ? getOpenAccountRebalancePolicyData(asTokenId(1)) : null;
       if (autoCollateral && !rebalancePolicy) throw new Error('Review the automatic collateral limits.');
-      const normalizedSourceEntityId = normalizeHubEntityId(entityId);
+      const normalizedSourceEntityId = normalizeHubEntityId(sourceEntityId);
       const sourceIsHub = hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId);
       if (typeof sourceIsHub !== 'boolean' || hub.metadata.isHub !== true) {
-        throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${entityId}:${hub.entityId}`);
+        throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${sourceEntityId}:${hub.entityId}`);
       }
 
       // Preload signed gossip/runtime routing metadata first so the initial
@@ -175,6 +176,7 @@
       const latest = currentChoice();
       if (latest?.isConnected || latest?.isOpening) return;
       if (loading || !canOpenHubAccount || latest?.directory?.online === false ||
+          normalizeHubEntityId(entityId) !== normalizedSourceEntityId ||
           runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
           latest?.profile?.roleSource !== hub.roleSource || latest?.profile?.metadata.isHub !== true ||
           hubDiscoveryJurisdictionKey(latest?.profile?.metadata.jurisdiction) !== entityJurisdiction ||
@@ -184,12 +186,12 @@
         throw new Error('Hub availability changed. Refresh and try again.');
       }
 
-      if (autoCollateral !== (autoFor === entityId + ':' + hubId)) throw new Error('Collateral choice changed. Review it again.');
+      if (autoCollateral !== (autoFor === sourceEntityId + ':' + hubId)) throw new Error('Collateral choice changed. Review it again.');
       autoFor = '';
       await submitRuntimeInput(buildHubOpenAccountRuntimeInput({
         autoCollateral,
         ...(observedQuotes ? { observedQuotes } : {}),
-        sourceEntityId: entityId,
+        sourceEntityId,
         signerId,
         hubEntityId: hub.entityId,
         sourceRoleEvidence: {

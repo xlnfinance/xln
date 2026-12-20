@@ -179,7 +179,7 @@ pub use resident::{
     ResidentEntityCoreResult, ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest,
     ResidentEntityResult, ResidentJEventProjection, apply_resident_entity_round,
     apply_resident_entity_round_core, collect_local_credit_policy_counterparties,
-    counterparty_board_activations,
+    counterparty_board_activations, local_tx_credit_policy_conflict,
 };
 pub use scheduler::{
     CrontabState, CrontabTaskMethod, CrontabTaskParam, CrontabTaskState, ScheduledHook,

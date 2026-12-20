@@ -22,6 +22,7 @@ test('both parties use the opposite signed fee schedule at the exact notice boun
     const read = (timestamp: number) => counterpartyFeePolicy({ state, currentFrame: { timestamp } }, left, 1);
     expect(read(33_999)?.policyVersion).toBe(2);
     expect(read(34_000)?.policyVersion).toBe(3);
+    expect(counterpartyFeePolicy({ state, currentFrame: { timestamp: 2_000 } }, left, 1, 34_000)?.policyVersion).toBe(3);
   }
 });
 

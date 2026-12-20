@@ -115,8 +115,8 @@ const disputeFinalized = defineEventNormalizer('DisputeFinalized', data => {
     sender: normalizeEntity,
     counterentity: normalizeEntity,
     initialNonce: normalizeBigNumberish,
-    // Recovered from calldata only after finalizationEvidenceHash matches the
-    // receipt-authenticated event commitment.
+    // Decoded directly from the Depository DisputeFinalized event log tuple
+    // and prior DisputeStarted log reference (never wrapper-sensitive calldata).
     initialProofbodyHash: normalizeString,
     finalProofbodyHash: normalizeString,
     finalizationEvidenceHash: normalizeString,

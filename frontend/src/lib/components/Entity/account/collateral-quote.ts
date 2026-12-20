@@ -16,10 +16,12 @@ export function counterpartyFeePolicy(
   account: TariffSource | null | undefined,
   isLeft: boolean,
   tokenId: number,
+  nowMs?: number,
 ): RebalanceFeePolicy | null {
   const snapshot = account?.state.rebalanceFeePolicies?.get(tokenId)?.[isLeft ? 'right' : 'left'];
   if (!snapshot || !account) return null;
-  const policy = effectiveRebalanceTerms(snapshot, account.currentFrame.timestamp);
+  const atMs = nowMs === undefined ? account.currentFrame.timestamp : Math.max(account.currentFrame.timestamp, nowMs);
+  const policy = effectiveRebalanceTerms(snapshot, atMs);
   return { policyVersion: policy.policyVersion, baseFee: policy.baseFee, gasFee: policy.gasFee, liquidityFeeBps: policy.liquidityFeeBps };
 }
 
@@ -82,7 +84,7 @@ export async function readCollateralQuote(adapter: RuntimeAdapter, selection: Co
   if (account.pendingFrame || (requestedRebalance.get(tokenId) ?? 0n) > 0n)
     throw new Error('A request or account update is pending. Wait for confirmation.');
   const delta = deltas.get(tokenId);
-  const terms = counterpartyFeePolicy(account, isLeft, tokenId);
+  const terms = counterpartyFeePolicy(account, isLeft, tokenId, Date.now());
   if (!delta || !terms) throw new Error('No committed collateral terms for this asset.');
   const fee = buildRequestCollateralTx(hub, tokenId, amount, terms).data.feeAmount;
   if (fee > deriveDelta(delta, isLeft).outCapacity) throw new Error('Insufficient available capacity to pay the upfront fee.');

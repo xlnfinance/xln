@@ -675,6 +675,7 @@ type EntityTxPayload =
         maxQuoteAgeMs?: number;
         maxRebalanceFeeBps?: number;
         observedQuotes?: Record<string, ObservedMarketQuoteBookRecord>;
+        expectedPolicyFingerprint?: string;
       };
     }
   | {

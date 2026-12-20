@@ -100,8 +100,10 @@ const OPTIMISTIC_ACCOUNT_TX_TYPES = new Set<AccountTx['type']>([
 export const proposalWindowCanUseOptimisticBatch = (txs: readonly AccountTx[]): boolean =>
   txs.length > 1 && txs.every(tx => OPTIMISTIC_ACCOUNT_TX_TYPES.has(tx.type));
 
-const shouldUseOptimisticProposalBatch = (txs: readonly AccountTx[]): boolean =>
-  proposalWindowCanUseOptimisticBatch(txs);
+const shouldUseOptimisticProposalBatch = (
+  txs: readonly AccountTx[],
+  hasLocalCreditorPolicy: boolean,
+): boolean => !hasLocalCreditorPolicy && proposalWindowCanUseOptimisticBatch(txs);
 
 const isRefreshableStaleSettlementHanko = (
   account: AccountReplica,
@@ -301,7 +303,7 @@ const validateOptimisticBatch = async (
   context: ProposalTransactionContext,
   jClaimSession: ReturnType<typeof createAccountJClaimSession>,
 ): Promise<{ machine: AccountReplica; applied: AppliedProposalTx[] } | null> => {
-  if (!shouldUseOptimisticProposalBatch(context.proposalWindow)) return null;
+  if (!shouldUseOptimisticProposalBatch(context.proposalWindow, Boolean(context.consensusContext.validateLocalCreditorRisk))) return null;
   const transition = beginAccountTransition(context.account);
   const machine = accountTransitionView(transition);
   const applied: AppliedProposalTx[] = [];
@@ -337,11 +339,13 @@ const canGrowProposerDebtRisk = (candidateTx: AccountTx): boolean =>
   || candidateTx.type === 'lending_disburse'
   || candidateTx.type === 'lending_close_payout';
 
-const breaksProposalFrameIsolation = (first: AccountTx | undefined, tx: AccountTx): boolean =>
-  first !== undefined
-  && (isClockRefusableAccountTx(first) !== isClockRefusableAccountTx(tx)
-    || (isSettlementHankoTx(first) && canGrowProposerDebtRisk(tx))
-    || (canGrowProposerDebtRisk(first) && isSettlementHankoTx(tx)));
+const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean =>
+  isClockRefusableAccountTx(accepted) !== isClockRefusableAccountTx(candidate)
+  || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
+  || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate));
+
+const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
+  acceptedTxs.some(accepted => breaksPairIsolation(accepted, tx));
 
 export const validateProposalTransactions = async (
   context: ProposalTransactionContext,
@@ -381,9 +385,9 @@ export const validateProposalTransactions = async (
 
   let clonedMachine = context.account;
   for (const [index, tx] of context.proposalWindow.entries()) {
-    // The first valid tx decides the kind of frame. Stopping here, and not
-    // skipping, keeps the queue order; the rest waits for the next frame.
-    if (breaksProposalFrameIsolation(validTxs[0], tx)) break;
+    // Enforce pairwise frame isolation across every already-accepted tx so a
+    // neutral prefix never lets settlement Hanko mix with debt growth.
+    if (breaksProposalFrameIsolation(validTxs, tx)) break;
     if (HEAVY_LOGS) accountLog.debug('tx.process', { type: tx.type });
     const transition = beginAccountTransition(clonedMachine);
     const txMachine = accountTransitionView(transition);

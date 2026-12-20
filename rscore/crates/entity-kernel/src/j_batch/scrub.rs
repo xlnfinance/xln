@@ -119,13 +119,27 @@ fn scrub_expired_counter_disputes(
     batch: &mut JBatch,
     now_sec: u64,
     accounts: &AccountViews,
+    require_observed_on_chain: bool,
 ) -> usize {
     remove_matching(&mut batch.counter_disputes, |proof| {
-        accounts
+        let active = accounts
             .get(&encode_hex_prefixed(&proof.counterentity))
             .and_then(|view| view.dispute.as_ref())
-            .and_then(|view| view.active_dispute.as_ref())
-            .and_then(|active| active.u64_field("disputeTimeout"))
+            .and_then(|view| view.active_dispute.as_ref());
+        let Some(active) = active else {
+            return true;
+        };
+        if require_observed_on_chain {
+            if active.bool_field("observedOnChain") != Some(true) {
+                return false;
+            }
+            let Some(timeout) = active.u64_field("disputeTimeout").filter(|&t| t > 0) else {
+                return false;
+            };
+            return now_sec >= timeout;
+        }
+        active
+            .u64_field("disputeTimeout")
             .is_none_or(|timeout| now_sec >= timeout)
     })
 }
@@ -183,16 +197,24 @@ fn drop_refused_ops_from_batch(
     accounts: &AccountViews,
     known_accounts: &crate::KnownAccounts,
     latches: &mut Latches,
+    require_observed_on_chain: bool,
 ) -> usize {
     let view = |peer: &[u8; 32]| {
         let account = accounts.get(&encode_hex_prefixed(peer))?;
         account.dispute.as_ref()
     };
-    let in_dispute = |peer: &[u8; 32]| view(peer).is_some_and(|view| view.active_dispute.is_some());
+    let in_dispute = |peer: &[u8; 32]| {
+        view(peer)
+            .and_then(|view| view.active_dispute.as_ref())
+            .is_some_and(|active| {
+                !require_observed_on_chain || active.bool_field("observedOnChain") == Some(true)
+            })
+    };
     let settles = |peer: &[u8; 32], nonce: U256| {
         !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
     };
-    let mut dropped = scrub_expired_counter_disputes(batch, now_sec, accounts);
+    let mut dropped =
+        scrub_expired_counter_disputes(batch, now_sec, accounts, require_observed_on_chain);
     dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
         !settles(&op.counterparty, op.nonce)
     });
@@ -235,8 +257,11 @@ pub(crate) fn has_refused_sent_batch_ops(
     }
     let view = |peer: &[u8; 32]| dispute_views.get(&encode_hex_prefixed(peer));
     let view_pair = |a: &[u8; 32], b: &[u8; 32]| view(a).or_else(|| view(b));
+    // An in-flight sentBatch may still be mined before a local DisputeStarted
+    // placeholder lands on chain, so require observedOnChain == true.
     let in_dispute = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>| {
-        v.is_some_and(|view| view.active_dispute.is_some())
+        v.and_then(|view| view.active_dispute.as_ref())
+            .is_some_and(|active| active.bool_field("observedOnChain") == Some(true))
     };
     let settles = |v: Option<&xln_rscore_batch::ResidentAccountDisputeView>, nonce: U256| {
         !in_dispute(v) && nonce > U256::from(v.map_or(0, |view| view.j_nonce))
@@ -244,7 +269,9 @@ pub(crate) fn has_refused_sent_batch_ops(
     let expired_counter = sent.batch.counter_disputes.iter().any(|op| {
         view(&op.counterentity)
             .and_then(|view| view.active_dispute.as_ref())
+            .filter(|active| active.bool_field("observedOnChain") == Some(true))
             .and_then(|active| active.u64_field("disputeTimeout"))
+            .filter(|&timeout| timeout > 0)
             .is_some_and(|timeout| now_sec >= timeout)
     });
     if expired_counter {
@@ -300,6 +327,7 @@ pub(crate) fn scrub_refused_sent_batch(
         accounts,
         &state.known_accounts,
         &mut latches,
+        true,
     );
     if dropped == 0 {
         return Ok(latches);
@@ -335,6 +363,7 @@ pub(crate) fn drop_refused_ops(
             accounts,
             &state.known_accounts,
             &mut latches,
+            false,
         );
     }
     prune_empty_recovery_batches(lane);
@@ -489,5 +518,63 @@ mod tests {
         assert!(lane.batch.counter_disputes.is_empty());
         assert_eq!(lane.batch.reveal_secrets.len(), 1);
         assert!(lane.recovery_batches.is_empty());
+    }
+
+    #[test]
+    fn sent_batch_scrub_ignores_unobserved_local_dispute_placeholder() {
+        let owner = [0x10; 32];
+        let peer = [0x22; 32];
+        let mut state = EntityStateSlice::empty(encode_hex_prefixed(&owner), 1);
+        state.timestamp = 50_000;
+        let sent_batch = JBatch {
+            reserve_to_collateral: vec![crate::j_batch::ReserveToCollateral {
+                token_id: U256::one(),
+                receiving_entity: owner,
+                pairs: vec![crate::j_batch::EntityAmount {
+                    entity: peer,
+                    amount: U256::from(5),
+                }],
+            }],
+            ..JBatch::default()
+        };
+        state.j_batch_state = Some(JBatchState {
+            sent_batch: Some(crate::j_batch::SentJBatch {
+                batch: sent_batch,
+                batch_hash: [0x55; 32],
+                encoded_batch: Vec::new(),
+                entity_nonce: 1,
+                first_submitted_at: 1_000,
+                last_submitted_at: 1_000,
+                submit_attempts: 1,
+                fee_overrides: None,
+                transaction_hash: None,
+                last_failure: None,
+                terminal_failure: None,
+            }),
+            status: crate::j_batch::JBatchStatus::Sent,
+            ..Default::default()
+        });
+        let mut views = AccountViews::new();
+        let mut view = crate::local_financial::test_fixtures::account_view();
+        view.dispute = Some(xln_rscore_batch::ResidentAccountDisputeView {
+            active_dispute: Some(xln_rscore_protocol::CanonicalValue::Object(vec![
+                (
+                    "observedOnChain".into(),
+                    xln_rscore_protocol::CanonicalValue::Bool(false),
+                ),
+                (
+                    "disputeTimeout".into(),
+                    xln_rscore_protocol::CanonicalValue::Number(
+                        xln_rscore_protocol::CanonicalNumber::try_from_u64(0).unwrap(),
+                    ),
+                ),
+            ])),
+            ..crate::local_financial::test_fixtures::dispute_view()
+        });
+        views.insert(encode_hex_prefixed(&peer), view);
+        let mut events = Vec::new();
+        let latches = scrub_refused_sent_batch(&mut state, &views, &mut events).unwrap();
+        assert!(latches.is_empty());
+        assert!(state.j_batch_state.as_ref().unwrap().sent_batch.is_some());
     }
 }

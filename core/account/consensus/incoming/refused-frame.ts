@@ -22,7 +22,7 @@ import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
 import { REFUSED_FRAME_MIN_AGE_MS } from '../constants';
 import { accountInputProposal } from '../flush';
-import { isClockRefusableAccountTx, isCreditRefusableAccountTx } from '../dispute/deadline-policy';
+import { isClockCreditRefusableAccountTx, isClockRefusableAccountTx, isCreditRefusableAccountTx } from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
   replaceLocalDisputeDraft,
@@ -190,7 +190,7 @@ export const withdrawRefusedFrame = (
   } else if (
     clockRefusable
     && !belowOwn
-    && pending.accountTxs.some(tx => tx.type === 'request_collateral')
+    && pending.accountTxs.some(isClockCreditRefusableAccountTx)
     && (pendingNonce === undefined || proof.nonce > pendingNonce)
   ) {
     if (retriedAfterRefusal) {

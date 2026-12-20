@@ -66,6 +66,7 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
     usdRemainingMinor: 1_000_000_000n,
     maxQuoteAgeMs: 300_000,
     maxRebalanceFeeBps: 50,
+    policyFingerprint: 'v1|usd=1000000000|age=300000|fee=50|ts=1000|caps=1:500000000',
     tokens: [
       {
         tokenId: 1,
@@ -84,6 +85,7 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
     entityId: p0.entityId,
     counterpartyId: p0.counterpartyId,
     maxQuoteAgeMs: p0.maxQuoteAgeMs,
+    policyFingerprint: p0.policyFingerprint,
     limits: configuredLimits(p0),
   };
   expect(isCreditPolicyChangedSinceOpen(baseline, p0, entityId, counterpartyId)).toBe(false);
@@ -101,5 +103,6 @@ test('CreditPolicy baseline detects background fee, hard-limit, and maxQuoteAgeM
       counterpartyId,
     ),
   ).toBe(true);
+  expect(isCreditPolicyChangedSinceOpen(baseline, makeEval({ policyFingerprint: 'v1|usd=0|age=300000|fee=50|ts=1001|caps=1:500000000' }), entityId, counterpartyId)).toBe(true);
   expect(isCreditPolicyChangedSinceOpen(baseline, p0, '0x' + '33'.repeat(32), counterpartyId)).toBe(true);
 });

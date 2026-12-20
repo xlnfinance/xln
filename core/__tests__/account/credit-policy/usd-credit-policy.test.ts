@@ -1602,4 +1602,70 @@ describe('USD creditor credit policy', () => {
     const allowed = withoutCounterpartyCreditPolicyConflicts(state, [inboundTx, setPolicyTx]);
     expect(allowed.map(tx => tx.type)).toEqual(['accountInput', 'setAccountCreditPolicy']);
   });
+
+  test('RC7: withoutCounterpartyCreditPolicyConflicts drops intra-command policy->accountInput even on first tx', () => {
+    const base = makeAccount(LEFT, [makeDelta(1)]);
+    const state = makeEntityState(LEFT, base);
+    const wrapped = {
+      type: 'runtimeOutput' as const,
+      data: {
+        entityTxs: [
+          { type: 'setAccountCreditPolicy' as const, data: { counterpartyEntityId: RIGHT, usdCreditLimitMinor: 100n } },
+          {
+            type: 'accountInput' as const,
+            data: {
+              fromEntityId: RIGHT,
+              toEntityId: LEFT,
+              chainId: 31337,
+              depositoryAddress: `0x${'11'.repeat(20)}`,
+              kind: 'ack' as const,
+              height: 1,
+              prevHanko: `0x${'22'.repeat(65)}` as HankoString,
+            },
+          },
+        ],
+      },
+    } as unknown as import('../../../types/entity-tx').EntityTx;
+    expect(withoutCounterpartyCreditPolicyConflicts(state, [wrapped])).toEqual([]);
+  });
+
+  test('RC7: setAccountCreditPolicy rejects stale expectedPolicyFingerprint', () => {
+    const base = makeAccount(LEFT, [makeDelta(1)]);
+    const state0 = makeEntityState(LEFT, base);
+    const eval0 = evaluateAccountCreditorPolicy(state0, RIGHT);
+    expect(eval0.policyFingerprint).toBe('unconfigured');
+
+    const state1 = handleSetAccountCreditPolicyEntityTx(state0, {
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: RIGHT,
+        usdCreditLimitMinor: 50_000_000_000n,
+        expectedPolicyFingerprint: eval0.policyFingerprint,
+      },
+    }).newState;
+    const eval1 = evaluateAccountCreditorPolicy(state1, RIGHT);
+    expect(eval1.policyFingerprint).not.toBe('unconfigured');
+
+    const state2 = handleSetAccountCreditPolicyEntityTx(
+      { ...state1, timestamp: state1.timestamp + 1_000 },
+      {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: 0n,
+          expectedPolicyFingerprint: eval1.policyFingerprint,
+        },
+      },
+    ).newState;
+    expect(() =>
+      handleSetAccountCreditPolicyEntityTx(state2, {
+        type: 'setAccountCreditPolicy',
+        data: {
+          counterpartyEntityId: RIGHT,
+          usdCreditLimitMinor: 50_000_000_000n,
+          expectedPolicyFingerprint: eval1.policyFingerprint,
+        },
+      }),
+    ).toThrow('ACCOUNT_CREDIT_POLICY_STALE_REVISION');
+  });
 });

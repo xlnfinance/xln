@@ -144,10 +144,20 @@ const peerOfSelf = (self: string, left: string, right: string): string | undefin
   return a === self ? b : b === self ? a : undefined;
 };
 
-const scrubExpiredCounterDisputes = (batch: JBatch, state: EntityState): number => {
+const scrubExpiredCounterDisputes = (
+  batch: JBatch,
+  state: EntityState,
+  requireObservedOnChain = false,
+): number => {
   const before = batch.counterDisputes.length;
   batch.counterDisputes = batch.counterDisputes.filter(({ counterentity }) => {
-    const timeout = state.accounts.get(counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
+    const active = state.accounts.get(counterentity.toLowerCase())?.activeDispute;
+    if (requireObservedOnChain) {
+      if (!active) return false;
+      if (active.observedOnChain !== true || active.disputeTimeout <= 0) return true;
+      return state.timestamp < Number(active.disputeTimeout) * 1000;
+    }
+    const timeout = active?.disputeTimeout;
     return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
   });
   return before - batch.counterDisputes.length;
@@ -207,10 +217,16 @@ type RefusedBatchPredicate = {
   self: string;
 };
 
-const makeRefusedBatchPredicate = (state: EntityState): RefusedBatchPredicate => {
+const makeRefusedBatchPredicate = (
+  state: EntityState,
+  requireObservedOnChain = false,
+): RefusedBatchPredicate => {
   const self = state.entityId.toLowerCase();
-  const inDispute = (peer: string | undefined): boolean =>
-    peer !== undefined && state.accounts.get(peer)?.activeDispute !== undefined;
+  const inDispute = (peer: string | undefined): boolean => {
+    if (peer === undefined) return false;
+    const active = state.accounts.get(peer)?.activeDispute;
+    return active !== undefined && (!requireObservedOnChain || active.observedOnChain === true);
+  };
   const settles = (peer: string | undefined, nonce: number): boolean =>
     !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
   return { inDispute, settles, self };
@@ -221,8 +237,9 @@ const dropRefusedOpsFromBatch = (
   state: EntityState,
   pred: RefusedBatchPredicate,
   droppedDeposits: Deposits,
+  requireObservedOnChain = false,
 ): number => {
-  const expiredCounters = scrubExpiredCounterDisputes(batch, state);
+  const expiredCounters = scrubExpiredCounterDisputes(batch, state, requireObservedOnChain);
   const { collateralToReserve, settlements, reserveToCollateral } = batch;
   batch.collateralToReserve = collateralToReserve.filter(op => pred.settles(op.counterparty.toLowerCase(), op.nonce));
   batch.settlements = settlements.filter(op => pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce));
@@ -243,11 +260,13 @@ export const hasRefusedSentBatchOps = (
 ): boolean => {
   const sent = jBatchState?.sentBatch;
   if (!sent || sent.terminalFailure) return false;
-  const pred = makeRefusedBatchPredicate(state);
+  // An in-flight sentBatch may still be mined before a local DisputeStarted
+  // placeholder lands on chain, so require observedOnChain === true.
+  const pred = makeRefusedBatchPredicate(state, true);
   const nowSec = Math.floor(state.timestamp / 1000);
   if (sent.batch.counterDisputes.some(op => {
-    const timeout = state.accounts.get(op.counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
-    return timeout !== undefined && nowSec >= timeout;
+    const active = state.accounts.get(op.counterentity.toLowerCase())?.activeDispute;
+    return active?.observedOnChain === true && active.disputeTimeout > 0 && nowSec >= active.disputeTimeout;
   })) return true;
   if (sent.batch.collateralToReserve.some(op => !pred.settles(op.counterparty.toLowerCase(), op.nonce))) return true;
   if (sent.batch.settlements.some(op => !pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce))) return true;
@@ -267,10 +286,10 @@ export const scrubRefusedSentBatch = (
 ): number => {
   const sent = jBatchState.sentBatch;
   if (!sent || sent.terminalFailure) return 0;
-  const pred = makeRefusedBatchPredicate(state);
+  const pred = makeRefusedBatchPredicate(state, true);
   const droppedDeposits: Deposits = [];
   const remainingBatch = cloneJBatch(sent.batch);
-  const droppedNonDeposits = dropRefusedOpsFromBatch(remainingBatch, state, pred, droppedDeposits);
+  const droppedNonDeposits = dropRefusedOpsFromBatch(remainingBatch, state, pred, droppedDeposits, true);
   const dropped = droppedNonDeposits + droppedDeposits.length;
   if (dropped === 0) return 0;
   supersedeSentBatch(jBatchState, remainingBatch);

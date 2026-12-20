@@ -370,6 +370,24 @@ const collectRawCreditorTokenRows = (
   return { rawTokens, unquotable, totalUsd };
 };
 
+export const formatCreditorPolicyFingerprint = (
+  record: AccountCreditorPolicyRecord | undefined,
+): string => {
+  if (!record) return 'unconfigured';
+  const sortedCaps = Object.entries(record.tokenHardLimits ?? {})
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([tokenId, limit]) => `${tokenId}:${limit}`)
+    .join(',');
+  return [
+    'v1',
+    `usd=${record.usdCreditLimitMinor ?? 'null'}`,
+    `age=${record.maxQuoteAgeMs ?? ''}`,
+    `fee=${record.maxRebalanceFeeBps ?? ''}`,
+    `ts=${record.updatedAt}`,
+    `caps=${sortedCaps}`,
+  ].join('|');
+};
+
 export const evaluateAccountCreditorPolicy = (
   entityState: CreditState & { accounts: Pick<ReadonlyMap<string, AccountReplica>, 'get'> },
   counterpartyId: string,
@@ -377,6 +395,7 @@ export const evaluateAccountCreditorPolicy = (
 ): AccountCreditorEvaluation => {
   const entityId = entityState.entityId.toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
+  const policyFingerprint = formatCreditorPolicyFingerprint(entityState.accountCreditPolicies?.[counterparty]);
   const policy = readAccountCreditorPolicy(entityState, counterparty);
   const account = accountOverride ?? entityState.accounts.get(counterparty);
   const usdCreditLimitMinor = policy?.usdCreditLimitMinor ?? null;
@@ -395,6 +414,7 @@ export const evaluateAccountCreditorPolicy = (
       usdRemainingMinor: usdCreditLimitMinor,
       maxQuoteAgeMs,
       maxRebalanceFeeBps,
+      policyFingerprint,
       tokens: [],
     };
   }
@@ -435,7 +455,7 @@ export const evaluateAccountCreditorPolicy = (
   return {
     entityId, counterpartyId: counterparty, evaluatedAt: entityState.timestamp,
     status, reduceOnly, usdCreditLimitMinor, usdUsedMinor, usdRemainingMinor,
-    maxQuoteAgeMs, maxRebalanceFeeBps, tokens,
+    maxQuoteAgeMs, maxRebalanceFeeBps, policyFingerprint, tokens,
   };
 };
 

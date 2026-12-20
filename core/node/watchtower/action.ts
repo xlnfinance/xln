@@ -1709,10 +1709,31 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   const pendingHashlocks = await getPendingPaymentRevealHashlocks(context, provider, appointment);
   const toReveal = unrevealed.filter(item => !pendingHashlocks.has(item.hashlock));
   if (toReveal.length === 0) return false;
-  if (revealSecret) {
-    for (const { hashlock, secret } of toReveal) {
-      await sendAndRecord(opened, 'payment_reveal', revealSecret(secret), 'WATCHTOWER_REVEAL_SEND', hashlock);
+  const useProcessBatch = Boolean(entityNonces && processBatch) && (toReveal.length > 1 || !revealSecret);
+  if (revealSecret && !useProcessBatch) {
+    if (toReveal.length === 1) {
+      const only = toReveal[0];
+      if (!only) return false;
+      await sendAndRecord(opened, 'payment_reveal', revealSecret(only.secret), 'WATCHTOWER_REVEAL_SEND', only.hashlock);
+      return true;
     }
+    const broadcast: Array<{ tx: WatchtowerTx; txHash: string; hashlock: string }> = [];
+    for (const { hashlock, secret } of toReveal) {
+      const tx = await withWatchtowerRpcTimeout(revealSecret(secret), 'WATCHTOWER_REVEAL_SEND', context.txSendTimeoutMs);
+      const txHash = String(tx.hash || '');
+      await appendAppointmentReceipt(context, appointment, opened.createdAt, 'pending', undefined, txHash, 0, 'payment_reveal', hashlock);
+      broadcast.push({ tx, txHash, hashlock });
+    }
+    await Promise.all(broadcast.map(async ({ tx, txHash, hashlock }) => {
+      const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
+      if (!receipt?.blockNumber) return;
+      await appendAppointmentReceipt(
+        context, appointment, opened.createdAt,
+        receipt.status === 0 ? 'error' : 'submitted',
+        receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+        txHash, Number(receipt.blockNumber), 'payment_reveal', hashlock,
+      );
+    }));
     return true;
   }
   if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');

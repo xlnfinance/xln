@@ -37,6 +37,7 @@ export interface GossipLayer {
       amount?: bigint,
       tokenId?: number,
       fundingAccountId?: string,
+      firstHopMaxCapacity?: (nextHop: string) => bigint,
     ) => Promise<PaymentRoute[]>;
   };
 }
@@ -136,7 +137,14 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     for (const profile of incoming) installGossipProfile(profiles, runtimeProfiles, options, profile, false);
   };
   const getNetworkGraph = () => ({
-    findPaths: async (source: string, target: string, amount?: bigint, tokenId = 1, fundingAccountId?: string) => {
+    findPaths: async (
+      source: string,
+      target: string,
+      amount?: bigint,
+      tokenId = 1,
+      fundingAccountId?: string,
+      firstHopMaxCapacity?: (nextHop: string) => bigint,
+    ) => {
       const graphProfiles = new Map(profiles);
       for (const liveProfile of options.getLiveProfiles?.() || []) {
         graphProfiles.set(liveProfile.entityId, canonicalizeProfile(liveProfile));
@@ -148,7 +156,7 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
           fundingAccountId ? { sourceEntityId: source, accountId: fundingAccountId } : undefined,
         ),
       );
-      return finder.findRoutes(source, target, amount ?? 1n, tokenId, 100, fundingAccountId);
+      return finder.findRoutes(source, target, amount ?? 1n, tokenId, 100, fundingAccountId, firstHopMaxCapacity);
     },
   });
 

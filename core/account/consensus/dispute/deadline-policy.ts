@@ -226,14 +226,34 @@ export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
 
 /**
  * Pure risk-increasing proposals a peer may refuse under its local USD credit
- * policy without starting a dispute. Narrowed to types with full eviction
- * cleanup (`failedDirectPayments` and `failedHtlcLocks`).
+ * policy without starting a dispute. Eviction removes `direct_payment` (via
+ * `failedDirectPayments`), `htlc_lock` (via `failedHtlcLocks`), same-J
+ * `swap_offer` (zero pre-commit Entity book state), and `settle_transition`
+ * `upsert` (`selectSettlementContinuation` discards any pending continuation
+ * once `hasPendingSettlementTransition` clears).
  */
 export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'direct_payment'
   || tx.type === 'htlc_lock'
   || (tx.type === 'swap_offer' && !tx.data.crossJurisdiction)
   || (tx.type === 'settle_transition' && tx.data.kind === 'upsert');
+
+/**
+ * Clock-priced risk-increasing proposals that follow the clock-refusable path
+ * (one rollback for possible clock skew, then eviction on the second refusal).
+ */
+export const isClockCreditRefusableAccountTx = (tx: AccountTx): boolean =>
+  tx.type === 'request_collateral' || tx.type === 'lending_fund';
+
+/**
+ * Unsolicited incoming proposals gated by the receiver's local creditor risk
+ * policy. Pre-authorized bilateral completions (`swap_resolve`, `htlc_resolve`,
+ * `settle_transition{kind:'hanko'|'clear'}`, `cross_pull_lock`, cross-J
+ * `swap_offer`, `lending_disburse`, `lending_close_payout`) are intentionally
+ * excluded so stale/missing quotes never deadlock committed work.
+ */
+export const isIncomingCreditGatedAccountTx = (tx: AccountTx): boolean =>
+  isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx);
 
 const inspectClockPricedTx = (
   tx: AccountTx,

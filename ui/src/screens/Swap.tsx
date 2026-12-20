@@ -386,7 +386,7 @@ export function Swap() {
   }, [xln, prepared, receivingOwnerId, receivingHubId, receivingAccount, mode, wantTokenId]);
   const receivingFeePolicy =
     receivingDoc && receivingOwnerId && receivingHubId && xln
-      ? counterpartyFeePolicy(receivingDoc, xln.isLeftEntity(receivingOwnerId, receivingHubId), wantTokenId)
+      ? counterpartyFeePolicy(receivingDoc, xln.isLeftEntity(receivingOwnerId, receivingHubId), wantTokenId, nowMs)
       : null;
 
   // Asset pickers invalidate an explicit pair-specific limit; Flip intentionally preserves both swapped amounts.

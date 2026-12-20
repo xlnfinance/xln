@@ -15,6 +15,7 @@ import {
   prioritizeJEventFrame,
 } from '../../mempool/work';
 import { attachCarriedJScanTips } from '../../mempool/j-scan-carry';
+import { isPurgedObserveJRangeRuntimeTx } from '../../../jurisdiction/adapter/events/history-rewind';
 import { LIMITS } from '../../../config/constants';
 import type { FrameExecutionState } from '../intake/execution-state';
 import {
@@ -51,6 +52,9 @@ export const prepareRuntimeFrameInput = async (
   profile: RuntimeProcessProfile,
   deps: RuntimeFramePreparationDeps = {},
 ): Promise<{ hasInput: boolean; jEventPrioritized: boolean }> => {
+  if (input.runtimeTxs.some(isPurgedObserveJRangeRuntimeTx)) {
+    input.runtimeTxs = input.runtimeTxs.filter(tx => !isPurgedObserveJRangeRuntimeTx(tx));
+  }
   profile.metrics.runtimeTxs = input.runtimeTxs.length;
   profile.metrics.entityInputs = input.entityInputs.length;
   profile.metrics.entityTxs = countEntityTxs(input);
@@ -60,10 +64,11 @@ export const prepareRuntimeFrameInput = async (
     input.runtimeTxs[0]?.type === 'checkpointBarrier' &&
     input.entityInputs.length === 0 &&
     (input.jInputs?.length ?? 0) === 0;
-  // Drain exactly the leading runtimeTxs included in this frame so a
-  // checkpointBarrier arriving between build and prepare stays queued for the
-  // next frame instead of re-executing already-selected runtimeTxs.
-  mempool.runtimeTxs = mempool.runtimeTxs.slice(input.runtimeTxs.length);
+  // Drain exactly the runtimeTx objects selected into this frame by identity so
+  // concurrent mid-mempool removals (e.g. reorg observeJRange purges) never drop
+  // newly appended runtimeTxs such as rewindJHistory or checkpointBarrier.
+  const selectedRuntimeTxs = new Set(input.runtimeTxs);
+  mempool.runtimeTxs = mempool.runtimeTxs.filter(tx => !selectedRuntimeTxs.has(tx));
   if (!isSoloCheckpointBarrier) {
     mempool.entityInputs = [];
     if (mempool.jInputs) mempool.jInputs = [];

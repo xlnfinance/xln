@@ -277,13 +277,13 @@ pub(crate) fn execute_window(
     let mut dropped = Vec::new();
     let mut unreached = Vec::new();
     for (index, admitted_tx) in window.into_iter().enumerate() {
-        // The first valid tx decides the kind of our own frame. Stopping here, and
-        // not skipping, keeps the queue order; the rest waits for the next frame.
-        let other_kind = applied.first().is_some_and(|first| {
-            is_clock_refusable(first) != is_clock_refusable(&admitted_tx)
-                || (crate::tx::handlers::settlement::is_settlement_hanko(first)
+        // Enforce pairwise frame isolation across every already-accepted tx so a
+        // neutral prefix never lets settlement Hanko mix with debt growth.
+        let other_kind = applied.iter().any(|accepted| {
+            is_clock_refusable(accepted) != is_clock_refusable(&admitted_tx)
+                || (crate::tx::handlers::settlement::is_settlement_hanko(accepted)
                     && can_grow_proposer_debt_risk(&admitted_tx))
-                || (can_grow_proposer_debt_risk(first)
+                || (can_grow_proposer_debt_risk(accepted)
                     && crate::tx::handlers::settlement::is_settlement_hanko(&admitted_tx))
         });
         if !unreached.is_empty() || (!stop_on_rejection && other_kind) {

@@ -43,6 +43,7 @@ export type CreditPolicyBaseline = Readonly<{
   entityId: string;
   counterpartyId: string;
   maxQuoteAgeMs: number | null;
+  policyFingerprint: string;
   limits: Limits;
 }>;
 
@@ -58,6 +59,7 @@ export function isCreditPolicyChangedSinceOpen(
     current.entityId !== expectedEntityId ||
     current.counterpartyId !== expectedCounterpartyId ||
     current.maxQuoteAgeMs !== baseline.maxQuoteAgeMs ||
+    current.policyFingerprint !== baseline.policyFingerprint ||
     !sameLimits(configuredLimits(current), baseline.limits)
   );
 }
@@ -121,6 +123,7 @@ export function CreditPolicy({
       entityId: policy.entityId,
       counterpartyId: policy.counterpartyId,
       maxQuoteAgeMs: policy.maxQuoteAgeMs,
+      policyFingerprint: policy.policyFingerprint,
       limits,
     };
     baselineChangedRef.current = false;
@@ -175,6 +178,7 @@ export function CreditPolicy({
     const data = {
       counterpartyEntityId: counterpartyId,
       ...next,
+      expectedPolicyFingerprint: opened.policyFingerprint,
       ...(observedQuotes ? { observedQuotes } : {}),
       ...(opened.maxQuoteAgeMs === null ? {} : { maxQuoteAgeMs: opened.maxQuoteAgeMs }),
     };

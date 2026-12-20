@@ -666,7 +666,9 @@ const groupTipReorgConflicts = async (
         allProbeHeights.add(height);
       }
     }
+    const ownSignerId = String(replica.signerId || '').trim().toLowerCase();
     for (const attestation of replica.jPrefixRound?.attestations.values() ?? []) {
+      if (String(attestation.validatorId || '').trim().toLowerCase() !== ownSignerId) continue;
       for (const header of attestation.headers) {
         if (header.jHeight > replicaFinalizedHeight && header.jHeight < session.lastSyncedBlock && header.jBlockHash) {
           addObservedHash(hashesByHeight, header.jHeight, header.jBlockHash);

@@ -200,14 +200,31 @@ const reconcileRewoundJPrefixRound = (
     delete replica.jPrefixRound;
     return;
   }
+  const headersConsistentWithHistory = (
+    headers: readonly { jHeight: number; jBlockHash: string }[],
+  ): boolean => headers.every((header) => {
+    const localHash = replica.jHistory?.blockHashes.get(header.jHeight);
+    return !localHash || localHash.toLowerCase() === header.jBlockHash.toLowerCase();
+  });
   const retainedAttestations = new Map(
     Array.from(round.attestations.entries()).filter(
-      ([, attestation]) => attestation.scannedThroughHeight < conflictingHeight,
+      ([, attestation]) =>
+        attestation.scannedThroughHeight < conflictingHeight
+        && headersConsistentWithHistory(attestation.headers),
     ),
   );
   const { certificate, ...roundWithoutCertificate } = round;
+  const selectedTipLocalHash = certificate
+    ? replica.jHistory?.blockHashes.get(certificate.selected.scannedThroughHeight)
+    : undefined;
   const retainedCertificate =
-    certificate && certificate.selected.scannedThroughHeight < conflictingHeight
+    certificate
+      && certificate.selected.scannedThroughHeight < conflictingHeight
+      && (!selectedTipLocalHash
+        || selectedTipLocalHash.toLowerCase() === certificate.selected.tipBlockHash.toLowerCase())
+      && Array.from(certificate.attestations.values()).every(
+        (attestation) => headersConsistentWithHistory(attestation.headers),
+      )
       ? certificate
       : undefined;
   replica.jPrefixRound = {

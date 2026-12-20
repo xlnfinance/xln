@@ -336,6 +336,48 @@ fn decimal(value: &Value) -> Checked<Value> {
     }
 }
 
+fn format_creditor_policy_fingerprint(previous: Option<&Value>) -> Checked<String> {
+    let Some(record) = previous else {
+        return Ok("unconfigured".into());
+    };
+    let usd = match record.field("usdCreditLimitMinor") {
+        Some(Value::Null) | None => "null".to_owned(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => return Err(format!("CREDIT_FINGERPRINT_USD:{other:?}")),
+    };
+    let age = match record.field("maxQuoteAgeMs") {
+        Some(_) => number(record, "maxQuoteAgeMs")?.to_string(),
+        None => String::new(),
+    };
+    let fee = match record.field("maxRebalanceFeeBps") {
+        Some(_) => number(record, "maxRebalanceFeeBps")?.to_string(),
+        None => String::new(),
+    };
+    let updated_at = number(record, "updatedAt")?;
+    let mut caps = Vec::new();
+    if let Some(limits) = record.field("tokenHardLimits") {
+        for (token_key, val) in object(limits)? {
+            let token_id = token_key
+                .parse::<u32>()
+                .map_err(|_| "CREDIT_FINGERPRINT_TOKEN_ID".to_owned())?;
+            let limit = match val {
+                Value::String(s) => s.clone(),
+                other => return Err(format!("CREDIT_FINGERPRINT_CAP:{other:?}")),
+            };
+            caps.push((token_id, token_key.clone(), limit));
+        }
+        caps.sort_by_key(|(id, _, _)| *id);
+    }
+    let caps_str = caps
+        .into_iter()
+        .map(|(_, k, v)| format!("{k}:{v}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(format!(
+        "v1|usd={usd}|age={age}|fee={fee}|ts={updated_at}|caps={caps_str}"
+    ))
+}
+
 impl CreditState {
     pub(crate) fn max_rebalance_fee_bps(&self, peer: &str) -> Checked<u16> {
         self.fields[0]
@@ -381,6 +423,14 @@ impl CreditState {
         let previous = self.fields[0]
             .as_deref()
             .and_then(|policies| policies.field(peer));
+        if let Some(expected) = command.field("expectedPolicyFingerprint") {
+            let Value::String(expected) = expected else {
+                return Err("ACCOUNT_CREDIT_POLICY_EXPECTED_FINGERPRINT_INVALID".into());
+            };
+            if expected != &format_creditor_policy_fingerprint(previous)? {
+                return Err("ACCOUNT_CREDIT_POLICY_STALE_REVISION".into());
+            }
+        }
         if let Some(fee) = command
             .field("maxRebalanceFeeBps")
             .or_else(|| previous?.field("maxRebalanceFeeBps"))
@@ -542,20 +592,24 @@ pub(crate) type PreviousPrices = BTreeMap<String, BTreeMap<String, BigInt>>;
 impl CreditState {
     /// Resting orders retain their age when their remaining quantity changes.
     /// Only a new order or a changed price starts a new freshness interval.
+    /// Callers pass `touched_previous_prices` from `matcher.rs::previous_prices`,
+    /// which contains every pair touched in this frame (mapping newly listed
+    /// pairs to an empty map so their resting orders are stamped at `now`, while
+    /// untouched pairs remain unmodified).
     pub(crate) fn stamp_books(
         &mut self,
-        previous: PreviousPrices,
+        touched_previous_prices: PreviousPrices,
         books: &crate::swapbook::OrderbookState,
         now: u64,
     ) -> Checked<()> {
-        if previous.is_empty() {
+        if touched_previous_prices.is_empty() {
             return Ok(());
         }
         let mut times: BTreeMap<String, Value> = match self.fields[1].as_deref() {
             Some(old) => object(old)?.iter().cloned().collect(),
             None => BTreeMap::new(),
         };
-        for (key, prices) in previous {
+        for (key, prices) in touched_previous_prices {
             let old = times.remove(&key);
             let Some(book) = books.books.get(&key) else {
                 continue;
@@ -817,5 +871,47 @@ mod tests {
             state.configure(&format!("0x{}", "aa".repeat(32)), &cmd, 1_000_000, &anchors),
             Err("CREDIT_ORDER".into())
         );
+    }
+
+    #[test]
+    fn configure_rejects_stale_expected_policy_fingerprint() {
+        let peer = format!("0x{}", "bb".repeat(32));
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let mut state = CreditState::default();
+        let first = Value::Object(vec![
+            (
+                "usdCreditLimitMinor".into(),
+                Value::BigInt(50_000_000_000u64.into()),
+            ),
+            (
+                "expectedPolicyFingerprint".into(),
+                Value::String("unconfigured".into()),
+            ),
+        ]);
+        state.configure(&peer, &first, 1_000, &anchors).unwrap();
+        let stale = Value::Object(vec![
+            ("usdCreditLimitMinor".into(), Value::BigInt(0u64.into())),
+            (
+                "expectedPolicyFingerprint".into(),
+                Value::String("unconfigured".into()),
+            ),
+        ]);
+        assert_eq!(
+            state.configure(&peer, &stale, 2_000, &anchors),
+            Err("ACCOUNT_CREDIT_POLICY_STALE_REVISION".into())
+        );
+        let expected_fp = "v1|usd=50000000000|age=|fee=|ts=1000|caps=";
+        let valid = Value::Object(vec![
+            ("usdCreditLimitMinor".into(), Value::BigInt(0u64.into())),
+            (
+                "expectedPolicyFingerprint".into(),
+                Value::String(expected_fp.into()),
+            ),
+        ]);
+        state.configure(&peer, &valid, 2_000, &anchors).unwrap();
     }
 }

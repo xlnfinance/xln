@@ -94,7 +94,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "setAccountCreditPolicy",
-        "counterpartyEntityId:string usdCreditLimitMinor:nullableBigint tokenHardLimits?:record maxQuoteAgeMs?:integer maxRebalanceFeeBps?:integer observedQuotes?:record",
+        "counterpartyEntityId:string usdCreditLimitMinor:nullableBigint tokenHardLimits?:record maxQuoteAgeMs?:integer maxRebalanceFeeBps?:integer observedQuotes?:record expectedPolicyFingerprint?:string",
     ),
     (
         "setHubConfig",

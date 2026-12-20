@@ -230,17 +230,30 @@ export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): 
       });
     }
   }
+  const usdCreditLimitMinor = useDefaults ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR : null;
+  const maxRebalanceFeeBps = request.autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0;
+  // Install the mandatory USD ceiling and fee cap first without untrusted relay
+  // quotes so a quote-validation error (e.g. minor clock skew) can never leave
+  // newly opened credit lines uncapped.
   entityTxs.push({
     type: 'setAccountCreditPolicy',
     data: {
       counterpartyEntityId: hubEntityId,
-      usdCreditLimitMinor: useDefaults ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR : null,
-      maxRebalanceFeeBps: request.autoCollateral ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
-      ...(request.observedQuotes && Object.keys(request.observedQuotes).length > 0
-        ? { observedQuotes: request.observedQuotes }
-        : {}),
+      usdCreditLimitMinor,
+      maxRebalanceFeeBps,
     },
   });
+  if (request.observedQuotes && Object.keys(request.observedQuotes).length > 0) {
+    entityTxs.push({
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: hubEntityId,
+        usdCreditLimitMinor,
+        maxRebalanceFeeBps,
+        observedQuotes: request.observedQuotes,
+      },
+    });
+  }
   return entityTxs;
 }
 

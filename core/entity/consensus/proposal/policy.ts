@@ -237,9 +237,10 @@ export const withoutCounterpartyCreditPolicyConflicts = (
   const updated = new Set<string>();
   const kept: EntityTx[] = [];
   for (const tx of txs) {
-    if (updated.size > 0 && findConflictingAccountInput(tx, updated)) continue;
+    const trialUpdated = new Set(updated);
+    if (findCreditPolicyConflictInSequence(state, [tx], trialUpdated) !== null) continue;
     kept.push(tx);
-    collectCreditPolicyCounterpartiesFromEntityTx(state, tx, updated);
+    for (const peer of trialUpdated) updated.add(peer);
   }
   return kept;
 };

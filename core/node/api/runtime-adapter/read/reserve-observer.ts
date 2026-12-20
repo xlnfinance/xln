@@ -168,6 +168,48 @@ const snapshotFromState = (
   certifiedBoardProof: null,
 });
 
+async function probeHighestEntityStateAtOrBelow(
+  loadEntityState: NonNullable<RuntimeAdapterResolveContext['loadEntityState']>,
+  entityId: string,
+  lo: number,
+  hi: number,
+): Promise<{ probe: number; state: EntityState | null }> {
+  const atHi = await loadEntityState(entityId, hi);
+  if (atHi) return { probe: hi, state: atHi };
+  let step = 1;
+  let nullFloor = hi;
+  let foundHeight = -1;
+  let foundState: EntityState | null = null;
+  while (nullFloor > lo) {
+    const candidate = Math.max(lo, nullFloor - step);
+    const state = await loadEntityState(entityId, candidate);
+    if (state) {
+      foundHeight = candidate;
+      foundState = state;
+      break;
+    }
+    nullFloor = candidate;
+    step *= 2;
+  }
+  if (!foundState) return { probe: lo, state: null };
+  let searchLo = foundHeight + 1;
+  let searchHi = nullFloor - 1;
+  let bestHeight = foundHeight;
+  let bestState = foundState;
+  while (searchLo <= searchHi) {
+    const mid = searchLo + Math.floor((searchHi - searchLo) / 2);
+    const state = await loadEntityState(entityId, mid);
+    if (state) {
+      bestHeight = mid;
+      bestState = state;
+      searchLo = mid + 1;
+    } else {
+      searchHi = mid - 1;
+    }
+  }
+  return { probe: bestHeight, state: bestState };
+}
+
 async function findIntermediateAnchor(
   ctx: RuntimeAdapterResolveContext,
   entityId: string,
@@ -182,12 +224,7 @@ async function findIntermediateAnchor(
   let best: EntityState | null = null;
   while (lo <= hi) {
     const mid = lo + Math.floor((hi - lo) / 2);
-    let probe = mid;
-    let state = await ctx.loadEntityState(entityId, probe);
-    while (!state && probe > lo) {
-      probe -= 1;
-      state = await ctx.loadEntityState(entityId, probe);
-    }
+    const { probe, state } = await probeHighestEntityStateAtOrBelow(ctx.loadEntityState, entityId, lo, mid);
     if (!state || state.lastFinalizedJHeight < startHeight) { lo = mid + 1; continue; }
     if (state.lastFinalizedJHeight <= startHeight + MAX_PROOF_DESCENDANTS) {
       const jur = state.config.jurisdiction;

@@ -110,6 +110,7 @@ export class PathFinder {
     tokenId: number,
     maxRoutes: number = 100,
     fundingAccountId?: string,
+    firstHopMaxCapacity?: (nextHop: string) => bigint,
   ): PaymentRoute[] {
     const isSelfRoute = source === target;
     if (!this.graph.nodes.has(source) || !this.graph.nodes.has(target)) return [];
@@ -126,6 +127,7 @@ export class PathFinder {
       amount,
       tokenId,
       fundingAccountId,
+      firstHopMaxCapacity,
     );
     if (!isSelfRoute && frontierFloor === null && !settledMinReq.has(source)) return [];
     let pops = 0;
@@ -148,7 +150,7 @@ export class PathFinder {
       // Found target - build route
       if (current.node === target && current.path.length > 1) {
         const route = this.buildRoute(current.path, amount, tokenId);
-        if (route && this.capacityFits(route, tokenId, Boolean(fundingAccountId))) {
+        if (route && this.capacityFits(route, tokenId, Boolean(fundingAccountId), firstHopMaxCapacity)) {
           routes.push(route);
         }
         continue;
@@ -183,7 +185,13 @@ export class PathFinder {
         // inbound required at edge.to (computed by backward fee-aware Dijkstra).
         // On edge (u -> v), edge.feePPM/baseFee belong to u and are charged on
         // the incoming hop into u, so edge (u -> v) itself carries requiredAtNext.
-        if (!(current.node === source && fundingAccountId) && requiredAtNext > edge.capacity) continue;
+        const firstHopCap = !fundingAccountId && current.node === source && firstHopMaxCapacity
+          ? firstHopMaxCapacity(edge.to)
+          : undefined;
+        const effectiveCapacity = firstHopCap !== undefined && firstHopCap < edge.capacity
+          ? firstHopCap
+          : edge.capacity;
+        if (!(current.node === source && fundingAccountId) && requiredAtNext > effectiveCapacity) continue;
         const nextPath = [...current.path, edge.to];
         const prefix = this.buildRoute(nextPath, requiredAtNext, tokenId);
         if (!prefix) continue;
@@ -192,7 +200,7 @@ export class PathFinder {
         const newTotalFee = fullPrefix.totalFee;
         const nextHops = nextPath.length - 1;
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
-        if (!this.capacityFits(prefix, tokenId, Boolean(fundingAccountId))) continue;
+        if (!this.capacityFits(prefix, tokenId, Boolean(fundingAccountId), firstHopMaxCapacity)) continue;
 
         // Add to queue with updated cost (micro hop tie-breaker favors fewer hops)
         queue.push(score, {
@@ -218,8 +226,16 @@ export class PathFinder {
     amount: bigint,
     tokenId: number,
     fundingAccountId?: string,
+    firstHopMaxCapacity?: (nextHop: string) => bigint,
   ): { settledMinReq: Map<string, bigint>; frontierFloor: bigint | null } {
     const incoming = new Map<string, AccountEdge[]>();
+    const edgeCapacity = (edge: AccountEdge): bigint => {
+      if (edge.from === source && !fundingAccountId && firstHopMaxCapacity) {
+        const cap = firstHopMaxCapacity(edge.to);
+        return cap < edge.capacity ? cap : edge.capacity;
+      }
+      return edge.capacity;
+    };
     for (const edges of this.graph.edges.values()) {
       for (const edge of edges) {
         if (edge.tokenId !== tokenId || edge.disabled) continue;
@@ -227,7 +243,7 @@ export class PathFinder {
         if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
         if (edge.from === source) {
           if (fundingAccountId && edge.to !== fundingAccountId) continue;
-          if (!fundingAccountId && amount > edge.capacity) continue;
+          if (!fundingAccountId && amount > edgeCapacity(edge)) continue;
         } else {
           if (this.graph.nonHubNodes?.has(edge.from)) continue;
           if (amount > edge.capacity) continue;
@@ -260,7 +276,7 @@ export class PathFinder {
       for (const edge of prevEdges) {
         if (edge.from === source && fundingAccountId) {
           // Funding overrides first-hop capacity check.
-        } else if (current.req > edge.capacity) {
+        } else if (current.req > edgeCapacity(edge)) {
           continue;
         }
         const upstreamReq = edge.from === source
@@ -276,14 +292,25 @@ export class PathFinder {
     return { settledMinReq, frontierFloor };
   }
 
-  private capacityFits(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): boolean {
+  private capacityFits(
+    route: PaymentRoute,
+    tokenId: number,
+    fundingFirstAccount: boolean,
+    firstHopMaxCapacity?: (nextHop: string) => bigint,
+  ): boolean {
     let required = route.totalAmount;
     for (const [index, hop] of route.hops.entries()) {
       required -= hop.fee;
       const edge = getEdge(this.graph, hop.from, hop.to, tokenId);
       if (!edge) return false;
       if (index === 0 && fundingFirstAccount) continue;
-      if (required > edge.capacity) return false;
+      const effectiveCapacity = index === 0 && firstHopMaxCapacity
+        ? (() => {
+            const cap = firstHopMaxCapacity(hop.to);
+            return cap < edge.capacity ? cap : edge.capacity;
+          })()
+        : edge.capacity;
+      if (required > effectiveCapacity) return false;
     }
     return true;
   }

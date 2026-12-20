@@ -11,6 +11,11 @@ import {
   requireWatcherJurisdictionReplica,
 } from '../watcher/observe/watcher-replica';
 
+const PURGED_OBSERVE_J_RANGE = Symbol.for('xln.runtime.purged-observe-j-range');
+
+export const isPurgedObserveJRangeRuntimeTx = (tx: RuntimeTx): boolean =>
+  Boolean((tx as RuntimeTx & { [PURGED_OBSERVE_J_RANGE]?: boolean })[PURGED_OBSERVE_J_RANGE]);
+
 const enqueueScopedRewind = (
   env: RuntimeReplica,
   conflictingHeight: number,
@@ -108,7 +113,11 @@ const enqueueScopedRewind = (
       const key = `${String(tx.data.entityId || '').trim().toLowerCase()}:` +
         `${String(tx.data.signerId || '').trim().toLowerCase()}:` +
         `${String(tx.data.jurisdictionRef || '').trim().toLowerCase()}`;
-      return !(rewoundTargets.has(key) && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight);
+    if (rewoundTargets.has(key) && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight) {
+      Object.defineProperty(tx, PURGED_OBSERVE_J_RANGE, { value: true, enumerable: false });
+      return false;
+    }
+    return true;
     });
   }
   if (runtimeTxs.length === 0) {

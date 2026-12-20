@@ -1666,13 +1666,36 @@ fn collect_verdict_certification(
     Ok(())
 }
 
-/// A frame that gets an answer of its own: a dispute or a refusal.
+type VerdictDisputeFailures<'a> = (
+    &'a [(AccountTx, String)],
+    &'a [xln_rscore_batch::FailedHtlcLockRow],
+);
+
+fn verdict_dispute_failures(verdict: &AccountInputVerdict) -> Option<VerdictDisputeFailures<'_>> {
+    match verdict {
+        AccountInputVerdict::DisputeApplied {
+            failed_direct_payments,
+            failed_htlc_locks,
+            ..
+        } if !failed_direct_payments.is_empty() || !failed_htlc_locks.is_empty() => {
+            Some((failed_direct_payments, failed_htlc_locks))
+        }
+        AccountInputVerdict::AckFrameApplied { ack, .. } => verdict_dispute_failures(ack),
+        _ => None,
+    }
+}
+
+/// A frame that gets an answer of its own: a dispute, a refusal, or failed
+/// credit-refused intents whose followups must keep exact positional order.
 fn answered_apart(verdict: &AccountInputVerdict) -> bool {
     match verdict {
         AccountInputVerdict::FrameDisputeRequired { .. }
         | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::FrozenDropped { .. } => true,
-        AccountInputVerdict::AckFrameApplied { frame, .. } => answered_apart(frame),
+        AccountInputVerdict::DisputeApplied { .. } => verdict_dispute_failures(verdict).is_some(),
+        AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            answered_apart(ack) || answered_apart(frame)
+        }
         _ => false,
     }
 }
@@ -2915,7 +2938,11 @@ fn collect_failed_intents(
                 "PAYBOOK_FAILED_LOCK_ID_MISMATCH",
             )));
         }
-        let Some(route) = paybook_entry(state, &hashlock)?.cloned() else {
+        let route = match paybook.as_deref() {
+            Some(changes) => changes.entry(state, &hashlock)?.cloned(),
+            None => paybook_entry(state, &hashlock)?.cloned(),
+        };
+        let Some(route) = route else {
             continue;
         };
         let outbound_account = account_text(account_id_val);
@@ -3082,11 +3109,37 @@ pub fn counterparty_board_activations(
 /// `accountInput` from that same counterparty: Stage-1 Account ingress runs
 /// against start-of-frame policy while inline TS applies txs sequentially.
 /// Ordering `[accountInput(P), setAccountCreditPolicy(P)]` remains valid.
-pub fn collect_local_credit_policy_counterparties(
+fn raw_action_account_input_conflict(
+    action: &xln_rscore_protocol::CanonicalValue,
+    updated: &BTreeSet<String>,
+) -> Option<String> {
+    let items = action.field("data")?.field("txs")?;
+    let xln_rscore_protocol::CanonicalValue::Array(items) = items else {
+        return None;
+    };
+    for item in items {
+        if item.text_field("type") != Some("accountInput") {
+            continue;
+        }
+        let Some(raw) = item
+            .field("data")
+            .and_then(|d| d.text_field("fromEntityId"))
+        else {
+            continue;
+        };
+        let peer = raw.trim().to_ascii_lowercase();
+        if updated.contains(&peer) {
+            return Some(peer);
+        }
+    }
+    None
+}
+
+pub fn local_tx_credit_policy_conflict(
     state: &EntityStateSlice,
     tx: &crate::LocalEntityTx,
-    out: &mut BTreeSet<String>,
-) {
+    updated: &mut BTreeSet<String>,
+) -> Option<String> {
     match tx {
         crate::LocalEntityTx::Financial(LocalEntityFinancialTx::SetAccountCreditPolicy {
             counterparty,
@@ -3094,15 +3147,28 @@ pub fn collect_local_credit_policy_counterparties(
         }) => {
             let peer = counterparty.trim().to_ascii_lowercase();
             if !peer.is_empty() {
-                out.insert(peer);
+                updated.insert(peer);
             }
+            None
         }
         crate::LocalEntityTx::RuntimeOutput(output) => {
             for nested in &output.entity_txs {
-                if let Ok(Some(decoded)) = crate::decode_local_entity_tx(nested) {
-                    collect_local_credit_policy_counterparties(state, &decoded, out);
+                if nested.kind == crate::EntityTxKind::AccountInput {
+                    if let Some(raw) = nested.wire_data.text_field("fromEntityId") {
+                        let peer = raw.trim().to_ascii_lowercase();
+                        if updated.contains(&peer) {
+                            return Some(peer);
+                        }
+                    }
+                    continue;
+                }
+                if let Ok(Some(decoded)) = crate::decode_local_entity_tx(nested)
+                    && let Some(peer) = local_tx_credit_policy_conflict(state, &decoded, updated)
+                {
+                    return Some(peer);
                 }
             }
+            None
         }
         crate::LocalEntityTx::Control(control) => {
             let action = match control {
@@ -3117,16 +3183,29 @@ pub fn collect_local_credit_policy_counterparties(
                 }
                 _ => None,
             };
-            if let Some(action) = action
-                && let Ok(approved) = crate::proposal::decode_approved_entity_txs(action)
-            {
+            let action = action?;
+            if let Some(peer) = raw_action_account_input_conflict(action, updated) {
+                return Some(peer);
+            }
+            if let Ok(approved) = crate::proposal::decode_approved_entity_txs(action) {
                 for nested in &approved {
-                    collect_local_credit_policy_counterparties(state, nested, out);
+                    if let Some(peer) = local_tx_credit_policy_conflict(state, nested, updated) {
+                        return Some(peer);
+                    }
                 }
             }
+            None
         }
-        _ => {}
+        _ => None,
     }
+}
+
+pub fn collect_local_credit_policy_counterparties(
+    state: &EntityStateSlice,
+    tx: &crate::LocalEntityTx,
+    out: &mut BTreeSet<String>,
+) {
+    let _ = local_tx_credit_policy_conflict(state, tx, out);
 }
 
 fn refuse_counterparty_credit_policy_mix(
@@ -3149,7 +3228,13 @@ fn refuse_counterparty_credit_policy_mix(
             }
             ResidentEntityOperation::Local(local_txs) => {
                 for admitted in local_txs {
-                    collect_local_credit_policy_counterparties(state, &admitted.tx, &mut updated);
+                    if let Some(peer) =
+                        local_tx_credit_policy_conflict(state, &admitted.tx, &mut updated)
+                    {
+                        return Err(ResidentEntityError::OperationPlan(format!(
+                            "COUNTERPARTY_CREDIT_POLICY_ACCOUNT_INPUT_MIXED:{peer}"
+                        )));
+                    }
                 }
             }
         }
@@ -4010,6 +4095,42 @@ fn apply_resident_entity_round_core_attempt(
                         return Err(ResidentEntityError::ManifestWitnessDuplicate(hash));
                     }
                 }
+                // Apply DisputeApplied (including AckFrameApplied::ack) before this
+                // segment's commits/frame phase. `isolate_answered_rows` guarantees any
+                // row with failed intents runs alone (`len == 1`), so TS order holds:
+                // prior rows -> this row's ack failures -> this row's frame -> later rows.
+                let mut inbound_followups = Vec::new();
+                for row in &segment.applied {
+                    if let Some((failed_direct_payments, failed_htlc_locks)) =
+                        verdict_dispute_failures(&row.verdict)
+                    {
+                        collect_failed_intents(
+                            &mut state,
+                            Some(&mut accumulated.paybook_changes),
+                            row.account_id,
+                            failed_direct_payments,
+                            failed_htlc_locks,
+                            &mut accumulated.outputs,
+                            &mut inbound_followups,
+                        )?;
+                    }
+                }
+                for followup in inbound_followups {
+                    let upstream = account_text(followup.upstream_account_id);
+                    input_touch_positions.push((followup.upstream_account_id, None));
+                    accumulated
+                        .admission_owners
+                        .entry(upstream.clone())
+                        .or_default()
+                        .push(None);
+                    merge_proposal_work(
+                        &mut accumulated.proposal_work,
+                        vec![AccountProposalWork {
+                            account_id: upstream,
+                            txs: vec![followup.tx],
+                        }],
+                    );
+                }
                 let phase_started = Instant::now();
                 let created_accounts = created_position_by_account
                     .iter()
@@ -4138,41 +4259,6 @@ fn apply_resident_entity_round_core_attempt(
                     entity_apply_micros =
                         entity_apply_micros.saturating_add(phase_started.elapsed().as_micros());
                     state = accumulated.merge(next, None);
-                }
-                let mut inbound_followups = Vec::new();
-                for row in &segment.applied {
-                    if let AccountInputVerdict::DisputeApplied {
-                        failed_direct_payments,
-                        failed_htlc_locks,
-                        ..
-                    } = &row.verdict
-                    {
-                        collect_failed_intents(
-                            &mut state,
-                            Some(&mut accumulated.paybook_changes),
-                            row.account_id,
-                            failed_direct_payments,
-                            failed_htlc_locks,
-                            &mut accumulated.outputs,
-                            &mut inbound_followups,
-                        )?;
-                    }
-                }
-                for followup in inbound_followups {
-                    let upstream = account_text(followup.upstream_account_id);
-                    input_touch_positions.push((followup.upstream_account_id, None));
-                    accumulated
-                        .admission_owners
-                        .entry(upstream.clone())
-                        .or_default()
-                        .push(None);
-                    merge_proposal_work(
-                        &mut accumulated.proposal_work,
-                        vec![AccountProposalWork {
-                            account_id: upstream,
-                            txs: vec![followup.tx],
-                        }],
-                    );
                 }
                 schedule_committed_account_work(&mut state, &segment.applied)?;
                 accumulated.routed_entity_outputs.extend(

@@ -100,6 +100,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
       maxQuoteAgeMs: 'integer',
       maxRebalanceFeeBps: 'integer',
       observedQuotes: 'record',
+      expectedPolicyFingerprint: 'string',
     },
   },
   setHubConfig: {

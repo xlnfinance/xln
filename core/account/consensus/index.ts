@@ -59,7 +59,7 @@ import type {
   AccountJClaimNodeChanges,
   AccountJClaimNodeStore,
 } from '../../types/finance/account-j-claims';
-import { isCreditRefusableAccountTx, type AccountInputSecurityContext } from './dispute/deadline-policy';
+import { isIncomingCreditGatedAccountTx, type AccountInputSecurityContext } from './dispute/deadline-policy';
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from './flush';
 import { handleBoardHankoRefresh } from './incoming/board-hanko-refresh';
 import { handleImmediatePredecessorAck, handlePendingAckFrame } from './incoming/ack-commit';
@@ -342,13 +342,22 @@ const evaluateIncomingLocalCreditorPolicy = (
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   events: string[],
 ): { kind: 'refuse'; result: HandleAccountInputResult } | { kind: 'reject'; reason: string } | undefined => {
+  if (!receivedFrame.accountTxs.some(isIncomingCreditGatedAccountTx)) return undefined;
   const creditorError = context.validateLocalCreditorRisk?.(account, validatedMachine);
   if (!creditorError) return undefined;
+  // Never sign a higher-nonce refusal proof over our own winning pending frame
+  // when a colliding proposal lacks a strictly higher dispute proof.
+  const unprovenCollision =
+    Boolean(account.pendingFrame)
+    && !(validatedCounterpartyDisputeHanko && beatsDisputeProof(validatedCounterpartyDisputeHanko, {
+      nonce: Number(account.currentDisputeProofNonce ?? 0),
+      proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+    }));
   const canRefuseCreditFrame =
-    account.currentHeight > 0
+    !unprovenCollision
+    && account.currentHeight > 0
     && !hasSignedSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined
-    && receivedFrame.accountTxs.some(tx => isCreditRefusableAccountTx(tx) || tx.type === 'request_collateral')
     && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko');
   if (canRefuseCreditFrame) {
     // Check counterparty proof binding without requiring it to supersede our own

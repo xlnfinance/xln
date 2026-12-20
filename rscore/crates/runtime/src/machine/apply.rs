@@ -4248,9 +4248,19 @@ fn book_commitments(
 /// TS `MAX_REPLICA_FLUSH_EVICTIONS`: what still waits then is the work of the next wake.
 const MAX_REFUSED_FLUSHES: usize = 8;
 
-/// TS `withoutCounterpartyBoardActivationConflicts`: this frame's certified J range activates a
-/// counterparty's board, so that counterparty's Account inputs wait for the next frame. The kernel
-/// refuses a frame that mixes both.
+fn nested_credit_policy_conflict(
+    state: &xln_rscore_entity_kernel::EntityStateSlice,
+    txs: &[xln_rscore_entity_kernel::LocalEntityTx],
+    updated: &mut BTreeSet<String>,
+) -> bool {
+    txs.iter().any(|tx| {
+        xln_rscore_entity_kernel::local_tx_credit_policy_conflict(state, tx, updated).is_some()
+    })
+}
+
+/// TS `withoutCounterpartyCreditPolicyConflicts`: if an Entity frame updates
+/// `accountCreditPolicies[P]` before an `accountInput` from `P`, defer the
+/// conflicting row (including intra-batch conflicts even when `updated` starts empty).
 fn defer_rows_of_credit_policy_changes(
     state: &xln_rscore_entity_kernel::EntityStateSlice,
     work: &mut cross_j_commit_phase::CommitPhaseWorkSelection,
@@ -4268,37 +4278,45 @@ fn defer_rows_of_credit_policy_changes(
                 }
             }
             EntityPendingWork::LocalBatch { native, .. } => {
-                for tx in native {
-                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
-                        state,
-                        tx,
-                        &mut updated,
-                    );
+                let mut trial = updated.clone();
+                if nested_credit_policy_conflict(state, native, &mut trial) {
+                    to_defer.push(index);
+                } else {
+                    updated = trial;
                 }
             }
             EntityPendingWork::ProposerMaterialized { native, .. } => {
-                xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                let mut trial = updated.clone();
+                if nested_credit_policy_conflict(
                     state,
-                    native,
-                    &mut updated,
-                );
+                    std::slice::from_ref(native.as_ref()),
+                    &mut trial,
+                ) {
+                    to_defer.push(index);
+                } else {
+                    updated = trial;
+                }
             }
             EntityPendingWork::Command { command, .. } => {
-                for tx in &command.native_txs {
-                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
-                        state,
-                        tx,
-                        &mut updated,
-                    );
+                let mut trial = updated.clone();
+                if nested_credit_policy_conflict(state, &command.native_txs, &mut trial) {
+                    to_defer.push(index);
+                } else {
+                    updated = trial;
                 }
             }
             EntityPendingWork::Projected(raw_tx) => {
                 if let Ok(Some(decoded)) = decode_local_entity_tx(raw_tx) {
-                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                    let mut trial = updated.clone();
+                    if nested_credit_policy_conflict(
                         state,
-                        &decoded,
-                        &mut updated,
-                    );
+                        std::slice::from_ref(&decoded),
+                        &mut trial,
+                    ) {
+                        to_defer.push(index);
+                    } else {
+                        updated = trial;
+                    }
                 }
             }
             EntityPendingWork::LocalOpenAccount(_) => {}
@@ -4310,6 +4328,9 @@ fn defer_rows_of_credit_policy_changes(
     Ok(())
 }
 
+/// TS `withoutCounterpartyBoardActivationConflicts`: this frame's certified J range activates a
+/// counterparty's board, so that counterparty's Account inputs wait for the next frame. The kernel
+/// refuses a frame that mixes both.
 fn defer_rows_of_activated_boards(
     owner_entity_id: &[u8; 32],
     batches: &[xln_rscore_entity_kernel::FinalizedJEventBatch],

@@ -46,8 +46,11 @@ pub(crate) const fn is_clock_refusable(tx: &AccountTx) -> bool {
 }
 
 /// Pure risk-increasing proposals a peer may refuse under its local USD credit
-/// policy without starting a dispute. Narrowed to types with full eviction
-/// cleanup. Parity target: `isCreditRefusableAccountTx`.
+/// policy without starting a dispute. Eviction removes `DirectPayment` (via
+/// `failed_direct_payments`), `HtlcLock` (via `failed_htlc_locks`), same-J
+/// `SwapOffer` (zero pre-commit Entity book state), and `SettleTransition`
+/// `upsert` (pending continuation discarded when transition clears).
+/// Parity target: `isCreditRefusableAccountTx`.
 pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
     matches!(tx, AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_))
         || matches!(
@@ -62,6 +65,22 @@ pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
             AccountTx::SettleTransition { data }
                 if crate::cross_j_route::text(data, "kind") == Some("upsert")
         )
+}
+
+/// Clock-priced risk-increasing proposals that follow the clock-refusable path
+/// (one rollback for possible clock skew, then eviction on the second refusal).
+/// Parity target: `isClockCreditRefusableAccountTx`.
+pub(crate) const fn is_clock_credit_refusable(tx: &AccountTx) -> bool {
+    matches!(
+        tx,
+        AccountTx::RequestCollateral { .. } | AccountTx::LendingFund { .. }
+    )
+}
+
+/// Unsolicited incoming proposals gated by the receiver's local creditor risk
+/// policy. Parity target: `isIncomingCreditGatedAccountTx`.
+pub(crate) fn is_incoming_credit_gated(tx: &AccountTx) -> bool {
+    is_credit_refusable(tx) || is_clock_credit_refusable(tx)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

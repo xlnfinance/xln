@@ -12,11 +12,12 @@ const toObservedOrders = (
   levels: readonly MarketSideLevel[],
   debtorLower: string,
   seen: Set<string>,
+  maxPlacedAtMs: number,
 ): ObservedMarketQuoteOrderRecord[] | null => {
   const out: ObservedMarketQuoteOrderRecord[] = [];
   for (const level of levels) {
     if (!POSITIVE_INT_TEXT_RE.test(level.price)) continue;
-    // Aggregated size can include the debtor or expired orders at the same price.
+    // Aggregated size can include the debtor, expired, or future-dated orders at the same price.
     for (const quote of level.quotes ?? []) {
       const owner = quote.ownerId.trim().toLowerCase();
       const id = quote.orderId.trim().toLowerCase();
@@ -27,6 +28,7 @@ const toObservedOrders = (
         id.startsWith(debtorLower + ':') ||
         !Number.isSafeInteger(quote.placedAt) ||
         quote.placedAt <= 0 ||
+        quote.placedAt > maxPlacedAtMs ||
         !POSITIVE_INT_TEXT_RE.test(quote.qtyLots)
       ) {
         continue;
@@ -56,6 +58,7 @@ export function observedQuoteBook(
   snapshot: MarketBook,
   hubEntityId: string,
   expectedRef: string,
+  maxPlacedAtMs = Date.now(),
 ): ObservedMarketQuoteBookRecord | undefined {
   const debtor = hubEntityId.trim().toLowerCase();
   const normalizedRef = expectedRef.trim().toLowerCase();
@@ -65,8 +68,8 @@ export function observedQuoteBook(
       !source || snapshot.sources.length !== 1 || source.hubEntityId.trim().toLowerCase() !== debtor ||
       source.jurisdictionRef.trim().toLowerCase() !== normalizedRef) return undefined;
   const seen = new Set<string>();
-  const bids = toObservedOrders(snapshot.bids, debtor, seen);
-  const asks = toObservedOrders(snapshot.asks, debtor, seen);
+  const bids = toObservedOrders(snapshot.bids, debtor, seen, maxPlacedAtMs);
+  const asks = toObservedOrders(snapshot.asks, debtor, seen, maxPlacedAtMs);
   if (!bids || !asks || (bids.length === 0 && asks.length === 0)) return undefined;
   const parts = snapshot.pairId.split('/');
   if (parts.length !== 2 || !parts[0] || !parts[1] ||
@@ -148,7 +151,7 @@ export async function fetchRelayObservedQuoteBooks(
       try {
         const msg = decodeMarketWireResponse(typeof event.data === 'string' ? event.data : String(event.data));
         if (msg.type !== 'market_snapshot' || !wanted.has(msg.payload.pairId)) return;
-        const book = observedQuoteBook(msg.payload, debtorLower, expectedRef);
+        const book = observedQuoteBook(msg.payload, debtorLower, expectedRef, Date.now());
         if (!book) return;
         collected[book.pairId] = book;
         if (Object.keys(collected).length >= wanted.size) finish();

@@ -45,7 +45,7 @@ export function LendingClose({
     tokenMetadataVerified ? `${amountInputText(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
-  const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId);
+  const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
     const capturedAdapter = getAdapter();

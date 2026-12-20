@@ -145,12 +145,16 @@ pub fn edges(
             let to = row["counterpartyId"]
                 .as_str()
                 .ok_or_else(|| error("PEER_ID"))?;
+            let Some(other) = profiles.iter().find(|p| {
+                p["entityId"]
+                    .as_str()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(to))
+            }) else {
+                continue;
+            };
             if !seen_counterparties.insert(to.to_ascii_lowercase()) {
                 continue;
             }
-            let Some(other) = profiles.iter().find(|p| p["entityId"] == to) else {
-                continue;
-            };
             let to_is_hub = other["metadata"]["isHub"] == true;
             let (out, inbound, bilateral) = match hub_link(profile, other, token) {
                 Err(_) => continue,
@@ -166,11 +170,14 @@ pub fn edges(
                     )
                 }
             };
-            if !direct_keys.insert((from.to_owned(), to.to_owned())) {
+            if !direct_keys.insert((from.to_ascii_lowercase(), to.to_ascii_lowercase())) {
                 continue;
             }
             let (ppm, base) = fee(profile, &out, &inbound)?;
-            if out > BigInt::from(0) || (source == from && funding == Some(to)) {
+            if out > BigInt::from(0)
+                || (source.eq_ignore_ascii_case(from)
+                    && funding.is_some_and(|f| f.eq_ignore_ascii_case(to)))
+            {
                 edges.push(Edge {
                     from: from.into(),
                     to: to.into(),
@@ -183,8 +190,10 @@ pub fn edges(
             if bilateral {
                 continue; // The peer's own signed row emits the other direction.
             }
-            if mirror_keys.insert((to.to_owned(), from.to_owned()))
-                && (inbound > BigInt::from(0) || (source == to && funding == Some(from)))
+            if mirror_keys.insert((to.to_ascii_lowercase(), from.to_ascii_lowercase()))
+                && (inbound > BigInt::from(0)
+                    || (source.eq_ignore_ascii_case(to)
+                        && funding.is_some_and(|f| f.eq_ignore_ascii_case(from))))
             {
                 let (ppm, base) = fee(other, &inbound, &out)?;
                 pending_mirrors.push(Edge {
@@ -199,7 +208,10 @@ pub fn edges(
         }
     }
     for mirror in pending_mirrors {
-        if !direct_keys.contains(&(mirror.from.clone(), mirror.to.clone())) {
+        if !direct_keys.contains(&(
+            mirror.from.to_ascii_lowercase(),
+            mirror.to.to_ascii_lowercase(),
+        )) {
             edges.push(mirror);
         }
     }

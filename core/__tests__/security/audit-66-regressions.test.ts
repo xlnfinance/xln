@@ -305,6 +305,7 @@ describe('Audit 66-item closing regressions', () => {
     state.accounts = new Map([[peer, {
       status: 'disputed',
       activeDispute: {
+        observedOnChain: true,
         disputeTimeout: 100, // expired at 100s < 200s
       },
     }]] as never) as unknown as EntityState['accounts'];
@@ -1224,5 +1225,117 @@ describe('Audit 66-item closing regressions', () => {
         conflictingBlockHash: entityHex(0x99),
       },
     }))).toThrow('J_HISTORY_SIGNED_PREFIX_REORG');
+  });
+
+  test('RC7: prepareRuntimeFrameInput purges reorg-cancelled observeJRange and drains by identity', async () => {
+    const entityId = entityHex(0x51);
+    const signerId = addrHex(0x52);
+    const jurisdiction = {
+      chainId: 31337,
+      depositoryAddress: addrHex(0x53),
+      entityRegistryAddress: addrHex(0x54),
+      name: 'anvil',
+    };
+    const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, {
+      entityId,
+      signerId,
+      state: {
+        entityId,
+        height: 1,
+        lastFinalizedJHeight: 0,
+        config: { jurisdiction, validators: [signerId], shares: { [signerId]: 1n }, threshold: 1n },
+      },
+      mempool: [],
+    } as never);
+    const obsA = markLocalJAuthorityRuntimeTx({
+      type: 'observeJRange',
+      data: { entityId, signerId, jurisdictionRef, baseHeight: 0, scannedThroughHeight: 15, headers: [], blocks: [] },
+    } as never);
+    const otherTx = createCheckpointBarrierRuntimeTx(1);
+    const rewindB = markLocalJAuthorityRuntimeTx({
+      type: 'rewindJHistory',
+      data: { entityId, signerId, jurisdictionRef, conflictingHeight: 12, conflictingBlockHash: entityHex(0x12) },
+    });
+    const mempool = { runtimeTxs: [obsA, otherTx], entityInputs: [] };
+    env.runtimeMempool = mempool;
+    // Candidate frame already selected [obsA, otherTx] before reorg fired.
+    const input = { runtimeTxs: [obsA, otherTx], entityInputs: [] };
+    enqueueJHistoryRewindForReplicaKeys(env, 12, entityHex(0x12), [`${entityId}:${signerId}`]);
+    env.runtimeMempool.runtimeTxs.push(rewindB);
+
+    const frame = { inputDrained: false, entityInputs: [], jInputs: [] } as never;
+    const profile = { metrics: { runtimeTxs: 0, entityInputs: 0, entityTxs: 0, jInputs: 0 }, mark: () => {} } as never;
+    await prepareRuntimeFrameInput(env, { maxEntityTxsPerFrame: 0, maxEntityInputsPerFrame: 0 } as never, input, mempool, 1_000, frame, profile);
+
+    expect(input.runtimeTxs).toEqual([otherTx]);
+    expect(mempool.runtimeTxs).toContain(rewindB);
+    expect(mempool.runtimeTxs).not.toContain(otherTx);
+  });
+
+  test('RC7: PathFinder enforces firstHopMaxCapacity before counting toward maxRoutes', () => {
+    const src = entityHex(0x61);
+    const hUnfunded = entityHex(0x62);
+    const hFunded = entityHex(0x63);
+    const dst = entityHex(0x64);
+    const edge = (from: string, to: string, capacity: bigint, feePPM: number): AccountEdge => ({
+      from, to, tokenId: 1, capacity, feePPM, baseFee: 0n, disabled: false,
+    });
+    const graph: NetworkGraph = {
+      nodes: new Set([src, hUnfunded, hFunded, dst]),
+      edges: new Map([
+        [src, [edge(src, hUnfunded, 1_000n, 0), edge(src, hFunded, 1_000n, 0)]],
+        [hUnfunded, [edge(hUnfunded, dst, 1_000n, 10)]],
+        [hFunded, [edge(hFunded, dst, 1_000n, 500)]],
+      ]),
+    };
+    const finder = new PathFinder(graph);
+    const routes = finder.findRoutes(
+      src,
+      dst,
+      100n,
+      1,
+      1,
+      undefined,
+      nextHop => (nextHop === hUnfunded ? 0n : 1_000n),
+    );
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.path).toEqual([src, hFunded, dst]);
+  });
+
+  test('RC7: scrubRefusedSentBatch keeps unconfirmed local DisputeStarted placeholder', () => {
+    const owner = entityHex(0x71);
+    const peer = entityHex(0x72);
+    const batch = initJBatch().batch;
+    batch.reserveToCollateral.push({ tokenId: 1, receivingEntity: owner, pairs: [{ entity: peer, amount: 5n }] });
+    batch.revealSecrets.push({ transformer: addrHex(0x73), secret: entityHex(0x74) });
+    const state = {
+      entityId: owner,
+      timestamp: 50_000,
+      accounts: new Map([
+        [peer, {
+          state: { jNonce: 0 },
+          shadow: { rebalance: { submittedAtByToken: new Map() } },
+          activeDispute: { observedOnChain: false, disputeTimeout: 0 },
+        } as never],
+      ]),
+      jBatchState: {
+        ...initJBatch(),
+        sentBatch: {
+          batch,
+          batchHash: entityHex(0x75),
+          encodedBatch: '0x',
+          entityNonce: 1,
+          firstSubmittedAt: 1_000,
+          lastSubmittedAt: 1_000,
+          submitAttempts: 1,
+        },
+        status: 'sent',
+      },
+    } as never;
+    expect(hasRefusedSentBatchOps(state, state.jBatchState)).toBe(false);
+    expect(scrubRefusedSentBatch({} as never, state, state.jBatchState)).toBe(0);
+    expect(state.jBatchState.sentBatch).toBeDefined();
   });
 });

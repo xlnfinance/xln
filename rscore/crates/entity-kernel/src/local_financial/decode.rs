@@ -757,6 +757,7 @@ fn set_account_credit_policy(
             "maxQuoteAgeMs",
             "maxRebalanceFeeBps",
             "observedQuotes",
+            "expectedPolicyFingerprint",
         ],
         KIND,
     )?;
@@ -812,6 +813,14 @@ fn set_account_credit_policy(
     }
     if let Some(value) = optional_field(data, "observedQuotes") {
         let _ = object(value, KIND)?;
+    }
+    if let Some(value) = optional_field(data, "expectedPolicyFingerprint")
+        && !matches!(value, CanonicalValue::String(_))
+    {
+        return Err(invalid(
+            KIND,
+            "ACCOUNT_CREDIT_POLICY_EXPECTED_FINGERPRINT_INVALID",
+        ));
     }
     Ok(LocalEntityFinancialTx::SetAccountCreditPolicy {
         counterparty,

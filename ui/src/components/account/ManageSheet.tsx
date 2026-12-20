@@ -73,7 +73,7 @@ export function ManageSheet({
   const counterpartyId = account.counterpartyId;
   const laneTokenIds = new Set(account.tokens.map(token => token.tokenId));
   const addable = knownTokenIds().filter(id => !laneTokenIds.has(id));
-  const policy = counterpartyFeePolicy(account.doc, account.isLeft, tokenId);
+  const policy = counterpartyFeePolicy(account.doc, account.isLeft, tokenId, Date.now());
   const amount = useMemo(() => {
     try {
       return amountText.trim() ? parseAmount(amountText, meta.decimals) : 0n;

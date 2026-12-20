@@ -75,9 +75,15 @@ test('operator setup shares one USD limit per hub across default assets and isol
       type: 'setAccountCreditPolicy',
       data: {
         counterpartyEntityId: id, usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 0,
-        ...(id === hub ? { observedQuotes: observed } : {}),
       },
     },
+    ...(id === hub ? [{
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: id, usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 0,
+        observedQuotes: observed,
+      },
+    }] : []),
   ]));
   expect(build({ autoCollateral: true }).at(-1)).toMatchObject({ data: { maxRebalanceFeeBps: 50 } });
   const single = build({ hubEntityIds: [other], extendMultiAssetDefaults: false });

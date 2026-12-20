@@ -1076,7 +1076,7 @@ type DisputeFinalizedEventData = {
   initialNonce: string;
   initialProofbodyHash: string;
   finalProofbodyHash: string;
-  finalizationEvidenceHash?: string;
+  finalizationEvidenceHash: string;
   finalProofbody: ProofBodyStruct;
   batchNonce?: number;
 };

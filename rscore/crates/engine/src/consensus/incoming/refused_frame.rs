@@ -148,10 +148,10 @@ pub(super) fn withdraw_refused_frame(
     };
     let clock_refusable = !frame.txs.is_empty() && frame.txs.iter().all(is_clock_refusable);
     let credit_refusable = frame.txs.iter().any(is_credit_refusable);
-    let has_request_collateral = frame
+    let has_clock_credit_tx = frame
         .txs
         .iter()
-        .any(|tx| matches!(tx, crate::AccountTx::RequestCollateral { .. }));
+        .any(super::deadline::is_clock_credit_refusable);
     let below_own = is_pending_below_own_proof(account);
     let pending_nonce = account
         .pending()
@@ -204,7 +204,7 @@ pub(super) fn withdraw_refused_frame(
         account.note_rollback_winner(proof.hash);
     } else if clock_refusable
         && !below_own
-        && has_request_collateral
+        && has_clock_credit_tx
         && pending_nonce.is_none_or(|nonce| proof.nonce > nonce)
     {
         if retried_after_refusal {

@@ -29,7 +29,7 @@ use super::types::{
 
 use super::deadline::{
     ACCOUNT_NETWORK_ALLOWANCE_MS, incoming_deadline_violation, is_clock_refusable,
-    is_credit_refusable,
+    is_incoming_credit_gated,
 };
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
 use super::refused_frame::{
@@ -918,18 +918,27 @@ pub fn apply_incoming_frame_after_precheck(
         .map(|transformer| proof_body_hash(&candidate, transformer))
         .transpose()?;
     let effect_preview = account.preview_consensus_effects(&consensus_effects)?;
+    // The peer holds our Hanko on the pending frame that this one replaces, and
+    // on every older state. Equal proof bodies are no excuse: LEFT could copy our
+    // reveal with a proof no higher than the old state, then dispute with it.
+    let own_rank = effect_preview.local.map_or((0, false), DisputeDraft::rank);
+    let unproven = collides
+        && dispute
+            .as_ref()
+            .is_none_or(|proof| proof.rank() <= own_rank);
     // Refuse a local credit breach with a signed proof on the unchanged state
     // so the sender can withdraw its pending frame without starting a dispute.
-    if let Some(policy) = &account.creditor
+    // Only unsolicited credit-gated proposals trigger local creditor checks, and
+    // colliding lower-or-equal-rank proposals must never elicit a refusal proof.
+    if frame.txs.iter().any(is_incoming_credit_gated)
+        && let Some(policy) = &account.creditor
         && let Some(message) = policy.transition_error(account.replica(), &candidate)?
     {
-        let can_refuse = account.current_height() > 0
+        let can_refuse = !unproven
+            && account.current_height() > 0
             && !has_signed_settlement(account)?
             && expected_proof_body_hash.is_some()
             && dispute.is_some()
-            && frame.txs.iter().any(|tx| {
-                is_credit_refusable(tx) || matches!(tx, AccountTx::RequestCollateral { .. })
-            })
             && !frame
                 .txs
                 .iter()
@@ -946,11 +955,6 @@ pub fn apply_incoming_frame_after_precheck(
             }
             return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), message);
         }
-        let own_rank = effect_preview.local.map_or((0, false), DisputeDraft::rank);
-        let unproven = collides
-            && dispute
-                .as_ref()
-                .is_none_or(|proof| proof.rank() <= own_rank);
         let requirement = if unproven {
             let nonce = effect_preview.local.map(|own| own.nonce.to_string());
             Some(format!(
@@ -971,14 +975,6 @@ pub fn apply_incoming_frame_after_precheck(
         }
         return Ok(rejected(message));
     }
-    // The peer holds our Hanko on the pending frame that this one replaces, and
-    // on every older state. Equal proof bodies are no excuse: LEFT could copy our
-    // reveal with a proof no higher than the old state, then dispute with it.
-    let own_rank = effect_preview.local.map_or((0, false), DisputeDraft::rank);
-    let unproven = collides
-        && dispute
-            .as_ref()
-            .is_none_or(|proof| proof.rank() <= own_rank);
     let requirement = if unproven {
         let nonce = effect_preview.local.map(|own| own.nonce.to_string());
         Some(format!(

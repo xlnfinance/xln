@@ -79,6 +79,7 @@ export type AccountCreditorEvaluation = Readonly<{
   usdRemainingMinor: bigint | null;
   maxQuoteAgeMs: number | null;
   maxRebalanceFeeBps: number;
+  policyFingerprint: string;
   tokens: AccountCreditorTokenUsage[];
 }>;
 

@@ -141,23 +141,24 @@ const pendingLeaderTimeout = (
   replica: EntityReplica,
 ): { body: EntityLeaderTimeoutVoteBody; dueAt: number } | null => {
   const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
-  const votes = replica.leaderVotes;
-  const leads = isReplicaProposalLeader(authorityReplica);
-  if ((leads && !votes?.size) || !hasEntityLeaderWork(replica)) return null;
-  const body = buildReplicaLeaderVoteBody(authorityReplica);
   const { config } = authorityReplica.state;
+  if (!config.validators.some(id => id.toLowerCase() === authorityReplica.signerId.toLowerCase())) return null;
+  const votes = authorityReplica.leaderVotes;
+  const leads = isReplicaProposalLeader(authorityReplica);
+  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica)) return null;
+  const body = buildReplicaLeaderVoteBody(authorityReplica);
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.
   const others = config.validators.filter(signerId => signerId.toLowerCase() !== body.previousLeaderId);
   if (calculateQuorumPower(config, others) < config.threshold) return null;
   const key = leaderVoteCollectionKey(body);
   const voters = [...votes ?? []].filter(([, vote]) => leaderVoteCollectionKey(vote) === key).map(([voterId]) => voterId);
-  if (voters.includes(replica.signerId.toLowerCase())) return null;
+  if (voters.includes(authorityReplica.signerId.toLowerCase())) return null;
   // A leader follows only a seat that already gave up on it, and only when its own work is stuck too.
   if (leads && voters.length === 0) return null;
   return {
     body,
-    dueAt: (replica.lastConsensusProgressAt ?? replica.state.timestamp) + getEntityLeaderTimeoutMs(body.toView),
+    dueAt: (authorityReplica.lastConsensusProgressAt ?? authorityReplica.state.timestamp) + getEntityLeaderTimeoutMs(body.toView),
   };
 };
 
@@ -165,15 +166,15 @@ const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): numbe
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, replica);
   if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
-  let next = Math.min(leaderTimeout, earliestDerivedDeadline(replica.state) ?? Infinity);
-  for (const hook of replica.state.crontabState?.hooks?.values() ?? []) {
+  let next = Math.min(leaderTimeout, earliestDerivedDeadline(authorityReplica.state) ?? Infinity);
+  for (const hook of authorityReplica.state.crontabState?.hooks?.values() ?? []) {
     next = Math.min(next, hook.triggerAt);
   }
-  if (entityNeedsPeriodicWake(replica)) {
-    for (const task of replica.state.crontabState?.tasks?.values() ?? []) {
+  if (entityNeedsPeriodicWake(authorityReplica)) {
+    for (const task of authorityReplica.state.crontabState?.tasks?.values() ?? []) {
       if (!task.enabled) continue;
-      if (!crontabTaskHasPendingWork(replica.state, task.method)) continue;
-      next = Math.min(next, crontabTaskDueAt(replica.state, task));
+      if (!crontabTaskHasPendingWork(authorityReplica.state, task.method)) continue;
+      next = Math.min(next, crontabTaskDueAt(authorityReplica.state, task));
     }
   }
   return Number.isFinite(next) ? next : null;

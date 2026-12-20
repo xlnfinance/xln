@@ -80,16 +80,27 @@ export function buildVerifiedHubOpeningTxs(params: VerifiedHubOpeningParams): En
       });
     }
   }
+  // Install the mandatory USD ceiling and fee cap first without untrusted relay
+  // quotes so a quote-validation error (e.g. minor clock skew) can never leave
+  // newly opened credit lines uncapped.
   txs.push({
     type: 'setAccountCreditPolicy',
     data: {
       counterpartyEntityId: hubEntityId,
       usdCreditLimitMinor,
       maxRebalanceFeeBps,
-      ...(params.observedQuotes && Object.keys(params.observedQuotes).length > 0
-        ? { observedQuotes: params.observedQuotes }
-        : {}),
     },
   });
+  if (params.observedQuotes && Object.keys(params.observedQuotes).length > 0) {
+    txs.push({
+      type: 'setAccountCreditPolicy',
+      data: {
+        counterpartyEntityId: hubEntityId,
+        usdCreditLimitMinor,
+        maxRebalanceFeeBps,
+        observedQuotes: params.observedQuotes,
+      },
+    });
+  }
   return txs;
 }

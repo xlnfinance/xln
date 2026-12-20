@@ -8,6 +8,7 @@ export { ceilDiv, USD_CREDIT_MINOR_SCALE, valueOwnOrderbookTokenUsdMinor } from 
 export {
   creditorRiskTransitionError,
   evaluateAccountCreditorPolicy,
+  formatCreditorPolicyFingerprint,
   normalizeAccountCreditPolicyRecord,
   normalizeObservedQuoteBooks,
   readAccountCreditorPolicy,

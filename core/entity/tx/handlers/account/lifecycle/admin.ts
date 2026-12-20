@@ -22,6 +22,7 @@ import { rejectFailure } from '../../../../../protocol/errors/failure-taxonomy';
 import { DEFAULT_TERM_NOTICE_SECONDS, validTermNoticeSeconds } from '../../../../../account/config/term-notice';
 import {
   DEFAULT_MAX_REBALANCE_FEE_BPS,
+  formatCreditorPolicyFingerprint,
   normalizeAccountCreditPolicyRecord,
   normalizeObservedQuoteBooks,
   readAccountCreditorPolicy,
@@ -293,8 +294,18 @@ export const handleSetAccountCreditPolicyEntityTx = (
     maxQuoteAgeMs,
     maxRebalanceFeeBps,
     observedQuotes,
+    expectedPolicyFingerprint,
   } = entityTx.data;
   const previousRecord = entityState.accountCreditPolicies?.[counterpartyId];
+  if (
+    expectedPolicyFingerprint !== undefined
+    && expectedPolicyFingerprint !== formatCreditorPolicyFingerprint(previousRecord)
+  ) {
+    throw rejectFailure(
+      'ACCOUNT_CREDIT_POLICY_STALE_REVISION',
+      `ACCOUNT_CREDIT_POLICY_STALE_REVISION:${counterpartyId}`,
+    );
+  }
   const previousPolicy = readAccountCreditorPolicy(entityState, counterpartyId);
   const resolvedFeeBps = maxRebalanceFeeBps !== undefined
     ? maxRebalanceFeeBps
