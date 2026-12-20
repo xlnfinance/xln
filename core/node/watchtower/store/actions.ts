@@ -68,14 +68,16 @@ export const appendActionReceipt = async (
     const latest = await readLatestActionReceipt(context, receipt.lookupKey);
     if (latest?.status === 'skipped' && latest.appointmentSequence === receipt.appointmentSequence) return;
   }
-  // Upsert in-place when transitioning a broadcast txHash from 'pending' -> 'submitted'
-  // so crash-safe pre-mine persistence never creates duplicate action receipts.
-  if (receipt.txHash && (receipt.status === 'pending' || receipt.status === 'submitted')) {
+  // Replace a pending tx in place, including a mined transaction that reverted.
+  // A separate error row would leave its pending receipt eligible for every sweep.
+  const minedError = receipt.status === 'error' && Number(receipt.blockNumber) > 0;
+  if (receipt.txHash && (receipt.status === 'pending' || receipt.status === 'submitted' || minedError)) {
     const prefix = actionReceiptPrefix(receipt.lookupKey);
     const targetHash = receipt.txHash.toLowerCase();
     for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff`, reverse: true })) {
       const existing = decodeWatchtowerStoredValue('action-receipt', String(key), String(raw), decodeStoredActionReceipt);
       if (existing.txHash?.toLowerCase() === targetHash) {
+        if (existing.status !== 'pending' && existing.blockNumber) return;
         await context.db.put(String(key), serializeTaggedJson(receipt));
         invalidateWatchtowerStats(context);
         return;

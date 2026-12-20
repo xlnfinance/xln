@@ -66,6 +66,7 @@ import { isVaultAuthorityLeaseExpired } from '../../security/vault-authority-lea
 import { lockRuntimeCommandJournal } from '../commands/runtimeCommandJournalKeyring';
 
 import { deriveJurisdictionSignerIndex } from '../../../../../core/jurisdiction/machine/config/signer-derivation';
+import { verifyTowerReceipt } from '../../../../../core/node/watchtower/client';
 import { withRuntimeCommittedRead } from '../../../../../core/runtime/frame/lifecycle/writer-lock';
 
 import {
@@ -567,6 +568,7 @@ async function uploadRuntimeRecoverySnapshot(
 
   for (const tower of towers) {
     try {
+      const info = await fetchTowerServerInfo(tower.url);
       const appointmentUrl = buildTowerRequestUrl(tower.url, '/api/tower/appointment');
       const response = await fetch(appointmentUrl, {
         method: 'PUT',
@@ -599,7 +601,7 @@ async function uploadRuntimeRecoverySnapshot(
         failureSummaries.push(summarizeRuntimeRecoveryTowerFailure(tower, receiptError, uploadCheckedAt));
         continue;
       }
-      const receipt = payload.receipt!;
+      const receipt = verifyTowerReceipt(payload.receipt, appointment, info.signerAddress);
       const receiptSummary = summarizeRuntimeRecoveryTowerReceipt(tower, receipt);
       receiptSummaries.push(receiptSummary);
       successfulTowers += 1;
@@ -660,7 +662,7 @@ async function uploadRuntimeRecoverySnapshot(
         if (receiptError) {
           throw new Error(`${upload.triggerHint}:${receiptError}`);
         }
-        const receipt = payload.receipt!;
+        const receipt = verifyTowerReceipt(payload.receipt, upload.appointment, towerSignerAddress);
         receiptSummaries.push(summarizeRuntimeRecoveryTowerReceipt(tower, receipt));
         maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(receipt.storedBytes || 0));
       }

@@ -12,6 +12,7 @@ import {
   decodeTowerCounterDisputeRemedy,
   encodeTowerCounterDisputeRemedy,
   runWatchtowerSweep,
+  watchtowerCounterWindowOpen,
 } from '../../../node/watchtower/action';
 import { encryptTowerPayloadForWatchSeed } from '../../../node/storage/recovery/bundle/crypto';
 import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
@@ -395,7 +396,8 @@ describe('watchtower delayed last-resort sweep', () => {
     await store.upsertAppointment(appointment);
 
     let onChainCounter: { nonce: bigint; proposerIsLeft: boolean } | null = null;
-    const onChainCounterBodyHash = `0x${'ce'.repeat(32)}`;
+    const onChainCounterBodyHash = finalProofbodyHash;
+    let chainTimestamp = 95;
     let submissions = 0;
     const sweepOptions: Parameters<typeof runWatchtowerSweep>[1] = {
       towerPrivateKey: towerWallet.privateKey,
@@ -404,7 +406,7 @@ describe('watchtower delayed last-resort sweep', () => {
         // would lose the signed dynamic arguments even though the 365-day
         // Account clock still makes the dispute actionable.
         getBlockNumber: async () => 50_000,
-        getBlock: async (blockTag) => ({ timestamp: Number(blockTag) < 100 ? 89 : 95 }),
+        getBlock: async (blockTag) => ({ timestamp: Number(blockTag) < 100 ? 89 : chainTimestamp }),
         call: async () => `0x${'00'.repeat(32)}`,
         getLogs: async (filter) => {
           const fromBlock = Number(filter['fromBlock']);
@@ -505,6 +507,19 @@ describe('watchtower delayed last-resort sweep', () => {
     expect(successfulLogRanges.some(([from, to]) => from <= 100 && to >= 100)).toBe(true);
     expect(submittedFinalization?.['starterArguments']).toBe(starterCounterArguments);
     expect(submittedFinalization?.['otherArguments']).toBe(finalizerRightArguments);
+
+    // Registration cannot be reused to execute during the owner's three seconds.
+    for (chainTimestamp of [100, 102]) {
+      expect(await runWatchtowerSweep(store, sweepOptions)).toEqual({
+        scanned: 1, submitted: 0, skipped: 1, errors: 0,
+      });
+    }
+    expect(submissions).toBe(1);
+    chainTimestamp = 103;
+    expect(await runWatchtowerSweep(store, sweepOptions)).toEqual({
+      scanned: 1, submitted: 1, skipped: 0, errors: 0,
+    });
+    expect(submissions).toBe(2);
   });
 
   test('skips when the dispute is inactive', async () => {
@@ -1048,6 +1063,38 @@ const activeDisputeScenario = async (towerWallet: { address: string }, lookupKey
   return { appointment, account, disputeLog };
 };
 
+test('tower time begins in the second half of each phase, subject to the signed delegation', () => {
+  const account = {
+    disputeStartTimestamp: 91n, disputeTimeout: 100n, disputeStartedByLeft: true,
+    leftResponseSeconds: 4n, rightResponseSeconds: 5n,
+  };
+  const open = (now: bigint, delegated = 9n, reveal = 0n) =>
+    watchtowerCounterWindowOpen(account, now, delegated, reveal);
+  expect(open(95n)).toBe(false);
+  expect(open(96n)).toBe(true);
+  expect(open(98n, 1n)).toBe(false);
+  expect(open(99n, 1n)).toBe(true);
+  expect(open(100n)).toBe(false);
+  expect(open(102n)).toBe(false);
+  expect(open(103n)).toBe(true);
+  expect(open(103n, 1n)).toBe(false);
+  expect(open(104n, 1n)).toBe(true);
+  expect(open(103n, 9n, 99n)).toBe(false);
+  expect(open(104n, 9n, 99n)).toBe(true);
+  expect(open(113n, 9n, 110n)).toBe(false);
+  expect(open(114n, 9n, 110n)).toBe(true);
+  expect(open(120n, 10n)).toBe(false);
+  expect(open(120n, 0n)).toBe(false);
+  const rightStarter = { ...account, disputeStartedByLeft: false };
+  expect(watchtowerCounterWindowOpen(rightStarter, 101n, 9n)).toBe(false);
+  expect(watchtowerCounterWindowOpen(rightStarter, 102n, 9n)).toBe(true);
+  const oneSecond = { ...account, rightResponseSeconds: 1n, leftResponseSeconds: 8n };
+  expect(watchtowerCounterWindowOpen(oneSecond, 100n, 9n)).toBe(false);
+  expect(watchtowerCounterWindowOpen(oneSecond, 101n, 9n)).toBe(true);
+  const noResponse = { ...account, rightResponseSeconds: 0n, leftResponseSeconds: 9n };
+  expect(watchtowerCounterWindowOpen(noResponse, 100n, 9n)).toBe(true);
+});
+
 test('a chain call that never answers fails its appointment instead of stalling the sweep', async () => {
   const towerWallet = Wallet.createRandom();
   const lookupKey = makeLookupKey('tower:last-resort:rpc-timeouts');
@@ -1100,7 +1147,8 @@ test('a chain call that never answers fails its appointment instead of stalling 
 }, 5_000);
 
 const runRevealPair = async (
-  mode: 'contiguous' | 'foreign' | 'timeout' | 'shared' | 'foreign-shared' | 'foreign-direct' | 'foreign-gap',
+  mode: 'contiguous' | 'foreign' | 'timeout' | 'shared' | 'foreign-shared' | 'foreign-direct' | 'foreign-gap'
+    | 'opaque' | 'backlog',
 ) => {
   const towerWallet = Wallet.createRandom();
   const tempRoot = join(process.cwd(), '.tmp-tests', `tower-last-resort-batch-nonce-${Date.now()}`);
@@ -1114,7 +1162,7 @@ const runRevealPair = async (
   const watchedEntityId = `0x${'aa'.repeat(32)}`;
   const watchSeed = `0x${'ee'.repeat(32)}`;
   const disputeStartTimestamp = 100n;
-  const deadline = 500n;
+  const deadline = mode === 'backlog' ? 107n : 500n;
   const deltaBatchParam = ParamType.from(BATCH_ABI);
   const depositoryInterface = Depository__factory.createInterface();
 
@@ -1240,6 +1288,18 @@ const runRevealPair = async (
   await store.upsertAppointment(scenarioA.appointment);
   await store.upsertAppointment(scenarioB.appointment);
 
+  let probes = 0;
+  if (mode === 'backlog') {
+    const { lookupKey, bundle, lastResortPayload } = scenarioA.appointment;
+    for (let i = 0; i < 33; i++) {
+      await store.appendActionReceipt({
+        id: `old-${i}`, lookupKey, runtimeId: bundle.runtimeId, towerMode: 'delayed_last_resort',
+        actionKind: 'payment_reveal', triggerHint: lastResortPayload!.triggerHint, appointmentSequence: 1,
+        txHash: `0x${(1000 + i).toString(16).padStart(64, '0')}`, status: 'pending', createdAt: 100,
+        payloadDigest: [5, 6].map(n => `0x${String(n).padStart(64, '0')}`).join(','),
+      });
+    }
+  }
   const submittedNonces: bigint[] = [];
   const directSecrets: string[] = [];
   const pendingTxs = new Map<string, { input: string }>();
@@ -1251,7 +1311,8 @@ const runRevealPair = async (
 
   const sweepResult = await runWatchtowerSweep(store, {
     towerPrivateKey: towerWallet.privateKey,
-    rpcTimeoutMs: 500,
+    ...(mode === 'backlog' ? { lookupKey: scenarioB.appointment.lookupKey } : {}),
+    rpcTimeoutMs: mode === 'backlog' ? 2_000 : 500,
     txWaitTimeoutMs: 50,
     providerFactory: () => ({
       getBlockNumber: async () => 95,
@@ -1264,10 +1325,16 @@ const runRevealPair = async (
       call: async () => `0x${'00'.repeat(32)}`,
       send: async (method: string, params: unknown[]) => {
         if (method === 'eth_getTransactionReceipt') {
+          if (mode === 'backlog') {
+            probes++;
+            if (probes <= 16) return { blockNumber: '0x5e', status: probes === 1 ? '0x0' : '0x1' };
+            return new Promise<never>(() => {});
+          }
           if (mode === 'timeout' && pendingTxs.has(String(params[0]))) return new Promise<never>(() => {});
           return null;
         }
         if (method === 'eth_getTransactionByHash') {
+          if (mode === 'opaque' && pendingTxs.has(String(params[0]))) return { hash: params[0] };
           return pendingTxs.get(String(params[0]).toLowerCase()) ?? null;
         }
         return null;
@@ -1293,7 +1360,7 @@ const runRevealPair = async (
         submittedNonces.push(nextNonce);
         const txHash = `0x${(0xa0 + nextTxIdx++).toString(16).padStart(64, '0')}`;
         // A previous tower's pending batch on the same Depository owns a different nonce sequence.
-        const sender = mode.startsWith('foreign') ? watchedEntityId : towerEntity;
+        const sender = mode === 'opaque' || mode.startsWith('foreign') ? watchedEntityId : towerEntity;
         const input = depositoryInterface.encodeFunctionData('processBatch', [sender, encodedBatch, hankoData, nextNonce]);
         pendingTxs.set(txHash.toLowerCase(), { input });
         return { hash: txHash, wait: async () => null };
@@ -1301,11 +1368,29 @@ const runRevealPair = async (
     }),
   });
 
+  const prior = await store.listActionReceipts(scenarioA.appointment.lookupKey);
   await store.close();
   expect(sweepResult.errors).toBe(0);
-  expect(sweepResult.scanned).toBe(2);
-  return { sweepResult, submittedNonces, directSecrets, shared };
+  expect(sweepResult.scanned).toBe(mode === 'backlog' ? 1 : 2);
+  return { sweepResult, submittedNonces, directSecrets, shared, probes, prior };
 };
+
+test('an opaque pending batch cannot advance the active nonce', async () => {
+  const { submittedNonces, directSecrets } = await runRevealPair('opaque');
+  expect(submittedNonces).toEqual([6n]);
+  expect(new Set(directSecrets).size).toBe(2);
+}, 5_000);
+
+test('a reveal deadline bounds peer probes and mined receipts replace pending rows', async () => {
+  const { submittedNonces, directSecrets, probes, prior } = await runRevealPair('backlog');
+  expect(submittedNonces).toEqual([]);
+  expect(new Set(directSecrets).size).toBe(2);
+  expect(probes).toBeLessThan(33);
+  expect(prior).toHaveLength(33);
+  expect(prior.filter(row => row.status === 'submitted' && row.blockNumber === 94)).toHaveLength(15);
+  expect(prior.filter(row => row.status === 'error' && row.error === 'WATCHTOWER_TX_REVERTED')).toHaveLength(1);
+  expect(prior.filter(row => row.status === 'pending')).toHaveLength(17);
+}, 5_000);
 
 test('unmined processBatch payment reveals coordinate nonces across appointments on the same depository', async () => {
   const { sweepResult, submittedNonces } = await runRevealPair('contiguous');

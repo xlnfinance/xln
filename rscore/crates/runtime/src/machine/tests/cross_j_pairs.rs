@@ -277,3 +277,179 @@ fn wakes_around_a_pair_replay_identically() -> Result<(), RuntimeMachineError> {
     }
     Ok(())
 }
+
+/// Use real signed Account inputs. A recovered source is the same exact
+/// proposal the durable projection emits beside a retried target.
+fn relay_openings(sent: &mut RuntimeApplyResult, recipient: &RuntimeReplica) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for entity in &sent.outputs.entities {
+        let key = RuntimeEntityKey::new(entity.entity_id, &entity.signer_id).unwrap();
+        for output in &entity.local_entity_outputs {
+            let sibling = sent
+                .replica
+                .retained_source(&key, output)
+                .expect("retained source");
+            for (origin, output) in std::iter::once((key.clone(), output.clone())).chain(sibling) {
+                let sender = format!("0x{}", hex::encode(origin.entity_id));
+                for mut row in crate::processor::encode_local_entity_outputs(
+                    vec![output],
+                    &sender,
+                    &origin.signer_id,
+                )
+                .unwrap()
+                {
+                    if !row["entityTxs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|tx| tx["type"] == "accountInput")
+                    {
+                        continue;
+                    }
+                    let destination = recipient
+                        .state
+                        .e_replicas
+                        .keys()
+                        .find(|target| {
+                            row["entityId"] == format!("0x{}", hex::encode(target.entity_id))
+                        })
+                        .unwrap();
+                    row["signerId"] = json!(destination.signer_id);
+                    rows.push(row);
+                }
+            }
+        }
+    }
+    rows
+}
+
+#[test]
+fn credit_refused_target_replays_both_inputs_then_accepts_two_partial_repayments() {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let target = &fixture["frames"][1]["canonicalEntityInputs"][0];
+    let hub_target = &fixture["frames"][2]["canonicalEntityInputs"][0];
+    let payment = |from: &Value, to: &Value, amount: u32| {
+        json!({
+            "entityId":from["entityId"],"signerId":from["signerId"],
+            "entityTxs":[{"type":"directPayment","data":{"tokenId":1,
+                "amount":{"__xlnType":"BigInt","value":amount.to_string()},
+                "deliveryMode":"direct","targetEntityId":to["entityId"],"route":[from["entityId"],to["entityId"]]}}]
+        })
+    };
+    let policy = json!({"entityId":target["entityId"],"signerId":target["signerId"],
+    "entityTxs":[{"type":"setAccountCreditPolicy","data":{
+        "counterpartyEntityId":hub_target["entityId"],"usdCreditLimitMinor":null,
+        "tokenHardLimits":{"1":{"__xlnType":"BigInt","value":"900"}}
+    }}]});
+    let user = || {
+        run(
+            runtime_from_initial(&fixture, "user").unwrap(),
+            std::slice::from_ref(&policy),
+        )
+        .replica
+    };
+    let mut hub = run(
+        runtime_from_initial(&fixture, "hub").unwrap(),
+        &[payment(hub_target, target, 900)],
+    );
+    let before = user();
+    let initial = relay_openings(&mut hub, &before);
+    let mut credited = run(before, &initial);
+    let replay = run(user(), &initial).replica;
+    let ack = relay_openings(&mut credited, &hub.replica);
+    let funded = run(hub.replica, &ack);
+    assert_eq!(funded.account_commits.len(), 1);
+    let mut opened = apply_fixture_frame(funded.replica, &fixture["frames"][0]).unwrap();
+    let pair = relay_openings(&mut opened, &credited.replica);
+    assert_eq!(pair.len(), 2);
+    let roots = entity_roots(&credited.replica);
+    let mut refused = run(credited.replica, &pair);
+    assert!(refused.account_commits.is_empty());
+    assert!(refused.outputs.refused_source_context.is_some());
+    assert_eq!(refused.outputs.entities.len(), 1);
+    assert_eq!(
+        refused.applied_frame.as_ref().unwrap().entity_inputs.len(),
+        2
+    );
+    let mut replay = assert_replay_matches_live(replay, &refused).unwrap();
+    let signed_source = pair
+        .iter()
+        .find(|row| {
+            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"]
+                .as_array()
+                .unwrap()
+                .len()
+                == 2
+        })
+        .expect("source");
+    let mut hub = opened.replica;
+    for height in [2, 3] {
+        let rejection = relay_openings(&mut refused, &hub);
+        assert_eq!(rejection.len(), 1);
+        assert_eq!(rejection[0]["entityTxs"][0]["data"]["kind"], "dispute");
+        // Try the signed payment before the refusal. LEFT still owns the
+        // opening, so no account can make progress on that input alone.
+        let mut pay = run(refused.replica, &[payment(target, hub_target, 450)]);
+        replay = assert_replay_matches_live(replay, &pay).unwrap();
+        let repayment = relay_openings(&mut pay, &hub);
+        assert_eq!(repayment.len(), 1);
+        let premature = run(hub, &repayment);
+        assert!(premature.account_commits.is_empty());
+        let holding = run(premature.replica, &rejection);
+        assert!(holding.account_commits.is_empty());
+        let mut holding = holding.replica;
+        if height == 2 {
+            for overpay in [false, true] {
+                let mut request = payment(target, hub_target, if overpay { 901 } else { 1 });
+                if !overpay {
+                    request["entityTxs"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(payment(target, hub_target, 899)["entityTxs"][0].clone());
+                }
+                let mut other = run(
+                    run(run(user(), &initial).replica, &pair).replica,
+                    &[request],
+                );
+                let messages = relay_openings(&mut other, &holding);
+                assert_eq!(messages.len(), 1);
+                assert_eq!(
+                    messages[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    if overpay { 1 } else { 2 }
+                );
+                let unchanged = run(holding, &messages);
+                assert!(unchanged.account_commits.is_empty());
+                holding = unchanged.replica;
+            }
+        }
+        let mut retry = run(holding, &repayment);
+        assert_eq!(retry.account_commits.len(), 1);
+        assert_eq!(retry.account_commits[0].frame_height, height);
+        let resend = relay_openings(&mut retry, &pay.replica);
+        assert_eq!(resend.len(), 2);
+        assert!(resend.contains(signed_source));
+        refused = run(pay.replica, &resend);
+        replay = assert_replay_matches_live(replay, &refused).unwrap();
+        assert!(
+            refused
+                .account_commits
+                .iter()
+                .any(|commit| commit.state_hash == retry.account_commits[0].state_hash)
+        );
+        hub = retry.replica;
+        if height == 2 {
+            assert_eq!(refused.account_commits.len(), 1);
+            assert!(refused.outputs.refused_source_context.is_some());
+            assert_eq!(entity_roots(&refused.replica)[0], roots[0]);
+        }
+    }
+    assert!(refused.outputs.refused_source_context.is_none());
+    assert_eq!(refused.account_commits.len(), 3);
+    let acks = relay_openings(&mut refused, &hub);
+    assert_eq!(acks.len(), 2);
+    let final_hub = run(hub, &acks);
+    assert_eq!(final_hub.account_commits.len(), 2);
+}

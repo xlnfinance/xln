@@ -137,6 +137,118 @@ pub(super) fn refuse_stale_frame(
     })
 }
 
+impl crate::AccountFrame {
+    /// A target hub on LEFT pays the pull. A source, a cohort or mixed
+    /// operations cannot use the repayment exception.
+    pub fn isolated_target_token(&self) -> Option<crate::TokenId> {
+        use crate::CanonicalValue;
+        use crate::cross_j_route::{field, text};
+        let [crate::AccountTx::CrossPullLock { data }] = self.txs.as_slice() else {
+            return None;
+        };
+        if text(field(data, "crossJurisdiction")?, "leg")? != "target"
+            || !matches!(field(data,"amount")?, CanonicalValue::BigInt(amount) if amount.sign() == num_bigint::Sign::Minus)
+        {
+            return None;
+        }
+        let CanonicalValue::Number(id) = field(data, "tokenId")? else {
+            return None;
+        };
+        crate::TokenId::new(id.as_str().parse().ok()?).ok()
+    }
+}
+
+impl AccountConsensus {
+    fn returns_target_debt(&self, token: crate::TokenId, frame: &crate::AccountFrame) -> bool {
+        let [
+            crate::AccountTx::DirectPayment {
+                token_id,
+                amount,
+                route,
+                from_entity_id,
+                to_entity_id,
+                delivery_mode: crate::DeliveryMode::Direct,
+                trusted_gateway_entity_id: None,
+                ..
+            },
+        ] = frame.txs.as_slice()
+        else {
+            return false;
+        };
+        let state = self.replica().state();
+        *token_id == token
+            && from_entity_id == &state.identity().right().as_hex()
+            && to_entity_id == &state.identity().left().as_hex()
+            && route.as_slice() == std::slice::from_ref(to_entity_id)
+            && amount.sign() == num_bigint::Sign::Plus
+            && state
+                .delta(token)
+                .is_some_and(|d| amount <= &-(d.ondelta() + d.offdelta()))
+    }
+
+    /// Read before ACK application. Only the repayment of this token can
+    /// commit as a prefix of a refused retry. Normal ACK checks still run.
+    pub fn target_refusal_prefix(
+        &self,
+        ack: &crate::IncomingAck,
+        frame: &crate::AccountFrame,
+    ) -> bool {
+        let Some(token) = frame.isolated_target_token() else {
+            return false;
+        };
+        self.current_height() > 0
+            && match self.pending() {
+                Some(pending) => {
+                    ack.height == pending.frame.height
+                        && ack.frame_hash == pending.state_hash
+                        && self.returns_target_debt(token, &pending.frame)
+                }
+                None => self.current().is_some_and(|head| {
+                    head.frame.height == ack.height && head.state_hash == ack.frame_hash
+                }),
+            }
+    }
+
+    pub fn retrying_refused_target(&self, ack_hash: &[u8; 32]) -> bool {
+        self.replica().owner_side() == Side::Left
+            && self.last_rollback_frame_hash() == Some(ack_hash)
+            && self
+                .current()
+                .is_some_and(|current| &current.state_hash == ack_hash)
+    }
+}
+
+/// Admission to replay only. The ordinary full witness, post-state, root
+/// and credit checks must all succeed before rollback restores the pull.
+pub(super) fn can_replay_repayment(
+    account: &AccountConsensus,
+    frame: &crate::AccountFrame,
+    proof: Option<&CounterpartyDispute>,
+) -> Result<bool, StateError> {
+    let (Some(pending), Some(peer), Some(received), Some(own)) = (
+        account.pending(),
+        account.counterparty_dispute(),
+        proof,
+        account.dispute(),
+    ) else {
+        return Ok(false);
+    };
+    let Some(token) = pending.frame.isolated_target_token() else {
+        return Ok(false);
+    };
+    Ok(peer.proposer_is_left
+        && peer.hanko.is_some()
+        && !received.proposer_is_left
+        && pending
+            .proposal_dispute()
+            .is_some_and(|p| p.nonce == own.nonce)
+        && own.nonce.checked_add(1) == Some(peer.nonce)
+        && received.nonce > peer.nonce
+        && account.returns_target_debt(token, frame)
+        && !has_signed_settlement(account)?
+        && committed_body(account)? == Some(peer.proof_body_hash))
+}
+
 /// `None` when this proof does not refuse our pending frame.
 pub(super) fn withdraw_refused_frame(
     account: &mut AccountConsensus,
@@ -161,17 +273,30 @@ pub(super) fn withdraw_refused_frame(
         .pending()
         .and_then(|pending| pending.proposal_dispute.as_ref())
         .map(|proof| proof.nonce);
+    let target_refusal = account.replica().owner_side() == Side::Left
+        && !below_own
+        && account.current_height() > 0
+        && proof.proposer_is_left
+        && pending_nonce.is_some()
+        && pending_nonce == account.dispute().map(|p| p.nonce)
+        && frame.isolated_target_token().is_some();
     // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
     // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
     if (account.replica().owner_side() == Side::Left
         && !below_own
         && !clock_refusable
-        && !credit_refusable)
+        && !credit_refusable
+        && !target_refusal)
         || has_signed_settlement(account)?
         || proof.nonce != account.dispute().map_or(0, |own| own.nonce) + 1
         || committed_body(account)? != Some(proof.proof_body_hash)
     {
         return Ok(None);
+    }
+    if target_refusal {
+        // A refusal is evidence about H, never permission to drop either opening.
+        account.store_counterparty_dispute(proof.clone());
+        return Ok(Some(StandaloneInputOutcome::Applied { events: Vec::new() }));
     }
     let fresh_until = frame.timestamp.saturating_add(REFUSED_FRAME_MIN_AGE_MS);
     if clock_refusable && !below_own && clock.entity_timestamp < fresh_until {

@@ -1,8 +1,8 @@
 import { isRecord } from '@xln/core/support/boundary-guards';
-import { isAddress, verifyMessage } from 'ethers';
+import { isAddress } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
-import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
+import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import {
   readOnchainWatchtowerMinSequence,
   readOnchainWatchtowerPairMinSequence,
@@ -63,37 +63,7 @@ export function acceptProtectionReceipt(
   appointment: LastResortTowerAppointmentUpload['appointment'],
   expectedTowerSignerAddress?: string,
 ): TowerReceiptV1 {
-  if (!value || typeof value !== 'object') throw new Error('TOWER_RECEIPT_MISSING');
-  const receipt = value as TowerReceiptV1;
-  if (
-    receipt.type !== 'tower_receipt' ||
-    receipt.version !== 1 ||
-    receipt.towerMode !== 'delayed_last_resort' ||
-    receipt.lookupKey !== appointment.lookupKey ||
-    receipt.runtimeId !== appointment.bundle.runtimeId ||
-    receipt.bundleHash !== appointment.bundle.bundleHash ||
-    receipt.height !== appointment.bundle.height ||
-    receipt.appointmentSequence !== appointment.lastResortPayload?.appointmentSequence ||
-    receipt.quotaOk !== true ||
-    !Number.isSafeInteger(receipt.expiresAt) ||
-    Number(receipt.expiresAt) <= Date.now()
-  ) {
-    throw new Error('TOWER_PROTECTION_RECEIPT_MISMATCH_OR_EXPIRED');
-  }
-  if (expectedTowerSignerAddress) {
-    let recovered = '';
-    try {
-      recovered = typeof receipt.towerSignature === 'string'
-        ? verifyMessage(buildWatchtowerReceiptMessage(receipt), receipt.towerSignature).toLowerCase()
-        : '';
-    } catch {
-      recovered = '';
-    }
-    if (!recovered || recovered !== expectedTowerSignerAddress.toLowerCase()) {
-      throw new Error('TOWER_PROTECTION_RECEIPT_SIGNATURE_INVALID');
-    }
-  }
-  return receipt;
+  return verifyTowerReceipt(value, appointment, expectedTowerSignerAddress);
 }
 
 const MAX_PAIR_FLOOR_CONCURRENCY = 16;

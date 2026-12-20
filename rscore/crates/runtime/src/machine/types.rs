@@ -1437,6 +1437,9 @@ pub struct RuntimeEntityOutputs {
 
 /// Outputs remain internal until the Runtime WAL writer fsyncs the frame.
 pub struct RuntimeOutputs {
+    /// The discarded source candidate consumed this context during pair
+    /// validation. Replay needs its exact inputs, but no source commitment.
+    pub(crate) refused_source_context: Option<(RuntimeEntityKey, CanonicalValue)>,
     pub entities: Vec<RuntimeEntityOutputs>,
     /// Exact logical rows dirtied by this certified frame. Storage uses these
     /// only for history/materialization indexes; no root is reconstructed from

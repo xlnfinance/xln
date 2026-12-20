@@ -31,16 +31,22 @@ const isEncryptedRuntimeRecoveryBundle = (value: unknown): value is EncryptedRun
   );
 };
 
-export const extractEncryptedRecoveryBundles = (payload: unknown): EncryptedRuntimeRecoveryBundleV1[] => {
+export const extractEncryptedRecoveryBundles = (
+  payload: unknown,
+  onInvalid?: (message: string) => void,
+): EncryptedRuntimeRecoveryBundleV1[] => {
   if (isEncryptedRuntimeRecoveryBundle(payload)) return [payload];
   if (!isRecord(payload) || !Array.isArray(payload['bundles'])) {
     throw rejectFailure('RECOVERY_BACKUP_BUNDLES_INVALID');
   }
   const rawBundles: unknown[] = payload['bundles'];
-  if (!rawBundles.every(isEncryptedRuntimeRecoveryBundle)) {
+  const valid = rawBundles.filter(isEncryptedRuntimeRecoveryBundle);
+  if (valid.length === rawBundles.length) return valid;
+  if (!onInvalid || valid.length === 0) {
     throw rejectFailure('RECOVERY_BACKUP_BUNDLE_INVALID');
   }
-  return rawBundles;
+  for (let i = valid.length; i < rawBundles.length; i++) onInvalid('RECOVERY_BACKUP_BUNDLE_INVALID');
+  return valid;
 };
 
 const getBundleReferenceHash = (bundle: RuntimeRecoveryBundleV1): string =>
@@ -81,6 +87,7 @@ type RuntimeRecoveryCandidateInput = {
   towerUrl?: string | undefined;
   peerId?: string | undefined;
   receipt?: TowerReceiptV1 | undefined;
+  onInvalid?: (message: string) => void;
 };
 
 const analyzeConnectedRecoveryBundles = (
@@ -141,31 +148,29 @@ export const buildRuntimeRecoveryCandidate = async (
   const decryptOptions = input.expectedLookupKey !== undefined
     ? { expectedLookupKey: input.expectedLookupKey }
     : undefined;
-  const bundles: RuntimeRecoveryBundleV1[] = [];
-  for (const encryptedBundle of input.encryptedBundles) {
-    bundles.push(
-      decryptOptions === undefined
-        ? await decrypt(encryptedBundle, input.seed)
-        : await decrypt(encryptedBundle, input.seed, decryptOptions),
-    );
-  }
-  for (const bundle of bundles) {
-    const runtimeId = normalizeRuntimeId(bundle.runtimeId);
-    if (!runtimeId || runtimeId !== input.expectedRuntimeId) {
-      throw new Error(
-        `RECOVERY_CANDIDATE_RUNTIME_ID_MISMATCH: expected=${input.expectedRuntimeId} ` +
-          `actual=${String(bundle.runtimeId || 'none')}`,
-      );
+  const encryptedByDecoded = new Map<RuntimeRecoveryBundleV1, EncryptedRuntimeRecoveryBundleV1>();
+  const rejected: unknown[] = [];
+  for (const encrypted of input.encryptedBundles) {
+    try {
+      const bundle = decryptOptions === undefined
+        ? await decrypt(encrypted, input.seed)
+        : await decrypt(encrypted, input.seed, decryptOptions);
+      const runtimeId = normalizeRuntimeId(bundle.runtimeId);
+      if (!runtimeId || runtimeId !== input.expectedRuntimeId) {
+        throw new Error(
+          `RECOVERY_CANDIDATE_RUNTIME_ID_MISMATCH: expected=${input.expectedRuntimeId} ` +
+            `actual=${String(bundle.runtimeId || 'none')}`,
+        );
+      }
+      encryptedByDecoded.set(bundle, encrypted);
+    } catch (error) {
+      if (!input.onInvalid) throw error;
+      rejected.push(error);
     }
   }
-
-  const { metadataBundle, tipBundle, connected } = analyzeConnectedRecoveryBundles(bundles);
-  const encryptedByDecoded = new Map<RuntimeRecoveryBundleV1, (typeof input.encryptedBundles)[number]>();
-  for (let i = 0; i < bundles.length; i += 1) {
-    const decoded = bundles[i];
-    const enc = input.encryptedBundles[i];
-    if (decoded !== undefined && enc !== undefined) encryptedByDecoded.set(decoded, enc);
-  }
+  if (encryptedByDecoded.size === 0) throw rejected[0];
+  for (const error of rejected) input.onInvalid?.(error instanceof Error ? error.message : String(error));
+  const { metadataBundle, tipBundle, connected } = analyzeConnectedRecoveryBundles([...encryptedByDecoded.keys()]);
   const encryptedConnected = connected
     .map(bundle => encryptedByDecoded.get(bundle))
     .filter((enc): enc is NonNullable<typeof enc> => enc !== undefined);

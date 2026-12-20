@@ -54,6 +54,8 @@ const buildActiveDisputeSweepFixture = async (opts: {
   minSequenceOnChain?: bigint;
   pairMinSequenceOnChain?: bigint;
   submitThrows?: Error;
+  simulateThrows?: Error;
+  minedRevert?: boolean;
   /** The counter-proof is registered, T has passed and a payment can still be revealed for that many seconds after T. */
   paymentOpenAfterTimeout?: bigint;
   /** Gas limit of the latest block; null is a provider that does not report one. */
@@ -82,7 +84,9 @@ const buildActiveDisputeSweepFixture = async (opts: {
   const finalBody = { ...makeProofBody(WATCH_SEED), transformers: openPayment };
   const finalBodyHash = encodeBodyHash(finalBody);
   const [counterNonce, counterHash] = openPayment.length > 0 ? [4n, finalBodyHash] : [0n, ZeroHash];
-  const nowOnChain = Number(disputeStartTimestamp) + (openPayment.length > 0 ? 130 : 100);
+  // At T + 36 a payment ending at T + 5 has just become actionable: D + 1,
+  // then 30 seconds for the owner alone. A deadline at T + 6 still needs one second.
+  const nowOnChain = Number(disputeStartTimestamp) + (openPayment.length > 0 ? 156 : 100);
   const startedByLeft = WATCHED < COUNTER;
   const initialArgsCommit = keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], ['0x', startedByLeft, disputeStartTimestamp]));
   const counterArgsCommit = keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], ['0x', startedByLeft, disputeStartTimestamp]));
@@ -178,6 +182,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
   );
   let submitCalls = 0;
   const submittedOverrides: unknown[] = [];
+  const simulatedOverrides: unknown[] = [];
 
   return {
     dir,
@@ -185,6 +190,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
     lookupKey,
     getSubmitCalls: () => submitCalls,
     submittedOverrides,
+    simulatedOverrides,
     providerFactory: () => ({
       getBlockNumber: async () => 50,
       getBlock: async (n: string | number) => ({
@@ -220,12 +226,22 @@ const buildActiveDisputeSweepFixture = async (opts: {
         starterCounterProofCommitment: ZeroHash,
         disputeStartedByLeft: startedByLeft,
       }),
-      watchtowerCounterDispute: async (...args: unknown[]) => {
+      watchtowerCounterDispute: Object.assign(async (...args: unknown[]) => {
         submitCalls += 1;
         submittedOverrides.push(args[5]);
         if (opts.submitThrows) throw opts.submitThrows;
-        return { hash: `0x${'12'.repeat(32)}`, wait: async () => ({ blockNumber: 51 }) };
-      },
+        const hash = '0x' + '12'.repeat(32);
+        return { hash, wait: async () => {
+          if (opts.minedRevert) throw Object.assign(new Error('reverted'), { receipt: { hash, blockNumber: 51, status: 0 } });
+          return { blockNumber: 51, status: 1 };
+        } };
+      }, {
+        staticCall: async (...args: unknown[]) => {
+          simulatedOverrides.push(args[5]);
+          if (opts.simulateThrows) throw opts.simulateThrows;
+          return true;
+        },
+      }),
     }),
   };
 };
@@ -280,7 +296,7 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  test.each([[60n, 0], [5n, 1]] as const)('after T the tower finalizes only once no payment can be revealed, open for %d s', async (paymentOpenAfterTimeout, submitted) => {
+  test.each([[60n, 0], [6n, 0], [5n, 1]] as const)('the tower waits for the reveal and owner-only windows, deadline T + %d s', async (paymentOpenAfterTimeout, submitted) => {
     const towerWallet = Wallet.createRandom();
     const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout });
     try {
@@ -318,6 +334,7 @@ describe('Watchtower hardening', () => {
       });
       expect(result).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
       expect(fixture.submittedOverrides).toEqual([{ gasLimit }]);
+      expect(fixture.simulatedOverrides).toEqual(fixture.submittedOverrides);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });
@@ -340,6 +357,33 @@ describe('Watchtower hardening', () => {
       expect(fixture.getSubmitCalls()).toBe(0);
       const [receipt] = await fixture.store.listActionReceipts(fixture.lookupKey);
       expect(receipt?.error).toContain('WATCHTOWER_PROVIDER_BLOCK_GAS_LIMIT_INVALID');
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([false, true])('counter simulation rejects before send, mined failure settles in place (mined=%s)', async mined => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({
+      towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout: 5n,
+      ...(mined ? { minedRevert: true } : { simulateThrows: new Error('simulation failed') }),
+    });
+    try {
+      const sweep = (now: number) => runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: fixture.providerFactory,
+        contractFactory: fixture.contractFactory,
+        now: () => now,
+      });
+      await sweep(1_700_000_200_000);
+      const receipts = await fixture.store.listActionReceipts(fixture.lookupKey);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]?.status).toBe('error');
+      expect(receipts[0]?.error).toContain(mined ? 'WATCHTOWER_TX_REVERTED' : 'simulation failed');
+      expect(fixture.simulatedOverrides).toHaveLength(1);
+      await sweep(1_700_000_201_000);
+      expect(fixture.getSubmitCalls()).toBe(mined ? 1 : 0);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });
@@ -1173,7 +1217,7 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  test('H9 post-T reveal-free proof with no registered counter is still rescued', async () => {
+  test.each([149, 150])('H9 reveal-free rescue without registration respects the owner window at S+%s', async second => {
     const towerWallet = Wallet.createRandom();
     const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4 });
     const baseProvider = fixture.providerFactory();
@@ -1183,15 +1227,16 @@ describe('Watchtower hardening', () => {
         providerFactory: () => ({
           ...baseProvider,
           getBlock: async (n: string | number) => ({
-            timestamp: Number(n) === 50 ? 1_700_000_130 : 1_700_000_000 + Number(n),
+            timestamp: Number(n) === 50 ? 1_700_000_000 + second : 1_700_000_000 + Number(n),
             gasLimit: 60_000_000n,
           }),
         }),
         contractFactory: fixture.contractFactory as never,
         now: () => 1_700_000_200_000,
       });
-      expect(result).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
-      expect(fixture.getSubmitCalls()).toBe(1);
+      const submitted = second === 150 ? 1 : 0;
+      expect(result).toEqual({ scanned: 1, submitted, skipped: 1 - submitted, errors: 0 });
+      expect(fixture.getSubmitCalls()).toBe(submitted);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });

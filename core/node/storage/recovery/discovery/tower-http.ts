@@ -27,7 +27,8 @@ export const buildTowerRequestUrl = (towerUrl: string, towerPath: string, pageUr
   if (pageUrl) {
     const page = new URL(pageUrl);
     const target = new URL(`${normalizedBaseUrl}/`);
-    const needsLocalProxy = page.protocol === 'https:' || page.protocol === 'xln:';
+    const needsLocalProxy = page.protocol === 'https:' || page.protocol === 'xln:' ||
+      (page.protocol === 'http:' && page.origin !== target.origin);
     const isLocalInsecureTower =
       target.protocol === 'http:' && (target.hostname === '127.0.0.1' || target.hostname === 'localhost');
     if (needsLocalProxy && isLocalInsecureTower) {
@@ -40,24 +41,51 @@ export const buildTowerRequestUrl = (towerUrl: string, towerPath: string, pageUr
   return new URL(normalizedPath, `${normalizedBaseUrl}/`).toString();
 };
 
-export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string): Promise<TowerServerInfo> {
+// The deadline covers both response headers and the JSON body. Caller cancellation
+// keeps its own reason, including in shells whose fetch ignores abort during reads.
+export async function withTowerDeadline<T>(
+  signal: AbortSignal | undefined,
+  read: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 10_000,
+): Promise<T> {
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('RECOVERY_REQUEST_TIMEOUT')), timeoutMs);
+  try {
+    const stopped = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+    });
+    return await Promise.race([stopped, read(controller.signal)]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, signal?: AbortSignal): Promise<TowerServerInfo> {
   const normalizedUrl = normalizeTowerBaseUrl(towerUrl);
   const cached = recoveryTowerInfoCache.get(normalizedUrl);
   const now = Date.now();
   if (cached && now - cached.fetchedAt < RECOVERY_TOWER_INFO_TTL_MS) {
     return cached.info;
   }
-  const response = await fetch(buildTowerRequestUrl(normalizedUrl, '/api/tower/healthz', pageUrl), {
-    method: 'GET',
-    headers: { accept: 'application/json' },
+  const payload = await withTowerDeadline(signal, async requestSignal => {
+    const response = await fetch(buildTowerRequestUrl(normalizedUrl, '/api/tower/healthz', pageUrl), {
+      signal: requestSignal,
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    });
+    if (!response.ok) {
+      throw new Error(`TOWER_INFO_HTTP_${response.status}`);
+    }
+    const payload = (await response.json()) as TowerServerInfo;
+    if (!payload.ok) {
+      throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
+    }
+    return payload;
   });
-  if (!response.ok) {
-    throw new Error(`TOWER_INFO_HTTP_${response.status}`);
-  }
-  const payload = (await response.json()) as TowerServerInfo;
-  if (!payload.ok) {
-    throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
-  }
   recoveryTowerInfoCache.set(normalizedUrl, { fetchedAt: now, info: payload });
   return payload;
 }
@@ -85,23 +113,25 @@ export async function towerHasRecoveryBundle(
   pageUrl?: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const response = await fetchTower(buildTowerRequestUrl(tower.url, '/api/recovery/discover', pageUrl), {
-    signal: signal ?? null,
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: safeStringify({ lookupKey }),
+  return withTowerDeadline<boolean>(signal, async requestSignal => {
+    const response = await fetchTower(buildTowerRequestUrl(tower.url, '/api/recovery/discover', pageUrl), {
+      signal: requestSignal,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: safeStringify({ lookupKey }),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP_${response.status}`);
+    }
+    const payload = requireBoundaryRecord(await response.json(), 'TOWER_DISCOVERY_PAYLOAD_INVALID');
+    if (typeof payload['ok'] !== 'boolean') throw rejectFailure('TOWER_DISCOVERY_OK_INVALID');
+    if (!payload['ok']) {
+      if (payload['error'] === 'TOWER_BUNDLE_NOT_FOUND') return false;
+      throw new Error(String(payload['error'] || 'unknown'));
+    }
+    if (typeof payload['available'] !== 'boolean') throw rejectFailure('TOWER_DISCOVERY_AVAILABLE_INVALID');
+    return payload['available'];
   });
-  if (!response.ok) {
-    throw new Error(`HTTP_${response.status}`);
-  }
-  const payload = requireBoundaryRecord(await response.json(), 'TOWER_DISCOVERY_PAYLOAD_INVALID');
-  if (typeof payload['ok'] !== 'boolean') throw rejectFailure('TOWER_DISCOVERY_OK_INVALID');
-  if (!payload['ok']) {
-    if (payload['error'] === 'TOWER_BUNDLE_NOT_FOUND') return false;
-    throw new Error(String(payload['error'] || 'unknown'));
-  }
-  if (typeof payload['available'] !== 'boolean') throw rejectFailure('TOWER_DISCOVERY_AVAILABLE_INVALID');
-  return payload['available'];
 }
 
 type TowerRestoreOutcome =
@@ -114,13 +144,15 @@ export async function fetchTowerRecoveryBundles(
   pageUrl?: string,
   signal?: AbortSignal,
 ): Promise<TowerRestoreOutcome> {
-  const response = await fetchTower(buildTowerRequestUrl(tower.url, '/api/tower/restore', pageUrl), {
-    signal: signal ?? null,
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: safeStringify({ lookupKey }),
+  return withTowerDeadline<TowerRestoreOutcome>(signal, async requestSignal => {
+    const response = await fetchTower(buildTowerRequestUrl(tower.url, '/api/tower/restore', pageUrl), {
+      signal: requestSignal,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: safeStringify({ lookupKey }),
+    });
+    if (response.status === 404) return { ok: false, message: 'HTTP_404' };
+    if (!response.ok) return { ok: false, message: `HTTP_${response.status}` };
+    return { ok: true, payload: (await response.json()) as TowerRestorePayload };
   });
-  if (response.status === 404) return { ok: false, message: 'HTTP_404' };
-  if (!response.ok) return { ok: false, message: `HTTP_${response.status}` };
-  return { ok: true, payload: (await response.json()) as TowerRestorePayload };
 }

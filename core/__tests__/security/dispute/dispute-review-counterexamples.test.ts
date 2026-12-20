@@ -139,7 +139,10 @@ test('review 4: native TRON appointments are built and admitted for TronSigner s
   const { handleTowerAppointment } = await import('../../../node/watchtower/http');
   const { createWatchtowerStore } = await import('../../../node/watchtower/store');
   const { mkdtemp, rm } = await import('node:fs/promises');
-  const { env, state } = setup();
+  const { env, state, proof } = setup();
+  const { decodeTowerProofBody } = await import('../../../node/storage/recovery/tower-proof-body');
+  const body = decodeTowerProofBody(proof.proofBodyStruct);
+  const half = Math.floor((Number(body.leftResponseSeconds) + Number(body.rightResponseSeconds)) / 2);
   const seed = 'test test test test test test test test test test test junk';
   const ownerWallet = new Wallet(deriveRuntimeSignerPrivateKey(seed, 0));
   const runtimeId = ownerWallet.address.toLowerCase();
@@ -158,6 +161,8 @@ test('review 4: native TRON appointments are built and admitted for TronSigner s
   expect(tron.failures).toEqual([]);
   expect(tron.uploads).toHaveLength(1);
   const appointment = tron.uploads[0]!.appointment;
+  expect(evm.uploads[0]!.appointment.lastResortPayload?.lastResortWindowSeconds).toBe(half);
+  expect(appointment.lastResortPayload?.lastResortWindowSeconds).toBe(half);
   appointment.ownerProof.signature = await ownerWallet.signMessage(buildTowerAppointmentOwnerMessage(
     runtimeId, 'delayed_last_resort', appointment.lookupKey, appointment.slot, appointment.bundle,
     appointment.ownerProof.signedAt, appointment.lastResortPayload,

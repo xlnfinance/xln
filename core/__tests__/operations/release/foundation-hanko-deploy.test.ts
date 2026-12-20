@@ -94,4 +94,5 @@ test('native deployment checks node identity and Foundation authority before req
   } finally {
     node.stop(true);
   }
-});
+// Three sequential Bun starts each load the native deployment modules.
+}, 20_000);

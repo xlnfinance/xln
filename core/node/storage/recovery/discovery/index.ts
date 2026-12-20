@@ -6,7 +6,8 @@ import {
   sortRecoveryCandidatesByTip,
 } from './candidates';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from './failures';
-import { fetchTowerRecoveryBundles, towerHasRecoveryBundle } from './tower-http';
+import { verifyTowerReceipt } from '../../../watchtower/client';
+import { fetchTowerRecoveryBundles, fetchTowerServerInfo, towerHasRecoveryBundle } from './tower-http';
 import type {
   RecoveryTowerConfig,
   RuntimeRecoveryCandidate,
@@ -44,41 +45,60 @@ const collectTowerCandidates = async (
   request: { seed: string; runtimeId: string; lookupKey: string; options: RuntimeRecoveryDiscoveryOptions },
   recordFailure: FailureRecorder,
 ): Promise<RuntimeRecoveryCandidate[]> => {
-  const candidates: RuntimeRecoveryCandidate[] = [];
-  for (const tower of towers) {
-    request.options.signal?.throwIfAborted();
+  const { signal, pageUrl, crypto } = request.options;
+  type TowerResult = { tower: RecoveryTowerConfig; messages: string[]; candidate?: RuntimeRecoveryCandidate };
+  const results: TowerResult[] = towers.map(tower => ({ tower, messages: [] }));
+  const collect = async (result: TowerResult) => {
+    const { tower, messages } = result;
+    const onInvalid = (message: string) => { messages.push(message); };
+    signal?.throwIfAborted();
     try {
-      if (!(await towerHasRecoveryBundle(tower, request.lookupKey, request.options.pageUrl, request.options.signal))) {
-        recordFailure('tower', tower.url, 'TOWER_BUNDLE_NOT_FOUND');
-        continue;
+      if (!(await towerHasRecoveryBundle(tower, request.lookupKey, pageUrl, signal))) {
+        return onInvalid('TOWER_BUNDLE_NOT_FOUND');
       }
-      const restore = await fetchTowerRecoveryBundles(tower, request.lookupKey, request.options.pageUrl, request.options.signal);
-      if (!restore.ok) {
-        recordFailure('tower', tower.url, restore.message);
-        continue;
-      }
-      const encryptedBundles = extractEncryptedRecoveryBundles(restore.payload);
+      const restore = await fetchTowerRecoveryBundles(tower, request.lookupKey, pageUrl, signal);
+      if (!restore.ok) return onInvalid(restore.message);
+      const encryptedBundles = extractEncryptedRecoveryBundles(restore.payload, onInvalid);
       if (!restore.payload.ok || encryptedBundles.length === 0) {
-        recordFailure('tower', tower.url, String(restore.payload.error || 'unknown'));
-        continue;
+        return onInvalid(String(restore.payload.error || 'unknown'));
       }
-      candidates.push(
-        await buildRuntimeRecoveryCandidate({
-          source: 'tower',
-          sourceLabel: tower.url,
-          towerUrl: tower.url,
-          receipt: restore.payload.receipt,
-          seed: request.seed,
-          expectedRuntimeId: request.runtimeId,
-          expectedLookupKey: request.lookupKey,
-          encryptedBundles,
-          crypto: request.options.crypto,
-        }),
-      );
+      result.candidate = await buildRuntimeRecoveryCandidate({
+        source: 'tower',
+        sourceLabel: tower.url,
+        towerUrl: tower.url,
+        seed: request.seed,
+        expectedRuntimeId: request.runtimeId,
+        expectedLookupKey: request.lookupKey,
+        encryptedBundles,
+        crypto,
+        onInvalid,
+      });
+      // An expired or unavailable retention proof must not hide a restorable snapshot.
+      const receipt = restore.payload.receipt;
+      if (receipt) {
+        const bundle = result.candidate.encryptedBundles.find(item => item.bundleHash === receipt.bundleHash);
+        if (!bundle) return onInvalid('TOWER_RECEIPT_HASH_MISMATCH');
+        const info = await fetchTowerServerInfo(tower.url, pageUrl, signal);
+        result.candidate.receipt = verifyTowerReceipt(receipt, {
+          lookupKey: request.lookupKey, bundle, slot: receipt.slot ?? 0,
+        }, info.signerAddress);
+      }
     } catch (error) {
-      request.options.signal?.throwIfAborted();
-      recordFailure('tower', tower.url, error instanceof Error ? error.message : String(error));
+      signal?.throwIfAborted();
+      onInvalid(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  // Bound simultaneous downloads and publish candidates and warnings in configuration order.
+  const queue = results.values();
+  const worker = async () => {
+    for (const result of queue) await collect(result);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, results.length) }, worker));
+  const candidates: RuntimeRecoveryCandidate[] = [];
+  for (const { tower, messages, candidate } of results) {
+    for (const message of messages) recordFailure('tower', tower.url, message);
+    if (candidate) candidates.push(candidate);
   }
   return candidates;
 };

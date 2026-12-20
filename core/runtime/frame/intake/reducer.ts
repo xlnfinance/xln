@@ -178,8 +178,9 @@ const applyRuntimeEntityBatch = async (
       rejectedEntityIds: rejection.entityIds,
       detail: rejection.detail,
     };
-    if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED') {
-      // Both sides proposed the same height: ordinary traffic that the peer sends again, not an incident.
+    if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED'
+      || rejection.code === 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED') {
+      // Neither a collision nor an authenticated credit refusal is a protocol fault.
       env.info('network', rejection.code, evidence);
     } else {
       env.warn('network', rejection.code, evidence);

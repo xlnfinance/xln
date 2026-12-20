@@ -37,8 +37,8 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         Dispute protection
       </h3>
       <p className="note">
-        Authorize a tower to answer an outdated-state dispute in the final 20% of your account’s signed response window.
-        It cannot spend your funds. This appoints the current proofs; update after account changes.
+        You have the first half of each response window to yourself. Your tower can help in the second half.
+        Update the appointment after account changes.
       </p>
       <p className="note" data-testid="protection-state">
         {receipts.length

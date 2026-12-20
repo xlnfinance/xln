@@ -358,6 +358,7 @@ export const preflightIncomingAccountFrame = async (
     receivedFrame.stateHash,
     events,
     committedFrames,
+    proposal.disputeHanko,
   );
   if (sameHeightResolution !== true && sameHeightResolution) {
     return { kind: 'return', result: sameHeightResolution };

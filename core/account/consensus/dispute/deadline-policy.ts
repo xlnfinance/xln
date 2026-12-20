@@ -248,12 +248,32 @@ export const isClockCreditRefusableAccountTx = (tx: AccountTx): boolean =>
 /**
  * Cross-jurisdiction proposals whose pre-commit Entity book state cannot be
  * evicted from a peer's frame via the refusal proof path. They are still gated
- * by local creditor risk policy on receive, rejecting individually instead of
- * signing an eviction refusal proof.
+ * by local creditor risk policy on receive. An isolated target can attest
+ * its unchanged state without evicting either signed opening.
  */
 export const isNonEvictableCrossJCreditAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'cross_pull_lock'
   || (tx.type === 'swap_offer' && Boolean(tx.data.crossJurisdiction));
+
+/** Only the target hub's isolated pull can wait behind a repayment. */
+export const isolatedTargetPull = (frame: AccountFrame) => {
+  const [tx] = frame.accountTxs;
+  return frame.accountTxs.length === 1 && tx?.type === 'cross_pull_lock'
+    && tx.data.crossJurisdiction?.leg === 'target' && tx.data.amount < 0n
+    ? tx.data : undefined;
+};
+
+/** The peer may return only the LEFT debt already drawn on the opening token. */
+export const isTargetRepayment = (state: AccountState, tokenId: number, frame: AccountFrame): boolean => {
+  const [payment] = frame.accountTxs;
+  if (frame.accountTxs.length !== 1 || payment?.type !== 'direct_payment') return false;
+  const { amount, deliveryMode, fromEntityId, toEntityId, route } = payment.data;
+  const delta = state.deltas.get(tokenId);
+  return payment.data.tokenId === tokenId && deliveryMode === 'direct'
+    && fromEntityId === state.rightEntity && toEntityId === state.leftEntity
+    && route.length === 1 && route[0] === toEntityId
+    && delta !== undefined && amount > 0n && amount <= -(delta.ondelta + delta.offdelta);
+};
 
 /**
  * Unsolicited incoming proposals gated by the receiver's local creditor risk

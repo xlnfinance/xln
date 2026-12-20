@@ -3,6 +3,7 @@ import { Wallet } from 'ethers';
 import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
 import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
 import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
+import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import { acceptProtectionReceipt, resolveProtectedEntities } from './protection';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
@@ -45,6 +46,22 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       towerSignature: await towerWallet.signMessage(buildWatchtowerReceiptMessage(unsignedReceipt)),
     };
     expect(acceptProtectionReceipt(validReceipt, appointment, towerWallet.address)).toEqual(validReceipt);
+
+    const backup = { lookupKey, bundle: appointment.bundle, slot: 1 };
+    const unsignedBackup: TowerReceiptV1 = {
+      ...unsignedReceipt, towerMode: 'blind_backup', slot: 1, appointmentSequence: null,
+    };
+    const signedBackup = {
+      ...unsignedBackup, towerSignature: await towerWallet.signMessage(buildWatchtowerReceiptMessage(unsignedBackup)),
+    };
+    expect(verifyTowerReceipt(signedBackup, backup, towerWallet.address)).toEqual(signedBackup);
+    for (const signer of [undefined, attackerWallet.address]) {
+      expect(() => verifyTowerReceipt(signedBackup, backup, signer)).toThrow('TOWER_PROTECTION_RECEIPT_SIGNATURE_INVALID');
+    }
+    for (const change of [{ slot: 0 }, { quotaOk: false }, { expiresAt: 1 }, { appointmentSequence: 1 }]) {
+      expect(() => verifyTowerReceipt({ ...signedBackup, ...change }, backup, towerWallet.address))
+        .toThrow('TOWER_PROTECTION_RECEIPT_MISMATCH_OR_EXPIRED');
+    }
 
     // Receipt signed by a different key MUST fail closed.
     const forgedReceipt: TowerReceiptV1 = {

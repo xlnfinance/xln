@@ -62,6 +62,7 @@ import type {
 import {
   isIncomingCreditGatedAccountTx,
   isNonEvictableCrossJCreditAccountTx,
+  isolatedTargetPull,
   type AccountInputSecurityContext,
 } from './dispute/deadline-policy';
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from './flush';
@@ -432,13 +433,17 @@ const evaluateIncomingLocalCreditorPolicy = (
       nonce: pendingProof.proofNonce,
       proposerIsLeft: pendingProof.proposerIsLeft,
     });
+  // This proof covers only the unchanged Account. Runtime publishes it
+  // only if the paired opening commits neither leg.
+  const targetRefusal = proposerIsLeft && !account.pendingFrame
+    && isolatedTargetPull(receivedFrame) !== undefined;
   const canRefuseCreditFrame =
     (!unprovenCollision || repeatsRefusal)
     && account.currentHeight > 0
     && !hasSignedSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined
     && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko')
-    && !receivedFrame.accountTxs.some(isNonEvictableCrossJCreditAccountTx);
+    && (targetRefusal || !receivedFrame.accountTxs.some(isNonEvictableCrossJCreditAccountTx));
   if (canRefuseCreditFrame) {
     // Check counterparty proof binding without requiring it to supersede our own
     // earlier refusal draft, so exact redeliveries repeat the refusal idempotently.

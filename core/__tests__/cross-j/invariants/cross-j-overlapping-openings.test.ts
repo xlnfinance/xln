@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { getBytes } from 'ethers';
 
+import { normalizeAccountCreditPolicyRecord } from '../../../account/credit-policy';
 import { accountInputAck } from '../../../account/consensus/flush';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
@@ -10,6 +11,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs, closeInfraDb, closeRuntimeDb,
   loadEnvFromStorageByReplay, persistRestoredEnvToDB } from '../../../runtime';
+import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../runtime/replica/environment';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
@@ -70,11 +72,22 @@ const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${nam
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
 const setup = (
   workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
-  { hubSeed, cohost }: { hubSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica } } = {},
+  { hubSeed, cohost, targetLimit }: {
+    hubSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica }; targetLimit?: bigint;
+  } = {},
 ) => {
   const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
   const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user);
   if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
+  // The target hub proposes payment to the target user. Put the hub on
+  // LEFT so the user's later repayment cannot win a same-height collision.
+  if (targetLimit !== undefined && hub.target.id > user.target.id) {
+    const hubTarget = hub.target;
+    hub.target = { ...user.target, env: hub.env };
+    user.target = { ...hubTarget, env: user.env };
+    registerSignerKey(hub.env, hub.target.signer, deriveSignerKeySync('overlap', 'user-target'));
+    registerSignerKey(user.env, user.target.signer, deriveSignerKeySync('overlap', 'hub-target'));
+  }
   const routes = orderIds.map(orderId => withCanonicalCrossJurisdictionRouteHash({
     orderId, makerEntityId: user.source.id, hubEntityId: hub.source.id, bookOwnerEntityId: hub.source.id,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
@@ -98,6 +111,13 @@ const setup = (
       const userIsLeft = account.state.leftEntity === user.source.id;
       const delta = account.state.deltas.get(1)!;
       putTestAccountDelta(account, { ...delta, [userIsLeft ? 'leftCreditLimit' : 'rightCreditLimit']: credit });
+    }
+    if (self === user.target && targetLimit !== undefined) {
+      state.accountCreditPolicies = {
+        [hub.target.id]: normalizeAccountCreditPolicyRecord({
+          usdCreditLimitMinor: null, tokenHardLimits: { 1: targetLimit },
+        }, START),
+      };
     }
     const intents = new Map(routes.map(route => [route.orderId, cloneCrossJurisdictionRoute(route)]));
     if (self === hub.source) state.crossJurisdictionSwaps = intents;
@@ -127,14 +147,36 @@ const setup = (
 };
 
 /** Deliver committed outputs the way dispatch does: in order, except what an incomplete half holds back. */
-const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
+const createWire = (
+  hub: RuntimeReplica, user: RuntimeReplica, dropRefusal = false, replayUser?: RuntimeReplica,
+) => {
   type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
   const lanes: Lane[] = [hub, user].flatMap(from => [hub, user].map(to => ({ from, to, queue: [] })));
   const owns = (env: RuntimeReplica, entityId: string) =>
     [...env.state.eReplicas.values()].some(replica => replica.entityId === entityId);
   const run = async (env: RuntimeReplica, entityInputs: RoutedEntityInput[]): Promise<void> => {
-    const { entityOutbox } = await applyRuntimeInput(env, { runtimeTxs: [], entityInputs });
+    const live = await applyRuntimeInput(env, { runtimeTxs: [], entityInputs });
+    const { entityOutbox } = live;
+    if (replayUser && env === user) {
+      // Replay only the inputs and decision contexts that would reach the WAL.
+      // The discarded source must still be evaluated on each refusal.
+      const refused = entityOutbox.some(output => output.entityTxs?.some(
+        tx => tx.type === 'accountInput' && tx.data.kind === 'dispute',
+      ));
+      if (refused) {
+        expect(live.appliedRuntimeInput.entityInputs).toHaveLength(2);
+        expect(entityOutbox).toHaveLength(1);
+        expect(entityOutbox[0]?.atomicCrossJurisdictionPair).toBeUndefined();
+      }
+      writeRuntimeMetadata(replayUser, ENV_REPLAY_MODE_KEY, true);
+      replayUser.infrastructure!.replayEntityContexts = structuredClone(live.entityContexts);
+      const replay = await applyRuntimeInput(replayUser, structuredClone(live.appliedRuntimeInput));
+      expect([...replay.entityContexts.keys()]).toEqual([...live.entityContexts.keys()]);
+      expect(replay.entityOutbox).toEqual(entityOutbox);
+      expect(computeCanonicalStateHashFromEnv(replayUser)).toBe(computeCanonicalStateHashFromEnv(env));
+    }
     for (const output of entityOutbox) {
+      if (dropRefusal && output.entityTxs?.some(tx => tx.type === 'accountInput' && tx.data.kind === 'dispute')) continue;
       const lane = lanes.find(({ from, to }) => from === env && owns(to, output.entityId))!;
       lane.queue.push({
         ...structuredClone(output), from: env.runtimeId!, runtimeId: lane.to.runtimeId!,
@@ -182,6 +224,121 @@ const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
 const extendCredit = (counterpartyEntityId: string, amount = 5n): EntityTx =>
   ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount } });
+
+test.each([
+  'repay', 'within-limit', 'overpay', 'missing-refusal', 'mixed', 'partial', 'recovered', 'worker',
+] as const)('RC13 target policy, %s', async mode => {
+  const targetLimit = mode === 'within-limit' ? 2n * AMOUNT : AMOUNT;
+  const { hub, user } = setup(mode === 'worker' ? 1 : 0, AMOUNT, ['credit'], {
+    targetLimit,
+    ...(mode === 'recovered' ? { hubSeed: `credit-restart-${process.pid}-${Date.now()}` } : {}),
+  });
+  const replayUser = mode === 'partial' ? setup(0, AMOUNT, ['credit'], { targetLimit }).user.env : undefined;
+  let { run, settle } = createWire(hub.env, user.env, mode === 'missing-refusal', replayUser);
+  const targetAccount = (side: typeof hub.target, peer: typeof hub.target) =>
+    side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state.accounts.get(peer.id)!;
+  const pay = async (from: typeof hub.target, to: typeof hub.target, amount = AMOUNT) => {
+    const payment = (value: bigint): EntityTx => ({
+      type: 'directPayment',
+      data: { tokenId: 1, amount: value, deliveryMode: 'direct', targetEntityId: to.id, route: [from.id, to.id] },
+    });
+    await run(from.env, [{
+      entityId: from.id, signerId: from.signer,
+      entityTxs: mode === 'mixed' && from === user.target
+        ? [payment(1n), payment(amount - 1n)]
+        : [payment(amount)],
+    }]);
+    await settle();
+  };
+  try {
+    expect(hub.target.id < user.target.id).toBe(true);
+    await pay(hub.target, user.target);
+    for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
+      expect(account.currentHeight).toBe(1);
+      expect(account.state.deltas.get(1)?.offdelta).toBe(-AMOUNT);
+    }
+    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+    await settle();
+    if (targetLimit === 2n * AMOUNT) {
+      expect(committedPulls(hub, user)).toEqual(Array(4).fill(['credit']));
+      return;
+    }
+    // Both opening legs must remain uncommitted. The refused opening must
+    // not hold the next Account height against a payment that reduces risk.
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    const source = targetAccount(hub.source, user.source);
+    const pending = targetAccount(hub.target, user.target);
+    const recipient = targetAccount(user.target, hub.target);
+    expect(source.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
+    expect(pending.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock']);
+    expect(recipient.currentHeight).toBe(1);
+    expect(recipient.currentDisputeProofNonce).toBe(pending.currentDisputeProofNonce! + 1);
+    for (const side of [user.source, user.target]) {
+      const state = side.env.state.eReplicas.get(`${side.id}:${side.signer}`)!.state;
+      expect(state.crossJurisdictionAuthorizations?.has('credit')).toBe(true);
+    }
+    if (mode !== 'missing-refusal') {
+      expect(pending.counterpartyDisputeHash).toBe(recipient.currentDisputeHash);
+      expect(pending.counterpartyDisputeProofHanko).toBeTruthy();
+    }
+    const signedSource = source.pendingFrame!.stateHash;
+    const signedTarget = pending.pendingFrame!.stateHash;
+    if (mode === 'recovered') {
+      const prior = hub.env;
+      const expected = computeCanonicalStateHashFromEnv(prior);
+      try {
+        await persistRestoredEnvToDB(prior);
+      } finally {
+        await closeRuntimeDb(prior);
+        await closeInfraDb(prior);
+      }
+      const recovered = await loadEnvFromStorageByReplay(prior.runtimeId, prior.runtimeSeed, undefined, { readOnly: true });
+      if (!recovered) throw new Error('CREDIT_REPAYMENT_RESTORE_MISSING');
+      hub.env = hub.target.env = hub.source.env = recovered.env;
+      expect(computeCanonicalStateHashFromEnv(hub.env)).toBe(expected);
+      hub.env.scenarioMode = true;
+      hub.env.infrastructure!.verifiedProfileRoutes = new Map(prior.infrastructure!.verifiedProfileRoutes);
+      ({ run, settle } = createWire(hub.env, user.env));
+    }
+    if (mode === 'partial') {
+      await pay(user.target, hub.target, AMOUNT / 2n);
+      expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+      expect(targetAccount(hub.source, user.source).pendingFrame?.stateHash).toBe(signedSource);
+      for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
+        expect(account.currentHeight).toBe(2);
+        expect(account.state.deltas.get(1)?.offdelta).toBe(-AMOUNT / 2n);
+      }
+      const retry = targetAccount(hub.target, user.target);
+      expect(retry.pendingFrame?.height).toBe(3);
+      expect(retry.counterpartyDisputeProofNonce).toBe(retry.currentDisputeProofNonce! + 1);
+      await pay(user.target, hub.target, AMOUNT / 2n);
+    } else {
+      await pay(user.target, hub.target, mode === 'overpay' ? AMOUNT + 1n : AMOUNT);
+    }
+    if (mode === 'overpay' || mode === 'missing-refusal' || mode === 'mixed') {
+      if (mode === 'mixed') expect(targetAccount(user.target, hub.target).pendingFrame?.accountTxs).toHaveLength(2);
+      expect(targetAccount(user.target, hub.target).pendingFrame?.accountTxs[0]?.type).toBe('direct_payment');
+      expect(targetAccount(hub.source, user.source).pendingFrame?.stateHash).toBe(signedSource);
+      expect(targetAccount(hub.target, user.target).pendingFrame?.stateHash).toBe(signedTarget);
+      expect(targetAccount(hub.target, user.target).state.deltas.get(1)?.offdelta).toBe(-AMOUNT);
+      expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+      return;
+    }
+    for (const account of [targetAccount(hub.target, user.target), targetAccount(user.target, hub.target)]) {
+      expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
+      expect(account.currentHeight).toBeGreaterThanOrEqual(2);
+    }
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['credit']));
+    expect(targetAccount(hub.source, user.source).currentFrame.stateHash).toBe(signedSource);
+  } finally {
+    await hub.authority?.close();
+    await user.authority?.close();
+    if (mode === 'recovered') {
+      await closeRuntimeDb(hub.env);
+      await closeInfraDb(hub.env);
+    }
+  }
+}, 20_000);
 
 // An honest user asks for two swaps its Account can fund only one at a time.
 test.each([0, 1])('the second overlapping opening waits and the first still closes, workers=%d', async workers => {

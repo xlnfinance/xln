@@ -9,6 +9,8 @@
  * the wallet-local parts: which towers the person picked and the HTTP call.
  *
  */
+import { buildTowerRequestUrl } from '@xln/core/node/storage/recovery/discovery/tower-http';
+import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
   RuntimeReplica,
@@ -109,22 +111,8 @@ export function defaultTowerUrl(): string {
   return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ? '' : window.location.origin;
 }
 
-/**
- * A local http tower cannot be called from the page directly: it is another
- * origin, and on a TLS page it is mixed content. The stack's own API proxies it
- * on a fixed allowlist of paths, so every local tower call goes through there.
- */
 export function towerRequestUrl(towerUrl: string, towerPath: string): string {
-  const base = towerUrl.trim().replace(/\/+$/, '');
-  const path = towerPath.startsWith('/') ? towerPath : `/${towerPath}`;
-  const target = new URL(`${base}/`);
-  if (target.protocol === 'http:' && (target.hostname === '127.0.0.1' || target.hostname === 'localhost')) {
-    const proxy = new URL('/api/watchtower-proxy', window.location.href);
-    proxy.searchParams.set('target', base);
-    proxy.searchParams.set('path', path);
-    return proxy.toString();
-  }
-  return new URL(path, `${base}/`).toString();
+  return buildTowerRequestUrl(towerUrl, towerPath, window.location.href);
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -329,10 +317,11 @@ export async function backupToTowers(
         );
         if (!response.ok || payload['ok'] !== true)
           throw new Error(String(payload['error'] || `HTTP_${response.status}`));
-        const receipt = assertBackupTowerReceipt(payload['receipt'], {
+        assertBackupTowerReceipt(payload['receipt'], {
           height: encrypted.height,
           bundleHash: encrypted.bundleHash,
         });
+        const receipt = verifyTowerReceipt(payload['receipt'], appointment, health.signerAddress);
         return { url, receipt, error: null };
       } catch (error) {
         return { url, receipt: null, error: error instanceof Error ? error.message : String(error) };

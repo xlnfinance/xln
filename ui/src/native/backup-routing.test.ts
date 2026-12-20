@@ -22,3 +22,13 @@ test('remote HTTPS towers and server callers retain their direct transport', () 
   expect(buildTowerRequestUrl('http://127.0.0.1:9100', '/api/tower/restore'))
     .toBe('http://127.0.0.1:9100/api/tower/restore');
 });
+
+test('HTTP localhost uses the proxy across ports and direct transport on the same origin', () => {
+  const tower = 'http://localhost:9100';
+  const path = '/api/tower/restore';
+  const proxy = new URL(buildTowerRequestUrl(tower, path, 'http://localhost:5173/'));
+  expect(proxy.origin).toBe('http://localhost:5173');
+  expect(proxy.pathname).toBe('/api/watchtower-proxy');
+  expect(proxy.searchParams.get('target')).toBe(tower);
+  expect(buildTowerRequestUrl(tower, path, tower)).toBe(tower + path);
+});

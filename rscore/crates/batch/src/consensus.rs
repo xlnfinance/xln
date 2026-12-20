@@ -155,6 +155,8 @@ pub enum AccountInputVerdict {
     /// Our proof of the committed state that lets the peer withdraw a frame
     /// which came too late. The parent Entity certifies `proof` and sends `input`.
     FrameRefused {
+        /// Evaluated against the state before the bundled ACK. No wire field.
+        target_repayment_prefix: bool,
         events: Vec<String>,
         proof: Box<xln_rscore_engine::CounterpartyDispute>,
         signature: Box<[u8; 65]>,
@@ -611,23 +613,37 @@ pub(crate) fn apply_one_after_precheck(
             }
         }
         AccountInputKind::AckFrame { ack, frame } => match ack {
-            Some(ack) => match apply_incoming_ack_frame_with_authority(
-                account,
-                identity,
-                &input.envelope,
-                ack,
-                *frame,
-                swap_market,
-                IncomingFrameSecurityContext {
-                    clock,
-                    owning_entity_is_hub: security.owning_entity_is_hub,
-                    peer_certified_board_authority: peer_authority,
-                    local_certified_board_authority: local_authority,
-                },
-            ) {
-                Ok(outcome) => ack_frame_verdict(account, outcome),
-                Err(error) => AccountInputVerdict::Failed(error.to_string()),
-            },
+            Some(ack) => {
+                let target_prefix = account.target_refusal_prefix(&ack, &frame.frame);
+                match apply_incoming_ack_frame_with_authority(
+                    account,
+                    identity,
+                    &input.envelope,
+                    ack,
+                    *frame,
+                    swap_market,
+                    IncomingFrameSecurityContext {
+                        clock,
+                        owning_entity_is_hub: security.owning_entity_is_hub,
+                        peer_certified_board_authority: peer_authority,
+                        local_certified_board_authority: local_authority,
+                    },
+                ) {
+                    Ok(outcome) => {
+                        let mut verdict = ack_frame_verdict(account, outcome);
+                        if let AccountInputVerdict::AckFrameApplied { frame, .. } = &mut verdict
+                            && let AccountInputVerdict::FrameRefused {
+                                target_repayment_prefix,
+                                ..
+                            } = frame.as_mut()
+                        {
+                            *target_repayment_prefix = target_prefix;
+                        }
+                        verdict
+                    }
+                    Err(error) => AccountInputVerdict::Failed(error.to_string()),
+                }
+            }
             None => match apply_incoming_frame_after_precheck(
                 account,
                 identity,
@@ -868,6 +884,7 @@ fn incoming_verdict(account: &AccountConsensus, outcome: IncomingOutcome) -> Acc
             proof,
             signature,
         } => AccountInputVerdict::FrameRefused {
+            target_repayment_prefix: false,
             events,
             signature,
             input: Box::new(AccountInput {

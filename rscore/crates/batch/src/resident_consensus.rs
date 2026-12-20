@@ -2300,6 +2300,37 @@ impl ResidentConsensusEngine {
         })
     }
 
+    /// Recover only the sealed proposal of the paired source Account. The
+    /// projection must not synthesize a new proposal or read another root.
+    pub fn retained_opening_at(
+        &mut self,
+        root: [u8; 32],
+        id: AccountId,
+    ) -> Result<Option<crate::AccountInput>, BatchError> {
+        let rows = self
+            .forest
+            .read_selected(root, vec![(id, ())], |_, account, ()| {
+                Ok(account
+                    .pending()
+                    .and_then(|_| retained_recovery_input(account)))
+            })?;
+        Ok(rows.into_iter().next().and_then(|(_, input)| input))
+    }
+
+    pub fn retrying_target_at(
+        &mut self,
+        root: [u8; 32],
+        id: AccountId,
+        ack_hash: [u8; 32],
+    ) -> Result<bool, BatchError> {
+        let rows = self
+            .forest
+            .read_selected(root, vec![(id, ack_hash)], |_, account, hash| {
+                Ok(account.retrying_refused_target(&hash))
+            })?;
+        Ok(rows.into_iter().any(|(_, retry)| retry))
+    }
+
     pub fn account_status(
         &mut self,
         account_id: AccountId,

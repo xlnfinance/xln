@@ -374,6 +374,129 @@ pub(super) fn leg_committed(
     Ok(held.any(|frame| frame.committed))
 }
 
+/// This evidence is kept only until Runtime resolves the staged pair.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpeningResult {
+    Fresh,
+    Refused,
+}
+
+pub(super) fn opening_result(
+    rows: &[xln_rscore_batch::AccountInputResult],
+) -> Option<OpeningResult> {
+    use xln_rscore_batch::AccountInputVerdict as Verdict;
+    let [row] = rows else { return None };
+    match &row.verdict {
+        Verdict::FrameCommitted {
+            rolled_back: None, ..
+        } => Some(OpeningResult::Fresh),
+        Verdict::FrameRefused { .. } => Some(OpeningResult::Refused),
+        Verdict::AckFrameApplied { ack, frame }
+            if matches!(
+                ack.as_ref(),
+                Verdict::AckCommitted { .. } | Verdict::AckAccepted { .. }
+            ) && matches!(
+                frame.as_ref(),
+                Verdict::FrameRefused {
+                    target_repayment_prefix: true,
+                    ..
+                }
+            ) =>
+        {
+            Some(OpeningResult::Refused)
+        }
+        _ => None,
+    }
+}
+
+fn opening(leg: &RuntimeEntityInput) -> Option<(&xln_rscore_batch::AccountInput, CrossFrame<'_>)> {
+    let [EntityPendingWork::Account { row, .. }] = leg.pending_work() else {
+        return None;
+    };
+    if leg.atomic_pair()?.phase != "proposal" || leg.j_prefix_attestation().is_some() {
+        return None;
+    }
+    let txs =
+        leg.canonical()["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"].as_array()?;
+    let frame = CrossFrame::read(txs, "proposal")?;
+    (leg.atomic_pair()?.pair_key == frame.key).then_some((&row.input, frame))
+}
+
+/// Recheck both original inputs on replay too. The decision keeps only
+/// the target refusal, plus the verified ACK of a partial payment if present.
+pub(super) fn credit_refusal(
+    source: &RuntimeEntityInput,
+    target: &RuntimeEntityInput,
+    left: &AppliedEntityGroup,
+    right: &AppliedEntityGroup,
+) -> Option<()> {
+    use xln_rscore_entity_kernel::LocalEntityOutputTx;
+    if left.opening_result != Some(OpeningResult::Fresh)
+        || right.opening_result != Some(OpeningResult::Refused)
+        || !source.is_sibling_leg(target)
+        || envelope(source) != envelope(target)
+        || [left, right].iter().any(|leg| {
+            leg.selected_count != 1
+                || leg.pending_count != 0
+                || !leg.post_commit_j_actions.is_empty()
+                || leg.synthetic_input.is_some()
+                || leg.state.entity.profile.is_hub
+        })
+    {
+        return None;
+    }
+    let (from, a) = opening(source)?;
+    let (to, b) = opening(target)?;
+    let AccountInputKind::AckFrame {
+        ack: None,
+        frame: src,
+    } = &from.kind
+    else {
+        return None;
+    };
+    let AccountInputKind::AckFrame { frame: dst, .. } = &to.kind else {
+        return None;
+    };
+    if !a.pairs_with(&b)
+        || !matches!(
+            src.frame.txs.as_slice(),
+            [
+                AccountTx::CrossPullLock { .. },
+                AccountTx::SwapOffer {
+                    cross_jurisdiction: Some(_),
+                    ..
+                }
+            ]
+        )
+        || !left.account_commits.iter().any(|commit| {
+            commit.state_hash == src.state_hash && commit.frame_height == src.frame.height
+        })
+        || dst.frame.height <= 1
+        || to.envelope.from_entity_id >= to.envelope.to_entity_id
+    {
+        return None;
+    }
+    dst.frame.isolated_target_token()?;
+    let [reply] = right.outputs.as_ref()?.local_entity_outputs.as_slice() else {
+        return None;
+    };
+    let [LocalEntityOutputTx::AccountInput(input)] = reply.entity_txs.as_slice() else {
+        return None;
+    };
+    let AccountInputKind::Dispute(proof) = &input.kind else {
+        return None;
+    };
+    let proposed = dst.dispute.as_ref()?;
+    (input.envelope.from_entity_id == to.envelope.to_entity_id
+        && input.envelope.to_entity_id == to.envelope.from_entity_id
+        && proof.proposer_is_left
+        && proposed.proposer_is_left
+        && proposed.hanko.is_some()
+        && proof.hanko.is_some()
+        && proposed.nonce.checked_add(1) == Some(proof.nonce))
+    .then_some(())
+}
+
 /// A refused pair ends the Runtime frame and leaves no WAL row, so replay cannot repeat the
 /// proposals it forced out. Its other work and everything behind it open the next frame, ahead of
 /// the inputs a cap or the height barrier already left there.
@@ -382,12 +505,13 @@ pub(super) fn withdraw(
     receipt: &mut AppliedRuntimeInput,
     timestamp: u64,
     inputs: Vec<RuntimeEntityInput>,
+    drop_pair: bool,
 ) -> Result<(), RuntimeMachineError> {
     for (index, input) in inputs.into_iter().enumerate().rev() {
         receipt.entity_inputs -= 1;
         receipt.account_inputs -= input.account_input_count();
         receipt.canonical_wire_bytes -= input.canonical_wire_bytes();
-        let kept = if index < 2 {
+        let kept = if drop_pair && index < 2 {
             without_account_inputs(&input, &BTreeSet::new())?
         } else {
             Some(input)

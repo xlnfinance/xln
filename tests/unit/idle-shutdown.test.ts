@@ -17,19 +17,25 @@ describe('idle shutdown watch', () => {
 
   test('fires after a silent window and never while work arrives', async () => {
     const fired: number[] = [];
-    const watch = startIdleShutdownWatch('test', idleMs => fired.push(idleMs), {
-      timeoutMs: 60,
-      checkEveryMs: 10,
-    });
-    for (let tick = 0; tick < 8; tick += 1) {
-      await Bun.sleep(15);
-      watch.noteActivity();
+    const timeoutMs = 500;
+    const idle = Promise.withResolvers<number>();
+    const watch = startIdleShutdownWatch('test', idleMs => {
+      fired.push(idleMs);
+      idle.resolve(idleMs);
+    }, { timeoutMs, checkEveryMs: 20 });
+    try {
+      // Span more than one idle window, leaving room for a busy test host.
+      for (let tick = 0; tick < 12; tick += 1) {
+        await Bun.sleep(50);
+        watch.noteActivity();
+      }
+      expect(fired).toEqual([]);
+      expect(await idle.promise).toBeGreaterThanOrEqual(timeoutMs);
+      await Bun.sleep(50);
+      expect(fired).toHaveLength(1);
+    } finally {
+      watch.stop();
     }
-    expect(fired).toEqual([]);
-    await Bun.sleep(120);
-    expect(fired.length).toBe(1);
-    expect(fired[0]).toBeGreaterThanOrEqual(60);
-    watch.stop();
   });
 
   test('a null timeout is a watch that can never fire', async () => {

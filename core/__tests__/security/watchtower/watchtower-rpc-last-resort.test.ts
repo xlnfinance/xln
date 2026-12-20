@@ -549,15 +549,16 @@ describe('watchtower rpc last-resort integration', () => {
         await Bun.sleep(200);
       }
     };
-    const lastResortStartTimestamp = disputeTimeout - BigInt(lastResortWindowSeconds);
+    // The appointment delegates 16 seconds, but half the 30-second timeout is only 15.
+    const lastResortStartTimestamp = disputeTimeout - 15n;
     await waitForTimestamp(lastResortStartTimestamp);
-    expect(await readLatestTimestamp() + BigInt(lastResortWindowSeconds) >= disputeTimeout).toBe(true);
+    expect(await readLatestTimestamp() >= lastResortStartTimestamp).toBe(true);
 
     await waitForAction(2);
 
     // Before T the tower can only lock the newest signed counter-proof. This
     // removes the starter's obsolete-state race without shortening either
-    // party's reveal window; a later sweep at T executes the locked winner.
+    // party's reveal window. The non-starter gets the first eight seconds after T + 1.
     const lockedAccount = await depository._accounts(accountKey);
     expect(lockedAccount.nonce).toBe(disputeNonce);
     expect(lockedAccount.disputeCounterNonce).toBe(finalNonce);
@@ -565,7 +566,8 @@ describe('watchtower rpc last-resort integration', () => {
     expect(lockedAccount.disputeCounterProposerIsLeft).toBe(false);
     const counterObservedTimestamp = await readLatestTimestamp();
     expect(counterObservedTimestamp < disputeTimeout).toBe(true);
-    await waitForTimestamp(disputeTimeout);
+    const firstTowerExecution = disputeTimeout + 1n + 8n;
+    await waitForTimestamp(firstTowerExecution);
     await waitForAction(3);
     // A failed submission is recorded as an error receipt and nowhere else, so
     // read the reason back before asserting: a bare count tells nobody why the
@@ -577,6 +579,14 @@ describe('watchtower rpc last-resort integration', () => {
     expect(sweepErrors).toEqual([]);
     expect(sweepReceipts.filter(receipt => receipt.status === 'submitted').map(receipt => receipt.actionKind).reverse())
       .toEqual(['payment_reveal', 'counter_dispute_only', 'counter_dispute_only']);
+
+    const answers = sweepReceipts.filter(row =>
+      row.status === 'submitted' && row.actionKind === 'counter_dispute_only',
+    ).reverse();
+    const registered = await provider.getBlock(answers[0]!.blockNumber!);
+    const executed = await provider.getBlock(answers[1]!.blockNumber!);
+    expect(BigInt(registered!.timestamp) >= lastResortStartTimestamp).toBe(true);
+    expect(BigInt(executed!.timestamp) >= firstTowerExecution).toBe(true);
 
     const finalizedAccount = await depository._accounts(accountKey);
     const collateralAfter = await depository._collaterals(accountKey, tokenId);

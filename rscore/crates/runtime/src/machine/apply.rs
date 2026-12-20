@@ -2985,6 +2985,7 @@ fn recorded_scheduled_wake(
 }
 
 struct AppliedEntityGroup {
+    opening_result: Option<cross_j_pairs::OpeningResult>,
     state: RuntimeEntityState,
     replica: RuntimeEntityReplica,
     outputs: Option<RuntimeEntityOutputs>,
@@ -3005,6 +3006,7 @@ impl AppliedEntityGroup {
         apply_profile: RuntimeApplyPhaseProfile,
     ) -> Self {
         Self {
+            opening_result: None,
             pending_count: slot.replica.entity_mempool.len(),
             state: slot.state,
             replica: slot.replica,
@@ -3144,6 +3146,7 @@ fn idle_result(replica: RuntimeReplica) -> RuntimeApplyResult {
         applied_input: None,
         applied_frame: None,
         outputs: RuntimeOutputs {
+            refused_source_context: None,
             entities: Vec::new(),
             touches: RuntimeFrameTouches::default(),
         },
@@ -3683,6 +3686,7 @@ fn apply_runtime_inner(
                 entity_frame_count: 0,
             }),
             outputs: RuntimeOutputs {
+                refused_source_context: None,
                 entities: Vec::new(),
                 touches: RuntimeFrameTouches {
                     entity_ids: runtime_tx_touched_entities,
@@ -3731,6 +3735,7 @@ fn apply_runtime_inner(
     let mut failed_attempts =
         FailedAttempts::new(std::mem::take(&mut frame.frame.failed_entity_proposals));
     let mut outputs = RuntimeOutputs {
+        refused_source_context: None,
         entities: Vec::with_capacity(group_count),
         touches: RuntimeFrameTouches {
             entity_ids: runtime_tx_touched_entities,
@@ -3933,24 +3938,53 @@ fn apply_runtime_inner(
                     whole &= cross_j_pairs::leg_committed(applied, *name)?;
                 }
                 if !whole {
-                    if !derive_internal_wakes {
-                        return Err(RuntimeMachineError::AtomicCrossJurisdictionPairInvalid(
-                            "REPLAY_NOT_COMMITTED".into(),
-                        ));
-                    }
                     let first = applied_legs
                         .first()
                         .and_then(|(_, _, _, position, ..)| *position);
-                    for (key, .., restore_point, applied) in applied_legs {
-                        if let Some(point) = restore_point {
-                            staged.insert(key, point.restore(applied)?);
-                        }
-                    }
                     let start = order
                         .iter()
                         .position(|position| Some(*position) == first)
                         .ok_or(RuntimeMachineError::InputCountOverflow)?;
-                    let inputs = order[start..]
+                    let mut refused_source = None;
+                    if applied_legs.len() == 2 && failed_attempts.recorded_count() == failed_before
+                    {
+                        for source in 0..2 {
+                            let target = 1 - source;
+                            let candidate = &applied_legs[source].5;
+                            let receiver = &applied_legs[target].5;
+                            if receiver.opening_result
+                                != Some(cross_j_pairs::OpeningResult::Refused)
+                            {
+                                continue;
+                            }
+                            let leg = |index: usize| {
+                                applied_legs[index]
+                                    .3
+                                    .and_then(|pos| canonical_slots[pos].clone())
+                                    .ok_or(RuntimeMachineError::InputCountOverflow)
+                                    .and_then(RuntimeEntityInput::decode)
+                            };
+                            if cross_j_pairs::credit_refusal(
+                                &leg(source)?,
+                                &leg(target)?,
+                                candidate,
+                                receiver,
+                            )
+                            .is_some()
+                            {
+                                refused_source = Some(source);
+                                break;
+                            }
+                        }
+                    }
+                    let drop_pair = refused_source.is_none();
+                    if !derive_internal_wakes && (drop_pair || start + 2 != order.len()) {
+                        return Err(RuntimeMachineError::AtomicCrossJurisdictionPairInvalid(
+                            "REPLAY_NOT_COMMITTED".into(),
+                        ));
+                    }
+                    let suffix = if drop_pair { start } else { start + 2 };
+                    let inputs = order[suffix..]
                         .iter()
                         .map(|position| {
                             canonical_slots[*position]
@@ -3966,8 +4000,38 @@ fn apply_runtime_inner(
                         &mut frame.receipt,
                         frame.frame.timestamp,
                         inputs,
+                        drop_pair,
                     )?;
-                    break 'frame;
+                    if let Some(index) = refused_source {
+                        // Keep both WAL inputs, but roll back the source and every effect it staged.
+                        let (key, .., point, mut source) = applied_legs.remove(index);
+                        let context = source
+                            .outputs
+                            .take()
+                            .ok_or(RuntimeMachineError::InputCountOverflow)?
+                            .entity_context;
+                        outputs.refused_source_context = Some((key.clone(), context));
+                        staged.insert(
+                            key,
+                            point
+                                .ok_or(RuntimeMachineError::InputCountOverflow)?
+                                .restore(source)?,
+                        );
+                        // The response is a standalone dispute, never half an ACK pair.
+                        let target = applied_legs[0]
+                            .5
+                            .outputs
+                            .as_mut()
+                            .ok_or(RuntimeMachineError::InputCountOverflow)?;
+                        target.atomic_cross_jurisdiction_pair = None;
+                    } else {
+                        for (key, .., restore_point, applied) in applied_legs {
+                            if let Some(point) = restore_point {
+                                staged.insert(key, point.restore(applied)?);
+                            }
+                        }
+                        break 'frame;
+                    }
                 }
             }
             for (key, cause, wake_before, _, _, applied) in applied_legs {
@@ -4081,6 +4145,10 @@ fn apply_runtime_inner(
                     return Err(RuntimeMachineError::EntityStateMap(
                         "STAGED_ENTITY_SLOT_ALREADY_PRESENT".into(),
                     ));
+                }
+                // A second source transition at this height would reuse its WAL context.
+                if outputs.refused_source_context.is_some() {
+                    break 'frame;
                 }
                 // A sibling's commit can free a waiting opening, so TS checks
                 // every local Entity again after each ordinary Entity frame.
@@ -4950,6 +5018,10 @@ fn apply_entity_group(
         );
     }
     core.state.entity_command_nonces = selected.command_nonces;
+    let opening_result = group
+        .atomic_output_pair
+        .as_ref()
+        .and_then(|_| cross_j_pairs::opening_result(&core.inbound.applied));
     let account_commits = account_commit_evidence(group.entity_id, &core.inbound.applied);
     let account_count = slot.replica.accounts.account_count();
     let post_authority = resolve_board_handover_authority(
@@ -5179,6 +5251,7 @@ fn apply_entity_group(
         entity: core.state,
     };
     Ok(AppliedEntityGroup {
+        opening_result,
         state: slot.state,
         replica: slot.replica,
         outputs: Some(outputs),

@@ -388,15 +388,11 @@ const buildOutboundOperations = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
 ) => {
+  const firstGenesis = new Map<string, AccountAuthorityInputRequest['account']>();
   const genesisDocFor = (accountId: string, candidateAccount?: AccountAuthorityInputRequest['account']): Record<string, unknown> | undefined => {
     const preUpdateGenesis = batch.genesisAccounts?.get(accountId);
     if (preUpdateGenesis !== undefined) return projectPortableAccountDoc(preUpdateGenesis);
-    const sameBatchAdmission = batch.admissions.find(
-      req => normalizeEntityRef(req.account.proofHeader.toEntity) === accountId
-        && req.account.currentHeight === 0
-        && req.account.currentFrame.height === 0,
-    )?.account;
-    const live = candidateAccount ?? sameBatchAdmission ?? batch.entityState.accounts.get(accountId);
+    const live = candidateAccount ?? firstGenesis.get(accountId) ?? batch.entityState.accounts.get(accountId);
     if (live !== undefined && live.currentHeight === 0 && live.currentFrame.height === 0) {
       return projectPortableAccountDoc(live);
     }
@@ -415,6 +411,9 @@ const buildOutboundOperations = (
   });
   batch.admissions.forEach((request, index) => {
     const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
+    if (request.account.currentHeight === 0 && request.account.currentFrame.height === 0 && !firstGenesis.has(accountId)) {
+      firstGenesis.set(accountId, request.account);
+    }
     const sortKey = batch.admissionCausalOrders?.[index] ?? (batch.envelopeUpdates.length + index);
     registerGenesisCandidate(accountId, 'tx', index, sortKey);
   });

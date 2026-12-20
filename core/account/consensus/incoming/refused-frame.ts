@@ -27,6 +27,7 @@ import {
   isClockRefusableAccountTx,
   isCreditRefusableAccountTx,
   isNonEvictableCrossJCreditAccountTx,
+  isolatedTargetPull,
 } from '../dispute/deadline-policy';
 import {
   beatsDisputeProof,
@@ -151,13 +152,22 @@ export const withdrawRefusedFrame = (
   // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
   // RIGHT refuses only clock-priced or local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+  const targetRefusal = localIsLeft && !belowOwn && account.currentHeight > 0
+    && proof.proposerIsLeft && pendingNonce === account.currentDisputeProofNonce
+    && pendingNonce !== undefined && isolatedTargetPull(pending) !== undefined;
   if (
-    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable)
+    (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !targetRefusal)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(jurisdictions, account).proofBodyHash.toLowerCase()
   ) return undefined;
+  if (targetRefusal) {
+    // Keep the original signed proposal and its sibling. Only a later,
+    // fully validated repayment can supersede this opening at its height.
+    storeCounterpartyDisputeHanko(account, proof);
+    return accountInputApplied({ events });
+  }
   if (clockRefusable && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });

@@ -23,6 +23,8 @@ import {
   stageExternalEntityInput,
   type StagedEntityInput,
 } from './entity-input-staging.ts';
+import { isolatedTargetPull, isTargetRepayment } from '../../account/consensus/dispute/deadline-policy';
+import { collectRuntimeEntityContext, describeEntityInputCommitShape } from './entity-context-collection';
 import { safeStringify } from '../../protocol/serialization';
 
 export const atomicPairInputsMatch = (
@@ -226,6 +228,93 @@ const publishCommittedAtomicPair = async (
   publishStagedEntityNodeChanges(env, staged);
 };
 
+const openingProposal = ({ input }: StagedEntityInput) => {
+  if (input.atomicCrossJurisdictionPair?.phase !== 'proposal') return undefined;
+  const [tx, extra] = getEffectiveEntityInputTxs(input);
+  if (extra || tx?.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return undefined;
+  return tx.data;
+};
+
+// The router already checked both authorizations. Use only a fresh, isolated
+// opening with a valid source candidate and a certified target refusal. No
+// opening frame, source ACK or source-side effect may escape this branch.
+const targetCreditRefusal = (
+  env: RuntimeReplica,
+  source: StagedEntityInput,
+  target: StagedEntityInput,
+): boolean => {
+  const from = openingProposal(source);
+  const to = openingProposal(target);
+  if (!from || from.ack || !to || !stagedAtomicLegCommitted(source)
+    || !target.result.entityFrameCommitted || !isCommittedEntityInput(target.result.outcome)) return false;
+  const [lock, offer, extra] = from.proposal.frame.accountTxs;
+  const pull = isolatedTargetPull(to.proposal.frame);
+  if (extra || lock?.type !== 'cross_pull_lock' || lock.data.crossJurisdiction.leg !== 'source'
+    || offer?.type !== 'swap_offer' || !offer.data.crossJurisdiction
+    || !pull || pull.crossJurisdiction.orderId !== lock.data.crossJurisdiction.orderId
+    || pull.crossJurisdiction.routeHash !== lock.data.crossJurisdiction.routeHash) return false;
+  const original = env.state.eReplicas.get(source.replicaKey)?.state.accounts.get(from.fromEntityId);
+  const previous = env.state.eReplicas.get(target.replicaKey)?.state.accounts.get(to.fromEntityId);
+  const next = target.result.nextReplica.state.accounts.get(to.fromEntityId);
+  if (!original || original.currentHeight + 1 !== from.proposal.frame.height || original.pendingFrame
+    || !previous || !next || next.pendingFrame || previous.currentHeight === 0
+    || next.currentHeight + 1 !== to.proposal.frame.height || to.fromEntityId !== previous.state.leftEntity
+    || target.result.jOutputs.length !== 0) return false;
+  // The issuer can bundle the ACK of a partial repayment with the next
+  // opening attempt. Preserve only that independently committed prefix.
+  const prefix = previous.pendingFrame;
+  if (prefix) {
+    if (!to.ack || !isTargetRepayment(previous.state, pull.tokenId, prefix)
+      || to.ack.height !== prefix.height || to.ack.frameHash !== prefix.stateHash
+      || next.currentHeight !== prefix.height || next.currentFrame.stateHash !== prefix.stateHash) return false;
+  } else if (previous.currentFrame.stateHash !== next.currentFrame.stateHash
+    || previous.currentHeight !== next.currentHeight
+    || (to.ack && (to.ack.height !== previous.currentHeight || to.ack.frameHash !== previous.currentFrame.stateHash))) {
+    return false;
+  }
+  const [reply, otherReply] = target.result.outputs;
+  if (!reply || otherReply) return false;
+  const [tx, otherTx] = getEffectiveEntityInputTxs(reply);
+  if (otherTx || tx?.type !== 'accountInput' || tx.data.kind !== 'dispute'
+    || tx.data.toEntityId !== to.fromEntityId || tx.data.fromEntityId !== to.toEntityId) return false;
+  const signed = tx.data.disputeHanko;
+  const proposed = to.proposal.disputeHanko;
+  return Boolean(signed.hanko && proposed?.hanko && signed.proposerIsLeft && proposed.proposerIsLeft
+    && signed.proofNonce === proposed.proofNonce + 1 && signed.hash === next.currentDisputeHash
+    && signed.proofBodyHash === next.currentDisputeProofBodyHash);
+};
+
+const publishCreditRefusal = (
+  env: RuntimeReplica,
+  staged: readonly [StagedEntityInput, StagedEntityInput],
+  target: StagedEntityInput,
+  options: RuntimeEntityInputApplyOptions,
+  context: RuntimeEntityInputBatchContext,
+): void => {
+  // Replay must see both original proposals and both decision contexts,
+  // even though the source candidate was never published.
+  commitEntityFrameCandidateState(target.result.nextReplica.state);
+  for (const entry of staged) {
+    if (entry === target) {
+      collectStagedEntityInput(env, entry, options, context);
+      continue;
+    }
+    const { entityContext, appliedInput } = entry.result;
+    if (entityContext) {
+      collectRuntimeEntityContext(context.entityContexts, entry.input.entityId, entry.replicaKey,
+        entityContext, describeEntityInputCommitShape(entry.input), context.entityCommitInputShapes);
+    }
+    context.appliedEntityInputs.push(appliedInput);
+    context.inputOutcomes.push({
+      inputIndex: entry.inputIndex,
+      outcome: { kind: 'rejected', code: 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED' },
+      entityFrameCommitted: false,
+      committedAccountFrames: [],
+    });
+  }
+  publishStagedEntityNodeChanges(env, [target]);
+};
+
 /** Commits both legs and returns null, or commits neither and returns their unrelated payload. */
 export const applyAtomicEntityInputPair = async (
   env: RuntimeReplica,
@@ -240,6 +329,7 @@ export const applyAtomicEntityInputPair = async (
     firstInputIndex,
     firstInputIndex + 1,
   ];
+  const failuresBefore = context.failedEntityProposals.length;
   let staged: [StagedEntityInput, StagedEntityInput];
   try {
     const requiredIndexes: [number, number] = [
@@ -279,6 +369,19 @@ export const applyAtomicEntityInputPair = async (
   }
 
   if (!staged.every(stagedAtomicLegCommitted)) {
+    if (context.failedEntityProposals.length === failuresBefore) {
+      for (const [source, target] of [[staged[0], staged[1]], [staged[1], staged[0]]] as const) {
+        if (!targetCreditRefusal(env, source, target)) continue;
+        publishCreditRefusal(env, staged, target, options, context);
+        context.rejectedAtomicPairs.push({
+          inputIndexes: indexes, entityIds, code: 'CROSS_J_ACCOUNT_PAIR_CREDIT_REFUSED',
+          detail: 'Target creditor refused the opening. Neither opening leg committed.',
+        });
+        // End this Runtime frame before another input can reuse the source
+        // Entity height whose decision context is needed for replay.
+        return [];
+      }
+    }
     if (options.isReplay) {
       throw new Error('RUNTIME_REPLAY_CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED');
     }

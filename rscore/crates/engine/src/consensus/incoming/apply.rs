@@ -840,7 +840,10 @@ pub fn apply_incoming_frame_after_precheck(
         .pending()
         .is_some_and(|pending| pending.frame.height == frame.height);
     if collides {
-        if account.replica().owner_side() == Side::Left {
+        if account.replica().owner_side() == Side::Left
+            && (stale.is_some()
+                || !super::refused_frame::can_replay_repayment(account, &frame, dispute.as_ref())?)
+        {
             return Ok(IncomingOutcome::CollisionIgnored {
                 height: frame.height,
                 queued: account.mempool().len(),
@@ -977,6 +980,12 @@ pub fn apply_incoming_frame_after_precheck(
                         .and_then(|pending| pending.proposal_dispute())
                         .is_some_and(|pending| proof.rank() > pending.rank())
             });
+        // Runtime releases this reply only for a validated pair. Neither
+        // opening is committed. The proof covers the unchanged target.
+        let target_refusal = proposer == Side::Left
+            && account.pending().is_none()
+            && frame.isolated_target_token().is_some()
+            && dispute.as_ref().is_some_and(|proof| proof.proposer_is_left);
         let can_refuse = (!unproven || repeats_refusal)
             && account.current_height() > 0
             && !has_signed_settlement(account)?
@@ -986,10 +995,11 @@ pub fn apply_incoming_frame_after_precheck(
                 .txs
                 .iter()
                 .any(crate::tx::handlers::settlement::is_settlement_hanko)
-            && !frame
-                .txs
-                .iter()
-                .any(super::deadline::is_non_evictable_cross_j_credit_tx);
+            && (target_refusal
+                || !frame
+                    .txs
+                    .iter()
+                    .any(super::deadline::is_non_evictable_cross_j_credit_tx));
         if can_refuse {
             if let Some(reason) = counterparty_dispute_requirement_error(
                 expected_proof_body_hash.as_ref(),

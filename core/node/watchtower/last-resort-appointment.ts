@@ -341,14 +341,9 @@ const buildAccountLastResortAppointment = async (
   if (lowerId(finalProofbody.watchSeed) !== claim.watchSeed) {
     throw new Error(`WATCHTOWER_PROOF_BODY_WATCH_SEED_MISMATCH:${entity.entityId}:${claim.counterpartyId}`);
   }
-  // Towers are eligible in the final 20% of the account's signed seconds window,
-  // with a 30s floor (matching the default sweep cadence) clamped to totalResponseSeconds
-  // so short windows (<150s) are never narrower than a single sweep interval.
-  const MIN_LAST_RESORT_WINDOW_SECONDS = 30;
-  const lastResortWindowSeconds = Math.min(
-    totalResponseSeconds,
-    Math.max(MIN_LAST_RESORT_WINDOW_SECONDS, Math.ceil(totalResponseSeconds * 0.2)),
-  );
+  // Delegate only the second half. For a one-second dispute the owner's
+  // exclusive second exhausts registration, but a post-timeout rescue remains possible.
+  const lastResortWindowSeconds = Math.max(1, Math.floor(totalResponseSeconds / 2));
   const lastResortPayload = await buildLastResortPayload(
     context,
     entity,

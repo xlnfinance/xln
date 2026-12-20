@@ -16,6 +16,7 @@ import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-co
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
 import { generateLazyEntityId } from '../../entity/factory';
+import { getPerfMs } from '../../support/time';
 import { createStructuredLogger } from '../../support/logger';
 import { prepareSignedBatch } from '../../hanko/batch';
 import { createEmptyBatch } from '../../jurisdiction/machine/batch';
@@ -56,7 +57,6 @@ const INITIAL_DISPUTE_PROOF_PARAM = ethers.ParamType.from({
 });
 const ZERO_HASH = ethers.ZeroHash.toLowerCase();
 const MAX_BLOCK_ANCHORS_PER_TARGET = 64;
-const WATCHTOWER_TERMINAL_REVERT_PREFIX = 'WATCHTOWER_TERMINAL_REVERT:';
 
 type BlockTimestampAnchor = { blockNumber: number; timestamp: bigint };
 export type BlockAnchorCache = Map<string, BlockTimestampAnchor[]>;
@@ -478,6 +478,19 @@ type WatchtowerFinalizationArg = {
   cooperative: false;
 };
 
+type CounterArgs = [
+  entityId: string, finalization: WatchtowerFinalizationArg, lastResortWindowSeconds: number,
+  appointmentSequence: number, ownerAuthorizationHanko: string,
+];
+type StartArgs = [
+  entityId: string, encodedInitialProof: string, retiredBoardHash: string, expiryWindowSeconds: number,
+  appointmentSequence: number, ownerAuthorizationHanko: string,
+];
+interface DisputeMethod<Args extends unknown[]> {
+  (...args: Args): Promise<WatchtowerTx>;
+  staticCall?: (...args: Args) => Promise<boolean>;
+}
+
 type WatchtowerDepositoryContract = {
   clauseEvaluator?: () => Promise<string>;
   secretReveals?: (hashlock: string) => Promise<bigint>;
@@ -501,39 +514,10 @@ type WatchtowerDepositoryContract = {
     starterCounterProofCommitment: string;
     disputeStartedByLeft: boolean;
   }>;
-  watchtowerCounterDispute:
-    & ((
-      entityId: string,
-      finalization: WatchtowerFinalizationArg,
-      lastResortWindowSeconds: number,
-      appointmentSequence: number,
-      ownerAuthorizationHanko: string,
-    ) => Promise<WatchtowerTx>)
-    & ((
-      entityId: string,
-      finalization: WatchtowerFinalizationArg,
-      lastResortWindowSeconds: number,
-      appointmentSequence: number,
-      ownerAuthorizationHanko: string,
-      overrides: { gasLimit: bigint },
-    ) => Promise<WatchtowerTx>)
-    & {
-      estimateGas?: (
-        entityId: string,
-        finalization: WatchtowerFinalizationArg,
-        lastResortWindowSeconds: number,
-        appointmentSequence: number,
-        ownerAuthorizationHanko: string,
-      ) => Promise<bigint>;
-    };
-  watchtowerStartDispute?: (
-    entityId: string,
-    encodedInitialProof: string,
-    retiredBoardHash: string,
-    expiryWindowSeconds: number,
-    appointmentSequence: number,
-    ownerAuthorizationHanko: string,
-  ) => Promise<WatchtowerTx>;
+  watchtowerCounterDispute: DisputeMethod<CounterArgs | [...CounterArgs, { gasLimit: bigint }]> & {
+    estimateGas?: (...args: CounterArgs) => Promise<bigint>;
+  };
+  watchtowerStartDispute?: DisputeMethod<StartArgs>;
 };
 
 const DEFAULT_ALLOWED_RPC_URLS = [
@@ -700,14 +684,20 @@ const counterDisputeGasLimit = async ({ context, provider, remedy }: OpenAppoint
 
 /** A broadcast tx stays 'pending' until mined with a non-zero block and non-revert status. */
 const waitForReceiptWithTimeout = async (
-  tx: { wait?: () => Promise<{ blockNumber?: number; status?: number | null } | null> },
+  tx: WatchtowerTx,
   timeoutMs: number,
 ): Promise<{ blockNumber?: number; status?: number | null } | null> => {
   if (typeof tx.wait !== 'function') return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      tx.wait(),
+      tx.wait().catch((error: unknown) => {
+        // Ethers rejects wait() for status zero. Never settle a different replacement transaction.
+        const failed = (error as { receipt?: { hash?: string; blockNumber?: number; status?: number } } | null)?.receipt;
+        if (failed?.status === 0 && tx.hash && failed.hash?.toLowerCase() === tx.hash.toLowerCase()
+          && Number.isSafeInteger(failed.blockNumber) && Number(failed.blockNumber) > 0) return failed;
+        throw error;
+      }),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
     ]);
   } finally {
@@ -1056,6 +1046,7 @@ type WatchtowerSweepContext = {
   rpcTimeoutMs: number;
   txSendTimeoutMs: number;
   customProviderFactory: boolean;
+  customContractFactory: boolean;
   allowedRpcUrls?: string[];
   allowedDepositories?: Readonly<Record<number, string>>;
   providerFactory: SweepProviderFactory;
@@ -1122,8 +1113,16 @@ const hasPendingSubmission = async (
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   appointment: LastResortTowerAppointment,
   actionKind: StoredTowerActionReceipt['actionKind'],
+  now: number,
 ): Promise<boolean> => {
   const receipts = await context.store.listActionReceipts(appointment.lookupKey);
+  const digest = computeTowerLastResortPayloadDigest(appointment.lastResortPayload);
+  // A mined failure costs gas. Back off only this payload, never its independent secret reveals.
+  const failures = receipts.filter(row => row.actionKind === actionKind && row.status === 'error'
+    && row.appointmentSequence === appointment.lastResortPayload.appointmentSequence
+    && row.payloadDigest === digest && row.error === 'WATCHTOWER_TX_REVERTED' && row.blockNumber);
+  const newest = failures.reduce((time, row) => Math.max(time, row.createdAt), 0);
+  if (failures.length && now - newest < Math.min(300_000, 30_000 * 2 ** Math.min(failures.length - 1, 4))) return true;
   const sender = provider as WatchtowerRpcSender;
   if (typeof sender.send !== 'function') return false;
   // Check every matching unconfirmed submission (pending or unmined submitted):
@@ -1143,8 +1142,18 @@ const hasPendingSubmission = async (
       sender.send('eth_getTransactionReceipt', [entry.txHash]),
       'WATCHTOWER_TX_RECEIPT_READ',
       context.rpcTimeoutMs,
-    ) as { blockNumber?: string } | null;
-    if (receipt?.blockNumber) continue;
+    ) as { blockNumber?: string; status?: string } | null;
+    if (receipt?.blockNumber) {
+      const block = Number(receipt.blockNumber);
+      const status = Number(receipt.status);
+      if (!Number.isSafeInteger(block) || block <= 0 || (status !== 0 && status !== 1)) {
+        throw new Error('WATCHTOWER_RECEIPT_INVALID');
+      }
+      await appendAppointmentReceipt(context, appointment, now, status === 0 ? 'error' : 'submitted',
+        status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined, entry.txHash, block, actionKind, entry.payloadDigest);
+      if (status === 0) return true;
+      continue;
+    }
     const pending = await withWatchtowerRpcTimeout(
       sender.send('eth_getTransactionByHash', [entry.txHash]),
       'WATCHTOWER_TX_PENDING_READ',
@@ -1166,7 +1175,6 @@ type PendingBatches = Map<bigint, Set<string>>;
 type InFlightPaymentReveals = {
   directPendingHashlocks: Set<string>;
   batchesByEntity: Map<string, PendingBatches>;
-  unparsedInFlightBatches: number;
   batchNonceUncertain: boolean;
 };
 
@@ -1183,8 +1191,10 @@ const collectInFlightRevealCandidates = async (
   appointment: LastResortTowerAppointment,
   chainId: number,
   depositoryAddress: string,
-  directHashlocks?: ReadonlySet<string>,
-): Promise<RevealReceiptCandidate[]> => {
+  needed: ReadonlySet<string>,
+  includeUnrelated: boolean,
+  probeUntil: number,
+): Promise<{ candidates: RevealReceiptCandidate[]; incomplete: boolean }> => {
   const matchingAppointments = new Map<string, LastResortTowerAppointment>([
     [appointment.lookupKey, appointment],
   ]);
@@ -1197,7 +1207,13 @@ const collectInFlightRevealCandidates = async (
   }
   const seenTxHashes = new Set<string>();
   const candidates: RevealReceiptCandidate[] = [];
+  const unrelated: RevealReceiptCandidate[] = [];
+  let incomplete = false;
   for (const candidate of matchingAppointments.values()) {
+    if (getPerfMs() >= probeUntil) {
+      incomplete = true;
+      break;
+    }
     const receipts = await context.store.listActionReceipts(candidate.lookupKey);
     const isCurrentAppointment = candidate.lookupKey === appointment.lookupKey;
     for (const entry of receipts) {
@@ -1210,33 +1226,46 @@ const collectInFlightRevealCandidates = async (
       ) continue;
       // Direct sends only need peers with the same hashlock. Batches also
       // need unrelated transactions that may reserve the next Entity nonce.
-      if (directHashlocks && !isCurrentAppointment &&
-        !parseReceiptHashlocks(entry.payloadDigest).some(hash => directHashlocks.has(hash))) continue;
+      const relevant = parseReceiptHashlocks(entry.payloadDigest).some(hash => needed.has(hash));
+      if (!relevant && !includeUnrelated && !isCurrentAppointment) continue;
       const txKey = entry.txHash.toLowerCase();
       if (seenTxHashes.has(txKey)) continue;
       seenTxHashes.add(txKey);
-      candidates.push({ entry, txHash: entry.txHash, isCurrentAppointment });
+      (relevant ? candidates : unrelated).push({ entry, txHash: entry.txHash, isCurrentAppointment });
     }
   }
-  return candidates;
+  return { candidates: candidates.concat(unrelated), incomplete };
 };
 
 const probeInFlightRevealTx = async (
   context: WatchtowerSweepContext,
   sender: Required<WatchtowerRpcSender>,
   candidate: RevealReceiptCandidate,
+  probeUntil: number,
 ): Promise<{ candidate: RevealReceiptCandidate; pending: unknown } | null> => {
-  const receipt = await withWatchtowerRpcTimeout(
-    sender.send('eth_getTransactionReceipt', [candidate.txHash]),
-    'WATCHTOWER_TX_RECEIPT_READ',
-    context.rpcTimeoutMs,
-  );
-  if (receipt && typeof receipt === 'object') return null;
-  const pending = await withWatchtowerRpcTimeout(
-    sender.send('eth_getTransactionByHash', [candidate.txHash]),
-    'WATCHTOWER_TX_READ',
-    context.rpcTimeoutMs,
-  );
+  const read = (method: string, label: string) => {
+    const remaining = Math.ceil(probeUntil - getPerfMs());
+    if (remaining <= 0) throw new Error('WATCHTOWER_REVEAL_PROBE_TIMEOUT');
+    return withWatchtowerRpcTimeout(sender.send(method, [candidate.txHash]), label, remaining);
+  };
+  const receipt = await read('eth_getTransactionReceipt', 'WATCHTOWER_TX_RECEIPT_READ');
+  if (receipt && typeof receipt === 'object') {
+    const mined = receipt as { blockNumber?: unknown; status?: unknown };
+    const block = Number(mined.blockNumber);
+    const status = Number(mined.status);
+    if (!Number.isSafeInteger(block) || block <= 0 || mined.status === null || (status !== 0 && status !== 1)) {
+      throw new Error('WATCHTOWER_REVEAL_RECEIPT_INVALID');
+    }
+    const { entry } = candidate;
+    await context.store.appendActionReceipt(buildActionReceipt(
+      entry.lookupKey, entry.runtimeId, entry.triggerHint, entry.appointmentSequence,
+      status === 1 ? 'submitted' : 'error', entry.createdAt,
+      status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+      candidate.txHash, block, 'payment_reveal', entry.payloadDigest,
+    ));
+    return null;
+  }
+  const pending = await read('eth_getTransactionByHash', 'WATCHTOWER_TX_READ');
   if (pending === null || pending === undefined) return null;
   return { candidate, pending };
 };
@@ -1289,7 +1318,8 @@ const recordInFlightRevealTx = (
   if (!entry.payloadDigest?.includes(',') && hasDirectSecretReveal) {
     for (const hashlock of hashlocks) result.directPendingHashlocks.add(hashlock);
   } else if (entry.payloadDigest?.includes(',') || !hasDirectSecretReveal) {
-    result.unparsedInFlightBatches += 1;
+    // A receipt without calldata cannot reserve a nonce on any particular Entity.
+    result.batchNonceUncertain = true;
     if (matchesCurrent) {
       for (const hashlock of hashlocks) result.directPendingHashlocks.add(hashlock);
     }
@@ -1303,31 +1333,40 @@ const getInFlightPaymentReveals = async (
   chainId: number,
   depositoryAddress: string,
   hasDirectSecretReveal: boolean,
-  directHashlocks?: ReadonlySet<string>,
+  needed: ReadonlySet<string>,
+  needsBatchNonce: boolean,
+  probeUntil: number,
 ): Promise<InFlightPaymentReveals> => {
   const result: InFlightPaymentReveals = {
     directPendingHashlocks: new Set<string>(),
     batchesByEntity: new Map(),
-    unparsedInFlightBatches: 0,
     batchNonceUncertain: false,
   };
   const sender = provider as WatchtowerRpcSender;
   if (typeof sender.send !== 'function') return result;
   const requiredSender = sender as Required<WatchtowerRpcSender>;
-  const candidates = await collectInFlightRevealCandidates(
+  const { candidates, incomplete } = await collectInFlightRevealCandidates(
     context,
     appointment,
     chainId,
     depositoryAddress,
-    directHashlocks,
+    needed,
+    needsBatchNonce,
+    probeUntil,
   );
+  result.batchNonceUncertain = incomplete;
   for (let i = 0; i < candidates.length; i += IN_FLIGHT_PROBE_CHUNK_SIZE) {
+    // Do not start another chunk with less than one timer tick remaining.
+    if (probeUntil - getPerfMs() < 1) {
+      result.batchNonceUncertain = true;
+      break;
+    }
     const chunk = candidates.slice(i, i + IN_FLIGHT_PROBE_CHUNK_SIZE);
     const probed = await Promise.all(chunk.map(async candidate => {
       try {
-        return await probeInFlightRevealTx(context, requiredSender, candidate);
+        return await probeInFlightRevealTx(context, requiredSender, candidate, probeUntil);
       } catch (error) {
-        if (candidate.isCurrentAppointment || !hasDirectSecretReveal) throw error;
+        if (!hasDirectSecretReveal || (candidate.isCurrentAppointment && getPerfMs() < probeUntil)) throw error;
         // Keep the other successful probes, but never guess the batch nonce.
         result.batchNonceUncertain = true;
         revealLog.warn('peer_probe_failed', { chainId, txHash: candidate.txHash });
@@ -1346,23 +1385,6 @@ const getInFlightPaymentReveals = async (
     }
   }
   return result;
-};
-
-const hasTerminalRevertReceipt = async (
-  context: WatchtowerSweepContext,
-  appointment: LastResortTowerAppointment,
-): Promise<boolean> => {
-  const payloadDigest = computeTowerLastResortPayloadDigest(appointment.lastResortPayload);
-  const receipts = await context.store.listActionReceipts(appointment.lookupKey);
-  return receipts.some((entry) => (
-    entry.status === 'error'
-    && entry.actionKind === 'counter_dispute_only'
-    && entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence
-    && entry.triggerHint === appointment.lastResortPayload.triggerHint
-    && entry.payloadDigest === payloadDigest
-    && typeof entry.error === 'string'
-    && entry.error.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)
-  ));
 };
 
 const resolveClauseEvaluatorAddress = async (
@@ -1631,6 +1653,20 @@ const buildWatchtowerStartDisputeAuthorization = (
   return { authorization, ownerHash };
 };
 
+// Simulate with the same signer, calldata and gas cap as the paid transaction.
+// Never treat a simulation error as a permanent revocation. The dispute may advance.
+const preflightDispute = async <Args extends unknown[]>(
+  context: WatchtowerSweepContext, method: DisputeMethod<Args>, args: Args,
+): Promise<void> => {
+  if (!method.staticCall) {
+    if (context.customContractFactory) return;
+    throw new Error('WATCHTOWER_DISPUTE_SIMULATION_UNAVAILABLE');
+  }
+  if (!await withWatchtowerRpcTimeout(method.staticCall(...args), 'WATCHTOWER_DISPUTE_SIMULATE', context.rpcTimeoutMs)) {
+    throw new Error('WATCHTOWER_DISPUTE_SIMULATION_REFUSED');
+  }
+};
+
 const processBoardExpiryDisputeStart = async (
   context: WatchtowerSweepContext,
   request: BoardExpiryDisputeStartRequest,
@@ -1741,15 +1777,13 @@ const processBoardExpiryDisputeStart = async (
   }
   const { ownerHash } = buildWatchtowerStartDisputeAuthorization(request, context.towerWallet.address);
   if (!isHexLike(ownerHash, 66)) throw new Error('WATCHTOWER_START_DISPUTE_HASH_INVALID');
+  const args: StartArgs = [
+    watchedEntityId, encodeInitialDisputeProofAbi(request.initialProof), retiredBoardHash,
+    request.expiryWindowSeconds, request.appointmentSequence, request.ownerAuthorizationHanko,
+  ];
+  await preflightDispute(context, depository.watchtowerStartDispute, args);
   const tx = await withWatchtowerRpcTimeout(
-    depository.watchtowerStartDispute(
-      watchedEntityId,
-      encodeInitialDisputeProofAbi(request.initialProof),
-      retiredBoardHash,
-      request.expiryWindowSeconds,
-      request.appointmentSequence,
-      request.ownerAuthorizationHanko,
-    ),
+    depository.watchtowerStartDispute(...args),
     'WATCHTOWER_START_DISPUTE_SEND',
     context.txSendTimeoutMs,
   );
@@ -1776,14 +1810,7 @@ const processBoardExpiryDisputeStart = async (
   return 'submitted';
 };
 
-const formatSweepError = (error: unknown): string => {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)) return message;
-  // In Court.sol, E5 is "no active dispute" (can change across blocks/reorgs),
-  // whereas revocation is enforced on chain by E2 via watchtower*MinSequence.
-  // Keep RPC reverts retryable unless explicitly prefixed as terminal.
-  return message;
-};
+const formatSweepError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 /** An appointment whose dispute is live on chain, with the remedy that the dispute's own watch seed decrypted. */
 type OpenAppointment = Readonly<{
@@ -1796,6 +1823,7 @@ type OpenAppointment = Readonly<{
   disputeContext: ActiveDisputeContext;
   remedy: TowerCounterDisputeRemedy;
   currentTimestamp: bigint;
+  blockReadAtMs: number;
 }>;
 
 const sendAndRecord = async (
@@ -1871,7 +1899,7 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   const owed = proofBodyPayments(towerProofBodyForAbi(finalProofbody), evaluator).flatMap(payment => {
     if (payment.paysLeft !== watchedIsLeft || BigInt(payment.deadline) <= currentTimestamp) return [];
     const secret = secrets.get(payment.hashlock);
-    return secret === undefined ? [] : [{ hashlock: payment.hashlock, secret }];
+    return secret === undefined ? [] : [{ hashlock: payment.hashlock, secret, deadline: payment.deadline }];
   });
   if (owed.length === 0) return false;
   const { secretReveals, revealSecret, entityNonces, processBatch } = depository;
@@ -1879,16 +1907,24 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
     throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   }
   const unrevealed: Array<{ hashlock: string; secret: string }> = [];
-  for (const { hashlock, secret } of owed) {
+  let earliest = Infinity;
+  for (const { hashlock, secret, deadline } of owed) {
     const revealedAt = await withWatchtowerRpcTimeout(secretReveals(hashlock), 'WATCHTOWER_REVEAL_READ', context.rpcTimeoutMs);
-    if (revealedAt === 0n) unrevealed.push({ hashlock: hashlock.toLowerCase(), secret });
+    if (revealedAt !== 0n) continue;
+    earliest = Math.min(earliest, deadline);
+    unrevealed.push({ hashlock: hashlock.toLowerCase(), secret });
   }
   if (unrevealed.length === 0) return false;
   const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
   const needsBatchNonce = Boolean(entityNonces && processBatch) && (unrevealed.length > 1 || !revealSecret);
+  // Share one RPC budget across all receipt probes. Reserve at least three
+  // quarters of the estimated remaining chain time for broadcast and inclusion.
+  const now = getPerfMs();
+  const remainingMs = (earliest - Number(currentTimestamp)) * 1_000 - (now - opened.blockReadAtMs);
+  const probeUntil = now + Math.min(context.rpcTimeoutMs, Math.max(0, remainingMs / 4));
   const inFlight = await getInFlightPaymentReveals(
     context, provider, appointment, remedy.chainId, remedy.depositoryAddress,
-    Boolean(revealSecret), needsBatchNonce ? undefined : new Set(unrevealed.map(item => item.hashlock)),
+    Boolean(revealSecret), new Set(unrevealed.map(item => item.hashlock)), needsBatchNonce, probeUntil,
   );
   const coveredInFlightHashlocks = new Set<string>(inFlight.directPendingHashlocks);
   let nextNonce: bigint | undefined;
@@ -1896,7 +1932,9 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
     // A pending reveal covers the same hashlock across Accounts, but a batch
     // after a gap cannot execute. Check continuity on its own Entity only.
     const coverContiguous = async (entity: string, batches?: PendingBatches): Promise<bigint> => {
-      const nonce = await withWatchtowerRpcTimeout(entityNonces(entity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
+      const remaining = Math.ceil(probeUntil - getPerfMs());
+      if (remaining <= 0) throw new Error('WATCHTOWER_REVEAL_PROBE_TIMEOUT');
+      const nonce = await withWatchtowerRpcTimeout(entityNonces(entity), 'WATCHTOWER_NONCE_READ', remaining);
       let next = BigInt(nonce) + 1n;
       while (batches?.has(next)) {
         for (const hash of batches.get(next) ?? []) coveredInFlightHashlocks.add(hash);
@@ -1907,7 +1945,12 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
     const active = towerEntity.toLowerCase();
     const own = inFlight.batchesByEntity.get(active);
     if ((needsBatchNonce && !inFlight.batchNonceUncertain) || own) {
-      nextNonce = await coverContiguous(towerEntity, own);
+      try {
+        nextNonce = await coverContiguous(towerEntity, own);
+      } catch (error) {
+        if (!revealSecret) throw error;
+        inFlight.batchNonceUncertain = true;
+      }
     }
     const foreign = [...inFlight.batchesByEntity].filter(([entity, batches]) =>
       entity !== active && [...batches.values()].some(hashes => unrevealed.some(item =>
@@ -1915,6 +1958,7 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
       ))
     );
     for (let i = 0; i < foreign.length; i += IN_FLIGHT_PROBE_CHUNK_SIZE) {
+      if (getPerfMs() >= probeUntil) break;
       await Promise.all(foreign.slice(i, i + IN_FLIGHT_PROBE_CHUNK_SIZE).map(async ([entity, batches]) => {
         try {
           await coverContiguous(entity, batches);
@@ -1930,14 +1974,12 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   const useProcessBatch = needsBatchNonce && !inFlight.batchNonceUncertain && (pendingUnrevealed.length > 1 || !revealSecret);
   if (revealSecret && !useProcessBatch) return broadcastDirectReveals(opened, revealSecret, pendingUnrevealed);
   if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
-  const resolvedNextNonce = nextNonce ?? (
-    BigInt(await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs)) + 1n
-  );
+  if (inFlight.batchNonceUncertain || nextNonce === undefined) throw new Error('WATCHTOWER_REVEAL_NONCE_UNCERTAIN');
   const batch = createEmptyBatch();
   for (const { secret } of pendingUnrevealed) batch.revealSecrets.push({ transformer: evaluator, secret });
   const signed = prepareSignedBatch(
     batch, towerEntity, context.towerWallet.privateKey, BigInt(remedy.chainId), remedy.depositoryAddress,
-    resolvedNextNonce - 1n + BigInt(inFlight.unparsedInFlightBatches),
+    nextNonce - 1n,
   );
   const revealDigest = pendingUnrevealed.map(item => item.hashlock).sort().join(',');
   await sendAndRecord(opened, 'payment_reveal',
@@ -2017,32 +2059,46 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
     : await plainCounterDisputeOverrides(opened, finalizationArg);
   // For transformer disputes, the opponent chooses up to 64 KiB of evidence and the estimator can take
   // a cheap path, so the tower asks for the whole dispute budget, never more than the connected chain's cap.
-  const sendCounterDispute = overrides
-    ? depository.watchtowerCounterDispute(
-        remedy.watchedEntityId,
-        finalizationArg,
-        remedy.lastResortWindowSeconds,
-        remedy.appointmentSequence,
-        remedy.ownerAuthorizationHanko,
-        overrides,
-      )
-    : depository.watchtowerCounterDispute(
-        remedy.watchedEntityId,
-        finalizationArg,
-        remedy.lastResortWindowSeconds,
-        remedy.appointmentSequence,
-        remedy.ownerAuthorizationHanko,
-      );
+  const base: CounterArgs = [
+    remedy.watchedEntityId, finalizationArg, remedy.lastResortWindowSeconds,
+    remedy.appointmentSequence, remedy.ownerAuthorizationHanko,
+  ];
+  const args: CounterArgs | [...CounterArgs, { gasLimit: bigint }] = overrides ? [...base, overrides] : base;
+  await preflightDispute(opened.context, depository.watchtowerCounterDispute, args);
+  const sendCounterDispute = depository.watchtowerCounterDispute(...args);
   await sendAndRecord(opened, 'counter_dispute_only', sendCounterDispute, 'WATCHTOWER_COUNTER_DISPUTE_SEND');
 };
 
-/** Registers the newest proof before T, or executes the registered one from T. False: nothing for the tower to do. */
+/**
+ * Mirror Court's registration and execution windows. Each starts with owner-only
+ * time. An odd second belongs to the owner, and a narrower delegation still wins.
+ */
+export const watchtowerCounterWindowOpen = (
+  account: Pick<OnchainDisputeAccount, 'disputeTimeout' | 'disputeStartTimestamp' | 'disputeStartedByLeft'
+    | 'leftResponseSeconds' | 'rightResponseSeconds'>,
+  now: bigint,
+  delegated: bigint,
+  revealDeadline = 0n,
+): boolean => {
+  const timeout = account.disputeTimeout;
+  const duration = timeout - account.disputeStartTimestamp;
+  if (delegated <= 0n || delegated > duration) return false;
+  if (now < timeout) return now + delegated >= timeout && now >= timeout - duration / 2n;
+
+  const response = account.disputeStartedByLeft ? account.rightResponseSeconds : account.leftResponseSeconds;
+  const firstExecutable = revealDeadline > 0n
+    ? (timeout > revealDeadline ? timeout : revealDeadline) + 1n
+    : timeout;
+  const starterFloor = firstExecutable + response;
+  return now + delegated >= starterFloor && now >= starterFloor - response / 2n;
+};
+
+/** Registers the newest proof before T or executes it during the subsequent delegated window. */
 const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
   const { context, provider, appointment, account, remedy, currentTimestamp } = opened;
-  // Matches Depository.watchtowerCounterDispute: lastResortWindowSeconds is seconds
-  // on the same clock as absolute unix disputeTimeout.
-  const { disputeTimeout } = account;
-  if (currentTimestamp + BigInt(appointment.lastResortPayload.lastResortWindowSeconds) < disputeTimeout) return false;
+  const delegated = BigInt(appointment.lastResortPayload.lastResortWindowSeconds);
+  // Skip the evaluator lookup when even a reveal-free proof must wait.
+  if (!watchtowerCounterWindowOpen(account, currentTimestamp, delegated)) return false;
   const finalNonce = BigInt(appointment.lastResortPayload.proofNonce);
   const accountNonce = BigInt(account.nonce || 0n);
   const equalNonceLeftOverride =
@@ -2066,16 +2122,16 @@ const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
         remedy.depositoryAddress,
       ),
     );
-  const atOrAfterDeadline = currentTimestamp >= disputeTimeout;
-  const hasRevealDeadline = revealDeadline !== undefined;
+  const atOrAfterDeadline = currentTimestamp >= account.disputeTimeout;
+  const hasRevealDeadline = revealDeadline !== undefined && revealDeadline > 0;
   if (counterSubmissionIsMoot(account, {
     nonce: finalNonce,
     proposerIsLeft: remedy.latestProof.proposerIsLeft,
     bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
   }, atOrAfterDeadline, hasRevealDeadline)) return false;
-  // From T the call finalizes, and that reverts at the tower's cost while a Payment or Pull may still be revealed.
-  if (atOrAfterDeadline && hasRevealDeadline && currentTimestamp <= BigInt(revealDeadline)) return false;
-  if (await hasPendingSubmission(context, provider, appointment, 'counter_dispute_only')) return false;
+  if (atOrAfterDeadline && hasRevealDeadline &&
+    !watchtowerCounterWindowOpen(account, currentTimestamp, delegated, BigInt(revealDeadline))) return false;
+  if (await hasPendingSubmission(context, provider, appointment, 'counter_dispute_only', opened.createdAt)) return false;
   await submitCounterDisputeTx(opened);
   return true;
 };
@@ -2086,10 +2142,6 @@ const processLastResortAppointment = async (
   createdAt: number,
 ): Promise<'submitted' | 'skipped'> => {
   assertLastResortPayloadBasics(appointment);
-  if (await hasTerminalRevertReceipt(context, appointment)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
   const watch = normalizeWatch(appointment.lastResortPayload.watch);
   const rpcUrl = context.customProviderFactory
     ? watch.rpcUrl
@@ -2105,6 +2157,7 @@ const processLastResortAppointment = async (
   const currentBlock = BigInt(currentBlockNumber);
   // Resolve timestamp by concrete block number. JsonRpcProvider can cache
   // getBlock('latest') across mines/time jumps on a reused provider instance.
+  const blockReadAtMs = getPerfMs();
   const currentTimestamp = await readProviderBlockTimestamp(
     provider,
     currentBlockNumber,
@@ -2144,7 +2197,7 @@ const processLastResortAppointment = async (
     return 'skipped';
   }
   const opened: OpenAppointment = {
-    context, provider, depository, appointment, createdAt, account, disputeContext, remedy, currentTimestamp,
+    context, provider, depository, appointment, createdAt, account, disputeContext, remedy, currentTimestamp, blockReadAtMs,
   };
   // Neither action may stop the other: an unregistered answer is lost at T, a secret at its payment's deadline.
   const [answer] = await Promise.allSettled([answerStaleProof(opened)]);
@@ -2231,6 +2284,7 @@ export const runWatchtowerSweep = async (
     ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
     providerFactory,
     contractFactory,
+    customContractFactory: options?.contractFactory !== undefined,
     signsForTron: chainId => isWatchtowerTronChain(chainId, options?.tronChainIds),
     blockAnchorCache: new Map(),
     clauseEvaluatorCache: new Map(),

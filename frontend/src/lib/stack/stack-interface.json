@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "8a56ac7f3d6d60819ec481deaf97df47fe5608d4",
+ "sourceCommit": "ec26e5147ef0505c6f2aa1e5274a6ae65fdeca75",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -44,7 +44,7 @@
    "capKind": "block",
    "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/8a56ac7f3d6d60819ec481deaf97df47fe5608d4/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/ec26e5147ef0505c6f2aa1e5274a6ae65fdeca75/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
@@ -116,7 +116,7 @@
   },
   {
    "path": "jurisdictions/solidity/Court.sol",
-   "lines": 1865,
+   "lines": 1883,
    "declarations": [
     {
      "name": "Court",
@@ -126,7 +126,7 @@
   },
   {
    "path": "jurisdictions/solidity/Depository.sol",
-   "lines": 986,
+   "lines": 987,
    "declarations": [
     {
      "name": "ReentrancyGuardLite",
@@ -364,7 +364,7 @@
      "selector": "0x0d7dd9a4",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1023,
+     "line": 1032,
      "notice": "Derive the exact bilateral settlement deltas before custody effects.",
      "events": [
       "TransformerDeltaClamped"
@@ -377,7 +377,7 @@
      "selector": "0x5147f14e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1221,
+     "line": 1230,
      "notice": "Process C2R shortcut directly (skip Settlement[] allocation)",
      "events": [
       "AccountSettled",
@@ -391,7 +391,7 @@
      "selector": "0x6a211acd",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1314,
+     "line": 1323,
      "notice": "Lock the highest mutually signed counter-proof before T.",
      "events": [
       "CounterDisputeRegistered"
@@ -404,7 +404,7 @@
      "selector": "0x6f58bfcc",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1298,
+     "line": 1307,
      "notice": "Process dispute starts only",
      "events": [
       "DisputeStarted"
@@ -417,7 +417,7 @@
      "selector": "0xf521d91e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1148,
+     "line": 1157,
      "events": [
       "AccountSettled",
       "ReserveUpdated"
@@ -430,7 +430,7 @@
      "selector": "0x941a66ed",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1122,
+     "line": 1131,
      "notice": "Process settlements - diffs only (debt handled by Depository).",
      "events": [
       "AccountSettled",
@@ -439,12 +439,12 @@
     },
     {
      "name": "registerWatchtowerCounterDispute",
-     "signature": "registerWatchtowerCounterDispute(mapping(bytes => AccountInfo) _accounts, bytes32 watchtowerDomainSeparator, address tower, bytes32 entityId, FinalDisputeProof params, uint256 lastResortWindowSeconds, uint256 appointmentSequence, bytes ownerAuthorizationHanko, address entityRegistry) returns (bool)",
-     "abiSignature": "registerWatchtowerCounterDispute(mapping(bytes => AccountInfo) storage,bytes32,address,bytes32,FinalDisputeProof,uint256,uint256,bytes,address)",
-     "selector": "0x19da25fb",
+     "signature": "registerWatchtowerCounterDispute(mapping(bytes => AccountInfo) _accounts, bytes32 watchtowerDomainSeparator, address tower, bytes32 entityId, FinalDisputeProof params, uint256 lastResortWindowSeconds, uint256 appointmentSequence, bytes ownerAuthorizationHanko, address entityRegistry, address canonicalClauseEvaluator) returns (bool)",
+     "abiSignature": "registerWatchtowerCounterDispute(mapping(bytes => AccountInfo) storage,bytes32,address,bytes32,FinalDisputeProof,uint256,uint256,bytes,address,address)",
+     "selector": "0xe64de9d3",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1341,
+     "line": 1350,
      "events": [
       "CounterDisputeRegistered"
      ]
@@ -456,14 +456,14 @@
      "selector": "0x52cf8628",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1409,
+     "line": 1427,
      "events": [
       "DisputeStarted"
      ]
     }
    ],
-   "bytecodeBytes": 23971,
-   "bytecodeLimitPercent": 97.5,
+   "bytecodeBytes": 24046,
+   "bytecodeLimitPercent": 97.8,
    "linkedLibraries": []
   },
   {
@@ -1725,7 +1725,7 @@
      "selector": "0x19b75acc",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 645,
+     "line": 646,
      "authority": [
       "msg.sender: admin"
      ],
@@ -1779,7 +1779,7 @@
      "selector": "0x10340ce3",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 712,
+     "line": 713,
      "events": [
       "DebtEnforced",
       "ReserveUpdated"
@@ -1850,7 +1850,7 @@
      "selector": "0xe812c569",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 475,
+     "line": 476,
      "notice": "Mint new reserves to an entity (local dev admin only).",
      "authority": [
       "msg.sender: admin"
@@ -1866,7 +1866,7 @@
      "selector": "0xf23a6e61",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 968,
+     "line": 969,
      "authority": [
       "msg.sender: entityRegistry"
      ],
@@ -2010,7 +2010,7 @@
      "selector": "0x07e11667",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 435,
+     "line": 436,
      "notice": "Delegated watchtower dispute start before counterparty's retired board expires.",
      "authority": [
       "Hanko signature"
@@ -2021,8 +2021,8 @@
      ]
     }
    ],
-   "bytecodeBytes": 23854,
-   "bytecodeLimitPercent": 97.1,
+   "bytecodeBytes": 23895,
+   "bytecodeLimitPercent": 97.2,
    "linkedLibraries": [
     "Court",
     "DepositoryOps",
@@ -2367,7 +2367,7 @@
   ]
  },
  "measured": {
-  "inputsSha256": "664468ce6ac264a9d2d4afd824aee934e37246f1e028792b6473d544faf5aa1e",
+  "inputsSha256": "e253e95a4242df9211b43e32746210965416beee6b7c0e7467bf0a10f633b072",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.7.1",
@@ -2400,13 +2400,13 @@
    "forgeIsolatedGas": 1907291
   },
   "deployGas": {
-   "Court": 5237531,
+   "Court": 5253753,
    "HankoVerifier": 1856469,
    "EntityRegistry": 5668023,
    "ClauseEvaluator": 1907291,
    "DepositoryOps": 2185336,
    "HashLadderRegistry": 326764,
-   "Depository": 5261183,
+   "Depository": 5269805,
    "ERC20Mock": 524721
   },
   "functionGas": {
@@ -2414,7 +2414,7 @@
     "min": 1484,
     "median": 1484,
     "max": 1484,
-    "calls": 1591
+    "calls": 1623
    },
    "EntityRegistry.0x379d806a": {
     "min": 597,
@@ -2426,7 +2426,7 @@
     "min": 1374,
     "median": 1374,
     "max": 1374,
-    "calls": 3510
+    "calls": 3515
    },
    "EntityRegistry.0xdf063602": {
     "min": 1594,
@@ -2450,7 +2450,7 @@
     "min": 26538,
     "median": 33314,
     "max": 106128,
-    "calls": 340
+    "calls": 401
    },
    "EntityRegistry.0x00fdd58e": {
     "min": 522,
@@ -2474,13 +2474,13 @@
     "min": 3249,
     "median": 3249,
     "max": 3249,
-    "calls": 5102
+    "calls": 5139
    },
    "EntityRegistry.0x3486e224": {
     "min": 36242,
-    "median": 111002,
-    "max": 123577,
-    "calls": 435
+    "median": 112766,
+    "max": 120917,
+    "calls": 402
    },
    "EntityRegistry.0xff120254": {
     "min": 34423,
@@ -2492,13 +2492,13 @@
     "min": 3433,
     "median": 3433,
     "max": 3433,
-    "calls": 433
+    "calls": 400
    },
    "EntityRegistry.0xd850ea67": {
     "min": 4283,
     "median": 4283,
     "max": 4283,
-    "calls": 7002
+    "calls": 6941
    },
    "EntityRegistry.0x3b527cf7": {
     "min": 3378,
@@ -2516,7 +2516,7 @@
     "min": 4024,
     "median": 4024,
     "max": 4024,
-    "calls": 2896
+    "calls": 2921
    },
    "EntityRegistry.0xd1da6769": {
     "min": 4056,
@@ -2534,7 +2534,7 @@
     "min": 2325,
     "median": 2325,
     "max": 2325,
-    "calls": 12087
+    "calls": 12063
    },
    "EntityRegistry.0x2daee174": {
     "min": 7823,
@@ -2552,7 +2552,7 @@
     "min": 3337,
     "median": 3337,
     "max": 3337,
-    "calls": 6054
+    "calls": 6130
    },
    "EntityRegistry.0x65efdbeb": {
     "min": 86790,
@@ -2563,8 +2563,8 @@
    "EntityRegistry.0x4f6c78e9": {
     "min": 31650,
     "median": 31710,
-    "max": 137165,
-    "calls": 3510
+    "max": 136892,
+    "calls": 3515
    },
    "EntityRegistry.0xe8ccdcc4": {
     "min": 131974,
@@ -2576,7 +2576,7 @@
     "min": 8168,
     "median": 8168,
     "max": 8168,
-    "calls": 12202
+    "calls": 12127
    },
    "EntityRegistry.0x57991d30": {
     "min": 886,
@@ -2588,7 +2588,7 @@
     "min": 8621,
     "median": 30905,
     "max": 45048,
-    "calls": 5948
+    "calls": 5933
    },
    "EntityRegistry.0x848202fe": {
     "min": 1206,
@@ -2600,13 +2600,13 @@
     "min": 2809,
     "median": 2809,
     "max": 2809,
-    "calls": 436
+    "calls": 403
    },
    "EntityRegistry.0x55a38ec9": {
     "min": 34851,
     "median": 65632,
-    "max": 222608,
-    "calls": 7007
+    "max": 225085,
+    "calls": 6946
    },
    "EntityRegistry.0x2ea92485": {
     "min": 28800,
@@ -2622,15 +2622,15 @@
    },
    "EntityRegistry.0x6d70f2ee": {
     "min": 90637,
-    "median": 99301,
+    "median": 99313,
     "max": 429628,
-    "calls": 2895
+    "calls": 2920
    },
    "EntityRegistry.0xc843ffa2": {
     "min": 34064,
-    "median": 257678,
-    "max": 294165,
-    "calls": 1592
+    "median": 255666,
+    "max": 294169,
+    "calls": 1624
    },
    "EntityRegistry.0x9fc7680a": {
     "min": 3509,
@@ -2672,13 +2672,13 @@
     "min": 12379,
     "median": 24480,
     "max": 58107,
-    "calls": 262326
+    "calls": 262549
    },
    "EntityRegistry.0x8aad0628": {
     "min": 20251,
     "median": 21458,
     "max": 21458,
-    "calls": 29572
+    "calls": 29676
    },
    "EntityRegistry.0xeb5bc282": {
     "min": 29288,
@@ -2690,13 +2690,13 @@
     "min": 3073,
     "median": 3073,
     "max": 3073,
-    "calls": 7
+    "calls": 10
    },
    "EntityRegistry.0xf1f81d8b": {
     "min": 4045,
     "median": 4045,
     "max": 4045,
-    "calls": 9
+    "calls": 12
    },
    "ClauseEvaluator.0xf391c0d0": {
     "min": 4732,
@@ -2718,21 +2718,21 @@
    },
    "ClauseEvaluator.0x4c5b71a3": {
     "min": 397,
-    "median": 1448,
+    "median": 1609,
     "max": 147532,
-    "calls": 265
+    "calls": 267
    },
    "DepositoryOps.0xc0028e6a": {
     "min": 1530,
     "median": 2034,
     "max": 127333,
-    "calls": 182195
+    "calls": 182352
    },
    "DepositoryOps.0x7ca2c27e": {
     "min": 810,
-    "median": 5110,
+    "median": 5822,
     "max": 15378,
-    "calls": 73431
+    "calls": 73375
    },
    "DepositoryOps.0x58d7f7bf": {
     "min": 69718,
@@ -2744,7 +2744,7 @@
     "min": 494,
     "median": 494,
     "max": 494,
-    "calls": 178378
+    "calls": 178541
    },
    "Depository.0x94b06bdf": {
     "min": 780,
@@ -2756,43 +2756,43 @@
     "min": 2434,
     "median": 24434,
     "max": 24434,
-    "calls": 145347
+    "calls": 145834
    },
    "Depository.0x0dedd624": {
     "min": 1372,
     "median": 7372,
     "max": 7372,
-    "calls": 1238288
+    "calls": 1238523
    },
    "Depository.0x7508b916": {
     "min": 924,
     "median": 2924,
     "max": 2924,
-    "calls": 27634
+    "calls": 27666
    },
    "Depository.0x88a1cd76": {
     "min": 1777,
     "median": 2951,
     "max": 11777,
-    "calls": 20263
+    "calls": 20120
    },
    "Depository.0xacd6f208": {
     "min": 1100,
     "median": 3100,
     "max": 3100,
-    "calls": 998727
+    "calls": 1000017
    },
    "Depository.0x0fb3844c": {
     "min": 2395,
     "median": 2395,
     "max": 2395,
-    "calls": 4920
+    "calls": 4883
    },
    "Depository.0x2d28ca63": {
     "min": 615,
     "median": 2615,
     "max": 2615,
-    "calls": 15160
+    "calls": 15167
    },
    "Depository.0x82f437b1": {
     "min": 1206,
@@ -2804,25 +2804,25 @@
     "min": 1313,
     "median": 7313,
     "max": 7313,
-    "calls": 230441
+    "calls": 232506
    },
    "Depository.0x399868c9": {
     "min": 590,
     "median": 2590,
     "max": 2590,
-    "calls": 15052
+    "calls": 15059
    },
    "Depository.0x10340ce3": {
     "min": 35073,
     "median": 35097,
     "max": 1078004,
-    "calls": 12802
+    "calls": 12833
    },
    "Depository.0xedcc1b04": {
     "min": 1099,
     "median": 3099,
     "max": 3099,
-    "calls": 197131
+    "calls": 197294
    },
    "Depository.0x0bb18d3f": {
     "min": 266,
@@ -2834,7 +2834,7 @@
     "min": 3806,
     "median": 3813,
     "max": 6313,
-    "calls": 156
+    "calls": 152
    },
    "Depository.0xb0c26ecf": {
     "min": 2942,
@@ -2846,7 +2846,7 @@
     "min": 703,
     "median": 2703,
     "max": 2703,
-    "calls": 60165
+    "calls": 60193
    },
    "Depository.0x1addb771": {
     "min": 2579,
@@ -2858,13 +2858,13 @@
     "min": 24971,
     "median": 39916,
     "max": 57316,
-    "calls": 48040
+    "calls": 48107
    },
    "Depository.0x28d4bf9e": {
-    "min": 79276,
-    "median": 200096,
-    "max": 16940948,
-    "calls": 182140
+    "min": 0,
+    "median": 200916,
+    "max": 16938841,
+    "calls": 182297
    },
    "Depository.0x425f81ad": {
     "min": 39129,
@@ -2874,15 +2874,15 @@
    },
    "Depository.0x63efa300": {
     "min": 74827,
-    "median": 102827,
+    "median": 102752,
     "max": 106760,
-    "calls": 3693
+    "calls": 3738
    },
    "Depository.0x17cf5f7c": {
     "min": 1636,
     "median": 8136,
     "max": 18704,
-    "calls": 73431
+    "calls": 73375
    },
    "Depository.0x60307545": {
     "min": 26918,
@@ -2894,37 +2894,37 @@
     "min": 3055,
     "median": 3055,
     "max": 3055,
-    "calls": 211
+    "calls": 209
    },
    "Depository.0x91ced9d8": {
-    "min": 55356,
-    "median": 233889,
-    "max": 1567937,
-    "calls": 7
+    "min": 55682,
+    "median": 188272,
+    "max": 1568124,
+    "calls": 10
    },
    "Depository.0x07e11667": {
-    "min": 303583,
-    "median": 303583,
-    "max": 303583,
+    "min": 303561,
+    "median": 303561,
+    "max": 303561,
     "calls": 1
    },
    "ERC20Mock.0x095ea7b3": {
-    "min": 26021,
+    "min": 28797,
     "median": 45909,
     "max": 46269,
-    "calls": 29339
+    "calls": 29280
    },
    "ERC20Mock.0x70a08231": {
     "min": 537,
     "median": 2537,
     "max": 2537,
-    "calls": 190018
+    "calls": 190392
    },
    "ERC20Mock.0x40c10f19": {
     "min": 33866,
     "median": 50966,
     "max": 51074,
-    "calls": 29335
+    "calls": 29276
    },
    "ERC20Mock.0x18160ddd": {
     "min": 2300,
@@ -2940,30 +2940,30 @@
    }
   },
   "model": {
-   "base": 79973,
+   "base": 79972,
    "perItem": {
     "signers": 10335,
-    "firstBatch": 14209,
-    "r2rNew": 35359,
-    "r2rExisting": 18126,
-    "r2cEntries": 11336,
+    "firstBatch": 14210,
+    "r2rNew": 35315,
+    "r2rExisting": 18082,
+    "r2cEntries": 11337,
     "r2cNewPairs": 62971,
     "r2cExistingPairs": 28887,
-    "c2r": 77239,
-    "settlements": 39673,
-    "settlementNewDiffs": 91442,
-    "settlementExistingDiffs": 51676,
+    "c2r": 77218,
+    "settlements": 39667,
+    "settlementNewDiffs": 91440,
+    "settlementExistingDiffs": 51675,
     "deposits": 17040,
-    "withdrawals": 41054,
+    "withdrawals": 41011,
     "secretReveals": 25846,
-    "disputeStarts": 205132,
-    "disputeStartTokens": 2892,
-    "disputeFinalizations": 69893,
+    "disputeStarts": 205122,
+    "disputeStartTokens": 2891,
+    "disputeFinalizations": 69898,
     "disputeFinalizationTokens": 23518
    },
    "oneTime": {
-    "reserve": 17274,
-    "token": 18502
+    "reserve": 17273,
+    "token": 18503
    },
    "measuredRange": {
     "signers": {
@@ -3045,36 +3045,36 @@
       "signers": 1,
       "c2r": 1
      },
-     "gas": 181918,
+     "gas": 181896,
      "validation": false,
-     "predicted": 184821
+     "predicted": 184798
     },
     {
      "params": {
       "signers": 1,
       "c2r": 2
      },
-     "gas": 260477,
+     "gas": 260433,
      "validation": false,
-     "predicted": 262060
+     "predicted": 262016
     },
     {
      "params": {
       "signers": 1,
       "c2r": 4
      },
-     "gas": 417757,
+     "gas": 417669,
      "validation": false,
-     "predicted": 416538
+     "predicted": 416452
     },
     {
      "params": {
       "signers": 1,
       "c2r": 8
      },
-     "gas": 732631,
+     "gas": 732455,
      "validation": false,
-     "predicted": 725494
+     "predicted": 725324
     },
     {
      "params": {
@@ -3082,9 +3082,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 1
      },
-     "gas": 183851,
+     "gas": 183855,
      "validation": false,
-     "predicted": 183719
+     "predicted": 183723
     },
     {
      "params": {
@@ -3092,9 +3092,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 2
      },
-     "gas": 207254,
+     "gas": 207258,
      "validation": false,
-     "predicted": 207237
+     "predicted": 207241
     },
     {
      "params": {
@@ -3102,9 +3102,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 4
      },
-     "gas": 254151,
+     "gas": 254155,
      "validation": false,
-     "predicted": 254273
+     "predicted": 254277
     },
     {
      "params": {
@@ -3112,9 +3112,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 8
      },
-     "gas": 348039,
+     "gas": 348043,
      "validation": false,
-     "predicted": 348345
+     "predicted": 348349
     },
     {
      "params": {
@@ -3122,9 +3122,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 16
      },
-     "gas": 536149,
+     "gas": 536153,
      "validation": false,
-     "predicted": 536489
+     "predicted": 536493
     },
     {
      "params": {
@@ -3132,9 +3132,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 32
      },
-     "gas": 913870,
+     "gas": 913874,
      "validation": false,
-     "predicted": 912777
+     "predicted": 912781
     },
     {
      "params": {
@@ -3142,9 +3142,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 1
      },
-     "gas": 300150,
+     "gas": 300128,
      "validation": false,
-     "predicted": 298332
+     "predicted": 298320
     },
     {
      "params": {
@@ -3152,9 +3152,9 @@
       "disputeStarts": 2,
       "disputeStartTokens": 2
      },
-     "gas": 506167,
+     "gas": 506145,
      "validation": false,
-     "predicted": 506356
+     "predicted": 506333
     },
     {
      "params": {
@@ -3162,9 +3162,9 @@
       "disputeStarts": 4,
       "disputeStartTokens": 4
      },
-     "gas": 918607,
+     "gas": 918585,
      "validation": false,
-     "predicted": 922404
+     "predicted": 922359
     },
     {
      "params": {
@@ -3172,9 +3172,9 @@
       "disputeStarts": 8,
       "disputeStartTokens": 8
      },
-     "gas": 1744931,
+     "gas": 1744909,
      "validation": false,
-     "predicted": 1754500
+     "predicted": 1754411
     },
     {
      "params": {
@@ -3182,9 +3182,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 4
      },
-     "gas": 308501,
+     "gas": 308479,
      "validation": false,
-     "predicted": 307008
+     "predicted": 306993
     },
     {
      "params": {
@@ -3192,9 +3192,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 8
      },
-     "gas": 319694,
+     "gas": 319672,
      "validation": false,
-     "predicted": 318576
+     "predicted": 318557
     },
     {
      "params": {
@@ -3202,9 +3202,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 16
      },
-     "gas": 342127,
+     "gas": 342105,
      "validation": false,
-     "predicted": 341712
+     "predicted": 341685
     },
     {
      "params": {
@@ -3212,9 +3212,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 32
      },
-     "gas": 387130,
+     "gas": 387108,
      "validation": false,
-     "predicted": 387984
+     "predicted": 387941
     },
     {
      "params": {
@@ -3222,7 +3222,7 @@
      },
      "gas": 90221,
      "validation": false,
-     "predicted": 90308
+     "predicted": 90307
     },
     {
      "params": {
@@ -3231,7 +3231,7 @@
      },
      "gas": 144510,
      "validation": false,
-     "predicted": 143124
+     "predicted": 143123
     },
     {
      "params": {
@@ -3240,7 +3240,7 @@
      },
      "gas": 160708,
      "validation": false,
-     "predicted": 160164
+     "predicted": 160163
     },
     {
      "params": {
@@ -3249,34 +3249,34 @@
      },
      "gas": 193228,
      "validation": false,
-     "predicted": 194244
+     "predicted": 194243
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 1
      },
-     "gas": 165182,
+     "gas": 165138,
      "validation": false,
-     "predicted": 167138
+     "predicted": 167094
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 2
      },
-     "gas": 207622,
+     "gas": 207534,
      "validation": false,
-     "predicted": 208192
+     "predicted": 208105
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 4
      },
-     "gas": 292397,
+     "gas": 292221,
      "validation": false,
-     "predicted": 290300
+     "predicted": 290127
     },
     {
      "params": {
@@ -3284,18 +3284,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 152114,
+     "gas": 152070,
      "validation": false,
-     "predicted": 150252
+     "predicted": 150207
     },
     {
      "params": {
       "signers": 2,
       "r2rExisting": 1
      },
-     "gas": 135014,
+     "gas": 134970,
      "validation": false,
-     "predicted": 136043
+     "predicted": 135997
     },
     {
      "params": {
@@ -3303,18 +3303,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 168682,
+     "gas": 168638,
      "validation": false,
-     "predicted": 170922
+     "predicted": 170877
     },
     {
      "params": {
       "signers": 4,
       "r2rExisting": 1
      },
-     "gas": 151582,
+     "gas": 151538,
      "validation": false,
-     "predicted": 156713
+     "predicted": 156667
     },
     {
      "params": {
@@ -3322,18 +3322,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 207041,
+     "gas": 206997,
      "validation": false,
-     "predicted": 212262
+     "predicted": 212217
     },
     {
      "params": {
       "signers": 8,
       "r2rExisting": 1
      },
-     "gas": 189953,
+     "gas": 189909,
      "validation": false,
-     "predicted": 198053
+     "predicted": 198007
     },
     {
      "params": {
@@ -3341,18 +3341,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 306176,
+     "gas": 306132,
      "validation": false,
-     "predicted": 294942
+     "predicted": 294897
     },
     {
      "params": {
       "signers": 16,
       "r2rExisting": 1
      },
-     "gas": 289124,
+     "gas": 289080,
      "validation": false,
-     "predicted": 280733
+     "predicted": 280687
     },
     {
      "params": {
@@ -3362,7 +3362,7 @@
      },
      "gas": 182996,
      "validation": false,
-     "predicted": 181889
+     "predicted": 181888
     },
     {
      "params": {
@@ -3372,7 +3372,7 @@
      },
      "gas": 148772,
      "validation": false,
-     "predicted": 147805
+     "predicted": 147804
     },
     {
      "params": {
@@ -3382,7 +3382,7 @@
      },
      "gas": 371916,
      "validation": false,
-     "predicted": 370802
+     "predicted": 370801
     },
     {
      "params": {
@@ -3392,7 +3392,7 @@
      },
      "gas": 235116,
      "validation": false,
-     "predicted": 234466
+     "predicted": 234465
     },
     {
      "params": {
@@ -3402,7 +3402,7 @@
      },
      "gas": 1127739,
      "validation": false,
-     "predicted": 1126454
+     "predicted": 1126453
     },
     {
      "params": {
@@ -3412,7 +3412,7 @@
      },
      "gas": 580539,
      "validation": false,
-     "predicted": 581110
+     "predicted": 581109
     },
     {
      "params": {
@@ -3422,7 +3422,7 @@
      },
      "gas": 4152684,
      "validation": false,
-     "predicted": 4149062
+     "predicted": 4149061
     },
     {
      "params": {
@@ -3432,7 +3432,7 @@
      },
      "gas": 1963896,
      "validation": false,
-     "predicted": 1967686
+     "predicted": 1967685
     },
     {
      "params": {
@@ -3452,7 +3452,7 @@
      },
      "gas": 403516,
      "validation": false,
-     "predicted": 404810
+     "predicted": 404812
     },
     {
      "params": {
@@ -3462,115 +3462,115 @@
      },
      "gas": 697630,
      "validation": false,
-     "predicted": 702038
+     "predicted": 702044
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 1
      },
-     "gas": 144555,
+     "gas": 144511,
      "validation": false,
-     "predicted": 142941
+     "predicted": 142895
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 1
      },
-     "gas": 127479,
+     "gas": 127435,
      "validation": false,
-     "predicted": 125708
+     "predicted": 125662
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 2
      },
-     "gas": 179692,
+     "gas": 179604,
      "validation": false,
-     "predicted": 178300
+     "predicted": 178210
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 2
      },
-     "gas": 145480,
+     "gas": 145392,
      "validation": false,
-     "predicted": 143834
+     "predicted": 143744
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 4
      },
-     "gas": 249873,
+     "gas": 249697,
      "validation": false,
-     "predicted": 249018
+     "predicted": 248840
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 4
      },
-     "gas": 181461,
+     "gas": 181285,
      "validation": false,
-     "predicted": 180086
+     "predicted": 179908
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 8
      },
-     "gas": 390286,
+     "gas": 389934,
      "validation": false,
-     "predicted": 390454
+     "predicted": 390100
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 8
      },
-     "gas": 253498,
+     "gas": 253146,
      "validation": false,
-     "predicted": 252590
+     "predicted": 252236
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 16
      },
-     "gas": 671106,
+     "gas": 670402,
      "validation": false,
-     "predicted": 673326
+     "predicted": 672620
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 16
      },
-     "gas": 397506,
+     "gas": 396802,
      "validation": false,
-     "predicted": 397598
+     "predicted": 396892
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 32
      },
-     "gas": 1232868,
+     "gas": 1231460,
      "validation": false,
-     "predicted": 1239070
+     "predicted": 1237660
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 32
      },
-     "gas": 685668,
+     "gas": 684260,
      "validation": false,
-     "predicted": 687614
+     "predicted": 686204
     },
     {
      "params": {
@@ -3579,7 +3579,7 @@
      },
      "gas": 115953,
      "validation": false,
-     "predicted": 116154
+     "predicted": 116153
     },
     {
      "params": {
@@ -3588,7 +3588,7 @@
      },
      "gas": 141806,
      "validation": false,
-     "predicted": 142000
+     "predicted": 141999
     },
     {
      "params": {
@@ -3597,7 +3597,7 @@
      },
      "gas": 193583,
      "validation": false,
-     "predicted": 193692
+     "predicted": 193691
     },
     {
      "params": {
@@ -3606,7 +3606,7 @@
      },
      "gas": 297080,
      "validation": false,
-     "predicted": 297076
+     "predicted": 297075
     },
     {
      "params": {
@@ -3615,7 +3615,7 @@
      },
      "gas": 504095,
      "validation": false,
-     "predicted": 503844
+     "predicted": 503843
     },
     {
      "params": {
@@ -3624,7 +3624,7 @@
      },
      "gas": 918166,
      "validation": false,
-     "predicted": 917380
+     "predicted": 917379
     },
     {
      "params": {
@@ -3632,9 +3632,9 @@
       "settlements": 1,
       "settlementNewDiffs": 1
      },
-     "gas": 248890,
+     "gas": 248868,
      "validation": false,
-     "predicted": 238697
+     "predicted": 238687
     },
     {
      "params": {
@@ -3642,9 +3642,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 1
      },
-     "gas": 197590,
+     "gas": 197568,
      "validation": false,
-     "predicted": 198931
+     "predicted": 198922
     },
     {
      "params": {
@@ -3652,9 +3652,9 @@
       "settlements": 2,
       "settlementNewDiffs": 2
      },
-     "gas": 386592,
+     "gas": 386570,
      "validation": false,
-     "predicted": 369812
+     "predicted": 369794
     },
     {
      "params": {
@@ -3662,9 +3662,9 @@
       "settlements": 2,
       "settlementExistingDiffs": 2
      },
-     "gas": 284028,
+     "gas": 284006,
      "validation": false,
-     "predicted": 290280
+     "predicted": 290264
     },
     {
      "params": {
@@ -3672,9 +3672,9 @@
       "settlements": 4,
       "settlementNewDiffs": 4
      },
-     "gas": 662513,
+     "gas": 662491,
      "validation": false,
-     "predicted": 632042
+     "predicted": 632008
     },
     {
      "params": {
@@ -3682,9 +3682,9 @@
       "settlements": 4,
       "settlementExistingDiffs": 4
      },
-     "gas": 457361,
+     "gas": 457339,
      "validation": false,
-     "predicted": 472978
+     "predicted": 472948
     },
     {
      "params": {
@@ -3692,9 +3692,9 @@
       "settlements": 8,
       "settlementNewDiffs": 8
      },
-     "gas": 1216193,
+     "gas": 1216171,
      "validation": false,
-     "predicted": 1156502
+     "predicted": 1156436
     },
     {
      "params": {
@@ -3702,9 +3702,9 @@
       "settlements": 8,
       "settlementExistingDiffs": 8
      },
-     "gas": 805793,
+     "gas": 805771,
      "validation": false,
-     "predicted": 838374
+     "predicted": 838316
     },
     {
      "params": {
@@ -3712,9 +3712,9 @@
       "settlements": 1,
       "settlementNewDiffs": 2
      },
-     "gas": 333797,
+     "gas": 333775,
      "validation": false,
-     "predicted": 330139
+     "predicted": 330127
     },
     {
      "params": {
@@ -3722,9 +3722,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 2
      },
-     "gas": 248309,
+     "gas": 248287,
      "validation": false,
-     "predicted": 250607
+     "predicted": 250597
     },
     {
      "params": {
@@ -3732,9 +3732,9 @@
       "settlements": 1,
       "settlementNewDiffs": 4
      },
-     "gas": 504550,
+     "gas": 504528,
      "validation": false,
-     "predicted": 513023
+     "predicted": 513007
     },
     {
      "params": {
@@ -3742,9 +3742,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 4
      },
-     "gas": 350650,
+     "gas": 350628,
      "validation": false,
-     "predicted": 353959
+     "predicted": 353947
     },
     {
      "params": {
@@ -3752,9 +3752,9 @@
       "settlements": 1,
       "settlementNewDiffs": 8
      },
-     "gas": 849411,
+     "gas": 849389,
      "validation": false,
-     "predicted": 878791
+     "predicted": 878767
     },
     {
      "params": {
@@ -3762,9 +3762,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 8
      },
-     "gas": 558687,
+     "gas": 558665,
      "validation": false,
-     "predicted": 560663
+     "predicted": 560647
     },
     {
      "params": {
@@ -3772,9 +3772,9 @@
       "settlements": 1,
       "settlementNewDiffs": 16
      },
-     "gas": 1552591,
+     "gas": 1552569,
      "validation": false,
-     "predicted": 1610327
+     "predicted": 1610287
     },
     {
      "params": {
@@ -3782,9 +3782,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 16
      },
-     "gas": 988267,
+     "gas": 988245,
      "validation": false,
-     "predicted": 974071
+     "predicted": 974047
     },
     {
      "params": {
@@ -3792,9 +3792,9 @@
       "settlements": 1,
       "settlementNewDiffs": 32
      },
-     "gas": 3012942,
+     "gas": 3012920,
      "validation": false,
-     "predicted": 3073399
+     "predicted": 3073327
     },
     {
      "params": {
@@ -3802,9 +3802,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 32
      },
-     "gas": 1901478,
+     "gas": 1901456,
      "validation": false,
-     "predicted": 1800887
+     "predicted": 1800847
     },
     {
      "params": {
@@ -3815,9 +3815,9 @@
       "secretReveals": 2,
       "deposits": 1
      },
-     "gas": 448186,
+     "gas": 448054,
      "validation": true,
-     "predicted": 438171
+     "predicted": 438039
     },
     {
      "params": {
@@ -3829,9 +3829,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 8
      },
-     "gas": 1219961,
+     "gas": 1219851,
      "validation": true,
-     "predicted": 1283527
+     "predicted": 1283416
     },
     {
      "params": {
@@ -3843,13 +3843,13 @@
       "settlements": 2,
       "settlementExistingDiffs": 8
      },
-     "gas": 993841,
+     "gas": 993687,
      "validation": true,
-     "predicted": 1050015
+     "predicted": 1049863
     }
    ],
-   "maxRelativeError": 0.056522,
-   "validationMaxRelativeError": 0.056522
+   "maxRelativeError": 0.056533,
+   "validationMaxRelativeError": 0.056533
   }
  }
 }
