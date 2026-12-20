@@ -65,7 +65,7 @@ test.describe('E2E HTLC Payment Flow', () => {
     });
 
     // ── Step 0: Wait for server ──
-    process.stdout.write('Step 0: Waiting for baseline (3 hubs + market maker)...\n');
+    process.stdout.write('Step 0: Waiting for baseline (3 hubs)...\n');
     const baseline = await ensureE2EBaseline(page, {
       timeoutMs: LONG_E2E ? 240_000 : 180_000,
       requireHubMesh: true,
@@ -111,7 +111,7 @@ test.describe('E2E HTLC Payment Flow', () => {
         },
         { timeout: CONSENSUS_TIMEOUT },
       )
-      .toBeGreaterThan(0);
+      .toBe(100);
     process.stdout.write(`  Outbound before payment (UI): ${outboundBeforePayment}\n`);
 
     // ── Step 4: Send $25 via HTLC ──

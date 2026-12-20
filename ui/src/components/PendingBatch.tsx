@@ -9,7 +9,8 @@ import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { countBatchOps } from '../runtime/financial/move';
+import { buildPendingBatchState, canBroadcastPendingBatch } from '@xln/frontend/lib/components/Entity/move/pending-batch';
+import { reservePreview, reserveWarning } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
 import { releaseFundingDrafts } from '../runtime/financial/funding-submission';
 
@@ -67,15 +68,13 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const commandReady = useApp(s => s.commandReady);
 	const { busy, submit } = useSubmission<'clear' | 'broadcast' | 'rebroadcast'>();
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
-	const draft = state?.batch ?? null;
-	const sent = state?.sentBatch?.batch ?? null;
+	const pending = buildPendingBatchState(state);
+	const { mode, previewBatch: batch, count, sentCount } = pending;
 	const clearBlocked = Boolean(state?.sentBatch) || (state?.recoveryBatches?.length ?? 0) > 0;
-	const draftCount = countBatchOps(draft);
-	const sentCount = countBatchOps(sent);
 	const feeRead = useBatchFeeQuote(wallet.entityId, sentCount > 0);
-	if (draftCount === 0 && sentCount === 0) return null;
-	const mode: 'draft' | 'sent' = draftCount > 0 ? 'draft' : 'sent';
-	const batch = (mode === 'draft' ? draft : sent) as JBatch;
+	if (!mode || !batch) return null;
+	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) : null;
+	const canSign = commandReady && canBroadcastPendingBatch(pending, warning);
 	const items = batchItems(batch, wallet.entityId, wallet.names);
 	// Signing a withdrawal is final: its amount and address are never folded away.
 	const withdraws = mode === 'draft' && batch.reserveToExternalToken.length > 0;
@@ -83,7 +82,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 
 	const run = async (action: 'clear' | 'broadcast' | 'rebroadcast'): Promise<void> => {
 		const signerId = wallet.signerId;
-		if (!signerId || (action === 'clear' && clearBlocked)) return;
+		if (!signerId || (action === 'clear' && clearBlocked) || (action === 'broadcast' && !canSign)) return;
 		await submit(action, async () => {
 			if (action === 'rebroadcast' && feeRead.data) {
 				const sent = await requestBatchSpeedUp({ adapter: requireAdapter(), entityId: wallet.entityId, signerId,
@@ -110,7 +109,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 		<div className="card batch" data-testid="pending-batch" data-mode={mode}>
 			<div className="sect" style={{ marginTop: 0 }}>
 				<h3 className="caps">
-					{mode === 'draft' ? 'Depository batch' : 'Batch in jurisdiction'} · {mode === 'draft' ? draftCount : sentCount}
+					{mode === 'draft' ? 'Depository batch' : 'Batch in jurisdiction'} · {count}
 					{!open ? (
 						<span className="faint" style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>
 							{Array.from(new Set(items.map(item => item.title))).slice(0, 3).join(' · ')}
@@ -135,11 +134,12 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 					))}
 				</div>
 			) : null}
+			{warning && <p role="alert" className="note st-dispute">{warning}</p>}
 			{sentCount > 0 ? <BatchFeeWarning read={feeRead} /> : null}
 			<div className="actions" style={{ marginTop: 12 }}>
 				{mode === 'draft' ? (
 					<>
-						<button type="button" className="btn primary" disabled={busy !== null || sentCount > 0 || !commandReady} onClick={() => void run('broadcast')} data-testid="batch-broadcast">
+						<button type="button" className="btn primary" disabled={busy !== null || !canSign} onClick={() => void run('broadcast')} data-testid="batch-broadcast">
 							<Icon name="check" size={15} />
 							{busy === 'broadcast' ? 'Signing…' : 'Sign & send'}
 						</button>

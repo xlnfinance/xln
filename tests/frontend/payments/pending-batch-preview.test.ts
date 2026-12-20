@@ -5,12 +5,14 @@ import { computeMoveSourceAvailableBalanceForEndpoint } from '../../../frontend/
 import {
   buildOpenOutgoingDebtTotals,
   buildPendingBatchActionTxs,
+} from '../../../frontend/src/lib/components/Entity/payments/pending-batch-preview';
+import {
   buildPendingBatchState,
   canBroadcastPendingBatch,
   countBatchOps,
   getPendingBatchReserveIssue,
   projectPendingBatchReserves,
-} from '../../../frontend/src/lib/components/Entity/payments/pending-batch-preview';
+} from '../../../frontend/src/lib/components/Entity/move/pending-batch';
 
 const batch = (input: Partial<JBatch>): JBatch => ({
   counterDisputes: [],

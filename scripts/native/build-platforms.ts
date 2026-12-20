@@ -8,6 +8,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	renameSync,
 	readFileSync,
 	rmSync,
 	unlinkSync,
@@ -42,6 +43,8 @@ const NATIVE_DIR = path.join(ROOT, 'native');
 const DIST_DIR = path.join(NATIVE_DIR, 'dist');
 const ARTIFACT_MANIFEST = path.join(DIST_DIR, 'native-artifacts.json');
 const APP_NAME = 'xln finance';
+// A main binary named Electron disables packaged-only behavior, including login settings.
+const DESKTOP_EXECUTABLE = 'XLN';
 const DESKTOP_BUNDLE_ID = 'finance.xln.wallet.desktop';
 
 function printHelp(): void {
@@ -551,8 +554,9 @@ function buildMacIcons(destination: string, resources?: string): void {
 function updateDesktopInfoPlist(appPath: string, name: string, local: boolean): void {
 	const plistPath = path.join(appPath, 'Contents/Info.plist');
 	let plist = readFileSync(plistPath, 'utf8');
-	plist = setPlistString(plist, 'CFBundleName', name);
+	plist = setPlistString(plist, 'CFBundleExecutable', DESKTOP_EXECUTABLE);
 	plist = setPlistString(plist, 'CFBundleIconFile', 'XLN.icns');
+	plist = setPlistString(plist, 'CFBundleName', name);
 	plist = setPlistString(plist, 'CFBundleDisplayName', name);
 	plist = setPlistString(plist, 'CFBundleIdentifier', local ? DESKTOP_BUNDLE_ID + '.testnet' : DESKTOP_BUNDLE_ID);
 	plist = setPlistString(plist, 'CFBundleShortVersionString', packageJsonVersion());
@@ -603,6 +607,8 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
 	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
+	const binaries = path.join(appPath, 'Contents/MacOS');
+	renameSync(path.join(binaries, 'Electron'), path.join(binaries, DESKTOP_EXECUTABLE));
 	buildMacIcons(path.join(resourcesApp, 'native/dist'), path.dirname(resourcesApp));
 	updateDesktopInfoPlist(appPath, name, local);
 	pruneGeneratedNoise(appPath);
@@ -662,12 +668,24 @@ function packageDesktopApp(local: boolean): NativeArtifact[] {
 	];
 }
 
-function desktopLaunchCommand(artifact: NativeArtifact | null): [string, string[], string] {
-	if (artifact?.status === 'built' && artifact.path && process.platform === 'darwin') {
-		const executable = path.join(artifact.path, 'Contents/MacOS/Electron');
-		if (existsSync(executable)) return [executable, [], ROOT];
+export function desktopExecutable(appPath: string): string {
+	const executable = path.join(appPath, 'Contents/MacOS', DESKTOP_EXECUTABLE);
+	if (!existsSync(executable)) throw new Error(`DESKTOP_EXECUTABLE_MISSING:${executable}`);
+	return executable;
+}
+
+// Smoke the actual distribution, including extraction, before publishing the ZIP.
+function smokeDesktopArchive(archive: string, appName: string): void {
+	const unpacked = mkdtempSync(path.join(tmpdir(), 'xln-desktop-smoke-'));
+	try {
+		run('ditto', ['-x', '-k', archive, unpacked], ROOT);
+		const app = path.join(unpacked, appName);
+		run('codesign', ['--verify', '--deep', '--strict', app], ROOT);
+		run('xcrun', ['stapler', 'validate', app], ROOT);
+		run(desktopExecutable(app), [], unpacked, { ...process.env, XLN_ELECTRON_SMOKE: '1' });
+	} finally {
+		rmSync(unpacked, { recursive: true, force: true });
 	}
-	return ['bunx', ['electron', 'native/desktop/main.cjs'], ROOT];
 }
 
 // A stale or standalone React build can load the wrong Runtime or request
@@ -703,13 +721,20 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	artifacts.push(...packageArtifacts);
 	console.log('\nDesktop shell ready: native/desktop/main.cjs');
 	if (flags.has('--open') || flags.has('--smoke')) {
-		const appArtifact = packageArtifacts.find(artifact => artifact.kind === 'mac-app' || artifact.kind === 'mac-local-app') || null;
-		if (!appArtifact && process.platform === 'darwin') buildMacIcons(DIST_DIR);
-		const [command, commandArgs, cwd] = desktopLaunchCommand(appArtifact);
-		run(command, commandArgs, cwd, {
-			...process.env,
-			...(flags.has('--smoke') ? { XLN_ELECTRON_SMOKE: '1' } : {}),
-		});
+		const app = packageArtifacts.find(artifact => artifact.kind === (local ? 'mac-local-app' : 'mac-app'))?.path;
+		if ((local || flags.has('--package')) && !app) throw new Error('DESKTOP_APP_MISSING');
+		if (flags.has('--package') && flags.has('--smoke')) {
+			const zip = packageArtifacts.find(artifact => artifact.kind === 'mac-zip')?.path;
+			if (!zip || !app) throw new Error('DESKTOP_ARCHIVE_MISSING');
+			smokeDesktopArchive(zip, path.basename(app));
+		} else {
+			const env = flags.has('--smoke') ? { ...process.env, XLN_ELECTRON_SMOKE: '1' } : process.env;
+			if (app) run(desktopExecutable(app), [], ROOT, env);
+			else {
+				if (process.platform === 'darwin') buildMacIcons(DIST_DIR);
+				run('bunx', ['electron', 'native/desktop/main.cjs'], ROOT, env);
+			}
+		}
 	}
 	if (packageArtifacts.length === 0) {
 		artifacts.push({ target: 'desktop', kind: 'electron-shell', status: 'synced', path: main });

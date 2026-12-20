@@ -86,7 +86,7 @@ export function PaymentTopUp({
 	});
 	if (plan.requiredDeposit === 0n) return null;
 	const meta = getTokenMeta(draft.tokenId);
-	const reserve = availableAt('reserve', wallet, draft.tokenId, account.counterpartyId, []);
+	const reserve = availableAt('reserve', wallet, draft.tokenId, account.counterpartyId, [], 'account');
 	const source = reserve >= plan.requiredDeposit ? 'reserve' : 'external';
 	const openMove = () => {
 		if (quotedAmount === null) return;

@@ -18,6 +18,8 @@ import {
 	approveDepository,
 	approveDepositoryMax,
 	availableAt,
+	reservePreview,
+	reserveWarning,
 	awaitingCounterparty,
 	buildMoveRouteSteps,
 	hasSentBatch,
@@ -131,7 +133,8 @@ export function Move() {
 		externalRecipient: normalizeMoveRecipient(externalRecipient, jurisdictionMode),
 		tokenAddress: externalRow?.tokenAddress ?? '',
 	};
-	const available = availableAt(from, wallet, tokenId, sourceAccountId, external);
+	const preview = reservePreview(wallet);
+	const available = availableAt(from, wallet, tokenId, sourceAccountId, external, to, preview);
 	const credit = accounts
 		.filter(account => from !== 'account' || account.counterpartyId === sourceAccountId)
 		.map(account => ({ id: account.counterpartyId, label: account.label, owed: account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n }))
@@ -161,6 +164,7 @@ export function Move() {
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your Depository batch to be confirmed.' : null)
 		|| (sameDirectRecipient ? 'Same jurisdiction address on both sides' : null)
+		|| (!directTransfer && reserveWarning(preview))
 		|| check('now');
 	const needsAllowance = routeRequiresExplicitExternalAllowance(from, to) && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
 	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
@@ -173,6 +177,7 @@ export function Move() {
 
 	const go = async (mode: MoveMode): Promise<boolean> => {
 		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return false;
+		if (mode === 'now' ? nowIssue : draftIssue) return false;
 		let sent = false;
 		await submit(mode, async () => {
 			if (funding) claimFundingSubmission(fundingKey);
@@ -202,7 +207,7 @@ export function Move() {
 	const accountIdFor = (side: 'from' | 'to'): string =>
 		side === 'from' ? (sourceAccountId || firstAccount) : (intent.targetHubId || firstAccount);
 	const placeAmount = (place: MoveEndpoint, side: 'from' | 'to' = 'from'): bigint =>
-		availableAt(place, wallet, tokenId, place === 'account' ? accountIdFor(side) : '', external);
+		availableAt(place, wallet, tokenId, place === 'account' ? accountIdFor(side) : '', external, side === 'from' ? to : from, preview);
 
 	// Open on a source that holds money: an empty default source is a dead form. A source the user
 	// picked, or one named in the link, is never overridden.

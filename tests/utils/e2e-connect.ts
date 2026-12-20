@@ -1,6 +1,7 @@
 import type { RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import { expect, type Page } from '@playwright/test';
 import { getTokenInfo } from '../../core/account/utils';
+import { requireApiBaseUrl } from './e2e-base-url';
 import { enqueueEntityTxs } from './runtime/e2e-runtime-input';
 
 const DEFAULT_TOKEN_IDS = [1] as const;
@@ -475,8 +476,7 @@ async function getAccountOpenStatus(
 }
 
 async function readRelayDebugEvents(page: Page, last = 20): Promise<unknown> {
-  const origin = new URL(page.url()).origin;
-  const url = new URL('/api/debug/events', origin);
+  const url = new URL('/api/debug/events', requireApiBaseUrl());
   url.searchParams.set('last', String(last));
   const response = await page.request.get(url.toString());
   const body = await response.json().catch(() => ({}));
@@ -493,14 +493,16 @@ async function readHubAccountStatus(
   hubId: string,
   tokenIds: readonly number[],
 ): Promise<HubAccountStatus> {
-  const origin = new URL(page.url()).origin;
-  const url = new URL('/api/hub/account-status', origin);
+  const url = new URL('/api/hub/account-status', requireApiBaseUrl());
   url.searchParams.set('hubEntityId', hubId);
   url.searchParams.set('counterpartyEntityId', userEntityId);
   if (tokenIds.length > 0) {
     url.searchParams.set('tokenIds', tokenIds.join(','));
   }
   const response = await page.request.get(url.toString());
+  if ([401, 403].includes(response.status())) {
+    throw new Error(`HUB_ACCOUNT_STATUS_DENIED status=${response.status()} api=${url.origin}`);
+  }
   const body = await response.json().catch(() => ({}) as HubAccountStatus);
   return {
     ...body,

@@ -185,11 +185,16 @@ const SMOKE_SCENARIOS = [
   'multi-sig',
 ] as const;
 
+const PAYMENT_ROUTES = [
+  'ahb', 'lock-ahb', 'htlc-lazy', 'htlc-4hop', 'htlc-ack-recovery',
+] as const;
+const PAYMENT_SCENARIOS = [...PAYMENT_ROUTES, 'swap', 'settle-rebalance', 'cross-j'] as const;
+
 // Active financial/consensus paths. Visual grid, load stands and the parked
 // company product remain available through the explicit full catalog.
 const CORE_SCENARIOS = [
   'lending-lifecycle', 'lending-before-deadline', 'lending-after-deadline',
-  'ahb', 'lock-ahb', 'htlc-lazy', 'htlc-4hop', 'htlc-ack-recovery',
+  ...PAYMENT_ROUTES,
   'hub-preserved-reserve-refill', 'hub-quiesce-offline-peer', 'swap', 'swap-market', 'multi-sig',
   'settle', 'rebalance', 'settle-rebalance', 'processbatch',
   'dispute-lifecycle', 'bank-default', 'dispute-transformer', 'cross-j',
@@ -197,6 +202,7 @@ const CORE_SCENARIOS = [
 
 export const resolveScenarioSet = (set: string): readonly string[] => {
   if (set === 'smoke') return SMOKE_SCENARIOS;
+  if (set === 'payments') return PAYMENT_SCENARIOS;
   if (set === 'core') return CORE_SCENARIOS;
   if (['all', 'everything', 'full', 'full-catalog'].includes(set)) {
     return SCENARIOS.map(scenario => scenario.id);

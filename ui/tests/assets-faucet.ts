@@ -1,5 +1,8 @@
 import type { Expect, Page, TestInfo } from '@playwright/test';
 import { parseEther, type JsonRpcProvider } from 'ethers';
+import { asTokenId } from '../../core/protocol/units';
+import { wholeUsdToTokenAmount } from '../../core/jurisdiction/machine/config/usd-reference-rate';
+import type { AccountCreditorEvaluation } from '../../core/account/credit-policy/types';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
@@ -31,6 +34,9 @@ const readAssets = (page: Page, symbol: string) =>
     const account = active.accounts.items[0];
     if (!signerId || !account) throw new Error('Assets signer or Account unavailable');
     const counterpartyId = account.state.leftEntity === entityId ? account.state.rightEntity : account.state.leftEntity;
+    const policy = await adapter.read<AccountCreditorEvaluation>(`entity/${entityId}/account-credit-policy`, {
+      accountId: counterpartyId,
+    });
     const xln = await debug.xln();
     const chain = xln.getEntityJAdapter(env, entityId, signerId);
     if (!chain) throw new Error('Assets chain adapter unavailable');
@@ -59,6 +65,11 @@ const readAssets = (page: Page, symbol: string) =>
       throw new Error('Assets raw balance unavailable');
     return {
       signerId,
+      counterpartyId,
+      usdLimit: policy.usdCreditLimitMinor?.toString(),
+      usedUsd: policy.usdUsedMinor?.toString(),
+      feeBps: policy.maxRebalanceFeeBps,
+      available: policy.tokens.find(row => row.tokenId === tokenId)?.availableReceiveMinor?.toString() ?? '0',
       external: balance.toString(),
       tokenId,
       decimals: token.decimals,
@@ -67,7 +78,6 @@ const readAssets = (page: Page, symbol: string) =>
       reserve: (active.core.reserves.get(tokenId) ?? 0n).toString(),
       owned: derived ? (derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit).toString() : '0',
       credit: capacity.peerCreditLimit.toString(),
-      expectedOpeningCredit: xln.wholeUsdToTokenAmount(xln.asTokenId(tokenId), 50_000n).toString(),
       capacity: capacity.inCapacity.toString(),
       pending: Boolean(account.pendingFrame),
       mempool: account.mempoolCount,
@@ -148,9 +158,10 @@ export async function exerciseAssetFaucets(
   expect(initial.external).toBe('0');
   expect(initial.reserve).toBe('0');
   expect(initial.owned).toBe('0');
-  // A hub Account opens with the default 50,000-USD multi-asset line on every
-  // catalog asset; a receipt exceeding that ceiling requires explicit user consent.
-  expect(initial.credit).toBe(initial.expectedOpeningCredit);
+  // The individual token lines share a single 50,000 USD ceiling.
+  expect(initial.credit).toBe(wholeUsdToTokenAmount(asTokenId(initial.tokenId), 50_000n).toString());
+  expect(initial.usdLimit).toBe('50000000000');
+  expect(initial.feeBps).toBe(0);
   const coversFaucet = BigInt(initial.credit) >= amount;
   expect(initial.capacity).toBe(initial.credit);
   await expect(page.getByTestId('faucet-amount')).toHaveValue('100');
@@ -222,6 +233,33 @@ export async function exerciseAssetFaucets(
   expect(ready.credit).toBe(coversFaucet ? initial.credit : ((amount * 11n) / 10n).toString());
   expect(ready.owned).toBe('0');
   expect(requests.offchain).toEqual([]);
+  if (symbol === 'WETH') {
+    // The spectrum extended the WETH line to 110, but cannot raise the shared ceiling.
+    // Authorize the 100 WETH receipt at real market prices in this disposable wallet.
+    expect(ready.usdLimit).toBe(initial.usdLimit);
+    expect(BigInt(ready.available)).toBeLessThan(amount);
+    await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.locator(`[data-testid="account-row"][data-counterparty-id="${ready.counterpartyId}"]`).click();
+    const edit = page.getByTestId('account-credit-limit');
+    const form = page.getByTestId('account-credit-form');
+    await edit.click();
+    await expect(form.getByLabel('Account limit in USD')).toHaveValue('50000');
+    await expect(form.getByLabel('Fee below percent')).toHaveValue('0');
+    await form.getByLabel('Account limit in USD').fill('300000');
+    await form.getByRole('button', { name: 'Save limits' }).click();
+    await expect(form).toHaveCount(0);
+    await expect.poll(async () => (await readAssets(page, symbol)).usdLimit).toBe('300000000000');
+    await edit.click();
+    await form.getByRole('button', { name: 'Reapply limits & refresh quotes' }).click();
+    await expect(form).toHaveCount(0, { timeout: 15_000 });
+    await expect.poll(async () => BigInt((await readAssets(page, symbol)).available), { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(amount);
+    await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.getByTestId('home-add-money').click();
+    await page.getByTestId('add-money-onchain').click();
+    await page.getByTestId('faucets').getByRole('button', { name: symbol, exact: true }).click();
+    await expect(page.getByTestId('faucet-amount')).toHaveValue('100');
+  }
   await clickFaucet(page, 'offchain', expect);
   await expect
     .poll(
@@ -236,6 +274,12 @@ export async function exerciseAssetFaucets(
   expect(funded.external).toBe(amount.toString());
   expect(funded.reserve).toBe(amount.toString());
   expect(funded.credit).toBe(ready.credit);
+  expect(funded.feeBps).toBe(0);
+  if (symbol === 'WETH') {
+    expect(funded.usdLimit).toBe('300000000000');
+    expect(BigInt(funded.usedUsd ?? '0')).toBeGreaterThan(50_000_000_000n);
+    expect(BigInt(funded.usedUsd ?? '0')).toBeLessThanOrEqual(300_000_000_000n);
+  }
   for (const balance of ['faucet-account-balance', 'faucet-reserve-balance']) {
     await expect(page.getByTestId(balance)).toBeVisible();
     await expect(page.getByTestId(balance)).toHaveText(`100.00 ${symbol}`);

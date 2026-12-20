@@ -3,7 +3,7 @@ import { asTokenId, type TokenId } from '../../protocol/units';
  * Cross-j P2P node — one Runtime per process.
  *
  *   --role hubs  : HubSrc + HubTgt, deploys both stacks, hosts the relay
- *   --role users : MM + MMt, attaches to published stacks, submits the swap
+ *   --role users : two user pairs, attaches to published stacks, submits the swap
  *
  * Topology: users share Runtime A, hubs share Runtime B, A ≠ B.
  *
@@ -12,7 +12,8 @@ import { asTokenId, type TokenId } from '../../protocol/units';
  *   2. CREDIT_READY   — hub→MM credit committed, limits verified, idle
  *   3. ORDERS         — MM prepareCrossJurisdictionSwap only after (2)
  *   4. ORDERBOOK      — resting route + same-j offer + cross-j book + pulls
- *   5. SETTLED        — clear/cancel complete
+ *   5. CANCELLED      — unfilled order released on both stacks
+ *   6. SETTLED       — distinct maker and taker fully exchange both assets
  */
 
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
@@ -61,7 +62,7 @@ import {
   assertAccountsOpenPhase,
   assertCreditReadyPhase,
   assertCrossJOrderbooksReady,
-  assertCrossJSettled,
+  crossJOutcomeReady,
   defaultCrossJCreditPairs,
 } from './phase-assert';
 
@@ -77,6 +78,8 @@ const sourceRpc = readCliOption(args, '--source-rpc', '');
 const targetRpc = readCliOption(args, '--target-rpc', '');
 const stacksJson = readCliOption(args, '--stacks', '');
 const orderId = readCliOption(args, '--order-id', 'cross-j-scenario-1');
+const makerId = orderId + '-maker';
+const takerId = orderId + '-taker';
 const barrierDir = readCliOption(args, '--barrier-dir', '');
 
 const USDC = asTokenId(1);
@@ -433,7 +436,7 @@ const runHubs = async (): Promise<void> => {
   await waitUntil('hub-accounts', () => {
     const src = findReplica(env, hubSrc.id);
     const tgt = findReplica(env, hubTgt.id);
-    return src.state.accounts.size >= 1 && tgt.state.accounts.size >= 1;
+    return src.state.accounts.size >= 2 && tgt.state.accounts.size >= 2;
   }, env);
   await waitUntil('hub-accounts-stable', () => {
     for (const hub of [hubSrc, hubTgt]) {
@@ -443,24 +446,13 @@ const runHubs = async (): Promise<void> => {
     }
     return true;
   }, env);
-  // Pairs resolved after accounts exist. Fail loud if a hub has ≠1 account —
-  // keys()[0] would silently credit/assert the wrong counterparty.
-  const requireSingleHubCounterparty = (hub: Party): string => {
-    const keys = [...findReplica(env, hub.id).state.accounts.keys()];
-    if (keys.length !== 1) {
-      throw new Error(`CROSS_J_HUB_ACCOUNT_COUNT_UNEXPECTED:${hub.name}:${keys.length}`);
-    }
-    return keys[0]!;
+  const hubPairs = (): ReturnType<typeof defaultCrossJCreditPairs> => {
+    const src = [...findReplica(env, hubSrc.id).state.accounts.keys()];
+    const tgt = [...findReplica(env, hubTgt.id).state.accounts.keys()];
+    if (src.length !== 2 || tgt.length !== 2) throw new Error('CROSS_J_HUB_ACCOUNT_COUNT_UNEXPECTED');
+    // Credit checks apply to each account independently, regardless of opening order.
+    return src.flatMap((user, i) => defaultCrossJCreditPairs(hubSrc.id, user, hubTgt.id, tgt[i]!, USDC, WETH));
   };
-  const hubPairs = (): ReturnType<typeof defaultCrossJCreditPairs> =>
-    defaultCrossJCreditPairs(
-      hubSrc.id,
-      requireSingleHubCounterparty(hubSrc),
-      hubTgt.id,
-      requireSingleHubCounterparty(hubTgt),
-      USDC,
-      WETH,
-    );
   assertAccountsOpenPhase(env, hubPairs(), 'hubs');
   phase('ACCOUNTS_OPEN', 'role=hubs');
 
@@ -567,7 +559,8 @@ const runHubs = async (): Promise<void> => {
   phase('ORDERBOOK', `orderId=${orderId}`);
   console.log(`CROSS_J_HUB_ACCOUNT_DIAG orderId=${orderId} orderbook=ok`);
 
-  // ── PHASE 5: clear → settled ───────────────────────────────────────
+  // ── PHASE 5: pure cancellation ───────────────────────────────────────
+  await waitForBarrier('cancel-ready', env);
   console.log(`CROSS_J_CLEAR_SUBMIT orderId=${orderId}`);
   await processRuntime(env, [{
     entityId: hubSrc.id,
@@ -577,19 +570,24 @@ const runHubs = async (): Promise<void> => {
       data: { orderId, cancelRemainder: true },
     }],
   }]);
-  let lastLogged = '';
-  await waitUntil('hub-settled', () => {
-    const status = findReplica(env, hubSrc.id).state.crossJurisdictionSwaps?.get(orderId)?.status;
-    const stamp = status ?? 'ABSENT';
-    if (stamp !== lastLogged) {
-      console.log(`CROSS_J_CLEAR_STATUS orderId=${orderId} status=${stamp}`);
-      lastLogged = stamp;
-    }
-    return status === 'settled' || status === 'cancelled';
+  const outcome = (id: string, expected: 'cancelled' | 'settled', reverse = false) =>
+    crossJOutcomeReady(env, id, 'hubs', reverse ? hubTgt.id : hubSrc.id,
+      reverse ? hubSrc.id : hubTgt.id, expected, reverse);
+  await waitUntil('hub-cancelled', () => outcome(orderId, 'cancelled'), env, 180_000);
+  phase('CANCELLED', 'role=hubs');
+  await waitForBarrier('cancelled', env);
+  await waitUntil('maker-resting', () => {
+    const state = findReplica(env, hubSrc.id).state;
+    const maker = state.crossJurisdictionSwaps?.get(makerId);
+    const target = findReplica(env, hubTgt.id).state.crossJurisdictionSwaps?.get(makerId);
+    return !!maker && maker.status === 'resting' && target?.status === 'resting' &&
+      hasCrossJurisdictionBookOrder(state, maker);
   }, env, 180_000);
-  assertCrossJSettled(env, orderId, hubSrc.id);
-  phase('SETTLED', `orderId=${orderId}`);
-  console.log(`CROSS_J_SETTLED orderId=${orderId}`);
+  assertCrossJOrderbooksReady(env, makerId, hubSrc.id, hubTgt.id);
+  phase('MAKER_RESTING');
+  await waitUntil('hub-fully-paid', () =>
+    outcome(makerId, 'settled') && outcome(takerId, 'settled', true), env, 180_000);
+  phase('SETTLED', 'role=hubs');
   for (let i = 0; i < 40; i++) {
     await processRuntime(env);
     await sleep(100);
@@ -618,6 +616,11 @@ const runUsers = async (): Promise<void> => {
 
   const mm = await createEntity(env, 'mm', 'MM', jurisdictionFromStack(source), { x: -40, y: 0, z: 0 });
   const mmt = await createEntity(env, 'mmt', 'MMt', jurisdictionFromStack(target), { x: 40, y: 0, z: 0 });
+  const seller = await createEntity(env, 'seller', 'Seller', jurisdictionFromStack(target), { x: 50, y: 0, z: 0 });
+  const recipient = await createEntity(env, 'recipient', 'Recipient', jurisdictionFromStack(source), { x: -50, y: 0, z: 0 });
+  const accounts = [
+    [mm, hubSrc, USDC], [mmt, hubTgt, WETH], [seller, hubTgt, WETH], [recipient, hubSrc, USDC],
+  ] as const;
   await fund(sourceAdapter, mm.id, USDC, usd(USDC, 2_000_000));
   await fund(targetAdapter, mmt.id, WETH, usd(WETH, 2_000_000));
   await processRuntime(env);
@@ -625,7 +628,7 @@ const runUsers = async (): Promise<void> => {
   const p2p = startP2P(env, {
     relayUrls: [relayUrl],
     seedRuntimeIds: [seedRuntimeId],
-    advertiseEntityIds: [mm.id, mmt.id],
+    advertiseEntityIds: accounts.map(([user]) => user.id),
   });
   if (!p2p) throw new Error('CROSS_J_P2P_START_FAILED:users');
   console.log(`P2P_NODE_READY role=users runtimeId=${env.runtimeId}`);
@@ -636,44 +639,30 @@ const runUsers = async (): Promise<void> => {
 
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
-    entityInputs: [
-      {
-        entityId: mm.id,
-        signerId: mm.signer,
-        entityTxs: [{
-          type: 'openAccount',
-          data: {
-            targetEntityId: hubSrc.id,
-            disputeConfig: defaultAccountDisputeConfigForParties(mm.id, false, hubSrc.id, true),
-            tokenId: USDC,
-            creditAmount: usd(USDC, 100_000),
-          },
-        }],
-      },
-      {
-        entityId: mmt.id,
-        signerId: mmt.signer,
-        entityTxs: [{
-          type: 'openAccount',
-          data: {
-            targetEntityId: hubTgt.id,
-            disputeConfig: defaultAccountDisputeConfigForParties(mmt.id, false, hubTgt.id, true),
-            tokenId: WETH,
-            creditAmount: usd(WETH, 100_000),
-          },
-        }],
-      },
-    ],
+    entityInputs: accounts.map(([user, hub, tokenId]) => ({
+      entityId: user.id,
+      signerId: user.signer,
+      entityTxs: [{
+        type: 'openAccount' as const,
+        data: {
+          targetEntityId: hub.id,
+          disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, hub.id, true),
+          tokenId,
+          creditAmount: usd(tokenId, 100_000),
+        },
+      }],
+    })),
   });
   await processRuntime(env);
 
-  const userPairs = () => defaultCrossJCreditPairs(hubSrc.id, mm.id, hubTgt.id, mmt.id, USDC, WETH);
-
-  await waitUntil('user-accounts-open', () => {
-    const mmAcc = getAccount(findReplica(env, mm.id), hubSrc.id);
-    const mmtAcc = getAccount(findReplica(env, mmt.id), hubTgt.id);
-    return Boolean(mmAcc && mmtAcc && accountFrameSettled(mmAcc, 1) && accountFrameSettled(mmtAcc, 1));
-  }, env);
+  const userPairs = () => [
+    ...defaultCrossJCreditPairs(hubSrc.id, mm.id, hubTgt.id, mmt.id, USDC, WETH),
+    ...defaultCrossJCreditPairs(hubSrc.id, recipient.id, hubTgt.id, seller.id, USDC, WETH),
+  ];
+  await waitUntil('user-accounts-open', () => accounts.every(([user, hub]) => {
+    const account = getAccount(findReplica(env, user.id), hub.id);
+    return !!account && accountFrameSettled(account, 1);
+  }), env);
   assertAccountsOpenPhase(env, userPairs(), 'users');
   phase('ACCOUNTS_OPEN', 'role=users');
 
@@ -683,7 +672,7 @@ const runUsers = async (): Promise<void> => {
   let userCreditLogs = 0;
   await waitUntil('user-hub-credit-ready', () => {
     userCreditLogs += 1;
-    for (const [user, hub, tokenId] of [[mm, hubSrc, USDC], [mmt, hubTgt, WETH]] as const) {
+    for (const [user, hub, tokenId] of accounts) {
       const account = getAccount(findReplica(env, user.id), hub.id);
       const settled = Boolean(account && accountFrameSettled(account, 2));
       const credit = account ? creditView(account, tokenId) : null;
@@ -712,42 +701,37 @@ const runUsers = async (): Promise<void> => {
 
   // ── PHASE 3: only now may MM set the cross-j order ─────────────────
   phase('ORDERS', `orderId=${orderId}`);
-  const { route } = buildCrossJurisdictionSwapSubmission(env, {
-    orderId,
-    sourceUserEntityId: mm.id,
-    sourceHubEntityId: hubSrc.id,
-    targetHubEntityId: hubTgt.id,
-    targetUserEntityId: mmt.id,
-    sourceTokenId: USDC,
-    // Each leg carries $1,000 at its committed reference rate. Applying
-    // WETH precision to USDC would fabricate a $10^15 source order.
-    sourceAmount: usd(USDC, 1_000),
-    targetTokenId: WETH,
-    targetAmount: usd(WETH, 1_000),
-    sourceUserSignerId: mm.signer,
-    sourceHubSignerId: hubSrc.signer,
-    targetHubSignerId: hubTgt.signer,
-    targetUserSignerId: mmt.signer,
-  });
-
-  enqueueRuntimeInput(env, {
-    runtimeTxs: [],
-    entityInputs: [
-      {
-        entityId: mmt.id,
-        signerId: mmt.signer,
-        entityTxs: [{ type: 'prepareCrossJurisdictionSwap', data: { route } }],
-      },
-      {
-        entityId: mm.id,
-        signerId: mm.signer,
-        entityTxs: [{ type: 'prepareCrossJurisdictionSwap', data: { route } }],
-      },
-    ],
-  });
-  await processRuntime(env);
-  console.log(`CROSS_J_INTENT_SUBMITTED orderId=${orderId}`);
-
+  const submit = async (id: string, reverse = false) => {
+    const [from, srcHub, dstHub, to, sourceTokenId, targetTokenId] = reverse
+      ? [seller, hubTgt, hubSrc, recipient, WETH, USDC] as const
+      : [mm, hubSrc, hubTgt, mmt, USDC, WETH] as const;
+    const { route } = buildCrossJurisdictionSwapSubmission(env, {
+      orderId: id,
+      sourceUserEntityId: from.id,
+      sourceHubEntityId: srcHub.id,
+      targetHubEntityId: dstHub.id,
+      targetUserEntityId: to.id,
+      sourceTokenId,
+      sourceAmount: usd(sourceTokenId, 1_000),
+      targetTokenId,
+      targetAmount: usd(targetTokenId, 1_000),
+      sourceUserSignerId: from.signer,
+      sourceHubSignerId: srcHub.signer,
+      targetHubSignerId: dstHub.signer,
+      targetUserSignerId: to.signer,
+    });
+    enqueueRuntimeInput(env, {
+      runtimeTxs: [],
+      entityInputs: [to, from].map(user => ({
+        entityId: user.id,
+        signerId: user.signer,
+        entityTxs: [{ type: 'prepareCrossJurisdictionSwap' as const, data: { route } }],
+      })),
+    });
+    await processRuntime(env);
+    console.log(`CROSS_J_INTENT_SUBMITTED orderId=${id}`);
+  };
+  await submit(orderId);
   await waitUntil('user-auth', () => {
     const mmAuth = findReplica(env, mm.id).state.crossJurisdictionAuthorizations?.has(orderId);
     const mmtAuth = findReplica(env, mmt.id).state.crossJurisdictionAuthorizations?.has(orderId);
@@ -756,24 +740,26 @@ const runUsers = async (): Promise<void> => {
 
   // Observe Account-level materialization (pull/offer), not only Entity route metadata.
   await waitUntil('user-source-pull', () => {
-    const mmR = findReplica(env, mm.id);
-    const account = [...mmR.state.accounts.values()].find(a =>
-      [...(a.state.pulls?.keys() ?? [])].length > 0 ||
-      [...(a.state.swapOffers?.keys() ?? [])].includes(orderId),
-    );
-    if (account) {
-      console.log(
-        `CROSS_J_USER_ACCOUNT_DIAG orderId=${orderId} ` +
-        `pulls=${account.state.pulls?.size ?? 0} offers=${account.state.swapOffers?.size ?? 0}`,
-      );
-      return true;
-    }
-    return false;
+    const src = getAccount(findReplica(env, mm.id), hubSrc.id);
+    const tgt = getAccount(findReplica(env, mmt.id), hubTgt.id);
+    const route = src?.state.swapOffers.get(orderId)?.crossJurisdiction;
+    return !!route?.sourcePull && !!route.targetPull &&
+      src?.state.pulls?.has(route.sourcePull.pullId) === true &&
+      tgt?.state.pulls?.has(route.targetPull.pullId) === true;
   }, env, 60_000);
 
-  console.log(`CROSS_J_USERS_DONE orderId=${orderId}`);
-  // Stay alive until the orchestrator SIGTERM — hub clear/cancel needs the
-  // user Runtime for Account ACKs on both bilateral legs.
+  phase('USER_PULLS');
+  await waitUntil('user-cancelled', () =>
+    crossJOutcomeReady(env, orderId, 'users', mm.id, mmt.id, 'cancelled'), env, 180_000);
+  phase('CANCELLED', 'role=users');
+  await waitForBarrier('cancelled', env);
+  await submit(makerId);
+  await waitForBarrier('maker-resting', env);
+  await submit(takerId, true);
+  await waitUntil('user-fully-paid', () =>
+    crossJOutcomeReady(env, makerId, 'users', mm.id, mmt.id, 'settled') &&
+    crossJOutcomeReady(env, takerId, 'users', seller.id, recipient.id, 'settled', true), env, 180_000);
+  phase('SETTLED', 'role=users');
   while (true) {
     await processRuntime(env);
     await sleep(100);

@@ -42,7 +42,7 @@ test(
     for (const row of before) expect(row).toMatchObject({ weth: '0', items: [] });
     const expected = [...before];
     for (const [index, hub] of hubs.entries()) {
-      const fill = await executeBookFill(page, info, identity.entityId, hub.id, 'ask', 0, hub.name);
+      const fill = await executeBookFill(page, info, identity.entityId, hub.id, 'ask', hub.name);
       expect(fill.debit).toBeGreaterThan(0n);
       expect(fill.received).toBeGreaterThan(0n);
       expect(fill.orders.items).toHaveLength(1);

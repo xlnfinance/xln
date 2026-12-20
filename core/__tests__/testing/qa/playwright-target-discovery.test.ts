@@ -27,7 +27,10 @@ test('isolated discovery includes every evaluated faucet and routed Move case ex
     'move routed paths on isolated runtimes: round-trips',
   ]);
   expect(targets.every(target => target.target === moveSpec)).toBe(true);
-  expect(targets.every(target => !target.requireMarketMaker && !target.requireCustody)).toBe(true);
+  expect(targets.filter(target => target.requireMarketMaker).map(target => target.title)).toEqual([
+    'asset faucet exposes correct modes and funds WETH',
+  ]);
+  expect(targets.some(target => target.requireCustody)).toBe(false);
 }, 30_000);
 
 test('an exact parameterized target retains its evaluated title and rejects an unknown case', async () => {

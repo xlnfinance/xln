@@ -46,8 +46,10 @@ test('Gate ends failed discovery, shows the actual error and offers a retry', as
     await page.getByRole('alert').filter({ hasText: 'HTTP 503' }).waitFor({ timeout: 10_000 });
     expect(await page.getByTestId('gate-stack').getAttribute('data-state')).toBe('error');
     expect(await page.getByTestId('gate-stack').textContent()).not.toContain('Looking for');
-    // The real app mounts under React StrictMode, which probes twice in development.
-    expect(requests).toBeGreaterThanOrEqual(1);
+    expect(await page.getByRole('alert').count()).toBe(1);
+    expect(await page.getByText('Network discovery failed.').count()).toBe(0);
+    // StrictMode reuses the first probe so a retired deployment is cleared just once.
+    expect(requests).toBe(1);
     const initialRequests = requests;
     status = 502;
     await page.getByRole('button', { name: 'Retry', exact: true }).click();

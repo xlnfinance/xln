@@ -1,6 +1,8 @@
+import { countBatchOps, projectPendingBatchReserves } from '@xln/frontend/lib/components/Entity/move/pending-batch';
+import { reserveMoveMax } from '@xln/frontend/lib/components/Entity/move/move-balance';
 import { concat, dataSlice, encodeBase58, isAddress, MaxUint256, sha256 } from 'ethers';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
-import { isTronChainId, type EntityTx, type JBatch, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
+import { isTronChainId, type EntityTx, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
 	buildBroadcastTx,
 	buildExternalToReserveTx,
@@ -52,46 +54,43 @@ export type MoveIntent = {
 
 export type ExternalTokenRow = { tokenAddress: string; tokenId: number; balance: bigint; allowance: bigint | null };
 
-/** Reserve movement already queued in the draft batch, so "available" never double-spends. */
-export function draftReserveDelta(entityId: string, batch: JBatch | null | undefined, tokenId: number): bigint {
-	if (!batch) return 0n;
-	const self = normalizeId(entityId);
-	let delta = 0n;
-	for (const op of batch.externalTokenToReserve ?? []) {
-		if ((op.entity ? normalizeId(op.entity) : self) === self && op.internalTokenId === tokenId) delta += op.amount;
-	}
-	for (const op of batch.collateralToReserve ?? []) if (op.tokenId === tokenId) delta += op.amount;
-	for (const settlement of batch.settlements ?? []) {
-		for (const diff of settlement.diffs ?? []) {
-			if (diff.tokenId !== tokenId) continue;
-			if (normalizeId(settlement.leftEntity) === self) delta += diff.leftDiff;
-			else if (normalizeId(settlement.rightEntity) === self) delta += diff.rightDiff;
-		}
-	}
-	for (const op of batch.reserveToReserve ?? []) {
-		if (op.tokenId !== tokenId) continue;
-		delta -= op.amount;
-		if (normalizeId(op.receivingEntity) === self) delta += op.amount;
-	}
-	for (const op of batch.reserveToExternalToken ?? []) if (op.tokenId === tokenId) delta -= op.amount;
-	for (const op of batch.reserveToCollateral ?? []) {
-		if (op.tokenId !== tokenId) continue;
-		for (const pair of op.pairs ?? []) delta -= pair.amount;
-	}
-	return delta;
+export function reservePreview(wallet: Pick<WalletView, 'entityId' | 'frame'>) {
+	const core = wallet.frame?.activeEntity?.core;
+	if (!core?.reserves || !core.debtTotals?.outgoing) return null;
+	return projectPendingBatchReserves({
+		entityId: wallet.entityId,
+		batch: core.jBatchState?.batch,
+		onchainReserves: core.reserves,
+		openDebtByToken: new Map(core.debtTotals.outgoing),
+		outDebtsByToken: core.outDebtsByToken,
+	});
+}
+
+export function reserveWarning(preview: ReturnType<typeof reservePreview>): string | null {
+	if (!preview) return 'Waiting for account data.';
+	if (!preview.issue) return null;
+	return preview.issue.unresolvedDebtIndex !== undefined
+		? 'Cannot verify the debt release. Refresh the debt list before signing.'
+		: 'This batch exceeds the available reserve. Review the draft before signing.';
 }
 
 /** What can leave each place right now, for one token. */
-export function availableAt(place: MoveEndpoint, wallet: Pick<WalletView, 'entityId' | 'frame' | 'accounts'>, tokenId: number, sourceAccountId: string, external: ExternalTokenRow[]): bigint {
+export function availableAt(
+	place: MoveEndpoint,
+	wallet: Pick<WalletView, 'entityId' | 'frame' | 'accounts'>,
+	tokenId: number,
+	sourceAccountId: string,
+	external: ExternalTokenRow[],
+	to: MoveEndpoint,
+	preview = reservePreview(wallet),
+): bigint {
 	const core = wallet.frame?.activeEntity?.core;
 	switch (place) {
 		case 'external':
 			return external.find(row => row.tokenId === tokenId)?.balance ?? 0n;
 		case 'reserve': {
-			const reserve = (core?.reserves?.get(tokenId) ?? 0n) + draftReserveDelta(wallet.entityId, core?.jBatchState?.batch, tokenId);
-			// Detail rows are bounded; the runtime totals include every outstanding debt.
-			const debt = core?.debtTotals.outgoing.get(tokenId) ?? 0n;
-			return reserve > debt ? reserve - debt : 0n;
+			if (!core || !preview) return 0n;
+			return reserveMoveMax({ to, reservePreview: preview, reserveBalance: id => core.reserves.get(id) ?? 0n }, tokenId);
 		}
 		case 'account': {
 			const account = wallet.accounts.find(entry => entry.counterpartyId === normalizeId(sourceAccountId));
@@ -109,23 +108,6 @@ export function awaitingCounterparty(frame: RuntimeAdapterViewFrame | null): boo
 export function hasSentBatch(frame: RuntimeAdapterViewFrame | null): boolean {
 	const sent = frame?.activeEntity?.core?.jBatchState?.sentBatch?.batch;
 	return Boolean(sent && countBatchOps(sent) > 0);
-}
-
-export function countBatchOps(batch: JBatch | null | undefined): number {
-	if (!batch) return 0;
-	return (
-		(batch.reserveToCollateral?.length || 0) +
-		(batch.collateralToReserve?.length || 0) +
-		(batch.settlements?.length || 0) +
-		(batch.reserveToReserve?.length || 0) +
-		(batch.disputeStarts?.length || 0) +
-		(batch.counterDisputes?.length || 0) +
-		(batch.disputeFinalizations?.length || 0) +
-		(batch.externalTokenToReserve?.length || 0) +
-		(batch.reserveToExternalToken?.length || 0) +
-		(batch.revealSecrets?.length || 0) +
-		(batch.hashLadderRegistrations?.length || 0)
-	);
 }
 
 export type MoveMode = 'draft' | 'now';

@@ -1,4 +1,3 @@
-import { formatLimit } from '../../../ui/src/runtime/format';
 /**
  * E2E: Alice and Bob run in separate browser contexts on the same origin, connect to one hub,
  * exchange HTLC payments in both directions, validate persisted HTLC receipts, reject overspend,
@@ -716,8 +715,8 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
           toDisplayed(reverseAmount),
           'alice reverse receive',
         );
-        // Rendered capacities floor to two decimals (formatLimit) so send limits never overstate spendable balance; fee/debit authority uses exact base units above.
-        expect(bobAfterReverse).toBe(Number(formatLimit(reverseSpend.latest, USDC_DECIMALS).replaceAll(',', '')));
+        // The asset ruler shows all six USDC decimals, including the routing fee.
+        expect(bobAfterReverse).toBe(toDisplayed(reverseSpend.latest));
         console.log('[E2E] exact debits', {
           forward: forwardSpend.spent.toString(),
           reverse: reverseSpend.spent.toString(),
