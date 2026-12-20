@@ -1124,7 +1124,9 @@ impl AccountConsensus {
         let mut evicted = Vec::new();
         let mut restored = Vec::new();
         for tx in pending.frame.txs {
-            if super::incoming::deadline::is_credit_refusable(&tx) {
+            if super::incoming::deadline::is_credit_refusable(&tx)
+                || matches!(tx, AccountTx::RequestCollateral { .. })
+            {
                 evicted.push(tx);
             } else {
                 let duplicate = is_deduplicated_on_restore(&tx)

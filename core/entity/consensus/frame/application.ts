@@ -109,7 +109,10 @@ import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
 import { entityLog } from '../entity-log';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
 import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/account-cross-j-followups';
-import { isSelfBoardAuthorityTransitionFrame } from '../proposal/policy';
+import {
+  findCounterpartyCreditPolicyConflict,
+  isSelfBoardAuthorityTransitionFrame,
+} from '../proposal/policy';
 import { getBoardHandoverFrameConfig } from '../authority/board-handover';
 import { admitOrderbookAccountTxBatch } from '../account/orderbook-account-admission';
 import { scheduleChangedAccountBoardHankoRefreshes } from '../../scheduler/board-hanko-refresh-hook';
@@ -201,6 +204,7 @@ const applyAtomicCommandTxs = async (
   txs: EntityTx[],
 ): Promise<EntityState> => {
   const bookCheckpoint = context.bookIntents.checkpoint();
+  const authorityCheckpoint = context.env.accountAuthorityEntityStage?.checkpoint?.();
   if (txs.length > 1 || txs.some(tx => tx.type === 'propose' || tx.type === 'vote')) {
     return applyStagedEntityTxsAtomically(context, state, txs, {
       authorizedCommand: true,
@@ -217,6 +221,7 @@ const applyAtomicCommandTxs = async (
     });
   } catch (error) {
     context.bookIntents.rollbackTo(bookCheckpoint);
+    if (authorityCheckpoint) context.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
     throw error;
   }
 };
@@ -231,6 +236,7 @@ const applyStagedEntityTxsAtomically = async (
   >,
 ): Promise<EntityState> => {
   const bookCheckpoint = context.bookIntents.checkpoint();
+  const authorityCheckpoint = context.env.accountAuthorityEntityStage?.checkpoint?.();
   const stagedState = createEntityFrameCandidateState(state);
   const stagedContext: ApplyEntityTxsInOrderContext = {
     ...createStagedContinuationContext(context, stagedState, txs),
@@ -242,6 +248,7 @@ const applyStagedEntityTxsAtomically = async (
     return applied;
   } catch (error) {
     context.bookIntents.rollbackTo(bookCheckpoint);
+    if (authorityCheckpoint) context.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
     throw error;
   }
 };
@@ -553,6 +560,7 @@ const materializeSettlementContinuation = async (
   const stagedState = createEntityFrameCandidateState(state);
   const stagedContext = createStagedContinuationContext(context, stagedState, disposition.txs);
   const bookCheckpoint = stagedContext.bookIntents.checkpoint();
+  const authorityCheckpoint = stagedContext.env.accountAuthorityEntityStage?.checkpoint?.();
   let draftState = stagedState;
   try {
     for (const entityTx of disposition.txs) {
@@ -577,6 +585,7 @@ const materializeSettlementContinuation = async (
         // Stale signatures or deferred dependent action: abort the whole
         // continuation without publishing a partial batch or erasing the intent.
         stagedContext.bookIntents.rollbackTo(bookCheckpoint);
+        if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
         return state;
       }
       draftState = result.newState;
@@ -587,6 +596,7 @@ const materializeSettlementContinuation = async (
     }
   } catch (error) {
     stagedContext.bookIntents.rollbackTo(bookCheckpoint);
+    if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
     throw error;
   }
   commitStagedContinuationEffects(context, stagedContext);
@@ -1408,6 +1418,9 @@ export const getEntityFrameShapeError = (
   getScheduledWakeFrameOrderError(entityTxs) ??
   (entityTxs.some(entityTxContainsCrossJSetup) && entityTxs.some(entityTxContainsAccountTransition)
     ? 'CROSS_J_SETUP_ACCOUNT_TRANSITION_MIXED'
+    : null) ??
+  (findCounterpartyCreditPolicyConflict(entityState, entityTxs)
+    ? 'COUNTERPARTY_CREDIT_POLICY_ACCOUNT_INPUT_MIXED'
     : null) ??
   getTopLevelEntityTxError(entityTxs);
 

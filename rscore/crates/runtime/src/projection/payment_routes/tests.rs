@@ -158,3 +158,31 @@ fn reverse_pruning_checks_outgoing_capacity_before_adding_forwarding_fee() {
         vec![BigInt::from(101), BigInt::from(100), BigInt::from(100)]
     );
 }
+
+#[test]
+fn reverse_search_exhaustion_preserves_reachable_route_via_frontier_floor() {
+    let make_edge = |from: &str, to: &str, capacity: u64, base: u64| Edge {
+        from: from.into(),
+        to: to.into(),
+        capacity: BigInt::from(capacity),
+        base: BigInt::from(base),
+        ppm: 0,
+        to_is_hub: true,
+    };
+    let mut edges = Vec::with_capacity(16_402);
+    for i in 0..16_400 {
+        edges.push(Edge {
+            from: format!("l-{i:05}"),
+            to: "t".to_owned(),
+            capacity: BigInt::from(1_000),
+            base: BigInt::from(0),
+            ppm: 0,
+            to_is_hub: true,
+        });
+    }
+    edges.push(make_edge("z_hub", "t", 1_000, 0));
+    edges.push(make_edge("s", "z_hub", 1_000, 0));
+    let routes = search(&edges, "s", "t", &BigInt::from(100), None).unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].path, vec!["s", "z_hub", "t"]);
+}

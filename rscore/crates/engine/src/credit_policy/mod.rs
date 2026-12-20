@@ -120,6 +120,35 @@ impl CreditorContext {
             }
         }
         let limit = self.policy.usd_limit_minor.as_ref()?;
+        // Portfolio-wide USD reduceOnly: if the pre-transition portfolio cannot
+        // be priced or already exceeded the USD ceiling, block debt growth on
+        // every token (prevents clearing stale/over-cap debt while adding new debt).
+        let mut before_used = BigInt::ZERO;
+        for (&(token, _), (debt, _, _)) in before
+            .iter()
+            .filter(|((_, left), (debt, _, _))| *left == debtor_left && *debt > BigInt::ZERO)
+        {
+            match self.market.usd_minor(
+                token.into(),
+                debt,
+                debtor,
+                self.timestamp,
+                self.policy.max_quote_age_ms,
+            ) {
+                Ok(cost) => before_used += cost,
+                Err(error) => {
+                    return Some(format!(
+                        "ACCOUNT_CREDIT_POLICY_QUOTE_{}:token={token}",
+                        error.status()
+                    ));
+                }
+            }
+        }
+        if before_used > *limit {
+            return Some(format!(
+                "ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used={before_used}:limit={limit}"
+            ));
+        }
         let mut used = BigInt::ZERO;
         for (&(token, _), (debt, _, _)) in debts {
             match self.market.usd_minor(

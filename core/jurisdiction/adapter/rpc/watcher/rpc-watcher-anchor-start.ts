@@ -187,6 +187,7 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
       || Number(liveReplica.state.lastFinalizedJHeight) >= request.safeToBlock
       || !accountsUnchanged
       || liveReplica.state.config !== entry.replica.state.config
+      // Parity with line 117: storage anchor applies strictly to unanchored lazy genesis entities.
       || boardHashes.get(entry.replicaKey) !== normalizeEntityRef(liveReplica.state.entityId)
     ) {
       request.emitDebug({ event: 'j_watch_anchor_stale_candidate', height: request.safeToBlock, replica: entry.replicaKey });

@@ -313,3 +313,50 @@ test('RC5: adaptive watchtower scheduling runs overdue sweep promptly relative t
   expect(starts.length).toBeGreaterThanOrEqual(2);
   expect(starts[1]! - completions[0]!).toBeLessThan(350);
 });
+
+test('RC6: mid-sweep rearm never spawns overlapping ticks or a zero-delay spin loop', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const starts: number[] = [];
+  const completions: number[] = [];
+  let firstEntered: (() => void) | null = null;
+  let releaseFirst: (() => void) | null = null;
+  const firstStarted = new Promise<void>(resolve => { firstEntered = resolve; });
+  let first = true;
+  const sweep = startIntervalSweep({
+    intervalMs: 5_000,
+    events: { complete: 'test.complete', failed: 'test.failed', errorsCode: 'TEST_ERRORS' },
+    log: createStructuredLogger('test.watchtower.no_overlap'),
+    lock: createSerialLock(),
+    prune: async () => undefined,
+    resolveDelayMs: async () => 1_000,
+    run: async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      starts.push(Date.now());
+      if (first) {
+        first = false;
+        firstEntered?.();
+        await new Promise<void>(resolve => { releaseFirst = resolve; });
+      } else {
+        await Bun.sleep(100);
+      }
+      completions.push(Date.now());
+      inFlight -= 1;
+      return { items: 1, itemErrors: 0, fields: {} };
+    },
+  });
+  cleanups.push(() => sweep.close());
+  await firstStarted;
+  // Simulate multiple appointments arriving during a slow sweep (> cadenceMs).
+  sweep.rearm();
+  sweep.rearm();
+  await Bun.sleep(1_200);
+  releaseFirst?.();
+  // Let overdue sweep #2 finish and fast sweep #3 fire with a normal ~900ms gap.
+  await Bun.sleep(1_400);
+  sweep.close();
+  expect(maxInFlight).toBe(1);
+  expect(starts.length).toBeGreaterThanOrEqual(3);
+  expect(starts[2]! - completions[1]!).toBeGreaterThanOrEqual(650);
+});

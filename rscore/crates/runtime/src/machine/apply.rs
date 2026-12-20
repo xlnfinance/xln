@@ -4251,6 +4251,65 @@ const MAX_REFUSED_FLUSHES: usize = 8;
 /// TS `withoutCounterpartyBoardActivationConflicts`: this frame's certified J range activates a
 /// counterparty's board, so that counterparty's Account inputs wait for the next frame. The kernel
 /// refuses a frame that mixes both.
+fn defer_rows_of_credit_policy_changes(
+    state: &xln_rscore_entity_kernel::EntityStateSlice,
+    work: &mut cross_j_commit_phase::CommitPhaseWorkSelection,
+) -> Result<(), RuntimeMachineError> {
+    let mut updated = BTreeSet::<String>::new();
+    let mut to_defer = Vec::<usize>::new();
+    for (index, item) in work.selected.iter().enumerate() {
+        match item {
+            EntityPendingWork::Account { row, .. } => {
+                let peer = xln_rscore_protocol::hex_util::encode_hex_prefixed(
+                    &row.input.envelope.from_entity_id,
+                );
+                if updated.contains(&peer) {
+                    to_defer.push(index);
+                }
+            }
+            EntityPendingWork::LocalBatch { native, .. } => {
+                for tx in native {
+                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                        state,
+                        tx,
+                        &mut updated,
+                    );
+                }
+            }
+            EntityPendingWork::ProposerMaterialized { native, .. } => {
+                xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                    state,
+                    native,
+                    &mut updated,
+                );
+            }
+            EntityPendingWork::Command { command, .. } => {
+                for tx in &command.native_txs {
+                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                        state,
+                        tx,
+                        &mut updated,
+                    );
+                }
+            }
+            EntityPendingWork::Projected(raw_tx) => {
+                if let Ok(Some(decoded)) = decode_local_entity_tx(raw_tx) {
+                    xln_rscore_entity_kernel::collect_local_credit_policy_counterparties(
+                        state,
+                        &decoded,
+                        &mut updated,
+                    );
+                }
+            }
+            EntityPendingWork::LocalOpenAccount(_) => {}
+        }
+    }
+    for index in to_defer.into_iter().rev() {
+        work.defer_selected(index)?;
+    }
+    Ok(())
+}
+
 fn defer_rows_of_activated_boards(
     owner_entity_id: &[u8; 32],
     batches: &[xln_rscore_entity_kernel::FinalizedJEventBatch],
@@ -4494,6 +4553,7 @@ fn apply_entity_group(
             )?;
         }
         drop_stale_commands(&slot, &mut commit_phase_work)?;
+        defer_rows_of_credit_policy_changes(&slot.state.entity, &mut commit_phase_work)?;
         loop {
             // Decided before the wire budget cuts the attempt, so live and replay pair the same attempts
             // with the same records.

@@ -120,14 +120,14 @@ export class PathFinder {
     // drop valid routes when many cheaper prefixes traverse the same hub.
     const MAX_PATHFINDER_POPS = 4_096;
     const HOP_TIE_BREAKER_SCALE = 1_024n;
-    const canReachTarget = this.buildTargetMinInbound(
+    const { settledMinReq, frontierFloor } = this.buildTargetMinInbound(
       source,
       target,
       amount,
       tokenId,
       fundingAccountId,
     );
-    if (!isSelfRoute && !canReachTarget.has(source)) return [];
+    if (!isSelfRoute && frontierFloor === null && !settledMinReq.has(source)) return [];
     let pops = 0;
 
     // Priority queue: (cost, FIFO seq) deterministic binary min-heap.
@@ -168,8 +168,8 @@ export class PathFinder {
         if (current.node === source && fundingAccountId && edge.to !== fundingAccountId) continue;
         // Skip if wrong token, disabled, or cannot reach target
         if (edge.tokenId !== tokenId || edge.disabled) continue;
-        const requiredAtNext = canReachTarget.get(edge.to);
-        if (requiredAtNext === undefined) continue;
+        const requiredAtNext = settledMinReq.get(edge.to) ?? frontierFloor;
+        if (requiredAtNext === null) continue;
         // Skip non-hub transit intermediates before queueing so hub fanout cannot burn MAX_PATHFINDER_POPS.
         if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
 
@@ -218,7 +218,7 @@ export class PathFinder {
     amount: bigint,
     tokenId: number,
     fundingAccountId?: string,
-  ): Map<string, bigint> {
+  ): { settledMinReq: Map<string, bigint>; frontierFloor: bigint | null } {
     const incoming = new Map<string, AccountEdge[]>();
     for (const edges of this.graph.edges.values()) {
       for (const edge of edges) {
@@ -239,16 +239,22 @@ export class PathFinder {
     }
     const MAX_REVERSE_POPS = 16_384;
     const minReq = new Map<string, bigint>([[target, amount]]);
+    const settledMinReq = new Map<string, bigint>();
     const queue = new DeterministicMinHeap<{ node: string; req: bigint }>();
     queue.push(amount, { node: target, req: amount });
     let reversePops = 0;
+    let frontierFloor: bigint | null = null;
     while (queue.size > 0) {
-      reversePops += 1;
-      if (reversePops > MAX_REVERSE_POPS) break;
       const current = queue.pop();
       if (!current) break;
       const best = minReq.get(current.node);
       if (best === undefined || current.req > best) continue;
+      reversePops += 1;
+      if (reversePops > MAX_REVERSE_POPS) {
+        frontierFloor = current.req;
+        break;
+      }
+      settledMinReq.set(current.node, current.req);
       const prevEdges = incoming.get(current.node);
       if (!prevEdges) continue;
       for (const edge of prevEdges) {
@@ -267,7 +273,7 @@ export class PathFinder {
         }
       }
     }
-    return minReq;
+    return { settledMinReq, frontierFloor };
   }
 
   private capacityFits(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): boolean {

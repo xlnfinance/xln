@@ -3,7 +3,7 @@ import { asTokenId } from '@xln/core/protocol/units';
 import { expect, test } from 'bun:test';
 import { prepareSwapOrderForDimensions } from '@xln/core/books/swap/types';
 import type { TokenCatalogEntry } from '../../token-meta';
-import { tokenCatalogMeta } from './metadata';
+import { projectSwapTargetAccount, tokenCatalogMeta } from './metadata';
 import { crossBookMarket } from '../cross-book';
 
 const tron: TokenCatalogEntry[] = [
@@ -38,4 +38,11 @@ test('same token id across chains retains distinct units and one market in both 
   const reverse = crossBookMarket(target, source);
   expect(reverse.pairId).toBe(market.pairId);
   expect(reverse.sourceIsBase).toBe(true);
+});
+
+test('projectSwapTargetAccount preserves null missing sentinel separately from undefined loading', () => {
+  const sample = { height: 1 };
+  expect(projectSwapTargetAccount(undefined)).toBeUndefined();
+  expect(projectSwapTargetAccount(null)).toBeNull();
+  expect(projectSwapTargetAccount({ state: sample })).toBe(sample);
 });

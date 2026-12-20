@@ -518,10 +518,11 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   if (incomingSeq === currentSeq && ratio !== committedCrossJurisdictionRatio(route)) {
     throw haltRuntimeFailure("CROSS_J_FILL_NOTICE_STALE_CONFLICT", `CROSS_J_FILL_NOTICE_STALE_CONFLICT: order=${fill.orderId} seq=${incomingSeq} ratio=${ratio}`);
   }
+  const committedAmounts = getCrossJurisdictionCommittedFillAmounts(route);
   if (
     incomingSeq === currentSeq &&
-    ((route.executionSourceAmount ?? 0n) !== fill.cumulativeExecutionSourceAmount ||
-      (route.executionTargetAmount ?? 0n) !== fill.cumulativeExecutionTargetAmount)
+    ((route.executionSourceAmount ?? committedAmounts.filledSourceAmount) !== fill.cumulativeExecutionSourceAmount ||
+      (route.executionTargetAmount ?? committedAmounts.filledTargetAmount) !== fill.cumulativeExecutionTargetAmount)
   ) {
     throw rejectFailure('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${incomingSeq}`);
   }

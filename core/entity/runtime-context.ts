@@ -66,10 +66,23 @@ export type AccountAuthorityInboundPreState = Readonly<{
   locks: ReadonlyMap<string, import('../types/account').HtlcLock>;
 }>;
 
+export type AccountAuthorityEntityStageCheckpoint = Readonly<{
+  inboundCursor: number;
+  admissionRequestsLen: number;
+  admissionCausalOrdersLen: number;
+  outboundEventSeq: number;
+  outboundGenesisKeys: ReadonlySet<string>;
+  stagedTxLengths: ReadonlyMap<string, number>;
+  envelopeUpdatesLen: number;
+  generatedAdmissionCursor: number;
+}>;
+
 /** Narrow child-machine capability; lifecycle ownership remains in Runtime. */
 export interface AccountAuthorityEntityStageCapability extends AccountAuthorityExecutionScope {
   /** Account work queued in this Entity frame; it reaches `mempool` only when the workers apply it. */
   stagedAccountTxs(accountId: string): readonly import('../types/account').AccountTx[];
+  checkpoint?(): AccountAuthorityEntityStageCheckpoint;
+  rollbackTo?(checkpoint: AccountAuthorityEntityStageCheckpoint): void;
   peekInboundPreState?(
     accountId: string,
     input: import('../types/account').AccountInput,

@@ -348,7 +348,7 @@ const evaluateIncomingLocalCreditorPolicy = (
     account.currentHeight > 0
     && !hasSignedSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined
-    && receivedFrame.accountTxs.some(isCreditRefusableAccountTx)
+    && receivedFrame.accountTxs.some(tx => isCreditRefusableAccountTx(tx) || tx.type === 'request_collateral')
     && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko');
   if (canRefuseCreditFrame) {
     // Check counterparty proof binding without requiring it to supersede our own

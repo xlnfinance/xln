@@ -291,7 +291,11 @@ export const ensureLocalJPrefixAttestation = (
   const localValid = authoritySingleSigner
     ? hasCurrentRoundJPrefixAttestation(authorityWithExisting)
     : hasSignedCurrentRoundJPrefixAttestation(authorityWithExisting);
-  const existingLocal = localValid && existing?.targetEntityHeight === replica.state.height + 1 && existing.baseHeight === replica.state.lastFinalizedJHeight
+  const sameRound =
+    existing !== undefined
+    && existing.targetEntityHeight === replica.state.height + 1
+    && existing.baseHeight === replica.state.lastFinalizedJHeight;
+  const existingLocal = localValid && sameRound
     ? existing.attestations.get(sourceValidatorId)
     : undefined;
   if (existingLocal && existing) {
@@ -301,10 +305,12 @@ export const ensureLocalJPrefixAttestation = (
   }
   // On a multi-signer board, a signed JPrefixAttestation for this round is immutable:
   // never strip our previous vote and broadcast a conflicting one after a shallow reorg.
-  if (!authoritySingleSigner && existing?.attestations.has(sourceValidatorId)) return false;
-  const mergeBase = existing && !localValid && authoritySingleSigner
-    ? { ...existing, attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)) }
-    : existing;
+  if (!authoritySingleSigner && sameRound && existing.attestations.has(sourceValidatorId)) return false;
+  const mergeBase = !sameRound
+    ? undefined
+    : !localValid && authoritySingleSigner
+      ? { ...existing, attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)) }
+      : existing;
   replica.jPrefixRound = mergeJPrefixAttestations(
     env,
     authorityReplica.state,

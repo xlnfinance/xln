@@ -47,21 +47,32 @@ const enqueueScopedRewind = (
       replica.state.entityId || replica.entityId || '',
     ).trim().toLowerCase();
     const signerId = String(replica.signerId || '').trim().toLowerCase();
-    if (carried && entityId && signerId && replica.state.config.jurisdiction) {
+    let targetKey: string | undefined;
+    if (entityId && signerId && replica.state.config.jurisdiction) {
       const carriedJurisdictionRef = getJEventJurisdictionRef(
         replica.state.config.jurisdiction,
       );
-      rewoundTargets.add(`${entityId}:${signerId}:${carriedJurisdictionRef.toLowerCase()}`);
+      targetKey = `${entityId}:${signerId}:${carriedJurisdictionRef.toLowerCase()}`;
+      rewoundTargets.add(targetKey);
     }
+    const hasQueuedObserveRange = Boolean(
+      targetKey && env.runtimeMempool?.runtimeTxs?.some((tx) => {
+        if (tx.type !== 'observeJRange') return false;
+        const key = `${String(tx.data.entityId || '').trim().toLowerCase()}:` +
+          `${String(tx.data.signerId || '').trim().toLowerCase()}:` +
+          `${String(tx.data.jurisdictionRef || '').trim().toLowerCase()}`;
+        return key === targetKey && Number(tx.data.scannedThroughHeight ?? 0) >= conflictingHeight;
+      }),
+    );
     if (!replica.jHistory) {
-      if (carried) continue;
+      if (carried || hasQueuedObserveRange) continue;
       if (requestedKeys) {
         throw new Error(`J_HISTORY_REWIND_TARGET_HISTORY_MISSING:${replicaKey}`);
       }
       continue;
     }
     if (anchor && replica.jHistory.scannedThroughHeight <= anchor.height) {
-      if (carried) continue;
+      if (carried || hasQueuedObserveRange) continue;
       if (requestedKeys) {
         throw new Error(`J_HISTORY_REWIND_TARGET_NOT_PRIVATE:${replicaKey}`);
       }

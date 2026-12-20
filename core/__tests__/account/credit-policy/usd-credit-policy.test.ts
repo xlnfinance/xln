@@ -38,6 +38,10 @@ import {
   getSwapLotScaleForDecimals,
   ORDERBOOK_PRICE_SCALE,
 } from '../../../books/swap';
+import {
+  findCounterpartyCreditPolicyConflict,
+  withoutCounterpartyCreditPolicyConflicts,
+} from '../../../entity/consensus/proposal/policy';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { applyEntityInput } from '../../../entity/consensus';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
@@ -1484,5 +1488,118 @@ describe('USD creditor credit policy', () => {
       : wrapped;
     if (policyTx.type !== 'setAccountCreditPolicy') throw new Error(`EXPECTED_POLICY_TX:${policyTx.type}`);
     expect(policyTx.data.observedQuotes).toBeUndefined();
+  });
+
+  test('RC6: USD reduceOnly blocks clearing stale debt while adding new debt, and rejects future placedAt', () => {
+    const staleBefore = makeAccount(LEFT, [
+      makeDelta(2, { offdelta: ONE_WETH, rightCreditLimit: 10n * ONE_WETH }),
+      makeDelta(1, { offdelta: 0n, rightCreditLimit: 200n * ONE_USDC }),
+    ]);
+    const clearedAndNewDebt = withDeltas(staleBefore, [
+      makeDelta(2, { offdelta: 0n, rightCreditLimit: 10n * ONE_WETH }),
+      makeDelta(1, { offdelta: 50n * ONE_USDC, rightCreditLimit: 200n * ONE_USDC }),
+    ]);
+    const clearedOnly = withDeltas(staleBefore, [
+      makeDelta(2, { offdelta: 0n, rightCreditLimit: 10n * ONE_WETH }),
+      makeDelta(1, { offdelta: 0n, rightCreditLimit: 200n * ONE_USDC }),
+    ]);
+    const staleState = makeEntityState(LEFT, staleBefore, {
+      timestamp: 10_000,
+      policy: { usdCreditLimitMinor: 100n * USD_CREDIT_MINOR_SCALE, maxQuoteAgeMs: 1_000 },
+      wethAskLevels: [{ ownerId: THIRD, orderId: 'stale-weth', priceUsd: 2_000n, qtyWeth: 5n * ONE_WETH, placedAt: 1_000 }],
+    });
+    expect(creditorRiskTransitionError(staleState, RIGHT, staleBefore, clearedAndNewDebt))
+      .toContain('ACCOUNT_CREDIT_POLICY_QUOTE_STALE_QUOTE:token=2');
+    expect(creditorRiskTransitionError(staleState, RIGHT, staleBefore, clearedOnly)).toBeUndefined();
+
+    expect(() => normalizeObservedQuoteBooks({
+      '1/2': {
+        pairId: '1/2',
+        baseTokenDecimals: 18,
+        quoteTokenDecimals: 6,
+        bids: [],
+        asks: [{
+          orderId: 'future-order',
+          ownerId: THIRD,
+          priceTicks: '2000000000',
+          qtyLots: '5000000',
+          placedAt: 1_000_001,
+        }],
+      },
+    }, undefined, 1_000_000)).toThrow('OBSERVED_QUOTES_ORDER_INVALID:1/2');
+  });
+
+  test('RC6: proposer checks cumulative reduceOnly against base account so curing tx is not wedged', async () => {
+    const base = makeAccount(LEFT, [
+      makeDelta(1, { offdelta: 101n, rightCreditLimit: 500n, leftCreditLimit: 500n }),
+      makeDelta(3, { offdelta: 0n, rightCreditLimit: 500n, leftCreditLimit: 500n }),
+    ]);
+    base.mempool = [
+      {
+        type: 'direct_payment',
+        data: { tokenId: 1, amount: 6n, route: [RIGHT], fromEntityId: LEFT, toEntityId: RIGHT, deliveryMode: 'direct' },
+      },
+      {
+        type: 'direct_payment',
+        data: { tokenId: 3, amount: 10n, route: [RIGHT], fromEntityId: LEFT, toEntityId: RIGHT, deliveryMode: 'direct' },
+      },
+    ];
+    const state = makeEntityState(LEFT, base, {
+      policy: { usdCreditLimitMinor: null, tokenHardLimits: { 1: 100n, 3: 1_000n } },
+    });
+    const env = createEmptyEnv('rc6-proposer-reduceonly');
+    installProofJurisdiction(env);
+    const baseCtx = createAccountConsensusContext(env, undefined, state);
+    // Non-compositional reduceOnly policy matching creditorRiskTransitionError:
+    // tx1 cures token 1 (101->95), tx2 touches token 3 (blocked iff before still has token 1 > 100).
+    const ctx = {
+      ...baseCtx,
+      validateLocalCreditorRisk: (before: AccountReplica, after: AccountReplica) => {
+        const beforeT1 = before.state.deltas.get(1)?.offdelta ?? 0n;
+        const afterT3 = after.state.deltas.get(3)?.offdelta ?? 0n;
+        const beforeT3 = before.state.deltas.get(3)?.offdelta ?? 0n;
+        if (afterT3 !== beforeT3 && beforeT1 > 100n) {
+          return 'ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=1:risk=101:limit=100';
+        }
+        return undefined;
+      },
+    };
+    const account = forkAccountReplicaShell(base);
+    const res = await proposeAccountFrame(ctx, account, 2_000, 0);
+    expect(res.outcome).toBe('proposed');
+    expect(account.pendingFrame?.accountTxs).toHaveLength(1);
+    const proposed = account.pendingFrame?.accountTxs[0];
+    expect(proposed?.type).toBe('direct_payment');
+    if (proposed?.type === 'direct_payment') {
+      expect(proposed.data.tokenId).toBe(1);
+    }
+    expect(res.proposalDroppedTransactions?.some(d => d.code === 'ACCOUNT_CREDIT_POLICY_DEFERRED')).toBe(true);
+  });
+
+  test('defers accountInput(P) behind setAccountCreditPolicy(P) and rejects mixed frame shape', () => {
+    const base = makeAccount(LEFT, [makeDelta(1)]);
+    const state = makeEntityState(LEFT, base);
+    const setPolicyTx = {
+      type: 'setAccountCreditPolicy' as const,
+      data: { counterpartyEntityId: RIGHT, usdCreditLimitMinor: 100n },
+    };
+    const inboundTx = {
+      type: 'accountInput' as const,
+      data: {
+        fromEntityId: RIGHT,
+        toEntityId: LEFT,
+        chainId: 31337,
+        depositoryAddress: `0x${'11'.repeat(20)}`,
+        kind: 'ack' as const,
+        height: 1,
+        prevHanko: `0x${'22'.repeat(65)}` as HankoString,
+      },
+    } as unknown as import('../../../types/entity-tx').EntityTx;
+    expect(findCounterpartyCreditPolicyConflict(state, [setPolicyTx, inboundTx])).toBe(RIGHT);
+    expect(findCounterpartyCreditPolicyConflict(state, [inboundTx, setPolicyTx])).toBeNull();
+    const filtered = withoutCounterpartyCreditPolicyConflicts(state, [setPolicyTx, inboundTx]);
+    expect(filtered.map(tx => tx.type)).toEqual(['setAccountCreditPolicy']);
+    const allowed = withoutCounterpartyCreditPolicyConflicts(state, [inboundTx, setPolicyTx]);
+    expect(allowed.map(tx => tx.type)).toEqual(['accountInput', 'setAccountCreditPolicy']);
   });
 });

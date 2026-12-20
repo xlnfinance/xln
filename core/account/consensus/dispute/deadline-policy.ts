@@ -230,7 +230,10 @@ export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
  * cleanup (`failedDirectPayments` and `failedHtlcLocks`).
  */
 export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
-  tx.type === 'direct_payment' || tx.type === 'htlc_lock';
+  tx.type === 'direct_payment'
+  || tx.type === 'htlc_lock'
+  || (tx.type === 'swap_offer' && !tx.data.crossJurisdiction)
+  || (tx.type === 'settle_transition' && tx.data.kind === 'upsert');
 
 const inspectClockPricedTx = (
   tx: AccountTx,

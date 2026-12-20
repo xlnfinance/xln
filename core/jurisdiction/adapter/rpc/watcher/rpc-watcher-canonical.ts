@@ -628,6 +628,97 @@ const pickHeaders = (
  * Reconciles only authenticated local history. A detected reorg is converted
  * into deterministic Runtime ingress; this adapter never edits Entity state.
  */
+type TipReorgConflictGroup = {
+  conflictingHeight: number;
+  canonicalConflictHash: string;
+  expectedConflictHash: string;
+  replicaKeys: string[];
+};
+
+const addObservedHash = (target: Map<number, string[]>, height: number, hash: string): void => {
+  const normalized = hash.toLowerCase();
+  const list = target.get(height);
+  if (!list) {
+    target.set(height, [normalized]);
+    return;
+  }
+  if (!list.includes(normalized)) list.push(normalized);
+};
+
+const groupTipReorgConflicts = async (
+  session: RpcWatcherSession,
+  services: RpcWatcherServices,
+  audit: WatcherCanonicalAudit,
+  mismatchingReplicaKeys: readonly string[],
+  canonicalHeaders: ReadonlyMap<number, string>,
+  canonicalTipHash: string,
+  expectedTipHash: string,
+): Promise<TipReorgConflictGroup[]> => {
+  const mismatchingReplicas = audit.relevantReplicaEntries.filter(([replicaKey]) => mismatchingReplicaKeys.includes(replicaKey));
+  const replicaHashes = new Map<string, Map<number, string[]>>();
+  const allProbeHeights = new Set<number>();
+  for (const [replicaKey, replica] of mismatchingReplicas) {
+    const replicaFinalizedHeight = Math.max(0, Number(replica.state.lastFinalizedJHeight || 0));
+    const hashesByHeight = new Map<number, string[]>();
+    for (const [height, hash] of replica.jHistory?.blockHashes.entries() ?? []) {
+      if (height > replicaFinalizedHeight && height < session.lastSyncedBlock && hash) {
+        addObservedHash(hashesByHeight, height, hash);
+        allProbeHeights.add(height);
+      }
+    }
+    for (const attestation of replica.jPrefixRound?.attestations.values() ?? []) {
+      for (const header of attestation.headers) {
+        if (header.jHeight > replicaFinalizedHeight && header.jHeight < session.lastSyncedBlock && header.jBlockHash) {
+          addObservedHash(hashesByHeight, header.jHeight, header.jBlockHash);
+          allProbeHeights.add(header.jHeight);
+        }
+      }
+    }
+    replicaHashes.set(replicaKey, hashesByHeight);
+  }
+  const probeCanonical = new Map<number, string>(canonicalHeaders);
+  if (allProbeHeights.size > 0) {
+    const missingProbeHeights = [...allProbeHeights].sort((left, right) => left - right)
+      .filter(height => !probeCanonical.has(height));
+    if (missingProbeHeights.length > 0) {
+      for (const header of await services.readBlockHeaders(missingProbeHeights)) {
+        probeCanonical.set(header.jHeight, header.jBlockHash);
+      }
+    }
+  }
+  const groups = new Map<number, TipReorgConflictGroup>();
+  for (const [replicaKey] of mismatchingReplicas) {
+    let conflictingHeight = session.lastSyncedBlock;
+    let canonicalConflictHash = canonicalTipHash;
+    let expectedConflictHash = expectedTipHash;
+    const hashesByHeight = replicaHashes.get(replicaKey);
+    if (hashesByHeight && hashesByHeight.size > 0) {
+      for (const height of [...hashesByHeight.keys()].sort((left, right) => left - right)) {
+        const canonicalAtHeight = probeCanonical.get(height);
+        const candidates = hashesByHeight.get(height);
+        if (!canonicalAtHeight || !candidates) continue;
+        const normalizedCanonical = canonicalAtHeight.toLowerCase();
+        const mismatched = candidates.find(hash => hash !== normalizedCanonical);
+        if (mismatched) {
+          conflictingHeight = height;
+          canonicalConflictHash = canonicalAtHeight;
+          expectedConflictHash = mismatched;
+          break;
+        }
+      }
+    }
+    const existing = groups.get(conflictingHeight);
+    if (existing) existing.replicaKeys.push(replicaKey);
+    else groups.set(conflictingHeight, {
+      conflictingHeight,
+      canonicalConflictHash,
+      expectedConflictHash,
+      replicaKeys: [replicaKey],
+    });
+  }
+  return [...groups.values()].sort((left, right) => left.conflictingHeight - right.conflictingHeight);
+};
+
 const reconcileAuditedCanonicalTip = async (
   session: RpcWatcherSession,
   activeEnv: RuntimeReplica,
@@ -696,57 +787,56 @@ const reconcileAuditedCanonicalTip = async (
     throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${session.lastSyncedBlock}`);
   }
   const relevantFinalizedHeights = audit.relevantReplicas.map(replica => Number(replica.state.lastFinalizedJHeight || 0));
-  const minFinalizedHeight = Math.max(0, Math.min(...relevantFinalizedHeights));
-  const expectedByHeight = new Map<number, string>();
-  const mismatchingReplicas = audit.relevantReplicaEntries.filter(([replicaKey]) => mismatchingReplicaKeys.includes(replicaKey));
-  for (const [, replica] of mismatchingReplicas) {
-    for (const [height, hash] of replica.jHistory?.blockHashes.entries() ?? []) {
-      if (height > minFinalizedHeight && height < session.lastSyncedBlock && hash) {
-        expectedByHeight.set(height, hash.toLowerCase());
-      }
-    }
-    for (const attestation of replica.jPrefixRound?.attestations.values() ?? []) {
-      for (const header of attestation.headers) {
-        if (header.jHeight > minFinalizedHeight && header.jHeight < session.lastSyncedBlock && header.jBlockHash) {
-          expectedByHeight.set(header.jHeight, header.jBlockHash.toLowerCase());
-        }
-      }
-    }
-  }
-  let conflictingHeight = session.lastSyncedBlock;
-  let canonicalConflictHash = canonicalTipHash;
-  let expectedConflictHash = expectedTipHash;
-  const probeHeights = [...expectedByHeight.keys()].sort((left, right) => left - right);
-  if (probeHeights.length > 0) {
-    const missingProbeHeights = probeHeights.filter(height => !canonicalHeaders.has(height));
-    const probeCanonical = new Map<number, string>(canonicalHeaders);
-    if (missingProbeHeights.length > 0) {
-      for (const header of await services.readBlockHeaders(missingProbeHeights)) {
-        probeCanonical.set(header.jHeight, header.jBlockHash);
-      }
-    }
-    for (const height of probeHeights) {
-      const canonicalAtHeight = probeCanonical.get(height);
-      const expectedAtHeight = expectedByHeight.get(height);
-      if (canonicalAtHeight && expectedAtHeight && canonicalAtHeight.toLowerCase() !== expectedAtHeight) {
-        conflictingHeight = height;
-        canonicalConflictHash = canonicalAtHeight;
-        expectedConflictHash = expectedAtHeight;
-        break;
-      }
-    }
-  }
-  enqueueTipRewind(
+  const sortedGroups = await groupTipReorgConflicts(
     session,
-    activeEnv,
     services,
-    conflictingHeight,
-    canonicalConflictHash,
-    expectedConflictHash,
+    audit,
     mismatchingReplicaKeys,
-    relevantFinalizedHeights,
-    emitWatcherDebug,
+    canonicalHeaders,
+    canonicalTipHash,
+    expectedTipHash,
   );
+  const firstGroup = sortedGroups[0];
+  if (sortedGroups.length === 1 && firstGroup) {
+    enqueueTipRewind(
+      session,
+      activeEnv,
+      services,
+      firstGroup.conflictingHeight,
+      firstGroup.canonicalConflictHash,
+      firstGroup.expectedConflictHash,
+      firstGroup.replicaKeys,
+      relevantFinalizedHeights,
+      emitWatcherDebug,
+    );
+    return true;
+  }
+  const rewoundReplicaKeys: string[] = [];
+  for (const group of sortedGroups) {
+    rewoundReplicaKeys.push(...enqueueJHistoryRewindForReplicaKeys(
+      activeEnv,
+      group.conflictingHeight,
+      group.canonicalConflictHash,
+      group.replicaKeys,
+      services.depositoryAddress,
+      services.chainId,
+    ));
+  }
+  if (rewoundReplicaKeys.length === 0) {
+    throw new Error(`J_HISTORY_REORG_WITHOUT_REWINDABLE_SUFFIX:${firstGroup?.conflictingHeight ?? session.lastSyncedBlock}`);
+  }
+  session.pendingRewindReplicaKeys = rewoundReplicaKeys;
+  session.pendingBlocks.clear();
+  session.txCounter._seenLogs = { set: new Set<string>(), order: [] };
+  session.lastSyncedBlock = Math.max(0, Math.min(...relevantFinalizedHeights));
+  emitWatcherDebug({
+    event: 'j_watch_reorg_rewind_enqueued',
+    conflictingHeight: firstGroup?.conflictingHeight ?? session.lastSyncedBlock,
+    expectedBlockHash: firstGroup?.expectedConflictHash ?? expectedTipHash,
+    canonicalBlockHash: firstGroup?.canonicalConflictHash ?? canonicalTipHash,
+    rewindToHeight: session.lastSyncedBlock,
+    replicaCount: rewoundReplicaKeys.length,
+  });
   return true;
 };
 

@@ -24,3 +24,10 @@ export function tokenCatalogMeta(catalog: readonly TokenCatalogEntry[], tokenId:
     ? { symbol: token.symbol, name: token.name, decimals: token.decimals, color: '#2775ca', verified: true }
     : { symbol: '?', name: 'Unknown', decimals: asTokenDecimals(18), color: '#888888', verified: false };
 }
+
+/** Preserve `null` (confirmed missing account) distinctly from `undefined` (loading). */
+export function projectSwapTargetAccount<TState>(
+  doc: { state: TState } | null | undefined,
+): TState | null | undefined {
+  return doc === null ? null : doc?.state;
+}

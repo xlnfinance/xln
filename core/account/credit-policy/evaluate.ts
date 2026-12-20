@@ -57,6 +57,7 @@ const normalizeTokenHardLimits = (
 const normalizeObservedOrders = (
   orders: readonly ObservedMarketQuoteOrderRecord[],
   pairId: string,
+  maxPlacedAt?: number,
 ): ObservedMarketQuoteOrderRecord[] => {
   if (!Array.isArray(orders) || orders.length > MAX_OBSERVED_ORDERS_PER_SIDE) {
     throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_ORDERS_INVALID:${pairId}`);
@@ -75,7 +76,8 @@ const normalizeObservedOrders = (
       !UINT_TEXT_RE.test(order.qtyLots) ||
       BigInt(order.qtyLots) <= 0n ||
       !Number.isSafeInteger(order.placedAt) ||
-      order.placedAt <= 0
+      order.placedAt <= 0 ||
+      (maxPlacedAt !== undefined && order.placedAt > maxPlacedAt)
     ) {
       throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_ORDER_INVALID:${pairId}`);
     }
@@ -119,6 +121,7 @@ const validateObservedPairDecimals = (
 export const normalizeObservedQuoteBooks = (
   raw: Readonly<Record<string, ObservedMarketQuoteBookRecord>>,
   jurisdiction?: Pick<JurisdictionConfig, 'usdReferenceTokens'>,
+  maxPlacedAt?: number,
 ): Record<string, ObservedMarketQuoteBookRecord> => {
   const result: Record<string, ObservedMarketQuoteBookRecord> = {};
   for (const [pairKey, book] of Object.entries(raw)) {
@@ -137,8 +140,8 @@ export const normalizeObservedQuoteBooks = (
       throw rejectFailure('ACCOUNT_CREDIT_POLICY_QUOTES_INVALID', `OBSERVED_QUOTES_BOOK_INVALID:${pairKey}`);
     }
     validateObservedPairDecimals(pairKey, book.baseTokenDecimals, book.quoteTokenDecimals, jurisdiction);
-    const bids = normalizeObservedOrders(book.bids, pairKey);
-    const asks = normalizeObservedOrders(book.asks, pairKey);
+    const bids = normalizeObservedOrders(book.bids, pairKey, maxPlacedAt);
+    const asks = normalizeObservedOrders(book.asks, pairKey, maxPlacedAt);
     const seenOrderIds = new Set<string>();
     for (const order of [...bids, ...asks]) {
       const normalizedOrderId = order.orderId.trim().toLowerCase();
@@ -442,6 +445,36 @@ const peerCreditLimitOf = (account: AccountReplica, tokenId: number, creditorIsL
   return creditorIsLeft ? delta.rightCreditLimit : delta.leftCreditLimit;
 };
 
+const checkUsdPortfolioCeiling = (
+  valuationState: CreditState,
+  entries: ReadonlyArray<readonly [number, { left: bigint; right: bigint }]>,
+  debtorSide: 'left' | 'right',
+  counterpartyId: string,
+  usdLimitMinor: bigint,
+  maxQuoteAgeMs: number,
+): string | undefined => {
+  let totalUsdMinor = 0n;
+  for (const [tokenId, tokenRisk] of entries) {
+    const debt = tokenRisk[debtorSide];
+    if (debt <= 0n) continue;
+    const valuation = valueOwnOrderbookTokenUsdMinor(
+      valuationState,
+      tokenId,
+      debt,
+      maxQuoteAgeMs,
+      counterpartyId,
+    );
+    if (valuation.usdMinor === null) {
+      return `ACCOUNT_CREDIT_POLICY_QUOTE_${valuation.status.toUpperCase()}:token=${tokenId}`;
+    }
+    totalUsdMinor += valuation.usdMinor;
+  }
+  if (totalUsdMinor > usdLimitMinor) {
+    return `ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=${totalUsdMinor}:limit=${usdLimitMinor}`;
+  }
+  return undefined;
+};
+
 export const creditorRiskTransitionError = (
   entityState: CreditState,
   counterpartyId: string,
@@ -509,25 +542,26 @@ export const creditorRiskTransitionError = (
   if (policy.usdCreditLimitMinor !== null) {
     const valuationState = effectiveCreditStateForCounterparty(entityState, counterpartyId);
     const effectiveMaxQuoteAgeMs = policy.maxQuoteAgeMs ?? DEFAULT_CREDITOR_MAX_QUOTE_AGE_MS;
-    let totalUsdMinor = 0n;
-    for (const [tokenId, afterTokenRisk] of afterEntries) {
-      const afterDebt = afterTokenRisk[debtorSide];
-      if (afterDebt <= 0n) continue;
-      const valuation = valueOwnOrderbookTokenUsdMinor(
+    // Portfolio-wide USD reduceOnly: check pre-transition and post-transition
+    // portfolios so stale/over-cap debt cannot be cleared while adding new debt.
+    return (
+      checkUsdPortfolioCeiling(
         valuationState,
-        tokenId,
-        afterDebt,
-        effectiveMaxQuoteAgeMs,
+        beforeEntries,
+        debtorSide,
         counterpartyId,
-      );
-      if (valuation.usdMinor === null) {
-        return `ACCOUNT_CREDIT_POLICY_QUOTE_${valuation.status.toUpperCase()}:token=${tokenId}`;
-      }
-      totalUsdMinor += valuation.usdMinor;
-    }
-    if (totalUsdMinor > policy.usdCreditLimitMinor) {
-      return `ACCOUNT_CREDIT_POLICY_USD_LIMIT_EXCEEDED:used=${totalUsdMinor}:limit=${policy.usdCreditLimitMinor}`;
-    }
+        policy.usdCreditLimitMinor,
+        effectiveMaxQuoteAgeMs,
+      )
+      ?? checkUsdPortfolioCeiling(
+        valuationState,
+        afterEntries,
+        debtorSide,
+        counterpartyId,
+        policy.usdCreditLimitMinor,
+        effectiveMaxQuoteAgeMs,
+      )
+    );
   }
 
   return undefined;

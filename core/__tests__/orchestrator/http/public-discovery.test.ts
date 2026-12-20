@@ -365,4 +365,40 @@ describe('public discovery', () => {
     expect(userEntry?.isHub).toBe(false);
     expect(userEntry?.metadata['isHub']).toBe(false);
   });
+
+  test('RC6: stackless operator hub blocks stacked gossip profiles with the same entityId', () => {
+    const relayStore = createRelayStore('stackless-operator');
+    const stacklessChild = makeHubChild();
+    stacklessChild.lastInfo = {
+      hubEntities: [{ entityId: TESTNET_HUB_ID, name: 'StacklessH1', isHub: true }],
+    } as unknown as HubChild['lastInfo'];
+    relayStore.gossipProfiles.set('spoof-stacked', {
+      profile: {
+        entityId: TESTNET_HUB_ID,
+        runtimeId: '0x' + '66'.repeat(20),
+        name: 'SpoofStacked',
+        lastUpdated: 2,
+        metadata: {
+          isHub: true,
+          jurisdiction: {
+            name: 'Testnet',
+            chainId: 31337,
+            depositoryAddress: '0x' + '55'.repeat(20),
+          },
+        },
+      } as unknown as Profile,
+      timestamp: 2,
+      seq: 1,
+    });
+    const { hubs } = buildPublicHubDiscoveryPayload({
+      hubChildren: [stacklessChild],
+      relayStore,
+      defaultJurisdiction: null,
+      includeOffline: true,
+    });
+    const matches = hubs.filter(h => h.entityId.toLowerCase() === TESTNET_HUB_ID);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.roleSource).toBe('operator-config');
+    expect(matches[0]?.name).toBe('StacklessH1');
+  });
 });

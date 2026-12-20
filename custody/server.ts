@@ -460,11 +460,11 @@ const observeFinalizedJHeight = (obs: FinalityObserverView): void => {
 const syncReserveDeposits = async (): Promise<boolean> => {
   const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, undefined, hubIdsArg);
   if (stopping) return false;
-  observeFinalizedJHeight(obs);
   if (!hasValidFinalizedAnchor(obs.observerState)) {
     return false;
   }
   const initialStackKey = bindReserveObserverDomain(store, obs.observerState);
+  observeFinalizedJHeight(obs);
   if (reserveCutoverHeight(store) === null) {
     const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
     if (pin.pinnedNow) {
@@ -1092,11 +1092,11 @@ const server = Bun.serve({
         const payload: unknown = await req.json();
         const resolveObs = async (payer?: string) => {
           const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, payer, hubIdsArg);
-          observeFinalizedJHeight(obs);
           if (!hasValidFinalizedAnchor(obs.observerState)) {
             throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_NOT_READY', true);
           }
           bindReserveObserverDomain(store, obs.observerState);
+          observeFinalizedJHeight(obs);
           const pin = ensureReserveCutoverHeight(store, obs.observerState.lastFinalizedJHeight);
           if (pin.pinnedNow) {
             custodyLog.info('reserve.cutover_pinned', {
@@ -1124,7 +1124,16 @@ const server = Bun.serve({
           ) {
             throw new Error('CUSTODY_RESERVE_PAYLOAD_INVALID');
           }
-          const obs = await resolveObs();
+          const recordedRow = store.db
+            .query<{ payer: string | null }, [string]>(
+              "SELECT json_extract(reserve_transfer, '$.payer') AS payer FROM deposits WHERE event_key = ? AND reserve_transfer IS NOT NULL",
+            )
+            .get(eventKey);
+          const recordedPayer =
+            typeof recordedRow?.payer === 'string' && /^0x[0-9a-fA-F]{64}$/.test(recordedRow.payer)
+              ? recordedRow.payer.toLowerCase()
+              : undefined;
+          const obs = await resolveObs(recordedPayer);
           await attributeRecordedReservePayment(store, obs, eventKey, {
             description: tag.description,
             hanko: tag.hanko,

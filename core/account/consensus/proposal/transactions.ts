@@ -324,6 +324,25 @@ const validateOptimisticBatch = async (
   }
 };
 
+const isSettlementHankoTx = (candidateTx: AccountTx): boolean =>
+  candidateTx.type === 'settle_transition' && candidateTx.data.kind === 'hanko';
+
+const canGrowProposerDebtRisk = (candidateTx: AccountTx): boolean =>
+  candidateTx.type === 'direct_payment'
+  || candidateTx.type === 'htlc_lock'
+  || candidateTx.type === 'swap_offer'
+  || (candidateTx.type === 'settle_transition' && candidateTx.data.kind === 'upsert')
+  || candidateTx.type === 'cross_pull_lock'
+  || candidateTx.type === 'lending_fund'
+  || candidateTx.type === 'lending_disburse'
+  || candidateTx.type === 'lending_close_payout';
+
+const breaksProposalFrameIsolation = (first: AccountTx | undefined, tx: AccountTx): boolean =>
+  first !== undefined
+  && (isClockRefusableAccountTx(first) !== isClockRefusableAccountTx(tx)
+    || (isSettlementHankoTx(first) && canGrowProposerDebtRisk(tx))
+    || (canGrowProposerDebtRisk(first) && isSettlementHankoTx(tx)));
+
 export const validateProposalTransactions = async (
   context: ProposalTransactionContext,
 ): Promise<ValidatedProposalTransactions> => {
@@ -364,8 +383,7 @@ export const validateProposalTransactions = async (
   for (const [index, tx] of context.proposalWindow.entries()) {
     // The first valid tx decides the kind of frame. Stopping here, and not
     // skipping, keeps the queue order; the rest waits for the next frame.
-    const [first] = validTxs;
-    if (first && isClockRefusableAccountTx(first) !== isClockRefusableAccountTx(tx)) break;
+    if (breaksProposalFrameIsolation(validTxs[0], tx)) break;
     if (HEAVY_LOGS) accountLog.debug('tx.process', { type: tx.type });
     const transition = beginAccountTransition(clonedMachine);
     const txMachine = accountTransitionView(transition);
@@ -390,7 +408,9 @@ export const validateProposalTransactions = async (
       });
       continue;
     }
-    const creditorError = context.consensusContext.validateLocalCreditorRisk?.(clonedMachine, txMachine);
+    const creditorError =
+      context.consensusContext.validateLocalCreditorRisk?.(clonedMachine, txMachine)
+      ?? context.consensusContext.validateLocalCreditorRisk?.(context.account, txMachine);
     if (creditorError) {
       discardAccountTransition(transition);
       deferredTxCount += 1;

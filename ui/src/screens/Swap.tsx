@@ -18,6 +18,7 @@ import {
 import { formatSwapFeePreview } from '../runtime/financial/orderbook-quote';
 import { crossBookMarket } from '../runtime/financial/cross-book';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
+import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
@@ -129,7 +130,7 @@ export function Swap() {
   const [targetHubId, setTargetHubId] = useState('');
   const targetHub = targetHubs.find(summary => normalizeId(summary.entityId) === targetHubId) ?? targetHubs[0] ?? null;
   const [targetDoc, setTargetDoc] = useState<Awaited<ReturnType<typeof readSwapAccount>>>();
-  const targetAccount = targetDoc?.state;
+  const targetAccount = projectSwapTargetAccount(targetDoc);
   const [targetAccountError, setTargetAccountError] = useState('');
   useEffect(() => {
     setTargetDoc(undefined);

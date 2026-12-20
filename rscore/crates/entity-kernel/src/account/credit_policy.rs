@@ -392,6 +392,14 @@ impl CreditState {
             let mut normalized = Vec::with_capacity(books.len());
             for (key, raw) in books {
                 let book = parse_book(key, raw, Some(anchors))?;
+                if book
+                    .bids
+                    .iter()
+                    .chain(&book.asks)
+                    .any(|o| o.placed_at.is_none_or(|t| t > now))
+                {
+                    return Err("CREDIT_ORDER".into());
+                }
                 normalized.push((key.clone(), stored_book(key, book)?));
             }
             if !normalized.is_empty() {
@@ -765,6 +773,49 @@ mod tests {
                 .asks[0]
                 .price_ticks,
             BigInt::from(1_000_000_000u64)
+        );
+    }
+
+    #[test]
+    fn configure_rejects_future_dated_observed_order_timestamps() {
+        let book = Value::Object(vec![(
+            "1/2".into(),
+            Value::Object(vec![
+                ("pairId".into(), Value::String("1/2".into())),
+                ("baseTokenDecimals".into(), stored_number(18).unwrap()),
+                ("quoteTokenDecimals".into(), stored_number(6).unwrap()),
+                ("bids".into(), Value::Array(Vec::new())),
+                (
+                    "asks".into(),
+                    Value::Array(vec![Value::Object(vec![
+                        ("orderId".into(), Value::String("future-ask".into())),
+                        (
+                            "ownerId".into(),
+                            Value::String(format!("0x{}", "cc".repeat(32))),
+                        ),
+                        ("priceTicks".into(), Value::String("2000000000".into())),
+                        ("qtyLots".into(), Value::String("5000000".into())),
+                        ("placedAt".into(), stored_number(1_000_001).unwrap()),
+                    ])]),
+                ),
+            ]),
+        )]);
+        let cmd = Value::Object(vec![
+            (
+                "usdCreditLimitMinor".into(),
+                Value::BigInt(50_000_000_000u64.into()),
+            ),
+            ("observedQuotes".into(), book),
+        ]);
+        let anchors = crate::EntityTokenUsdAnchors::from_anchors([TokenUsdAnchor {
+            token_id: 1,
+            decimals: 6,
+            usd_micros: 1_000_000,
+        }]);
+        let mut state = CreditState::default();
+        assert_eq!(
+            state.configure(&format!("0x{}", "aa".repeat(32)), &cmd, 1_000_000, &anchors),
+            Err("CREDIT_ORDER".into())
         );
     }
 }

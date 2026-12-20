@@ -142,13 +142,21 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     }
   };
 
+  let running = false;
+  let pendingRearmFireAt = Infinity;
+
   const tick = async (): Promise<void> => {
-    if (closed) return;
-    const sweepStartedAt = Date.now();
+    if (closed || running) return;
+    running = true;
+    pendingRearmFireAt = Infinity;
     timer = null;
     nextFireAt = Infinity;
+    let sweepStartedAt = Date.now();
     try {
-      await options.lock(sweepOnce);
+      await options.lock(async () => {
+        sweepStartedAt = Date.now();
+        await sweepOnce();
+      });
     } catch (error) {
       const message = errorMessage(error);
       health.failure(message);
@@ -156,11 +164,17 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     } finally {
       if (!closed) {
         const cadenceMs = await resolveNextDelayMs();
-        const elapsedMs = Math.max(0, Date.now() - sweepStartedAt);
-        const remainingMs = Math.max(0, cadenceMs - elapsedMs);
-        if (!closed && (timer === null || Date.now() + remainingMs < nextFireAt)) {
+        const now = Date.now();
+        const targetFireAt = Math.min(sweepStartedAt + cadenceMs, pendingRearmFireAt);
+        pendingRearmFireAt = Infinity;
+        running = false;
+        const remainingMs = Math.max(0, targetFireAt - now);
+        if (!closed && (timer === null || now + remainingMs < nextFireAt)) {
           arm(remainingMs);
         }
+      } else {
+        pendingRearmFireAt = Infinity;
+        running = false;
       }
     }
   };
@@ -169,7 +183,12 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     if (closed || !options.resolveDelayMs) return;
     void resolveNextDelayMs().then(delayMs => {
       if (closed) return;
-      if (Date.now() + delayMs < nextFireAt) {
+      const targetAt = Date.now() + delayMs;
+      if (running) {
+        pendingRearmFireAt = Math.min(pendingRearmFireAt, targetAt);
+        return;
+      }
+      if (targetAt < nextFireAt) {
         arm(delayMs);
       }
     });
@@ -184,6 +203,7 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
     rearm,
     close: () => {
       closed = true;
+      pendingRearmFireAt = Infinity;
       nextFireAt = Infinity;
       if (timer) clearTimeout(timer);
     },

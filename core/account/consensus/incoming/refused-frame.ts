@@ -187,6 +187,28 @@ export const withdrawRefusedFrame = (
     // RIGHT can hit isBelowRefusal once when an older copy bumped LEFT's nonce.
     // Roll back once to re-sign at proof.nonce + 1; a second refusal evicts.
     account.lastRollbackFrameHash = proof.hash;
+  } else if (
+    clockRefusable
+    && !belowOwn
+    && pending.accountTxs.some(tx => tx.type === 'request_collateral')
+    && (pendingNonce === undefined || proof.nonce > pendingNonce)
+  ) {
+    if (retriedAfterRefusal) {
+      const { failedDirectPayments, failedHtlcLocks } = evictRefusedPendingFrame(
+        account,
+        events,
+        'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
+      );
+      return accountInputApplied({
+        events,
+        pendingFrameWithdrawn: true,
+        ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
+        ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
+      });
+    }
+    // First refusal may be clock skew; persist the proof hash so a second
+    // refusal after re-signing evicts request_collateral instead of looping.
+    account.lastRollbackFrameHash = proof.hash;
   }
   rollbackPendingFrame(account, events);
   return accountInputApplied({ events, pendingFrameWithdrawn: true });

@@ -179,7 +179,6 @@ const assertRewindDoesNotConflictSignedPrefix = (
   if (
     round &&
     ownAttestation &&
-    conflictingHeight > ownAttestation.baseHeight &&
     conflictingHeight <= ownAttestation.scannedThroughHeight
   ) {
     throw new Error(

@@ -231,3 +231,34 @@ fn portfolio_reduce_only_blocks_cross_token_growth_even_when_over_cap_token_cure
         Some("ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=1:risk=101:limit=100")
     );
 }
+
+#[test]
+fn portfolio_usd_reduce_only_blocks_clearing_stale_debt_while_adding_new_debt() {
+    let context = CreditorContext {
+        timestamp: NOW,
+        market: Arc::new(book(
+            2,
+            18,
+            vec![order("stale", "mm", 1_000_000_000, 10, NOW - AGE - 1)],
+        )),
+        policy: CreditPolicy {
+            usd_limit_minor: Some(100_000_000u64.into()),
+            token_hard_limits: BTreeMap::new(),
+            max_quote_age_ms: AGE,
+            max_rebalance_fee_bps: 50,
+        },
+    };
+    let stale_before = exposure(0, 1_000_000_000_000_000_000u128, false);
+    let new_debt_after = exposure(50_000_000, 0, false);
+    let cleared_only = exposure(0, 0, false);
+    assert_eq!(
+        context
+            .check_risk(&stale_before, &new_debt_after, false, "alice")
+            .as_deref(),
+        Some("ACCOUNT_CREDIT_POLICY_QUOTE_STALE_QUOTE:token=2")
+    );
+    assert_eq!(
+        context.check_risk(&stale_before, &cleared_only, false, "alice"),
+        None
+    );
+}

@@ -300,7 +300,7 @@ export const handleSetAccountCreditPolicyEntityTx = (
     ? maxRebalanceFeeBps
     : previousPolicy?.maxRebalanceFeeBps;
   const normalizedQuotes = observedQuotes !== undefined
-    ? normalizeObservedQuoteBooks(observedQuotes, entityState.config.jurisdiction)
+    ? normalizeObservedQuoteBooks(observedQuotes, entityState.config.jurisdiction, entityState.timestamp)
     : undefined;
   const resolvedQuotes = normalizedQuotes ?? previousRecord?.observedQuotes;
   const record = normalizeAccountCreditPolicyRecord(

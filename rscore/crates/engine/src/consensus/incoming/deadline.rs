@@ -48,8 +48,20 @@ pub(crate) const fn is_clock_refusable(tx: &AccountTx) -> bool {
 /// Pure risk-increasing proposals a peer may refuse under its local USD credit
 /// policy without starting a dispute. Narrowed to types with full eviction
 /// cleanup. Parity target: `isCreditRefusableAccountTx`.
-pub(crate) const fn is_credit_refusable(tx: &AccountTx) -> bool {
+pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
     matches!(tx, AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_))
+        || matches!(
+            tx,
+            AccountTx::SwapOffer {
+                cross_jurisdiction: None,
+                ..
+            }
+        )
+        || matches!(
+            tx,
+            AccountTx::SettleTransition { data }
+                if crate::cross_j_route::text(data, "kind") == Some("upsert")
+        )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

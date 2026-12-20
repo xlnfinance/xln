@@ -191,12 +191,12 @@ export const evictRefusedPendingFrame = (
       failedDirectPayments.push({ data: tx.data, reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
-    } else if (!isCreditRefusableAccountTx(tx)) {
+    } else if (!isCreditRefusableAccountTx(tx) && tx.type !== 'request_collateral') {
       restoredTxs.push(tx);
     }
   }
   const restoredCount = restoredTxs.length > 0 ? prependUniqueMempoolTxs(account, restoredTxs) : 0;
-  const evictedCount = failedDirectPayments.length + failedHtlcLocks.length;
+  const evictedCount = accountTxs.length - restoredTxs.length;
   events.push(
     restoredCount > 0
       ? `🚫 REFUSED: Discarded our frame ${height}, evicted ${evictedCount} credit tx(s), restored ${restoredCount} tx(s) to mempool`

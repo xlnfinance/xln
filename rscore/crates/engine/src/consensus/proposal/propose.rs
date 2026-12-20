@@ -242,6 +242,23 @@ pub(crate) struct WindowExecution {
     pub unreached: Vec<AccountTx>,
 }
 
+fn can_grow_proposer_debt_risk(tx: &AccountTx) -> bool {
+    matches!(
+        tx,
+        AccountTx::DirectPayment { .. }
+            | AccountTx::HtlcLock(_)
+            | AccountTx::SwapOffer { .. }
+            | AccountTx::CrossPullLock { .. }
+            | AccountTx::LendingFund { .. }
+            | AccountTx::LendingDisburse { .. }
+            | AccountTx::LendingClosePayout { .. }
+    ) || matches!(
+        tx,
+        AccountTx::SettleTransition { data }
+            if crate::cross_j_route::text(data, "kind") == Some("upsert")
+    )
+}
+
 pub(crate) fn execute_window(
     base: &AccountReplica,
     proposer: Side,
@@ -262,9 +279,13 @@ pub(crate) fn execute_window(
     for (index, admitted_tx) in window.into_iter().enumerate() {
         // The first valid tx decides the kind of our own frame. Stopping here, and
         // not skipping, keeps the queue order; the rest waits for the next frame.
-        let other_kind = applied
-            .first()
-            .is_some_and(|first| is_clock_refusable(first) != is_clock_refusable(&admitted_tx));
+        let other_kind = applied.first().is_some_and(|first| {
+            is_clock_refusable(first) != is_clock_refusable(&admitted_tx)
+                || (crate::tx::handlers::settlement::is_settlement_hanko(first)
+                    && can_grow_proposer_debt_risk(&admitted_tx))
+                || (can_grow_proposer_debt_risk(first)
+                    && crate::tx::handlers::settlement::is_settlement_hanko(&admitted_tx))
+        });
         if !unreached.is_empty() || (!stop_on_rejection && other_kind) {
             unreached.push(admitted_tx);
             continue;
@@ -285,16 +306,20 @@ pub(crate) fn execute_window(
                 consensus_effects: tx_effects,
             } => {
                 if let Some(committed) = trial {
-                    if let Some(policy) = creditor
-                        && let Some(message) = policy.transition_error(&candidate, &committed)?
-                    {
-                        dropped.push(DroppedTx {
-                            index,
-                            tx,
-                            rejection: AccountRejection::CreditPolicyDeferred { message },
-                            disposition: Disposition::Deferred,
-                        });
-                        continue;
+                    if let Some(policy) = creditor {
+                        let message = match policy.transition_error(&candidate, &committed)? {
+                            Some(msg) => Some(msg),
+                            None => policy.transition_error(base, &committed)?,
+                        };
+                        if let Some(message) = message {
+                            dropped.push(DroppedTx {
+                                index,
+                                tx,
+                                rejection: AccountRejection::CreditPolicyDeferred { message },
+                                disposition: Disposition::Deferred,
+                            });
+                            continue;
+                        }
                     }
                     candidate = committed;
                 }

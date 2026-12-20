@@ -148,6 +148,10 @@ pub(super) fn withdraw_refused_frame(
     };
     let clock_refusable = !frame.txs.is_empty() && frame.txs.iter().all(is_clock_refusable);
     let credit_refusable = frame.txs.iter().any(is_credit_refusable);
+    let has_request_collateral = frame
+        .txs
+        .iter()
+        .any(|tx| matches!(tx, crate::AccountTx::RequestCollateral { .. }));
     let below_own = is_pending_below_own_proof(account);
     let pending_nonce = account
         .pending()
@@ -197,6 +201,27 @@ pub(super) fn withdraw_refused_frame(
         }
         // RIGHT can hit is_below_refusal once when an older copy bumped LEFT's nonce.
         // Roll back once to re-sign at proof.nonce + 1; a second refusal evicts.
+        account.note_rollback_winner(proof.hash);
+    } else if clock_refusable
+        && !below_own
+        && has_request_collateral
+        && pending_nonce.is_none_or(|nonce| proof.nonce > nonce)
+    {
+        if retried_after_refusal {
+            let Some((height, evicted_txs)) = account.evict_refused_pending() else {
+                return Ok(None);
+            };
+            let events = vec![format!(
+                "🚫 REFUSED: Discarded our frame {height}, evicted {} tx(s)",
+                evicted_txs.len()
+            )];
+            return Ok(Some(StandaloneInputOutcome::Withdrawn {
+                events,
+                evicted_txs,
+            }));
+        }
+        // First refusal may be clock skew; record the proof hash so a second
+        // refusal after re-signing evicts request_collateral instead of looping.
         account.note_rollback_winner(proof.hash);
     }
     let events = account

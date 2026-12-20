@@ -105,7 +105,7 @@ fn min_inbound_to_target(
     target: &str,
     amount: &BigInt,
     funding: Option<&str>,
-) -> Result<std::collections::BTreeMap<String, BigInt>, String> {
+) -> Result<(std::collections::BTreeMap<String, BigInt>, Option<BigInt>), String> {
     const MAX_REVERSE_POPS: usize = 16_384;
     let mut incoming: std::collections::BTreeMap<&str, Vec<&Edge>> =
         std::collections::BTreeMap::new();
@@ -126,6 +126,8 @@ fn min_inbound_to_target(
         incoming.entry(e.to.as_str()).or_default().push(e);
     }
     let mut min_req: std::collections::BTreeMap<String, BigInt> = std::collections::BTreeMap::new();
+    let mut settled_min_req: std::collections::BTreeMap<String, BigInt> =
+        std::collections::BTreeMap::new();
     min_req.insert(target.to_owned(), amount.clone());
     let mut queue = std::collections::BinaryHeap::new();
     let mut seq = 0_u64;
@@ -136,19 +138,22 @@ fn min_inbound_to_target(
     });
     seq += 1;
     let mut reverse_pops = 0_usize;
+    let mut frontier_floor = None;
     while let Some(HeapEntry {
         key: req,
         value: node,
         ..
     }) = queue.pop()
     {
-        reverse_pops += 1;
-        if reverse_pops > MAX_REVERSE_POPS {
-            break;
-        }
         if min_req.get(&node).is_none_or(|best| req > *best) {
             continue;
         }
+        reverse_pops += 1;
+        if reverse_pops > MAX_REVERSE_POPS {
+            frontier_floor = Some(req);
+            break;
+        }
+        settled_min_req.insert(node.clone(), req.clone());
         let Some(prevs) = incoming.get(node.as_str()) else {
             continue;
         };
@@ -175,7 +180,7 @@ fn min_inbound_to_target(
             }
         }
     }
-    Ok(min_req)
+    Ok((settled_min_req, frontier_floor))
 }
 
 pub fn search(
@@ -188,8 +193,9 @@ pub fn search(
     const MAX_HOPS: usize = 100;
     const HOP_TIE_BREAKER_SCALE: u64 = 1_024;
     let is_self_route = source == target;
-    let min_inbound = min_inbound_to_target(edges, source, target, amount, funding)?;
-    if !is_self_route && !min_inbound.contains_key(source) {
+    let (settled_min_inbound, frontier_floor) =
+        min_inbound_to_target(edges, source, target, amount, funding)?;
+    if !is_self_route && frontier_floor.is_none() && !settled_min_inbound.contains_key(source) {
         return Ok(Vec::new());
     }
     let mut queue = std::collections::BinaryHeap::new();
@@ -223,7 +229,8 @@ pub fn search(
             if current == source && funding.is_some_and(|f| e.to != f) {
                 continue;
             }
-            let Some(required_at_next) = min_inbound.get(&e.to) else {
+            let Some(required_at_next) = settled_min_inbound.get(&e.to).or(frontier_floor.as_ref())
+            else {
                 continue;
             };
             if e.to != target && !e.to_is_hub {

@@ -1015,10 +1015,12 @@ describe('Audit 66-item closing regressions', () => {
       orderId: 'order-rc4',
       source: { amount: 1_000n },
       target: { amount: 1_000n },
+      fillNumerator: 1n,
+      fillDenominator: 65_535n,
       executionSourceAmount: 10n,
       executionTargetAmount: 10n,
-      filledSourceAmount: 10n,
-      filledTargetAmount: 10n,
+      filledSourceAmount: 1n,
+      filledTargetAmount: 1n,
     } as never;
     expect(() => applyCrossJurisdictionExecutionProgress(route, {
       orderId: 'order-rc4',
@@ -1073,5 +1075,154 @@ describe('Audit 66-item closing regressions', () => {
     const routes = new PathFinder(graph).findRoutes(source, target, 100n, 1, 1);
     expect(routes).toHaveLength(1);
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  test('RC6: applyCrossJurisdictionExecutionProgress rejects one-sided advance on cancelRemainder', () => {
+    const route = {
+      orderId: 'order-rc6',
+      source: { amount: 100_000_000n },
+      target: { amount: 100_000_000n },
+      fillNumerator: 1n,
+      fillDenominator: 65_535n,
+      executionSourceAmount: 100n,
+      executionTargetAmount: 100n,
+      filledSourceAmount: 1_526n,
+      filledTargetAmount: 1_526n,
+    } as never;
+    expect(() => applyCrossJurisdictionExecutionProgress(route, {
+      orderId: 'order-rc6',
+      fillSeq: 2,
+      cumulativeFillRatio: 1,
+      cumulativeExecutionSourceAmount: 1_500n,
+      cumulativeExecutionTargetAmount: 100n,
+      cancelRemainder: true,
+    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc6');
+    expect(() => applyCrossJurisdictionExecutionProgress(route, {
+      orderId: 'order-rc6',
+      fillSeq: 2,
+      cumulativeFillRatio: 1,
+      cumulativeExecutionSourceAmount: 100n,
+      cumulativeExecutionTargetAmount: 100n,
+      cancelRemainder: true,
+    } as never)).not.toThrow();
+    expect(() => applyCrossJurisdictionExecutionProgress(route, {
+      orderId: 'order-rc6',
+      fillSeq: 3,
+      cumulativeFillRatio: 2,
+      cumulativeExecutionSourceAmount: 200n,
+      cumulativeExecutionTargetAmount: 200n,
+      cancelRemainder: false,
+    } as never)).not.toThrow();
+  });
+
+  test('RC6: PathFinder reverse-search exhaustion preserves reachable route via frontierFloor', () => {
+    const source = entityHex(0x01);
+    const mid = entityHex(0x7e);
+    const target = entityHex(0x99);
+    const edges = new Map<string, AccountEdge[]>();
+    const nodes = new Set<string>([source, mid, target]);
+    for (let i = 1; i <= 16_400; i += 1) {
+      const leaf = `0x${(0x10000 + i).toString(16).padStart(64, '0')}`;
+      nodes.add(leaf);
+      edges.set(leaf, [{ from: leaf, to: target, tokenId: 1, capacity: 1_000n, baseFee: 0n, feePPM: 0, disabled: false }]);
+    }
+    edges.set(source, [{ from: source, to: mid, tokenId: 1, capacity: 1_000n, baseFee: 0n, feePPM: 0, disabled: false }]);
+    edges.set(mid, [{ from: mid, to: target, tokenId: 1, capacity: 1_000n, baseFee: 0n, feePPM: 0, disabled: false }]);
+    const graph: NetworkGraph = { nodes, edges, accountCapacities: new Map() };
+    const routes = new PathFinder(graph).findRoutes(source, target, 100n, 1, 1);
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.path).toEqual([source, mid, target]);
+  });
+
+  test('RC6: enqueueJHistoryRewindForReplicaKeys purges queued observeJRange even without carriedJScanTips', () => {
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const entityId = entityHex(0x55);
+    const signerId = addrHex(0x66);
+    const replicaKey = `${entityId}:${signerId}`;
+    const state = makeEntityState(entityId, signerId);
+    const jurisdictionRef = getJEventJurisdictionRef(state.config.jurisdiction!);
+    state.lastFinalizedJHeight = 10;
+    state.lastFinalizedJBlockHash = entityHex(0x10);
+    state.jEventHistoryRoot = entityHex(0x20);
+    state.jHistoryFinality = {
+      jurisdictionRef,
+      finalizedThroughHeight: 10,
+      tipBlockHash: entityHex(0x10),
+      eventHistoryRoot: entityHex(0x20),
+    };
+    env.state.eReplicas.set(replicaKey, {
+      entityId,
+      signerId,
+      state,
+      jHistory: {
+        jurisdictionRef,
+        scannedThroughHeight: 10,
+        scannedThroughBlockHash: entityHex(0x10),
+        blocks: new Map(),
+      },
+      mempool: [],
+    } as never);
+    env.runtimeMempool.runtimeTxs.push({
+      type: 'observeJRange',
+      data: { entityId, signerId, jurisdictionRef, fromHeight: 11, scannedThroughHeight: 13 },
+    } as never);
+    // carriedJScanTips intentionally absent (e.g. cleared by a previous shallower rewind).
+    enqueueJHistoryRewindForReplicaKeys(env, 12, entityHex(0x12), [replicaKey]);
+    expect(env.runtimeMempool.runtimeTxs).toEqual([]);
+  });
+
+  test('RC6: rewindJHistoryRuntimeTx fail-closes when conflictingHeight <= ownAttestation.baseHeight', () => {
+    const entityId = entityHex(0x41);
+    const signerId = addrHex(0x42);
+    const jurisdiction = {
+      chainId: 31337,
+      depositoryAddress: addrHex(0x43),
+      entityRegistryAddress: addrHex(0x44),
+      name: 'anvil',
+    };
+    const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, {
+      entityId,
+      signerId,
+      state: {
+        entityId,
+        height: 5,
+        lastFinalizedJHeight: 0,
+        config: { jurisdiction, validators: [signerId], shares: { [signerId]: 1n }, threshold: 1n },
+      },
+      jHistory: {
+        jurisdictionRef,
+        scannedThroughHeight: 80,
+        tipBlockHash: entityHex(0x80),
+        blockHashes: new Map([[40, entityHex(0x40)], [80, entityHex(0x80)]]),
+      },
+      jPrefixRound: {
+        targetEntityHeight: 6,
+        parentFrameHash: entityHex(0x05),
+        jurisdictionRef,
+        baseHeight: 40,
+        attestations: new Map([[signerId, {
+          signerId,
+          targetEntityHeight: 6,
+          parentFrameHash: entityHex(0x05),
+          jurisdictionRef,
+          baseHeight: 40,
+          scannedThroughHeight: 80,
+          headers: [],
+        }]]),
+      },
+      mempool: [],
+    } as never);
+    expect(() => applyRuntimeTx(env, markLocalJAuthorityRuntimeTx({
+      type: 'rewindJHistory',
+      data: {
+        entityId,
+        signerId,
+        jurisdictionRef,
+        conflictingHeight: 40,
+        conflictingBlockHash: entityHex(0x99),
+      },
+    }))).toThrow('J_HISTORY_SIGNED_PREFIX_REORG');
   });
 });

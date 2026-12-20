@@ -16,6 +16,7 @@ import type {
   AccountAuthorityCommittedHankosRequest,
   AccountAuthorityFrameOutboundRequest,
   AccountAuthorityEntityStageCapability,
+  AccountAuthorityEntityStageCheckpoint,
   AccountAuthorityInboundPreState,
   EntityRuntimeContext,
 } from '../../runtime-context';
@@ -448,6 +449,43 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       ownerSignerId: this.ownerSignerId,
       request,
     });
+  }
+
+  checkpoint(): AccountAuthorityEntityStageCheckpoint {
+    const stagedTxLengths = new Map<string, number>();
+    for (const [accountId, txs] of this.stagedTxs.entries()) {
+      stagedTxLengths.set(accountId, txs.length);
+    }
+    return {
+      inboundCursor: this.inboundCursor,
+      admissionRequestsLen: this.admissionRequests.length,
+      admissionCausalOrdersLen: this.admissionCausalOrders.length,
+      outboundEventSeq: this.outboundEventSeq,
+      outboundGenesisKeys: new Set(this.outboundGenesisAccounts.keys()),
+      stagedTxLengths,
+      envelopeUpdatesLen: this.envelopeUpdates.length,
+      generatedAdmissionCursor: this.generatedAdmissionCursor,
+    };
+  }
+
+  rollbackTo(cp: AccountAuthorityEntityStageCheckpoint): void {
+    this.inboundCursor = cp.inboundCursor;
+    this.admissionRequests.length = cp.admissionRequestsLen;
+    this.admissionCausalOrders.length = cp.admissionCausalOrdersLen;
+    this.outboundEventSeq = cp.outboundEventSeq;
+    for (const key of this.outboundGenesisAccounts.keys()) {
+      if (!cp.outboundGenesisKeys.has(key)) this.outboundGenesisAccounts.delete(key);
+    }
+    for (const [accountId, txs] of this.stagedTxs.entries()) {
+      const len = cp.stagedTxLengths.get(accountId);
+      if (len === undefined) {
+        this.stagedTxs.delete(accountId);
+      } else {
+        txs.length = len;
+      }
+    }
+    this.envelopeUpdates.length = cp.envelopeUpdatesLen;
+    this.generatedAdmissionCursor = cp.generatedAdmissionCursor;
   }
 
   recordAccountEnvelopeUpdate(

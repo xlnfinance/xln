@@ -1072,6 +1072,7 @@ const appendAppointmentReceipt = (
   txHash?: string,
   blockNumber?: number,
   actionKind: StoredTowerActionReceipt['actionKind'] = 'counter_dispute_only',
+  customPayloadDigest?: string,
 ): Promise<void> => context.store.appendActionReceipt(buildActionReceipt(
   appointment.lookupKey,
   appointment.runtimeId,
@@ -1083,7 +1084,7 @@ const appendAppointmentReceipt = (
   txHash,
   blockNumber,
   actionKind,
-  computeTowerLastResortPayloadDigest(appointment.lastResortPayload),
+  customPayloadDigest ?? computeTowerLastResortPayloadDigest(appointment.lastResortPayload),
 ));
 
 /**
@@ -1150,6 +1151,45 @@ const hasPendingSubmission = async (
     if (pending !== null && pending !== undefined) return true;
   }
   return false;
+};
+
+const getPendingPaymentRevealHashlocks = async (
+  context: WatchtowerSweepContext,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  appointment: LastResortTowerAppointment,
+): Promise<Set<string>> => {
+  const pendingHashlocks = new Set<string>();
+  const receipts = await context.store.listActionReceipts(appointment.lookupKey);
+  const sender = provider as WatchtowerRpcSender;
+  if (typeof sender.send !== 'function') return pendingHashlocks;
+  for (const entry of receipts) {
+    if (
+      (entry.status !== 'pending' && entry.status !== 'submitted') ||
+      entry.blockNumber ||
+      entry.actionKind !== 'payment_reveal' ||
+      entry.appointmentSequence !== appointment.lastResortPayload.appointmentSequence ||
+      entry.triggerHint !== appointment.lastResortPayload.triggerHint ||
+      typeof entry.txHash !== 'string' ||
+      !entry.txHash.startsWith('0x')
+    ) continue;
+    const receipt = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionReceipt', [entry.txHash]),
+      'WATCHTOWER_TX_RECEIPT_READ',
+      context.rpcTimeoutMs,
+    );
+    if (receipt && typeof receipt === 'object') continue;
+    const pending = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionByHash', [entry.txHash]),
+      'WATCHTOWER_TX_READ',
+      context.rpcTimeoutMs,
+    );
+    if (pending === null || pending === undefined) continue;
+    for (const part of entry.payloadDigest?.toLowerCase().split(',') ?? []) {
+      const normalized = part.trim();
+      if (/^0x[0-9a-f]{64}$/.test(normalized)) pendingHashlocks.add(normalized);
+    }
+  }
+  return pendingHashlocks;
 };
 
 const hasTerminalRevertReceipt = async (
@@ -1607,13 +1647,14 @@ const sendAndRecord = async (
   actionKind: StoredTowerActionReceipt['actionKind'],
   sending: Promise<WatchtowerTx>,
   label: string,
+  customPayloadDigest?: string,
 ): Promise<void> => {
   const tx = await withWatchtowerRpcTimeout(sending, label, context.txSendTimeoutMs);
   const txHash = String(tx.hash || '');
   // Persist the broadcast txHash as 'pending' BEFORE waiting for inclusion so a
   // crash during wait() cannot trigger a duplicate paid submission on restart,
   // then upgrade that exact record in-place to 'submitted' once mined.
-  await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0, actionKind);
+  await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0, actionKind, customPayloadDigest);
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
   if (!receipt?.blockNumber) return;
   await appendAppointmentReceipt(
@@ -1625,6 +1666,7 @@ const sendAndRecord = async (
     txHash,
     Number(receipt.blockNumber),
     actionKind,
+    customPayloadDigest,
   );
 };
 
@@ -1658,30 +1700,32 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   if (!secretReveals || (!revealSecret && (!entityNonces || !processBatch))) {
     throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   }
-  const unrevealed: string[] = [];
+  const unrevealed: Array<{ hashlock: string; secret: string }> = [];
   for (const { hashlock, secret } of owed) {
     const revealedAt = await withWatchtowerRpcTimeout(secretReveals(hashlock), 'WATCHTOWER_REVEAL_READ', context.rpcTimeoutMs);
-    if (revealedAt === 0n) unrevealed.push(secret);
+    if (revealedAt === 0n) unrevealed.push({ hashlock: hashlock.toLowerCase(), secret });
   }
-  if (unrevealed.length === 0 || await hasPendingSubmission(context, provider, appointment, 'payment_reveal')) {
-    return false;
-  }
+  if (unrevealed.length === 0) return false;
+  const pendingHashlocks = await getPendingPaymentRevealHashlocks(context, provider, appointment);
+  const toReveal = unrevealed.filter(item => !pendingHashlocks.has(item.hashlock));
+  if (toReveal.length === 0) return false;
   if (revealSecret) {
-    for (const secret of unrevealed) {
-      await sendAndRecord(opened, 'payment_reveal', revealSecret(secret), 'WATCHTOWER_REVEAL_SEND');
+    for (const { hashlock, secret } of toReveal) {
+      await sendAndRecord(opened, 'payment_reveal', revealSecret(secret), 'WATCHTOWER_REVEAL_SEND', hashlock);
     }
     return true;
   }
   if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   const batch = createEmptyBatch();
-  for (const secret of unrevealed) batch.revealSecrets.push({ transformer: evaluator, secret });
+  for (const { secret } of toReveal) batch.revealSecrets.push({ transformer: evaluator, secret });
   const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
   const nonce = await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
   const signed = prepareSignedBatch(
     batch, towerEntity, context.towerWallet.privateKey, BigInt(remedy.chainId), remedy.depositoryAddress, nonce,
   );
+  const revealDigest = toReveal.map(item => item.hashlock).sort().join(',');
   await sendAndRecord(opened, 'payment_reveal',
-    processBatch(towerEntity, signed.encodedBatch, signed.hankoData, signed.nextNonce), 'WATCHTOWER_REVEAL_SEND');
+    processBatch(towerEntity, signed.encodedBatch, signed.hankoData, signed.nextNonce), 'WATCHTOWER_REVEAL_SEND', revealDigest);
   return true;
 };
 

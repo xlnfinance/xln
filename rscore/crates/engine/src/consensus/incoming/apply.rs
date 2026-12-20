@@ -927,7 +927,9 @@ pub fn apply_incoming_frame_after_precheck(
             && !has_signed_settlement(account)?
             && expected_proof_body_hash.is_some()
             && dispute.is_some()
-            && frame.txs.iter().any(is_credit_refusable)
+            && frame.txs.iter().any(|tx| {
+                is_credit_refusable(tx) || matches!(tx, AccountTx::RequestCollateral { .. })
+            })
             && !frame
                 .txs
                 .iter()

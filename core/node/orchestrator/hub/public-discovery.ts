@@ -172,6 +172,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
   const hubsByKey = new Map<string, PublicHubDiscoveryHub>();
   let operatorIds = new Set<string>();
   let operatorStackKeys = new Set<string>();
+  let operatorStacklessIds = new Set<string>();
   const addHub = (hub: PublicHubDiscoveryHub): void => {
     const id = String(hub.entityId || '').trim().toLowerCase();
     if (!id || (!hub.online && !input.includeOffline)) return;
@@ -179,7 +180,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
     // Operator HubChild owns its own (entityId, stack) slot and stackless id even when offline.
     if (
       hub.roleSource !== 'operator-config' &&
-      ((!stack && operatorIds.has(id)) || (stack && operatorStackKeys.has(`${id}@${stack}`)))
+      ((!stack && operatorIds.has(id)) || (stack && (operatorStackKeys.has(`${id}@${stack}`) || operatorStacklessIds.has(id))))
     ) {
       return;
     }
@@ -200,6 +201,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
     const stack = hubStackId(hub.metadata.jurisdiction);
     const runtime = normalizeRuntimeKey(hub.runtimeId);
     if (id && stack) operatorRuntimeByStackKey.set(`${id}@${stack}`, runtime);
+    else if (id) operatorStacklessIds.add(id);
   }
   operatorStackKeys = new Set(operatorRuntimeByStackKey.keys());
   operatorHubs.forEach(addHub);

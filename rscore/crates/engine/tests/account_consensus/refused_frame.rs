@@ -753,3 +753,110 @@ fn credit_policy_refusal_evicts_without_requeue_and_allows_repayment() {
         );
     }
 }
+
+#[test]
+fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
+    use xln_rscore_engine::credit_policy::{CreditMarket, CreditPolicy, CreditorContext};
+    use xln_rscore_engine::{SwapMarketPolicy, SwapToken};
+    use xln_rscore_protocol::TokenUsdAnchor;
+    let swap_market = std::sync::Arc::new(SwapMarketPolicy::new(
+        vec![
+            SwapToken {
+                token_id: 1,
+                decimals: 6,
+                liquid: true,
+            },
+            SwapToken {
+                token_id: 2,
+                decimals: 6,
+                liquid: false,
+            },
+        ],
+        vec![],
+    ));
+    let creditor = std::sync::Arc::new(CreditorContext {
+        policy: CreditPolicy {
+            usd_limit_minor: Some(0.into()),
+            token_hard_limits: [(1, BigInt::from(1_000))].into(),
+            max_quote_age_ms: 300_000,
+            max_rebalance_fee_bps: 50,
+        },
+        timestamp: START,
+        market: std::sync::Arc::new(CreditMarket {
+            anchors: vec![TokenUsdAnchor {
+                token_id: 1,
+                decimals: 6,
+                usd_micros: 1_000_000,
+            }],
+            ..Default::default()
+        }),
+    });
+    let (mut user, mut hub) =
+        parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
+    certified_recovery_round(&mut user, &mut hub, policy(1, 1));
+    let t2 = TokenId::new(2).expect("token 2");
+    certified_recovery_round(&mut user, &mut hub, AccountTx::AddDelta { token_id: t2 });
+    certified_recovery_round(
+        &mut user,
+        &mut hub,
+        AccountTx::SetCreditLimit {
+            token_id: t2,
+            amount: BigInt::from(1_000),
+        },
+    );
+    let before_height = user.account.current_height();
+    hub.account.set_creditor_context(Some(creditor));
+    let offer = AccountTx::SwapOffer {
+        offer_id: "rc6-offer".into(),
+        give_token_id: 1,
+        give_token_decimals: 6,
+        give_amount: BigInt::from(100),
+        want_token_id: 2,
+        want_token_decimals: 6,
+        want_amount: BigInt::from(100),
+        max_fee: BigInt::from(0),
+        min_net_receive: BigInt::from(100),
+        time_in_force: None,
+        price_ticks: None,
+        cross_jurisdiction: None,
+    };
+    user.account
+        .admit_txs(vec![offer], "rc6-swap-offer")
+        .expect("admit");
+    let ProposalOutcome::Proposed(over) = propose_account_frame(
+        &mut user.account,
+        &user.identity,
+        START + 1,
+        7,
+        &swap_market,
+    )
+    .expect("propose") else {
+        panic!("expected proposal");
+    };
+    let over_in = incoming_with_dispute(&over, &user.identity);
+    let proof = refusal(
+        apply_incoming_frame_for_role(
+            &mut hub.account,
+            &hub.identity,
+            user.identity.entity_id(),
+            ReceiverClock {
+                entity_timestamp: START + 1,
+                ..CLOCK
+            },
+            over_in,
+            &swap_market,
+            false,
+        )
+        .expect("refuse"),
+    );
+    let env = envelope(&user.account, hub.identity.entity_id());
+    let outcome =
+        apply_standalone_dispute(&mut user.account, &env, CLOCK, proof, None).expect("withdrawn");
+    assert!(
+        matches!(&outcome, StandaloneInputOutcome::Withdrawn { evicted_txs, .. } if evicted_txs.len() == 1),
+        "{outcome:?}"
+    );
+    assert_eq!(user.account.current_height(), before_height);
+    assert!(user.account.pending().is_none());
+    assert!(user.account.mempool().is_empty());
+}

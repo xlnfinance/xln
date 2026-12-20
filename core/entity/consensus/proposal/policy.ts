@@ -158,6 +158,92 @@ export const withoutCounterpartyBoardActivationConflicts = (
   return txs.filter(tx => !findConflictingAccountInput(tx, activated));
 };
 
+const collectCreditPolicyCounterpartiesFromEntityTx = (
+  state: Pick<EntityState, 'proposals'>,
+  tx: EntityTx,
+  out: Set<string>,
+): void => {
+  if (tx.type === 'setAccountCreditPolicy') {
+    const counterparty = String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase();
+    if (counterparty) out.add(counterparty);
+    return;
+  }
+  if (tx.type === 'entityCommand') {
+    for (const nested of tx.data.txs) collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
+    return;
+  }
+  if (tx.type === 'runtimeOutput') {
+    for (const nested of tx.data.entityTxs) collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
+    return;
+  }
+  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
+    for (const nested of tx.data.action.data.txs) {
+      collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
+    }
+    return;
+  }
+  if (tx.type === 'vote' && tx.data.choice === 'yes') {
+    const proposal = state.proposals.get(tx.data.proposalId);
+    if (proposal?.action.type === 'entity_transaction') {
+      for (const nested of proposal.action.data.txs) {
+        collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
+      }
+    }
+  }
+};
+
+const findCreditPolicyConflictInSequence = (
+  state: Pick<EntityState, 'proposals'>,
+  txs: readonly EntityTx[],
+  updated: Set<string>,
+): string | null => {
+  for (const tx of txs) {
+    if (tx.type === 'accountInput') {
+      const from = tx.data.fromEntityId.toLowerCase();
+      if (updated.has(from)) return from;
+      continue;
+    }
+    if (tx.type === 'entityCommand') {
+      const conflict = findCreditPolicyConflictInSequence(state, tx.data.txs, updated);
+      if (conflict) return conflict;
+      continue;
+    }
+    if (tx.type === 'runtimeOutput') {
+      const conflict = findCreditPolicyConflictInSequence(state, tx.data.entityTxs, updated);
+      if (conflict) return conflict;
+      continue;
+    }
+    collectCreditPolicyCounterpartiesFromEntityTx(state, tx, updated);
+  }
+  return null;
+};
+
+/**
+ * Forbidden frame shape: an Entity frame updates `accountCreditPolicies[P]`
+ * before an `accountInput` from that same counterparty `P`. Stage-1 Account
+ * ingress (TS cutover and Rust `resident.rs`) evaluates all inbound rows
+ * against start-of-frame policy, while inline TS executes txs sequentially.
+ * Ordering `[accountInput(P), setAccountCreditPolicy(P)]` remains valid.
+ */
+export const findCounterpartyCreditPolicyConflict = (
+  state: Pick<EntityState, 'proposals'>,
+  txs: readonly EntityTx[],
+): string | null => findCreditPolicyConflictInSequence(state, txs, new Set<string>());
+
+export const withoutCounterpartyCreditPolicyConflicts = (
+  state: Pick<EntityState, 'proposals'>,
+  txs: EntityTx[],
+): EntityTx[] => {
+  const updated = new Set<string>();
+  const kept: EntityTx[] = [];
+  for (const tx of txs) {
+    if (updated.size > 0 && findConflictingAccountInput(tx, updated)) continue;
+    kept.push(tx);
+    collectCreditPolicyCounterpartiesFromEntityTx(state, tx, updated);
+  }
+  return kept;
+};
+
 export type ProposableEntityTxSelection = {
   txs: EntityTx[];
   currentAuthorityReady: boolean;
@@ -546,8 +632,11 @@ export const selectProposableEntityTxs = async (
     return { txs: [], currentAuthorityReady: false, reason: 'SELF_BOARD_CERTIFICATION_REQUIRED' };
   }
 
-  const proposable = withJAnchorFirst(withoutCounterpartyBoardActivationConflicts(normalizedEntityId, mempool));
-  const deferredForCounterpartyBoard = proposable.length !== mempool.length;
+  const withoutBoardConflicts = withoutCounterpartyBoardActivationConflicts(normalizedEntityId, mempool);
+  const deferredForCounterpartyBoard = withoutBoardConflicts.length !== mempool.length;
+  const withoutPolicyConflicts = withoutCounterpartyCreditPolicyConflicts(state, withoutBoardConflicts);
+  const deferredForCounterpartyPolicy = withoutPolicyConflicts.length !== withoutBoardConflicts.length;
+  const proposable = withJAnchorFirst(withoutPolicyConflicts);
   const phaseSelection = selectCrossJCommitPhaseTxs(proposable);
   const capacitySelection = deferPaymentsBlockedByLocalAccountQueues(env, state, phaseSelection.txs);
   return applyJRangeBudgetToSelection({
@@ -555,11 +644,13 @@ export const selectProposableEntityTxs = async (
     currentAuthorityReady: true,
     ...(deferredForCounterpartyBoard
       ? { reason: 'COUNTERPARTY_BOARD_ACTIVATION_PRIORITY' }
-      : phaseSelection.deferredCrossJSetup
-        ? { reason: 'CROSS_J_ACCOUNT_COMMIT_PRIORITY' }
-        : capacitySelection.deferredCount > 0
-          ? { reason: 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED' }
-          : {}),
+      : deferredForCounterpartyPolicy
+        ? { reason: 'COUNTERPARTY_CREDIT_POLICY_PRIORITY' }
+        : phaseSelection.deferredCrossJSetup
+          ? { reason: 'CROSS_J_ACCOUNT_COMMIT_PRIORITY' }
+          : capacitySelection.deferredCount > 0
+            ? { reason: 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED' }
+            : {}),
   });
 };
 

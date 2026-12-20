@@ -222,13 +222,20 @@ export const relayPreparedFrameIfReady = async (
   ) return;
 
   const { authorityReplica: relayAuthorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, workingReplica);
+  const trySelectPreparedFrame = (state: EntityState) => {
+    try {
+      return selectPreparedFrameFromCertificate(env, state, certificate)?.frame;
+    } catch {
+      return undefined;
+    }
+  };
   const locked = workingReplica.lockedFrame;
   const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
     ? locked
     : (() => {
-        const recovered =
-          selectPreparedFrameFromCertificate(env, workingReplica.state, certificate)?.frame
-          ?? selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
+        const recovered = relayAuthorityReplica.state !== workingReplica.state
+          ? (trySelectPreparedFrame(relayAuthorityReplica.state) ?? trySelectPreparedFrame(workingReplica.state))
+          : trySelectPreparedFrame(workingReplica.state);
         if (recovered && recovered.hash === certificate.preparedFrameHash) {
           workingReplica.lockedFrame = recovered;
           return recovered;
