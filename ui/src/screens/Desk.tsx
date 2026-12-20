@@ -91,7 +91,7 @@ export function Desk() {
               <Icon name="plus" size={15} /> Test money
             </button>
             <button type="button" className="btn quiet" onClick={() => useApp.getState().setDensity('comfort')}>
-              Comfort
+              Overview
             </button>
             <button
               type="button"

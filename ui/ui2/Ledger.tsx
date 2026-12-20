@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, LockKeyhole } from 'lucide-react';
 import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
-import { ShellSwitcher } from '../src/components/ShellSwitcher';
 import { EntitySwitcher } from '../src/components/EntitySwitcher';
 import { TestMoney } from '../src/components/home/TestMoney';
 import { useWalletSkin } from '../src/components/home/useWalletSkin';
@@ -50,7 +49,6 @@ export function LedgerLayout({ children, navigation }: { children: ReactNode; na
     <Masthead navigation={navigation} />
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       {children}
-      <footer className="ledger-shell-choice"><ShellSwitcher compact /></footer>
     </main>
   </div>;
 }

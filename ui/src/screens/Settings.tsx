@@ -85,7 +85,7 @@ export function SettingsScreen() {
         <Consensus />
       ) : section === 'appearance' ? (
         <div className="two-col">
-          <div className="flat-col">
+          <div className="flat-col appearance-options">
             <Appearance />
             <BalanceSettings />
           </div>

@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
 import { glassSlider } from '@xln/frontend/lib/styles/glass';
 import { Bar } from '../Bars';
+import { ShellSwitcher } from '../ShellSwitcher';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
@@ -23,7 +24,10 @@ export function Appearance() {
   return (
     <>
       <div className="setting first">
-        <div className="t">Home</div>
+        <div>
+          <div className="t">Home layout</div>
+          {density === 'desk' && <div className="s">Desk uses Overview on small screens.</div>}
+        </div>
         <span className="segc" role="group" aria-label="Home layout">
           {([['comfort', 'Overview'], ['compact', 'Compact'], ['desk', 'Desk']] as const).map(([id, label]) => (
             <button
@@ -33,7 +37,6 @@ export function Appearance() {
               aria-pressed={density === id}
               onClick={() => setDensity(id)}
               data-testid={'density-' + id}
-              title={id === 'desk' ? 'Account table on wide screens, overview on mobile' : undefined}
             >
               {label}
             </button>
@@ -70,6 +73,10 @@ export function Appearance() {
         </button>
       </div>
 
+      <div className="setting">
+        <div className="t">Interface</div>
+        <ShellSwitcher compact />
+      </div>
       <label className="setting">
         <span>
           <span className="t">xln guide</span>
