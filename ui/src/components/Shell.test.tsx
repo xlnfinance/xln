@@ -27,7 +27,7 @@ test('keys, backup and the RPC setting stay reachable before any balance is read
   const at = (path: string) =>
     renderToStaticMarkup(
       <MemoryRouter initialEntries={[path]}>
-        <Shell layout={({ children }) => <>{children}</>}><p>screen body</p></Shell>
+        <Shell><p>screen body</p></Shell>
       </MemoryRouter>,
     );
   for (const path of ['/sovereignty', '/settings']) expect(at(path)).toContain('screen body');

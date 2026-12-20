@@ -8,7 +8,7 @@
  * restore the same state after reload via snapshot + WAL replay.
  */
 
-import { test, expect, allowBrowserIssue, type Page } from '../../global-setup.mts';
+import { test, expect, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica } from '../../../core/runtime/types';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
@@ -765,31 +765,6 @@ async function pay(
   return quotedSenderSpend;
 }
 
-async function attemptOverspend(page: Page, to: string, route: string[], amount: bigint): Promise<void> {
-  // Overspend must reject before admission; require its exact route-miss evidence.
-  const expectedMiss = `[network] GOSSIP_ROUTE_MISS {source: ${route[0]}, target: ${to}, tokenId: 1, retries: 3}`;
-  allowBrowserIssue({
-    type: 'console',
-    severity: 'warning',
-    message: new RegExp(`^${expectedMiss.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
-  });
-  const routeMiss = page.waitForEvent(
-    'console',
-    message => message.type() === 'warning' && message.text() === expectedMiss,
-  );
-  const errorText = await expectUiPaymentNoRoute(
-    page,
-    {
-      recipientEntityId: to,
-      amount,
-      tokenId: 1,
-      routeEntityIds: route,
-    },
-  );
-  await routeMiss;
-  console.log(`[E2E] Overspend rejected by route preflight: ${errorText}`);
-}
-
 /** Take named screenshot and save to test-results */
 async function screenshot(page: Page, name: string) {
   await page.screenshot({ path: `tests/test-results/${name}.png`, fullPage: true });
@@ -1181,8 +1156,9 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         await assertP2PSingletonAndWsHealth(alicePage, 'switch-alice-overspend');
         console.log('[E2E] 9. Overspend: Alice tries to send more than capacity');
         const overAmount = a6 + toUsdcUnits(1); // more than Alice has
-        await attemptOverspend(alicePage, bob.entityId, [alice.entityId, hubId, bob.entityId], overAmount);
-        // Overspend should either throw or not change Alice's balance
+        await expectUiPaymentNoRoute(alicePage, {
+          senderEntityId: alice.entityId, recipientEntityId: bob.entityId, amount: overAmount, tokenId: 1,
+        });
         const a7 = await outCap(alicePage, alice.entityId, hubId);
         console.log(`[E2E] Alice OUT unchanged: ${a6} → ${a7}`);
         expect(a7, 'Overspend should not change Alice balance').toBe(a6);

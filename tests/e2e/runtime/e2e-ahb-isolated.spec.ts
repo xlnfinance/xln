@@ -7,11 +7,11 @@
  * IndexedDB/localStorage state, not two runtimes multiplexed inside one browser page.
  */
 
-import { test, expect, allowBrowserIssue, type BrowserContext, type Page } from '../../global-setup.mts';
+import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
-import { prepareUiPayment, openPayWorkspace, fillUiPaymentIntent } from '../../utils/runtime/e2e-pay-ui';
+import { prepareUiPayment, expectUiPaymentNoRoute } from '../../utils/runtime/e2e-pay-ui';
 import { ensureE2EBaseline } from '../../utils/e2e-baseline';
 import {
   getRenderedOutboundForAccount,
@@ -457,29 +457,6 @@ async function pay(
   await page.getByTestId('pay-submit').click();
 }
 
-async function attemptOverspend(page: Page, from: string, to: string, amount: bigint): Promise<void> {
-  await openPayWorkspace(page);
-  // Deliberately exceeding capacity must miss routing, never submit financial work.
-  // Require this exact negative-case diagnostic; unrelated route misses still fail.
-  const expectedMiss = `[network] GOSSIP_ROUTE_MISS {source: ${from}, target: ${to}, tokenId: 1, retries: 3}`;
-  allowBrowserIssue({
-    type: 'console',
-    severity: 'warning',
-    message: new RegExp(`^${expectedMiss.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
-  });
-  const routeMiss = page.waitForEvent(
-    'console',
-    message => message.type() === 'warning' && message.text() === expectedMiss,
-  );
-  await fillUiPaymentIntent(page, to, amount, 1);
-  const quoting = page.getByText('Quoting routes…', { exact: true });
-  await expect(quoting).toBeVisible();
-  await expect(quoting).toBeHidden();
-  await expect(page.getByTestId('pay-submit')).toBeDisabled();
-  await expect(page.getByTestId('pay-quote')).toHaveCount(0);
-  await routeMiss;
-}
-
 async function runtimeDbMeta(page: Page): Promise<{
   checkpointHeight: number;
   hasLatestFrame: boolean;
@@ -832,7 +809,10 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
           await waitForAccountIdle(bobPage, bob.entityId, hubId);
           const aliceBeforeOverspend = aliceAfterSecondForward;
           const overspendUnits = Math.max(1, Math.ceil(aliceBeforeOverspend) + 1);
-          await attemptOverspend(alicePage, alice.entityId, bob.entityId, toUsdcUnits(overspendUnits));
+          await expectUiPaymentNoRoute(alicePage, {
+            senderEntityId: alice.entityId, recipientEntityId: bob.entityId, tokenId: 1,
+            amount: toUsdcUnits(overspendUnits),
+          });
           const aliceAfterOverspend = await getRenderedOutboundForAccount(alicePage, hubId);
           expect(aliceAfterOverspend, 'overspend should not change alice balance').toBe(aliceBeforeOverspend);
 

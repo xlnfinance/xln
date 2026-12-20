@@ -32,20 +32,21 @@ export async function fillUiPaymentIntent(
   await amountInput.fill(ethers.formatUnits(amount, getTokenInfo(tokenId).decimals));
 }
 
+async function activeEntityId(page: Page): Promise<string> {
+  const id = await page.evaluate(() =>
+    (window as Window & { __xln?: { store: { getState(): { activeEntityId: string | null } } } })
+      .__xln?.store.getState().activeEntityId,
+  );
+  if (!id) throw new Error('CURRENT_WALLET_ENTITY_MISSING');
+  return id.toLowerCase();
+}
+
 export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): Promise<bigint> {
   const quote = page.getByTestId('pay-quote');
   await expect(quote).toBeVisible();
-  const expected = await page.evaluate(ids => {
-    const debug = (
-      window as Window & {
-        __xln?: { store: { getState(): { activeEntityId: string | null } } };
-      }
-    ).__xln;
-    const self = debug?.store.getState().activeEntityId;
-    if (!self) throw new Error('CURRENT_WALLET_ENTITY_MISSING');
-    const path = ids.map(id => id.toLowerCase());
-    return (path[0] === self.toLowerCase() ? path : [self.toLowerCase(), ...path]).join(',');
-  }, routeEntityIds);
+  const self = await activeEntityId(page);
+  const path = routeEntityIds.map(id => id.toLowerCase());
+  const expected = (path[0] === self ? path : [self, ...path]).join(',');
   const routes = page.getByTestId('pay-route-options');
   const route = routeEntityIds.length
     ? routes.locator('button[data-route-path="' + expected + '"]')
@@ -81,17 +82,19 @@ export async function prepareUiPayment(page: Page, intent: UiPaymentIntent): Pro
 
 export async function expectUiPaymentNoRoute(
   page: Page,
-  intent: UiPaymentIntent,
-  expectedMessage = 'No route can carry this amount right now, fees included. Try a smaller amount or top up.',
-): Promise<string> {
+  intent: Omit<UiPaymentIntent, 'routeEntityIds'> & { senderEntityId: string },
+): Promise<void> {
   await openPayWorkspace(page);
   await fillUiPaymentIntent(page, intent.recipientEntityId, intent.amount, intent.tokenId);
 
-  const error = page.getByText(expectedMessage, { exact: true });
-  await expect(error).toBeVisible({ timeout: 15_000 });
+  // Relay discovery returns a page, without the old gossip retry warning. Verify the actual refusal.
+  await expect(page.getByTestId('pay-source-relay')).toHaveAttribute('aria-pressed', 'true');
+  expect(await activeEntityId(page)).toBe(intent.senderEntityId.toLowerCase());
+  const reason = 'No route can carry this amount right now, fees included. Try a smaller amount or top up.';
+  await expect(page.getByText(reason, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('pay-route-options').locator('button[data-route-path]')).toHaveCount(0);
   await expect(page.getByTestId('pay-quote')).toHaveCount(0);
   await expect(page.getByTestId('pay-submit')).toBeDisabled();
-  return (await error.textContent().catch(() => '')) || '';
 }
 
 export async function submitUiPayment(

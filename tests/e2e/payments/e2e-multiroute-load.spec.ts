@@ -37,7 +37,7 @@
  * Prereqs: localhost:8080, xln.finance with 3 hubs (H1/H2/H3)
  */
 
-import { test, expect, allowBrowserIssue, type BrowserContext, type Page } from '../../global-setup.mts';
+import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { resetProdServer as resetSharedProdServer } from '../../utils/e2e-baseline';
 import { APP_BASE_URL, API_BASE_URL } from '../../utils/e2e-baseline';
 import { timedStep } from '../../utils/e2e-timing.mts';
@@ -872,30 +872,11 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     const aliceCapBefore = await outCap(pageFor('alice'), users.alice!.entityId, h1!);
     const overAmount = aliceCapBefore + toWei(1); // more than Alice has
 
-    // This expected warning proves the negative path; unrelated browser issues remain fatal.
-    const expectedMiss = `[network] GOSSIP_ROUTE_MISS {source: ${users.alice.entityId}, target: ${users.dave.entityId}, tokenId: 1, retries: 3}`;
-    allowBrowserIssue({
-      type: 'console',
-      severity: 'warning',
-      message: new RegExp(`^${expectedMiss.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
-    });
-    const routeMiss = pageFor('alice').waitForEvent('console', {
-      predicate: message => message.type() === 'warning' && message.text() === expectedMiss,
-      timeout: 15_000,
-    });
     await timedStep('TC16.overspend_preflight', async () => {
-      await Promise.all([
-        routeMiss,
-        expectUiPaymentNoRoute(
-          pageFor('alice'),
-          {
-            recipientEntityId: users.dave.entityId,
-            tokenId: 1,
-            amount: overAmount,
-            routeEntityIds: [],
-          },
-        ),
-      ]);
+      await expectUiPaymentNoRoute(pageFor('alice'), {
+        senderEntityId: users.alice.entityId, recipientEntityId: users.dave.entityId,
+        tokenId: 1, amount: overAmount,
+      });
     });
     const aliceCapAfter = await outCap(pageFor('alice'), users.alice!.entityId, h1!);
     console.log('[E2E] Overspend rejected before enqueue; verifying balance stayed unchanged');
