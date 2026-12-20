@@ -430,6 +430,42 @@ fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
 }
 
 #[test]
+fn a_cancel_keeps_the_position_of_its_offer_behind_an_earlier_trade() {
+    let (_, ask) = partial_route();
+    let (mut dust, _) = partial_route();
+    for (name, total) in [("source", 3), ("target", 5)] {
+        let mut leg = field(&dust, name).unwrap().clone();
+        set(&mut leg, "amount", CanonicalValue::BigInt(total.into())).unwrap();
+        set(&mut dust, name, leg).unwrap();
+    }
+    set(&mut dust, "orderId", string("dust")).unwrap();
+    let mut owner = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    let routes = [reciprocal(&ask, "maker", 1), ask, dust];
+    let deltas = (1..)
+        .zip(routes)
+        .map(|(created_height, route)| {
+            let (account_id, mut offer) = cross_jurisdiction_working_offer(&route).unwrap();
+            offer.created_height = created_height;
+            crate::swapbook::SameJOutputDelta::Upsert {
+                account_id,
+                offer: Box::new(offer),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (account_txs, fills) = match_deltas(&mut owner, &deltas);
+    assert!(account_txs.is_empty());
+    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    assert_eq!(
+        order_ids.collect::<Vec<_>>(),
+        [Some("maker"), Some("order-1"), Some("dust")]
+    );
+}
+
+#[test]
 fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
     let (ask, remaining) = partial_route();
     let mut owner = EntityStateSlice::empty(

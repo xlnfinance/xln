@@ -20,6 +20,7 @@ import {
   initJBatch,
   scheduledBatchRoom,
 } from '../../jurisdiction/machine/batch';
+import { getReserveCandidateIssue } from '../tx/handlers/j-batch/j-batch-reserve-admission';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import type {
   CrontabExecutionContext,
@@ -316,10 +317,17 @@ const queueR2CTargets = (
   };
 
   // Build the R→C draft away from live Entity state: a malformed target must reject this Entity frame.
-  // A target the draft has no room for stays requested and waits for a later tick.
+  // A target that the draft has no room or no free reserve for stays requested and waits for a later tick.
   const queued: R2CTarget[] = [];
   for (const target of targets) {
     if (!hasReserveToCollateralRoom(candidate.batch, run.hubId, target.counterpartyId, target.tokenId)) continue;
+    if (getReserveCandidateIssue({ ...run.replica.state, jBatchState: candidate }, {
+      type: 'reserveToCollateral',
+      receivingEntity: run.hubId,
+      counterparty: target.counterpartyId,
+      tokenId: target.tokenId,
+      amount: target.amount,
+    })) continue;
     queued.push(target);
     batchAddReserveToCollateral(
       candidate,
@@ -516,7 +524,9 @@ const queueRebalanceBroadcast = (
   // An aborted batch is the only copy of requests whose submitted marker forbids a new draft.
   // Nothing else sends it again, so waiting for unrelated work would strand it.
   const recovered = run.replica.state.jBatchState?.recoveryBatches?.length ?? 0;
-  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0;
+  // A full draft is work too: nothing scheduled fits until it leaves.
+  const full = canTouchBatch && scheduledBatchRoom(run.replica.state.jBatchState!.batch) === 0;
+  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0 || full;
   if (!hasBatchWork) return;
   const sentPending = Boolean(run.replica.state.jBatchState?.sentBatch);
   const shouldBroadcast =

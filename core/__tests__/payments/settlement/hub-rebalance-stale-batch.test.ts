@@ -299,7 +299,9 @@ test('amount priority funds a later larger request first when one token reserve 
   expect(state.accounts.get(smallUserId)?.shadow.rebalance.submittedAtByToken.has(tokenId)).toBe(false);
 });
 
-test.each([[48, 1, 1], [49, 1, 0], [50, 0, 0]])('with %i operations in the draft, scheduled work takes only the free room', async (queued, funded, executed) => {
+test.each([
+  [48, 1n, 1, 1], [49, 1n, 1, 0], [50, 1n, 0, 0], [1, 900n, 0, 1],
+])('beside %s transfers of %s in the draft, scheduled work takes only what is free', async (queued, spent, funded, executed) => {
   const requesterId = `0x${'f5'.repeat(32)}`;
   const readyId = `0x${'f6'.repeat(32)}`;
   const requester = makeAccount(entityId, requesterId, jurisdiction);
@@ -321,7 +323,7 @@ test.each([[48, 1, 1], [49, 1, 0], [50, 0, 0]])('with %i operations in the draft
   state.reserves.set(1, 1_000n);
   state.jBatchState = initJBatch();
   for (let index = 0; index < queued; index += 1) {
-    batchAddReserveToReserve(state.jBatchState, `0x${'77'.repeat(32)}`, 1, 1n);
+    batchAddReserveToReserve(state.jBatchState, `0x${'77'.repeat(32)}`, 1, spent);
   }
   state.accounts = state.accounts.updated(requesterId, requester).updated(readyId, ready);
   openWritableEntityAccounts(state);
@@ -338,7 +340,7 @@ test.each([[48, 1, 1], [49, 1, 0], [50, 0, 0]])('with %i operations in the draft
   expect(state.jBatchState?.batch.reserveToCollateral.length).toBe(funded);
   expect(state.accounts.get(requesterId)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(funded > 0);
   expect(count('settle_execute')).toBe(executed);
-  expect(count('j_broadcast')).toBe(funded + executed > 0 ? 1 : 0);
+  expect(count('j_broadcast'), 'a full draft leaves too, or the request would wait for ever').toBe(1);
 });
 
 test('a paid old-terms request is fulfilled after the hub increases its current fees', async () => {

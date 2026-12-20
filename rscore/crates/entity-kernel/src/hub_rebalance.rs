@@ -698,7 +698,7 @@ pub(crate) fn apply_hub_rebalance(
             let account_id = target.account_id.clone();
             let counterparty = fixed_entity_id(&target.account_id)?;
             let token_id = u64::from(target.token_id.get());
-            // A target the draft has no room for stays requested and waits for a later tick.
+            // A target that the draft has no room or no free reserve for stays requested and waits for a later tick.
             if state.j_batch_state.as_ref().is_some_and(|lane| {
                 !has_reserve_to_collateral_room(
                     &lane.batch,
@@ -709,13 +709,15 @@ pub(crate) fn apply_hub_rebalance(
             }) {
                 continue;
             }
-            crate::local_control::queue_reserve_to_collateral(
+            if !crate::local_control::try_queue_reserve_to_collateral(
                 state,
                 receiving,
                 counterparty,
                 token_id,
                 positive_u256(&target.amount)?,
-            )?;
+            )? {
+                continue;
+            }
             envelope_mutations.push((
                 target.account_id,
                 AccountEnvelopeMutation::SetRebalanceSubmittedAt {
@@ -832,7 +834,9 @@ pub(crate) fn apply_hub_rebalance(
         .j_batch_state
         .as_ref()
         .is_some_and(|batch| !batch.recovery_batches.is_empty());
-    let has_batch_work = queued_r2c > 0 || !executable.is_empty() || recovered;
+    // A full draft is work too: nothing scheduled fits until it leaves.
+    let full = can_touch_batch && room == 0;
+    let has_batch_work = queued_r2c > 0 || !executable.is_empty() || recovered || full;
     let sent_batch_pending = state
         .j_batch_state
         .as_ref()
@@ -1291,14 +1295,16 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_work_takes_only_the_free_room_of_the_draft() {
-        for (queued, funded, executed) in [(48, 1, 1), (49, 1, 0), (50, 0, 0)] {
+    fn scheduled_work_takes_only_what_the_draft_leaves_free() {
+        for (queued, spent, funded, executed) in
+            [(48, 1, 1, 1), (49, 1, 1, 0), (50, 1, 0, 0), (1, 900, 0, 1)]
+        {
             let mut state = hub_state(100);
             state.reserves.insert(1, BigInt::from(1_000_u64));
             let transfer = crate::j_batch::ReserveToReserve {
                 receiving_entity: [0x77; 32],
                 token_id: U256::from(1),
-                amount: U256::one(),
+                amount: U256::from(spent),
             };
             let mut lane = JBatchState::default();
             lane.batch.reserve_to_reserve = vec![transfer; queued];
@@ -1323,14 +1329,15 @@ mod tests {
             ]));
             let views = [r2c_view(0x22, 400, 1), ready];
             let result = apply_hub_rebalance(&mut state, &views, &catalog_anchors(), false)
-                .expect("a full draft never stops the wake");
+                .expect("a spent or full draft never stops the wake");
             let batch = &state.j_batch_state.as_ref().expect("batch").batch;
             assert_eq!(batch.reserve_to_collateral.len(), funded);
             assert_eq!(result.envelope_mutations.len(), funded);
             let events = result.effects.iter().map(diagnostic_event);
-            let executes = events.filter(|event| *event == "c2r_settle_execute_queued");
-            assert_eq!(executes.count(), executed);
-            assert_eq!(result.outputs.is_empty(), funded + executed == 0);
+            let count = |name| events.clone().filter(|event| *event == name).count();
+            assert_eq!(count("c2r_settle_execute_queued"), executed);
+            // A full draft leaves too, or the request would wait for ever.
+            assert_eq!(count("j_broadcast_queued"), 1);
         }
     }
 
