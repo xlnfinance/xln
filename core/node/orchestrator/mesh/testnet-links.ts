@@ -41,7 +41,7 @@ const freshSample = (pair: HubPairHealth, stackId: string, now: number) => {
       !validAmount(pair.grantedByMe) || !validAmount(pair.grantedByPeer) || !validAmount(sample.collateral) ||
       !validAmount(sample.ondelta, true) || !validAmount(sample.offdelta, true)) return;
   const offdelta = BigInt(sample.offdelta);
-  if (roundTestnetOffdelta(offdelta, sample.decimals) === offdelta) return sample;
+  return roundTestnetOffdelta(offdelta, sample.decimals) === offdelta ? sample : undefined;
 };
 
 /** Both local operators must independently report a public pin on the same committed frame. */

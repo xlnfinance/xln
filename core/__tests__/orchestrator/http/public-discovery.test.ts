@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { safeStringify } from '../../../protocol/serialization';
 import {
   buildPublicHubDiscoveryPayload,
   getDebugEntityEntries,
@@ -115,7 +116,7 @@ describe('public discovery', () => {
           grantedByPeer: child === left ? '3' : '2', testnetLink: { ...sample, asOfMs: child === left ? 40_000 : 41_000 },
         }] },
       });
-      expect(JSON.stringify(publicLocalHubHealth(child.lastHealth))).not.toContain('offdelta');
+      expect(safeStringify(publicLocalHubHealth(child.lastHealth))).not.toContain('offdelta');
     }
     const relayStore = createRelayStore('testnet-links');
     const list = (serverTime = 42_000) => buildPublicHubDiscoveryPayload({
