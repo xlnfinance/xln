@@ -30,8 +30,7 @@ pub(super) fn normalize(binary: &str) -> Result<String, String> {
 }
 
 fn partial_ratio(prefix: &str) -> Result<u16, String> {
-    // The same ECMAScript whitespace set is used for private-seed trim.
-    let prefix = super::trim_runtime_seed(prefix);
+    let prefix = super::trim_ecmascript(prefix);
     let (negative, digits) = if let Some(digits) = prefix.strip_prefix('-') {
         (true, digits)
     } else {

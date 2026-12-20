@@ -26,6 +26,13 @@ fn valid_hash(value: &str) -> bool {
     })
 }
 
+/// TS `assertRawHtlcPayment`: the note equals its own `String.prototype.trim`
+/// and fits 256 UTF-8 bytes. The proposer's fresh context applies the same rule.
+pub fn htlc_payment_description_valid(description: &str) -> bool {
+    description.len() <= MAX_ENTITY_HTLC_NOTE_BYTES
+        && crate::cross_j::trim_ecmascript(description) == description
+}
+
 fn validate_raw(tx: &HtlcPaymentEntityTx) -> Result<(), EntityKernelError> {
     let uint256_max = (BigInt::from(1) << 256_usize) - BigInt::from(1);
     if tx.amount <= BigInt::from(0) || tx.amount > uint256_max {
@@ -37,9 +44,11 @@ fn validate_raw(tx: &HtlcPaymentEntityTx) -> Result<(), EntityKernelError> {
     if tx.max_sender_debit < tx.amount {
         return Err(invalid("HTLC_PAYMENT_MAX_SENDER_DEBIT_BELOW_AMOUNT"));
     }
-    if tx.description.as_ref().is_some_and(|description| {
-        description.trim() != description || description.len() > MAX_ENTITY_HTLC_NOTE_BYTES
-    }) {
+    if tx
+        .description
+        .as_deref()
+        .is_some_and(|description| !htlc_payment_description_valid(description))
+    {
         return Err(invalid("HTLC_PAYMENT_DESCRIPTION_INVALID"));
     }
     if tx.hashlock.as_ref().is_some_and(|value| !valid_hash(value)) {
@@ -236,6 +245,38 @@ mod tests {
 
     fn entity(byte: &str) -> String {
         format!("0x{}", byte.repeat(32))
+    }
+
+    fn payment_with_note(description: &str) -> HtlcPaymentEntityTx {
+        HtlcPaymentEntityTx {
+            target_entity_id: entity("33"),
+            token_id: TokenId::new(1).expect("token"),
+            amount: BigInt::from(100),
+            max_sender_debit: BigInt::from(120),
+            route: Vec::new(),
+            description: Some(description.into()),
+            delivery_mode: OriginatedHtlcDeliveryMode::Instant,
+            started_at_ms: None,
+            hashlock: None,
+            tx_hash: entity("aa"),
+        }
+    }
+
+    // TS rejects `description !== description.trim()`. Rust `str::trim` keeps
+    // U+FEFF and strips U+0085; either difference splits TS and Rust validators.
+    #[test]
+    fn description_edges_follow_ecmascript_trim() {
+        for edge in [' ', '\u{a0}', '\u{2028}', '\u{feff}'] {
+            for description in [format!("{edge}note"), format!("note{edge}")] {
+                assert_eq!(
+                    validate_raw(&payment_with_note(&description)),
+                    Err(invalid("HTLC_PAYMENT_DESCRIPTION_INVALID"))
+                );
+            }
+        }
+        for description in ["note", "a \u{feff}b", "\u{85}note\u{85}"] {
+            assert_eq!(validate_raw(&payment_with_note(description)), Ok(()));
+        }
     }
 
     #[test]

@@ -1463,7 +1463,7 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
     for codepoint in codepoints {
         let char = char::from_u32(codepoint).unwrap();
         assert_eq!(
-            trim_runtime_seed(&format!("{char}runtime-seed{char}")),
+            trim_ecmascript(&format!("{char}runtime-seed{char}")),
             "runtime-seed"
         );
         let result = build_proposer_materializations(
@@ -1483,7 +1483,7 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
     }
     for codepoint in [0x85, 0x180e, 0x200b] {
         let char = char::from_u32(codepoint).unwrap();
-        assert_eq!(trim_runtime_seed(&char.to_string()), char.to_string());
+        assert_eq!(trim_ecmascript(&char.to_string()), char.to_string());
         assert!(
             build_proposer_materializations(
                 &state,

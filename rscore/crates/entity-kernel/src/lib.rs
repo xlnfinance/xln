@@ -150,7 +150,7 @@ pub use local_financial::{
     AccountEnvelopeMutation, DirectPaymentEntityTx, ExtendCreditEntityTx, HtlcPaymentEntityTx,
     LocalAccountFinancialView, LocalEntityFinancialTx, PlaceSwapOfferEntityTx,
     ProposeCancelSwapEntityTx, RequestCollateralEntityTx, RequestCreditEntityTx,
-    decode_local_entity_financial_tx,
+    decode_local_entity_financial_tx, htlc_payment_description_valid,
 };
 pub use local_tx::{
     AdmittedLocalEntityTx, CrossJurisdictionRuntimeOutput, LocalEntityTx, decode_local_entity_tx,

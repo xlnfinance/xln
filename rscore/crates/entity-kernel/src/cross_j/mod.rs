@@ -423,8 +423,8 @@ struct HashLadderProof {
 
 // ECMAScript WhiteSpace + LineTerminator, exactly as TS String.trim().
 // Rust includes U+0085 and excludes U+FEFF; either difference forks commitments.
-fn trim_runtime_seed(seed: &str) -> &str {
-    seed.trim_matches(|c| {
+pub(crate) fn trim_ecmascript(text: &str) -> &str {
+    text.trim_matches(|c| {
         matches!(c,
             '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' |
             '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
@@ -434,7 +434,7 @@ fn trim_runtime_seed(seed: &str) -> &str {
 }
 
 fn hash_ladder_proof(runtime_seed: &str, route_hash: &str) -> HashLadderProof {
-    let runtime_seed = trim_runtime_seed(runtime_seed);
+    let runtime_seed = trim_ecmascript(runtime_seed);
     let private_seed = prefixed_hex(&keccak_text(&format!(
         "xln:cross-j:hashladder-private-seed:v1:{runtime_seed}:{route_hash}"
     )));
@@ -1010,7 +1010,7 @@ pub fn build_proposer_materializations(
     if normalized(proposer_signer_id) != proposer || commit_phase {
         return Ok(Vec::new());
     }
-    if trim_runtime_seed(runtime_seed).is_empty() {
+    if trim_ecmascript(runtime_seed).is_empty() {
         return Err(invalid(
             EntityTxKind::MaterializeCrossJurisdictionSwap,
             "RUNTIME_SEED_MISSING",
@@ -4648,7 +4648,7 @@ pub(crate) fn queue_source_hub_claim_registrations(
         let result = if state.timestamp / 1_000 > deadline {
             RevealQueueResult::WindowExpired
         } else {
-            if trim_runtime_seed(runtime_seed).is_empty() {
+            if trim_ecmascript(runtime_seed).is_empty() {
                 return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
             }
             let route_hash =
