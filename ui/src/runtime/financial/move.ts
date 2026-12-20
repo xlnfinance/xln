@@ -176,7 +176,9 @@ export function validateMove(input: {
 		return 'Direct jurisdiction transfer sends immediately (cannot add to batch)';
 	}
 	if ((intent.from === 'account' || intent.to === 'account') && input.awaiting) return 'Wait for the current account settlement to finish';
-	if (mode === 'draft' && input.sentBatch) return 'A batch is already on its way; wait for it or clear it first';
+	if (input.sentBatch && !isExternalTransferMoveRoute(intent.from, intent.to)) {
+		return 'Wait for your current batch to be confirmed.';
+	}
 	if (intent.amount <= 0n) return 'Enter an amount';
 	if (intent.amount > input.available) return 'Amount exceeds what is available here';
 	const self = normalizeId(input.self);
