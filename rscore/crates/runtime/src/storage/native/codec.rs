@@ -1,5 +1,7 @@
 //! Canonical frame/head/checkpoint codecs and ordered outbox commitment.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -33,6 +35,32 @@ pub(crate) fn ordered_output_digest<'a>(
 
 pub(super) fn validate_storage_row(bytes: &[u8]) -> Result<(), NativeStorageError> {
     crate::decode_storage_payload(bytes)?;
+    Ok(())
+}
+
+pub(super) fn validate_checkpoint_rows(
+    changes: &[super::PathNodeChange],
+) -> Result<(), NativeStorageError> {
+    let mut rows = BTreeMap::new();
+    let mut chunks = BTreeMap::new();
+    for change in changes {
+        let key = change.key.as_bytes();
+        let value = change.value.as_deref();
+        if rows.insert(key, value).is_some() {
+            return Err(NativeStorageError::DuplicateNodeKey(key.to_vec()));
+        }
+        if let Some(bytes) = value {
+            if key[0] == 0x36 && super::bounded::is_dedicated_field_chunk(key) {
+                *chunks.entry(&key[..34]).or_default() += 1;
+            } else {
+                validate_storage_row(bytes)?;
+            }
+        }
+    }
+    for (field, count) in chunks {
+        crate::restore::validate_entity_chunks(&rows, field, count)
+            .map_err(|error| NativeStorageError::BoundedValue(error.to_string()))?;
+    }
     Ok(())
 }
 
@@ -166,4 +194,45 @@ fn format_hash(value: &[u8; 32]) -> String {
         output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
     output
+}
+
+#[cfg(test)]
+#[test]
+fn entity_checkpoint_chunks_require_one_complete_authenticated_value() {
+    use super::{PathNodeChange, PathNodeKey};
+    let row = |key, value| PathNodeChange {
+        key: PathNodeKey::new(key).unwrap(),
+        value: Some(value),
+    };
+    let owner = [0x42; 32];
+    let field = [vec![0x36], owner.to_vec(), vec![1]].concat();
+    let bytes = crate::encode_storage_payload(&CanonicalValue::String("a".repeat(10_010))).unwrap();
+    let manifest = serde_json::json!({
+        "schemaVersion": crate::storage::STORAGE_SCHEMA_VERSION,
+        "trees": [],
+        "fields": [{
+            "tag": 1, "chunkCount": 2, "byteLength": bytes.len(),
+            "valueHash": format!("0x{:x}", Sha256::digest(&bytes)),
+        }],
+    });
+    let canonical = crate::canonical_value_from_tagged_json(&manifest).unwrap();
+    let mut rows = vec![row(
+        [vec![0x21], owner.to_vec()].concat(),
+        crate::encode_storage_payload(&canonical).unwrap(),
+    )];
+    let chunk = |index: u32, bytes: &[u8]| {
+        row([field.as_slice(), &index.to_be_bytes()].concat(), bytes.to_vec())
+    };
+    rows.push(chunk(0, &bytes[..9_999]));
+    assert!(validate_checkpoint_rows(&rows).is_err());
+    rows.push(chunk(1, &bytes[9_999..]));
+    validate_checkpoint_rows(&rows).unwrap();
+    rows.push(chunk(2, &[1]));
+    assert!(validate_checkpoint_rows(&rows).is_err());
+    rows.pop();
+    rows[2].value.as_mut().unwrap()[0] ^= 1;
+    assert!(validate_checkpoint_rows(&rows).is_err());
+    rows[1] = chunk(0, &bytes[..9_998]);
+    rows[2] = chunk(1, &bytes[9_998..]);
+    assert!(validate_checkpoint_rows(&rows).is_err());
 }

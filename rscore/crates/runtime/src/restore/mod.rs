@@ -77,7 +77,7 @@ pub use decode_checkpoint::{
 };
 pub use entity_consensus::{EntityConsensusRestoreError, hydrate_entity_consensus};
 pub use entity_frame_head::{EntityFrameHeadRestoreError, decode_certified_entity_frame_head};
-pub(crate) use entity_graph::entity_projection_metadata;
+pub(crate) use entity_graph::{entity_projection_metadata, validate_entity_chunks};
 pub use entity_graph::{EntityGraphRestoreError, HydratedEntityGraph, hydrate_entity_graph};
 pub use entity_snapshot::{EntitySnapshotRestoreError, entity_snapshot_from_graph};
 pub use orderbook_accounts::{RestoredOrderbookAccounts, restore_orderbook_accounts};

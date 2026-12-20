@@ -227,24 +227,21 @@ fn field_key(
     Ok(key)
 }
 
-fn read_field(
-    rows: &BTreeMap<Vec<u8>, Vec<u8>>,
+fn read_field<'a>(
+    get: impl Fn(&[u8]) -> Option<&'a [u8]>,
     owner: &[u8; 32],
     descriptor: &FieldDescriptor,
     used: &mut BTreeSet<Vec<u8>>,
 ) -> Result<Value, EntityGraphRestoreError> {
-    let keys = if descriptor.chunk_count == 0 {
-        vec![field_key(owner, descriptor.tag, None)?]
-    } else {
-        (0..descriptor.chunk_count)
-            .map(|index| field_key(owner, descriptor.tag, Some(index)))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let mut bytes = Vec::with_capacity(descriptor.byte_length);
-    for key in keys {
-        let row = rows
-            .get(&key)
-            .ok_or_else(|| invalid(format!("FIELD_MISSING:{}", descriptor.tag)))?;
+    let mut bytes = Vec::new();
+    for index in 0..descriptor.chunk_count.max(1) {
+        let chunk = (descriptor.chunk_count != 0).then_some(index);
+        let key = field_key(owner, descriptor.tag, chunk)?;
+        let row = get(&key).ok_or_else(|| invalid(format!("FIELD_MISSING:{}", descriptor.tag)))?;
+        let remaining = descriptor.byte_length - bytes.len();
+        if row.len() != remaining.min(MAX_ENTITY_STORAGE_VALUE_BYTES - 1) {
+            return Err(invalid(format!("FIELD_SIZE:{}:{index}", descriptor.tag)));
+        }
         bytes.extend_from_slice(row);
         used.insert(key);
     }
@@ -254,6 +251,29 @@ fn read_field(
         return Err(invalid(format!("FIELD_INTEGRITY:{}", descriptor.tag)));
     }
     decode_storage_payload(&bytes).map_err(Into::into)
+}
+
+/// The projector replaces every chunk of a changed field together with
+/// its owner manifest. Other fields may be retained from the last checkpoint.
+pub(crate) fn validate_entity_chunks(
+    rows: &BTreeMap<&[u8], Option<&[u8]>>,
+    field: &[u8],
+    count: usize,
+) -> Result<(), EntityGraphRestoreError> {
+    let get = |key: &[u8]| rows.get(key).copied().flatten();
+    let root = [&[0x21][..], &field[1..33]].concat();
+    let root_bytes = get(&root).ok_or_else(|| invalid("ROOT_MISSING"))?;
+    let manifest = parse_entity_manifest_row(&root, root_bytes)?;
+    let descriptor = manifest
+        .fields
+        .iter()
+        .find(|item| item.tag == field[33])
+        .ok_or_else(|| invalid("FIELD_TAG"))?;
+    if get(field).is_some() || count != descriptor.chunk_count {
+        return Err(invalid("FIELD_LAYOUT"));
+    }
+    read_field(get, &manifest.entity_id, descriptor, &mut BTreeSet::new())?;
+    Ok(())
 }
 
 fn parse_entity_manifest(
@@ -352,7 +372,12 @@ pub fn hydrate_entity_graph(
         let name = field_name(descriptor.tag).ok_or_else(|| invalid("FIELD_TAG"))?;
         core.insert(
             name.into(),
-            read_field(rows, &entity_id, descriptor, &mut used)?,
+            read_field(
+                |key| rows.get(key).map(Vec::as_slice),
+                &entity_id,
+                descriptor,
+                &mut used,
+            )?,,
         );
     }
     for tree in &trees {

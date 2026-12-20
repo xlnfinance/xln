@@ -336,17 +336,7 @@ impl NativeRuntimeStore {
             .runtime_machine_root
             .as_ref()
             .ok_or(NativeStorageError::RuntimeMachineRootMissing)?;
-        let mut keys = BTreeSet::new();
-        for change in &checkpoint.node_changes {
-            if !keys.insert(change.key.as_bytes()) {
-                return Err(NativeStorageError::DuplicateNodeKey(
-                    change.key.as_bytes().to_vec(),
-                ));
-            }
-            if let Some(value) = &change.value {
-                validate_storage_row(value)?;
-            }
-        }
+        super::codec::validate_checkpoint_rows(&checkpoint.node_changes)?;
         let mut machine_paths = BTreeSet::new();
         for leaf in &checkpoint.runtime_machine_leaves {
             if leaf.path_bytes.is_empty() || !machine_paths.insert(leaf.path_bytes.as_slice()) {
