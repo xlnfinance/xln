@@ -72,7 +72,8 @@ export function DatabaseInspector() {
   const [verification, setVerification] = useState<string>('');
   const [verifying, setVerifying] = useState(false);
 
-  const env = getEmbeddedEnv();
+  const connected = useApp(s => s.adapterStatus === 'connected');
+  const env = connected ? getEmbeddedEnv() : null;
   const incidents: RuntimeSecurityIncident[] = useMemo(() => {
     const map = env?.infrastructure?.securityIncidents;
     return map ? Array.from(map.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt) : [];
@@ -170,7 +171,9 @@ export function DatabaseInspector() {
   const visibleRows = query
     ? rows.filter(row => row.key.preview.toLowerCase().includes(query) || row.value.preview.toLowerCase().includes(query))
     : rows;
-  const activeIncidents = incidents.filter(item => item.status === 'active').length;
+  const activeIncidents = env?.infrastructure?.securityIncidents
+    ? incidents.filter(item => item.status === 'active').length
+    : null;
 
   return (
     <div className="stack" data-testid="pro-db-inspector">
@@ -189,7 +192,14 @@ export function DatabaseInspector() {
           <div><span className="caps">Persisted</span><strong className="num">{head ? `R${head.latestHeight}` : '—'}</strong></div>
           <div><span className="caps">Snapshot</span><strong className="num">{head ? `R${head.latestSnapshotHeight}` : '—'}</strong></div>
           <div><span className="caps">Epoch limit</span><strong className="num">{head ? formatBytes(head.epochMaxBytes) : '—'}</strong></div>
-          <div><span className="caps">Security</span><strong style={{ color: activeIncidents > 0 ? 'var(--dispute)' : 'var(--coll)' }}>{activeIncidents > 0 ? `${activeIncidents} active` : 'clear'}</strong></div>
+          <div>
+            <span className="caps">Security</span>
+            {activeIncidents === null ? <strong>Unavailable</strong> : (
+              <strong style={{ color: activeIncidents > 0 ? 'var(--dispute)' : 'var(--coll)' }}>
+                {activeIncidents > 0 ? `${activeIncidents} active` : 'clear'}
+              </strong>
+            )}
+          </div>
         </div>
         {incidents.length > 0 ? (
           <div style={{ marginTop: 10 }}>

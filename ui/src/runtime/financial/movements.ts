@@ -31,6 +31,7 @@ export function useMovements(
 	movements: Movement[];
 	loading: boolean;
 	error: string | null;
+	refresh: () => void;
 } {
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
@@ -43,6 +44,7 @@ export function useMovements(
 		movements,
 		loading: page.loading,
 		error: page.error,
+		refresh: page.refresh,
 		nextBeforeHeight: page.data?.nextBeforeHeight ?? null,
 		unavailableThroughHeight: page.data?.unavailableThroughHeight ?? 0,
 		partial: page.data?.availability === 'partial',

@@ -7,7 +7,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-wallet { background:var(--ledger-paper); font-family: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif; min-height:100svh; color:var(--ledger-ink); }
 .ledger-wallet * { box-sizing:border-box; }
 .ledger-mast { display:flex; justify-content:space-between; align-items:center; gap:24px; height:76px; padding:0 clamp(22px,5vw,88px); border-bottom:1px solid var(--ledger-line); }
-.ledger-brand,.ledger-mast nav,.ledger-cover-foot,.ledger-access-head,.ledger-page-title,.ledger-money-actions,.ledger-assets header,.ledger-assets footer,.ledger-journal header,.ledger-filters,.ledger-journal-link { display:flex; align-items:center; }
+.ledger-brand,.ledger-mast nav,.ledger-access-head,.ledger-page-title,.ledger-money-actions,.ledger-assets header,.ledger-assets footer,.ledger-journal header,.ledger-filters,.ledger-journal-link { display:flex; align-items:center; }
 .ledger-mast a,.ledger-journal a,.ledger-assets a,.ledger-page-title a { color:inherit; }
 .ledger-brand { gap:9px; text-decoration:none; color:var(--ledger-ink); }
 .ledger-mast time { color:var(--ledger-muted); font-size:12px; font-variant-numeric:tabular-nums; }
@@ -19,14 +19,12 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-opening { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(310px,.88fr); gap:clamp(26px,7vw,112px); align-items:center; max-width:1440px; margin:0 auto; padding:clamp(26px,4.6vw,72px) clamp(22px,5vw,88px); }
 .ledger-cover,.ledger-liquidity { isolation:isolate; position:relative; overflow:hidden; background:#18191a; color:#faf9f5; }
 .ledger-cover { min-height:clamp(490px,66svh,740px); display:flex; flex-direction:column; justify-content:space-between; padding:clamp(30px,4.5vw,70px); }
-.ledger-cover-text,.ledger-cover-foot,.ledger-liquidity>div:not(.ledger-engraving) { z-index:1; position:relative; }
+.ledger-cover h1,.ledger-liquidity>div:not(.ledger-engraving) { z-index:1; position:relative; }
 .ledger-cover h1,.ledger-page-title h1,.ledger-access h2,.ledger-journal h2,.ledger-assets h2 { font-family:var(--ledger-serif); font-weight:400; letter-spacing:-.055em; }
 .ledger-cover h1 { font-size:clamp(72px,7.7vw,124px); line-height:.87; margin:0 0 22px; color:inherit; }
 .ledger-cover h1 i { font-weight:400; }
-.ledger-cover-text p { color:#d7d7d3; font-size:clamp(15px,1.4vw,19px); line-height:1.48; }
-.ledger-engraving { position:absolute; z-index:0; pointer-events:none; background:url('../../frontend/static/img/dollar.jpg') center / cover; filter:grayscale(1); mix-blend-mode:screen; opacity:.12; }
+.ledger-engraving { position:absolute; z-index:0; pointer-events:none; background:url('../../../frontend/static/img/dollar.jpg') center / cover; filter:grayscale(1); mix-blend-mode:screen; opacity:.055; }
 .ledger-cover .ledger-engraving { width:82%; aspect-ratio:1; right:-22%; bottom:-17%; border-radius:50%; mask-image:radial-gradient(ellipse,#000 0%,#000 49%,transparent 75%); }
-.ledger-cover-foot { gap:9px; font-size:13px; color:#d7d7d3; }
 .ledger-access { min-width:0; max-width:550px; width:100%; }
 .ledger-access-head { align-items:flex-start; flex-direction:column; gap:20px; padding-bottom:18px; border-bottom:1px solid var(--ledger-line); }
 .ledger-access h2 { margin:0; font-size:clamp(35px,3.5vw,58px); line-height:1.05; }
@@ -53,10 +51,10 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-liquidity .ledger-engraving { top:-30%; bottom:-25%; right:-22%; width:66%; mask-image:linear-gradient(90deg,transparent,#000 50%); }
 .ledger-money-actions { gap:10px; }
 .ledger-money-actions>* { display:inline-flex; gap:13px; align-items:center; justify-content:center; min-height:42px; padding:0 16px; font-size:14px; font-weight:600; border-radius:3px; text-decoration:none; }
-.ledger-money-actions button { border:0; background:#f6f2df; color:#183b30; }
+.ledger-money-actions button { border:0; background:#faf9f5; color:#171719; }
 .ledger-money-actions button:disabled { opacity:.55; }
-.ledger-money-actions a { border:1px solid #8fa699; color:#f6f2df; }
-.ledger-assets { border:1px solid var(--ledger-line); background:var(--surface); }
+.ledger-money-actions a { border:0; color:#faf9f5; }
+.ledger-assets { padding-inline:0; }
 .ledger-assets header,.ledger-journal header { justify-content:space-between; }
 .ledger-assets h2,.ledger-journal h2 { margin:0; font-size:clamp(27px,3vw,44px); line-height:1.1; }
 .ledger-assets dl { margin:0; }
@@ -76,10 +74,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-mast time { font-size:11px; }
   .ledger-mast nav { order:3; flex-basis:100%; justify-content:space-between; margin-top:6px; gap:8px; }
   .ledger-opening { grid-template-columns:1fr; gap:28px; padding:20px 20px 45px; }
-  .ledger-cover { min-height:230px; padding:25px 26px; }
+  .ledger-cover { min-height:164px; padding:22px 26px; }
   .ledger-cover h1 { font-size:64px; line-height:.89; margin-bottom:13px; }
-  .ledger-cover-text p { font-size:14px; max-width:65%; margin:0; }
-  .ledger-wide-break,.ledger-cover-foot { display:none; }
   .ledger-cover .ledger-engraving { width:72%; right:-21%; bottom:-48%; }
   .ledger-access { max-width:none; }
   .ledger-access-head { flex-direction:row; align-items:center; gap:12px; padding-bottom:14px; }
