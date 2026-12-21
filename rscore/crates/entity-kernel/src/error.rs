@@ -116,6 +116,7 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
             matches!(
                 detail,
                 "TOKEN_OR_AMOUNT_INVALID"
+                    | "RECEIVING_ENTITY_ZERO"
                     | "INSUFFICIENT_RESERVE"
                     | "ACCOUNT_PARTIES_INVALID"
                     | "AMOUNT_OVERFLOW"

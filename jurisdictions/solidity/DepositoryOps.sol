@@ -222,6 +222,8 @@ library DepositoryOps {
     address token = meta.contractAddress;
     uint8 kind = meta.tokenType;
     if (kind == TypeERC721) {
+      // The one amount check for both directions: a single NFT moves as 1.
+      if (amount != 1) revert E1();
       uint256 id = meta.externalTokenId;
       if (from == to || IERC721(token).ownerOf(id) != from) revert E11();
       IERC721(token).transferFrom(from, to, id);

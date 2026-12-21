@@ -197,10 +197,9 @@ describe("ClauseEvaluator", function () {
     return { transformer: transformer as ClauseEvaluator, registry };
   }
 
-  // Pulls read the reveal registry at msg.sender, so pull-bearing batches must
-  // be applied through a registry-backed contract; swap/payment-only batches
-  // never touch the registry and can call the transformer directly.
-  async function applyCanonical(
+  // Payments and pulls read the reveal registry at msg.sender. A direct call
+  // has none, so payments and pulls fail loud there.
+  async function applyWithoutRegistry(
     transformer: ClauseEvaluator,
     deltas: Array<bigint | number>,
     encodedBatch: string,
@@ -225,6 +224,39 @@ describe("ClauseEvaluator", function () {
       RIGHT_ENTITY,
       disputeStartTimestamp,
       disputeTimeout,
+      1,
+      1,
+    )).map(decodeInt768);
+  }
+
+  // Applies through a fresh registry that holds no on-chain reveals.
+  async function applyCanonical(
+    transformer: ClauseEvaluator,
+    deltas: Array<bigint | number>,
+    encodedBatch: string,
+    leftArguments: string,
+    rightArguments: string,
+    leftArgumentsTimestamp?: number,
+    rightArgumentsTimestamp?: number,
+    tokenIds: Array<bigint | number> = deltas.map((_, index) => index + 1),
+  ) {
+    const registry = await (await ethers.getContractFactory("MockRevealRegistry")).deploy();
+    await registry.waitForDeployment();
+    const currentTimestamp = await time.latest();
+    const disputeStartTimestamp = Math.max(1, currentTimestamp - 3);
+    return (await registry.applyBatchViaRegistry.staticCall(
+      await transformer.getAddress(),
+      deltas.map(value => encodeInt768(BigInt(value))),
+      tokenIds,
+      encodedBatch,
+      leftArguments,
+      rightArguments,
+      leftArgumentsTimestamp ?? currentTimestamp,
+      rightArgumentsTimestamp ?? currentTimestamp,
+      LEFT_ENTITY,
+      RIGHT_ENTITY,
+      disputeStartTimestamp,
+      disputeStartTimestamp + 2,
       1,
       1,
     )).map(decodeInt768);
@@ -636,7 +668,7 @@ describe("ClauseEvaluator", function () {
 
     // Pulls without a registry behind msg.sender fail loud, never silent-zero.
     await expect(
-      applyCanonical(transformer, [0], cumulativeBatch, "0x", "0x"),
+      applyWithoutRegistry(transformer, [0], cumulativeBatch, "0x", "0x"),
     ).to.be.revertedWithCustomError(transformer, "PullRevealRegistryUnavailable");
   });
 
@@ -669,6 +701,10 @@ describe("ClauseEvaluator", function () {
       deadline + 1,
     );
     expect(beforeDeadline[0]).to.equal(7n);
+    // A registry that cannot answer is no evidence that the secret is unrevealed.
+    await expect(
+      applyWithoutRegistry(transformer, [0], encodedBatch, "0x", "0x", deadline + 1, deadline + 1),
+    ).to.be.revertedWithCustomError(transformer, "PullRevealRegistryUnavailable");
     // Unrevealed, the payment holds the dispute open until its deadline has passed.
     await expect(
       applyCanonical(transformer, [0], encodedBatch, "0x", "0x"),

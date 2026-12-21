@@ -1,0 +1,52 @@
+import { ethers } from 'ethers';
+
+/**
+ * Court's account dispute hash (`Court._encodeDisputeHash` with
+ * `Court._argumentCommitment`). The watchtower compares it with
+ * `_accounts(key).disputeHash`; DisputeHashVector.test.ts pins it to storage.
+ */
+export const disputeArgumentCommitment = (
+  value: string,
+  startedByLeft: boolean,
+  disputeStartTimestamp: bigint,
+): string => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
+  ['bytes', 'bool', 'uint256'],
+  [value, startedByLeft, disputeStartTimestamp],
+));
+
+export const encodeDisputeHash = (
+  initialNonce: number,
+  startedByLeft: boolean,
+  initialProposerIsLeft: boolean,
+  disputeTimeout: bigint,
+  leftResponseSeconds: bigint,
+  rightResponseSeconds: bigint,
+  initialProofbodyHash: string,
+  disputeStartTimestamp: bigint,
+  starterInitialArgumentsCommitment: string,
+  starterCounterArgumentsCommitment: string,
+  starterCounterProofCommitment: string,
+  counterNonce: bigint,
+  counterProofbodyHash: string,
+  counterProposerIsLeft: boolean,
+): string => ethers.keccak256(
+  ethers.solidityPacked(
+    ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
+    [
+      BigInt(initialNonce),
+      startedByLeft,
+      initialProposerIsLeft,
+      disputeTimeout,
+      leftResponseSeconds,
+      rightResponseSeconds,
+      initialProofbodyHash,
+      disputeStartTimestamp,
+      starterInitialArgumentsCommitment,
+      starterCounterArgumentsCommitment,
+      starterCounterProofCommitment,
+      counterNonce,
+      counterProofbodyHash,
+      counterProposerIsLeft,
+    ],
+  ),
+);

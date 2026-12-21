@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "./math/WideMath.sol";
+import {readUint256} from "./Types.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @notice The Depository's hash-ladder reveal registry. The transformer reads
@@ -346,13 +347,13 @@ contract ClauseEvaluator {
     // before the side-specific argument timestamp. Argument timestamps matter
     // because the starter's evidence is frozen at disputeStart while the
     // finalizer's evidence is fresh at finalize time.
-    uint256 revealedAt = 0;
-    (bool secretOk, bytes memory secretData) = msg.sender.staticcall(
-      abi.encodeWithSelector(ISecretRevealRegistry.secretReveals.selector, payment.hash)
+    // A registry that cannot answer is no evidence that the secret is unrevealed.
+    (bool secretOk, uint256 revealedAt) = readUint256(
+      msg.sender,
+      abi.encodeWithSelector(ISecretRevealRegistry.secretReveals.selector, payment.hash),
+      gasleft()
     );
-    if (secretOk && secretData.length == 32) {
-      revealedAt = abi.decode(secretData, (uint256));
-    }
+    if (!secretOk) revert PullRevealRegistryUnavailable(msg.sender);
     bool revealed = false;
     if (revealedAt != 0 && revealedAt <= payment.revealedUntilTimestamp) {
       revealed = true;

@@ -37,8 +37,8 @@ struct HankoClaim {
   uint256[] weights;             // Voting power per member (uint16: 1..65535)
   uint256 threshold;             // Required quorum weight (uint16: 1..65535)
   uint32 boardChangeDelay;       // Matches Articles timelocks (contracts.md §3)
-  uint32 controlChangeDelay;
-  uint32 dividendChangeDelay;
+  uint32 controlChangeDelay;     // Hashed board metadata; no contract enforces it
+  uint32 dividendChangeDelay;    // Hashed board metadata; no contract enforces it
 }
 ```
 

@@ -1,6 +1,6 @@
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { initJBatch, batchAddExternalTokenToReserve } from '../../../../jurisdiction/machine/batch';
+import { initJBatch, batchAddExternalTokenToReserve, externalTokenToReserveIssue } from '../../../../jurisdiction/machine/batch';
 import { isValidEntityId } from '../../../../protocol/identity';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -41,6 +41,8 @@ export async function handleE2R(
     addMessage(newState, msg);
     throw new MalformedEntityFrameInputError('e2r', msg);
   }
+  const tokenIssue = externalTokenToReserveIssue(tokenType, amount);
+  if (tokenIssue) throw new MalformedEntityFrameInputError('e2r', tokenIssue);
 
   if (!newState.jBatchState) {
     newState.jBatchState = initJBatch();

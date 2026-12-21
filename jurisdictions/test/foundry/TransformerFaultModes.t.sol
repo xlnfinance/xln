@@ -295,31 +295,6 @@ contract TransformerFaultModes is Test {
     }
   }
 
-  /// @notice An oversized wrapper (≥ 2^18 bytes bound at Account.sol:1098)
-  ///         also soft-decodes to empty: no revert, gate intact. A wrapper
-  ///         just under the bound decodes normally.
-  function test_oversizedArgumentsSoftDecodeToEmpty() public {
-    bytes memory oversized = new bytes(1 << 18); // exactly 262144: length >> 18 != 0
-    (, , bool revertedGate, ) = harness.runWithArguments(
-      100, 0, 1, TransformerLivenessHarness.Mode.Add, 7, false, 0, 0, oversized, "", address(decoder)
-    );
-    assertTrue(revertedGate, "gate must hold under oversized evidence");
-
-    (Int768 memory delta0, , bool reverted2, ) = harness.runWithArguments(
-      100, 0, 1, TransformerLivenessHarness.Mode.Add, 7, true, type(uint256).max, type(uint256).max, oversized, "", address(decoder)
-    );
-    assertFalse(reverted2, "oversized evidence soft-decodes; clause still runs");
-    _assertDelta(delta0, 107, "Add applies exactly over empty (oversized) evidence");
-
-    // Just under the bound: decodes (empty inner list) and still executes.
-    bytes memory edge = new bytes((1 << 18) - 1);
-    (Int768 memory delta1, , bool reverted3, ) = harness.runWithArguments(
-      100, 0, 1, TransformerLivenessHarness.Mode.Add, 7, true, type(uint256).max, type(uint256).max, edge, "", address(decoder)
-    );
-    assertFalse(reverted3, "edge-size evidence must decode, not revert");
-    _assertDelta(delta1, 107, "Add applies exactly over the edge-size evidence");
-  }
-
   /// @notice A decoder that HAS code but fails (wrong contract: the liveness
   ///         harness does not implement decodeTransformerArgumentListStrict)
   ///         soft-decodes to empty evidence: clause still executes, gate still

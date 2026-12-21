@@ -292,6 +292,9 @@ fn render_hex(bytes: &[u8]) -> String {
     output
 }
 
+/// Depository `TypeERC721` (`jurisdictions/solidity/Types.sol`).
+const TOKEN_TYPE_ERC721: u8 = 1;
+
 fn decode_e2r(
     entries: &[(String, CanonicalValue)],
 ) -> Result<LocalEntityControlTx, EntityKernelError> {
@@ -318,6 +321,10 @@ fn decode_e2r(
     }
     let token_type = u8::try_from(safe_u64(entries, "tokenType", "e2r", 0)?)
         .map_err(|_| invalid("e2r", "tokenType:UINT8"))?;
+    // The Depository moves one NFT as exactly 1, in both directions.
+    if token_type == TOKEN_TYPE_ERC721 && amount != U256::from(1_u8) {
+        return Err(EntityKernelError::rejected("e2r", "ERC721_AMOUNT_NOT_ONE"));
+    }
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
         target_entity,
@@ -341,15 +348,18 @@ fn decode_reserve_tx(
         return Err(invalid(label, "TOKEN_OR_AMOUNT_INVALID"));
     }
     match kind {
-        EntityTxKind::R2r => Ok(LocalEntityControlTx::R2r {
-            receiving_entity: fixed_hex(
-                &string(entries, "toEntityId", label)?,
-                label,
-                "toEntityId",
-            )?,
-            token_id,
-            amount,
-        }),
+        EntityTxKind::R2r => {
+            let receiving_entity = fixed_hex(&string(entries, "toEntityId", label)?, label, "toEntityId")?;
+            // The Depository refuses Entity 0: nothing can ever spend what it receives.
+            if receiving_entity == [0; 32] {
+                return Err(invalid(label, "RECEIVING_ENTITY_ZERO"));
+            }
+            Ok(LocalEntityControlTx::R2r {
+                receiving_entity,
+                token_id,
+                amount,
+            })
+        }
         EntityTxKind::R2e => Ok(LocalEntityControlTx::R2e {
             receiving_entity: fixed_hex(
                 &string(entries, "receivingEntity", label)?,
@@ -3065,6 +3075,49 @@ mod tests {
         assert!(decoded(" ").is_err());
         assert!(decoded("0xab").is_err());
         assert!(decoded(&format!("0x{}", "00".repeat(32))).is_err());
+    }
+
+    #[test]
+    fn deposits_and_transfers_the_depository_refuses_are_rejected_at_entry() {
+        let e2r = |token_type: u64, amount: u64| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::E2r,
+                object(vec![
+                    (
+                        "contractAddress",
+                        CanonicalValue::String(format!("0x{}", "22".repeat(20))),
+                    ),
+                    ("tokenType", number(token_type).expect("token type")),
+                    ("amount", CanonicalValue::BigInt(amount.into())),
+                ]),
+            )
+            .expect("tx");
+            decode_local_entity_control_tx(&tx)
+        };
+        assert!(e2r(1, 1).is_ok());
+        assert!(e2r(0, 2).is_ok());
+        assert!(matches!(
+            e2r(1, 2),
+            Err(EntityKernelError::RejectedEntityTx { detail, .. }) if detail == "ERC721_AMOUNT_NOT_ONE"
+        ));
+        let r2r = |to: &str| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::R2r,
+                object(vec![
+                    ("toEntityId", CanonicalValue::String(to.into())),
+                    ("tokenId", number(1).expect("token id")),
+                    ("amount", CanonicalValue::BigInt(5.into())),
+                ]),
+            )
+            .expect("tx");
+            decode_local_entity_control_tx(&tx)
+        };
+        assert!(r2r(&format!("0x{}", "22".repeat(32))).is_ok());
+        let zero = r2r(&format!("0x{}", "00".repeat(32))).expect_err("entity 0");
+        assert!(matches!(
+            zero.into_user_reject(),
+            EntityKernelError::RejectedEntityTx { detail, .. } if detail == "RECEIVING_ENTITY_ZERO"
+        ));
     }
 
     #[test]

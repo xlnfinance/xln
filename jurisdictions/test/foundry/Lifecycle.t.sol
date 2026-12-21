@@ -207,6 +207,19 @@ contract LifecycleTest is XlnFixture {
     );
   }
 
+  /// @notice A zero R2R moves nothing and is refused, like every other zero transfer.
+  function test_zeroReserveToReserveReverts() public {
+    dep.mintToReserve(entity[0], T, 100);
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToReserve = new ReserveToReserve[](1);
+    b.reserveToReserve[0] = ReserveToReserve({ receivingEntity: entity[2], tokenId: T, amount: 0 });
+    bytes memory encoded = abi.encode(b);
+    uint256 nonce = dep.entityNonces(entity[0]) + 1;
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce);
+    vm.expectRevert(bytes4(keccak256("E1()")));
+    dep.processBatch(entity[0], encoded, _hanko(0, h), nonce);
+  }
+
   /// @notice (b) Same overdraw with no repayment reverts E3 and leaves no trace.
   function test_implicitFlashUnrepaidReverts() public {
     dep.mintToReserve(entity[0], T, 100);

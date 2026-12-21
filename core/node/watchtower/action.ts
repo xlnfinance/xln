@@ -1,5 +1,6 @@
 import { assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain } from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
+import { disputeArgumentCommitment, encodeDisputeHash } from '../../protocol/dispute/dispute-hash';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
   hashWatchtowerStartDisputeHankoPayload,
@@ -733,52 +734,6 @@ type OnchainDisputeAccount = {
   starterCounterProofCommitment: string;
   disputeStartedByLeft: boolean;
 };
-
-const disputeArgumentCommitment = (
-  value: string,
-  startedByLeft: boolean,
-  disputeStartTimestamp: bigint,
-): string => ethers.keccak256(ABI_CODER.encode(
-  ['bytes', 'bool', 'uint256'],
-  [value, startedByLeft, disputeStartTimestamp],
-));
-
-const encodeDisputeHash = (
-  initialNonce: number,
-  startedByLeft: boolean,
-  initialProposerIsLeft: boolean,
-  disputeTimeout: bigint,
-  leftResponseSeconds: bigint,
-  rightResponseSeconds: bigint,
-  initialProofbodyHash: string,
-  disputeStartTimestamp: bigint,
-  starterInitialArgumentsCommitment: string,
-  starterCounterArgumentsCommitment: string,
-  starterCounterProofCommitment: string,
-  counterNonce: bigint,
-  counterProofbodyHash: string,
-  counterProposerIsLeft: boolean,
-): string => ethers.keccak256(
-  ethers.solidityPacked(
-    ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
-    [
-      BigInt(initialNonce),
-      startedByLeft,
-      initialProposerIsLeft,
-      disputeTimeout,
-      leftResponseSeconds,
-      rightResponseSeconds,
-      initialProofbodyHash,
-      disputeStartTimestamp,
-      starterInitialArgumentsCommitment,
-      starterCounterArgumentsCommitment,
-      starterCounterProofCommitment,
-      counterNonce,
-      counterProofbodyHash,
-      counterProposerIsLeft,
-    ],
-  ),
-);
 
 export const findFirstBlockAtOrAfterTimestamp = async (
   provider: WatchtowerSweepProvider | JsonRpcProvider,
