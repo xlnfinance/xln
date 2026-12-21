@@ -1009,6 +1009,24 @@ fn proposal_records_account_change(row: &ProposalRow) -> bool {
             .any(|dropped| dropped.disposition == Disposition::Removed)
 }
 
+/// The Account that only the sender's own words name. Every other Account in a view request comes
+/// from committed state.
+fn user_named_account(tx: &LocalEntityFinancialTx) -> Option<String> {
+    match tx {
+        LocalEntityFinancialTx::QuoteBackedR2c(tx) => Some(encode_hex_prefixed(&tx.counterparty)),
+        LocalEntityFinancialTx::PrepareDispute(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::DisputeStart(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::DisputeFinalize(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::ResolveHtlcLock(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::SettleApprove(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::SettleExecute(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::SettlePropose(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::SettleReject(tx) => Some(tx.counterparty_entity_id.clone()),
+        LocalEntityFinancialTx::SettleUpdate(tx) => Some(tx.counterparty_entity_id.clone()),
+        _ => None,
+    }
+}
+
 fn local_financial_view_requests(
     state: &EntityStateSlice,
     txs: &[LocalEntityFinancialTx],
@@ -1033,6 +1051,12 @@ fn local_financial_view_requests(
     }
     let mut requested = BTreeMap::<AccountId, RequestedView>::new();
     for tx in txs {
+        // A user may name an Account nobody opened. Its handler answers that one
+        // transaction; asking the engine for the missing row would stop the Runtime.
+        // An Account that committed state names must exist, so it is never skipped here.
+        if user_named_account(tx).is_some_and(|account| !state.known_accounts.contains(&account)) {
+            continue;
+        }
         match tx {
             LocalEntityFinancialTx::SetRebalancePolicy(tx)
                 if state.hub_rebalance_config.is_none()
@@ -1176,9 +1200,6 @@ fn local_financial_view_requests(
             _ => {}
         }
     }
-    // A user may name an Account nobody opened. Its handler answers that one
-    // transaction; asking the engine for the missing row would stop the Runtime.
-    requested.retain(|account, _| state.known_accounts.contains(&account_text(*account)));
     for commit in commits {
         for transition in &commit.transitions {
             // A committed cancel authorizes the source Hub to remove this
@@ -5739,6 +5760,44 @@ mod tests {
             pending_fee: None,
             created_timestamp: 1,
         }
+    }
+
+    #[test]
+    fn only_a_user_named_account_may_be_absent_from_the_view_requests() {
+        let peer = format!("0x{}", "33".repeat(32));
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 2);
+        let mut entry = pending_route(0xaa);
+        entry.outbound_entity = Some(peer.clone());
+        let hashlock = entry.hashlock.clone();
+        let mut changes = PaybookChanges::default();
+        changes.put(entry).expect("paybook entry");
+        changes.commit_sequential(&mut state).expect("commit");
+        let requested = |state: &EntityStateSlice, tx| {
+            local_financial_view_requests(state, &[tx], &[], &DeterministicContext::hlt_default())
+                .expect("requests")
+                .into_iter()
+                .map(|(account, _)| account_text(account))
+                .collect::<Vec<_>>()
+        };
+        let prepare = LocalEntityFinancialTx::PrepareDispute(
+            crate::local_financial::PrepareDisputeEntityTx {
+                counterparty_entity_id: peer.clone(),
+                description: None,
+                min_cooldown_ms: 0,
+                cross_jurisdiction_route_id: None,
+                starter_initial_arguments: None,
+            },
+        );
+        // The committed route names this peer, so a missing Account must reach the engine and stop.
+        let timeouts = LocalEntityFinancialTx::ProcessHtlcTimeouts(
+            crate::local_financial::ProcessHtlcTimeoutsEntityTx {
+                expired_locks: vec![(peer.clone(), hashlock)],
+            },
+        );
+        assert_eq!(requested(&state, prepare.clone()), Vec::<String>::new());
+        assert_eq!(requested(&state, timeouts), [peer.clone()]);
+        state.known_accounts.insert(peer.clone());
+        assert_eq!(requested(&state, prepare), [peer]);
     }
 
     #[test]
