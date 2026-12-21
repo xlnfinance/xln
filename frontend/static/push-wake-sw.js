@@ -15,18 +15,36 @@ self.addEventListener('push', (event) => {
   }));
 });
 
+function localUrl(value, fallback) {
+  if (typeof value !== 'string' || !value) return fallback;
+  try {
+    const url = new URL(value, self.location.origin);
+    return url.origin === self.location.origin ? url : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function wakeTarget(clients, requested) {
+  const worker = new URL(self.location.href);
+  const wallet = localUrl(worker.searchParams.get('wallet'), new URL('/app', worker.origin));
+  const { href } = localUrl(requested, wallet);
+  const exact = clients.find(client => client.url === href);
+  if (exact || href !== wallet.href) return { client: exact, href };
+
+  // A generic wake can reuse a nested wallet page without discarding its draft.
+  const root = wallet.pathname.replace(/\/$/, '');
+  const client = clients.find(candidate => {
+    const url = localUrl(candidate.url, null);
+    return url && (url.pathname === root || url.pathname.startsWith(root + '/'));
+  });
+  return { client, href };
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const worker = new URL(self.location.href);
-  const wallet = new URL(worker.searchParams.get('wallet') || '/app', worker.origin);
-  const fallback = wallet.origin === worker.origin ? wallet.href : worker.origin + '/app';
-  const target = event.notification.data?.url;
-  const destination = typeof target === 'string' && target && URL.canParse(target, worker.origin)
-    ? new URL(target, worker.origin) : null;
-  const href = destination?.origin === worker.origin ? destination.href : fallback;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-    // Leave open drafts alone. Only focus the window already showing this exact destination.
-    const match = clients.find(client => client.url === href);
-    return match ? match.focus() : self.clients.openWindow(href);
+    const { client, href } = wakeTarget(clients, event.notification.data?.url);
+    return client ? client.focus() : self.clients.openWindow(href);
   }));
 });
