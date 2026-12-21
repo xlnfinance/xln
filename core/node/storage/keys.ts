@@ -119,6 +119,21 @@ export const KEY_LIVE_ENTITY_FIELD = 0x36;
 export const KEY_LIVE_ENTITY_BRANCH = 0x37;
 /** Exact leaf nodes of Entity-owned persistent collections. */
 export const KEY_LIVE_ENTITY_LEAF = 0x38;
+/** Certified-board and Account J-claim nodes, keyed by owner and path. */
+export const AUXILIARY_NODE_TAGS = [KEY_CERTIFIED_BOARD_NODE, KEY_ACCOUNT_J_CLAIM_NODE] as const;
+/** Graph rows of live Entity, Book and Account state; their owner documents come first. */
+const LIVE_GRAPH_TAGS = [
+  KEY_LIVE_ENTITY_FIELD,
+  KEY_LIVE_ENTITY_BRANCH,
+  KEY_LIVE_ENTITY_LEAF,
+  KEY_LIVE_BOOK_BRANCH,
+  KEY_LIVE_BOOK_LEAF,
+  KEY_LIVE_ACCOUNT_FIELD,
+  KEY_LIVE_ACCOUNT_BRANCH,
+  KEY_LIVE_ACCOUNT_LEAF,
+] as const;
+/** Every live state row: the one list for snapshots, epoch seeding and cache recovery. */
+export const LIVE_STATE_TAGS = [KEY_LIVE_ENTITY, KEY_LIVE_ACCOUNT, KEY_LIVE_BOOK, ...LIVE_GRAPH_TAGS] as const;
 export const STORAGE_VERIFY_TAIL_FRAMES = 128;
 
 export const ZERO_FRAME_HASH = `0x${'00'.repeat(32)}`;
@@ -415,6 +430,28 @@ export const keyRscoreAccountJClaimPathNode = (
 
 export const keySnapshotGraph = (height: number, liveKey: Buffer): Buffer =>
   Buffer.concat([Buffer.from([KEY_SNAPSHOT_GRAPH]), encodeHeight(height), liveKey]);
+
+/** Live rows a snapshot keeps under their unchanged key inside its graph namespace. */
+const SNAPSHOT_GRAPH_LIVE_TAG_SET: ReadonlySet<number | undefined> = new Set([...LIVE_GRAPH_TAGS, ...AUXILIARY_NODE_TAGS]);
+
+const snapshotTagForLiveKey = (liveKey: Buffer): number | null => {
+  const bytes = liveKey.byteLength;
+  switch (liveKey[0]) {
+    case KEY_LIVE_ENTITY: return bytes === 33 ? KEY_SNAPSHOT_ENTITY : null;
+    case KEY_LIVE_ACCOUNT: return bytes === 65 ? KEY_SNAPSHOT_ACCOUNT : null;
+    case KEY_LIVE_BOOK: return bytes > 33 ? KEY_SNAPSHOT_BOOK : null;
+    case KEY_LIVE_REPLICA_META: return bytes === 65 ? KEY_SNAPSHOT_REPLICA_META : null;
+    default: return null;
+  }
+};
+
+/** The one mapping from a live row to its key inside the snapshot of `height`. */
+export const snapshotKeyForLiveKey = (height: number, liveKey: Buffer): Buffer => {
+  if (SNAPSHOT_GRAPH_LIVE_TAG_SET.has(liveKey[0])) return keySnapshotGraph(height, liveKey);
+  const tag = snapshotTagForLiveKey(liveKey);
+  if (tag === null) throw new Error(`STORAGE_SNAPSHOT_LIVE_KEY_INVALID:${liveKey.toString('hex')}`);
+  return Buffer.concat([Buffer.from([tag]), encodeHeight(height), liveKey.subarray(1)]);
+};
 
 export const keySnapshotGraphPrefix = (height: number, livePrefix?: Buffer): Buffer =>
   Buffer.concat([

@@ -18,27 +18,12 @@ import { readRequiredRaw, deleteKeyRange, iterateKeys } from './level';
 import { createPreparedRowsView } from './prepared-rows-view';
 import {
   KEY_HEAD,
-  KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
-  KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_LEAF,
-  KEY_SNAPSHOT_ACCOUNT,
-  KEY_SNAPSHOT_BOOK,
-  KEY_SNAPSHOT_ENTITY,
-  KEY_SNAPSHOT_REPLICA_META,
   ZERO_FRAME_HASH,
-  encodeHeight,
   keyFrame,
   keyLiveReplicaMetaPrefix,
   keySnapshotManifest,
   keySnapshotGraph,
+  snapshotKeyForLiveKey,
 } from '../keys';
 import { readStorageFrameRecord, readStorageHead } from '../read/read';
 import { verifyStorageSnapshotIntegrity, verifyStorageTailIntegrity } from '../read/verify';
@@ -46,7 +31,7 @@ import { verifyLiveStorageIntegrity } from '../read/integrity/live';
 import { projectReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { prepareRuntimeMachineGraphRows } from '../wal/runtime-machine-graph';
 import { prepareRuntimeOutputRows } from '../wal/outbox-payload';
-import { prepareBoundedStorageValueRows } from '../codec/bounded-value';
+import { boundedStorageRowsBytes, prepareBoundedStorageValueRows } from '../codec/bounded-value';
 import { preparePathKeyedAuxiliaryRows, type AuxiliaryTreeOwner } from '../schema/nodes/path-keyed-auxiliary-nodes';
 import type {
   RuntimeDbLike,
@@ -85,35 +70,10 @@ export type RestoredStorageBaseOptions = {
 
 type PhysicalRow = Readonly<{ key: Buffer; value: Buffer }>;
 
-const snapshotKeyForLiveRow = (height: number, key: Buffer): Buffer => {
-  if (key[0] === KEY_LIVE_ENTITY) {
-    return Buffer.concat([Buffer.from([KEY_SNAPSHOT_ENTITY]), encodeHeight(height), key.subarray(1)]);
-  }
-  if (key[0] === KEY_LIVE_ACCOUNT) {
-    return Buffer.concat([Buffer.from([KEY_SNAPSHOT_ACCOUNT]), encodeHeight(height), key.subarray(1)]);
-  }
-  if (key[0] === KEY_LIVE_BOOK) {
-    return Buffer.concat([Buffer.from([KEY_SNAPSHOT_BOOK]), encodeHeight(height), key.subarray(1)]);
-  }
-  if (
-    key[0] === KEY_LIVE_ACCOUNT_FIELD ||
-    key[0] === KEY_LIVE_ENTITY_FIELD ||
-    key[0] === KEY_LIVE_ENTITY_BRANCH ||
-    key[0] === KEY_LIVE_ENTITY_LEAF ||
-    key[0] === KEY_LIVE_ACCOUNT_BRANCH ||
-    key[0] === KEY_LIVE_ACCOUNT_LEAF ||
-    key[0] === KEY_LIVE_BOOK_BRANCH ||
-    key[0] === KEY_LIVE_BOOK_LEAF
-  )
-    return keySnapshotGraph(height, key);
-  throw new Error(`RECOVERY_IMPORT_LIVE_ROW_TAG_INVALID:${String(key[0])}`);
-};
-
 const invalidateCurrentCache = async (
   db: RuntimeDbLike,
   onBoundary?: StoragePersistenceBoundaryHook,
 ): Promise<void> => {
-  if (typeof db.keys !== 'function') throw new Error('RECOVERY_IMPORT_CURRENT_KEYS_UNSUPPORTED');
   const fence = db.batch();
   fence.del(KEY_HEAD);
   await writeBatch(fence);
@@ -128,39 +88,8 @@ const invalidateCurrentCache = async (
   );
 };
 
-const queueCurrentBody = (
-  batch: ReturnType<RuntimeDbLike['batch']>,
-  rows: readonly PhysicalRow[],
-  certifiedBoardNodes: readonly { key: Buffer; value: Buffer }[],
-  accountJClaimNodes: readonly { key: Buffer; value: Buffer }[],
-): void => {
-  for (const item of rows) batch.put(item.key, item.value);
-  for (const item of certifiedBoardNodes) batch.put(item.key, item.value);
-  for (const item of accountJClaimNodes) batch.put(item.key, item.value);
-};
-
-const buildSnapshotEntries = (height: number, rows: readonly PhysicalRow[]): Array<{ key: Buffer; value: Buffer }> =>
-  rows.map(row => ({
-    key: snapshotKeyForLiveRow(height, row.key),
-    value: row.value,
-  }));
-
-const buildSnapshotReplicaMetaEntries = (
-  height: number,
-  replicaMetas: readonly ReplicaMetaEntry[],
-): ReplicaMetaEntry[] =>
-  replicaMetas.map(({ key, value }) => {
-    if (key.length !== 65 || key[0] !== keyLiveReplicaMetaPrefix()[0]) {
-      throw new Error(`RECOVERY_IMPORT_REPLICA_META_KEY_INVALID:${key.toString('hex')}`);
-    }
-    return {
-      key: Buffer.concat([Buffer.from([KEY_SNAPSHOT_REPLICA_META]), encodeHeight(height), key.subarray(1)]),
-      value,
-    };
-  });
-
-const entriesBytes = (entries: readonly { key: Buffer; value: Buffer }[]): number =>
-  entries.reduce((total, item) => total + item.key.byteLength + item.value.byteLength, 0);
+const snapshotRows = (height: number, rows: readonly PhysicalRow[]): PhysicalRow[] =>
+  rows.map(row => ({ key: snapshotKeyForLiveKey(height, row.key), value: row.value }));
 
 const assertUniqueReplicaMetas = (entries: readonly ReplicaMetaEntry[]): void => {
   const keys = new Set<string>();
@@ -220,7 +149,6 @@ const queueWalReplacement = async (
   db: RuntimeDbLike,
   entries: readonly { key: Buffer; value: Buffer }[],
 ): Promise<ReturnType<RuntimeDbLike['batch']>> => {
-  if (typeof db.keys !== 'function') throw new Error('RECOVERY_IMPORT_WAL_KEYS_UNSUPPORTED');
   const batch = db.batch();
   for await (const key of iterateKeys(db, {})) batch.del(key);
   for (const item of entries) batch.put(item.key, item.value);
@@ -276,16 +204,13 @@ const publishNewWalBase = async (
   replicaMetaDigest: string,
   postStateHash: string,
 ): Promise<void> => {
-  const snapshotEntries = buildSnapshotEntries(options.height, liveRows);
-  const snapshotReplicaMetaEntries = buildSnapshotReplicaMetaEntries(options.height, options.replicaMetas);
+  const snapshotEntries = snapshotRows(options.height, liveRows);
+  const snapshotReplicaMetaEntries = snapshotRows(options.height, options.replicaMetas);
   const liveAuxiliaryRows = [
     ...nodes.certifiedBoardNodes,
     ...nodes.accountJClaimNodes,
   ];
-  const snapshotAuxiliaryRows = liveAuxiliaryRows.map(row => ({
-    key: keySnapshotGraph(options.height, row.key),
-    value: row.value,
-  }));
+  const snapshotAuxiliaryRows = snapshotRows(options.height, liveAuxiliaryRows);
   const runtimeMachineGraph = prepareRuntimeMachineGraphRows(options.runtimeMachine);
   if (!runtimeMachineGraph.root) throw new Error('RECOVERY_IMPORT_RUNTIME_MACHINE_ROOT_MISSING');
   const snapshotRuntimeMachineRows = runtimeMachineGraph.rows.map(row => ({
@@ -348,7 +273,7 @@ const publishNewWalBase = async (
     latestMaterializedHeight: options.height,
     latestSnapshotHeight: options.height,
     epochReplayBytes: 0,
-    retainedWalBytes: entriesBytes(durableRows),
+    retainedWalBytes: boundedStorageRowsBytes(durableRows),
   };
   const walRows = [...durableRows, { key: KEY_HEAD, value: encodeBuffer(head) }];
   // Verify the exact rows the swap publishes before the swap deletes the old
@@ -409,19 +334,13 @@ export const replaceRestoredStorageBase = async (
   });
 
   const currentBody = options.currentDb.batch();
-  queueCurrentBody(
-    currentBody,
-    liveRows,
-    nodes.certifiedBoardNodes,
-    nodes.accountJClaimNodes,
-  );
+  for (const item of [...liveRows, ...nodes.certifiedBoardNodes, ...nodes.accountJClaimNodes]) {
+    currentBody.put(item.key, item.value);
+  }
   await writeBatch(currentBody);
   await options.onPersistenceBoundary?.('after-restore-current-body');
 
   if (existing.kind === 'idempotent') {
-    if (existing.frame.canonicalStateHash !== options.canonicalStateHash) {
-      throw new Error(`RECOVERY_IMPORT_SAME_HEIGHT_CANONICAL_HASH_CONFLICT:height=${options.height}`);
-    }
     if (postStateHash !== existing.frame.postStateHash) {
       throw new Error(
         `RECOVERY_IMPORT_SAME_HEIGHT_POST_STATE_HASH_CONFLICT:height=${options.height}:` +
@@ -445,4 +364,3 @@ export const replaceRestoredStorageBase = async (
   );
   return 'replaced';
 };
-import { Buffer } from '../../../support/platform-crypto';

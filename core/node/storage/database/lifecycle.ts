@@ -5,25 +5,16 @@ import {
   deleteBoundedStorageValues,
 } from '../codec/bounded-value';
 import {
+  AUXILIARY_NODE_TAGS,
+  LIVE_STATE_TAGS,
   KEY_ENTITY_CONTEXT_PAYLOAD,
   KEY_FRAME,
   KEY_HEAD,
   KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
   KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_LEAF,
   KEY_LIVE_REPLICA_META,
   KEY_RUNTIME_OUTPUT_BODY,
   KEY_RUNTIME_OUTPUT_INDEX,
-  KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
   KEY_SNAPSHOT_ACCOUNT,
   KEY_SNAPSHOT_BOOK,
   KEY_SNAPSHOT_ENTITY,
@@ -44,6 +35,7 @@ import {
   parseSnapshotAccountKey,
   parseSnapshotEntityKey,
   parseSnapshotManifestHeight,
+  snapshotKeyForLiveKey,
 } from '../keys';
 import { readSnapshotBookGraph } from '../read/book-graph';
 import { readAccountStorageLayout } from '../schema/account-layout';
@@ -134,7 +126,7 @@ export const seedFreshStorageEpoch = async (options: {
   const head = await readValidatedOrNull(options.sourceDb, KEY_HEAD, validateStorageHeadValue);
   if (!head) return { liveBytes: 0, snapshotBytes: 0, frameBytes: 0, docCount: 0 };
   assertStorageSchemaVersion(head.schemaVersion, 'epoch-source-head');
-  const latestHeight = Math.max(0, Math.floor(Number(head.latestHeight ?? 0)));
+  const latestHeight = head.latestHeight;
   if (latestHeight > 0 && options.snapshotHeight !== latestHeight) {
     throw new Error(
       `STORAGE_EPOCH_SEED_REQUIRES_LATEST_SNAPSHOT: snapshot=${options.snapshotHeight} latest=${latestHeight}`,
@@ -143,26 +135,11 @@ export const seedFreshStorageEpoch = async (options: {
 
   // Rotation is allowed only at a materialized head, so no overlay window crosses
   // the epoch boundary. The bounded prior WAL epoch stays immutable until deletion.
-  const livePrefixes = [
-    Buffer.from([KEY_LIVE_ENTITY]),
-    Buffer.from([KEY_LIVE_ENTITY_FIELD]),
-    Buffer.from([KEY_LIVE_ENTITY_BRANCH]),
-    Buffer.from([KEY_LIVE_ENTITY_LEAF]),
-    Buffer.from([KEY_LIVE_ACCOUNT]),
-    Buffer.from([KEY_LIVE_ACCOUNT_FIELD]),
-    Buffer.from([KEY_LIVE_ACCOUNT_BRANCH]),
-    Buffer.from([KEY_LIVE_ACCOUNT_LEAF]),
-    Buffer.from([KEY_LIVE_BOOK]),
-    Buffer.from([KEY_LIVE_BOOK_BRANCH]),
-    Buffer.from([KEY_LIVE_BOOK_LEAF]),
-    Buffer.from([KEY_CERTIFIED_BOARD_NODE]),
-    Buffer.from([KEY_ACCOUNT_J_CLAIM_NODE]),
-  ];
   let liveBytes = 0;
   let docCount = 0;
 
-  for (const prefix of livePrefixes) {
-    const copied = await copyKeyRange(options.sourceDb, options.targetDb, { prefix });
+  for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
+    const copied = await copyKeyRange(options.sourceDb, options.targetDb, { prefix: Buffer.from([tag]) });
     liveBytes += copied.bytes;
     docCount += copied.count;
   }
@@ -236,18 +213,7 @@ const pruneUnpublishedSnapshots = async (
   const head = await readValidatedOrNull(db, KEY_HEAD, validateStorageHeadValue);
   if (!head) throw new Error('STORAGE_SNAPSHOT_CLEANUP_HEAD_MISSING');
   assertStorageSchemaVersion(head.schemaVersion, 'snapshot-cleanup-head');
-  const latestHeight = Number(head.latestHeight);
-  const publishedHeight = Number(head.latestSnapshotHeight);
-  if (
-    !Number.isSafeInteger(latestHeight) || latestHeight < 0 ||
-    !Number.isSafeInteger(publishedHeight) || publishedHeight < 0
-  ) {
-    throw new Error(`STORAGE_SNAPSHOT_CLEANUP_HEAD_INVALID: latest=${latestHeight} snapshot=${publishedHeight}`);
-  }
-  if (publishedHeight > latestHeight) {
-    throw new Error(`STORAGE_VERIFY_SNAPSHOT_AFTER_HEAD: snapshot=${publishedHeight} latest=${latestHeight}`);
-  }
-
+  const { latestHeight, latestSnapshotHeight: publishedHeight } = head;
   const manifestHeights = await listSnapshotHeights(db);
   const manifestSet = new Set(manifestHeights);
   for (const height of manifestHeights) {
@@ -301,48 +267,16 @@ export const createSnapshot = async (
   onPersistenceBoundary?: StoragePersistenceBoundaryHook,
 ): Promise<{ docCount: number; bytes: number }> => {
   await pruneUnpublishedSnapshots(targetDb, onPersistenceBoundary);
-  const liveDocPrefixes = [
-    Buffer.from([KEY_LIVE_ENTITY]),
-    Buffer.from([KEY_LIVE_ACCOUNT]),
-    Buffer.from([KEY_LIVE_BOOK]),
-  ];
-
+  const onBatch = async (): Promise<void> => onPersistenceBoundary?.('after-snapshot-body-batch');
   let written = 0;
   let bytes = 0;
-  for (const prefix of liveDocPrefixes) {
-    const copied = await copyKeyRange(sourceDb, targetDb, { prefix }, (key) => {
-      if (key[0] === KEY_LIVE_ENTITY) {
-        return Buffer.concat([Buffer.from([KEY_SNAPSHOT_ENTITY]), encodeHeight(height), key.subarray(1)]);
-      }
-      if (key[0] === KEY_LIVE_BOOK) {
-        return Buffer.concat([Buffer.from([KEY_SNAPSHOT_BOOK]), encodeHeight(height), key.subarray(1)]);
-      }
-      if (key[0] === KEY_LIVE_ACCOUNT) {
-        return Buffer.concat([Buffer.from([KEY_SNAPSHOT_ACCOUNT]), encodeHeight(height), key.subarray(1)]);
-      }
-      return null;
-    }, async () => onPersistenceBoundary?.('after-snapshot-body-batch'));
-    written += copied.count;
-    bytes += copied.bytes;
-  }
-  for (const graphTag of [
-    KEY_LIVE_ENTITY_FIELD,
-    KEY_LIVE_ENTITY_BRANCH,
-    KEY_LIVE_ENTITY_LEAF,
-    KEY_LIVE_BOOK_BRANCH,
-    KEY_LIVE_BOOK_LEAF,
-    KEY_LIVE_ACCOUNT_FIELD,
-    KEY_LIVE_ACCOUNT_BRANCH,
-    KEY_LIVE_ACCOUNT_LEAF,
-    KEY_CERTIFIED_BOARD_NODE,
-    KEY_ACCOUNT_J_CLAIM_NODE,
-  ] as const) {
+  for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
     const copied = await copyKeyRange(
       sourceDb,
       targetDb,
-      { prefix: Buffer.from([graphTag]) },
-      key => keySnapshotGraph(height, key),
-      async () => onPersistenceBoundary?.('after-snapshot-body-batch'),
+      { prefix: Buffer.from([tag]) },
+      key => snapshotKeyForLiveKey(height, key),
+      onBatch,
     );
     written += copied.count;
     bytes += copied.bytes;
@@ -355,7 +289,7 @@ export const createSnapshot = async (
     targetDb,
     iterateRuntimeMachineGraphPhysicalKeys(sourceDb),
     key => keySnapshotGraph(height, key),
-    async () => onPersistenceBoundary?.('after-snapshot-body-batch'),
+    onBatch,
   );
   written += runtimeMachine.count;
   bytes += runtimeMachine.bytes;
@@ -363,12 +297,8 @@ export const createSnapshot = async (
     sourceDb,
     targetDb,
     { prefix: Buffer.from([KEY_LIVE_REPLICA_META]) },
-    (key) => Buffer.concat([
-      Buffer.from([KEY_SNAPSHOT_REPLICA_META]),
-      encodeHeight(height),
-      key.subarray(1),
-    ]),
-    async () => onPersistenceBoundary?.('after-snapshot-body-batch'),
+    key => snapshotKeyForLiveKey(height, key),
+    onBatch,
   );
   written += replicaMetas.count;
   bytes += replicaMetas.bytes;

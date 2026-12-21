@@ -30,20 +30,9 @@ import { storageOverlayRecordKey } from '../../protocol/state/overlay';
 import { applyCertifiedEntityHeadPlan, buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { readStorageFrameRecord, readStorageHead } from './read/read';
 import {
+  AUXILIARY_NODE_TAGS,
   KEY_HEAD,
-  KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_LEAF,
-  KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
+  LIVE_STATE_TAGS,
   STORAGE_SCHEMA_VERSION,
   ZERO_FRAME_HASH,
   keyFrame,
@@ -152,89 +141,22 @@ const defaultStorageHead = (config: Required<StorageRuntimeConfig>): StorageHead
   retainedWalBytes: 0,
 });
 
-const readHead = async (db: RuntimeDbLike, config: Required<StorageRuntimeConfig>): Promise<StorageHead> => {
-  const head = await readStorageHead(db);
-  if (head) {
-    return {
-      ...head,
-      latestMaterializedHeight: Math.max(
-        0,
-        Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-      ),
-    };
-  }
-  return defaultStorageHead(config);
-};
-
-const materializedHeightOf = (head: StorageHead): number =>
-  Math.max(0, Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)));
-
-const CURRENT_RECOVERY_PREFIXES = [
-  KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_LEAF,
-  KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
-] as const;
+const readHead = async (db: RuntimeDbLike, config: Required<StorageRuntimeConfig>): Promise<StorageHead> =>
+  (await readStorageHead(db)) ?? defaultStorageHead(config);
 
 const clearCurrentRecoveryState = async (db: RuntimeDbLike): Promise<void> => {
   const fence = db.batch();
   fence.del(KEY_HEAD);
   await writeBatch(fence);
-  for (const prefix of CURRENT_RECOVERY_PREFIXES) {
-    await deleteKeyRange(db, { prefix: Buffer.from([prefix]) });
+  for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
+    await deleteKeyRange(db, { prefix: Buffer.from([tag]) });
   }
-};
-
-const synchronizeLiveStateProjection = async (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch: ReturnType<RuntimeDbLike['batch']>,
-): Promise<boolean> => {
-  let changed = false;
-  for (const tag of [
-    KEY_LIVE_ENTITY,
-    KEY_LIVE_ENTITY_FIELD,
-    KEY_LIVE_ENTITY_BRANCH,
-    KEY_LIVE_ENTITY_LEAF,
-    KEY_LIVE_ACCOUNT,
-    KEY_LIVE_ACCOUNT_BRANCH,
-    KEY_LIVE_ACCOUNT_FIELD,
-    KEY_LIVE_ACCOUNT_LEAF,
-    KEY_LIVE_BOOK,
-    KEY_LIVE_BOOK_BRANCH,
-    KEY_LIVE_BOOK_LEAF,
-  ] as const) {
-    const prefix = Buffer.from([tag]);
-    const authoritativeKeys = new Set<string>();
-    for await (const key of iterateKeys(walDb, { prefix })) {
-      authoritativeKeys.add(key.toString('hex'));
-      const authoritative = await readRequiredRaw(walDb, key);
-      if ((await readRawOrNull(currentDb, key))?.equals(authoritative)) continue;
-      batch.put(key, authoritative);
-      changed = true;
-    }
-    for await (const key of iterateKeys(currentDb, { prefix })) {
-      if (authoritativeKeys.has(key.toString('hex'))) continue;
-      batch.del(key);
-      changed = true;
-    }
-  }
-  return changed;
 };
 
 const storageHeadsEqual = (left: StorageHead, right: StorageHead): boolean =>
   left.schemaVersion === right.schemaVersion &&
   left.latestHeight === right.latestHeight &&
-  materializedHeightOf(left) === materializedHeightOf(right) &&
+  left.latestMaterializedHeight === right.latestMaterializedHeight &&
   left.latestSnapshotHeight === right.latestSnapshotHeight &&
   left.snapshotPeriodFrames === right.snapshotPeriodFrames &&
   left.retainSnapshots === right.retainSnapshots &&
@@ -273,23 +195,25 @@ const validateAuxiliaryPathValue = (value: Buffer, family: AuxiliaryPathFamily):
   }
 };
 
-const synchronizeAuxiliaryPathFamily = async (
+/** Makes one key prefix of the current cache equal to the WAL; without a batch it only compares. */
+const synchronizePrefix = async (
   walDb: RuntimeDbLike,
   currentDb: RuntimeDbLike,
-  family: AuxiliaryPathFamily,
+  prefix: Buffer,
   batch?: ReturnType<RuntimeDbLike['batch']>,
+  family?: AuxiliaryPathFamily,
 ): Promise<boolean> => {
   const authoritativeKeys = new Set<string>();
   let changed = false;
-  for await (const key of iterateKeys(walDb, { prefix: family.prefix })) {
+  for await (const key of iterateKeys(walDb, { prefix })) {
     const authoritative = await readRequiredRaw(walDb, key);
-    validateAuxiliaryPathValue(authoritative, family);
+    if (family) validateAuxiliaryPathValue(authoritative, family);
     authoritativeKeys.add(key.toString('hex'));
     if ((await readRawOrNull(currentDb, key))?.equals(authoritative)) continue;
     batch?.put(key, authoritative);
     changed = true;
   }
-  for await (const key of iterateKeys(currentDb, { prefix: family.prefix })) {
+  for await (const key of iterateKeys(currentDb, { prefix })) {
     if (authoritativeKeys.has(key.toString('hex'))) continue;
     batch?.del(key);
     changed = true;
@@ -297,38 +221,13 @@ const synchronizeAuxiliaryPathFamily = async (
   return changed;
 };
 
-const [CERTIFIED_BOARD_PATH_FAMILY, ACCOUNT_J_CLAIM_PATH_FAMILY] = AUXILIARY_PATH_FAMILIES;
-
-const synchronizeCertifiedBoardNodes = (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch?: ReturnType<RuntimeDbLike['batch']>,
-): Promise<boolean> => synchronizeAuxiliaryPathFamily(
-  walDb,
-  currentDb,
-  CERTIFIED_BOARD_PATH_FAMILY,
-  batch,
-);
-
-const synchronizeAccountJClaimNodes = (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch?: ReturnType<RuntimeDbLike['batch']>,
-  _stateDb: RuntimeDbLike = currentDb,
-): Promise<boolean> => synchronizeAuxiliaryPathFamily(
-  walDb,
-  currentDb,
-  ACCOUNT_J_CLAIM_PATH_FAMILY,
-  batch,
-);
-
 const assertCurrentProjectionIntegrity = async (
   currentDb: RuntimeDbLike,
   walDb: RuntimeDbLike,
   walHead: StorageHead,
 ): Promise<void> => {
   await verifyLiveStorageIntegrity(currentDb);
-  const materializedHeight = materializedHeightOf(walHead);
+  const materializedHeight = walHead.latestMaterializedHeight;
   if (materializedHeight > 0) {
     const frame = await readStorageFrameRecord(walDb, materializedHeight);
     if (!frame?.canonicalEntityHashes || !frame.canonicalStateHash) {
@@ -338,13 +237,10 @@ const assertCurrentProjectionIntegrity = async (
     }
   }
 
-  const boardChanged = await synchronizeCertifiedBoardNodes(walDb, currentDb);
-  const accountJClaimChanged = await synchronizeAccountJClaimNodes(walDb, currentDb);
-  if (boardChanged || accountJClaimChanged) {
-    throw new Error(
-      `STORAGE_CURRENT_NODE_PROJECTION_MISMATCH:` +
-        `board=${boardChanged}:accountJ=${accountJClaimChanged}`,
-    );
+  for (const family of AUXILIARY_PATH_FAMILIES) {
+    if (await synchronizePrefix(walDb, currentDb, family.prefix, undefined, family)) {
+      throw new Error(`STORAGE_CURRENT_NODE_PROJECTION_MISMATCH:${family.code}`);
+    }
   }
 };
 
@@ -398,11 +294,11 @@ export const recoverStorageDbFromWal = async (options: {
   const walHead = await readHead(options.walDb, options.config);
   const rawCurrentHead = await readRawOrNull(options.db, KEY_HEAD);
   const currentHead = rawCurrentHead ? await readHead(options.db, options.config) : defaultStorageHead(options.config);
-  const walLatestHeight = Math.max(0, Math.floor(Number(walHead.latestHeight ?? 0)));
-  const currentLatestHeight = Math.max(0, Math.floor(Number(currentHead.latestHeight ?? 0)));
-  const walMaterializedHeight = materializedHeightOf(walHead);
-  const currentMaterializedHeight = materializedHeightOf(currentHead);
-  const walSnapshotHeight = Math.max(0, Math.floor(Number(walHead.latestSnapshotHeight ?? 0)));
+  const walLatestHeight = walHead.latestHeight;
+  const currentLatestHeight = currentHead.latestHeight;
+  const walMaterializedHeight = walHead.latestMaterializedHeight;
+  const currentMaterializedHeight = currentHead.latestMaterializedHeight;
+  const walSnapshotHeight = walHead.latestSnapshotHeight;
   options.onPersistenceProgress?.('recovery-heads-read');
   markRecoveryStage('headsRead');
 
@@ -460,29 +356,21 @@ export const recoverStorageDbFromWal = async (options: {
 
   const batch = options.db.batch();
   const headChanged = !rawCurrentHead || !headsMatch || currentProjectionInvalid;
-  const liveStateChanged = headChanged
-    ? await synchronizeLiveStateProjection(options.walDb, options.db, batch)
-    : false;
-  options.onPersistenceProgress?.('recovery-live-state-synchronized');
-  if (headChanged) markRecoveryStage('syncLiveState');
-  // The Runtime WAL commits before the rebuildable current projection cache. The
-  // normal append path writes both DBs; only lagging-cache recovery scans and
-  // reconciles the live owner/path rows.
-  const boardNodesChanged = headChanged
-    ? await synchronizeCertifiedBoardNodes(options.walDb, options.db, batch)
-    : false;
-  options.onPersistenceProgress?.('recovery-board-nodes-synchronized');
-  if (headChanged) markRecoveryStage('syncBoardNodes');
-  const accountJClaimNodesChanged = headChanged
-    ? await synchronizeAccountJClaimNodes(options.walDb, options.db, batch, options.walDb)
-    : false;
-  options.onPersistenceProgress?.('recovery-account-j-nodes-synchronized');
-  if (headChanged) markRecoveryStage('syncAccountJNodes');
-  if (
-    liveStateChanged ||
-    boardNodesChanged ||
-    accountJClaimNodesChanged
-  ) {
+  let projectionChanged = false;
+  if (headChanged) {
+    // The Runtime WAL commits before the rebuildable current projection cache. The
+    // normal append path writes both DBs; only lagging-cache recovery scans and
+    // reconciles the live owner/path rows.
+    for (const tag of LIVE_STATE_TAGS) {
+      if (await synchronizePrefix(options.walDb, options.db, Buffer.from([tag]), batch)) projectionChanged = true;
+    }
+    for (const family of AUXILIARY_PATH_FAMILIES) {
+      if (await synchronizePrefix(options.walDb, options.db, family.prefix, batch, family)) projectionChanged = true;
+    }
+    markRecoveryStage('syncProjection');
+  }
+  options.onPersistenceProgress?.('recovery-projection-synchronized');
+  if (projectionChanged) {
     await writeBatch(batch);
     options.onPersistenceProgress?.('recovery-current-nodes-written');
     markRecoveryStage('writeRecoveredNodes');
@@ -1559,10 +1447,7 @@ const buildStorageCommitBatches = async (
     latestHeight: options.env.state.height,
     latestMaterializedHeight: prepared.shouldMaterialize
       ? options.env.state.height
-      : Math.max(
-          0,
-          Math.floor(Number(prepared.head.latestMaterializedHeight ?? 0)),
-        ),
+      : prepared.head.latestMaterializedHeight,
     latestSnapshotHeight: prepared.head.latestSnapshotHeight,
     snapshotPeriodFrames: prepared.config.snapshotPeriodFrames,
     retainSnapshots: prepared.config.retainSnapshots,
