@@ -1,4 +1,6 @@
+import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { EntityState } from '../../../types';
+import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import {
   cloneJBatch,
   createEmptyBatch,
@@ -48,7 +50,11 @@ function appendReserveToCollateral(
   const existing = batch.reserveToCollateral[existingIndex];
   if (!existing) throw new Error(`RESERVE_TO_COLLATERAL_MISSING:${existingIndex}`);
   const pair = existing.pairs.find((item) => item.entity === candidate.counterparty);
-  if (pair) pair.amount += candidate.amount;
+  if (pair) {
+    // One pair is one uint256 on chain, so the sum has the bound of each deposit.
+    if (pair.amount + candidate.amount > UINT256_MAX) throw new MalformedEntityFrameInputError('r2c', 'AMOUNT_OVERFLOW');
+    pair.amount += candidate.amount;
+  }
   else existing.pairs.push({ entity: candidate.counterparty, amount: candidate.amount });
   return existingIndex;
 }

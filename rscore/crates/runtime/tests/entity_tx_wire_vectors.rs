@@ -162,34 +162,67 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
     );
 }
 
-/// The same rule and count as "every command names its counterparty by the canonical id" (TS).
+/// The same rule and counts as "every command names its entities by the canonical id" (TS).
 #[test]
-fn every_command_names_its_counterparty_by_the_canonical_id() {
-    let mut naming = 0;
-    for (name, bytes) in vectors() {
-        let tx = decode_storage_payload(&bytes).expect("EntityTx");
-        let Some(id) = tx["data"]["counterpartyEntityId"].as_str() else {
-            continue;
-        };
-        naming += 1;
-        for wrong in [
-            format!("0x{}", id[2..].to_ascii_uppercase()),
-            format!(" {id}"),
-            id[2..].to_string(),
-            id[..4].to_string(),
-        ] {
-            let mut tx = tx.clone();
-            tx["data"]["counterpartyEntityId"] = wrong.into();
-            let refused = RuntimeEntityInput::decode(serde_json::json!({
-                "entityId": OWNER, "signerId": "owner", "entityTxs": [tx],
-            }))
-            .expect_err("only the canonical id is a counterparty");
-            let refused = refused.to_string();
-            assert!(
-                refused.contains("counterpartyEntityId:SCHEMA"),
-                "{name}: {refused}"
-            );
+fn every_command_names_its_entities_by_the_canonical_id() {
+    for (field, only, count) in [
+        ("counterpartyEntityId", None, 17),
+        ("targetEntityId", Some("directPayment"), 1),
+        ("route", Some("directPayment"), 1),
+        ("counterpartyId", Some("r2c"), 1),
+        ("receivingEntityId", Some("r2c"), 1),
+        ("receivingEntity", Some("r2e"), 1),
+        ("toEntityId", Some("r2r"), 1),
+    ] {
+        let mut naming = 0;
+        for (name, bytes) in vectors() {
+            let tx = decode_storage_payload(&bytes).expect("EntityTx");
+            let named = tx["data"].get(field);
+            let list = named.is_some_and(serde_json::Value::is_array);
+            let named = named.and_then(|named| if list { named.get(0) } else { Some(named) });
+            let Some(id) = named.and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if only.is_some_and(|only| only != name) {
+                continue;
+            }
+            naming += 1;
+            for wrong in [
+                format!("0x{}", id[2..].to_ascii_uppercase()),
+                format!(" {id}"),
+                id[2..].to_string(),
+                id[..4].to_string(),
+            ] {
+                let mut tx = tx.clone();
+                tx["data"][field] = if list {
+                    serde_json::json!([id, wrong])
+                } else {
+                    wrong.into()
+                };
+                let refused = refusal(tx);
+                assert!(
+                    refused.contains(&format!("{field}:SCHEMA")),
+                    "{name}: {refused}"
+                );
+            }
         }
+        assert_eq!(naming, count, "{field}");
     }
-    assert_eq!(naming, 17);
+}
+
+#[test]
+fn a_dispute_start_has_no_counter_argument_field() {
+    let refused = refusal(serde_json::json!({
+        "type": "disputeStart",
+        "data": {"counterpartyEntityId": OWNER, "starterCounterArguments": "0x1234"},
+    }));
+    assert!(refused.contains("starterCounterArguments"), "{refused}");
+}
+
+fn refusal(tx: serde_json::Value) -> String {
+    RuntimeEntityInput::decode(serde_json::json!({
+        "entityId": OWNER, "signerId": "owner", "entityTxs": [tx],
+    }))
+    .expect_err("the schema refuses this command")
+    .to_string()
 }

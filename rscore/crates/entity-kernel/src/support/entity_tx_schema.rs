@@ -33,16 +33,16 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "r2c",
-        "counterpartyId:string tokenId:tokenId amount:bigint receivingEntityId?:string rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
+        "counterpartyId:entityId tokenId:tokenId amount:bigint receivingEntityId?:entityId rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
     ),
     (
         "htlcPayment",
         "targetEntityId:string tokenId:integer amount:positive maxSenderDebit:positive route:stringArray deliveryMode:string description?:string startedAtMs?:integer hashlock?:string",
     ),
-    ("r2r", "toEntityId:string tokenId:tokenId amount:bigint"),
+    ("r2r", "toEntityId:entityId tokenId:tokenId amount:bigint"),
     (
         "r2e",
-        "receivingEntity:string tokenId:tokenId amount:bigint",
+        "receivingEntity:entityId tokenId:tokenId amount:bigint",
     ),
     ("j_broadcast", "hankoSignature?:string feeOverrides?:record"),
     (
@@ -144,7 +144,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "directPayment",
-        "targetEntityId:string tokenId:tokenId amount:bigint route:stringArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:string",
+        "targetEntityId:entityId tokenId:tokenId amount:bigint route:entityIdArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:entityId",
     ),
     (
         "resolveHtlcLock",
@@ -164,7 +164,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "disputeStart",
-        "counterpartyEntityId:entityId crossJurisdictionRouteId?:string starterInitialArguments?:string starterCounterArguments?:string description?:string",
+        "counterpartyEntityId:entityId crossJurisdictionRouteId?:string starterInitialArguments?:string description?:string",
     ),
     (
         "disputeFinalize",
@@ -254,6 +254,9 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
         ("stringArray", V::Array(items)) => items
             .iter()
             .all(|item| matches!(item, V::String(text) if !text.is_empty())),
+        ("entityIdArray", V::Array(items)) => items.iter().all(
+            |item| matches!(item, V::String(id) if decode_canonical_hex_array::<32>(id).is_some()),
+        ),
         ("boolean", V::Bool(_)) | ("record", V::Object(_)) | ("array", V::Array(_)) => true,
         _ => false,
     }

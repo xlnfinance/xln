@@ -235,6 +235,39 @@ fn a_refused_transfer_decodes_and_is_rejected_alone_with_the_typescript_reason()
     }
 }
 
+/// One pair of one deposit is one uint256 on chain.
+/// Parity: "two deposits of one pair keep the bound of one uint256" (TS).
+#[test]
+fn two_deposits_of_one_pair_keep_the_bound_of_one_uint256() {
+    let mut state = entity_state(2_000);
+    let all = (BigInt::from(1) << 256) - 1;
+    state.reserves.insert(1, all);
+    let mut deposit = |amount| {
+        let control = LocalEntityControlTx::R2c {
+            receiving_entity: Some(PEER),
+            counterparty: EXTERNAL,
+            token_id: 1,
+            amount,
+        };
+        let applied = apply_local_entity_control_tx(
+            &mut state,
+            control,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &BTreeMap::new(),
+        );
+        applied.map(|_| ())
+    };
+    deposit(U256::MAX).expect("the whole reserve");
+    let refused = deposit(U256::one());
+    assert!(
+        matches!(&refused, Err(EntityKernelError::RejectedEntityTx { detail, .. })
+            if detail == "AMOUNT_OVERFLOW"),
+        "{refused:?}"
+    );
+}
+
 fn nested_abort(reason: &str) -> CanonicalEntityTx {
     CanonicalEntityTx::from_frame_projection(
         EntityTxKind::JAbortSentBatch,

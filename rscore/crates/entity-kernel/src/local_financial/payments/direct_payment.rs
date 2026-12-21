@@ -22,6 +22,12 @@ pub(super) fn apply_direct_payment(
     wake_targets: &mut Vec<String>,
     atomic_command: bool,
 ) -> Result<(), EntityKernelError> {
+    if tx.route.is_empty() || tx.route.len() > MAX_ROUTE_HOPS {
+        return Err(EntityKernelError::local("directPayment", "ROUTE"));
+    }
+    if tx.route.first() != Some(&state.entity_id) || tx.route.last() != Some(&tx.target_entity_id) {
+        return Err(EntityKernelError::local("directPayment", "ROUTE_BINDING"));
+    }
     if tx.amount < BigInt::from(1) || tx.amount.bits() > 256 {
         if atomic_command {
             return Err(EntityKernelError::local(
@@ -33,12 +39,6 @@ pub(super) fn apply_direct_payment(
             message: "❌ Payment failed: amount out of bounds".into(),
         });
         return Ok(());
-    }
-    if tx.route.is_empty() || tx.route.len() > MAX_ROUTE_HOPS {
-        return Err(EntityKernelError::local("directPayment", "ROUTE"));
-    }
-    if tx.route.first() != Some(&state.entity_id) || tx.route.last() != Some(&tx.target_entity_id) {
-        return Err(EntityKernelError::local("directPayment", "ROUTE_BINDING"));
     }
     match tx.delivery_mode {
         DeliveryMode::Direct if tx.trusted_gateway_entity_id.is_some() || tx.route.len() != 2 => {

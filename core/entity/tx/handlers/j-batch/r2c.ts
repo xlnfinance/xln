@@ -171,8 +171,8 @@ export async function handleR2C(
   accountTxs?: never[];
 }> {
   const { counterpartyId, receivingEntityId, tokenId, amount, rebalanceQuoteId } = entityTx.data;
-  const receivingEntity = String(receivingEntityId || entityState.entityId || '').trim().toLowerCase();
-  const isLocalReceivingEntity = receivingEntity === String(entityState.entityId || '').trim().toLowerCase();
+  const receivingEntity = receivingEntityId ?? entityState.entityId;
+  const isLocalReceivingEntity = receivingEntity === entityState.entityId;
   r2cLog.debug('start', {
     entity: shortId(entityState.entityId),
     counterparty: shortId(counterpartyId),

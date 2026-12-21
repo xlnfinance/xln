@@ -15,6 +15,7 @@ type EntityTxFieldKind =
   | 'bigint'
   | 'boolean'
   | 'entityId'
+  | 'entityIdArray'
   | 'integer'
   | 'nullableBigint'
   | 'record'
@@ -27,6 +28,10 @@ export type EntityTxDataSchema = Readonly<{
   optional?: Readonly<Record<string, EntityTxFieldKind>>;
   literals?: Readonly<Record<string, readonly unknown[]>>;
 }>;
+
+const requireCanonicalEntityId = (value: unknown, code: string): void => {
+  if (!/^0x[0-9a-f]{64}$/.test(requireString(value, code))) throw new Error(`${code}_NONCANONICAL`);
+};
 
 const validateField = (
   value: unknown,
@@ -45,7 +50,10 @@ const validateField = (
       return;
     // The Account map finds an id in any case, but what a command stores and prints keeps its text.
     case 'entityId':
-      if (!/^0x[0-9a-f]{64}$/.test(requireString(value, code))) throw new Error(`${code}_NONCANONICAL`);
+      requireCanonicalEntityId(value, code);
+      return;
+    case 'entityIdArray':
+      requireStringArray(value, code).forEach(id => requireCanonicalEntityId(id, code));
       return;
     case 'integer':
       requireBoundaryInteger(value, code);

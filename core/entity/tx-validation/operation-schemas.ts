@@ -27,14 +27,14 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     },
   },
   r2c: {
-    required: { counterpartyId: 'string', tokenId: 'tokenId', amount: 'bigint' },
+    required: { counterpartyId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
     optional: {
-      receivingEntityId: 'string', rebalanceQuoteId: 'integer',
+      receivingEntityId: 'entityId', rebalanceQuoteId: 'integer',
       rebalanceFeeTokenId: 'tokenId', rebalanceFeeAmount: 'bigint',
     },
   },
-  r2r: { required: { toEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' } },
-  r2e: { required: { receivingEntity: 'string', tokenId: 'tokenId', amount: 'bigint' } },
+  r2r: { required: { toEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
+  r2e: { required: { receivingEntity: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
   j_broadcast: { optional: { hankoSignature: 'string', feeOverrides: 'record' } },
   entityRegistryTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
   entityRegistryReleaseControlShares: {

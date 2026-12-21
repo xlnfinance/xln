@@ -58,7 +58,7 @@ const CASES = [
   { type: 'crossPullClose', data: { counterpartyEntityId: B, pullId: 'pull-1', binary: '0x01', proof, route, description: 'close' } },
   { type: 'directPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], description: 'pay', deliveryMode: 'direct' } },
   { type: 'disputeFinalize', data: { counterpartyEntityId: B, description: 'finalize' } },
-  { type: 'disputeStart', data: { counterpartyEntityId: B, crossJurisdictionRouteId: 'route-1', starterInitialArguments: '0x', starterCounterArguments: '0x', description: 'start' } },
+  { type: 'disputeStart', data: { counterpartyEntityId: B, crossJurisdictionRouteId: 'route-1', starterInitialArguments: '0x', description: 'start' } },
   { type: 'e2r', data: { contractAddress: ADDRESS, tokenType: 20, externalTokenId: 1n, internalTokenId: 1, amount: 5n } },
   { type: 'entityCommand', data: { version: 1, entityId: A, stackKey: H, boardHash: H2, boardEpoch: 0, authorSignerId: 'owner', authorSigner: SIGNER, nonce: 1n, txsHash: hashEntityCommandTxs(nestedCommandTxs), txs: nestedCommandTxs, signature: SIGNATURE } },
   { type: 'entityRegistryActivateBoard', data: { targetEntityId: A } },
@@ -128,6 +128,16 @@ const CASES = [
   { type: 'vote', data: { proposalId: 'proposal-1', voter: 'owner', choice: 'yes', comment: 'yes' } },
 ] as const satisfies readonly EntityTx[];
 
+const ENTITY_FIELDS: ReadonlyArray<readonly [field: string, only?: string]> = [
+  ['counterpartyEntityId'],
+  ['targetEntityId', 'directPayment'],
+  ['route', 'directPayment'],
+  ['counterpartyId', 'r2c'],
+  ['receivingEntityId', 'r2c'],
+  ['receivingEntity', 'r2e'],
+  ['toEntityId', 'r2r'],
+];
+
 type Vector = Readonly<{ name: string; bytes: string }>;
 const vectors = (): Vector[] => JSON.parse(readFileSync(VECTORS, 'utf8')) as Vector[];
 const validatedCases = (): readonly EntityTx[] => CASES.map((tx, index) =>
@@ -146,16 +156,36 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
     expect(new Set(ENTITY_TX_TYPES).size).toBe(68);
   });
-  // The same rule and count: every_command_names_its_counterparty_by_the_canonical_id (Rust).
-  test('every command names its counterparty by the canonical id', () => {
-    const naming = CASES.filter(tx => 'counterpartyEntityId' in tx.data);
-    expect(naming).toHaveLength(17);
-    for (const tx of naming) {
-      for (const id of [`0x${'BB'.repeat(32)}`, ` ${B}`, 'bb'.repeat(32), '0xbb']) {
-        expect(() => validateEntityTx({ ...tx, data: { ...tx.data, counterpartyEntityId: id } }, 'TX'))
-          .toThrow('TX_DATA_COUNTERPARTYENTITYID_NONCANONICAL');
+  // The same rule and count: every_command_names_its_entities_by_the_canonical_id (Rust).
+  test('every command names its entities by the canonical id', () => {
+    const counts: Record<string, number> = {};
+    for (const [field, only] of ENTITY_FIELDS) {
+      const naming = CASES.filter(tx => field in tx.data && (only === undefined || tx.type === only));
+      counts[only ? `${only}.${field}` : field] = naming.length;
+      for (const tx of naming) {
+        for (const id of [`0x${'BB'.repeat(32)}`, ` ${B}`, 'bb'.repeat(32), '0xbb']) {
+          const value = field === 'route' ? [A, id] : id;
+          expect(() => validateEntityTx({ ...tx, data: { ...tx.data, [field]: value } }, 'TX'))
+            .toThrow(`TX_DATA_${field.toUpperCase()}_NONCANONICAL`);
+        }
       }
     }
+    expect(counts).toEqual({
+      counterpartyEntityId: 17, 'directPayment.targetEntityId': 1, 'directPayment.route': 1,
+      'r2c.counterpartyId': 1, 'r2c.receivingEntityId': 1, 'r2e.receivingEntity': 1, 'r2r.toEntityId': 1,
+    });
+    const trusted = {
+      type: 'directPayment',
+      data: {
+        targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], deliveryMode: 'trusted',
+        trustedGatewayEntityId: `0x${'BB'.repeat(32)}`,
+      },
+    };
+    expect(() => validateEntityTx(trusted, 'TX')).toThrow('TX_DATA_TRUSTEDGATEWAYENTITYID_NONCANONICAL');
+  });
+  test('a dispute start has no counter-argument field', () => {
+    const tx = { type: 'disputeStart', data: { counterpartyEntityId: B, starterCounterArguments: '0x1234' } };
+    expect(() => validateEntityTx(tx, 'TX')).toThrow('starterCounterArguments');
   });
   test('TypeScript writes the reviewed shared bytes', () => {
     const recorded = new Map(vectors().map(row => [row.name, row.bytes]));

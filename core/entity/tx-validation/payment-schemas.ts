@@ -3,10 +3,10 @@ import type { EntityTxDataSchema } from './fields';
 export const ENTITY_TX_PAYMENT_SCHEMAS = {
   directPayment: {
     required: {
-      targetEntityId: 'string', tokenId: 'tokenId', amount: 'bigint', route: 'stringArray',
+      targetEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint', route: 'entityIdArray',
       deliveryMode: 'string',
     },
-    optional: { description: 'string', trustedGatewayEntityId: 'string' },
+    optional: { description: 'string', trustedGatewayEntityId: 'entityId' },
     literals: { deliveryMode: ['direct', 'trusted'] },
   },
   resolveHtlcLock: {
@@ -38,7 +38,7 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     // unknown field instead of becoming attacker-selected finalize evidence.
     optional: {
       crossJurisdictionRouteId: 'string', starterInitialArguments: 'string',
-      starterCounterArguments: 'string', description: 'string',
+      description: 'string',
     },
   },
   disputeFinalize: {

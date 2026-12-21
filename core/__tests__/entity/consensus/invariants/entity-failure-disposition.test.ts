@@ -15,6 +15,9 @@ import { handleE2R } from '../../../../entity/tx/handlers/j-batch/e2r';
 import { validateEntityTx } from '../../../../entity/tx-validation';
 import { handleR2E } from '../../../../entity/tx/handlers/j-batch/r2e';
 import { handleR2R } from '../../../../entity/tx/handlers/j-batch/r2r';
+import { handleR2C } from '../../../../entity/tx/handlers/j-batch/r2c';
+import { handlePrepareDispute } from '../../../../entity/tx/handlers/dispute';
+import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import { applyEntityFrame } from '../../../../entity/consensus/frame/application';
 import { createEmptyEnv } from '../../../../runtime';
 import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
@@ -136,6 +139,39 @@ describe('EntityInput typed failure dispositions', () => {
     const zeroRecipient = await refusal(`0x${'00'.repeat(32)}`, 5n);
     expect(zeroRecipient).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(zeroRecipient.message).toContain('RECEIVING_ENTITY_ZERO');
+  });
+
+  // Parity: two_deposits_of_one_pair_keep_the_bound_of_one_uint256 (entity_routing_semantic_parity.rs).
+  test('two deposits of one pair keep the bound of one uint256', async () => {
+    const env = createEmptyEnv('r2c-pair-bound');
+    const [entityId, receivingEntityId, counterpartyId] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`);
+    const state = makeTestEntityState(entityId!);
+    state.reserves.set(1, UINT256_MAX);
+    const deposit = (from: EntityState, amount: bigint) => handleR2C(env, from, {
+      type: 'r2c', data: { receivingEntityId: receivingEntityId!, counterpartyId: counterpartyId!, tokenId: 1, amount },
+    });
+    const { newState } = await deposit(state, UINT256_MAX);
+    const refused = await deposit(newState, 1n).catch(error => error);
+    expect(refused).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(refused.message).toContain('AMOUNT_OVERFLOW');
+  });
+
+  // Parity: a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command (dispute/tests.rs).
+  test('a cooldown past the last safe timestamp refuses only the command', async () => {
+    const env = createEmptyEnv('prepare-dispute-cooldown');
+    const [entityId, peerId] = ['44', '55'].map(byte => `0x${byte.repeat(32)}`);
+    const state = makeTestEntityState(entityId!);
+    state.accounts = state.accounts.updated(peerId!, makeAccount(toEntityId(entityId!), toEntityId(peerId!)));
+    const prepare = (minCooldownMs: number) => handlePrepareDispute(
+      state, { type: 'prepareDispute', data: { counterpartyEntityId: peerId!, minCooldownMs } }, env,
+    );
+    const last = Number.MAX_SAFE_INTEGER - state.timestamp;
+    await expect(prepare(last + 1)).rejects.toMatchObject({
+      disposition: 'reject', code: 'PREPARE_DISPUTE_COOLDOWN_INVALID',
+    });
+    expect(state.accounts.get(peerId!)?.status ?? 'active').toBe('active');
+    const { newState } = await prepare(last);
+    expect(newState.accounts.get(peerId!)?.status).toBe('dispute_preparing');
   });
 
   test('A1: pre-commit proposal downgrades unexpected plain tx Error to reject while certified catch-up halts', async () => {
