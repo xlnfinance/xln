@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::ResidentAccountDisputeView;
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, encode_hex_prefixed as hex};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::cross_j::{DisputeBookRemovalPlan, RevealQueueResult, plan_dispute_book_removal};
@@ -46,23 +46,7 @@ fn bytes(
     kind: &'static str,
     field: &'static str,
 ) -> Result<Vec<u8>, EntityKernelError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() % 2 == 0)
-        .ok_or_else(|| invalid(kind, field))?;
-    payload
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let nibble = |byte: u8| match byte {
-                b'0'..=b'9' => Some(byte - b'0'),
-                b'a'..=b'f' => Some(byte - b'a' + 10),
-                _ => None,
-            };
-            Ok((nibble(pair[0]).ok_or_else(|| invalid(kind, field))? << 4)
-                | nibble(pair[1]).ok_or_else(|| invalid(kind, field))?)
-        })
-        .collect()
+    decode_canonical_hex_bytes(value).ok_or_else(|| invalid(kind, field))
 }
 
 pub(super) fn word(

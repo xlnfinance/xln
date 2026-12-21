@@ -8,6 +8,8 @@ use xln_rscore_engine::{
     normalize_dispute_finalization_evidence,
 };
 use xln_rscore_protocol::CanonicalNumber;
+use xln_rscore_protocol::hex_util::decode_hex_array_ascii;
+pub(super) use xln_rscore_protocol::hex_util::encode_hex_prefixed as prefixed_hex;
 
 use crate::cross_j::trim_ecmascript;
 use crate::j_batch::JBatchTerminalFailure;
@@ -135,14 +137,6 @@ pub(super) fn invalid(detail: impl Into<String>) -> EntityKernelError {
     }
 }
 
-pub(super) fn prefixed_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::from("0x"), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
-}
-
 pub(super) fn push_status(events: &mut Vec<EntityFrameEvent>, message: impl Into<String>) {
     events.push(EntityFrameEvent::Status {
         message: message.into(),
@@ -173,22 +167,7 @@ pub(super) fn safe_i64_u64(value: i64, field: &'static str) -> Result<u64, Entit
 }
 
 pub(super) fn hex_word(value: &str, field: &'static str) -> Result<[u8; 32], EntityKernelError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| invalid(field))?;
-    let mut output = [0_u8; 32];
-    for (index, pair) in payload.as_bytes().chunks_exact(2).enumerate() {
-        let nibble = |byte: u8| match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        };
-        output[index] = (nibble(pair[0]).ok_or_else(|| invalid(field))? << 4)
-            | nibble(pair[1]).ok_or_else(|| invalid(field))?;
-    }
-    Ok(output)
+    decode_hex_array_ascii(value).ok_or_else(|| invalid(field))
 }
 
 pub(super) fn set_object_field(
