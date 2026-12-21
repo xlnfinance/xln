@@ -59,6 +59,8 @@ pub use htlc_payment::htlc_payment_description_valid;
 pub use types::AccountEnvelopeMutation;
 pub use types::LocalAccountFinancialView;
 pub(crate) use types::PrepareDisputeEntityTx;
+#[cfg(test)]
+pub(crate) use types::ProcessHtlcTimeoutsEntityTx;
 pub use types::{
     DirectPaymentEntityTx, ExtendCreditEntityTx, HtlcPaymentEntityTx, LocalEntityFinancialTx,
     PlaceSwapOfferEntityTx, ProposeCancelSwapEntityTx, RequestCollateralEntityTx,

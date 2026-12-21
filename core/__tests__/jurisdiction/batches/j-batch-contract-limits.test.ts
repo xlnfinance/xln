@@ -4,9 +4,12 @@ import { describe, expect, test } from 'bun:test';
 import {
   J_BATCH_CONTRACT_LIMITS,
   assertJBatchWithinContractLimits,
+  batchAddExternalTokenToReserve,
   batchAddHashLadderRegistration,
   batchAddRevealSecret,
   batchAddReserveToCollateral,
+  batchAddReserveToExternal,
+  batchAddReserveToReserve,
   batchAddSettlement,
   cloneJBatch,
   createEmptyBatch,
@@ -364,5 +367,22 @@ describe('j-batch contract limits', () => {
       .toThrow(
         'J_BATCH_LIMIT_EXCEEDED: restored batch: settlements[0].forgiveDebts 33/32',
       );
+  });
+
+  test('a movement the Depository refuses never enters the draft', () => {
+    const zero = `0x${'00'.repeat(32)}`;
+    const cases: Array<[string, (state: ReturnType<typeof initJBatch>) => void]> = [
+      ['R2R_TOKEN_OR_AMOUNT_INVALID', state => batchAddReserveToReserve(state, rightEntity, 1, 0n)],
+      ['R2R_RECEIVING_ENTITY_INVALID', state => batchAddReserveToReserve(state, '0x22', 1, 1n)],
+      ['R2R_RECEIVING_ENTITY_ZERO', state => batchAddReserveToReserve(state, zero, 1, 1n)],
+      ['R2E_TOKEN_OR_AMOUNT_INVALID', state => batchAddReserveToExternal(state, rightEntity, 1, -1n)],
+      ['R2E_RECEIVING_ENTITY_INVALID', state => batchAddReserveToExternal(state, 'nobody', 1, 1n)],
+      ['E2R_ERC721_AMOUNT_NOT_ONE', state => batchAddExternalTokenToReserve(state, leftEntity, transformer, 2n, 1, 7n)],
+    ];
+    for (const [reason, add] of cases) {
+      const state = initJBatch();
+      expect(() => add(state)).toThrow(reason);
+      expect(state).toEqual(initJBatch());
+    }
   });
 });
