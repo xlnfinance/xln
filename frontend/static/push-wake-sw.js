@@ -17,15 +17,16 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const rawUrl = event.notification.data && typeof event.notification.data.url === 'string'
-    ? event.notification.data.url
-    : new URL(self.location.href).searchParams.get('wallet') || '/app';
-  const destination = new URL(rawUrl, self.location.origin);
-  const safeUrl = destination.origin === self.location.origin ? destination.href : self.location.origin;
+  const worker = new URL(self.location.href);
+  const wallet = new URL(worker.searchParams.get('wallet') || '/app', worker.origin);
+  const fallback = wallet.origin === worker.origin ? wallet.href : worker.origin + '/app';
+  const target = event.notification.data?.url;
+  const destination = typeof target === 'string' && target && URL.canParse(target, worker.origin)
+    ? new URL(target, worker.origin) : null;
+  const href = destination?.origin === worker.origin ? destination.href : fallback;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-    for (const client of clients) {
-      if ('focus' in client) return client.focus();
-    }
-    return self.clients.openWindow(safeUrl);
+    // Leave open drafts alone. Only focus the window already showing this exact destination.
+    const match = clients.find(client => client.url === href);
+    return match ? match.focus() : self.clients.openWindow(href);
   }));
 });

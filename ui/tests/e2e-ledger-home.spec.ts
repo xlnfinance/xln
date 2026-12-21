@@ -4,6 +4,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await page.setViewportSize({ width: 1366, height: 960 });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /XLN\s*Wallet/i })).toBeVisible();
   await page.screenshot({ path: info.outputPath('entrance.png'), animations: 'disabled' });
   await page.getByTestId('gate-learn').click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });

@@ -7,7 +7,7 @@ import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
-import { CompactOverview, LedgerEntrance } from '../ui2/Ledger';
+import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
 import { invoiceLinkAfterGate } from './screens/invoice-checkout';
 

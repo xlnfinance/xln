@@ -1,4 +1,5 @@
 import { useLocation } from 'react-router-dom';
+import { HistoryError } from '../components/history/HistoryError';
 import { SwapHistory } from '../components/history/SwapHistory';
 import { useEffect, useMemo, useState } from 'react';
 import { Sheet } from '../components/Sheet';
@@ -68,7 +69,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 	const shownFilters = proMode ? [...FILTERS, TECHNICAL_FILTER] : FILTERS;
 	const types = shownFilters.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
 	const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
-	const { movements: loaded, loading, error, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);
+	const { movements: loaded, loading, error, refresh, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);
 	const more = nextBeforeHeight !== null;
 	const movements = useMemo(() => loaded.filter(movement => movement.technical === (filter === 'technical')), [loaded, filter]);
 	// Desktop shows the latest movement's receipt until the user picks another; on a phone the sheet opens only on tap.
@@ -203,7 +204,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 							</span>
 						</div>
 					)}
-					{error && <p style={{ color: 'var(--dispute)', fontSize: 13 }}>{error}</p>}
+					{error && <HistoryError message={error} retry={refresh} />}
 				</div>
 				{filter !== 'swaps' && (
 					<div className="aside desktop-only">

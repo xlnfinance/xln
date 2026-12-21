@@ -29,7 +29,8 @@ identity=$(codesign -dv "$copy" 2>&1)
 grep -Fxq 'Signature=adhoc' <<< "$identity"
 cmp "$bundle/Contents/MacOS/XLN" "$copy/Contents/MacOS/XLN"
 mkdir "$temp/profile"
-XLN_ELECTRON_SMOKE=1 "$copy/Contents/MacOS/XLN" --user-data-dir="$PWD/$temp/profile"
+XLN_ELECTRON_SMOKE=1 "$copy/Contents/MacOS/XLN" --user-data-dir="$PWD/$temp/profile" 2>&1 | tee "$temp/smoke.log"
+grep -Fxq XLN_ELECTRON_SMOKE_READY "$temp/smoke.log"
 digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
 printf '{"channel":"testnet","arch":"arm64","version":"%s","sha":"%s","url":"/downloads/%s","sha256":"%s"}\n' \
   "$version" "$sha" "$file" "$digest" > "$temp/web/macos-release.json"

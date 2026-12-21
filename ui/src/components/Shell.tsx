@@ -13,7 +13,7 @@ import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet } from '../runtime/views';
-import { LedgerLayout } from '../../ui2/Ledger';
+import { LedgerLayout } from '../Ledger';
 import { boardDeviceStatus, walletScreen } from './wallet-screen';
 import { EntitySwitcher } from './EntitySwitcher';
 import { isNumbered } from '../runtime/financial/ownership';

@@ -1,18 +1,19 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, LockKeyhole } from 'lucide-react';
-import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
-import { EntitySwitcher } from '../src/components/EntitySwitcher';
-import { TestMoney } from '../src/components/home/TestMoney';
-import { useWalletSkin } from '../src/components/home/useWalletSkin';
-import { WalletActions } from '../src/components/home/WalletActions';
-import { ActivityHead, ActivityRow } from '../src/components/history/ActivityRow';
-import { Logo } from '../src/components/Logo';
-import { useApp } from '../src/runtime/store';
-import { useWallet, type WalletView } from '../src/runtime/views';
-import { formatAmount, formatUsd } from '../src/runtime/format';
-import { getTokenMeta } from '../src/runtime/token-meta';
-import { USER_ACTIVITY_TYPES, useMovements } from '../src/runtime/financial/movements';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronRight, LockKeyhole } from 'lucide-react';
+import { offersTestMoney } from './runtime/financial/test-money';
+import { HistoryError } from './components/history/HistoryError';
+import { EntitySwitcher } from './components/EntitySwitcher';
+import { TestMoney } from './components/home/TestMoney';
+import { useWalletSkin } from './components/home/useWalletSkin';
+import { WalletActions } from './components/home/WalletActions';
+import { ActivityHead, ActivityRow } from './components/history/ActivityRow';
+import { Logo } from './components/Logo';
+import { useApp } from './runtime/store';
+import { useWallet, type WalletView } from './runtime/views';
+import { formatAmount, formatUsd } from './runtime/format';
+import { getTokenMeta } from './runtime/token-meta';
+import { USER_ACTIVITY_TYPES, useMovements } from './runtime/financial/movements';
 
 const dateLabel = () => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
 
@@ -29,11 +30,8 @@ export function LedgerEntrance({ children }: { children: ReactNode }) {
     <Masthead />
     <main className="ledger-opening">
       <section className="ledger-cover" aria-labelledby="ledger-title">
-        <div className="ledger-cover-text"><h1 id="ledger-title">Wallet<br /><i>ledger.</i></h1>
-          <p>Payments, balances and signed receipts<br className="ledger-wide-break" /> in one account book.</p>
-        </div>
+        <h1 id="ledger-title">XLN<br /><i>Wallet</i></h1>
         <div className="ledger-engraving" aria-hidden="true" />
-        <div className="ledger-cover-foot"><BookOpen size={17} /><span>XLN Wallet</span></div>
       </section>
       <section className="ledger-access" aria-label="Wallet access">
         <div className="ledger-access-head"><LockKeyhole size={19} /><h2>Open your wallet</h2></div>
@@ -60,7 +58,6 @@ export function CompactOverview() {
   const entity = useApp(state => state.activeEntityId);
   const ready = useApp(state => state.commandReady);
   const wallet = useWallet(entity);
-  const testWallet = useApp(state => state.vaults.some(vault => vault.id === state.activeVaultId && vault.kind === 'test'));
   const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
   const navigate = useNavigate();
   const hasFrame = Boolean(wallet.frame?.activeEntity && !wallet.error);
@@ -81,7 +78,7 @@ export function CompactOverview() {
         )}
       </section>
       <section className="ledger-assets" aria-labelledby="ledger-assets-title">
-        <header><h2 id="ledger-assets-title">Asset positions</h2><Link to="/assets" aria-label="Open assets"><ArrowUpRight size={18} /></Link></header>
+        <header><h2 id="ledger-assets-title">Assets</h2><Link to="/assets" aria-label="Open assets"><ArrowUpRight size={18} /></Link></header>
         {hasFrame && assets.length > 0 ? <dl>{assets.slice(0, 4).map(total => {
           const meta = getTokenMeta(total.tokenId);
           return <div key={total.tokenId}><dt>{meta.symbol}</dt><dd>{formatAmount(total.net, meta.decimals, meta.decimals)}</dd></div>;
@@ -89,7 +86,7 @@ export function CompactOverview() {
         {!skin && <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
       </section>
     </div>
-    {testWallet && typeof chainId === 'number' && VALUELESS_CHAIN_IDS.has(chainId) && (
+    {offersTestMoney(chainId) && (
       <details className="ledger-faucet"><summary>Test funds</summary><TestMoney key={wallet.entityId} wallet={wallet} /></details>
     )}
     <LedgerJournal key={wallet.entityId} wallet={wallet} />
@@ -109,12 +106,12 @@ export function LedgerJournal({ wallet }: { wallet: WalletView }) {
       <header><h2 id="ledger-journal-title">Transaction journal</h2><div className="ledger-filters" role="group" aria-label="Filter recent entries">
         {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
       </div></header>
-      {journal.error ? <p role="alert" className="ledger-note">{journal.error}</p>
-        : journal.loading && entries.length === 0 ? <p role="status" className="ledger-note">Reading committed activity…</p>
+      {journal.error ? <HistoryError message={journal.error} retry={journal.refresh} />
+        : journal.loading && entries.length === 0 ? <p role="status" className="ledger-note">Loading activity…</p>
         : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map((row, i) =>
           <ActivityRow key={row.id} movement={row} names={wallet.names} first={i === 0} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
         )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'No matching entries in this window.' : 'No matching entries yet.'}</p>}
-      <Link className="ledger-journal-link" to="/activity">Browse full journal <ArrowRight size={16} /></Link>
+      <Link className="ledger-journal-link" to="/activity">All activity <ArrowRight size={16} /></Link>
     </section>
   );
 }

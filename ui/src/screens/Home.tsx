@@ -18,7 +18,7 @@ import { useApp } from '../runtime/store';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { useWallet } from '../runtime/views';
-import { LedgerJournal } from '../../ui2/Ledger';
+import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 
 export function Home() {
@@ -107,7 +107,7 @@ export function Home() {
         />
         <section className="ledger-positions" aria-label="Assets">
           <div className="sect">
-            <h3>Asset positions</h3>
+            <h3>Assets</h3>
             <button type="button" className="more" onClick={() => navigate('/assets')}>Open assets</button>
           </div>
           {totals.map((total, index) => (
