@@ -191,7 +191,10 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
                     .all(|byte| byte == b'0')
                 {
                     // A user proposal, not a broken invariant: reject it, never halt.
-                    return Err(EntityKernelError::rejected(KIND, "CONTINUATION_ENTITY_ZERO"));
+                    return Err(EntityKernelError::rejected(
+                        KIND,
+                        "CONTINUATION_ENTITY_ZERO",
+                    ));
                 }
             }
             "r2e" => canonical_entity(required(action, "receivingEntity", KIND)?, KIND)?,
