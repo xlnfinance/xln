@@ -110,17 +110,8 @@ fn stored_u64(value: &Value, path: &str) -> Result<u64, PathCheckpointRestoreErr
 }
 
 fn hex32(value: &Value, path: &str) -> Result<[u8; 32], PathCheckpointRestoreError> {
-    let value = text(value, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| invalid(format!("HEX32:{path}")))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("HEX32:{path}")))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(text(value, path)?)
+        .ok_or_else(|| invalid(format!("HEX32:{path}")))
 }
 
 fn tagged_bytes(bytes: &[u8]) -> Value {
@@ -333,16 +324,8 @@ fn replica_metadata(
 }
 
 fn hex20(value: &str) -> Result<[u8; 20], PathCheckpointRestoreError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|value| value.len() == 40)
-        .ok_or_else(|| invalid("SIGNER_HEX20"))?;
-    let mut output = [0_u8; 20];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid("SIGNER_HEX20"))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<20>(value)
+        .ok_or_else(|| invalid("SIGNER_HEX20"))
 }
 
 fn account_meta(

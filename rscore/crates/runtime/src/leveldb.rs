@@ -1034,16 +1034,8 @@ fn digest_array_field(value: &Value, name: &str) -> Result<Vec<[u8; 32]>, Runtim
 }
 
 fn parse_digest(value: &str) -> Result<[u8; 32], RuntimeLevelDbError> {
-    let value = value
-        .strip_prefix("0x")
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| RuntimeLevelDbError::Output("DIGEST".into()))?;
-    let mut digest = [0_u8; 32];
-    for (index, byte) in digest.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)
-            .map_err(|_| RuntimeLevelDbError::Output("DIGEST".into()))?;
-    }
-    Ok(digest)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .ok_or_else(|| RuntimeLevelDbError::Output("DIGEST".into()))
 }
 
 fn verify_hash(bytes: &[u8], expected: &[u8; 32]) -> Result<(), RuntimeLevelDbError> {

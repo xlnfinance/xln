@@ -87,17 +87,8 @@ fn stored_u64(value: &Value, path: &str) -> Result<u64, RuntimeLevelDbError> {
 }
 
 fn hex32(value: &Value, path: &str) -> Result<[u8; 32], RuntimeLevelDbError> {
-    let value = text(value, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| invalid(format!("HEX32:{path}")))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("HEX32:{path}")))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(text(value, path)?)
+        .ok_or_else(|| invalid(format!("HEX32:{path}")))
 }
 
 fn typed_bytes(value: &Value, path: &str) -> Result<Vec<u8>, RuntimeLevelDbError> {

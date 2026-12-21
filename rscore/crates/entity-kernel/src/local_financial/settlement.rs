@@ -619,18 +619,8 @@ pub(super) fn apply_reject(
 }
 
 fn entity_word(value: &str, kind: &'static str) -> Result<[u8; 32], EntityKernelError> {
-    let payload = value
-        .strip_prefix("0x")
-        .ok_or_else(|| invalid(kind, "ENTITY_ID_INVALID"))?;
-    if payload.len() != 64 {
-        return Err(invalid(kind, "ENTITY_ID_INVALID"));
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(kind, "ENTITY_ID_INVALID"))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .ok_or_else(|| invalid(kind, "ENTITY_ID_INVALID"))
 }
 
 fn positive_u256(

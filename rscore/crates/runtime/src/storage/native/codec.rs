@@ -172,17 +172,10 @@ fn field(name: &str, value: u64) -> Result<(String, CanonicalValue), NativeStora
 }
 
 fn parse_hash(value: Option<&Value>, field: &'static str) -> Result<[u8; 32], NativeStorageError> {
-    let text = value
+    value
         .and_then(Value::as_str)
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64)
-        .ok_or(NativeStorageError::FrameField(field))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
-            .map_err(|_| NativeStorageError::FrameField(field))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
+        .ok_or(NativeStorageError::FrameField(field))
 }
 
 fn format_hash(value: &[u8; 32]) -> String {

@@ -97,17 +97,10 @@ fn object<'a>(
 }
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteCheckpointDecodeError> {
-    let payload = value
+    value
         .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("DIGEST:{path}")))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
+        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
 }
 
 fn entity_text(owner: &[u8; 32]) -> String {

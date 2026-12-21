@@ -80,17 +80,10 @@ fn unsigned(
 }
 
 fn digest(value: &Value, field: &'static str) -> Result<Digest, RuntimeFrameCodecError> {
-    let text = value
+    value
         .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64)
-        .ok_or(RuntimeFrameCodecError::Field(field))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
-            .map_err(|_| RuntimeFrameCodecError::Field(field))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
+        .ok_or(RuntimeFrameCodecError::Field(field))
 }
 
 fn digest_field(

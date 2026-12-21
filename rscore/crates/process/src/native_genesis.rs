@@ -271,17 +271,10 @@ fn safe_u64(value: &Value, field: &str) -> Result<u64, String> {
 }
 
 fn decode_hex32(value: &Value, field: &str) -> Result<[u8; 32], String> {
-    let value = value
+    value
         .as_str()
-        .filter(|value| value.starts_with("0x") && value.len() == 66)
-        .filter(|value| *value == value.to_ascii_lowercase())
-        .ok_or_else(|| format!("RRS_NATIVE_GENESIS_{field}"))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&value[index * 2 + 2..index * 2 + 4], 16)
-            .map_err(|_| format!("RRS_NATIVE_GENESIS_{field}"))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>)
+        .ok_or_else(|| format!("RRS_NATIVE_GENESIS_{field}"))
 }
 
 fn hex(bytes: &[u8]) -> String {

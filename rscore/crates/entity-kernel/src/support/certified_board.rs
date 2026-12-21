@@ -120,16 +120,8 @@ fn canonical_address(value: &CanonicalValue, field: &str) -> Result<[u8; 20], En
     let CanonicalValue::String(value) = value else {
         return Err(invalid(format!("STACK_{field}_ADDRESS")));
     };
-    let body = value
-        .strip_prefix("0x")
-        .filter(|body| body.len() == 40)
-        .ok_or_else(|| invalid(format!("STACK_{field}_ADDRESS")))?;
-    let mut bytes = [0_u8; 20];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("STACK_{field}_ADDRESS")))?;
-    }
-    Ok(bytes)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<20>(value)
+        .ok_or_else(|| invalid(format!("STACK_{field}_ADDRESS")))
 }
 
 fn jurisdiction_field<'a>(
@@ -269,15 +261,8 @@ fn word(value: &CanonicalValue, name: &str) -> Result<[u8; 32], EntityKernelErro
     let CanonicalValue::String(value) = value else {
         return Err(invalid(format!("{name}:STRING")));
     };
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
+    let output = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
         .ok_or_else(|| invalid(format!("{name}:HEX32")))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("{name}:HEX32")))?;
-    }
     if hex(&output) != *value {
         return Err(invalid(format!("{name}:CANONICAL")));
     }

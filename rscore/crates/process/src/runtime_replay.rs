@@ -241,18 +241,11 @@ fn field<'a>(value: &'a Value, name: &str, path: &str) -> Result<&'a Value, Stri
 }
 
 fn artifact_hex(value: &Value, path: &str) -> Result<Vec<u8>, String> {
-    let raw = value
+    value
         .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| !value.is_empty() && value.len() % 2 == 0)
-        .ok_or_else(|| format!("RUNTIME_REPLAY_CHECKPOINT_HEX:{path}"))?;
-    (0..raw.len())
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&raw[index..index + 2], 16)
-                .map_err(|_| format!("RUNTIME_REPLAY_CHECKPOINT_HEX:{path}"))
-        })
-        .collect()
+        .filter(|value| value.len() > 2)
+        .and_then(xln_rscore_protocol::hex_util::decode_hex_bytes_ascii)
+        .ok_or_else(|| format!("RUNTIME_REPLAY_CHECKPOINT_HEX:{path}"))
 }
 
 struct ArtifactRow {

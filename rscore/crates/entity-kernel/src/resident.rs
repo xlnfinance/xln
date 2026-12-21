@@ -636,21 +636,11 @@ fn merge_proposal_work(target: &mut Vec<AccountProposalWork>, appended: Vec<Acco
 }
 
 fn j_word(value: &str, field: &'static str) -> Result<[u8; 32], EntityKernelError> {
-    let body = value
-        .strip_prefix("0x")
-        .filter(|body| body.len() == 64)
-        .ok_or_else(|| EntityKernelError::JEventInvalid {
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value).ok_or_else(|| {
+        EntityKernelError::JEventInvalid {
             detail: format!("J_FINALITY_{field}"),
-        })?;
-    let mut bytes = [0_u8; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).map_err(|_| {
-            EntityKernelError::JEventInvalid {
-                detail: format!("J_FINALITY_{field}"),
-            }
-        })?;
-    }
-    Ok(bytes)
+        }
+    })
 }
 
 fn j_number(value: u64) -> Result<CanonicalValue, EntityKernelError> {

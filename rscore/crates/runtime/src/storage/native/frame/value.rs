@@ -34,16 +34,8 @@ pub(super) fn format_hash(value: &Digest) -> String {
 }
 
 pub(super) fn parse_hash(value: &str) -> Result<Digest, RuntimeFrameCodecError> {
-    let text = value
-        .strip_prefix("0x")
-        .filter(|value| value.len() == 64)
-        .ok_or(RuntimeFrameCodecError::Field("postStateHash"))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
-            .map_err(|_| RuntimeFrameCodecError::Field("postStateHash"))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .ok_or(RuntimeFrameCodecError::Field("postStateHash"))
 }
 
 pub(super) fn encode(value: &Value) -> Result<Vec<u8>, RuntimeFrameCodecError> {

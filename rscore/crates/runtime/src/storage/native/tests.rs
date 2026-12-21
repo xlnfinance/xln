@@ -977,6 +977,23 @@ fn materialized_frame_has_one_state_hash_and_rejects_the_retired_duplicate() {
 }
 
 #[test]
+fn a_misaligned_non_ascii_digest_is_rejected_without_a_panic() {
+    let commit = canonical_only_frame(2, [0x44; 32]);
+    let mut frame = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
+    // 64 bytes whose two-byte characters straddle every even offset.
+    frame.as_object_mut().expect("frame object").insert(
+        "prevFrameHash".into(),
+        json!(format!("0xa{}b", "é".repeat(31))),
+    );
+    let invalid =
+        crate::transport::msgpack::encode_framed_runtime_frame(&frame).expect("encode frame");
+    assert!(matches!(
+        validate_runtime_frame(&invalid),
+        Err(RuntimeFrameCodecError::Field("prevFrameHash")),
+    ));
+}
+
+#[test]
 fn canonical_only_frame_has_no_checkpoint_graph_or_runtime_machine_root() {
     let commit = canonical_only_frame(2, [0x44; 32]);
     assert!(commit.checkpoint.is_none());

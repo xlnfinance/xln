@@ -107,22 +107,13 @@ fn hex_bytes(
     expected_length: Option<usize>,
     path: &str,
 ) -> Result<Vec<u8>, EntityFrameHeadRestoreError> {
-    let value = text(value, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| !payload.is_empty() && payload.len().is_multiple_of(2))
+    let bytes = xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(text(value, path)?)
+        .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| invalid(format!("HEX:{path}")))?;
-    if expected_length.is_some_and(|expected| payload.len() != expected.saturating_mul(2)) {
+    if expected_length.is_some_and(|expected| bytes.len() != expected) {
         return Err(invalid(format!("HEX_LENGTH:{path}")));
     }
-    payload
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).map_err(|_| invalid(format!("HEX:{path}")))?;
-            u8::from_str_radix(pair, 16).map_err(|_| invalid(format!("HEX:{path}")))
-        })
-        .collect()
+    Ok(bytes)
 }
 
 fn txs(value: &Value) -> Result<Vec<CanonicalEntityTx>, EntityFrameHeadRestoreError> {

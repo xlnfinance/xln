@@ -22,16 +22,9 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 use super::{EntityInfraMaterializeRequest, FreshEntityContextError, InboundHtlcInfrastructure};
 
 fn account_id(value: &str) -> Result<AccountId, FreshEntityContextError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| FreshEntityContextError::HtlcInfrastructureInvalid("ACCOUNT_ID".into()))?;
-    let mut bytes = [0_u8; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| FreshEntityContextError::HtlcInfrastructureInvalid("ACCOUNT_ID".into()))?;
-    }
-    Ok(AccountId::from_bytes(bytes))
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .map(AccountId::from_bytes)
+        .ok_or_else(|| FreshEntityContextError::HtlcInfrastructureInvalid("ACCOUNT_ID".into()))
 }
 
 fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {

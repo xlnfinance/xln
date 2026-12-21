@@ -374,18 +374,12 @@ fn bigint(value: &CanonicalValue, path: &str) -> Result<BigInt, EntityKernelErro
 
 fn fixed<const N: usize>(value: &CanonicalValue, path: &str) -> Result<[u8; N], EntityKernelError> {
     let text = string(value, path)?;
-    let body = text
-        .strip_prefix("0x")
-        .filter(|body| body.len() == N * 2)
+    let bytes = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<N>(text)
         .ok_or_else(|| invalid(format!("HEX:{path}")))?;
-    let bytes = (0..N)
-        .map(|index| u8::from_str_radix(&body[index * 2..index * 2 + 2], 16))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| invalid(format!("HEX:{path}")))?;
     if text != hex(&bytes) {
         return Err(invalid(format!("HEX_CANONICAL:{path}")));
     }
-    bytes.try_into().map_err(|_| invalid(format!("HEX:{path}")))
+    Ok(bytes)
 }
 
 pub fn decode_canonical_external_wallet(

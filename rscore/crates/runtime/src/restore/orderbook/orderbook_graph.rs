@@ -112,16 +112,8 @@ fn digest_text(
 }
 
 fn parse_digest(value: &str) -> Result<[u8; 32], OrderbookGraphRestoreError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| invalid("ROOT"))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid("ROOT"))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .ok_or_else(|| invalid("ROOT"))
 }
 
 fn read_pair(key: &[u8], offset: usize) -> Result<(String, usize), OrderbookGraphRestoreError> {

@@ -57,18 +57,8 @@ fn boolean(fields: &[(String, CanonicalValue)], name: &str) -> Result<bool, Enti
 }
 
 fn word(value: &str) -> Result<[u8; 32], EntityKernelError> {
-    let payload = value
-        .strip_prefix("0x")
-        .ok_or_else(|| invalid("ENTITY_ID"))?;
-    if payload.len() != 64 {
-        return Err(invalid("ENTITY_ID"));
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid("ENTITY_ID"))?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
+        .ok_or_else(|| invalid("ENTITY_ID"))
 }
 
 fn u256(value: &BigInt) -> Result<U256, EntityKernelError> {

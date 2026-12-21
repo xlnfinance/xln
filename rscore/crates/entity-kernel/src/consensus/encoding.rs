@@ -56,16 +56,7 @@ pub(super) fn hex_digest(bytes: &[u8]) -> String {
 }
 
 pub(super) fn parse_digest(value: &str) -> Option<[u8; 32]> {
-    let payload = value.strip_prefix("0x")?;
-    if payload.len() != 64 {
-        return None;
-    }
-    let mut output = [0_u8; 32];
-    for (index, slot) in output.iter_mut().enumerate() {
-        let offset = index * 2;
-        *slot = u8::from_str_radix(&payload[offset..offset + 2], 16).ok()?;
-    }
-    (hex_digest(&output) == value).then_some(output)
+    xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(value)
 }
 
 pub(super) fn keccak_bytes(bytes: &[u8]) -> String {

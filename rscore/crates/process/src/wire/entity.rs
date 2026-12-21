@@ -905,6 +905,26 @@ mod prepared_context_wire_tests {
         let malformed = tuple(vec![AbiValue::Integer(1), AbiValue::Bytes(vec![0xaa; 32])]);
         assert!(decode_entity_command_nonces(&malformed).is_err());
     }
+
+    #[test]
+    fn hex_fields_refuse_signs_and_misaligned_non_ascii_without_a_panic() {
+        assert_eq!(
+            fixed_hex_bytes(&format!("0x{}", "aB".repeat(32)), 32, "entityId").expect("hex"),
+            vec![0xab; 32]
+        );
+        // The last value is 64 bytes whose two-byte characters straddle every even offset.
+        for invalid in [
+            "ab".repeat(32),
+            format!("0x{}", "ab".repeat(31)),
+            format!("0x{}", "+1".repeat(32)),
+            format!("0xa{}b", "é".repeat(31)),
+        ] {
+            assert!(matches!(
+                fixed_hex_bytes(&invalid, 32, "entityId"),
+                Err(ProcessError::Expected("entityId"))
+            ));
+        }
+    }
 }
 
 fn fixed_hex_bytes(
@@ -912,18 +932,9 @@ fn fixed_hex_bytes(
     length: usize,
     field: &'static str,
 ) -> Result<Vec<u8>, ProcessError> {
-    let Some(payload) = value.strip_prefix("0x") else {
-        return Err(ProcessError::Expected(field));
-    };
-    if payload.len() != length * 2 {
-        return Err(ProcessError::Expected(field));
-    }
-    (0..length)
-        .map(|index| {
-            u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-                .map_err(|_| ProcessError::Expected(field))
-        })
-        .collect()
+    xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(value)
+        .filter(|bytes| bytes.len() == length)
+        .ok_or(ProcessError::Expected(field))
 }
 
 fn digest_bytes(value: &str) -> Result<Vec<u8>, ProcessError> {

@@ -108,15 +108,8 @@ fn lower_hex<const N: usize>(
     value: &str,
     field: &'static str,
 ) -> Result<[u8; N], PreparedContextError> {
-    if value.len() != N * 2 + 2 || !value.starts_with("0x") || value != value.to_ascii_lowercase() {
-        return Err(PreparedContextError::BindingInvalid { detail: field });
-    }
-    let mut output = [0_u8; N];
-    for (index, target) in output.iter_mut().enumerate() {
-        *target = u8::from_str_radix(&value[2 + index * 2..4 + index * 2], 16)
-            .map_err(|_| PreparedContextError::BindingInvalid { detail: field })?;
-    }
-    Ok(output)
+    xln_rscore_protocol::hex_util::decode_canonical_hex_array::<N>(value)
+        .ok_or(PreparedContextError::BindingInvalid { detail: field })
 }
 
 fn prefixed_hex(bytes: &[u8]) -> String {
