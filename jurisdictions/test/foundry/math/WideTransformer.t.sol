@@ -13,6 +13,32 @@ contract WideTransformerTest is Test {
     transformer = new ClauseEvaluator();
   }
 
+  /// This test is the caller, so it is the reveal registry: nothing is revealed on chain.
+  function secretReveals(bytes32) external pure returns (uint256) {
+    return 0;
+  }
+
+  /// A caller with no registry cannot prove a secret unrevealed: the payment fails loud.
+  function test_paymentWithoutRevealRegistryFailsLoud() public {
+    vm.warp(11);
+    ClauseEvaluator.Batch memory batch;
+    batch.payment = new ClauseEvaluator.Payment[](1);
+    batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, 1), 10, bytes32("no-registry"));
+    batch.swap = new ClauseEvaluator.Swap[](0);
+    batch.pull = new ClauseEvaluator.Pull[](0);
+    Int768[] memory deltas = new Int768[](1);
+    uint256[] memory tokenIds = new uint256[](1);
+    tokenIds[0] = 1;
+    bytes memory encodedBatch = abi.encode(batch);
+    address noRegistry = address(0xBEEF);
+    vm.expectRevert(abi.encodeWithSelector(ClauseEvaluator.PullRevealRegistryUnavailable.selector, noRegistry));
+    vm.prank(noRegistry);
+    transformer.applyBatch(
+      deltas, tokenIds, encodedBatch, "", "", 0, 0,
+      bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
+    );
+  }
+
   function _assertDelta(Int768 memory actual, int256 high, uint256 middle, uint256 low) internal pure {
     assertEq(actual.high, high, "signed high limb");
     assertEq(actual.middle, middle, "middle limb");

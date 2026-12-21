@@ -690,13 +690,13 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _requireSpendable(entity, params.tokenId, params.amount);
     if (params.receivingEntity == bytes32(0) || uint256(params.receivingEntity) > type(uint160).max) revert E2();
     address recipient = address(uint160(uint256(params.receivingEntity)));
-    if (meta.tokenType == TypeERC721 && params.amount != 1) revert E1();
     _decreaseReserve(entity, params.tokenId, params.amount);
 
     DepositoryOps.moveToken(meta, address(this), recipient, params.amount);
   }
 
   function _reserveToReserve(bytes32 entity, ReserveToReserve memory params) private {
+    if (params.amount == 0) revert E1();
     // Entity 0 can never sign; a transfer there burns reserves silently.
     if (params.receivingEntity == bytes32(0)) revert E7();
     _requireGovOutflowAllowed(entity, params.tokenId, bytes32(0));

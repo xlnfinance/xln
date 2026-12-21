@@ -15,7 +15,7 @@ import type { EntityState, EntityInput } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { initJBatch, batchAddReserveToReserve } from '../../../../jurisdiction/machine/batch';
+import { initJBatch, batchAddReserveToReserve, reserveToReserveIssue } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
@@ -30,6 +30,8 @@ export async function handleR2R(
   const { toEntityId, tokenId, amount } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
+  const issue = reserveToReserveIssue(toEntityId, amount);
+  if (issue) throw new MalformedEntityFrameInputError('r2r', issue);
 
   // Validate: Do we have enough reserve?
   const reserveIssue = getReserveCandidateIssue(entityState, {

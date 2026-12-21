@@ -139,7 +139,7 @@ fn e2r_tx() -> LocalEntityControlTx {
                 "internalTokenId".into(),
                 CanonicalValue::Number(CanonicalNumber::from_u32(1)),
             ),
-            ("amount".into(), CanonicalValue::BigInt(BigInt::from(9))),
+            ("amount".into(), CanonicalValue::BigInt(BigInt::from(1))),
         ]),
     )
     .expect("canonical e2r");

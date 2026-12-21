@@ -1049,6 +1049,7 @@ contract EntityRegistry is ERC1155 {
   /// @notice True once at least 1 Class A CONTROL share circulates outside both
   ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
   ///         either now or at the prior-second checkpoint.
+  ///         Reverts for an unregistered entityNumber; protocol callers check registration first.
   function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool) {
     return _hasExternalCirculatingControl(entityNumber);
   }

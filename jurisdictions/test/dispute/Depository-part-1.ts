@@ -361,6 +361,14 @@ describe('Depository', () => {
     await expectAdminDeposit(depository, erc721, 1, 1, 1);
     expect(await erc721.ownerOf(1)).to.equal(await depository.getAddress());
   });
+  it('rejects an ERC721 deposit of any amount but 1 and keeps the NFT with its owner', async function () {
+    const { depository, erc721 } = await loadFixture(deployFixture);
+    await erc721.approve(await depository.getAddress(), 1);
+    await expect(depository.connect(user0).adminRegisterExternalToken({
+      entity: ethers.ZeroHash, contractAddress: await erc721.getAddress(), externalTokenId: 1, tokenType: 1, internalTokenId: 0, amount: 2,
+    })).to.be.revertedWithCustomError(depository, 'E1');
+    expect(await erc721.ownerOf(1)).to.equal(user0.address);
+  });
   it('ERC1155 deposit to reserve', async function () {
     const { depository, erc1155 } = await loadFixture(deployFixture);
     await erc1155.setApprovalForAll(await depository.getAddress(), true);

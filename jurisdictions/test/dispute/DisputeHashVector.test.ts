@@ -1,124 +1,77 @@
 import { expect } from 'chai';
 import hre from 'hardhat';
+import { disputeArgumentCommitment, encodeDisputeHash } from '../../../core/protocol/dispute/dispute-hash.ts';
+import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
+import { encodeInt512 } from '../../../core/protocol/crypto/abi-money.ts';
+import { hashDisputeProofHankoPayload } from '../../../core/hanko/onchain-domain.ts';
+import { buildSingleSignerHanko, emptyBatch } from '../helpers/hanko.ts';
+import { WATCH_SEED, deployStand, pairFor, submit, type Actor, type Stand } from '../helpers/entitlement-chain.ts';
 
-const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
-const { loadFixture } = networkHelpers;
+const { ethers } = await hre.network.getOrCreate('hardhat');
 const abi = ethers.AbiCoder.defaultAbiCoder();
 
 /**
- * Cross-vector: Account.encodeDisputeHash (Solidity) must match the watchtower
- * packing in core/node/watchtower/action.ts. Without this, a TS drift silently
- * makes last-resort disputeHash checks compare the wrong digest.
+ * Cross-vector: the dispute hash Court stores on a real dispute start must equal
+ * the TS encoder the watchtower compares it with. A drift in either packing
+ * would make last-resort disputeHash checks compare the wrong digest.
  */
-const encodeDisputeHashTs = (
-  nonce: bigint,
-  startedByLeft: boolean,
-  initialProposerIsLeft: boolean,
-  timeout: bigint,
-  leftResponseSeconds: bigint,
-  rightResponseSeconds: bigint,
-  proofbodyHash: string,
-  disputeStartTimestamp: bigint,
-  starterInitialArguments: string,
-  starterCounterArguments: string,
-  starterCounterProofCommitment: string,
-): string => {
-  const initialCommitment = ethers.keccak256(
-    abi.encode(['bytes', 'bool', 'uint256'], [starterInitialArguments, startedByLeft, disputeStartTimestamp]),
-  );
-  const counterCommitment = ethers.keccak256(
-    abi.encode(['bytes', 'bool', 'uint256'], [starterCounterArguments, startedByLeft, disputeStartTimestamp]),
-  );
-  return ethers.keccak256(
-    ethers.solidityPacked(
-      ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
-      [
-        nonce,
-        startedByLeft,
-        initialProposerIsLeft,
-        timeout,
-        leftResponseSeconds,
-        rightResponseSeconds,
-        proofbodyHash,
-        disputeStartTimestamp,
-        initialCommitment,
-        counterCommitment,
-        starterCounterProofCommitment,
-        0n,
-        ethers.ZeroHash,
-        false,
-      ],
-    ),
-  );
-};
-
 describe('dispute hash Solidity↔TS vector', function () {
-  async function deployAccount() {
-    const factory = await ethers.getContractFactory('Court');
-    const account = await factory.deploy();
-    await account.waitForDeployment();
-    return { account };
-  }
+  const startAndCompare = async (
+    stand: Stand,
+    starter: Actor,
+    counterparty: Actor,
+    accountKey: string,
+    nonce: bigint,
+    proposerIsLeft: boolean,
+    starterInitialArguments: string,
+    responseSeconds: readonly [number, number],
+  ) => {
+    const proofbody = {
+      watchSeed: WATCH_SEED,
+      leftResponseSeconds: responseSeconds[0],
+      rightResponseSeconds: responseSeconds[1],
+      offdeltas: [encodeInt512(-7n)],
+      tokenIds: [1n],
+      transformers: [],
+    };
+    const proofbodyHash = ethers.keccak256(abi.encode([ethers.ParamType.from(PROOF_BODY_ABI)], [proofbody]));
+    const startHash = hashDisputeProofHankoPayload(stand.domain, accountKey, nonce, proposerIsLeft, proofbodyHash, WATCH_SEED);
+    const receipt = await submit(stand, starter, emptyBatch({ disputeStarts: [{
+      counterentity: counterparty.entityId, nonce, proposerIsLeft, proofbodyHash,
+      initialProofbody: proofbody, watchSeed: WATCH_SEED,
+      sig: buildSingleSignerHanko(counterparty.entityId, startHash, counterparty.privateKey),
+      starterInitialArguments, starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+    }] }));
+    const block = await ethers.provider.getBlock(receipt.blockNumber);
+    if (!block) throw new Error(`Missing dispute start block ${receipt.blockNumber}`);
+    const startTimestamp = BigInt(block.timestamp);
+    const startedByLeft = BigInt(starter.entityId) < BigInt(counterparty.entityId);
+    const stored = await stand.target._accounts(accountKey);
+    const offchain = encodeDisputeHash(
+      Number(nonce),
+      startedByLeft,
+      proposerIsLeft,
+      startTimestamp + BigInt(responseSeconds[0] + responseSeconds[1]),
+      BigInt(responseSeconds[0]),
+      BigInt(responseSeconds[1]),
+      proofbodyHash,
+      startTimestamp,
+      disputeArgumentCommitment(starterInitialArguments, startedByLeft, startTimestamp),
+      disputeArgumentCommitment('0x', startedByLeft, startTimestamp),
+      ethers.ZeroHash,
+      0n,
+      ethers.ZeroHash,
+      false,
+    );
+    expect(stored.disputeHash, `vector nonce=${nonce}`).to.equal(offchain);
+  };
 
-  it('matches watchtower encodeDisputeHash packing for empty and non-empty args', async function () {
-    const { account } = await loadFixture(deployAccount);
-    const cases = [
-      {
-        nonce: 1n,
-        startedByLeft: true,
-        initialProposerIsLeft: false,
-        timeout: 1_700_003_600n,
-        leftResponseSeconds: 1_800n,
-        rightResponseSeconds: 1_800n,
-        proofbodyHash: ethers.keccak256(ethers.toUtf8Bytes('xln:dispute-hash-vector:a')),
-        disputeStartTimestamp: 1_700_000_000n,
-        starterInitialArguments: '0x',
-        starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
-      },
-      {
-        nonce: 42n,
-        startedByLeft: false,
-        initialProposerIsLeft: true,
-        timeout: 1_700_086_523n,
-        leftResponseSeconds: 3_600n,
-        rightResponseSeconds: 82_800n,
-        proofbodyHash: ethers.keccak256(ethers.toUtf8Bytes('xln:dispute-hash-vector:b')),
-        disputeStartTimestamp: 1_700_000_123n,
-        starterInitialArguments: '0x1234',
-        starterCounterArguments: '0xabcd',
-        starterCounterProofCommitment: ethers.keccak256(ethers.toUtf8Bytes('xln:counter-proof:b')),
-      },
-    ] as const;
-
-    for (const c of cases) {
-      const onchain = await account.encodeDisputeHash(
-        c.nonce,
-        c.startedByLeft,
-        c.initialProposerIsLeft,
-        c.timeout,
-        c.leftResponseSeconds,
-        c.rightResponseSeconds,
-        c.proofbodyHash,
-        c.disputeStartTimestamp,
-        c.starterInitialArguments,
-        c.starterCounterArguments,
-        c.starterCounterProofCommitment,
-      );
-      const offchain = encodeDisputeHashTs(
-        c.nonce,
-        c.startedByLeft,
-        c.initialProposerIsLeft,
-        c.timeout,
-        c.leftResponseSeconds,
-        c.rightResponseSeconds,
-        c.proofbodyHash,
-        c.disputeStartTimestamp,
-        c.starterInitialArguments,
-        c.starterCounterArguments,
-        c.starterCounterProofCommitment,
-      );
-      expect(onchain, `vector nonce=${c.nonce}`).to.equal(offchain);
-    }
+  it('matches the stored disputeHash for a left and a right starter', async function () {
+    this.timeout(60_000);
+    const stand = await deployStand(0xd15c0n, false);
+    const leftStart = pairFor(stand, 0);
+    await startAndCompare(stand, leftStart.left, leftStart.right, leftStart.accountKey, 1n, false, '0x', [1_800, 1_800]);
+    const rightStart = pairFor(stand, 1);
+    await startAndCompare(stand, rightStart.right, rightStart.left, rightStart.accountKey, 42n, true, '0x1234', [3_600, 82_800]);
   });
 });

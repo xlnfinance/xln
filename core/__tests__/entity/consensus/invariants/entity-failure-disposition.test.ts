@@ -122,6 +122,20 @@ describe('EntityInput typed failure dispositions', () => {
     expect(await deposit({ contractAddress: 'ab'.repeat(20) })).toBe('refused');
     expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, tokenType: 256 })).toBe('refused');
     expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, externalTokenId: -1n })).toBe('refused');
+    // The Depository moves one NFT as exactly 1; Rust refuses the same deposit.
+    expect(await deposit({ contractAddress: `0x${'ab'.repeat(20)}`, tokenType: 1 })).toBe('refused');
+  });
+
+  test('an R2R the Depository would refuse is rejected at entry, as in Rust', async () => {
+    const state = makeTestEntityState(`0x${'11'.repeat(32)}`);
+    const refusal = (toEntityId: string, amount: bigint) =>
+      handleR2R(state, { type: 'r2r', data: { toEntityId, tokenId: 1, amount } }).catch(error => error);
+    const zeroAmount = await refusal(`0x${'22'.repeat(32)}`, 0n);
+    expect(zeroAmount).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(zeroAmount.message).toContain('TOKEN_OR_AMOUNT_INVALID');
+    const zeroRecipient = await refusal(`0x${'00'.repeat(32)}`, 5n);
+    expect(zeroRecipient).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(zeroRecipient.message).toContain('RECEIVING_ENTITY_ZERO');
   });
 
   test('A1: pre-commit proposal downgrades unexpected plain tx Error to reject while certified catch-up halts', async () => {

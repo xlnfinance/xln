@@ -6,7 +6,6 @@ import type {
   BigNumberish,
   BytesLike,
   FunctionFragment,
-  Result,
   Interface,
   EventFragment,
   AddressLike,
@@ -20,7 +19,6 @@ import type {
   TypedEventLog,
   TypedLogDescription,
   TypedListener,
-  TypedContractMethod,
 } from "./common";
 
 export type Int512Struct = { high: BigNumberish; low: BigNumberish };
@@ -119,8 +117,6 @@ export type Int768StructOutput = [high: bigint, middle: bigint, low: bigint] & {
 };
 
 export interface CourtInterface extends Interface {
-  getFunction(nameOrSignature: "encodeDisputeHash"): FunctionFragment;
-
   getEvent(
     nameOrSignatureOrTopic:
       | "AccountSettled"
@@ -132,28 +128,6 @@ export interface CourtInterface extends Interface {
       | "ReserveUpdated"
       | "TransformerDeltaClamped"
   ): EventFragment;
-
-  encodeFunctionData(
-    functionFragment: "encodeDisputeHash",
-    values: [
-      BigNumberish,
-      boolean,
-      boolean,
-      BigNumberish,
-      BigNumberish,
-      BigNumberish,
-      BytesLike,
-      BigNumberish,
-      BytesLike,
-      BytesLike,
-      BytesLike
-    ]
-  ): string;
-
-  decodeFunctionResult(
-    functionFragment: "encodeDisputeHash",
-    data: BytesLike
-  ): Result;
 }
 
 export namespace AccountSettledEvent {
@@ -446,47 +420,9 @@ export interface Court extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
-  encodeDisputeHash: TypedContractMethod<
-    [
-      nonce: BigNumberish,
-      startedByLeft: boolean,
-      initialProposerIsLeft: boolean,
-      timeout: BigNumberish,
-      leftResponseSeconds: BigNumberish,
-      rightResponseSeconds: BigNumberish,
-      proofbodyHash: BytesLike,
-      disputeStartTimestamp: BigNumberish,
-      starterInitialArguments: BytesLike,
-      starterCounterArguments: BytesLike,
-      starterCounterProofCommitment: BytesLike
-    ],
-    [string],
-    "view"
-  >;
-
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
-
-  getFunction(
-    nameOrSignature: "encodeDisputeHash"
-  ): TypedContractMethod<
-    [
-      nonce: BigNumberish,
-      startedByLeft: boolean,
-      initialProposerIsLeft: boolean,
-      timeout: BigNumberish,
-      leftResponseSeconds: BigNumberish,
-      rightResponseSeconds: BigNumberish,
-      proofbodyHash: BytesLike,
-      disputeStartTimestamp: BigNumberish,
-      starterInitialArguments: BytesLike,
-      starterCounterArguments: BytesLike,
-      starterCounterProofCommitment: BytesLike
-    ],
-    [string],
-    "view"
-  >;
 
   getEvent(
     key: "AccountSettled"

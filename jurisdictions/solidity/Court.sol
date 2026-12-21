@@ -345,46 +345,6 @@ library Court {
 
   // ========== PURE HELPERS ==========
 
-  function encodeDisputeHash(
-    uint nonce, bool startedByLeft,
-    bool initialProposerIsLeft,
-    uint256 timeout,
-    uint32 leftResponseSeconds,
-    uint32 rightResponseSeconds,
-    bytes32 proofbodyHash,
-    uint256 disputeStartTimestamp,
-    bytes memory starterInitialArguments,
-    bytes memory starterCounterArguments,
-    bytes32 starterCounterProofCommitment
-  ) external pure returns (bytes32) {
-    bytes32 initialCommitment = _argumentCommitment(
-      starterInitialArguments,
-      startedByLeft,
-      disputeStartTimestamp
-    );
-    bytes32 counterCommitment = _argumentCommitment(
-      starterCounterArguments,
-      startedByLeft,
-      disputeStartTimestamp
-    );
-    return _encodeDisputeHash(
-      nonce,
-      startedByLeft,
-      initialProposerIsLeft,
-      timeout,
-      leftResponseSeconds,
-      rightResponseSeconds,
-      proofbodyHash,
-      disputeStartTimestamp,
-      initialCommitment,
-      counterCommitment,
-      starterCounterProofCommitment,
-      0,
-      bytes32(0),
-      false
-    );
-  }
-
   function _encodeDisputeHash(
     uint nonce, bool startedByLeft,
     bool initialProposerIsLeft,
@@ -862,6 +822,8 @@ library Court {
     uint32 rightResponseSeconds
   ) private view returns (Int768[] memory newDeltas) {
     if (tc.transformerAddress.code.length == 0) revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
+    // Entry caps bound each input, yet aliased ABI offsets in one 256 KiB batch
+    // can present the same bytes twice; the transformer call stays bounded.
     if (tc.encodedBatch.length + leftArguments.length + rightArguments.length >> 18 != 0) {
       revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
     }
@@ -902,21 +864,21 @@ library Court {
       // so operators and the runtime's finalize scheduler see the true reason
       // instead of a generic execution failure. Every other transformer
       // failure still collapses to TransformerExecutionFailed.
-      if (returnSize >= 4) {
-        bytes memory reason = new bytes(returnSize);
-        assembly ("memory-safe") {
-          returndatacopy(add(reason, 0x20), 0, returnSize)
-        }
+      // Both bubbled errors are a selector and one word. Any other revert data,
+      // however large, is never copied.
+      if (returnSize == 36) {
         bytes4 reasonSelector;
         assembly ("memory-safe") {
-          reasonSelector := mload(add(reason, 0x20))
+          returndatacopy(0, 0, 4)
+          reasonSelector := mload(0)
         }
         if (
           reasonSelector == ClauseEvaluator.RevealWindowActive.selector ||
           reasonSelector == ClauseEvaluator.PullRevealRegistryUnavailable.selector
         ) {
           assembly ("memory-safe") {
-            revert(add(reason, 0x20), returnSize)
+            returndatacopy(0, 0, 36)
+            revert(0, 36)
           }
         }
       }
@@ -1077,7 +1039,6 @@ library Court {
 
   function _decodeTransformerArgumentList(bytes memory encoded, address argumentDecoder) private view returns (bytes[] memory) {
     if (encoded.length == 0) return new bytes[](0);
-    if (encoded.length >> 18 != 0) return new bytes[](0);
     // Malformed evidence is optional and decodes to an empty list. Insufficient
     // caller gas is different: it must never silently erase otherwise valid
     // evidence and thereby change the settlement result.

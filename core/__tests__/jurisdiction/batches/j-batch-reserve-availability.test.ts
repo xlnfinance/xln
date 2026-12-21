@@ -197,7 +197,7 @@ describe('j-batch draft reserve availability', () => {
       entity: entityId,
       contractAddress: `0x${'55'.repeat(20)}`,
       externalTokenId: 0n,
-      tokenType: 1,
+      tokenType: 0,
       internalTokenId: 1,
       amount: 10n,
     });
