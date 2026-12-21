@@ -190,7 +190,8 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
                     .skip(2)
                     .all(|byte| byte == b'0')
                 {
-                    return Err(invalid(KIND, "CONTINUATION_ENTITY_INVALID"));
+                    // A user proposal, not a broken invariant: reject it, never halt.
+                    return Err(EntityKernelError::rejected(KIND, "CONTINUATION_ENTITY_ZERO"));
                 }
             }
             "r2e" => canonical_entity(required(action, "receivingEntity", KIND)?, KIND)?,
@@ -918,7 +919,10 @@ mod committed_tests {
             ])
         };
         assert!(validate_continuation(&continuation(format!("0x{}", "22".repeat(32)))).is_ok());
-        assert!(validate_continuation(&continuation(format!("0x{}", "00".repeat(32)))).is_err());
+        assert!(matches!(
+            validate_continuation(&continuation(format!("0x{}", "00".repeat(32)))),
+            Err(EntityKernelError::RejectedEntityTx { detail, .. }) if detail == "CONTINUATION_ENTITY_ZERO"
+        ));
     }
 
     fn financial_view(workspace: CanonicalValue) -> LocalAccountFinancialView {
