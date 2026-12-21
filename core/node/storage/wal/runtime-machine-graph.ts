@@ -475,15 +475,13 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
       return leftSegment.index - rightSegment.index;
     });
     if (entry.value.container === 'object') {
-      const output: Record<string, unknown> = {};
-      ordered.forEach(child => {
+      // fromEntries defines own fields, so names such as `constructor` or
+      // `__proto__` round-trip. Distinct paths already make every name unique.
+      return Object.fromEntries(ordered.map(child => {
         const segment = lastSegment(child);
-        if (segment.kind !== 'property' || segment.name in output) {
-          throw new Error('STORAGE_RUNTIME_MACHINE_OBJECT_CHILD_INVALID');
-        }
-        output[segment.name] = build(child);
-      });
-      return output;
+        if (segment.kind !== 'property') throw new Error('STORAGE_RUNTIME_MACHINE_OBJECT_CHILD_INVALID');
+        return [segment.name, build(child)];
+      }));
     }
     if (entry.value.container === 'array') {
       return ordered.map((child, expectedIndex) => {

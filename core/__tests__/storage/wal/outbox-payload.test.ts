@@ -641,6 +641,19 @@ describe('Patricia-addressed Runtime checkpoints', () => {
     ], root)).toThrow('STORAGE_RUNTIME_MACHINE_LEAF_PATH_NON_CANONICAL');
   });
 
+  test('restores own properties named like Object.prototype members', async () => {
+    const names = JSON.parse('{"__proto__":{"own":1},"constructor":2,"toString":3}') as Record<string, unknown>;
+    const machine = {
+      ...buildDurableRuntimeMachineSnapshot(createEmptyEnv('runtime-machine-names')),
+      infrastructure: { pendingAuditEvents: new Map([['names', names]]) },
+    };
+    const prepared = prepareRuntimeMachineGraphRows(machine);
+    if (!prepared.root) throw new Error('TEST_RUNTIME_MACHINE_ROOT_MISSING');
+    const restored = await readRuntimeMachineGraph(memoryReader(prepared.rows), prepared.root);
+    const { pendingAuditEvents } = restored['infrastructure'] as typeof machine.infrastructure;
+    expect(Object.entries(pendingAuditEvents.get('names')!).sort()).toEqual(Object.entries(names).sort());
+  });
+
   test('stores a previously oversized infrastructure map as bounded graph rows', async () => {
     const env = createEmptyEnv('runtime-machine-large-infrastructure');
     env.infrastructure = {
