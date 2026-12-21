@@ -17,7 +17,7 @@ const recoverHelloAddress = (digestHex: string, signatureHex: string): string =>
   const body = signatureHex.startsWith('0x') ? signatureHex.slice(2) : signatureHex;
   if (!/^[0-9a-f]{130}$/i.test(body)) throw new Error('Signature must be 65 bytes of hex');
   const bytes = Buffer.from(body, 'hex');
-  const v = bytes[64]!;
+  const v = bytes.readUInt8(64);
   const recovery = v === 0 || v === 1 ? v : v === 27 || v === 28 ? v - 27 : -1;
   const recovered = recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), bytes.subarray(0, 64), recovery);
   if (!recovered) throw new Error('Signature does not recover');
