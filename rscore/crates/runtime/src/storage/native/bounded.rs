@@ -227,6 +227,8 @@ fn decode_manifest(encoded: &[u8]) -> Result<Option<Manifest>, NativeStorageErro
     let chunk_count = object
         .get("chunkCount")
         .and_then(Value::as_u64)
+        // A chunk key holds a u32 index, and the reader reserves the whole length up front.
+        .filter(|value| u32::try_from(*value).is_ok())
         .and_then(|value| usize::try_from(value).ok())
         .filter(|value| *value == byte_length.div_ceil(CHUNK_PAYLOAD_BYTES))
         .ok_or_else(|| NativeStorageError::BoundedValue("CHUNK_COUNT".into()))?;

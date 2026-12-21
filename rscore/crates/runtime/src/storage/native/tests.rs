@@ -1510,6 +1510,56 @@ fn account_checkpoint_meta_requires_the_exact_owner_path() {
     ));
 }
 
+/// A cut or misplaced key under a path tag is damage. It used to be skipped, so its node was lost.
+#[test]
+fn a_damaged_path_key_stops_the_read() {
+    for key in [&[0x23][..], &[0x2d], &[0x2e]] {
+        let path = temporary_path("path-key");
+        cleanup(&path);
+        let mut store =
+            NativeRuntimeStore::open(&path, NativeStorageConfig::default()).expect("open");
+        assert!(store.path_node_rows().expect("healthy keys").is_empty());
+        store.database.put(key, &[0xff]).expect("damaged row");
+        match store.path_node_rows() {
+            Err(NativeStorageError::PathKey(damaged)) => assert_eq!(damaged, key),
+            other => panic!("{key:?}: {other:?}"),
+        }
+        drop(store);
+        cleanup(&path);
+    }
+}
+
+/// The reader reserves the length a manifest names, so a length no chunk key can index is damage.
+#[test]
+fn a_manifest_longer_than_its_chunk_keys_is_refused_before_it_is_read() {
+    let manifest = |byte_length: usize| {
+        let number = |value: usize| {
+            CanonicalValue::Number(
+                xln_rscore_protocol::CanonicalNumber::try_from_u64(value as u64).expect("safe"),
+            )
+        };
+        let chunks = byte_length.div_ceil(super::bounded::CHUNK_PAYLOAD_BYTES);
+        crate::encode_storage_payload(&CanonicalValue::Object(vec![
+            ("kind".into(), CanonicalValue::String("boundedValue".into())),
+            ("version".into(), number(1)),
+            ("byteLength".into(), number(byte_length)),
+            ("chunkCount".into(), number(chunks)),
+            (
+                "digest".into(),
+                CanonicalValue::String(format!("0x{}", "11".repeat(32))),
+            ),
+        ]))
+        .expect("manifest")
+    };
+    let largest = u32::MAX as usize * super::bounded::CHUNK_PAYLOAD_BYTES;
+    let length = |bytes| super::bounded::logical_length(&manifest(bytes));
+    assert_eq!(length(largest).expect("every chunk has a key"), largest);
+    for bytes in [largest + 1, 9_000_000_000_000_000] {
+        let refused = length(bytes).expect_err("no such chunk key").to_string();
+        assert!(refused.contains("CHUNK_COUNT"), "{refused}");
+    }
+}
+
 #[test]
 fn missing_due_checkpoint_is_rejected_before_any_database_write() {
     let path = temporary_path("cadence");

@@ -15,7 +15,7 @@ use super::entity_context::{
 };
 use super::frame::validate_runtime_frame;
 use super::keys::{
-    KEY_NATIVE_CHECKPOINT, PATH_KEY_TAGS, frame_key, is_path_node_key, runtime_machine_leaf_prefix,
+    KEY_NATIVE_CHECKPOINT, PATH_KEY_TAGS, frame_key, runtime_machine_leaf_prefix, valid_path_key,
 };
 use super::types::{
     DurableRuntimeFrame, NativeRuntimeRecovery, RecoveredCheckpoint, RecoveredOutboxFrame,
@@ -282,9 +282,10 @@ impl NativeRuntimeStore {
         // these tags, so the cost follows the state and never the history.
         for tag in PATH_KEY_TAGS {
             for (key, value) in prefixed_rows(&mut self.database, &[*tag])? {
-                if is_path_node_key(&key) {
-                    rows.insert(key, value);
+                if !valid_path_key(&key) {
+                    return Err(NativeStorageError::PathKey(key));
                 }
+                rows.insert(key, value);
             }
         }
         rows.into_iter()
