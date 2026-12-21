@@ -5,13 +5,12 @@
  * Reference: 2019src.txt lines 233-239 (reserveToCollateral batchAdd)
  * Reference: Depository.sol reserveToCollateral() (line 1035)
  *
- * Enhanced: optional rebalance fee collection (atomic with deposit)
- * See docs/rebalance.md for fee flow spec
+ * A deposit may answer an accepted fee quote. See docs/rebalance.md for the fee flow.
  *
  * Flow:
  * 1. Entity validates sufficient reserve
  * 2. Add R→C operation to jBatch
- * 3. If rebalanceQuoteId present: validate + collect fee via bilateral offdelta shift
+ * 3. If rebalanceQuoteId present: check the quote and spend it, without moving the fee here
  * 4. Wait for jBatch crontab to broadcast
  * 5. On-chain event triggers bilateral account state update
  */

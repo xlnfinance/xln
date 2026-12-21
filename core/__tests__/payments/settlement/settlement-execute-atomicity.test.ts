@@ -102,6 +102,31 @@ test('settle_execute skips a counterparty Hanko that no longer verifies, never a
   });
 });
 
+// Parity: damaged_signed_evidence_stops_the_runtime (settlement_receipt.rs).
+test('settle_execute stops the Runtime over damaged signed evidence', async () => {
+  await withReadySettlement(async (left, right) => {
+    const committed = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!.state;
+    const tx = { type: 'settle_execute' as const, data: { counterpartyEntityId: right.entityId } };
+    const wrong = `0x${'ab'.repeat(32)}`;
+    const signed = committed.accounts.get(right.entityId)!.state.settlementWorkspace!;
+    const proof = signed.postSettlementDisputeProof!;
+    for (const damage of [
+      { settlementHash: wrong },
+      { nonceAtSign: undefined },
+      { postSettlementDisputeProof: { ...proof, proofBodyHash: wrong } },
+      { postSettlementDisputeProof: { ...proof, disputeHash: wrong } },
+      { postSettlementDisputeProof: { ...proof, nonce: proof.nonce + 1 } },
+    ]) {
+      const damaged = createEntityFrameCandidateState(committed);
+      const account = getEntityAccountForWrite(damaged.accounts, right.entityId)!;
+      account.state = { ...account.state, settlementWorkspace: { ...signed, ...damage } as typeof signed };
+      await expect(handleSettleExecute(damaged, tx, left.env)).rejects.toMatchObject({
+        disposition: 'halt_runtime', code: 'SETTLEMENT_WORKSPACE_CORRUPTION',
+      });
+    }
+  });
+});
+
 test('stale-hanko settle_execute defers atomically without queuing dependent r2r or deleting continuation', async () => {
   await withReadySettlement(async (left, right) => {
     const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;

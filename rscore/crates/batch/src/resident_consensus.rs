@@ -198,7 +198,10 @@ pub struct ResidentAccountFinancialView {
     pub settlement_workspace: Option<CanonicalValue>,
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
-    pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
+    pub settlement_execution: Result<
+        xln_rscore_engine::PreparedSettlementExecution,
+        xln_rscore_engine::SettlementExecutionError,
+    >,
     pub auto_rebalance: Vec<xln_rscore_engine::credit_policy::RebalanceCandidate>,
     pub rebalance_active_quote: Option<CanonicalValue>,
     /// Tokens whose deposit this Hub has already handed to its J-batch.
@@ -569,6 +572,317 @@ fn pull_preflight(
         preflight.available -= uncommitted_debit(account, preflight.token_id, preflight.payer);
         preflight
     }))
+}
+
+fn financial_view(
+    account_id: AccountId,
+    account: &AccountConsensus,
+    request: ResidentAccountFinancialViewRequest,
+) -> Result<ResidentAccountFinancialView, BatchError> {
+    let ResidentAccountFinancialViewRequest {
+        auto_rebalance_at,
+        rebalance_policy_tokens,
+        token_ids,
+        all_delta_token_ids,
+        htlc_lock_ids,
+        pull_ids,
+        swap_offer_ids,
+        pull_locks,
+        dispute,
+    } = request;
+    let active = match account
+        .replica()
+        .envelope()
+        .fields()
+        .iter()
+        .find(|(name, _)| name == "status")
+        .map(|(_, value)| value)
+    {
+        None => true,
+        Some(CanonicalValue::String(value)) => value == "active",
+        Some(_) => false,
+    };
+    let owner_side = account.replica().owner_side();
+    let pending_htlc_lock_ids = htlc_lock_ids
+        .iter()
+        .filter(|id| has_pending_htlc_lock(account, id))
+        .cloned()
+        .collect();
+    let htlc_locks = htlc_lock_ids
+        .into_iter()
+        .filter_map(|lock_id| {
+            account
+                .replica()
+                .state()
+                .htlc_lock(&lock_id)
+                .or_else(|| {
+                    account
+                        .replica()
+                        .state()
+                        .htlc_lock(&lock_id.to_ascii_lowercase())
+                })
+                .cloned()
+                .map(|lock| (lock_id, lock))
+        })
+        .collect();
+    let settlement_transition_pending = account.pending().is_some_and(|pending| {
+        pending
+            .frame
+            .txs
+            .iter()
+            .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
+    }) || account
+        .mempool()
+        .iter()
+        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+    let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
+    let queued_debits = queued_debits(account, &token_ids);
+    let pending_debits = {
+        let mut debits = BTreeMap::new();
+        if let Some(pending) = account.pending() {
+            for &token_id in &token_ids {
+                let amount = token_debit(account, &pending.frame.txs, token_id, owner_side);
+                if amount > BigInt::from(0) {
+                    debits.insert(token_id, amount);
+                }
+            }
+        }
+        debits
+    };
+    let mut owner_in_capacity = BTreeMap::new();
+    let mut owner_out_capacity = BTreeMap::new();
+    let mut owner_own_credit_limit = BTreeMap::new();
+    let mut owner_peer_credit_limit = BTreeMap::new();
+    for token_id in token_ids {
+        let Some(delta) = account.replica().state().delta(token_id) else {
+            continue;
+        };
+        let perspective = delta.perspective(owner_side);
+        owner_in_capacity.insert(token_id, perspective.in_capacity);
+        owner_out_capacity.insert(token_id, perspective.out_capacity);
+        owner_own_credit_limit.insert(token_id, perspective.own_credit_limit);
+        let mut projected = perspective.peer_credit_limit;
+        let project = |txs: &[AccountTx], projected: &mut BigInt| {
+            for tx in txs {
+                match tx {
+                    AccountTx::SetCreditLimit {
+                        token_id: tx_token,
+                        amount,
+                    } if tx_token == &token_id => *projected = amount.clone(),
+                    _ => {}
+                }
+            }
+        };
+        if let Some(pending) = account.pending() {
+            project(&pending.frame.txs, &mut projected);
+        }
+        project(account.mempool(), &mut projected);
+        owner_peer_credit_limit.insert(token_id, projected);
+    }
+    let state = account.replica().state();
+    let delta_token_ids = if all_delta_token_ids {
+        let mut ids: Vec<TokenId> = state.deltas().map(|delta| delta.token_id()).collect();
+        ids.sort_by_key(|id| id.get());
+        ids
+    } else {
+        Vec::new()
+    };
+    let pulls = pull_ids
+        .into_iter()
+        .filter_map(|pull_id| state.pull(&pull_id).cloned().map(|pull| (pull_id, pull)))
+        .collect();
+    let left = state.identity().left().as_hex();
+    let right = state.identity().right().as_hex();
+    let swap_offers = swap_offer_ids
+        .into_iter()
+        .filter_map(|offer_id| {
+            state
+                .swap_offer(&offer_id)
+                .map(|offer| (offer_id, offer.snapshot(left.clone(), right.clone())))
+        })
+        .collect();
+    let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
+    let dispute = dispute
+        .then(|| -> Result<ResidentAccountDisputeView, BatchError> {
+            let replica = account.replica();
+            let state = replica.state();
+            let left = state.identity().left().as_hex();
+            let right = state.identity().right().as_hex();
+            let swap_offers = state
+                .swap_offers()
+                .map(|offer| offer.snapshot(left.clone(), right.clone()))
+                .collect();
+            let payment_hashlocks = state
+                .htlc_locks()
+                .map(|lock| lock.hashlock().as_str().to_string())
+                .collect();
+            let pending = account.pending().map(|pending| &pending.frame.txs);
+            let owner_is_left = replica.owner_side() == xln_rscore_engine::Side::Left;
+            let pending_swap_fills = pending_swap_fills(
+                state,
+                owner_is_left,
+                pending.into_iter().flatten().chain(account.mempool()),
+            );
+            let clause_evaluator = replica.clause_evaluator().copied();
+            let post_pending = account.pending().map(|pending_frame| {
+                let candidate_replica = pending_frame.candidate();
+                let candidate_state = candidate_replica.state();
+                let candidate_left = candidate_state.identity().left().as_hex();
+                let candidate_right = candidate_state.identity().right().as_hex();
+                let candidate_swap_offers = candidate_state
+                    .swap_offers()
+                    .map(|offer| offer.snapshot(candidate_left.clone(), candidate_right.clone()))
+                    .collect();
+                let candidate_hashlocks = candidate_state
+                    .htlc_locks()
+                    .map(|lock| lock.hashlock().as_str().to_string())
+                    .collect();
+                let mempool_swap_fills = self::pending_swap_fills(
+                    candidate_state,
+                    owner_is_left,
+                    account.mempool().iter(),
+                );
+                let candidate_proof_body = clause_evaluator
+                    .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
+                    .and_then(|address| {
+                        xln_rscore_engine::build_dispute_proof_body(candidate_replica, &address)
+                            .map_err(|error| error.to_string())
+                    });
+                PostPendingDisputeView {
+                    proof_body: candidate_proof_body,
+                    payment_hashlocks: candidate_hashlocks,
+                    swap_offers: candidate_swap_offers,
+                    mempool_swap_fills,
+                }
+            });
+            Ok(ResidentAccountDisputeView {
+                lending_claims: state
+                    .lending_claims()
+                    .map_err(|e| BatchError::FinancialView(e.to_string()))?
+                    .into_iter()
+                    .map(|(id, claim)| DisputedLendingClaim {
+                        id,
+                        kind: claim.kind,
+                        token_id: claim.token_id,
+                        creditor_is_left: claim.creditor_is_left,
+                    })
+                    .collect(),
+                status: replica
+                    .envelope()
+                    .field("status")
+                    .and_then(|value| match value {
+                        CanonicalValue::String(value) => Some(value.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "active".into()),
+                dispute_prepare: replica.envelope().field("disputePrepare").cloned(),
+                active_dispute: replica.envelope().field("activeDispute").cloned(),
+                local_dispute: account.dispute().cloned(),
+                pending_dispute: account
+                    .pending()
+                    .and_then(|pending| pending.proposal_dispute())
+                    .cloned(),
+                domain: state.identity().domain().clone(),
+                counterparty_dispute: account.counterparty_dispute().cloned(),
+                post_settlement_dispute: account
+                    .post_settlement_dispute()
+                    .map_err(|error| BatchError::FinancialView(error.to_string()))?,
+                current_height: account.current_height(),
+                counterparty_refresh_epoch: xln_rscore_engine::counterparty_refresh_epoch(account)
+                    .map_err(|error| BatchError::FinancialView(error.to_string()))?,
+                proof_body: clause_evaluator
+                    .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
+                    .and_then(|address| {
+                        xln_rscore_engine::build_dispute_proof_body(replica, &address)
+                            .map_err(|error| error.to_string())
+                    }),
+                j_nonce: state.j_nonce(),
+                settlement_workspace: state.settlement_workspace().is_some(),
+                queued_settlement: account
+                    .mempool()
+                    .iter()
+                    .any(|tx| matches!(tx, AccountTx::SettleTransition { .. })),
+                owner_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
+                clause_evaluator,
+                payment_hashlocks,
+                pull_ids: state
+                    .pull_ids()
+                    .map_err(|error| BatchError::FinancialView(error.to_string()))?,
+                pull_count: state.pull_count(),
+                swap_offers,
+                pending_swap_fills,
+                post_pending,
+            })
+        })
+        .transpose()?;
+    Ok(ResidentAccountFinancialView {
+        lending: {
+            let mut view = account
+                .replica()
+                .lending_view()
+                .map_err(|e| BatchError::FinancialView(e.to_string()))?;
+            view.busy = account.pending().is_some() || !account.mempool().is_empty();
+            view
+        },
+        active,
+        dispute_config: state.dispute_config(),
+        owner_side,
+        owner_in_capacity,
+        owner_out_capacity,
+        pending_debit_tokens,
+        outstanding_txs: account.mempool().len()
+            + account
+                .pending()
+                .map_or(0, |pending| pending.frame.txs.len()),
+        queued_debits,
+        pending_debits,
+        owner_own_credit_limit,
+        owner_peer_credit_limit,
+        settlement_workspace: account.replica().state().settlement_workspace().cloned(),
+        settlement_transition_pending,
+        settlement_auto_approvable: account.replica().state().settlement_workspace().map(|_| {
+            xln_rscore_engine::can_auto_approve_settlement_workspace(
+                account.replica(),
+                owner_side == xln_rscore_engine::Side::Left,
+            )
+        }),
+        settlement_execution: xln_rscore_engine::prepare_settlement_execution(account.replica()),
+        submitted_rebalance_tokens: account
+            .replica()
+            .envelope()
+            .rebalance_shadow_submitted_rows()
+            .into_iter()
+            .map(|(token_id, _)| token_id)
+            .collect(),
+        auto_rebalance: match auto_rebalance_at {
+            Some(now) => account
+                .auto_rebalance_candidates(now, &rebalance_policy_tokens)
+                .map_err(|error| crate::consensus::state_error(account_id, &error))?,
+            None => Vec::new(),
+        },
+        rebalance_active_quote: account
+            .replica()
+            .envelope()
+            .rebalance_active_quote()
+            .map_err(|error| BatchError::AccountsTree {
+                account_id,
+                detail: error.to_string(),
+            })?,
+        htlc_locks,
+        pending_htlc_lock_ids,
+        pulls,
+        swap_offers,
+        pending_cross_pull_close_ids,
+        pull_preflights: pull_locks
+            .into_iter()
+            .map(|lock| {
+                let verdict = pull_preflight(account_id, account, &lock)?;
+                Ok::<_, BatchError>((lock, verdict))
+            })
+            .collect::<Result<_, _>>()?,
+        delta_token_ids,
+        dispute,
+    })
 }
 
 fn pending_debit_tokens(account: &AccountConsensus, requested: &[TokenId]) -> BTreeSet<u32> {
@@ -1783,325 +2097,21 @@ impl ResidentConsensusEngine {
     ) -> Result<Vec<(AccountId, ResidentAccountFinancialView)>, BatchError> {
         self.forest
             .read_outbound(requests, |account_id, account, _, request| {
-                let ResidentAccountFinancialViewRequest {
-                    auto_rebalance_at,
-                    rebalance_policy_tokens,
-                    token_ids,
-                    all_delta_token_ids,
-                    htlc_lock_ids,
-                    pull_ids,
-                    swap_offer_ids,
-                    pull_locks,
-                    dispute,
-                } = request;
-                let active = match account
-                    .replica()
-                    .envelope()
-                    .fields()
-                    .iter()
-                    .find(|(name, _)| name == "status")
-                    .map(|(_, value)| value)
-                {
-                    None => true,
-                    Some(CanonicalValue::String(value)) => value == "active",
-                    Some(_) => false,
-                };
-                let owner_side = account.replica().owner_side();
-                let pending_htlc_lock_ids = htlc_lock_ids
-                    .iter()
-                    .filter(|id| has_pending_htlc_lock(account, id))
-                    .cloned()
-                    .collect();
-                let htlc_locks = htlc_lock_ids
-                    .into_iter()
-                    .filter_map(|lock_id| {
-                        account
-                            .replica()
-                            .state()
-                            .htlc_lock(&lock_id)
-                            .or_else(|| {
-                                account
-                                    .replica()
-                                    .state()
-                                    .htlc_lock(&lock_id.to_ascii_lowercase())
-                            })
-                            .cloned()
-                            .map(|lock| (lock_id, lock))
-                    })
-                    .collect();
-                let settlement_transition_pending = account.pending().is_some_and(|pending| {
-                    pending
-                        .frame
-                        .txs
-                        .iter()
-                        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
-                }) || account
-                    .mempool()
-                    .iter()
-                    .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
-                let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
-                let queued_debits = queued_debits(account, &token_ids);
-                let pending_debits = {
-                    let mut debits = BTreeMap::new();
-                    if let Some(pending) = account.pending() {
-                        for &token_id in &token_ids {
-                            let amount =
-                                token_debit(account, &pending.frame.txs, token_id, owner_side);
-                            if amount > BigInt::from(0) {
-                                debits.insert(token_id, amount);
-                            }
-                        }
-                    }
-                    debits
-                };
-                let mut owner_in_capacity = BTreeMap::new();
-                let mut owner_out_capacity = BTreeMap::new();
-                let mut owner_own_credit_limit = BTreeMap::new();
-                let mut owner_peer_credit_limit = BTreeMap::new();
-                for token_id in token_ids {
-                    let Some(delta) = account.replica().state().delta(token_id) else {
-                        continue;
-                    };
-                    let perspective = delta.perspective(owner_side);
-                    owner_in_capacity.insert(token_id, perspective.in_capacity);
-                    owner_out_capacity.insert(token_id, perspective.out_capacity);
-                    owner_own_credit_limit.insert(token_id, perspective.own_credit_limit);
-                    let mut projected = perspective.peer_credit_limit;
-                    let project = |txs: &[AccountTx], projected: &mut BigInt| {
-                        for tx in txs {
-                            match tx {
-                                AccountTx::SetCreditLimit {
-                                    token_id: tx_token,
-                                    amount,
-                                } if tx_token == &token_id => *projected = amount.clone(),
-                                _ => {}
-                            }
-                        }
-                    };
-                    if let Some(pending) = account.pending() {
-                        project(&pending.frame.txs, &mut projected);
-                    }
-                    project(account.mempool(), &mut projected);
-                    owner_peer_credit_limit.insert(token_id, projected);
-                }
-                let state = account.replica().state();
-                let delta_token_ids = if all_delta_token_ids {
-                    let mut ids: Vec<TokenId> =
-                        state.deltas().map(|delta| delta.token_id()).collect();
-                    ids.sort_by_key(|id| id.get());
-                    ids
-                } else {
-                    Vec::new()
-                };
-                let pulls = pull_ids
-                    .into_iter()
-                    .filter_map(|pull_id| state.pull(&pull_id).cloned().map(|pull| (pull_id, pull)))
-                    .collect();
-                let left = state.identity().left().as_hex();
-                let right = state.identity().right().as_hex();
-                let swap_offers = swap_offer_ids
-                    .into_iter()
-                    .filter_map(|offer_id| {
-                        state
-                            .swap_offer(&offer_id)
-                            .map(|offer| (offer_id, offer.snapshot(left.clone(), right.clone())))
-                    })
-                    .collect();
-                let pending_cross_pull_close_ids = pending_cross_pull_close_ids(account);
-                let dispute = dispute
-                    .then(|| -> Result<ResidentAccountDisputeView, BatchError> {
-                        let replica = account.replica();
-                        let state = replica.state();
-                        let left = state.identity().left().as_hex();
-                        let right = state.identity().right().as_hex();
-                        let swap_offers = state
-                            .swap_offers()
-                            .map(|offer| offer.snapshot(left.clone(), right.clone()))
-                            .collect();
-                        let payment_hashlocks = state
-                            .htlc_locks()
-                            .map(|lock| lock.hashlock().as_str().to_string())
-                            .collect();
-                        let pending = account.pending().map(|pending| &pending.frame.txs);
-                        let owner_is_left = replica.owner_side() == xln_rscore_engine::Side::Left;
-                        let pending_swap_fills = pending_swap_fills(
-                            state,
-                            owner_is_left,
-                            pending.into_iter().flatten().chain(account.mempool()),
-                        );
-                        let clause_evaluator = replica.clause_evaluator().copied();
-                        let post_pending = account.pending().map(|pending_frame| {
-                            let candidate_replica = pending_frame.candidate();
-                            let candidate_state = candidate_replica.state();
-                            let candidate_left = candidate_state.identity().left().as_hex();
-                            let candidate_right = candidate_state.identity().right().as_hex();
-                            let candidate_swap_offers = candidate_state
-                                .swap_offers()
-                                .map(|offer| {
-                                    offer.snapshot(candidate_left.clone(), candidate_right.clone())
-                                })
-                                .collect();
-                            let candidate_hashlocks = candidate_state
-                                .htlc_locks()
-                                .map(|lock| lock.hashlock().as_str().to_string())
-                                .collect();
-                            let mempool_swap_fills = self::pending_swap_fills(
-                                candidate_state,
-                                owner_is_left,
-                                account.mempool().iter(),
-                            );
-                            let candidate_proof_body = clause_evaluator
-                                .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
-                                .and_then(|address| {
-                                    xln_rscore_engine::build_dispute_proof_body(
-                                        candidate_replica,
-                                        &address,
-                                    )
-                                    .map_err(|error| error.to_string())
-                                });
-                            PostPendingDisputeView {
-                                proof_body: candidate_proof_body,
-                                payment_hashlocks: candidate_hashlocks,
-                                swap_offers: candidate_swap_offers,
-                                mempool_swap_fills,
-                            }
-                        });
-                        Ok(ResidentAccountDisputeView {
-                            lending_claims: state
-                                .lending_claims()
-                                .map_err(|e| BatchError::FinancialView(e.to_string()))?
-                                .into_iter()
-                                .map(|(id, claim)| DisputedLendingClaim {
-                                    id,
-                                    kind: claim.kind,
-                                    token_id: claim.token_id,
-                                    creditor_is_left: claim.creditor_is_left,
-                                })
-                                .collect(),
-                            status: replica
-                                .envelope()
-                                .field("status")
-                                .and_then(|value| match value {
-                                    CanonicalValue::String(value) => Some(value.clone()),
-                                    _ => None,
-                                })
-                                .unwrap_or_else(|| "active".into()),
-                            dispute_prepare: replica.envelope().field("disputePrepare").cloned(),
-                            active_dispute: replica.envelope().field("activeDispute").cloned(),
-                            local_dispute: account.dispute().cloned(),
-                            pending_dispute: account
-                                .pending()
-                                .and_then(|pending| pending.proposal_dispute())
-                                .cloned(),
-                            domain: state.identity().domain().clone(),
-                            counterparty_dispute: account.counterparty_dispute().cloned(),
-                            post_settlement_dispute: account
-                                .post_settlement_dispute()
-                                .map_err(|error| BatchError::FinancialView(error.to_string()))?,
-                            current_height: account.current_height(),
-                            counterparty_refresh_epoch:
-                                xln_rscore_engine::counterparty_refresh_epoch(account)
-                                    .map_err(|error| BatchError::FinancialView(error.to_string()))?,
-                            proof_body: clause_evaluator
-                                .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
-                                .and_then(|address| {
-                                    xln_rscore_engine::build_dispute_proof_body(replica, &address)
-                                        .map_err(|error| error.to_string())
-                                }),
-                            j_nonce: state.j_nonce(),
-                            settlement_workspace: state.settlement_workspace().is_some(),
-                            queued_settlement: account
-                                .mempool()
-                                .iter()
-                                .any(|tx| matches!(tx, AccountTx::SettleTransition { .. })),
-                            owner_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
-                            clause_evaluator,
-                            payment_hashlocks,
-                            pull_ids: state
-                                .pull_ids()
-                                .map_err(|error| BatchError::FinancialView(error.to_string()))?,
-                            pull_count: state.pull_count(),
-                            swap_offers,
-                            pending_swap_fills,
-                            post_pending,
-                        })
-                    })
-                    .transpose()?;
-                Ok(ResidentAccountFinancialView {
-                    lending: {
-                        let mut view = account
-                            .replica()
-                            .lending_view()
-                            .map_err(|e| BatchError::FinancialView(e.to_string()))?;
-                        view.busy = account.pending().is_some() || !account.mempool().is_empty();
-                        view
-                    },
-                    active,
-                    dispute_config: state.dispute_config(),
-                    owner_side,
-                    owner_in_capacity,
-                    owner_out_capacity,
-                    pending_debit_tokens,
-                    outstanding_txs: account.mempool().len()
-                        + account
-                            .pending()
-                            .map_or(0, |pending| pending.frame.txs.len()),
-                    queued_debits,
-                    pending_debits,
-                    owner_own_credit_limit,
-                    owner_peer_credit_limit,
-                    settlement_workspace: account.replica().state().settlement_workspace().cloned(),
-                    settlement_transition_pending,
-                    settlement_auto_approvable: account
-                        .replica()
-                        .state()
-                        .settlement_workspace()
-                        .map(|_| {
-                            xln_rscore_engine::can_auto_approve_settlement_workspace(
-                                account.replica(),
-                                owner_side == xln_rscore_engine::Side::Left,
-                            )
-                        }),
-                    settlement_execution: xln_rscore_engine::prepare_settlement_execution(
-                        account.replica(),
-                    ),
-                    submitted_rebalance_tokens: account
-                        .replica()
-                        .envelope()
-                        .rebalance_shadow_submitted_rows()
-                        .into_iter()
-                        .map(|(token_id, _)| token_id)
-                        .collect(),
-                    auto_rebalance: match auto_rebalance_at {
-                        Some(now) => account
-                            .auto_rebalance_candidates(now, &rebalance_policy_tokens)
-                            .map_err(|error| crate::consensus::state_error(account_id, &error))?,
-                        None => Vec::new(),
-                    },
-                    rebalance_active_quote: account
-                        .replica()
-                        .envelope()
-                        .rebalance_active_quote()
-                        .map_err(|error| BatchError::AccountsTree {
-                        account_id,
-                        detail: error.to_string(),
-                    })?,
-                    htlc_locks,
-                    pending_htlc_lock_ids,
-                    pulls,
-                    swap_offers,
-                    pending_cross_pull_close_ids,
-                    pull_preflights: pull_locks
-                        .into_iter()
-                        .map(|lock| {
-                            let verdict = pull_preflight(account_id, account, &lock)?;
-                            Ok::<_, BatchError>((lock, verdict))
-                        })
-                        .collect::<Result<_, _>>()?,
-                    delta_token_ids,
-                    dispute,
-                })
+                financial_view(account_id, account, request)
             })
+    }
+
+    /// The same view of an Account that this Entity frame opened: its row reaches the workers only
+    /// after the frame, while the next operations of the frame already read it.
+    pub fn opened_account_financial_view(
+        seed: &AccountSeed,
+        request: ResidentAccountFinancialViewRequest,
+    ) -> Result<ResidentAccountFinancialView, BatchError> {
+        financial_view(
+            seed.account_id,
+            &AccountConsensus::new(seed.replica.clone()),
+            request,
+        )
     }
 
     pub fn deferred_settlement_approvals(
@@ -2144,7 +2154,7 @@ impl ResidentConsensusEngine {
                             detail: "SETTLEMENT_WORKSPACE_STATUS_INVALID".into(),
                         });
                     };
-                    if current_hash != &approved_hash || status == "submitted" {
+                    if !current_hash.eq_ignore_ascii_case(&approved_hash) || status == "submitted" {
                         return Ok(DeferredSettlementApproval::Invalid { account_id });
                     }
                     let proof_pinned = [

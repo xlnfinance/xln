@@ -1400,24 +1400,19 @@ fn require_funded_account(
     if !state.known_accounts.contains(counterparty) {
         return refuse(format!("no account with {tail}"));
     }
-    // An Account that this same frame opened has no committed row, so nobody signed it yet.
     let view = accounts.get(counterparty);
-    let account = view
-        .map(|view| {
-            view.dispute
-                .as_ref()
-                .ok_or_else(|| invalid("r2c", "ACCOUNT_VIEW_MISSING"))
-        })
-        .transpose()?;
-    if let Some(account) = account.filter(|account| account.status != "active") {
+    let (view, account) = view
+        .and_then(|view| Some((view, view.dispute.as_ref()?)))
+        .ok_or_else(|| invalid("r2c", "ACCOUNT_VIEW_MISSING"))?;
+    if account.status != "active" {
         return refuse(format!("account with {tail} is {}", account.status));
     }
-    if account.is_none_or(|account| account.current_height == 0) {
+    if account.current_height == 0 {
         return refuse(format!(
             "wait for counterparty {tail} to sign account before funding"
         ));
     }
-    let mut signed = view.iter().flat_map(|view| &view.delta_token_ids);
+    let mut signed = view.delta_token_ids.iter();
     if !signed.any(|token| u64::from(token.get()) == token_id) {
         return refuse(format!(
             "token {token_id} is not in signed account deltas with {tail}"

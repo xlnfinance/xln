@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use thiserror::Error;
 use xln_rscore_batch::{
-    AccountId, AccountInputVerdict, AccountResponseObligation, BatchAccountSelection, BatchError,
-    EntityInboundRequest, EntityOutboundRequest, EntityRoundResult, FailedHtlcFollowup,
+    AccountId, AccountInputVerdict, AccountResponseObligation, AccountSeed, BatchAccountSelection,
+    BatchError, EntityInboundRequest, EntityOutboundRequest, EntityRoundResult, FailedHtlcFollowup,
     PreparedEntityOutbound, ProposalRow, ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
@@ -1964,7 +1964,7 @@ enum AdmissionOwner {
 #[derive(Default)]
 struct EntityTransitionAccumulator {
     admission_owners: BTreeMap<String, Vec<Option<AdmissionOwner>>>,
-    account_creates: Vec<xln_rscore_batch::AccountSeed>,
+    account_creates: Vec<AccountSeed>,
     proposal_work: Vec<AccountProposalWork>,
     proposal_origins: Vec<(String, usize)>,
     proposal_tx_origins: Vec<(String, usize)>,
@@ -2114,9 +2114,14 @@ fn orderbook_capacity(
     Ok(capacity)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `opened` are the Accounts that this frame opened so far: the workers do not hold them yet.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every source of a frame view is named at the call"
+)]
 fn local_account_views(
     accounts: &mut ResidentConsensusEngine,
+    opened: &[AccountSeed],
     state: &EntityStateSlice,
     local_txs: &[crate::AdmittedLocalEntityTx],
     commits: &[OrderedAccountCommit],
@@ -2125,6 +2130,11 @@ fn local_account_views(
     pre_stage1_outbound_locks: &BTreeMap<String, BTreeSet<String>>,
     context: &DeterministicContext,
 ) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
+    let opened = opened
+        .iter()
+        .map(|seed| (seed.account_id, seed))
+        .collect::<BTreeMap<_, _>>();
+    let holds = |id| accounts.contains_account(id) || opened.contains_key(&id);
     let mut financial = Vec::new();
     let mut cross_jurisdiction = Vec::new();
     let mut batch_reads = BatchReads::default();
@@ -2189,7 +2199,7 @@ fn local_account_views(
     if batch_reads.all_deltas {
         for account in state.known_accounts.iter() {
             let id = account_id(account)?;
-            if !accounts.contains_account(id) {
+            if !holds(id) {
                 continue;
             }
             if let Some(index) = positions.get(&id).copied() {
@@ -2221,7 +2231,7 @@ fn local_account_views(
     }
     // Profile consent reads the committed height and domain of one named peer.
     for account in batch_reads.profile_accounts {
-        if accounts.contains_account(account) {
+        if holds(account) {
             let index = *positions.entry(account).or_insert_with(|| {
                 requests.push((account, Default::default()));
                 requests.len() - 1
@@ -2235,7 +2245,7 @@ fn local_account_views(
         .into_iter()
         .map(AccountId::from_bytes)
     {
-        if accounts.contains_account(account) {
+        if holds(account) {
             let index = *positions.entry(account).or_insert_with(|| {
                 requests.push((account, Default::default()));
                 requests.len() - 1
@@ -2257,7 +2267,7 @@ fn local_account_views(
             .accounts
             .extend(batches.flat_map(crate::j_batch::recovery::recovery_accounts));
         for account in batch_reads.accounts.into_iter().map(AccountId::from_bytes) {
-            if !accounts.contains_account(account) {
+            if !holds(account) {
                 continue;
             }
             let index = *positions.entry(account).or_insert_with(|| {
@@ -2293,8 +2303,11 @@ fn local_account_views(
             request.htlc_lock_ids.dedup();
         }
     }
+    let (new, committed): (Vec<_>, Vec<_>) = requests
+        .into_iter()
+        .partition(|(account, _)| opened.contains_key(account));
     let mut views: BTreeMap<String, LocalAccountFinancialView> = accounts
-        .local_financial_views(requests)?
+        .local_financial_views(committed)?
         .into_iter()
         .map(|(account_id, view)| {
             (
@@ -2303,6 +2316,12 @@ fn local_account_views(
             )
         })
         .collect();
+    for (account, _) in new {
+        views.insert(
+            account_text(account),
+            LocalAccountFinancialView::of_opened(opened[&account])?,
+        );
+    }
     for (peer, pre_locks) in pre_stage1_outbound_locks {
         if let Some(view) = views.get_mut(peer) {
             for lock_id in pre_locks {
@@ -2317,6 +2336,32 @@ fn local_account_views(
             }
         }
     }
+    Ok(views)
+}
+
+/// The Account views that `txs` read after everything the frame did so far.
+fn frame_views(
+    accounts: &mut ResidentConsensusEngine,
+    kernel: &crate::kernel::EntityTransitionResult,
+    txs: &[crate::AdmittedLocalEntityTx],
+    context: &DeterministicContext,
+) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
+    let mut views = local_account_views(
+        accounts,
+        &kernel.account_creates,
+        &kernel.state,
+        txs,
+        &[],
+        &[],
+        &kernel.account_envelope_mutations,
+        &BTreeMap::new(),
+        context,
+    )?;
+    project_frame_work(
+        &mut views,
+        &kernel.account_envelope_mutations,
+        &kernel.proposal_work,
+    );
     Ok(views)
 }
 
@@ -4181,6 +4226,7 @@ fn apply_resident_entity_round_core_attempt(
     );
     let mut scheduled_views = local_account_views(
         accounts,
+        &accumulated.account_creates,
         &state,
         &scheduled_local_txs,
         &[],
@@ -4384,6 +4430,7 @@ fn apply_resident_entity_round_core_attempt(
                 }
                 let mut views = local_account_views(
                     accounts,
+                    &accumulated.account_creates,
                     &state,
                     &[],
                     &commits,
@@ -4515,6 +4562,7 @@ fn apply_resident_entity_round_core_attempt(
                 // storage and malformed committed-state errors remain fail-stop.
                 let mut views = local_account_views(
                     accounts,
+                    &accumulated.account_creates,
                     &state,
                     &local_txs,
                     &[],
@@ -4583,6 +4631,7 @@ fn apply_resident_entity_round_core_attempt(
     let forced_responses = forced_responses(&inbound.applied);
     let final_views = local_account_views(
         accounts,
+        &accumulated.account_creates,
         &state,
         &[],
         &[],
@@ -4640,16 +4689,7 @@ fn apply_resident_entity_round_core_attempt(
             counterparty,
             &request.expected_proposer_signer_id,
         )?;
-        let views = local_account_views(
-            accounts,
-            &kernel.state,
-            &[probe],
-            &[],
-            &[],
-            &[],
-            &BTreeMap::new(),
-            context,
-        )?;
+        let views = frame_views(accounts, &kernel, &[probe], context)?;
         let queued_transition = queues_settlement(&kernel.proposal_work, counterparty);
         match crate::local_financial::select_continuation(
             &kernel.state,
@@ -4672,16 +4712,7 @@ fn apply_resident_entity_round_core_attempt(
                 });
             }
             crate::local_financial::ContinuationDisposition::Execute(txs) => {
-                let views = local_account_views(
-                    accounts,
-                    &kernel.state,
-                    &txs,
-                    &[],
-                    &[],
-                    &[],
-                    &BTreeMap::new(),
-                    context,
-                )?;
+                let views = frame_views(accounts, &kernel, &txs, context)?;
                 let attempt = apply_entity_transitions(
                     kernel.state.clone(),
                     kernel.paybook_changes.clone(),
@@ -4783,21 +4814,7 @@ fn apply_resident_entity_round_core_attempt(
         .chain(awaits_certification)
         .collect::<BTreeSet<_>>();
 
-    let mut lending_views = local_account_views(
-        accounts,
-        &kernel.state,
-        &[],
-        &[],
-        &[],
-        &[],
-        &BTreeMap::new(),
-        context,
-    )?;
-    project_frame_work(
-        &mut lending_views,
-        &kernel.account_envelope_mutations,
-        &kernel.proposal_work,
-    );
+    let lending_views = frame_views(accounts, &kernel, &[], context)?;
     for (peer, tx) in crate::lendbook::servicing::withdrawals(&kernel.state, &lending_views)? {
         merge_proposal_work(
             &mut kernel.proposal_work,

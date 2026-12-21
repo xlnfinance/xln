@@ -51,11 +51,15 @@ pub(crate) fn select_continuation(
     if queued_transition || account.settlement_transition_pending {
         return Ok(ContinuationDisposition::Wait);
     }
-    let Some(workspace) = workspace_fields(state, counterparty, account, KIND)? else {
+    let Some(StoredWorkspace {
+        fields: workspace,
+        hash,
+    }) = stored_workspace(state, counterparty, account, KIND)?
+    else {
         return Ok(ContinuationDisposition::Discard("workspace missing"));
     };
     let fields = object(continuation, KIND, "CONTINUATION_OBJECT")?;
-    if required(workspace, "workspaceHash", KIND)? != required(fields, "workspaceHash", KIND)? {
+    if required(fields, "workspaceHash", KIND)? != &CanonicalValue::String(hash) {
         return Ok(ContinuationDisposition::Discard("workspace changed"));
     }
     let status = string(required(workspace, "status", KIND)?, KIND, "STATUS")?;

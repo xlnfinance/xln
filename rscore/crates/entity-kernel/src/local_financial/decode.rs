@@ -157,20 +157,6 @@ fn boolean(
     }
 }
 
-fn canonical_hash(
-    value: &CanonicalValue,
-    kind: &'static str,
-    detail: &'static str,
-) -> Result<String, EntityKernelError> {
-    let value = string(value, kind, detail)?;
-    let valid = value.strip_prefix("0x").is_some_and(|payload| {
-        payload.len() == 64
-            && payload.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && value == value.to_lowercase()
-    });
-    valid.then_some(value).ok_or_else(|| invalid(kind, detail))
-}
-
 fn u64_number(
     value: &CanonicalValue,
     kind: &'static str,
@@ -488,7 +474,7 @@ fn resolve_htlc_lock(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, E
                 KIND,
                 "COUNTERPARTY_ENTITY_ID",
             )?,
-            lock_id: string(field(data, "lockId", KIND)?, KIND, "LOCK_ID")?.to_ascii_lowercase(),
+            lock_id: string(field(data, "lockId", KIND)?, KIND, "LOCK_ID")?,
             secret: string(field(data, "secret", KIND)?, KIND, "SECRET")?.to_ascii_lowercase(),
             cross_jurisdiction_route_id: optional_string(
                 data,
@@ -886,9 +872,6 @@ fn settle_propose(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Enti
     let CanonicalValue::Array(ops) = field(data, "ops", KIND)? else {
         return Err(invalid(KIND, "OPS"));
     };
-    if ops.is_empty() {
-        return Err(invalid(KIND, "OPS_EMPTY"));
-    }
     Ok(LocalEntityFinancialTx::SettlePropose(
         SettleProposeEntityTx {
             counterparty_entity_id: entity_id(
@@ -918,9 +901,6 @@ fn settle_update(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Entit
     let CanonicalValue::Array(ops) = field(data, "ops", KIND)? else {
         return Err(invalid(KIND, "OPS"));
     };
-    if ops.is_empty() {
-        return Err(invalid(KIND, "OPS_EMPTY"));
-    }
     Ok(LocalEntityFinancialTx::SettleUpdate(SettleUpdateEntityTx {
         counterparty_entity_id: entity_id(
             field(data, "counterpartyEntityId", KIND)?,
@@ -946,11 +926,7 @@ fn settle_approve(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Enti
                 KIND,
                 "COUNTERPARTY_ENTITY_ID",
             )?,
-            workspace_hash: canonical_hash(
-                field(data, "workspaceHash", KIND)?,
-                KIND,
-                "WORKSPACE_HASH",
-            )?,
+            workspace_hash: string(field(data, "workspaceHash", KIND)?, KIND, "WORKSPACE_HASH")?,
         },
     ))
 }

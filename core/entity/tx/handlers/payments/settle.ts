@@ -14,7 +14,7 @@
 import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState , HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
 import { getAccountPerspective } from '../../../../account/state/perspective';
@@ -455,7 +455,7 @@ const prepareSettlementExecution = (
     );
   }
   if (workspace.status !== 'ready_to_submit') {
-    throw new Error(`SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
+    throw rejectFailure('SETTLEMENT_HANKOS_INCOMPLETE', `SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
   }
   const postProof = workspace.postSettlementDisputeProof;
   if (!postProof || postProof.nonce !== signedNonce + 1) {
@@ -495,6 +495,21 @@ const prepareSettlementExecution = (
 };
 
 type PreparedSettlementExecution = ReturnType<typeof prepareSettlementExecution>;
+
+/**
+ * Only this Runtime writes a signed workspace, so evidence that contradicts it is a local fault.
+ * A missing signature is the one ordinary refusal. Rust `SettlementExecutionError`.
+ */
+const provenSettlementExecution = (
+  ...args: Parameters<typeof prepareSettlementExecution>
+): PreparedSettlementExecution => {
+  try { return prepareSettlementExecution(...args); }
+  catch (error) {
+    if (error instanceof FailureDispositionError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw haltRuntimeFailure('SETTLEMENT_WORKSPACE_CORRUPTION', message, error);
+  }
+};
 
 /**
  * Board authority for a settlement Hanko.
@@ -673,7 +688,7 @@ export async function handleSettleExecute(
     settleLog.warn('execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
-  const prepared = prepareSettlementExecution(
+  const prepared = provenSettlementExecution(
     env,
     entityState,
     account,

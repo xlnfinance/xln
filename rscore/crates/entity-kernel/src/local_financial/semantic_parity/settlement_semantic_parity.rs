@@ -18,7 +18,8 @@ use serde_json::Value;
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_engine::{
     CounterpartyDispute, DisputeProofBody, DisputeTransformerClause, PreparedDebtForgiveness,
-    PreparedSettlementDiff, PreparedSettlementExecution, Side, TokenId,
+    PreparedPostProof, PreparedSettlementDiff, PreparedSettlementExecution,
+    SettlementExecutionError, Side, TokenId,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -141,10 +142,14 @@ fn state_for(case: &Value) -> EntityStateSlice {
     state
 }
 
-fn settlement_execution(value: &Value) -> Result<PreparedSettlementExecution, String> {
+fn settlement_execution(
+    view: &Value,
+) -> Result<PreparedSettlementExecution, SettlementExecutionError> {
+    let value = &view["settlementExecution"];
     if value.is_null() {
         return Err("fixture case has no executable settlement".into());
     }
+    let proof = &view["settlementWorkspace"]["postSettlementDisputeProof"];
     Ok(PreparedSettlementExecution {
         revision: value["revision"].as_u64().expect("revision"),
         workspace_hash: text(&value["workspaceHash"]),
@@ -175,6 +180,12 @@ fn settlement_execution(value: &Value) -> Result<PreparedSettlementExecution, St
             })
             .collect(),
         counterparty_hanko: bytes(&value["counterpartyHanko"]),
+        settlement_hash: word(&view["settlementWorkspace"]["settlementHash"]),
+        post_proof: PreparedPostProof {
+            dispute_hash: word(&proof["disputeHash"]),
+            left_hanko: bytes(&proof["leftHanko"]),
+            right_hanko: bytes(&proof["rightHanko"]),
+        },
     })
 }
 
@@ -236,7 +247,7 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
             .expect("settlementTransitionPending"),
         settlement_auto_approvable: None,
         queued_debits: BTreeMap::new(),
-        settlement_execution: settlement_execution(&view["settlementExecution"]),
+        settlement_execution: settlement_execution(view),
         auto_rebalance: Vec::new(),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
