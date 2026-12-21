@@ -12,7 +12,6 @@ import {
   capturePreFreezeSwapFills,
   refreshDisputeSecretArguments,
 } from '../../../entity/dispute-secret-arguments';
-import { readEntityFrameEvents } from '../../../entity/frame-events';
 import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
@@ -355,12 +354,11 @@ describe('audit dispute and HTLC regressions', () => {
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
     account.status = 'disputed';
     state.reserves.set(1, 1_000n);
-    const r2c = await handleR2C(env, state, {
+    await expect(handleR2C(env, state, {
       type: 'r2c',
       data: { counterpartyId: auditPeerId, tokenId: 1, amount: 100n },
-    });
-    expect(r2c.newState.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
-    expect(readEntityFrameEvents(r2c.newState).some(evt => evt.message.includes('disputed'))).toBe(true);
+    })).rejects.toMatchObject({ disposition: 'reject', rejection: expect.stringContaining('is disputed') });
+    expect(state.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
   });
 
   test('non-starter defers pre-timeout finalization when clause-free counter-proof matches initialProofbodyHash', async () => {

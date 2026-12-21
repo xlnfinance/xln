@@ -15,8 +15,8 @@ use xln_rscore_runtime::restore::{
 use xln_rscore_runtime::storage::native::{NativeRuntimeStore, NativeStorageConfig};
 
 use super::{
-    assert_source_commitments, direct_payment_count, sole_entity_commitment,
-    sole_entity_replica, sole_entity_state,
+    assert_source_commitments, direct_payment_count, sole_entity_commitment, sole_entity_replica,
+    sole_entity_state,
 };
 use crate::native_genesis::{NativeGenesisConfig, create_native_genesis_replay_processor};
 
@@ -242,16 +242,18 @@ fn replay_frame(
     evidence
         .events
         .update(encode_hex_prefixed(&commitments.events_parity_digest));
-    evidence
-        .effects
-        .update(encode_hex_prefixed(&commitments.entity_effects_parity_digest));
+    evidence.effects.update(encode_hex_prefixed(
+        &commitments.entity_effects_parity_digest,
+    ));
     evidence
         .metadata
         .update(encode_hex_prefixed(&commitments.replica_meta_digest));
     metrics.runtime_frame_hash = encode_hex_prefixed(&commitments.runtime_frame_hash);
     // Fixed-width triples from the verified replay, including empty frames.
     evidence.frames.update(&metrics.runtime_frame_hash);
-    evidence.frames.update(encode_hex_prefixed(&commitments.post_state_hash));
+    evidence
+        .frames
+        .update(encode_hex_prefixed(&commitments.post_state_hash));
     evidence
         .frames
         .update(encode_hex_prefixed(&commitments.runtime_outputs_digest));
@@ -286,7 +288,8 @@ fn replay_frame(
     metrics.projection += report.timings.projection;
     add_wall_decomposition(metrics, &report);
     if !commitments.entities.is_empty() {
-        metrics.accounts_root = encode_hex_prefixed(&sole_entity_commitment(commitments)?.accounts_root);
+        metrics.accounts_root =
+            encode_hex_prefixed(&sole_entity_commitment(commitments)?.accounts_root);
     }
     metrics.verification += verification_started.elapsed();
     Ok(())

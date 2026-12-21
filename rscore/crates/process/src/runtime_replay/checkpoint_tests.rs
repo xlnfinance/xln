@@ -64,16 +64,28 @@ fn accounts_roots_preserve_every_entity_and_signer_owner() {
                     RuntimeEntityKey::new(*entity_id, signer).unwrap(),
                     RuntimeEntityState {
                         accounts_root: *root,
-                        entity: EntityStateSlice::empty(encode_hex_prefixed(entity_id), 1_788_569_031_627),
+                        entity: EntityStateSlice::empty(
+                            encode_hex_prefixed(entity_id),
+                            1_788_569_031_627,
+                        ),
                     },
                 )
             })
             .collect(),
     };
     let expected = BTreeMap::from([
-        (format!("{}:alice", encode_hex_prefixed(&[1; 32])), encode_hex_prefixed(&[11; 32])),
-        (format!("{}:bob", encode_hex_prefixed(&[2; 32])), encode_hex_prefixed(&[22; 32])),
-        (format!("{}:carol", encode_hex_prefixed(&[1; 32])), encode_hex_prefixed(&[33; 32])),
+        (
+            format!("{}:alice", encode_hex_prefixed(&[1; 32])),
+            encode_hex_prefixed(&[11; 32]),
+        ),
+        (
+            format!("{}:bob", encode_hex_prefixed(&[2; 32])),
+            encode_hex_prefixed(&[22; 32]),
+        ),
+        (
+            format!("{}:carol", encode_hex_prefixed(&[1; 32])),
+            encode_hex_prefixed(&[33; 32]),
+        ),
     ]);
     assert_eq!(accounts_roots(&state), expected);
     state

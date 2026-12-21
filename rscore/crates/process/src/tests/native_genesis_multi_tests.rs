@@ -125,12 +125,14 @@ fn native_two_jurisdiction_owners_match_ts_identity_and_survive_exact_checkpoint
     validate_native_owner_inventory(&genesis, restored.processor.replica().unwrap(), seed, None)
         .unwrap();
     assert_eq!(
-        encode_hex_prefixed(&restored
-            .processor
-            .replica()
-            .unwrap()
-            .durable
-            .prev_frame_hash()),
+        encode_hex_prefixed(
+            &restored
+                .processor
+                .replica()
+                .unwrap()
+                .durable
+                .prev_frame_hash()
+        ),
         before_frame["frameHash"]
     );
     assert_eq!(
