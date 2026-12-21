@@ -34,6 +34,17 @@ mod orderbook_metadata;
 mod path_checkpoint;
 mod wal_input;
 
+/// The one decoder of Account rows and transactions, also read by the process ABI.
+pub mod account_abi {
+    pub use super::account_checkpoint::{
+        MAX_CHECKPOINT_ACCOUNTS, account_restore, consensus, counterparty_dispute,
+    };
+    pub use super::account_tx::{
+        canonical_object, claim_accumulator, delta, lock, offer_fields, policy_snapshot,
+        transaction,
+    };
+}
+
 pub use account_checkpoint::decode_account_rows;
 pub use account_value::AccountWireRestoreError;
 pub use certified_board_registry::{

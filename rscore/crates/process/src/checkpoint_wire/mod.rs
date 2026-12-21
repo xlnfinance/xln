@@ -1,10 +1,11 @@
-mod decode;
 mod encode;
 
 use xln_rscore_abi::{AbiValue, BodyTuple};
 use xln_rscore_batch::{
     AccountCheckpointRows, AccountRestore, AccountsCheckpoint, CheckpointToken,
 };
+
+use xln_rscore_runtime::restore::account_abi;
 
 use crate::ProcessError;
 use crate::wire_encode::{body, integer, tuple};
@@ -52,13 +53,17 @@ pub fn exact_restored(value: &CheckpointToken) -> BodyTuple {
 pub fn restore_request(
     fields: &[AbiValue],
 ) -> Result<(CheckpointToken, Vec<AccountRestore>), ProcessError> {
-    decode::restore_request(fields)
-}
-
-pub fn decode_consensus(
-    value: &AbiValue,
-) -> Result<xln_rscore_engine::ConsensusSnapshot, ProcessError> {
-    decode::consensus(value)
+    let fields = exact(fields, 2, "restoreExact")?;
+    let expected = decode_token(&fields[0])?;
+    let rows = decode_tuple(&fields[1])?;
+    if rows.len() > account_abi::MAX_CHECKPOINT_ACCOUNTS {
+        return Err(ProcessError::Expected("checkpointAccountRows"));
+    }
+    let restored = rows
+        .iter()
+        .map(account_abi::account_restore)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((expected, restored))
 }
 
 pub fn token(value: &CheckpointToken) -> AbiValue {

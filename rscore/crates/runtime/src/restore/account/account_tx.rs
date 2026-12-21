@@ -238,7 +238,7 @@ fn swap_resolve(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreErro
     })
 }
 
-fn canonical_object(
+pub fn canonical_object(
     value: &AbiValue,
     field: &'static str,
 ) -> Result<xln_rscore_engine::CanonicalValue, AccountWireRestoreError> {
@@ -546,7 +546,7 @@ pub fn lock(value: &AbiValue) -> Result<HtlcLock, AccountWireRestoreError> {
     .map_err(|error| invalid(format!("HTLC_LOCK:{error}")))
 }
 
-fn offer_fields(
+pub fn offer_fields(
     row: &[AbiValue],
     give_amount: BigInt,
     want_amount: BigInt,
