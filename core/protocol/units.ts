@@ -32,7 +32,7 @@ export type UsdMarketCapTicks = bigint & { readonly [UsdMarketCapTicksBrand]: ty
 
 // Token zero is representable in the uint16 protocol domain; individual actions
 // may require a positive asset id. Range validation belongs to this constructor.
-const isTokenId = (value: unknown): value is TokenId =>
+export const isTokenId = (value: unknown): value is TokenId =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TOKEN_ID;
 
 export const asTokenId = (value: unknown, code = 'ACCOUNT_TX_TOKEN_ID_INVALID'): TokenId => {

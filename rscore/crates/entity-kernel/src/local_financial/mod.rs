@@ -292,7 +292,6 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 state,
                 tx,
                 account_views,
-                &mut account_txs,
                 &mut events,
                 &mut envelope_mutations,
             )?,

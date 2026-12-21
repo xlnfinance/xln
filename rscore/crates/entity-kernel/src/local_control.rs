@@ -9,8 +9,8 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use crate::cross_j::trim_ecmascript;
 use crate::j_batch::{
-    EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, MAX_R2C_PAIRS,
-    MAX_R2C_PAIRS_TOTAL, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
+    DraftBatchReserveIssue, DraftBatchReserveOpType, EntityAmount, ExternalTokenToReserve, JBatch,
+    JBatchFeeOverrides, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
     recovery,
 };
 #[cfg(test)]
@@ -310,21 +310,27 @@ fn decode_e2r(
     let contract_address = decode_hex_array_ascii(&contract)
         .filter(|address| *address != [0; 20])
         .ok_or_else(|| refuse(format!("INVALID_CONTRACT:{contract}")))?;
+    let token_type = safe_u64(entries, "tokenType", "e2r", 0)?;
+    let external_token_id = positive_u256(entries, "externalTokenId", "e2r", true).ok();
+    let (Ok(token_type), Some(external_token_id)) = (u8::try_from(token_type), external_token_id)
+    else {
+        let external = match field(entries, "externalTokenId") {
+            Some(CanonicalValue::BigInt(value)) => value.to_string(),
+            _ => "0".into(),
+        };
+        return Err(refuse(format!("E2R_TOKEN_INVALID:{token_type}:{external}")));
+    };
     let amount = positive_u256(entries, "amount", "e2r", false)
         .ok()
         .filter(|amount| !amount.is_zero())
         .ok_or_else(|| refuse("AMOUNT_INVALID".into()))?;
-    let token_type = safe_u64(entries, "tokenType", "e2r", 0)?;
-    let token_type =
-        u8::try_from(token_type).map_err(|_| refuse(format!("E2R_TOKEN_INVALID:{token_type}")))?;
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
         target_entity,
         contract_text: contract,
         contract_address,
         token_type,
-        external_token_id: positive_u256(entries, "externalTokenId", "e2r", true)
-            .map_err(|_| refuse("E2R_TOKEN_INVALID".into()))?,
+        external_token_id,
         internal_token_id,
         amount,
     }))
@@ -342,7 +348,7 @@ pub(crate) fn decode_reserve_tx(
     let token_id = safe_u64(entries, "tokenId", label, 0)?;
     let amount = positive_u256(entries, "amount", label, false)
         .ok()
-        .filter(|amount| token_id != 0 && !amount.is_zero())
+        .filter(|amount| (1..=u64::from(u16::MAX)).contains(&token_id) && !amount.is_zero())
         .ok_or_else(|| refuse("TOKEN_OR_AMOUNT_INVALID"))?;
     match kind {
         EntityTxKind::R2r => Ok(LocalEntityControlTx::R2r {
@@ -1268,18 +1274,153 @@ fn apply_activate_board(
     })
 }
 
-pub(crate) fn queue_reserve_to_collateral(
-    state: &mut EntityStateSlice,
+/// A deposit that the reserve covers. The contract limits are read last, when it enters the draft.
+pub(crate) struct CollateralDraft {
+    batch: JBatch,
     receiving_entity: [u8; 32],
     counterparty: [u8; 32],
-    token_id: u64,
-    amount: U256,
-) -> Result<(), EntityKernelError> {
-    if try_queue_reserve_to_collateral(state, receiving_entity, counterparty, token_id, amount)? {
-        Ok(())
-    } else {
-        Err(invalid("r2c", "INSUFFICIENT_RESERVE"))
+    token_id: U256,
+}
+
+impl CollateralDraft {
+    fn new(
+        state: &EntityStateSlice,
+        receiving_entity: [u8; 32],
+        counterparty: [u8; 32],
+        token_id: u64,
+        amount: U256,
+    ) -> Result<(Self, Option<DraftBatchReserveIssue>), EntityKernelError> {
+        let mut batch = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
+        if receiving_entity == counterparty {
+            return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
+        }
+        let token_id = U256::from(token_id);
+        let pair = EntityAmount {
+            entity: counterparty,
+            amount,
+        };
+        let operations = &mut batch.reserve_to_collateral;
+        let known = operations
+            .iter()
+            .position(|op| op.receiving_entity == receiving_entity && op.token_id == token_id);
+        let index = known.unwrap_or(operations.len());
+        if known.is_none() {
+            operations.push(ReserveToCollateral {
+                token_id,
+                receiving_entity,
+                pairs: vec![pair],
+            });
+        } else {
+            let pairs = &mut operations[index].pairs;
+            match pairs.iter_mut().find(|pair| pair.entity == counterparty) {
+                Some(known) => {
+                    known.amount = known
+                        .amount
+                        .checked_add(amount)
+                        .ok_or_else(|| invalid("r2c", "AMOUNT_OVERFLOW"))?;
+                }
+                None => pairs.push(pair),
+            }
+        }
+        let kind = DraftBatchReserveOpType::ReserveToCollateral;
+        let issue = draft_reserve_issue(state, &batch, kind, index, "r2c")?;
+        let draft = Self {
+            batch,
+            receiving_entity,
+            counterparty,
+            token_id,
+        };
+        Ok((draft, issue))
     }
+
+    /// TS `handleR2C` up to the quote: fields, reserve, then the Account of a local deposit.
+    pub(crate) fn admit(
+        state: &EntityStateSlice,
+        accounts: &recovery::AccountViews,
+        receiving_entity: [u8; 32],
+        counterparty: [u8; 32],
+        token_id: u64,
+        amount: U256,
+    ) -> Result<Self, EntityKernelError> {
+        let (draft, issue) = Self::new(state, receiving_entity, counterparty, token_id, amount)?;
+        if let Some(issue) = issue {
+            return Err(EntityKernelError::rejected("r2c", issue.to_string()));
+        }
+        if encode_hex_prefixed(&receiving_entity) == state.entity_id {
+            require_funded_account(
+                state,
+                accounts,
+                &encode_hex_prefixed(&counterparty),
+                token_id,
+            )?;
+        }
+        Ok(draft)
+    }
+
+    pub(crate) fn queue(self, state: &mut EntityStateSlice) -> Result<(), EntityKernelError> {
+        let lane = state.j_batch_state.get_or_insert_with(JBatchState::default);
+        let known =
+            lane.batch.reserve_to_collateral.iter().any(|op| {
+                op.receiving_entity == self.receiving_entity && op.token_id == self.token_id
+            });
+        if !known {
+            require_room(&lane.batch, "r2c")?;
+        }
+        if !crate::j_batch::has_reserve_to_collateral_room(
+            &lane.batch,
+            self.receiving_entity,
+            self.counterparty,
+            self.token_id,
+        ) {
+            return Err(invalid("r2c", "J_BATCH_LIMIT_EXCEEDED:pairs"));
+        }
+        lane.batch = self.batch;
+        lane.note_draft_work();
+        Ok(())
+    }
+}
+
+/// TS `validateLocalR2CAccount`: collateral enters an active Account whose signed state holds the token.
+fn require_funded_account(
+    state: &EntityStateSlice,
+    accounts: &recovery::AccountViews,
+    counterparty: &str,
+    token_id: u64,
+) -> Result<(), EntityKernelError> {
+    let tail = &counterparty[62..];
+    let refuse = |reason: String| {
+        Err(EntityKernelError::rejected(
+            "r2c",
+            format!("❌ Cannot deposit collateral: {reason}"),
+        ))
+    };
+    if !state.known_accounts.contains(counterparty) {
+        return refuse(format!("no account with {tail}"));
+    }
+    // An Account that this same frame opened has no committed row, so nobody signed it yet.
+    let view = accounts.get(counterparty);
+    let account = view
+        .map(|view| {
+            view.dispute
+                .as_ref()
+                .ok_or_else(|| invalid("r2c", "ACCOUNT_VIEW_MISSING"))
+        })
+        .transpose()?;
+    if let Some(account) = account.filter(|account| account.status != "active") {
+        return refuse(format!("account with {tail} is {}", account.status));
+    }
+    if account.is_none_or(|account| account.current_height == 0) {
+        return refuse(format!(
+            "wait for counterparty {tail} to sign account before funding"
+        ));
+    }
+    let mut signed = view.iter().flat_map(|view| &view.delta_token_ids);
+    if !signed.any(|token| u64::from(token.get()) == token_id) {
+        return refuse(format!(
+            "token {token_id} is not in signed account deltas with {tail}"
+        ));
+    }
+    Ok(())
 }
 
 /// Returns false and leaves the draft alone when the reserve does not cover it together with this deposit.
@@ -1290,55 +1431,12 @@ pub(crate) fn try_queue_reserve_to_collateral(
     token_id: u64,
     amount: U256,
 ) -> Result<bool, EntityKernelError> {
-    let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
-    if receiving_entity == counterparty {
-        return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
-    }
-    let pairs = candidate.reserve_to_collateral.iter();
-    let full = pairs.map(|op| op.pairs.len()).sum::<usize>() >= MAX_R2C_PAIRS_TOTAL;
-    if let Some(operation) = candidate
-        .reserve_to_collateral
-        .iter_mut()
-        .find(|op| op.receiving_entity == receiving_entity && op.token_id == U256::from(token_id))
-    {
-        if let Some(pair) = operation
-            .pairs
-            .iter_mut()
-            .find(|pair| pair.entity == counterparty)
-        {
-            pair.amount = pair
-                .amount
-                .checked_add(amount)
-                .ok_or_else(|| invalid("r2c", "AMOUNT_OVERFLOW"))?;
-        } else {
-            if full || operation.pairs.len() >= MAX_R2C_PAIRS {
-                return Err(invalid("r2c", "J_BATCH_LIMIT_EXCEEDED:pairs"));
-            }
-            operation.pairs.push(EntityAmount {
-                entity: counterparty,
-                amount,
-            });
-        }
-    } else {
-        require_room(&candidate, "r2c")?;
-        if full {
-            return Err(invalid("r2c", "J_BATCH_LIMIT_EXCEEDED:pairs"));
-        }
-        candidate.reserve_to_collateral.push(ReserveToCollateral {
-            token_id: U256::from(token_id),
-            receiving_entity,
-            pairs: vec![EntityAmount {
-                entity: counterparty,
-                amount,
-            }],
-        });
-    }
-    if !reserves_cover_draft(state, &candidate, "r2c")? {
+    let (draft, issue) =
+        CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)?;
+    if issue.is_some() {
         return Ok(false);
     }
-    let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
-    batch.batch = candidate;
-    batch.note_draft_work();
+    draft.queue(state)?;
     Ok(true)
 }
 
@@ -1550,31 +1648,44 @@ fn draft_batch_with_candidate(
         .unwrap_or_default())
 }
 
-fn require_draft_reserves(
+/// TS `getReserveCandidateIssue`: the shortage of the new operation, else the first one that it causes.
+fn draft_reserve_issue(
     state: &EntityStateSlice,
     batch: &JBatch,
+    op_type: DraftBatchReserveOpType,
+    op_index: usize,
     kind: &'static str,
-) -> Result<(), EntityKernelError> {
-    if reserves_cover_draft(state, batch, kind)? {
-        Ok(())
-    } else {
-        Err(invalid(kind, "INSUFFICIENT_RESERVE"))
-    }
-}
-
-fn reserves_cover_draft(
-    state: &EntityStateSlice,
-    batch: &JBatch,
-    kind: &'static str,
-) -> Result<bool, EntityKernelError> {
+) -> Result<Option<DraftBatchReserveIssue>, EntityKernelError> {
     let entity_id = fixed_hex(&state.entity_id, kind, "entityId")?;
-    let simulation = crate::j_batch::simulate_draft_batch_reserve_availability(
+    let mut issues = crate::j_batch::simulate_draft_batch_reserve_availability(
         entity_id,
         &state.reserves,
         batch,
         state.out_debts_by_token.as_ref(),
-    )?;
-    Ok(simulation.issues.is_empty())
+    )?
+    .issues;
+    let own = issues
+        .iter()
+        .position(|issue| issue.op_type == op_type && issue.op_index == op_index);
+    Ok((!issues.is_empty()).then(|| issues.swap_remove(own.unwrap_or(0))))
+}
+
+/// Reserve first, then the contract limits, as TypeScript reads them.
+fn queue_reserve_spend(
+    state: &mut EntityStateSlice,
+    batch: JBatch,
+    op_type: DraftBatchReserveOpType,
+    op_index: usize,
+    kind: &'static str,
+) -> Result<(), EntityKernelError> {
+    if let Some(issue) = draft_reserve_issue(state, &batch, op_type, op_index, kind)? {
+        return Err(EntityKernelError::rejected(kind, issue.to_string()));
+    }
+    let lane = state.j_batch_state.get_or_insert_with(JBatchState::default);
+    require_room(&lane.batch, kind)?;
+    lane.batch = batch;
+    lane.note_draft_work();
+    Ok(())
 }
 
 fn depository_hash(
@@ -2362,16 +2473,14 @@ pub(crate) fn apply_control_with_paybook(
                 return Err(EntityKernelError::rejected("r2r", "RECEIVING_ENTITY_ZERO"));
             }
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2r")?;
-            require_room(&candidate, "r2r")?;
+            let index = candidate.reserve_to_reserve.len();
             candidate.reserve_to_reserve.push(ReserveToReserve {
                 receiving_entity,
                 token_id: U256::from(token_id),
                 amount,
             });
-            require_draft_reserves(state, &candidate, "r2r")?;
-            let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
-            batch.batch = candidate;
-            batch.note_draft_work();
+            let op_type = DraftBatchReserveOpType::ReserveToReserve;
+            queue_reserve_spend(state, candidate, op_type, index, "r2r")?;
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→R: {amount} token {token_id} to {} (use jBroadcast to commit)",
@@ -2385,7 +2494,7 @@ pub(crate) fn apply_control_with_paybook(
             amount,
         } => {
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2e")?;
-            require_room(&candidate, "r2e")?;
+            let index = candidate.reserve_to_external_token.len();
             candidate
                 .reserve_to_external_token
                 .push(ReserveToExternalToken {
@@ -2393,10 +2502,8 @@ pub(crate) fn apply_control_with_paybook(
                     token_id: U256::from(token_id),
                     amount,
                 });
-            require_draft_reserves(state, &candidate, "r2e")?;
-            let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
-            batch.batch = candidate;
-            batch.note_draft_work();
+            let op_type = DraftBatchReserveOpType::ReserveToExternalToken;
+            queue_reserve_spend(state, candidate, op_type, index, "r2e")?;
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→E: {amount} token {token_id} to {} (use jBroadcast to commit)",
@@ -2412,7 +2519,15 @@ pub(crate) fn apply_control_with_paybook(
         } => {
             let receiving_entity =
                 receiving_entity.unwrap_or(fixed_hex(&state.entity_id, "r2c", "entityId")?);
-            queue_reserve_to_collateral(state, receiving_entity, counterparty, token_id, amount)?;
+            CollateralDraft::admit(
+                state,
+                accounts,
+                receiving_entity,
+                counterparty,
+                token_id,
+                amount,
+            )?
+            .queue(state)?;
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→C: {amount} token {token_id} to {}↔{} (use j_broadcast to commit)",
@@ -3159,7 +3274,11 @@ mod tests {
             &std::collections::BTreeMap::new(),
         )
         .expect_err("whole draft exceeds reserve");
-        assert!(error.to_string().contains("INSUFFICIENT_RESERVE"));
+        assert!(
+            error
+                .to_string()
+                .contains("Insufficient spendable reserve: have")
+        );
         assert_eq!(
             state
                 .j_batch_state
@@ -3213,7 +3332,11 @@ mod tests {
             &std::collections::BTreeMap::new(),
         )
         .expect_err("debt is paid before reserve transfer");
-        assert!(error.to_string().contains("INSUFFICIENT_RESERVE"));
+        assert!(
+            error
+                .to_string()
+                .contains("Insufficient spendable reserve: have")
+        );
         assert!(state.j_batch_state.is_none());
     }
 
@@ -3535,7 +3658,7 @@ mod tests {
             state.reserves.insert(token, BigInt::from(1_000));
         }
         let mut fund = |token, peer| {
-            queue_reserve_to_collateral(&mut state, [0x11; 32], word(peer), token, U256::one())
+            try_queue_reserve_to_collateral(&mut state, [0x11; 32], word(peer), token, U256::one())
         };
         for token in 1..=4 {
             for peer in 0..64 {

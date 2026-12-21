@@ -1140,13 +1140,8 @@ fn local_financial_view_requests(
                     }
                 }
             }
-            LocalEntityFinancialTx::QuoteBackedR2c(tx) => {
-                requested
-                    .entry(AccountId::from_bytes(tx.counterparty))
-                    .or_default()
-                    .token_ids
-                    .insert(tx.token_id);
-            }
+            // Planned with every other deposit in `BatchReads`.
+            LocalEntityFinancialTx::QuoteBackedR2c(_) => {}
             LocalEntityFinancialTx::PrepareDispute(tx) => {
                 requested
                     .entry(account_id(&tx.counterparty_entity_id)?)
@@ -2234,6 +2229,21 @@ fn local_account_views(
             requests[index].1.dispute = true;
         }
     }
+    // A deposit reads whether the peer signed this Account with this token.
+    for account in batch_reads
+        .funded_accounts
+        .into_iter()
+        .map(AccountId::from_bytes)
+    {
+        if accounts.contains_account(account) {
+            let index = *positions.entry(account).or_insert_with(|| {
+                requests.push((account, Default::default()));
+                requests.len() - 1
+            });
+            requests[index].1.dispute = true;
+            requests[index].1.all_delta_token_ids = true;
+        }
+    }
     // What the chain refuses of a waiting batch depends on the Account that it names.
     if batch_reads.queue {
         let lane = state.j_batch_state.iter();
@@ -2310,6 +2320,14 @@ fn local_account_views(
     Ok(views)
 }
 
+fn queues_settlement(work: &[AccountProposalWork], counterparty: &str) -> bool {
+    let mut own = work.iter().filter(|work| work.account_id == counterparty);
+    own.any(|work| {
+        let mut txs = work.txs.iter();
+        txs.any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
+    })
+}
+
 /// Later work of a frame reads each Account as the earlier work left it.
 fn project_frame_work(
     views: &mut BTreeMap<String, LocalAccountFinancialView>,
@@ -2337,6 +2355,8 @@ struct BatchReads {
     queue: bool,
     /// Deposits that this operation queues itself.
     accounts: BTreeSet<[u8; 32]>,
+    /// Peers whose signed Account a deposit needs.
+    funded_accounts: BTreeSet<[u8; 32]>,
 }
 
 /// Collect only the point-read plans needed by financial transactions that
@@ -2354,7 +2374,12 @@ fn collect_account_view_txs(
     batch_reads: &mut BatchReads,
 ) -> Result<(), ResidentEntityError> {
     match tx {
-        crate::LocalEntityTx::Financial(tx) => financial.push(tx.clone()),
+        crate::LocalEntityTx::Financial(tx) => {
+            if let LocalEntityFinancialTx::QuoteBackedR2c(deposit) = tx {
+                batch_reads.funded_accounts.insert(deposit.counterparty);
+            }
+            financial.push(tx.clone());
+        }
         crate::LocalEntityTx::CrossJurisdiction(tx) => cross_jurisdiction.push(tx.clone()),
         crate::LocalEntityTx::RuntimeOutput(output) => {
             for nested in &output.entity_txs {
@@ -2399,6 +2424,7 @@ fn collect_account_view_txs(
                     ..
                 } => {
                     batch_reads.accounts.insert(*counterparty);
+                    batch_reads.funded_accounts.insert(*counterparty);
                     batch_reads.accounts.extend(*receiving_entity);
                 }
                 _ => {}
@@ -4624,13 +4650,7 @@ fn apply_resident_entity_round_core_attempt(
             &BTreeMap::new(),
             context,
         )?;
-        let queued_transition = kernel.proposal_work.iter().any(|work| {
-            work.account_id == *counterparty
-                && work
-                    .txs
-                    .iter()
-                    .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
-        });
+        let queued_transition = queues_settlement(&kernel.proposal_work, counterparty);
         match crate::local_financial::select_continuation(
             &kernel.state,
             counterparty,
@@ -4652,9 +4672,19 @@ fn apply_resident_entity_round_core_attempt(
                 });
             }
             crate::local_financial::ContinuationDisposition::Execute(txs) => {
-                let mut next = apply_entity_transitions(
-                    kernel.state,
-                    std::mem::take(&mut kernel.paybook_changes),
+                let views = local_account_views(
+                    accounts,
+                    &kernel.state,
+                    &txs,
+                    &[],
+                    &[],
+                    &[],
+                    &BTreeMap::new(),
+                    context,
+                )?;
+                let attempt = apply_entity_transitions(
+                    kernel.state.clone(),
+                    kernel.paybook_changes.clone(),
                     Vec::new(),
                     &BTreeSet::new(),
                     txs,
@@ -4663,7 +4693,14 @@ fn apply_resident_entity_round_core_attempt(
                     request.entity_authority.as_ref(),
                     request.runtime_seed.as_deref(),
                     context,
-                )?;
+                );
+                // Nobody sent these steps now, so nobody can be refused. When one of them cannot
+                // run, none does, and the signed intent waits as it does for a signature.
+                let mut next = match attempt {
+                    Ok(next) if queues_settlement(&next.proposal_work, counterparty) => next,
+                    Ok(_) | Err(EntityKernelError::RejectedEntityTx { .. }) => break,
+                    Err(error) => return Err(error.into()),
+                };
                 next.state
                     .settlement_continuations
                     .as_mut()

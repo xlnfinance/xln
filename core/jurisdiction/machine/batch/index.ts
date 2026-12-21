@@ -11,6 +11,7 @@
  * - Failed batches are retried (with exponential backoff)
  */
 import { isValidEntityId, toEntityId } from '../../../protocol/identity';
+import { isTokenId } from '../../../protocol/units';
 
 
 import { ethers } from 'ethers';
@@ -722,14 +723,14 @@ export function batchAddSettlement(
 }
 
 /** Why no batch can hold this reserve spend; the Rust engine names the same reasons. */
-export const reserveSpendIssue = (receivingEntity: string, amount: bigint): string | null => {
-  if (amount <= 0n) return 'TOKEN_OR_AMOUNT_INVALID';
+export const reserveSpendIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null => {
+  if (amount <= 0n || tokenId === 0 || !isTokenId(tokenId)) return 'TOKEN_OR_AMOUNT_INVALID';
   return isValidEntityId(receivingEntity) ? null : 'RECEIVING_ENTITY_INVALID';
 };
 
 /** The Depository also refuses an R2R to Entity 0, which can never spend what it receives. */
-export const reserveToReserveIssue = (receivingEntity: string, amount: bigint): string | null =>
-  reserveSpendIssue(receivingEntity, amount) ??
+export const reserveToReserveIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null =>
+  reserveSpendIssue(receivingEntity, tokenId, amount) ??
   (BigInt(receivingEntity) === 0n ? 'RECEIVING_ENTITY_ZERO' : null);
 
 /** Depository `TypeERC721`: one NFT moves as exactly 1, in both directions. */
@@ -746,7 +747,7 @@ export function batchAddReserveToReserve(
   tokenId: number,
   amount: bigint,
 ): void {
-  const issue = reserveToReserveIssue(receivingEntity, amount);
+  const issue = reserveToReserveIssue(receivingEntity, tokenId, amount);
   if (issue) throw new Error(`R2R_${issue}`);
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'R2R');
@@ -812,7 +813,7 @@ export function batchAddReserveToExternal(
   tokenId: number,
   amount: bigint,
 ): void {
-  const issue = reserveSpendIssue(receivingEntity, amount);
+  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
   if (issue) throw new Error(`R2E_${issue}`);
   assertBatchNotPending(jBatchState, 'R2E');
   requireBatchRoom(jBatchState.batch, 'reserveToExternalToken');

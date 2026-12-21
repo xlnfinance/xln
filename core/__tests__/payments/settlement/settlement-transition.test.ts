@@ -953,22 +953,20 @@ describe('atomic settlement Account transition', () => {
 
     // Rejects unilateral R2C when the token is not yet in signed account deltas
     state.reserves.set(4, 100n);
-    const missingToken = await handleR2C(env, state, {
-      type: 'r2c', data: { counterpartyId: peer, tokenId: 4, amount: 60n },
-    });
-    expect(missingToken.accountTxs).toBeUndefined();
-    expect(missingToken.newState.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    const refused = async (from: EntityState, tokenId: number, reason: string) => {
+      await expect(handleR2C(env, from, {
+        type: 'r2c', data: { counterpartyId: peer, tokenId, amount: 60n },
+      })).rejects.toMatchObject({ disposition: 'reject', rejection: `❌ Cannot deposit collateral: ${reason}` });
+      expect(from.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    };
+    await refused(state, 4, `token 4 is not in signed account deltas with ${peer.slice(-4)}`);
 
     // Rejects unilateral R2C before the counterparty has signed frame height >= 1
     const unsignedState = makeState(self, addr('31'), makeJurisdiction('first-r2c-unsigned', 31337, 'a1', 'b2'), peer);
     unsignedState.reserves.set(1, 100n);
     putDelta(writableAccount(unsignedState, peer), { ...createDefaultDelta(1), collateral: 0n });
     sealWritableAccounts(unsignedState);
-    const unsignedResult = await handleR2C(env, unsignedState, {
-      type: 'r2c', data: { counterpartyId: peer, tokenId: 1, amount: 60n },
-    });
-    expect(unsignedResult.accountTxs).toBeUndefined();
-    expect(unsignedResult.newState.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    await refused(unsignedState, 1, `wait for counterparty ${peer.slice(-4)} to sign account before funding`);
 
     const funded = writableAccount(state, peer);
     funded.currentHeight = 1;

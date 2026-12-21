@@ -1,5 +1,5 @@
 use num_bigint::BigInt;
-use xln_rscore_engine::{AccountTx, DeliveryMode, TokenId};
+use xln_rscore_engine::TokenId;
 use xln_rscore_protocol::{CanonicalValue, hex_util::encode_hex_prefixed as hex};
 
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
@@ -55,12 +55,10 @@ fn boolean(fields: &[(String, CanonicalValue)], name: &str) -> Result<bool, Enti
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     state: &mut EntityStateSlice,
     tx: QuoteBackedR2cEntityTx,
     account_views: &std::collections::BTreeMap<String, LocalAccountFinancialView>,
-    account_txs: &mut Vec<(String, AccountTx)>,
     events: &mut Vec<EntityFrameEvent>,
     envelope_mutations: &mut Vec<(String, AccountEnvelopeMutation)>,
 ) -> Result<(), EntityKernelError> {
@@ -68,18 +66,19 @@ pub(super) fn apply(
     let receiving = tx
         .receiving_entity
         .map_or_else(|| state.entity_id.clone(), |entity| hex(&entity));
+    let receiving_entity = crate::local_control::fixed_hex(&receiving, "r2c", "entityId")?;
+    let draft = crate::local_control::CollateralDraft::admit(
+        state,
+        account_views,
+        receiving_entity,
+        tx.counterparty,
+        u64::from(tx.token_id.get()),
+        tx.amount,
+    )?;
+    // A quote that no longer holds is an answer to the hub operator: the transaction applies, nothing is queued.
     if receiving != state.entity_id {
         events.push(EntityFrameEvent::Status {
             message: "❌ Rebalance fee unsupported for remote reserve → account deposits".into(),
-        });
-        return Ok(());
-    }
-    if !state.known_accounts.contains(&counterparty) {
-        events.push(EntityFrameEvent::Status {
-            message: format!(
-                "❌ Cannot deposit collateral: no account with {}",
-                &counterparty[62..]
-            ),
         });
         return Ok(());
     }
@@ -152,35 +151,11 @@ pub(super) fn apply(
         });
         return Ok(());
     }
-    if fee_amount > BigInt::from(0) {
-        account_txs.push((
-            counterparty.clone(),
-            AccountTx::DirectPayment {
-                token_id: fee_token,
-                amount: fee_amount,
-                route: vec![state.entity_id.clone()],
-                description: Some(format!(
-                    "rebalance fee (quoteId: {})",
-                    tx.rebalance_quote_id
-                )),
-                from_entity_id: counterparty.clone(),
-                to_entity_id: state.entity_id.clone(),
-                delivery_mode: DeliveryMode::Direct,
-                trusted_gateway_entity_id: None,
-            },
-        ));
-    }
     envelope_mutations.push((
         counterparty.clone(),
         AccountEnvelopeMutation::ClearRebalanceActiveQuote,
     ));
-    crate::local_control::queue_reserve_to_collateral(
-        state,
-        crate::local_control::fixed_hex(&receiving, "r2c", "entityId")?,
-        tx.counterparty,
-        u64::from(tx.token_id.get()),
-        tx.amount,
-    )?;
+    draft.queue(state)?;
     events.push(EntityFrameEvent::Status {
         message: format!(
             "📦 Queued R→C: {} token {} to {}↔{} (use j_broadcast to commit)",
