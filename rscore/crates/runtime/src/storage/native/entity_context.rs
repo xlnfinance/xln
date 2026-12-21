@@ -736,19 +736,10 @@ fn parse_digest(
     value: &Value,
     path: &'static str,
 ) -> Result<EntityContextPayloadDigest, EntityContextPayloadError> {
-    let text = value
+    value
         .as_str()
-        .ok_or(EntityContextPayloadError::Value(path))?;
-    let raw = text
-        .strip_prefix("0x")
-        .filter(|raw| raw.len() == 64 && raw.bytes().all(is_lower_hex))
-        .ok_or(EntityContextPayloadError::Value(path))?;
-    let mut digest = [0_u8; 32];
-    for (index, byte) in digest.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16)
-            .map_err(|_| EntityContextPayloadError::Value(path))?;
-    }
-    Ok(digest)
+        .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
+        .ok_or(EntityContextPayloadError::Value(path))
 }
 
 fn validate_replica_id(replica_id: &str) -> Result<(), EntityContextPayloadError> {

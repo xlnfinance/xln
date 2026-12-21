@@ -904,22 +904,8 @@ pub(crate) fn apply_hub_rebalance(
 }
 
 fn fixed_entity_id(value: &str) -> Result<[u8; 32], EntityKernelError> {
-    let raw = value
-        .strip_prefix("0x")
-        .ok_or_else(|| EntityKernelError::local("hubRebalance", "ENTITY_ID_HEX"))?;
-    if raw.len() != 64 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(EntityKernelError::local("hubRebalance", "ENTITY_ID_HEX"));
-    }
-    let bytes = (0..64)
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&raw[index..index + 2], 16)
-                .map_err(|_| EntityKernelError::local("hubRebalance", "ENTITY_ID_HEX"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    bytes
-        .try_into()
-        .map_err(|_| EntityKernelError::local("hubRebalance", "ENTITY_ID_HEX"))
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii(value)
+        .ok_or_else(|| EntityKernelError::local("hubRebalance", "ENTITY_ID_HEX"))
 }
 
 #[cfg(test)]

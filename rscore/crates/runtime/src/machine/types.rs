@@ -221,9 +221,10 @@ impl RuntimeEntityInput {
             .get("entityId")
             .and_then(Value::as_str)
             .ok_or(RuntimeMachineError::EntityInputEntityIdMissing)?;
-        let entity_id = parse_hex32(entity_id_text).ok_or_else(|| {
-            RuntimeMachineError::EntityInputEntityIdInvalid(entity_id_text.into())
-        })?;
+        let entity_id = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(entity_id_text)
+            .ok_or_else(|| {
+                RuntimeMachineError::EntityInputEntityIdInvalid(entity_id_text.into())
+            })?;
         if encode_hex_prefixed(&entity_id) != entity_id_text {
             return Err(RuntimeMachineError::EntityInputEntityIdInvalid(
                 entity_id_text.into(),
@@ -1665,16 +1666,4 @@ pub enum RuntimeMachineError {
     AccountInputJson(#[from] crate::AccountInputJsonError),
     #[error(transparent)]
     Account(#[from] xln_rscore_batch::BatchError),
-}
-
-fn parse_hex32(value: &str) -> Option<[u8; 32]> {
-    let body = value.strip_prefix("0x")?;
-    if body.len() != 64 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(output)
 }

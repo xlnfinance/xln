@@ -29,7 +29,7 @@ pub(super) fn serve(
         .get("entityId")
         .and_then(Value::as_str)
         .map(|text| text.trim().to_ascii_lowercase())
-        .and_then(|text| parse_hex32(&text));
+        .and_then(|text| xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&text));
     let Some(entity_id) = entity_id else {
         return response(stream, 400, &json!({"error":"Invalid entityId"}));
     };

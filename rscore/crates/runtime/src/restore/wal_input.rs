@@ -58,22 +58,10 @@ fn safe_unsigned(value: &Value, path: &str) -> Result<u64, ConcreteWalDecodeErro
 }
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteWalDecodeError> {
-    let raw = value
+    value
         .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("DIGEST:{path}")))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
+        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
 }
 
 fn validate_runtime_input_fields(value: &Map<String, Value>) -> Result<(), ConcreteWalDecodeError> {
@@ -492,7 +480,7 @@ pub fn decode_concrete_runtime_wal_frame(
                 "ENTITY_CONTEXT_REPLICA:{height}:{replica_id}"
             )));
         }
-        let entity_id = parse_entity_id(entity_text)
+        let entity_id = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(entity_text)
             .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
         let key = RuntimeEntityKey::new(entity_id, signer_id)
             .map_err(|error| invalid(format!("ENTITY_CONTEXT_KEY:{height}:{error}")))?;
@@ -560,18 +548,6 @@ pub fn decode_concrete_runtime_wal_frame(
         expected_frame_hash: validated.frame_hash,
         canonical_state_hash: validated.canonical_state_hash,
     })
-}
-
-fn parse_entity_id(value: &str) -> Option<[u8; 32]> {
-    let body = value.strip_prefix("0x")?;
-    if body.len() != 64 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(output)
 }
 
 /// Remove one resident occurrence for each byte-identical recorded input.

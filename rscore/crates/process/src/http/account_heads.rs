@@ -1,5 +1,5 @@
 //! Bounded readback for the managed loopback H1 load stand.
-use super::{RuntimeHttpCommand, RuntimeHttpState, command_response, parse_hex32, response};
+use super::{RuntimeHttpCommand, RuntimeHttpState, command_response, response};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::net::TcpStream;
@@ -52,7 +52,8 @@ fn decode(body: &[u8], hub: [u8; 32]) -> Option<Vec<AccountId>> {
         return None;
     }
     let request: Request = serde_json::from_slice(body).ok()?;
-    if parse_hex32(&request.hub_entity_id)? != hub
+    if xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&request.hub_entity_id)?
+        != hub
         || !(1..=256).contains(&request.counterparty_entity_ids.len())
     {
         return None;
@@ -62,7 +63,7 @@ fn decode(body: &[u8], hub: [u8; 32]) -> Option<Vec<AccountId>> {
         .counterparty_entity_ids
         .iter()
         .map(|text| {
-            let bytes = parse_hex32(text)?;
+            let bytes = xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(text)?;
             (bytes != hub && seen.insert(bytes)).then_some(AccountId::from_bytes(bytes))
         })
         .collect()
@@ -147,8 +148,14 @@ mod tests {
         let valid = body(&ids);
         let decoded = decode(&valid, hub).unwrap();
         assert_eq!(decoded.len(), 256);
-        assert_eq!(decoded[0].as_bytes(), &parse_hex32(&entity(256)).unwrap());
-        assert_eq!(decoded[255].as_bytes(), &parse_hex32(&entity(1)).unwrap());
+        assert_eq!(
+            decoded[0].as_bytes(),
+            &xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&entity(256)).unwrap()
+        );
+        assert_eq!(
+            decoded[255].as_bytes(),
+            &xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&entity(1)).unwrap()
+        );
         assert!(decode(&valid, [0xbb; 32]).is_none());
         assert!(decode(&body(&[]), hub).is_none());
         assert!(decode(&body(std::slice::from_ref(&owner)), hub).is_none());
