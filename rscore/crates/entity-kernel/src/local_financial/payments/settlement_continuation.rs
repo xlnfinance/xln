@@ -51,7 +51,7 @@ pub(crate) fn select_continuation(
     if queued_transition || account.settlement_transition_pending {
         return Ok(ContinuationDisposition::Wait);
     }
-    let Some(workspace) = workspace_fields(account, KIND)? else {
+    let Some(workspace) = workspace_fields(state, counterparty, account, KIND)? else {
         return Ok(ContinuationDisposition::Discard("workspace missing"));
     };
     let fields = object(continuation, KIND, "CONTINUATION_OBJECT")?;

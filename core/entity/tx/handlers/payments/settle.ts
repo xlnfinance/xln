@@ -186,6 +186,12 @@ const assertNoPendingSettlementTransition = (account: AccountReplica): void => {
   if (hasPendingSettlementTransition(account)) throw new Error('SETTLEMENT_TRANSITION_ALREADY_PENDING');
 };
 
+/** The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the request says. */
+const committedWorkspace = (account: AccountReplica): { workspace: SettlementWorkspace; workspaceHash: string } | null => {
+  const workspace = account.state.settlementWorkspace;
+  return workspace ? { workspace, workspaceHash: assertCanonicalSettlementWorkspace(account.state, workspace) } : null;
+};
+
 /**
  * settle_propose: Queue a new settlement workspace for Account consensus
  */
@@ -204,10 +210,11 @@ export async function handleSettlePropose(
 
   const account = newState.accounts.get(counterpartyEntityId);
   if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
   }
-  if (account.state.settlementWorkspace) {
-    const revision = account.state.settlementWorkspace.revision;
+  const committed = committedWorkspace(account);
+  if (committed) {
+    const { revision } = committed.workspace;
     addMessage(newState, `⏭️ Settlement propose skipped: workspace already exists (v${revision})`);
     settleLog.warn('propose.skip_workspace_exists', { counterparty: shortId(counterpartyEntityId), revision });
     return { newState, outputs, accountTxs };
@@ -288,17 +295,15 @@ export async function handleSettleUpdate(
 
   const account = newState.accounts.get(counterpartyEntityId);
   if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
   }
-  if (!account.state.settlementWorkspace) {
-    throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING', `No settlement workspace to update. Use settle_propose first.`);
-  }
+  const committed = committedWorkspace(account);
+  if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
+  const { workspace, workspaceHash: previousWorkspaceHash } = committed;
   assertNoPendingSettlementTransition(account);
 
   // Guard 2: Cannot update after any post-upsert field is populated
-  if (!isUnsignedSettlementWorkspace(account.state.settlementWorkspace)) {
-    throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED', `Cannot update after signing. Use settle_reject to start over.`);
-  }
+  if (!isUnsignedSettlementWorkspace(workspace)) throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED');
 
   const isLeft = isLeftEntity(entityState.entityId, counterpartyEntityId);
 
@@ -306,8 +311,6 @@ export async function handleSettleUpdate(
   try { assertSettlementOps(ops); }
   catch (error) { throw rejectFailure('SETTLEMENT_OPS_INVALID', error instanceof Error ? error.message : String(error)); }
   compileOps(ops, isLeft);
-  const workspace = account.state.settlementWorkspace;
-  const previousWorkspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
   const newVersion = workspace.revision + 1;
   const effectiveMemo = memo !== undefined ? memo : workspace.memo;
   accountTxs.push({
@@ -352,19 +355,17 @@ export async function handleSettleApprove(
 
   const account = newState.accounts.get(counterpartyEntityId);
   if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
   }
-  if (!account.state.settlementWorkspace) throw new Error(`No settlement workspace to approve.`);
+  const committed = committedWorkspace(account);
+  if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
+  const canonicalWorkspaceHash = committed.workspaceHash;
   assertNoPendingSettlementTransition(account);
-  if (account.state.settlementWorkspace.status === 'submitted') {
+  if (committed.workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: workspace already submitted`);
     settleLog.debug('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
     return { newState, outputs, accountTxs };
   }
-  const canonicalWorkspaceHash = assertCanonicalSettlementWorkspace(
-    account.state,
-    account.state.settlementWorkspace,
-  );
   if (requestedWorkspaceHash !== canonicalWorkspaceHash) {
     throw new Error(
       `SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:${requestedWorkspaceHash}:${canonicalWorkspaceHash}`,
@@ -643,19 +644,19 @@ export async function handleSettleExecute(
     settleLog.warn('execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
-  if (!account.state.settlementWorkspace) {
+  const committed = committedWorkspace(account);
+  if (!committed) {
     addMessage(newState, `⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`);
     settleLog.warn('execute.skip_no_workspace', { counterparty: shortId(counterpartyEntityId) });
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
 
-  const workspace = account.state.settlementWorkspace;
+  const { workspace, workspaceHash } = committed;
   // User execution can race the hub scheduler after observing ready_to_submit.
   // Reject before batch or workspace mutation; the existing signed work wins.
   if (hasPendingSettlementTransition(account)) {
     throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
   }
-  const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
   if (workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
     settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
@@ -733,30 +734,31 @@ export async function handleSettleReject(
 
   const account = newState.accounts.get(counterpartyEntityId);
   if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
   }
 
-  if (!account.state.settlementWorkspace) {
+  const committed = committedWorkspace(account);
+  if (!committed) {
     settleLog.debug('reject.no_workspace', { counterparty: shortId(counterpartyEntityId) });
     return { newState, outputs, accountTxs };
   }
+  const { workspace, workspaceHash } = committed;
   assertNoPendingSettlementTransition(account);
   if (
-    account.state.settlementWorkspace.settlementHash ||
-    account.state.settlementWorkspace.leftHanko ||
-    account.state.settlementWorkspace.rightHanko ||
-    account.state.settlementWorkspace.postSettlementDisputeProof
+    workspace.settlementHash ||
+    workspace.leftHanko ||
+    workspace.rightHanko ||
+    workspace.postSettlementDisputeProof
   ) {
     throw new Error('SETTLEMENT_REJECT_SIGNED_FORBIDDEN');
   }
-  const workspaceHash = assertCanonicalSettlementWorkspace(account.state, account.state.settlementWorkspace);
   accountTxs.push({
     accountId: counterpartyEntityId,
     tx: {
       type: 'settle_transition',
       data: {
         kind: 'clear',
-        revision: account.state.settlementWorkspace.revision,
+        revision: workspace.revision,
         workspaceHash,
       },
     },

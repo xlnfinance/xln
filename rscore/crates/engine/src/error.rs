@@ -9,6 +9,8 @@ pub enum StateError {
     Envelope(String),
     #[error("ACCOUNT_DISPUTE_PROOF:{0}")]
     DisputeProof(String),
+    #[error("SETTLEMENT_WORKSPACE_CORRUPTION:{0}")]
+    SettlementWorkspaceCorrupt(String),
     #[error("ACCOUNT_ENTITY_ID_INVALID:{0}")]
     InvalidEntityId(String),
     #[error("ACCOUNT_DEPOSITORY_ADDRESS_INVALID:{0}")]

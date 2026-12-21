@@ -8,6 +8,7 @@ import {
   compileOps,
   getMinimumSafeSettlementNonce,
 } from '../../../../protocol/settlement/operations';
+import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { createStructuredLogger } from '../../../../support/logger';
 import { addHold, releaseHold } from '../../hold-utils';
 import {
@@ -137,26 +138,29 @@ export const createSettlementWorkspaceHash = (
   canonicalWorkspaceBody(account, workspace),
 );
 
-class SettlementWorkspaceCorruptionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SettlementWorkspaceCorruptionError';
-  }
-}
+const WORKSPACE_STATUSES: readonly SettlementWorkspace['status'][] =
+  ['draft', 'awaiting_counterparty', 'ready_to_submit', 'submitted'];
 
+const corruptWorkspace = (message: string): Error =>
+  haltRuntimeFailure('SETTLEMENT_WORKSPACE_CORRUPTION', message);
+
+/** Only this Runtime writes the stored workspace, so a broken one is a local fault and never a wrong request. */
 export const assertCanonicalSettlementWorkspace = (
   account: Pick<AccountState, 'leftEntity' | 'rightEntity'>,
   workspace: SettlementWorkspace,
 ): string => {
   let stored: string;
+  if (!WORKSPACE_STATUSES.includes(workspace.status)) {
+    throw corruptWorkspace(`SETTLEMENT_WORKSPACE_PHASE_INVALID:${String(workspace.status)}`);
+  }
   try {
     stored = assertWorkspaceHash(workspace.workspaceHash, 'SETTLEMENT_WORKSPACE_HASH_INVALID');
   } catch (error) {
-    throw new SettlementWorkspaceCorruptionError(error instanceof Error ? error.message : String(error));
+    throw corruptWorkspace(error instanceof Error ? error.message : String(error));
   }
   const expected = createSettlementWorkspaceHash(account, workspace).toLowerCase();
   if (stored !== expected) {
-    throw new SettlementWorkspaceCorruptionError(`SETTLEMENT_WORKSPACE_HASH_CORRUPTION:${stored}:${expected}`);
+    throw corruptWorkspace(`SETTLEMENT_WORKSPACE_HASH_CORRUPTION:${stored}:${expected}`);
   }
   return expected;
 };
@@ -715,6 +719,8 @@ export async function handleSettleTransition(
   context?: AccountConsensusContext,
   registeredBoardHash?: string,
 ): Promise<ApplyAccountTxResult> {
+  const stored = account.state.settlementWorkspace;
+  if (stored) assertCanonicalSettlementWorkspace(account.state, stored);
   try {
     const transition = tx.data;
     if (transition.kind === 'upsert') {
@@ -779,7 +785,6 @@ export async function handleSettleTransition(
     delete account.state.settlementWorkspace;
     return accountTxApplied([`Settlement workspace v${workspace.revision} cleared`]);
   } catch (error) {
-    if (error instanceof SettlementWorkspaceCorruptionError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     transitionLog.warn('workspace.transition_rejected', { kind: tx.data.kind, error: message });
     return accountTxRejected(

@@ -14,6 +14,8 @@ import { FailureDispositionError } from '../../../protocol/errors/failure-taxono
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import { validateSettlementContinuationValue } from '../../../entity/account/account-metadata-validation';
+import { applyEntityTx } from '../../../entity/tx/apply';
+import type { EntityTx } from '../../../types/entity-tx';
 import { selectSettlementContinuation } from '../../../entity/consensus/account/settlement-continuation';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -2690,6 +2692,34 @@ describe('atomic settlement Account transition', () => {
     }
   });
 
+  test('a corrupt stored workspace stops the Runtime whatever the command says', async () => {
+    const env = createEmptyEnv('settlement-workspace-corruption');
+    const ops: SettlementOp[] = [{ type: 'c2r', tokenId: 1, amount: 4n }];
+    const body = { revision: 1, ops, lastModifiedByLeft: false, executorIsLeft: false, status: 'awaiting_counterparty' as const };
+    const workspaceHash = createSettlementWorkspaceHash({ leftEntity: LEFT, rightEntity: RIGHT }, body);
+    const wrongHash = `0x${'ab'.repeat(32)}`;
+    for (const [corrupt, reason] of [
+      [{ workspaceHash: wrongHash }, 'SETTLEMENT_WORKSPACE_HASH_CORRUPTION'],
+      [{ workspaceHash, status: 'proposed' as never }, 'SETTLEMENT_WORKSPACE_PHASE_INVALID:proposed'],
+    ] as const) {
+      const state = makeState(LEFT, addr('31'), makeJurisdiction('settlement-transition', 31337, 'a1', 'b2'), RIGHT);
+      writableAccount(state, RIGHT).state.settlementWorkspace = { ...body, createdAt: 1, lastUpdatedAt: 1, ...corrupt };
+      sealWritableAccounts(state);
+      for (const tx of [
+        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash } },
+        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash: wrongHash } },
+        { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } },
+        { type: 'settle_reject', data: { counterpartyEntityId: RIGHT } },
+        { type: 'settle_execute', data: { counterpartyEntityId: RIGHT } },
+      ] satisfies EntityTx[]) {
+        await expect(applyEntityTx(env, state, tx)).rejects.toMatchObject({
+          disposition: 'halt_runtime',
+          message: expect.stringContaining(reason),
+        });
+      }
+    }
+  });
+
   test('stale settle_propose/settle_update reject with FailureDispositionError and continuations skip waiting peers', async () => {
     const state = makeState(LEFT, 100);
     const missingPeer = entity('99');
@@ -2711,7 +2741,7 @@ describe('atomic settlement Account transition', () => {
       ops,
       lastModifiedByLeft: true,
       executorIsLeft: true,
-      status: 'proposed' as const,
+      status: 'awaiting_counterparty' as const,
       leftHanko: `0x${'11'.repeat(65)}`,
     };
     const hashA = createSettlementWorkspaceHash(acctA.state, baseA);

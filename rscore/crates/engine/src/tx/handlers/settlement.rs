@@ -56,6 +56,12 @@ pub(crate) fn apply(
     proposer: Side,
     context: &AccountExecutionContext,
 ) -> Result<MutationDecision, TransitionError> {
+    if let Some(stored) = account.state().settlement_workspace() {
+        let identity = account.state().identity();
+        let (left, right) = (identity.left().to_string(), identity.right().to_string());
+        verify_settlement_workspace(&left, &right, stored)
+            .map_err(crate::StateError::SettlementWorkspaceCorrupt)?;
+    }
     let fields = match object(data, "SETTLEMENT_TRANSITION_DATA_OBJECT") {
         Ok(fields) => fields,
         Err(message) => return Ok(rejected(message)),
@@ -1288,6 +1294,32 @@ fn workspace_view(value: &CanonicalValue) -> Result<WorkspaceView<'_>, String> {
         "draft" | "awaiting_counterparty" | "ready_to_submit" | "submitted" => Ok(view),
         status => Err(format!("SETTLEMENT_WORKSPACE_PHASE_INVALID:{status}")),
     }
+}
+
+/// Only this Runtime writes the stored workspace, so a broken one is a local fault and never a
+/// wrong request. TS `assertCanonicalSettlementWorkspace`.
+pub fn verify_settlement_workspace(
+    left_entity: &str,
+    right_entity: &str,
+    workspace: &CanonicalValue,
+) -> Result<(), String> {
+    let view = workspace_view(workspace)?;
+    let stored = hex32(view.workspace_hash, "SETTLEMENT_WORKSPACE_HASH_INVALID")?;
+    let expected = settlement_workspace_body_hash(
+        &left_entity.to_lowercase(),
+        &right_entity.to_lowercase(),
+        view.revision,
+        view.ops,
+        view.last_modified_by_left,
+        view.executor_is_left,
+        view.memo,
+    )?;
+    if stored != expected {
+        return Err(format!(
+            "SETTLEMENT_WORKSPACE_HASH_CORRUPTION:{stored}:{expected}"
+        ));
+    }
+    Ok(())
 }
 
 fn assert_workspace_hash(
