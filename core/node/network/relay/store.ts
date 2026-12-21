@@ -9,17 +9,8 @@ import { isRuntimeId, normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { canonicalizeProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
 import { isRecord } from '../../../support/boundary-guards';
-import {
-  normalizeRuntimeFailureCode,
-  type RuntimeFailureCategory,
-} from '../../../protocol/errors/failure-taxonomy';
-import {
-  deliveryAccepted,
-  deliveryDeferred,
-  deliveryFailure,
-  isDeliveryDelivered,
-  type DeliveryResult,
-} from '../../../protocol/payments/delivery-result';
+import { normalizeRuntimeFailureCode } from '../../../protocol/errors/failure-taxonomy';
+import { isDeliveryDelivered, type DeliveryResult } from '../../../protocol/payments/delivery-result';
 import {
   DEFAULT_GOSSIP_BATCH_LIMIT,
   selectProfileBatch,
@@ -144,32 +135,6 @@ const MAX_DEBUG_INCIDENTS = 1000;
 const MAX_GOSSIP_PROFILES = 50_000;
 export const DEFAULT_GOSSIP_SYNC_LIMIT = DEFAULT_GOSSIP_BATCH_LIMIT;
 
-const DELIVERY_ACCEPTED_STATUSES = new Set([
-  'delivered',
-  'delivered-local-queued',
-  'delivered-direct-local',
-]);
-
-const DELIVERY_DEFERRED_STATUSES = new Set([
-  'queued',
-  'direct-miss-failover',
-  'stale-target',
-]);
-
-const DELIVERY_TRANSIENT_REASONS = new Set([
-  'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-  'RECOVERY_TARGET_NOT_CONNECTED',
-  'TARGET_SOCKET_NOT_OPEN',
-  'ENTITY_INPUT_RATE_LIMITED',
-]);
-
-const DELIVERY_FATAL_REASON_PARTS = [
-  'ENTITY_INPUT_MUST_BE_ENCRYPTED',
-  'NO_LOCAL_REPLICA',
-  'P2P_DECRYPT_ERROR',
-  'invalid tag',
-];
-
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
   initialDebugId?: number;
@@ -251,56 +216,6 @@ const isRelaySocketOpen = (ws: unknown): boolean => {
   if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return false;
   const readyState = Number((ws as { readyState?: unknown }).readyState);
   return !Number.isFinite(readyState) || readyState === 1;
-};
-
-const deliveryCodeFor = (status: string, reason: string): string => {
-  if (reason) return normalizeRuntimeFailureCode(reason);
-  if (status === 'queued') return 'DELIVERY_QUEUED';
-  if (status === 'direct-miss-failover') return 'DELIVERY_DIRECT_MISS_FAILOVER';
-  if (status === 'stale-target') return 'DELIVERY_STALE_TARGET';
-  if (DELIVERY_ACCEPTED_STATUSES.has(status)) return 'DELIVERY_ACCEPTED';
-  return `DELIVERY_${normalizeRuntimeFailureCode(status)}`;
-};
-
-const deliveryFailureCategory = (
-  status: string,
-  code: string,
-  reason: string,
-): RuntimeFailureCategory => {
-  if (status === 'send-failed') return 'TransientRace';
-  if (status === 'local-delivery-failed') {
-    return DELIVERY_FATAL_REASON_PARTS.some((part) => reason.includes(part)) ? 'Contradiction' : 'TransientRace';
-  }
-  if (DELIVERY_TRANSIENT_REASONS.has(code)) return 'TransientRace';
-  if (code === 'DIRECT_MISS_FAILOVER' || code === 'DELIVERY_DIRECT_MISS_FAILOVER') return 'TransientRace';
-  if (code === 'DELIVERY_STALE_TARGET') return 'TransientRace';
-  return 'Contradiction';
-};
-
-export const classifyRelayDeliveryEvent = (event: {
-  status?: unknown;
-  reason?: unknown;
-}): RelayDeliveryResult | null => {
-  const status = String(event.status || '').trim();
-  if (!status) return null;
-  const reason = String(event.reason || '').trim();
-  const code = deliveryCodeFor(status, reason);
-
-  if (DELIVERY_ACCEPTED_STATUSES.has(status)) {
-    return deliveryAccepted(code);
-  }
-  if (DELIVERY_DEFERRED_STATUSES.has(status)) {
-    return deliveryDeferred({
-      outcome: status === 'queued' ? 'queued' : 'deferred',
-      code,
-    });
-  }
-
-  return deliveryFailure({
-    category: deliveryFailureCategory(status, code, reason),
-    code,
-    message: reason || status,
-  });
 };
 
 // ---------------------------------------------------------------------------
@@ -463,13 +378,10 @@ export const pushDebugEvent = (
     throw new Error(`DEBUG_EVENT_ID_INVALID:current=${store.debugId}:next=${String(nextDebugId)}`);
   }
   const redactedEvent = redactTelemetryValue(event) as Omit<RelayDebugEvent, 'id' | 'ts'>;
-  const delivery = redactedEvent.delivery ??
-    (redactedEvent.event === 'delivery' ? classifyRelayDeliveryEvent(redactedEvent) ?? undefined : undefined);
   let storedEvent: RelayDebugEvent = {
     id: nextDebugId,
     ts: Date.now(),
     ...redactedEvent,
-    ...(delivery ? { delivery } : {}),
   };
   let eventBytes = debugEventBytes(storedEvent);
   if (eventBytes > MAX_DEBUG_EVENT_BYTES) {
@@ -487,7 +399,7 @@ export const pushDebugEvent = (
   // Drain investigations live on these events: a stuck bilateral ACK leaves
   // no other trace. Surface non-delivered outcomes at warn (rate-limited per
   // reason) so one HLT run's log answers "where did the ACK die".
-  if (storedEvent.event === 'delivery' && delivery && !isDeliveryDelivered(delivery)) {
+  if (storedEvent.event === 'delivery' && storedEvent.delivery && !isDeliveryDelivered(storedEvent.delivery)) {
     const reason = String((storedEvent as { reason?: unknown }).reason ?? 'unknown');
     const now = Date.now();
     const lastAt = relayDeliveryWarnAt.get(reason) ?? 0;

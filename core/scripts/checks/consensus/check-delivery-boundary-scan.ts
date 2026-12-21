@@ -12,9 +12,6 @@ import {
   isDeliveryResult,
   shouldRetryDelivery,
 } from '../../../protocol/payments/delivery-result';
-import {
-  classifyRelayDeliveryEvent,
-} from '../../../node/network/relay/store';
 import { classifyWebSocketSendResult } from '../../../node/network/websocket-send-result';
 
 const repoRoot = process.cwd();
@@ -129,34 +126,6 @@ requireCondition(classifyWebSocketSendResult(true) === 'accepted', 'relay send t
 requireCondition(classifyWebSocketSendResult(1) === 'accepted', 'relay positive send must pass');
 requireCondition(classifyWebSocketSendResult(undefined) === 'accepted', 'relay send void must pass');
 
-assertDelivery(classifyRelayDeliveryEvent({ status: 'queued' }), {
-  outcome: 'queued',
-  code: 'DELIVERY_QUEUED',
-  retryable: true,
-  fatal: false,
-  terminal: false,
-});
-assertDelivery(classifyRelayDeliveryEvent({
-  status: 'rejected',
-  reason: 'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-}), {
-  outcome: 'failed',
-  code: 'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-  retryable: true,
-  fatal: false,
-  terminal: false,
-});
-assertDelivery(classifyRelayDeliveryEvent({
-  status: 'local-delivery-failed',
-  reason: 'ENTITY_INPUT_MUST_BE_ENCRYPTED',
-}), {
-  outcome: 'failed',
-  code: 'ENTITY_INPUT_MUST_BE_ENCRYPTED',
-  retryable: false,
-  fatal: true,
-  terminal: true,
-});
-
 const collectRuntimeSourceFiles = (dir: string): string[] =>
   readdirSync(dir).flatMap((entry) => {
     const fullPath = join(dir, entry);
@@ -251,8 +220,8 @@ for (const [path, markers] of [
     "return 'backpressured'",
     "return 'dropped'",
   ]],
-  ['core/node/network/relay/store.ts', [
-    'export const classifyRelayDeliveryEvent',
+  ['core/node/network/relay/router.ts', [
+    'deliveryAccepted(',
     'deliveryFailure({',
   ]],
   ['core/node/orchestrator/hub/hub-runtime-transport.ts', [
@@ -307,7 +276,6 @@ for (const [path, markers] of [
   ]],
   ['core/__tests__/network/relay/relay-store.test.ts', [
     'websocket send result classifier covers the complete server/client matrix',
-    'relay delivery events expose typed retry and fatal semantics',
   ]],
   ['core/__tests__/runtime/transport/runtime-outbox-readiness.test.ts', [
     'retires only the ready peer',

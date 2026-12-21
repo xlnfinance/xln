@@ -887,7 +887,9 @@ describe('relay-router gossip fanout', () => {
     }
 
     expect(sentBySocket.get(wsB)).toHaveLength(2);
-    expect(store.debugEvents.filter(event => event.event === 'delivery' && event.msgType === 'entity_inputs')).toHaveLength(1);
+    expect(store.debugEvents.filter(event => event.event === 'delivery')).toMatchObject([
+      { msgType: 'entity_inputs', status: 'delivered', delivery: { outcome: 'delivered', code: 'DELIVERY_ACCEPTED' } },
+    ]);
     expect(store.clients.has(RUNTIME_A)).toBe(true);
     expect(store.clients.has(RUNTIME_B)).toBe(true);
   });
