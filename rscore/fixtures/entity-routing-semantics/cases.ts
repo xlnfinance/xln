@@ -163,6 +163,11 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
 // A refused transfer leaves no trace: both engines reject this one transaction by the same reason.
 const WRONG_ID = `0x${'AB'.repeat(32)}`;
 const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
+  { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: PEER, receivingEntityId: PEER, tokenId: 1, amount: 1n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 0n } }, reason: 'AMOUNT_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_ZERO' },

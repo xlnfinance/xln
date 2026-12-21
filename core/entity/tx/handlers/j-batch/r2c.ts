@@ -24,7 +24,7 @@ import { QUOTE_EXPIRY_MS } from '../../../../types/finance/rebalance';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
-import { batchAddReserveToCollateral, initJBatch } from '../../../../jurisdiction/machine/batch';
+import { batchAddReserveToCollateral, initJBatch, reserveSpendIssue } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, formatAmount, shortId } from '../../../../support/logger';
 import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -110,21 +110,6 @@ const collectRebalanceFee = (
   return true;
 };
 
-const getR2CAdmissionIssue = (
-  receivingEntity: string,
-  counterpartyId: string,
-  tokenId: number,
-  amount: bigint,
-): string | null => {
-  if (amount <= 0n || !Number.isSafeInteger(tokenId) || tokenId <= 0) {
-    return '❌ Collateral deposit requires a positive amount and registered tokenId';
-  }
-  if (receivingEntity === counterpartyId) {
-    return '❌ Collateral deposit requires two distinct entities';
-  }
-  return null;
-};
-
 const validateLocalR2CAccount = (
   entityState: EntityState,
   counterpartyId: string,
@@ -192,15 +177,10 @@ export async function handleR2C(
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
 
-  // No batch can encode another spelling, so the transaction is rejected before it reaches one.
-  if (!isValidEntityId(receivingEntity) || !isValidEntityId(counterpartyId)) {
-    throw new MalformedEntityFrameInputError('r2c', 'RECEIVING_ENTITY_INVALID');
-  }
-  const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
-  if (admissionIssue) {
-    addMessage(newState, admissionIssue);
-    return { newState, outputs, jBatchQueued: false };
-  }
+  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
+  if (issue) throw new MalformedEntityFrameInputError('r2c', issue);
+  if (!isValidEntityId(counterpartyId)) throw new MalformedEntityFrameInputError('r2c', 'RECEIVING_ENTITY_INVALID');
+  if (receivingEntity === counterpartyId) throw new MalformedEntityFrameInputError('r2c', 'ACCOUNT_PARTIES_INVALID');
 
   // Validate: Do we have enough reserve?
   const reserveIssue = getReserveCandidateIssue(entityState, {

@@ -1041,6 +1041,10 @@ export const loadEntityStatesAtHeightFromStorage = async (options: {
     for (const entityId of await listStorageLiveEntityIds(db)) {
       states.set(entityId, await loadLiveEntityState(options.env, db, entityId));
     }
+    // Live rows can change across awaits. Never return a mix of materializations.
+    if ((await readStorageHead(db))?.latestMaterializedHeight !== targetHeight) {
+      throw new Error(`STORAGE_LIVE_HEIGHT_CHANGED:${targetHeight}`);
+    }
     return states;
   }
 

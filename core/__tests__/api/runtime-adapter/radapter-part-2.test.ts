@@ -678,22 +678,42 @@ test('storage-backed historical view pages support desc account and book cursors
   expect(second?.books.nextCursor).toBe(null);
 });
 
+const materializedHead = (height: number): StorageHead => ({
+  schemaVersion: STORAGE_SCHEMA_VERSION,
+  latestHeight: height,
+  latestMaterializedHeight: height,
+  latestSnapshotHeight: 0,
+  snapshotPeriodFrames: 256,
+  retainSnapshots: 3,
+  epochMaxBytes: 1,
+  accountMerkleRadix: 16,
+  epochReplayBytes: 0,
+  retainedWalBytes: 0,
+});
+
+test('live restore rejects a materialization change during entity enumeration', async () => {
+  const db = makeMemoryDb([[KEY_HEAD, encodeBuffer(materializedHead(1))]]);
+  const keys = db.keys;
+  if (!keys) throw new Error("TEST_DB_KEYS_MISSING");
+  db.keys = async function* (range) {
+    yield* keys(range);
+    const batch = db.batch();
+    batch.put(KEY_HEAD, encodeBuffer(materializedHead(2)));
+    await batch.write();
+  };
+  await expect(loadEntityStatesAtHeightFromStorage({
+    env: makeEnv(),
+    tryOpenDb: async () => true,
+    getRuntimeDb: () => db,
+    height: 1,
+  })).rejects.toThrow('STORAGE_LIVE_HEIGHT_CHANGED:1');
+});
+
 test('storage readers reject requested heights beyond the persisted head', async () => {
   const env = makeEnv();
   const replica = Array.from(env.state.eReplicas.values())[0]!;
   const account = replica.state.accounts.get(counterpartyId)!;
-  const head: StorageHead = {
-    schemaVersion: STORAGE_SCHEMA_VERSION,
-    latestHeight: env.state.height,
-    latestMaterializedHeight: env.state.height,
-    latestSnapshotHeight: 0,
-    snapshotPeriodFrames: 256,
-    retainSnapshots: 3,
-    epochMaxBytes: 1,
-    accountMerkleRadix: 16,
-    epochReplayBytes: 0,
-    retainedWalBytes: 0,
-  };
+  const head = materializedHead(env.state.height);
   const db = makeMemoryDb([
     [KEY_HEAD, encodeBuffer(head)],
     ...entityLayoutRows(replica),

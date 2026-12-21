@@ -1,11 +1,31 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  batchAddExternalTokenToReserve,
+  batchAddReserveToExternal,
+  batchAddReserveToReserve,
   createEmptyBatch,
   getDraftBatchReserveDelta,
   getOpenOutgoingDebtTotals,
+  initJBatch,
   simulateDraftBatchReserveAvailability,
 } from '../../../jurisdiction/machine/batch';
+
+test('direct reserve builders reject invalid transfers before changing the draft', () => {
+  const state = initJBatch();
+  const entity = '0x' + '11'.repeat(32);
+  const zero = '0x' + '00'.repeat(32);
+  expect(() => batchAddReserveToReserve(state, zero, 1, 1n)).toThrow('RECEIVING_ENTITY_ZERO');
+  for (const add of [batchAddReserveToReserve, batchAddReserveToExternal]) {
+    expect(() => add(state, entity, 1, 0n)).toThrow('TOKEN_OR_AMOUNT_INVALID');
+    expect(() => add(state, entity, 0, 1n)).toThrow('TOKEN_OR_AMOUNT_INVALID');
+    expect(() => add(state, entity, 1, 1n << 256n)).toThrow('TOKEN_OR_AMOUNT_INVALID');
+    expect(() => add(state, '0x33', 1, 1n)).toThrow('RECEIVING_ENTITY_INVALID');
+  }
+  const nft = '0x' + '22'.repeat(20);
+  expect(() => batchAddExternalTokenToReserve(state, entity, nft, 2n, 1)).toThrow('ERC721_AMOUNT_NOT_ONE');
+  expect(state).toEqual(initJBatch());
+});
 
 test('locked CONTROL can return only to the treasury in address or bytes32 form', () => {
   const issuer = '0x' + '12'.repeat(32);

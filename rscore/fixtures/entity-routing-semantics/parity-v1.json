@@ -224,6 +224,77 @@
   ],
   "refusals": [
     {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "toEntityId": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "receivingEntity": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "tokenId": 0
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "counterpartyId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "ACCOUNT_PARTIES_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "counterpartyId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "receivingEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 1
+        },
+        "type": "e2r"
+      }
+    },
+    {
       "reason": "RECEIVING_ENTITY_INVALID",
       "tx": {
         "data": {

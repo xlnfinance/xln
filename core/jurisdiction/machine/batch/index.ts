@@ -11,8 +11,7 @@
  * - Failed batches are retried (with exponential backoff)
  */
 import { isValidEntityId, toEntityId } from '../../../protocol/identity';
-
-
+import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { ethers } from 'ethers';
 import { compareEntityIds } from '../../../entity/id';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
@@ -722,20 +721,26 @@ export function batchAddSettlement(
 }
 
 /** Why no batch can hold this reserve spend; the Rust engine names the same reasons. */
-export const reserveSpendIssue = (receivingEntity: string, amount: bigint): string | null => {
-  if (amount <= 0n) return 'TOKEN_OR_AMOUNT_INVALID';
+export const reserveSpendIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null => {
+  if (!Number.isSafeInteger(tokenId) || tokenId <= 0 || amount <= 0n || amount > UINT256_MAX) {
+    return 'TOKEN_OR_AMOUNT_INVALID';
+  }
   return isValidEntityId(receivingEntity) ? null : 'RECEIVING_ENTITY_INVALID';
 };
 
 /** The Depository also refuses an R2R to Entity 0, which can never spend what it receives. */
-export const reserveToReserveIssue = (receivingEntity: string, amount: bigint): string | null =>
-  reserveSpendIssue(receivingEntity, amount) ??
+export const reserveToReserveIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null =>
+  reserveSpendIssue(receivingEntity, tokenId, amount) ??
   (BigInt(receivingEntity) === 0n ? 'RECEIVING_ENTITY_ZERO' : null);
 
 /** Depository `TypeERC721`: one NFT moves as exactly 1, in both directions. */
 const ERC721_TOKEN_TYPE = 1;
-export const externalTokenToReserveIssue = (tokenType: number, amount: bigint): string | null =>
-  tokenType === ERC721_TOKEN_TYPE && amount !== 1n ? 'ERC721_AMOUNT_NOT_ONE' : null;
+export const externalTokenToReserveIssue = (tokenType: number, amount: bigint, externalTokenId: bigint): string | null => {
+  if (amount <= 0n || amount > UINT256_MAX) return 'AMOUNT_INVALID';
+  if (!Number.isInteger(tokenType) || tokenType < 0 || tokenType > 255) return `E2R_TOKEN_INVALID:${tokenType}`;
+  if (externalTokenId < 0n || externalTokenId > UINT256_MAX) return 'E2R_TOKEN_INVALID';
+  return tokenType === ERC721_TOKEN_TYPE && amount !== 1n ? 'ERC721_AMOUNT_NOT_ONE' : null;
+};
 
 /**
  * Add reserve → reserve transfer to batch
@@ -746,7 +751,8 @@ export function batchAddReserveToReserve(
   tokenId: number,
   amount: bigint,
 ): void {
-  // Block if batch has pending broadcast
+  const issue = reserveToReserveIssue(receivingEntity, tokenId, amount);
+  if (issue) throw new Error(`R2R_${issue}`);
   assertBatchNotPending(jBatchState, 'R2R');
   requireBatchRoom(jBatchState.batch, 'reserveToReserve');
 
@@ -777,6 +783,8 @@ export function batchAddExternalTokenToReserve(
   externalTokenId: bigint = 0n,
   internalTokenId: number = 0,
 ): void {
+  const issue = externalTokenToReserveIssue(tokenType, amount, externalTokenId);
+  if (issue) throw new Error(`E2R_${issue}`);
   assertBatchNotPending(jBatchState, 'E2R');
   requireBatchRoom(jBatchState.batch, 'externalTokenToReserve');
 
@@ -808,6 +816,8 @@ export function batchAddReserveToExternal(
   tokenId: number,
   amount: bigint,
 ): void {
+  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
+  if (issue) throw new Error(`R2E_${issue}`);
   assertBatchNotPending(jBatchState, 'R2E');
   requireBatchRoom(jBatchState.batch, 'reserveToExternalToken');
 

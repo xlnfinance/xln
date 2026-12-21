@@ -30,7 +30,7 @@ export async function handleR2R(
   const { toEntityId, tokenId, amount } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
-  const issue = reserveToReserveIssue(toEntityId, amount);
+  const issue = reserveToReserveIssue(toEntityId, tokenId, amount);
   if (issue) throw new MalformedEntityFrameInputError('r2r', issue);
 
   // Validate: Do we have enough reserve?

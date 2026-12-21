@@ -22,7 +22,7 @@ export async function handleR2E(
   const { receivingEntity, tokenId, amount } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
-  const issue = reserveSpendIssue(receivingEntity, amount);
+  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
   if (issue) throw new MalformedEntityFrameInputError('r2e', issue);
 
   const reserveIssue = getReserveCandidateIssue(entityState, {

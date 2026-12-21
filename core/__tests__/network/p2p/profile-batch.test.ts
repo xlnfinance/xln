@@ -124,6 +124,28 @@ test('relay sequence pages cannot skip profiles beyond one batch', async () => {
   expect(new Set([...first.profiles, ...second.profiles].map(item => item.entityId)).size).toBe(count);
 });
 
+test('an invalid profile page fails only the matching request and keeps its cursor', async () => {
+  const p2p = new RuntimeP2P({
+    env: createEmptyEnv('gossip-page-error'),
+    runtimeId: `0x${'12'.repeat(20)}`,
+    onEntityInputs: () => {},
+    onGossipProfiles: () => {},
+  });
+  const client = { gossipCursor: 42 };
+  const replies: boolean[] = [];
+  const internals = p2p as unknown as {
+    profilePageRequests: Map<string, { client: object; resolve: (ok: boolean) => void }>;
+    handleGossipResponse: (from: string, data: unknown, client: object, id: string) => Promise<void>;
+  };
+  internals.profilePageRequests.set('page', { client, resolve: ok => replies.push(ok) });
+  const invalid = { profiles: [], jurisdictions: [], cursor: -1 };
+  await internals.handleGossipResponse('other', invalid, {}, 'page');
+  expect(replies).toEqual([]);
+  await internals.handleGossipResponse('relay', invalid, client, 'page');
+  expect(replies).toEqual([false]);
+  expect(client.gossipCursor).toBe(42);
+});
+
 test('a full gossip response rewinds the relay-session cursor before continuing pagination', async () => {
   const p2p = new RuntimeP2P({
     env: createEmptyEnv('gossip-cursor-rewind'),
@@ -134,21 +156,19 @@ test('a full gossip response rewinds the relay-session cursor before continuing 
   const client = { gossipCursor: 5_000 };
   let incrementalRequests = 0;
   const internals = p2p as unknown as {
-    handleGossipResponse: (from: string, payload: unknown, client: { gossipCursor: number }) => void;
+    handleGossipResponse: (from: string, payload: unknown, client: { gossipCursor: number }) => Promise<void>;
     requestSeedGossip: (mode: 'incremental' | 'full') => void;
   };
   internals.requestSeedGossip = mode => {
     if (mode === 'incremental') incrementalRequests += 1;
   };
 
-  internals.handleGossipResponse('relay', {
+  await internals.handleGossipResponse('relay', {
     profiles: [],
     jurisdictions: [],
     cursor: 41,
     hasMore: true,
   }, client);
-  await Promise.resolve();
-
   expect(client.gossipCursor).toBe(41);
   expect(incrementalRequests).toBe(1);
 });
