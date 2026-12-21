@@ -273,17 +273,26 @@ export const hydrateEntityStateFromStorage = (options: {
   };
 };
 
-/** Reassemble every Entity of one complete checkpoint from its typed docs. */
-export const hydrateEntityStatesFromDocs = (docs: readonly StorageDoc[]): EntityState[] => {
-  const owners = new Map<string, Parameters<typeof hydrateEntityStateFromStorage>[0]>();
+type EntityDocs = Parameters<typeof hydrateEntityStateFromStorage>[0];
+
+/** Group one complete checkpoint by owner. A child without its Entity is corruption, never a row to skip. */
+export const groupDocsByEntity = (docs: readonly StorageDoc[]): EntityDocs[] => {
+  const owners = new Map<string, EntityDocs>();
   for (const doc of docs) {
     if (doc.family === 'entity') owners.set(doc.entityId, { core: doc.value, accounts: new Map(), books: new Map() });
   }
   for (const doc of docs) {
-    if (doc.family === 'account') owners.get(doc.entityId)?.accounts.set(doc.counterpartyId, doc.value);
-    if (doc.family === 'book') owners.get(doc.entityId)?.books.set(doc.pairId, doc.value);
+    if (doc.family === 'entity') continue;
+    const owner = owners.get(doc.entityId);
+    if (!owner) throw new Error(`STORAGE_CHECKPOINT_ENTITY_DOC_MISSING:${doc.family}:${doc.entityId}`);
+    if (doc.family === 'account') owner.accounts.set(doc.counterpartyId, doc.value);
+    else owner.books.set(doc.pairId, doc.value);
   }
-  return Array.from(owners.values(), hydrateEntityStateFromStorage);
+  return [...owners.values()];
 };
+
+/** Reassemble every Entity of one complete checkpoint from its typed docs. */
+export const hydrateEntityStatesFromDocs = (docs: readonly StorageDoc[]): EntityState[] =>
+  groupDocsByEntity(docs).map(hydrateEntityStateFromStorage);
 
 export type { BookState };

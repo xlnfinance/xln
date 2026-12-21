@@ -23,6 +23,7 @@ import {
 } from '../../../node/storage/keys';
 import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
 import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity/live';
+import { hydrateEntityStatesFromDocs } from '../../../node/storage/read/hydration';
 import {
   MAX_ENTITY_STORAGE_VALUE_BYTES,
   prepareEntityStorageLayout,
@@ -188,6 +189,16 @@ test('a snapshot takes the Runtime machine and replica metadata from its source,
   const copied = [...target.rows].filter(([key]) =>
     [KEY_SNAPSHOT_GRAPH, KEY_SNAPSHOT_REPLICA_META].includes(Number.parseInt(key.slice(0, 2), 16)));
   expect(copied.map(([, value]) => value.toString())).toEqual(['source', 'source']);
+});
+
+test('a checkpoint Account or book without its Entity is refused, not dropped', () => {
+  for (const orphan of [
+    { family: 'account', entityId, counterpartyId, value: {} },
+    { family: 'book', entityId, pairId: '1/2', value: {} },
+  ]) {
+    expect(() => hydrateEntityStatesFromDocs([orphan as never]))
+      .toThrow(`STORAGE_CHECKPOINT_ENTITY_DOC_MISSING:${orphan.family}:${entityId}`);
+  }
 });
 
 test('growing crontab hooks persist as bounded dirty Patricia rows', async () => {

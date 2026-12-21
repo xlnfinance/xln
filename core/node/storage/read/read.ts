@@ -16,6 +16,7 @@ import {
 import { readRequiredRaw, iterateKeys, readValidatedOrNull } from '../database/level';
 import { listSnapshotHeights } from '../database/lifecycle';
 import { compareAscii } from '../../../support/collections/sorted-map-index';
+import { groupDocsByEntity } from './hydration';
 import { hydrateEntityStateFromStorage } from './projections';
 import { requireStorageDbOpen } from '../commit/availability';
 import {
@@ -761,44 +762,6 @@ const loadSnapshotDocsAtHeight = async (
   return docs;
 };
 
-const hydrateEntityStatesFromDocs = async (
-  env: RuntimeReplica,
-  db: RuntimeDbLike,
-  docs: Map<string, StorageDoc>,
-  snapshotHeight?: number,
-): Promise<Map<string, EntityState>> => {
-  const cores = new Map<string, StorageEntityCoreDoc>();
-  const accounts = new Map<string, Map<string, StorageAccountDoc>>();
-  const books = new Map<string, Map<string, BookState>>();
-  for (const doc of docs.values()) {
-    const entityId = toEntityId(doc.entityId);
-    if (doc.family === 'entity') {
-      cores.set(entityId, doc.value);
-    } else if (doc.family === 'account') {
-      const entityAccounts = accounts.get(entityId) ?? new Map<string, StorageAccountDoc>();
-      entityAccounts.set(toEntityId(doc.counterpartyId), doc.value);
-      accounts.set(entityId, entityAccounts);
-    } else {
-      const entityBooks = books.get(entityId) ?? new Map<string, BookState>();
-      entityBooks.set(doc.pairId, doc.value);
-      books.set(entityId, entityBooks);
-    }
-  }
-
-  const states = new Map<string, EntityState>();
-  for (const [entityId, core] of Array.from(cores.entries()).sort(([left], [right]) => compareAscii(left, right))) {
-    states.set(entityId, await hydrateEntityWithCertifiedBoardNodes(
-      env,
-      db,
-      core,
-      accounts.get(entityId) ?? new Map(),
-      books.get(entityId) ?? new Map(),
-      snapshotHeight,
-    ));
-  }
-  return states;
-};
-
 const loadEntityCoreDocAtHeight = async (
   db: RuntimeDbLike,
   entityId: string,
@@ -1289,6 +1252,12 @@ export const loadEntityStatesAtHeightFromStorage = async (options: {
     'entity-states',
   );
   const docs = await loadSnapshotDocsAtHeight(db, targetHeight);
-  return hydrateEntityStatesFromDocs(options.env, db, docs, targetHeight);
+  const states = new Map<string, EntityState>();
+  for (const { core, accounts, books } of groupDocsByEntity([...docs.values()])) {
+    states.set(core.entityId, await hydrateEntityWithCertifiedBoardNodes(
+      options.env, db, core, accounts, books, targetHeight,
+    ));
+  }
+  return states;
 };
 import { Buffer } from '../../../support/platform-crypto';
