@@ -11,10 +11,7 @@ use std::time::{Duration, Instant};
 use rusty_leveldb::{DB, LdbIterator, Options, WriteBatch};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
-use super::bounded::{
-    logical_length, physical_keys_for_length, physical_keys_for_value, physical_rows,
-    previous_physical_keys,
-};
+use super::bounded::{logical_length, physical_keys_for_length, physical_rows};
 use super::codec::{
     decode_head, encode_checkpoint, encode_head, output_digest, validate_storage_row,
 };
@@ -378,14 +375,16 @@ impl NativeRuntimeStore {
         if prepared.materialized_state && self.runtime_machine_keys.is_none() {
             self.runtime_machine_keys = Some(runtime_machine_keys(&mut self.database)?);
         }
+        let full = (prepared.frame.checkpoint.as_ref()).map(|checkpoint| checkpoint.full);
+        if prepared.materialized_state
+            && full == Some(false)
+            && self.checkpoint_path_nodes.is_none()
+        {
+            self.checkpoint_path_nodes = Some(self.path_node_rows()?.into_iter().collect());
+        }
         let batch_started = profile.then(Instant::now);
         let mut batch = WriteBatch::default();
-        if prepared
-            .frame
-            .checkpoint
-            .as_ref()
-            .is_some_and(|checkpoint| checkpoint.full)
-        {
+        if full == Some(true) {
             for key in self.path_node_keys()? {
                 batch.delete(&key);
             }
@@ -417,12 +416,12 @@ impl NativeRuntimeStore {
                     .as_ref()
                     .expect("loaded for a materialized checkpoint"),
             )?;
+            let prior = self.checkpoint_path_nodes.as_ref();
             put_checkpoint_rows(
-                &mut self.database,
                 &mut batch,
                 prepared.frame.height,
                 checkpoint,
-                self.checkpoint_path_nodes.as_ref(),
+                prior.filter(|_| !checkpoint.full),
             )?;
             Some(next)
         } else {
@@ -678,25 +677,18 @@ fn put_frame_rows(
     Ok((planned.index, output_bytes as u64))
 }
 
+/// `prior` is the checkpoint that an incremental one changes. A full one has already deleted it.
 fn put_checkpoint_rows(
-    database: &mut DB,
     batch: &mut WriteBatch,
     height: u64,
     checkpoint: &super::types::CheckpointGraph,
     prior: Option<&BTreeMap<Vec<u8>, Vec<u8>>>,
 ) -> Result<(), NativeStorageError> {
     for PathNodeChange { key, value } in &checkpoint.node_changes {
-        let previous_keys = if checkpoint.full {
-            Vec::new()
-        } else if let Some(prior) = prior {
-            prior.get(key.as_bytes()).map_or(Ok(Vec::new()), |value| {
-                physical_keys_for_value(key.as_bytes(), value)
-            })?
-        } else {
-            previous_physical_keys(database, key.as_bytes())?
-        };
-        for physical_key in previous_keys {
-            batch.delete(&physical_key);
+        if let Some(previous) = prior.and_then(|prior| prior.get(key.as_bytes())) {
+            for physical_key in physical_keys_for_length(key.as_bytes(), previous.len())? {
+                batch.delete(&physical_key);
+            }
         }
         if let Some(value) = value {
             for (physical_key, physical_value) in physical_rows(key.as_bytes(), value)? {

@@ -13,7 +13,7 @@ use super::entity_context::{
     EntityContextPayloadRow, EntityContextPayloadRows, entity_context_height_prefix,
     frame_entity_context_refs, parse_entity_context_payload_key,
 };
-use super::frame::validate_runtime_frame;
+use super::frame::{ValidatedRuntimeFrame, validate_runtime_frame};
 use super::keys::{
     KEY_NATIVE_CHECKPOINT, PATH_KEY_TAGS, frame_key, runtime_machine_leaf_prefix, valid_path_key,
 };
@@ -34,9 +34,6 @@ impl NativeRuntimeStore {
         height: u64,
     ) -> Result<RecoveredWalFrame, NativeStorageError> {
         self.ensure_healthy()?;
-        if height == 0 || height > self.head.latest_height {
-            return Err(NativeStorageError::NotDurable(height));
-        }
         self.recover_frame(height)
     }
 
@@ -51,14 +48,7 @@ impl NativeRuntimeStore {
         if height == 0 {
             return Ok(None);
         }
-        let bytes = self.required(&frame_key(height))?;
-        let frame = validate_runtime_frame(&bytes)?;
-        if frame.height != height {
-            return Err(NativeStorageError::FrameHeight {
-                key: height,
-                frame: frame.height,
-            });
-        }
+        let (_, frame) = self.validated_frame(height)?;
         let outputs = self.read_outputs(frame.output_count, &frame.output_digest, height)?;
         Ok(Some(DurableRuntimeFrame {
             timestamp: frame.timestamp,
@@ -145,18 +135,30 @@ impl NativeRuntimeStore {
         }))
     }
 
+    /// One durable frame whose bytes agree with their key.
+    fn validated_frame(
+        &mut self,
+        height: u64,
+    ) -> Result<(Vec<u8>, ValidatedRuntimeFrame), NativeStorageError> {
+        if height == 0 || height > self.head.latest_height {
+            return Err(NativeStorageError::NotDurable(height));
+        }
+        let bytes = self.required(&frame_key(height))?;
+        let frame = validate_runtime_frame(&bytes)?;
+        if frame.height != height {
+            return Err(NativeStorageError::FrameHeight {
+                key: height,
+                frame: frame.height,
+            });
+        }
+        Ok((bytes, frame))
+    }
+
     pub(super) fn recover_frame(
         &mut self,
         height: u64,
     ) -> Result<RecoveredWalFrame, NativeStorageError> {
-        let frame_bytes = self.required(&frame_key(height))?;
-        let validated = validate_runtime_frame(&frame_bytes)?;
-        if validated.height != height {
-            return Err(NativeStorageError::FrameHeight {
-                key: height,
-                frame: validated.height,
-            });
-        }
+        let (frame_bytes, validated) = self.validated_frame(height)?;
         let outputs =
             self.read_outputs(validated.output_count, &validated.output_digest, height)?;
         let entity_contexts = self.read_entity_contexts(height)?;
@@ -177,17 +179,7 @@ impl NativeRuntimeStore {
         &mut self,
         height: u64,
     ) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-        if height == 0 || height > self.head.latest_height {
-            return Err(NativeStorageError::NotDurable(height));
-        }
-        let frame = self.required(&frame_key(height))?;
-        let validated = validate_runtime_frame(&frame)?;
-        if validated.height != height {
-            return Err(NativeStorageError::FrameHeight {
-                key: height,
-                frame: validated.height,
-            });
-        }
+        let (_, validated) = self.validated_frame(height)?;
         self.read_outputs(validated.output_count, &validated.output_digest, height)
     }
 
@@ -261,17 +253,9 @@ impl NativeRuntimeStore {
     }
 
     pub(super) fn path_node_keys(&mut self) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-        let logical = self
-            .path_node_rows()?
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect::<Vec<_>>();
         let mut physical = Vec::new();
-        for key in logical {
-            physical.extend(super::bounded::previous_physical_keys(
-                &mut self.database,
-                &key,
-            )?);
+        for (key, value) in self.path_node_rows()? {
+            physical.extend(super::bounded::physical_keys_for_length(&key, value.len())?);
         }
         Ok(physical)
     }

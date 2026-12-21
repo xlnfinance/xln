@@ -403,42 +403,31 @@ fn validate_replica_graph(
     let manifest_row = required_row(replica_id, rows, manifest_path)?;
     let manifest = decode_manifest(replica_id, &manifest_row.value)?;
     let mut consumed = BTreeSet::from([manifest_path]);
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.profile_pages,
-        EntityContextPayloadKind::GossipProfileDigests,
-        EntityContextPayloadKind::GossipProfile,
-        "gossipProfile",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.peer_assertion_pages,
-        EntityContextPayloadKind::PeerAssertionDigests,
-        EntityContextPayloadKind::PeerAssertions,
-        "peerAssertions",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.htlc_entry_pages,
-        EntityContextPayloadKind::HtlcEntryDigests,
-        EntityContextPayloadKind::HtlcEntry,
-        "htlcEntry",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.htlc_originated_pages,
-        EntityContextPayloadKind::HtlcOriginatedDigests,
-        EntityContextPayloadKind::HtlcOriginated,
-        "htlcOriginated",
-    )?;
+    use EntityContextPayloadKind as Kind;
+    for (pages, page_kind, leaf_kind) in [
+        (
+            &manifest.profile_pages,
+            Kind::GossipProfileDigests,
+            Kind::GossipProfile,
+        ),
+        (
+            &manifest.peer_assertion_pages,
+            Kind::PeerAssertionDigests,
+            Kind::PeerAssertions,
+        ),
+        (
+            &manifest.htlc_entry_pages,
+            Kind::HtlcEntryDigests,
+            Kind::HtlcEntry,
+        ),
+        (
+            &manifest.htlc_originated_pages,
+            Kind::HtlcOriginatedDigests,
+            Kind::HtlcOriginated,
+        ),
+    ] {
+        validate_paged_rows(replica_id, rows, &mut consumed, pages, page_kind, leaf_kind)?;
+    }
     if let Some(path) = rows.keys().find(|path| !consumed.contains(path)) {
         return Err(EntityContextPayloadError::Orphan {
             replica: replica_id.to_owned(),
@@ -449,7 +438,6 @@ fn validate_replica_graph(
     Ok(manifest_row.digest)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_paged_rows(
     replica_id: &str,
     rows: &BTreeMap<RowPath, ValidatedRow>,
@@ -457,7 +445,6 @@ fn validate_paged_rows(
     page_digests: &[EntityContextPayloadDigest],
     page_kind: EntityContextPayloadKind,
     leaf_kind: EntityContextPayloadKind,
-    child_kind: &'static str,
 ) -> Result<(), EntityContextPayloadError> {
     let mut leaf_index = 0_u32;
     for (page_index, expected_page_digest) in page_digests.iter().enumerate() {
@@ -470,7 +457,7 @@ fn validate_paged_rows(
         let page = required_row(replica_id, rows, page_path)?;
         require_digest(replica_id, page_path, &page.digest, expected_page_digest)?;
         consumed.insert(page_path);
-        let child_digests = decode_digest_page(&page.value, child_kind)?;
+        let child_digests = decode_digest_page(&page.value, leaf_kind.label())?;
         let is_last = usize::try_from(page_index)
             .ok()
             .is_some_and(|value| value + 1 == page_digests.len());
@@ -644,15 +631,15 @@ fn validate_leaf(
     value: &Value,
     kind: EntityContextPayloadKind,
 ) -> Result<(), EntityContextPayloadError> {
-    let (payload_field, label) = match kind {
-        EntityContextPayloadKind::GossipProfile => ("profile", "gossipProfile"),
-        EntityContextPayloadKind::HtlcEntry => ("entry", "htlcEntry"),
-        EntityContextPayloadKind::HtlcOriginated => ("originated", "htlcOriginated"),
-        EntityContextPayloadKind::PeerAssertions => ("assertions", "peerAssertions"),
+    let payload_field = match kind {
+        EntityContextPayloadKind::GossipProfile => "profile",
+        EntityContextPayloadKind::HtlcEntry => "entry",
+        EntityContextPayloadKind::HtlcOriginated => "originated",
+        EntityContextPayloadKind::PeerAssertions => "assertions",
         _ => return Err(EntityContextPayloadError::Value("leaf.kind")),
     };
     let object = exact_object(value, &["kind", "version", payload_field], "leaf")?;
-    require_text(object, "kind", "leaf.kind", Some(label))?;
+    require_text(object, "kind", "leaf.kind", Some(kind.label()))?;
     require_version(object, "leaf.version", 2)?;
     let payload = required(object, payload_field, "leaf.payload")?;
     if kind == EntityContextPayloadKind::PeerAssertions {

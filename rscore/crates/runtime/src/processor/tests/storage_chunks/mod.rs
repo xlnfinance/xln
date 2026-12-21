@@ -3,7 +3,7 @@ use xln_rscore_protocol::CanonicalValue;
 
 use crate::storage::native::{
     MAX_PHYSICAL_VALUE_BYTES, PathNodeChange, PathNodeKey, logical_length, owner_manifest,
-    physical_keys_for_value, physical_rows, validate_checkpoint_rows,
+    physical_keys_for_length, physical_rows, validate_checkpoint_rows,
 };
 
 #[test]
@@ -90,7 +90,7 @@ fn resident_logical_value_derives_the_same_physical_keys_as_encoding() {
             .into_iter()
             .map(|(key, _)| key)
             .collect::<Vec<_>>();
-        let mut resident = physical_keys_for_value(&owner, &value).expect("resident keys");
+        let mut resident = physical_keys_for_length(&owner, value.len()).expect("resident keys");
         encoded.sort();
         resident.sort();
         assert_eq!(resident, encoded);
@@ -113,7 +113,7 @@ fn context_and_machine_rows_under_ten_kilobytes_stay_one_exact_row() {
                 vec![(owner.clone(), value.clone())],
             );
             assert_eq!(
-                physical_keys_for_value(&owner, &value).expect("keys"),
+                physical_keys_for_length(&owner, value.len()).expect("keys"),
                 vec![owner.clone()]
             );
         }

@@ -87,42 +87,9 @@ pub(crate) fn physical_rows(
     Ok(rows)
 }
 
-pub(super) fn previous_physical_keys(
-    database: &mut DB,
-    owner_key: &[u8],
-) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-    let Some(owner_value) = database.get(owner_key).map(|value| value.to_vec()) else {
-        return Ok(Vec::new());
-    };
-    let mut keys = Vec::new();
-    if let Some(manifest) = owner_manifest(owner_key, &owner_value)? {
-        for index in 0..manifest.chunk_count {
-            let key = chunk_key(owner_key, index)?;
-            if database.get(&key).is_none() {
-                return Err(NativeStorageError::BoundedValue(format!(
-                    "CHUNK_MISSING:{index}",
-                )));
-            }
-            keys.push(key);
-        }
-    }
-    keys.push(owner_key.to_vec());
-    Ok(keys)
-}
-
-/// Derive the exact physical keys from the already-verified logical value in
-/// the resident checkpoint cache. The hot checkpoint path must not re-read
-/// every owner row (and every chunk) from LevelDB before overwriting it.
-pub(crate) fn physical_keys_for_value(
-    owner_key: &[u8],
-    encoded: &[u8],
-) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-    physical_keys_for_length(owner_key, encoded.len())
-}
-
-/// Same derivation from the logical byte length alone, for RAM mirrors that
-/// keep only the length of each durable value.
-pub(super) fn physical_keys_for_length(
+/// The exact physical keys of a value with this logical byte length. The hot checkpoint path
+/// must not re-read every owner row and chunk from LevelDB before overwriting it.
+pub(crate) fn physical_keys_for_length(
     owner_key: &[u8],
     logical_length: usize,
 ) -> Result<Vec<Vec<u8>>, NativeStorageError> {

@@ -22,7 +22,7 @@ pub(crate) use bounded::collapse_owner;
 #[cfg(test)]
 pub(crate) use bounded::{
     CHUNK_PAYLOAD_BYTES, MAX_PHYSICAL_VALUE_BYTES, chunk_key, logical_length, owner_manifest,
-    physical_keys_for_value, physical_rows,
+    physical_keys_for_length, physical_rows,
 };
 #[cfg(test)]
 pub(crate) use codec::validate_checkpoint_rows;
