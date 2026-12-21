@@ -13,10 +13,13 @@ import {
   KEY_LIVE_ENTITY_BRANCH,
   KEY_LIVE_ENTITY_FIELD,
   KEY_LIVE_ENTITY_LEAF,
+  KEY_LIVE_REPLICA_META,
   KEY_SNAPSHOT_GRAPH,
+  KEY_SNAPSHOT_REPLICA_META,
   STORAGE_SCHEMA_VERSION,
   keyLiveEntity,
   keyLiveEntityField,
+  keyRuntimeMachineLeaf,
 } from '../../../node/storage/keys';
 import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
 import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity/live';
@@ -167,6 +170,24 @@ test('Entity snapshot copies and relinks its graph without live rows', async () 
     Number.parseInt(key.slice(0, 2), 16) === KEY_SNAPSHOT_GRAPH);
   expect(await inspectSnapshotGraphRows(snapshot, 1)).toBe(graphKeys.length);
   expect(created.docCount).toBe(graphKeys.length + 1);
+});
+
+test('a snapshot takes the Runtime machine and replica metadata from its source, not from its target', async () => {
+  const source = new MemoryRuntimeDb();
+  const target = new MemoryRuntimeDb();
+  const metaKey = Buffer.concat([Buffer.from([KEY_LIVE_REPLICA_META]), Buffer.alloc(64, 1)]);
+  const machineKey = keyRuntimeMachineLeaf(Buffer.from([1]));
+  for (const [db, value] of [[source, 'source'], [target, 'stale']] as const) {
+    const batch = db.batch();
+    for (const key of [metaKey, machineKey]) batch.put(key, Buffer.from(value));
+    if (db === target) batch.put(KEY_HEAD, encodeBuffer(head()));
+    await batch.write();
+  }
+
+  await createSnapshot(source, target, 1, 1_000);
+  const copied = [...target.rows].filter(([key]) =>
+    [KEY_SNAPSHOT_GRAPH, KEY_SNAPSHOT_REPLICA_META].includes(Number.parseInt(key.slice(0, 2), 16)));
+  expect(copied.map(([, value]) => value.toString())).toEqual(['source', 'source']);
 });
 
 test('growing crontab hooks persist as bounded dirty Patricia rows', async () => {

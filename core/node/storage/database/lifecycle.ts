@@ -352,16 +352,16 @@ export const createSnapshot = async (
   // verbatim under the same live keys, so pruneSnapshot's height prefix owns
   // every one of them.
   const runtimeMachine = await copyKeys(
+    sourceDb,
     targetDb,
-    targetDb,
-    iterateRuntimeMachineGraphPhysicalKeys(targetDb),
+    iterateRuntimeMachineGraphPhysicalKeys(sourceDb),
     key => keySnapshotGraph(height, key),
     async () => onPersistenceBoundary?.('after-snapshot-body-batch'),
   );
   written += runtimeMachine.count;
   bytes += runtimeMachine.bytes;
   const replicaMetas = await copyKeyRange(
-    targetDb,
+    sourceDb,
     targetDb,
     { prefix: Buffer.from([KEY_LIVE_REPLICA_META]) },
     (key) => Buffer.concat([
