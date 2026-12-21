@@ -22,10 +22,8 @@ mod entity_graph;
 mod entity_snapshot;
 #[path = "entity/entity_tree.rs"]
 mod entity_tree;
-mod model;
 #[path = "native/source.rs"]
 mod native_source;
-mod orchestrator;
 #[path = "orderbook/orderbook_accounts.rs"]
 mod orderbook_accounts;
 #[path = "orderbook/orderbook_graph.rs"]
@@ -34,28 +32,8 @@ mod orderbook_graph;
 mod orderbook_metadata;
 #[path = "native/path_checkpoint.rs"]
 mod path_checkpoint;
-mod source;
-mod verification;
 mod wal_input;
 
-pub use model::{
-    DurableRuntimeIdentity, ExactRuntimeCheckpoint, ExactRuntimeWalFrame, RestoreBoundary,
-    RestoreCommitments, RestoreDigest, RestoreHead,
-};
-pub use native_source::{
-    NativeConcreteRestoreSources, NativeRestoreSourceError, concrete_wal_source_from_native,
-    load_native_restore_sources,
-};
-pub use orchestrator::{
-    ExactRestoreError, ExactRestoreTarget, RestoreStage, restore_exact_runtime,
-};
-pub use source::{
-    LevelDbRuntimeInput, RestoreSourceError, RuntimeRestoreHeights, load_exact_leveldb_wal_tail,
-    read_runtime_restore_heights,
-};
-
-#[cfg(test)]
-mod tests;
 pub use account_checkpoint::decode_account_rows;
 pub use account_value::AccountWireRestoreError;
 pub use certified_board_registry::{
@@ -80,6 +58,10 @@ pub use entity_frame_head::{EntityFrameHeadRestoreError, decode_certified_entity
 pub use entity_graph::{EntityGraphRestoreError, HydratedEntityGraph, hydrate_entity_graph};
 pub(crate) use entity_graph::{entity_projection_metadata, validate_entity_chunks};
 pub use entity_snapshot::{EntitySnapshotRestoreError, entity_snapshot_from_graph};
+pub use native_source::{
+    NativeConcreteRestoreSources, NativeRestoreSourceError, concrete_wal_source_from_native,
+    load_native_restore_sources,
+};
 pub use orderbook_accounts::{RestoredOrderbookAccounts, restore_orderbook_accounts};
 pub use orderbook_graph::{HydratedOrderbook, OrderbookGraphRestoreError, hydrate_orderbook_graph};
 pub(crate) use path_checkpoint::checkpoint_protocol_fingerprint;
