@@ -183,6 +183,16 @@ export const assertValidatorJHistoryMatchesCertifiedAnchor = (
   history: ValidatorJHistory | undefined,
 ): void => assertValidatorJHistoryMatchesAnchor(getEntityCertifiedJAnchor(state), history);
 
+/** Every local replica keeps certified history, and validator history that starts from it. */
+export const assertReplicaJHistories = (
+  replicas: Iterable<{ state: EntityState; jHistory?: ValidatorJHistory }>,
+): void => {
+  for (const { state, jHistory } of replicas) {
+    assertCertifiedJHistoryIntegrity(state);
+    assertValidatorJHistoryMatchesCertifiedAnchor(state, jHistory);
+  }
+};
+
 /** Full persisted-history check. Hot-path recording only needs the O(1) checks above. */
 export const assertValidatorJHistoryIntegrity = (
   state: EntityState,

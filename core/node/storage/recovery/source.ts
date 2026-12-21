@@ -1,4 +1,3 @@
-import { assertCertifiedJHistoryIntegrity } from '../../../jurisdiction/machine/local-history';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
@@ -99,9 +98,6 @@ export const resolvePersistedRestoreSource = async (
     getRuntimeDb: deps.getRuntimeWalDb,
     height: targetHeight,
   });
-  for (const state of restoredStates.values()) {
-    assertCertifiedJHistoryIntegrity(state);
-  }
   return {
     persistedHandles,
     latestHeight,

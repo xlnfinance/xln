@@ -220,12 +220,6 @@ const buildDurableJReplicaSnapshot = (jr: JReplica): JReplica => ({
   lastBlockTimestamp: 0,
 });
 
-const projectRuntimeInput = (runtimeInput?: RuntimeInput): RuntimeInput =>
-  runtimeInput ?? { runtimeTxs: [], entityInputs: [] };
-
-const projectRuntimeOutputs = (runtimeOutputs: RoutedEntityInput[]): RoutedEntityInput[] =>
-  runtimeOutputs;
-
 const hasDurableEntries = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.length > 0;
   if (value instanceof Map || value instanceof Set) return value.size > 0;
@@ -242,6 +236,20 @@ const DURABLE_RUNTIME_STATE_KEYS = [
   'certifiedRegistrationEvidence',
   'entityEncryptionSeeds',
 ] as const;
+
+/** The board and J-claim nodes that the live roots reach. */
+export const collectRuntimeWitnessNodes = (env: RuntimeReplica) => ({
+  certifiedBoardNodes: collectReachableCertifiedBoardNodes(
+    getCertifiedBoardNodeStore(env),
+    [...env.state.eReplicas.values()]
+      .map((replica) => replica.state.certifiedBoardState?.boardRegistryRoot)
+      .filter((root): root is string => Boolean(root)),
+  ),
+  accountJClaimNodes: collectReachableAccountJClaimNodes(
+    getAccountJClaimNodeStore(env),
+    getLiveAccountJClaimAccumulatorStates(env),
+  ),
+});
 
 const buildDurableRuntimeStateSnapshot = (
   env: RuntimeReplica,
@@ -270,23 +278,20 @@ const buildDurableRuntimeStateSnapshot = (
     ...(hasDurableEntries(state.entityEncryptionSeeds)
       ? { entityEncryptionSeeds: state.entityEncryptionSeeds }
       : {}),
-    ...(options?.includeCertifiedBoardNodes
-      ? {
-          certifiedBoardNodes: collectReachableCertifiedBoardNodes(
-            getCertifiedBoardNodeStore(env),
-            [...env.state.eReplicas.values()]
-              .map((replica) => replica.state.certifiedBoardState?.boardRegistryRoot)
-              .filter((root): root is string => Boolean(root)),
-          ),
-          accountJClaimNodes: collectReachableAccountJClaimNodes(
-            getAccountJClaimNodeStore(env),
-            getLiveAccountJClaimAccumulatorStates(env),
-          ),
-        }
-      : {}),
+    ...(options?.includeCertifiedBoardNodes ? collectRuntimeWitnessNodes(env) : {}),
   };
   return Object.keys(durable).length > 0 ? durable : undefined;
 };
+
+const requireRuntimeJReplicas = (env: RuntimeReplica): RuntimeReplica['state']['jReplicas'] => {
+  if (!(env.state.jReplicas instanceof Map)) {
+    throw new Error('RUNTIME_SNAPSHOT_J_REPLICAS_MISSING');
+  }
+  return env.state.jReplicas;
+};
+
+const durableJReplicaEntries = (env: RuntimeReplica): Array<[string, JReplica]> =>
+  Array.from(requireRuntimeJReplicas(env), ([key, replica]) => [key, buildDurableJReplicaSnapshot(replica)]);
 
 export const buildDurableRuntimeMachineSnapshot = (
   env: RuntimeReplica,
@@ -302,10 +307,7 @@ export const buildDurableRuntimeMachineSnapshot = (
     // empty object is meaningful: it proves that no durable infrastructure
     // rows exist, while absence would make the native envelope undecodable.
     infrastructure: infrastructure ?? {},
-    jReplicas: Array.from(requireRuntimeJReplicas(env).entries()).map(([key, replica]) => [
-      key,
-      buildDurableJReplicaSnapshot(replica),
-    ]),
+    jReplicas: durableJReplicaEntries(env),
   };
 };
 
@@ -342,12 +344,6 @@ export const projectReplayVerifiableRuntimeMachine = (
   return replayVerifiable;
 };
 
-export const buildReplayVerifiableRuntimeMachineSnapshot = (
-  env: RuntimeReplica,
-): Record<string, unknown> => projectReplayVerifiableRuntimeMachine(
-  buildDurableRuntimeMachineSnapshot(env),
-);
-
 /**
  * Per-frame Runtime integrity view. The BrowserVM trie is intentionally absent:
  * its canonical stateRoot already commits that graph, so serializing every trie
@@ -356,9 +352,7 @@ export const buildReplayVerifiableRuntimeMachineSnapshot = (
  * unbounded components can therefore migrate to Patricia roots without changing
  * the parent Runtime-root shape.
  */
-const projectBrowserVmPostState = (
-  state: NonNullable<RuntimeReplica['browserVMState']>,
-): Omit<NonNullable<RuntimeReplica['browserVMState']>, 'trieData'> => {
+const projectBrowserVmPostState = (state: { trieData?: unknown }): Record<string, unknown> => {
   const { trieData: _committedByStateRoot, ...header } = state;
   return header;
 };
@@ -373,10 +367,7 @@ export const buildReplayVerifiableRuntimePostStateView = (
       ? { browserVMState: projectBrowserVmPostState(env.browserVMState) }
       : {}),
     ...(infrastructure ? { infrastructure } : {}),
-    jReplicas: Array.from(requireRuntimeJReplicas(env).entries()).map(([key, replica]) => [
-      key,
-      buildDurableJReplicaSnapshot(replica),
-    ]),
+    jReplicas: durableJReplicaEntries(env),
   };
 };
 
@@ -388,8 +379,7 @@ export const projectReplayVerifiableRuntimePostStateView = (
   if (!hasDurableEntries(projected['infrastructure'])) delete projected['infrastructure'];
   const browserVMState = projected['browserVMState'];
   if (browserVMState && typeof browserVMState === 'object' && !Array.isArray(browserVMState)) {
-    const { trieData: _committedByStateRoot, ...header } = browserVMState as Record<string, unknown>;
-    projected['browserVMState'] = header;
+    projected['browserVMState'] = projectBrowserVmPostState(browserVMState);
   }
   return projected;
 };
@@ -402,13 +392,6 @@ const projectProfiles = (profiles: Profile[] | undefined): Profile[] | undefined
 const projectLogs = (logs: readonly FrameLogEntry[] | undefined): FrameLogEntry[] | undefined => {
   if (!Array.isArray(logs) || logs.length === 0) return undefined;
   return logs.map(entry => ({ ...entry }));
-};
-
-const requireRuntimeJReplicas = (env: RuntimeReplica): RuntimeReplica['state']['jReplicas'] => {
-  if (!(env.state.jReplicas instanceof Map)) {
-    throw new Error('RUNTIME_SNAPSHOT_J_REPLICAS_MISSING');
-  }
-  return env.state.jReplicas;
 };
 
 export const buildCanonicalRuntimeStateSnapshot = (
@@ -564,8 +547,8 @@ export const buildCanonicalEnvSnapshot = (
     },
     ...(core.runtimeId ? { runtimeId: core.runtimeId } : {}),
     ...(browserVMState ? { browserVMState } : {}),
-    runtimeInput: projectRuntimeInput(options.runtimeInput),
-    runtimeOutputs: projectRuntimeOutputs(options.runtimeOutputs),
+    runtimeInput: options.runtimeInput,
+    runtimeOutputs: options.runtimeOutputs,
     description: options.description,
     ...(profiles ? { gossip: { profiles } } : {}),
     ...(options.meta
@@ -578,34 +561,4 @@ export const buildCanonicalEnvSnapshot = (
       : {}),
     ...(logs ? { logs } : {}),
   };
-};
-
-export const normalizePersistedSnapshotInPlace = (
-  snapshot: Record<string, unknown> | null | undefined,
-  deps: {
-    normalizeReplicaMap: (raw: unknown) => Map<string, unknown>;
-    normalizeJReplicaMap: (raw: unknown) => Map<string, unknown>;
-  },
-): void => {
-  if (!snapshot || typeof snapshot !== 'object') return;
-  if (snapshot['eReplicas']) {
-    snapshot['eReplicas'] = deps.normalizeReplicaMap(snapshot['eReplicas']);
-  }
-  if (snapshot['jReplicas']) {
-    const jMap = deps.normalizeJReplicaMap(snapshot['jReplicas']);
-    snapshot['jReplicas'] = new Map(
-      Array.from(jMap.entries()).map(([name, raw]) => {
-        const jr = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-        const rpcs = Array.isArray(jr['rpcs']) ? jr['rpcs'] : [];
-        const normalizedStateRoot = normalizeJStateRoot(jr['stateRoot'], { rpcBacked: rpcs.length > 0 });
-        return [
-          String(name),
-          {
-            ...jr,
-            stateRoot: normalizedStateRoot,
-          },
-        ];
-      }),
-    );
-  }
 };

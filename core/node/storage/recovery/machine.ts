@@ -36,54 +36,23 @@ export const restoreAndAssertLocalEntityCryptoKeys = (
 const canonicalMachine = (machine: Record<string, unknown>): string =>
   safeStringify(canonicalizeStorageAuditValue(machine));
 
+const nestedFields = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? value as Record<string, unknown> : {};
+
 export const listRecoveryRuntimeMachineMismatchFields = (
   expected: Record<string, unknown>,
   actual: Record<string, unknown>,
 ): string[] => {
-  const fields = new Set([...Object.keys(expected), ...Object.keys(actual)]);
-  const mismatches: string[] = [];
-  for (const field of [...fields].sort()) {
-    const expectedHas = Object.hasOwn(expected, field);
-    const actualHas = Object.hasOwn(actual, field);
-    if (expectedHas !== actualHas) {
-      mismatches.push(field);
-      continue;
-    }
-    if (
-      canonicalMachine({ value: expected[field] }) ===
-      canonicalMachine({ value: actual[field] })
-    ) {
-      continue;
-    }
-    if (field !== 'infrastructure') {
-      mismatches.push(field);
-      continue;
-    }
-    const expectedState =
-      expected[field] && typeof expected[field] === 'object'
-        ? expected[field] as Record<string, unknown>
-        : {};
-    const actualState =
-      actual[field] && typeof actual[field] === 'object'
-        ? actual[field] as Record<string, unknown>
-        : {};
-    const stateFields = new Set([
-      ...Object.keys(expectedState),
-      ...Object.keys(actualState),
-    ]);
-    for (const stateField of [...stateFields].sort()) {
-      const expectedHasState = Object.hasOwn(expectedState, stateField);
-      const actualHasState = Object.hasOwn(actualState, stateField);
-      if (
-        expectedHasState !== actualHasState ||
-        canonicalMachine({ value: expectedState[stateField] }) !==
-          canonicalMachine({ value: actualState[stateField] })
-      ) {
-        mismatches.push(`infrastructure.${stateField}`);
-      }
-    }
-  }
-  return mismatches;
+  const fields = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort();
+  return fields.flatMap(field => {
+    if (Object.hasOwn(expected, field) !== Object.hasOwn(actual, field)) return [field];
+    const [left, right] = [expected[field], actual[field]];
+    if (canonicalMachine({ value: left }) === canonicalMachine({ value: right })) return [];
+    // Infrastructure has no field of this name, so the descent is one level deep.
+    if (field !== 'infrastructure') return [field];
+    return listRecoveryRuntimeMachineMismatchFields(nestedFields(left), nestedFields(right))
+      .map(nested => `infrastructure.${nested}`);
+  });
 };
 
 const readMachineField = (

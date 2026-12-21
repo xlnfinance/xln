@@ -16,7 +16,6 @@
  */
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type {
-  HtlcPreparedInfraContext,
   PreparedHtlcEntry,
   PreparedOriginatedHtlcPayment,
 } from '../../../types/entity/htlc-infra-context';
@@ -45,14 +44,13 @@ const MAX_ENTITY_CONTEXT_ROW_BYTES = LIMITS.MAX_FRAME_SIZE_BYTES;
 type StoredEntityContextManifest = Readonly<{
   kind: 'entityContext';
   version: 2;
-  header: Omit<EntityInfraContext, 'gossipProfiles' | 'htlc' | 'peerAssertions'> &
-    Partial<Pick<EntityInfraContext, 'peerAssertions'>>;
+  header: Omit<EntityInfraContext, 'gossipProfiles' | 'htlc' | 'peerAssertions'>;
   profilePageDigests: EntityContextPayloadHash[];
   /**
    * A Hub frame asserts liveness for every next hop it routes to in that frame;
    * at ~350 payments per frame the inline assertion list alone crossed the
    * record cap and halted the Runtime. Assertions are therefore paged like the
-   * other lists (rows written before this field kept them inline in the header).
+   * other lists.
    */
   peerAssertionPageDigests: EntityContextPayloadHash[];
   /**
@@ -314,20 +312,12 @@ const readVerifiedPayload = async (
   expectedDigest: EntityContextPayloadHash,
 ): Promise<unknown> => {
   const key = keyEntityContextPayload(runtimeHeight, replicaId, pathKind, index);
-  let value: Awaited<ReturnType<typeof readBoundedDecodedValue>>;
-  try {
-    value = await readBoundedDecodedValue(db, key);
-  } catch (error) {
-    throw new Error(
-      `STORAGE_ENTITY_CONTEXT_PAYLOAD_MISSING:${runtimeHeight}:${replicaId}:${pathKind}:${index}`,
-      {
-      cause: error,
-      },
-    );
-  }
-  if (!value) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_PAYLOAD_MISSING:${runtimeHeight}:${replicaId}:${pathKind}:${index}`);
-  }
+  const missing = (cause?: unknown): Error => new Error(
+    `STORAGE_ENTITY_CONTEXT_PAYLOAD_MISSING:${runtimeHeight}:${replicaId}:${pathKind}:${index}`,
+    { cause },
+  );
+  const value = await readBoundedDecodedValue(db, key).catch(cause => { throw missing(cause); });
+  if (!value) throw missing();
   if (value.encoded.byteLength >= MAX_ENTITY_CONTEXT_ROW_BYTES) {
     throw new Error(`STORAGE_ENTITY_CONTEXT_PAYLOAD_TOO_LARGE:${replicaId}`);
   }
@@ -349,31 +339,19 @@ const decodeDigestList = (value: unknown, code: string): EntityContextPayloadHas
   });
 };
 
-const decodeGossipProfileLeaf = (value: unknown, replicaId: string): Profile => {
-  const raw = record(value, `STORAGE_ENTITY_CONTEXT_PROFILE_INVALID:${replicaId}`);
-  exactKeys(raw, ['kind', 'version', 'profile'], `STORAGE_ENTITY_CONTEXT_PROFILE_INVALID:${replicaId}`);
-  if (raw['kind'] !== 'gossipProfile' || raw['version'] !== 2) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_PROFILE_KIND:${replicaId}`);
-  }
-  return raw['profile'] as Profile;
-};
+const SINGLE_LEAVES = {
+  gossipProfile: { field: 'profile', code: 'STORAGE_ENTITY_CONTEXT_PROFILE' },
+  htlcEntry: { field: 'entry', code: 'STORAGE_ENTITY_CONTEXT_HTLC' },
+  htlcOriginated: { field: 'originated', code: 'STORAGE_ENTITY_CONTEXT_HTLC' },
+} as const;
 
-const decodeHtlcEntryLeaf = (value: unknown, replicaId: string): PreparedHtlcEntry => {
-  const raw = record(value, `STORAGE_ENTITY_CONTEXT_HTLC_INVALID:${replicaId}`);
-  exactKeys(raw, ['kind', 'version', 'entry'], `STORAGE_ENTITY_CONTEXT_HTLC_INVALID:${replicaId}`);
-  if (raw['kind'] !== 'htlcEntry' || raw['version'] !== 2) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_HTLC_KIND:${replicaId}`);
-  }
-  return raw['entry'] as PreparedHtlcEntry;
-};
-
-const decodeHtlcOriginatedLeaf = (value: unknown, replicaId: string): PreparedOriginatedHtlcPayment => {
-  const raw = record(value, `STORAGE_ENTITY_CONTEXT_HTLC_INVALID:${replicaId}`);
-  exactKeys(raw, ['kind', 'version', 'originated'], `STORAGE_ENTITY_CONTEXT_HTLC_INVALID:${replicaId}`);
-  if (raw['kind'] !== 'htlcOriginated' || raw['version'] !== 2) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_HTLC_KIND:${replicaId}`);
-  }
-  return raw['originated'] as PreparedOriginatedHtlcPayment;
+/** The one value of a leaf. `validateEntityInfraContext` then checks the assembled context. */
+const decodeSingleLeaf = (value: unknown, replicaId: string, kind: keyof typeof SINGLE_LEAVES): unknown => {
+  const { field, code } = SINGLE_LEAVES[kind];
+  const raw = record(value, `${code}_INVALID:${replicaId}`);
+  exactKeys(raw, ['kind', 'version', field], `${code}_INVALID:${replicaId}`);
+  if (raw['kind'] !== kind || raw['version'] !== 2) throw new Error(`${code}_KIND:${replicaId}`);
+  return raw[field];
 };
 
 const decodePeerAssertionsLeaf = (
@@ -491,47 +469,28 @@ export const readEntityContextPayloads = async (
     const manifest = decodeManifest(await readVerifiedPayload(
       db, runtimeHeight, replicaId, 'manifest', 0, ref,
     ), replicaId);
-    const gossipProfiles: Profile[] = [];
-    const profileDigests = await readPagedDigests(
-      db, runtimeHeight, replicaId, manifest.profilePageDigests, 'gossipProfile',
-    );
-    for (const [index, digest] of profileDigests.entries()) {
-      gossipProfiles.push(
-        decodeGossipProfileLeaf(await readVerifiedPayload(
-          db, runtimeHeight, replicaId, 'gossipProfile', index, digest,
-        ), replicaId),
-      );
-    }
-    const entries: PreparedHtlcEntry[] = [];
-    const entryDigests = await readPagedDigests(
-      db, runtimeHeight, replicaId, manifest.htlcEntryPageDigests, 'htlcEntry',
-    );
-    for (const [index, digest] of entryDigests.entries()) {
-      entries.push(decodeHtlcEntryLeaf(await readVerifiedPayload(
-        db, runtimeHeight, replicaId, 'htlcEntry', index, digest,
-      ), replicaId));
-    }
-    const originated: PreparedOriginatedHtlcPayment[] = [];
-    const originatedDigests = await readPagedDigests(
-      db, runtimeHeight, replicaId, manifest.htlcOriginatedPageDigests, 'htlcOriginated',
-    );
-    for (const [index, digest] of originatedDigests.entries()) {
-      originated.push(
-        decodeHtlcOriginatedLeaf(await readVerifiedPayload(
-          db, runtimeHeight, replicaId, 'htlcOriginated', index, digest,
-        ), replicaId),
-      );
-    }
-    const htlc: HtlcPreparedInfraContext = { version: 1, entries, originated };
-    const peerAssertions: EntityInfraContext['peerAssertions'][number][] = [];
-    const assertionDigests = await readPagedDigests(
-      db, runtimeHeight, replicaId, manifest.peerAssertionPageDigests, 'peerAssertions',
-    );
-    for (const [index, digest] of assertionDigests.entries()) {
-      peerAssertions.push(...decodePeerAssertionsLeaf(await readVerifiedPayload(
-        db, runtimeHeight, replicaId, 'peerAssertions', index, digest,
-      ), replicaId));
-    }
+    const leaves = async (
+      kind: StoredDigestPage['childKind'],
+      pages: readonly EntityContextPayloadHash[],
+    ): Promise<unknown[]> => {
+      const values: unknown[] = [];
+      const digests = await readPagedDigests(db, runtimeHeight, replicaId, pages, kind);
+      for (const [index, digest] of digests.entries()) {
+        values.push(await readVerifiedPayload(db, runtimeHeight, replicaId, kind, index, digest));
+      }
+      return values;
+    };
+    const single = async (
+      kind: keyof typeof SINGLE_LEAVES,
+      pages: readonly EntityContextPayloadHash[],
+    ): Promise<unknown[]> =>
+      (await leaves(kind, pages)).map(value => decodeSingleLeaf(value, replicaId, kind));
+    const gossipProfiles = await single('gossipProfile', manifest.profilePageDigests);
+    const entries = await single('htlcEntry', manifest.htlcEntryPageDigests);
+    const originated = await single('htlcOriginated', manifest.htlcOriginatedPageDigests);
+    const htlc = { version: 1, entries, originated };
+    const peerAssertions = (await leaves('peerAssertions', manifest.peerAssertionPageDigests))
+      .flatMap(value => decodePeerAssertionsLeaf(value, replicaId));
     const context = validateEntityInfraContext({
       ...manifest.header,
       peerAssertions,

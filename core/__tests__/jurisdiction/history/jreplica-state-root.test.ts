@@ -4,7 +4,6 @@ import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   buildCanonicalJReplicaSnapshot,
   buildReplayVerifiableRuntimePostStateView,
-  normalizePersistedSnapshotInPlace,
 } from '../../../node/storage/wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../../../node/storage/hashes';
 import {
@@ -31,12 +30,6 @@ const makeJReplica = (overrides: Partial<JReplica> = {}): JReplica => ({
   position: { x: 0, y: 0, z: 0 },
   ...overrides,
 });
-
-const normalizeMap = (raw: unknown): Map<string, unknown> => {
-  if (raw instanceof Map) return raw;
-  if (raw && typeof raw === 'object') return new Map(Object.entries(raw as Record<string, unknown>));
-  return new Map();
-};
 
 describe('JReplica stateRoot semantics', () => {
   test('BrowserVM registry preserves the trusted adapter chain domain', () => {
@@ -97,12 +90,7 @@ describe('JReplica stateRoot semantics', () => {
       entityRegistryAddress: `0x${'22'.repeat(20)}`,
       rpcs: ['https://non-archive.invalid'],
     }));
-    const persisted = { jReplicas: new Map<string, unknown>([['arrakis', structuredClone(snapshot)]]) };
-    normalizePersistedSnapshotInPlace(persisted, {
-      normalizeReplicaMap: normalizeMap,
-      normalizeJReplicaMap: normalizeMap,
-    });
-    expect((persisted.jReplicas.get('arrakis') as JReplica).entityRegistryDeploymentBlock).toBe(91);
+    expect(snapshot.entityRegistryDeploymentBlock).toBe(91);
   });
 
   test('canonical snapshots reject incomplete jurisdiction state', () => {
@@ -242,27 +230,4 @@ describe('JReplica stateRoot semantics', () => {
       await adapter.close();
     }
   }, 30_000);
-
-  test('retired persisted RPC array roots are rejected', () => {
-    const persisted = {
-      jReplicas: new Map<string, unknown>([[
-        'arrakis',
-        {
-          name: 'arrakis',
-          blockNumber: 0n,
-          stateRoot: Array.from(new Uint8Array(32)),
-          mempool: [],
-          blockDelayMs: 0,
-          lastBlockTimestamp: 0,
-          position: { x: 0, y: 0, z: 0 },
-          rpcs: ['http://127.0.0.1:8545'],
-        },
-      ]]),
-    };
-
-    expect(() => normalizePersistedSnapshotInPlace(persisted, {
-      normalizeReplicaMap: normalizeMap,
-      normalizeJReplicaMap: normalizeMap,
-    })).toThrow('RUNTIME_MACHINE_J_STATE_ROOT_INVALID');
-  });
 });

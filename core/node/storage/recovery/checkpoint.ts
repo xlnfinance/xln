@@ -5,10 +5,7 @@ import { requireBoundaryInteger } from '../../../protocol/boundary-validation';
 import { assertAccountJClaimRootsAvailable } from '../../../entity/account/account-j-claim-node-store';
 import { assertCertifiedBoardRootsAvailable } from '../../../jurisdiction/machine/board-registry';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
-import {
-  assertCertifiedJHistoryIntegrity,
-  assertValidatorJHistoryMatchesCertifiedAnchor,
-} from '../../../jurisdiction/machine/local-history';
+import { assertReplicaJHistories } from '../../../jurisdiction/machine/local-history';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { normalizeDbNamespace } from '../runtime-dbs';
 import {
@@ -17,7 +14,6 @@ import {
   type PersistedEntityReplicaSnapshot,
 } from '../wal/snapshot';
 import { validateDurableRuntimeMachineSnapshot } from '../wal/runtime-machine-schema';
-import { validateJReplicas } from '../wal/runtime-machine-schema/j';
 import { assertCrossJLocalCohorts } from '../../../runtime/delivery/topology/cross-j-topology';
 import { restoreAndAssertLocalEntityCryptoKeys } from './machine';
 import { verifyRestoredEntityLockedQC } from '../../../entity/consensus/leader/bft-votes';
@@ -164,11 +160,6 @@ const restoreCheckpointState = (env: RuntimeReplica, snapshot: Record<string, un
     }
     env.state.eReplicas.set(key, validated);
   }
-  env.state.jReplicas = new Map();
-  for (const [key, replica] of validateJReplicas(
-    jurisdictionEntries,
-    'RECOVERY_CHECKPOINT_J_REPLICA',
-  )) env.state.jReplicas.set(key, replica);
   const gossip =
     snapshot['gossip'] && typeof snapshot['gossip'] === 'object'
       ? (snapshot['gossip'] as { profiles?: unknown })
@@ -180,10 +171,7 @@ const restoreCheckpointState = (env: RuntimeReplica, snapshot: Record<string, un
 };
 
 const assertCheckpointCommitments = async (env: RuntimeReplica): Promise<void> => {
-  for (const replica of env.state.eReplicas.values()) {
-    assertCertifiedJHistoryIntegrity(replica.state);
-    assertValidatorJHistoryMatchesCertifiedAnchor(replica.state, replica.jHistory);
-  }
+  assertReplicaJHistories(env.state.eReplicas.values());
   assertCertifiedBoardRootsAvailable(env);
   assertAccountJClaimRootsAvailable(env);
   await assertCertifiedRegistrationEvidenceStore(env);
