@@ -145,7 +145,7 @@ fn canonical_text(bytes: &[u8]) -> Option<usize> {
     Some(length + 2)
 }
 
-pub(super) fn frame_key(height: u64) -> [u8; 9] {
+pub(crate) fn frame_key(height: u64) -> [u8; 9] {
     let mut key = [0_u8; 9];
     key[0] = KEY_FRAME;
     key[1..].copy_from_slice(&height.to_be_bytes());

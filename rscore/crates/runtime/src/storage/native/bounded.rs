@@ -3,12 +3,13 @@
 use rusty_leveldb::DB;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::NativeStorageError;
 
 pub(crate) const MAX_PHYSICAL_VALUE_BYTES: usize = 10_000;
-const CHUNK_PAYLOAD_BYTES: usize = 9_000;
+pub(crate) const CHUNK_PAYLOAD_BYTES: usize = 9_000;
 const KEY_BOUNDED_VALUE_CHUNK: u8 = 0x11;
 /// A manifest is five short scalars (~120 bytes). A larger owner row is the
 /// payload itself, so it is never decoded a second time just to learn that.
@@ -57,7 +58,7 @@ pub(crate) fn physical_rows(
         return Ok(vec![(owner_key.to_vec(), encoded.to_vec())]);
     }
     let chunk_count = encoded.len().div_ceil(CHUNK_PAYLOAD_BYTES);
-    let digest = format_digest(&Sha256::digest(encoded));
+    let digest = encode_hex_prefixed(&Sha256::digest(encoded));
     let manifest = CanonicalValue::Object(vec![
         (
             "byteLength".into(),
@@ -140,17 +141,38 @@ pub(crate) fn logical_length(owner_value: &[u8]) -> Result<usize, NativeStorageE
     Ok(decode_manifest(owner_value)?.map_or(owner_value.len(), |manifest| manifest.byte_length))
 }
 
+/// Read one bounded value of a namespace this store writes.
 pub(super) fn collapse(
     database: &mut DB,
     owner_key: &[u8],
     owner_value: &[u8],
 ) -> Result<Vec<u8>, NativeStorageError> {
-    let Some(manifest) = owner_manifest(owner_key, owner_value)? else {
-        return Ok(owner_value.to_vec());
-    };
-    if !uses_generic_bounded_layout(owner_key) {
-        return Err(NativeStorageError::BoundedValue("OWNER_NAMESPACE".into()));
+    match owner_manifest(owner_key, owner_value)? {
+        None => Ok(owner_value.to_vec()),
+        Some(manifest) if uses_generic_bounded_layout(owner_key) => {
+            read_chunks(database, owner_key, &manifest)
+        }
+        Some(_) => Err(NativeStorageError::BoundedValue("OWNER_NAMESPACE".into())),
     }
+}
+
+/// Read one bounded value of any TypeScript namespace, for the canonical WAL reader.
+pub(crate) fn collapse_owner(
+    database: &mut DB,
+    owner_key: &[u8],
+    owner_value: Vec<u8>,
+) -> Result<Vec<u8>, NativeStorageError> {
+    match owner_manifest(owner_key, &owner_value)? {
+        None => Ok(owner_value),
+        Some(manifest) => read_chunks(database, owner_key, &manifest),
+    }
+}
+
+fn read_chunks(
+    database: &mut DB,
+    owner_key: &[u8],
+    manifest: &Manifest,
+) -> Result<Vec<u8>, NativeStorageError> {
     let mut bytes = Vec::with_capacity(manifest.byte_length);
     for index in 0..manifest.chunk_count {
         let key = chunk_key(owner_key, index)?;
@@ -170,7 +192,7 @@ pub(super) fn collapse(
     if bytes.len() != manifest.byte_length {
         return Err(NativeStorageError::BoundedValue("BYTE_LENGTH".into()));
     }
-    let actual = format_digest(&Sha256::digest(&bytes));
+    let actual = encode_hex_prefixed(&Sha256::digest(&bytes));
     if actual != manifest.digest {
         return Err(NativeStorageError::BoundedValue("DIGEST".into()));
     }
@@ -221,7 +243,7 @@ fn decode_manifest(encoded: &[u8]) -> Result<Option<Manifest>, NativeStorageErro
     }))
 }
 
-fn chunk_key(owner_key: &[u8], index: usize) -> Result<Vec<u8>, NativeStorageError> {
+pub(crate) fn chunk_key(owner_key: &[u8], index: usize) -> Result<Vec<u8>, NativeStorageError> {
     let owner_length = u16::try_from(owner_key.len())
         .map_err(|_| NativeStorageError::BoundedValue("OWNER_KEY_LENGTH".into()))?;
     let index =
@@ -247,15 +269,4 @@ fn valid_digest(value: &str) -> bool {
         && value.as_bytes()[2..]
             .iter()
             .all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn format_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }

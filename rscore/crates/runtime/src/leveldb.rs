@@ -9,7 +9,6 @@ use std::path::Path;
 
 use rusty_leveldb::{DB, LdbIterator, Options};
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
@@ -18,10 +17,10 @@ use crate::restore::{
     VerifiedWalFrame, verify_checkpoint_source,
 };
 use crate::storage::native::{
-    CheckpointGraph, EntityContextPayloadRow, EntityContextPayloadRows,
-    MAX_ENTITY_CONTEXT_ROW_BYTES, NativeStorageError, PathNodeChange, PathNodeKey,
-    RuntimeFrameCommit, RuntimeMachineLeafRow, entity_context_height_prefix,
-    parse_entity_context_payload_key, validate_runtime_frame,
+    CheckpointGraph, EntityContextPayloadRow, EntityContextPayloadRows, NativeStorageError,
+    PathNodeChange, PathNodeKey, RuntimeFrameCommit, RuntimeMachineLeafRow, collapse_owner,
+    entity_context_height_prefix, frame_key, parse_entity_context_payload_key,
+    validate_runtime_frame,
 };
 use crate::{StorageMessagePackError, decode_storage_payload};
 
@@ -29,20 +28,7 @@ mod rscore_checkpoint;
 mod runtime_output;
 pub use rscore_checkpoint::StoredRscoreCheckpoint;
 
-const KEY_FRAME: u8 = 0x10;
-const KEY_BOUNDED_VALUE_CHUNK: u8 = 0x11;
-const KEY_ENTITY_CONTEXT_PAYLOAD: u8 = 0x14;
-const ENTITY_CONTEXT_MANIFEST: u8 = 0;
-const ENTITY_CONTEXT_GOSSIP_PROFILE: u8 = 1;
-const ENTITY_CONTEXT_HTLC_ENTRY: u8 = 2;
-const ENTITY_CONTEXT_HTLC_ORIGINATED: u8 = 3;
-const ENTITY_CONTEXT_PEER_ASSERTIONS: u8 = 4;
-const ENTITY_CONTEXT_GOSSIP_PROFILE_DIGESTS: u8 = 5;
-const ENTITY_CONTEXT_HTLC_ENTRY_DIGESTS: u8 = 6;
-const ENTITY_CONTEXT_HTLC_ORIGINATED_DIGESTS: u8 = 7;
-const ENTITY_CONTEXT_PEER_ASSERTION_DIGESTS: u8 = 8;
 const KEY_HEAD: &[u8] = &[0x20];
-const CHUNK_BYTES: usize = 9_000;
 #[cfg(test)]
 const MAX_RUNTIME_OUTPUT_PAYLOAD_BYTES: usize = 10_000;
 
@@ -54,10 +40,6 @@ pub enum RuntimeLevelDbError {
     Open(String),
     #[error("RUNTIME_LEVELDB_VALUE_MISSING:{0}")]
     Missing(String),
-    #[error("RUNTIME_LEVELDB_BOUNDED_MANIFEST:{0}")]
-    Manifest(String),
-    #[error("RUNTIME_LEVELDB_BOUNDED_CHUNK:{0}")]
-    Chunk(String),
     #[error("RUNTIME_LEVELDB_BOUNDED_DIGEST:expected={expected}:actual={actual}")]
     Digest { expected: String, actual: String },
     #[error("RUNTIME_LEVELDB_OUTPUT:{0}")]
@@ -135,36 +117,6 @@ impl RuntimeWalReader {
 
     pub fn frame(&mut self, height: u64) -> Result<Value, RuntimeLevelDbError> {
         self.required_bounded(&frame_key(height))
-    }
-
-    pub fn entity_context(
-        &mut self,
-        runtime_height: u64,
-        replica_id: &str,
-        digest: &[u8; 32],
-    ) -> Result<Value, RuntimeLevelDbError> {
-        entity_context_with(
-            &mut |key| self.bounded_bytes_or_none(key),
-            runtime_height,
-            replica_id,
-            digest,
-        )
-    }
-
-    /// Rebuild one typed Entity infrastructure context from path-addressed,
-    /// digest-verified rows owned by one Runtime frame and replica.
-    pub fn entity_context_full(
-        &mut self,
-        runtime_height: u64,
-        replica_id: &str,
-        digest: &[u8; 32],
-    ) -> Result<Value, RuntimeLevelDbError> {
-        entity_context_full_with(
-            &mut |key| self.bounded_bytes_or_none(key),
-            runtime_height,
-            replica_id,
-            digest,
-        )
     }
 
     pub fn runtime_machine(
@@ -525,19 +477,7 @@ impl RuntimeWalReader {
         key: &[u8],
         owner: Vec<u8>,
     ) -> Result<Vec<u8>, RuntimeLevelDbError> {
-        // A chunk manifest is a five-field object of short scalars, far under
-        // this bound by construction. A row larger than it is the payload
-        // itself, so decoding it here only to have `bounded_manifest` answer
-        // None again is a full second msgpack pass over every stored frame.
-        const MAX_MANIFEST_BYTES: usize = 4096;
-        if owner.len() > MAX_MANIFEST_BYTES {
-            return Ok(owner);
-        }
-        let decoded = decode_storage_payload(&owner)?;
-        let Some(manifest) = bounded_manifest(&decoded)? else {
-            return Ok(owner);
-        };
-        self.read_chunks(key, &manifest)
+        collapse_owner(&mut self.database, key, owner).map_err(Into::into)
     }
 
     fn bounded_bytes_or_none(
@@ -559,39 +499,6 @@ impl RuntimeWalReader {
             .get(key)
             .map(|value| value.to_vec())
             .ok_or_else(|| RuntimeLevelDbError::Missing(hex(key)))
-    }
-
-    fn read_chunks(
-        &mut self,
-        owner_key: &[u8],
-        manifest: &BoundedManifest,
-    ) -> Result<Vec<u8>, RuntimeLevelDbError> {
-        let mut bytes = Vec::with_capacity(manifest.byte_length);
-        for index in 0..manifest.chunk_count {
-            let key = chunk_key(owner_key, index)?;
-            let chunk = self.required_raw(&key)?;
-            let expected = (manifest.byte_length - bytes.len()).min(CHUNK_BYTES);
-            if chunk.len() != expected {
-                return Err(RuntimeLevelDbError::Chunk(format!(
-                    "index={index}:expected={expected}:actual={}",
-                    chunk.len()
-                )));
-            }
-            bytes.extend(chunk);
-        }
-        verify_digest(&bytes, &manifest.digest).map_err(|error| match error {
-            RuntimeLevelDbError::Digest { expected, actual } => RuntimeLevelDbError::Digest {
-                expected,
-                actual: format!(
-                    "{actual}:owner={}:chunks={}:bytes={}",
-                    hex(owner_key),
-                    manifest.chunk_count,
-                    manifest.byte_length
-                ),
-            },
-            other => other,
-        })?;
-        Ok(bytes)
     }
 }
 
@@ -702,13 +609,15 @@ pub fn concrete_wal_source_from_raw(
         )));
     }
 
-    let row_map = context_rows.into_iter().collect::<BTreeMap<_, _>>();
-    let mut fetch = |key: &[u8]| Ok(row_map.get(key).cloned());
-    let mut entity_contexts = BTreeMap::new();
-    for (replica_id, commitment) in expected_contexts {
-        let value = entity_context_full_with(&mut fetch, height, &replica_id, &commitment)?;
-        entity_contexts.insert(replica_id, VerifiedEntityContext { commitment, value });
-    }
+    let entity_contexts = stored_contexts
+        .rebuild_contexts()
+        .map_err(NativeStorageError::EntityContext)?
+        .into_iter()
+        .map(|(replica_id, value)| {
+            let commitment = expected_contexts[&replica_id];
+            (replica_id, VerifiedEntityContext { commitment, value })
+        })
+        .collect();
     let outputs = runtime_output::verified_output_bytes(
         verified.validated().output_count,
         &format!("0x{}", hex(&verified.validated().output_digest)),
@@ -719,413 +628,19 @@ pub fn concrete_wal_source_from_raw(
         .map_err(Into::into)
 }
 
-/// Exact-key row fetch backing context assembly. The reader passes a live
-/// LevelDB get; the off-thread decoder passes a lookup into rows it already
-/// holds, so the same digest-verified assembly runs on either side.
-pub(crate) type ContextRowFetch<'a> =
-    dyn FnMut(&[u8]) -> Result<Option<Vec<u8>>, RuntimeLevelDbError> + 'a;
-
-pub(crate) fn entity_context_with(
-    fetch: &mut ContextRowFetch<'_>,
-    runtime_height: u64,
-    replica_id: &str,
-    digest: &[u8; 32],
-) -> Result<Value, RuntimeLevelDbError> {
-    entity_context_payload_with(
-        fetch,
-        runtime_height,
-        replica_id,
-        ENTITY_CONTEXT_MANIFEST,
-        0,
-        digest,
-    )
-}
-
-pub(crate) fn entity_context_full_with(
-    fetch: &mut ContextRowFetch<'_>,
-    runtime_height: u64,
-    replica_id: &str,
-    digest: &[u8; 32],
-) -> Result<Value, RuntimeLevelDbError> {
-    let manifest = entity_context_with(fetch, runtime_height, replica_id, digest)?;
-    require_kind(&manifest, "entityContext")?;
-    let mut context = object_field(&manifest, "header")?.clone();
-    let profiles = entity_context_children_with(
-        fetch,
-        runtime_height,
-        replica_id,
-        &manifest,
-        "profilePageDigests",
-        "gossipProfile",
-    )?;
-    let assertion_pages = entity_context_children_with(
-        fetch,
-        runtime_height,
-        replica_id,
-        &manifest,
-        "peerAssertionPageDigests",
-        "peerAssertions",
-    )?;
-    let mut assertions = Vec::new();
-    for page in assertion_pages {
-        let rows = page
-            .as_object()
-            .and_then(|object| object.get("assertions"))
-            .and_then(Value::as_array)
-            .ok_or_else(|| RuntimeLevelDbError::Output("CONTEXT_PEER_ASSERTIONS".into()))?;
-        assertions.extend(rows.iter().cloned());
-    }
-    let entries = entity_context_children_with(
-        fetch,
-        runtime_height,
-        replica_id,
-        &manifest,
-        "htlcEntryPageDigests",
-        "htlcEntry",
-    )?;
-    let originated = entity_context_children_with(
-        fetch,
-        runtime_height,
-        replica_id,
-        &manifest,
-        "htlcOriginatedPageDigests",
-        "htlcOriginated",
-    )?;
-    context.insert(
-        "gossipProfiles".into(),
-        Value::Array(extract_child_values(profiles, "profile")?),
-    );
-    context.insert("peerAssertions".into(), Value::Array(assertions));
-    context.insert(
-        "htlc".into(),
-        Value::Object(serde_json::Map::from_iter([
-            ("version".into(), Value::Number(1_u64.into())),
-            (
-                "entries".into(),
-                Value::Array(extract_child_values(entries, "entry")?),
-            ),
-            (
-                "originated".into(),
-                Value::Array(extract_child_values(originated, "originated")?),
-            ),
-        ])),
-    );
-    Ok(Value::Object(context))
-}
-
-fn entity_context_payload_with(
-    fetch: &mut ContextRowFetch<'_>,
-    runtime_height: u64,
-    replica_id: &str,
-    path_kind: u8,
-    index: u32,
-    expected_digest: &[u8; 32],
-) -> Result<Value, RuntimeLevelDbError> {
-    let key = entity_context_key(runtime_height, replica_id, path_kind, index)?;
-    let bytes = fetch(&key)?.ok_or_else(|| RuntimeLevelDbError::Missing(hex(&key)))?;
-    if bytes.len() >= MAX_ENTITY_CONTEXT_ROW_BYTES {
-        return Err(RuntimeLevelDbError::Output(format!(
-            "CONTEXT_TOO_LARGE:{}",
-            bytes.len()
-        )));
-    }
-    verify_hash(&bytes, expected_digest).map_err(|error| match error {
-        RuntimeLevelDbError::Digest { expected, actual } => RuntimeLevelDbError::Digest {
-            expected,
-            actual: format!("{actual}:context={replica_id}:kind={path_kind}:index={index}"),
-        },
-        other => other,
-    })?;
-    decode_storage_payload(&bytes).map_err(Into::into)
-}
-
-fn entity_context_children_with(
-    fetch: &mut ContextRowFetch<'_>,
-    runtime_height: u64,
-    replica_id: &str,
-    manifest: &Value,
-    field_name: &str,
-    child_kind: &str,
-) -> Result<Vec<Value>, RuntimeLevelDbError> {
-    let pages = digest_array_field(manifest, field_name)?;
-    let (page_path_kind, child_path_kind) = entity_context_path_kinds(child_kind)?;
-    let mut children = Vec::new();
-    for (page_index, page_digest) in pages.into_iter().enumerate() {
-        let page = entity_context_payload_with(
-            fetch,
-            runtime_height,
-            replica_id,
-            page_path_kind,
-            u32::try_from(page_index)
-                .map_err(|_| RuntimeLevelDbError::Output("CONTEXT_PAGE_INDEX".into()))?,
-            &page_digest,
-        )?;
-        require_kind(&page, "digestPage")?;
-        if string_field(&page, "childKind")? != child_kind {
-            return Err(RuntimeLevelDbError::Output(format!(
-                "CONTEXT_REFERENCE_KIND:expected={child_kind}"
-            )));
-        }
-        for child_digest in digest_array_field(&page, "digests")? {
-            let child_index = u32::try_from(children.len())
-                .map_err(|_| RuntimeLevelDbError::Output("CONTEXT_CHILD_INDEX".into()))?;
-            let child = entity_context_payload_with(
-                fetch,
-                runtime_height,
-                replica_id,
-                child_path_kind,
-                child_index,
-                &child_digest,
-            )?;
-            require_kind(&child, child_kind)?;
-            children.push(child);
-        }
-    }
-    Ok(children)
-}
-
-fn entity_context_key(
-    runtime_height: u64,
-    replica_id: &str,
-    path_kind: u8,
-    index: u32,
-) -> Result<Vec<u8>, RuntimeLevelDbError> {
-    if runtime_height == 0 {
-        return Err(RuntimeLevelDbError::Output(
-            "CONTEXT_RUNTIME_HEIGHT:0".into(),
-        ));
-    }
-    if !valid_replica_id(replica_id) {
-        return Err(RuntimeLevelDbError::Output(format!(
-            "CONTEXT_REPLICA_ID:{replica_id}"
-        )));
-    }
-    if path_kind > ENTITY_CONTEXT_PEER_ASSERTION_DIGESTS {
-        return Err(RuntimeLevelDbError::Output(format!(
-            "CONTEXT_PATH_KIND:{path_kind}"
-        )));
-    }
-    let replica_bytes = replica_id.as_bytes();
-    let replica_length = u16::try_from(replica_bytes.len())
-        .map_err(|_| RuntimeLevelDbError::Output("CONTEXT_REPLICA_ID_LENGTH".into()))?;
-    let mut key = Vec::with_capacity(1 + 8 + 2 + replica_bytes.len() + 1 + 4);
-    key.push(KEY_ENTITY_CONTEXT_PAYLOAD);
-    key.extend_from_slice(&runtime_height.to_be_bytes());
-    key.extend_from_slice(&replica_length.to_be_bytes());
-    key.extend_from_slice(replica_bytes);
-    key.push(path_kind);
-    key.extend_from_slice(&index.to_be_bytes());
-    Ok(key)
-}
-
-fn valid_replica_id(value: &str) -> bool {
-    let mut parts = value.split(':');
-    let entity = parts.next();
-    let signer = parts.next();
-    let generation = parts.next();
-    if parts.next().is_some()
-        || !entity.is_some_and(|part| lower_hex_id(part, 64))
-        || !signer.is_some_and(|part| lower_hex_id(part, 40))
-    {
-        return false;
-    }
-    match generation {
-        None => true,
-        Some(part) => {
-            !part.is_empty()
-                && !part.starts_with('0')
-                && part.bytes().all(|byte| byte.is_ascii_digit())
-        }
-    }
-}
-
-fn lower_hex_id(value: &str, digits: usize) -> bool {
-    value.len() == digits + 2
-        && value.starts_with("0x")
-        && value[2..]
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn entity_context_path_kinds(child_kind: &str) -> Result<(u8, u8), RuntimeLevelDbError> {
-    match child_kind {
-        "gossipProfile" => Ok((
-            ENTITY_CONTEXT_GOSSIP_PROFILE_DIGESTS,
-            ENTITY_CONTEXT_GOSSIP_PROFILE,
-        )),
-        "htlcEntry" => Ok((ENTITY_CONTEXT_HTLC_ENTRY_DIGESTS, ENTITY_CONTEXT_HTLC_ENTRY)),
-        "htlcOriginated" => Ok((
-            ENTITY_CONTEXT_HTLC_ORIGINATED_DIGESTS,
-            ENTITY_CONTEXT_HTLC_ORIGINATED,
-        )),
-        "peerAssertions" => Ok((
-            ENTITY_CONTEXT_PEER_ASSERTION_DIGESTS,
-            ENTITY_CONTEXT_PEER_ASSERTIONS,
-        )),
-        _ => Err(RuntimeLevelDbError::Output(format!(
-            "CONTEXT_CHILD_KIND:{child_kind}"
-        ))),
-    }
-}
-
-fn object_field<'a>(
-    value: &'a Value,
-    name: &str,
-) -> Result<&'a serde_json::Map<String, Value>, RuntimeLevelDbError> {
-    value
-        .as_object()
-        .and_then(|object| object.get(name))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuntimeLevelDbError::Output(format!("OBJECT_FIELD:{name}")))
-}
-
-fn extract_child_values(
-    children: Vec<Value>,
-    name: &str,
-) -> Result<Vec<Value>, RuntimeLevelDbError> {
-    children
-        .into_iter()
-        .map(|mut child| {
-            child
-                .as_object_mut()
-                .and_then(|object| object.remove(name))
-                .ok_or_else(|| RuntimeLevelDbError::Output(format!("CONTEXT_CHILD:{name}")))
-        })
-        .collect()
-}
-
-fn string_field<'a>(value: &'a Value, name: &str) -> Result<&'a str, RuntimeLevelDbError> {
-    value
-        .as_object()
-        .and_then(|object| object.get(name))
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuntimeLevelDbError::Output(format!("STRING_FIELD:{name}")))
-}
-
-fn require_kind(value: &Value, kind: &str) -> Result<(), RuntimeLevelDbError> {
-    if string_field(value, "kind")? != kind {
-        return Err(RuntimeLevelDbError::Output(format!("KIND:{kind}")));
-    }
-    if value
-        .as_object()
-        .and_then(|object| object.get("version"))
-        .and_then(Value::as_u64)
-        != Some(2)
-    {
-        return Err(RuntimeLevelDbError::Output(format!("VERSION:{kind}")));
-    }
-    Ok(())
-}
-
-fn digest_array_field(value: &Value, name: &str) -> Result<Vec<[u8; 32]>, RuntimeLevelDbError> {
-    value
-        .as_object()
-        .and_then(|object| object.get(name))
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuntimeLevelDbError::Output(format!("DIGEST_ARRAY:{name}")))?
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .ok_or_else(|| RuntimeLevelDbError::Output(format!("DIGEST_TYPE:{name}")))
-                .and_then(parse_digest)
-        })
-        .collect()
-}
-
 fn parse_digest(value: &str) -> Result<[u8; 32], RuntimeLevelDbError> {
     xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
         .ok_or_else(|| RuntimeLevelDbError::Output("DIGEST".into()))
-}
-
-fn verify_hash(bytes: &[u8], expected: &[u8; 32]) -> Result<(), RuntimeLevelDbError> {
-    let actual: [u8; 32] = Sha256::digest(bytes).into();
-    if &actual == expected {
-        Ok(())
-    } else {
-        Err(RuntimeLevelDbError::Digest {
-            expected: format!("0x{}", hex(expected)),
-            actual: format!("0x{}", hex(&actual)),
-        })
-    }
-}
-
-struct BoundedManifest {
-    byte_length: usize,
-    chunk_count: u32,
-    digest: String,
-}
-
-fn bounded_manifest(value: &Value) -> Result<Option<BoundedManifest>, RuntimeLevelDbError> {
-    let Some(object) = value.as_object() else {
-        return Ok(None);
-    };
-    if object.get("kind").and_then(Value::as_str) != Some("boundedValue") {
-        return Ok(None);
-    }
-    let version = object.get("version").and_then(Value::as_u64);
-    let byte_length = object.get("byteLength").and_then(Value::as_u64);
-    let chunk_count = object.get("chunkCount").and_then(Value::as_u64);
-    let digest = object.get("digest").and_then(Value::as_str);
-    if version != Some(1) {
-        return Err(RuntimeLevelDbError::Manifest("VERSION".into()));
-    }
-    let byte_length = usize::try_from(
-        byte_length.ok_or_else(|| RuntimeLevelDbError::Manifest("BYTE_LENGTH".into()))?,
-    )
-    .map_err(|_| RuntimeLevelDbError::Manifest("BYTE_LENGTH".into()))?;
-    let chunk_count = u32::try_from(
-        chunk_count.ok_or_else(|| RuntimeLevelDbError::Manifest("CHUNK_COUNT".into()))?,
-    )
-    .map_err(|_| RuntimeLevelDbError::Manifest("CHUNK_COUNT".into()))?;
-    let expected = byte_length.div_ceil(CHUNK_BYTES);
-    if expected != chunk_count as usize {
-        return Err(RuntimeLevelDbError::Manifest("CHUNK_COUNT_MISMATCH".into()));
-    }
-    Ok(Some(BoundedManifest {
-        byte_length,
-        chunk_count,
-        digest: digest
-            .ok_or_else(|| RuntimeLevelDbError::Manifest("DIGEST".into()))?
-            .to_ascii_lowercase(),
-    }))
-}
-
-fn frame_key(height: u64) -> [u8; 9] {
-    let mut key = [0_u8; 9];
-    key[0] = KEY_FRAME;
-    key[1..].copy_from_slice(&height.to_be_bytes());
-    key
-}
-
-fn chunk_key(owner: &[u8], index: u32) -> Result<Vec<u8>, RuntimeLevelDbError> {
-    let length = u16::try_from(owner.len())
-        .map_err(|_| RuntimeLevelDbError::Manifest("OWNER_KEY_LENGTH".into()))?;
-    let mut key = Vec::with_capacity(3 + owner.len() + 4);
-    key.push(KEY_BOUNDED_VALUE_CHUNK);
-    key.extend_from_slice(&length.to_be_bytes());
-    key.extend_from_slice(owner);
-    key.extend_from_slice(&index.to_be_bytes());
-    Ok(key)
-}
-
-fn verify_digest(bytes: &[u8], expected: &str) -> Result<(), RuntimeLevelDbError> {
-    let actual = format!("0x{}", hex(&Sha256::digest(bytes)));
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(RuntimeLevelDbError::Digest {
-            expected: expected.to_string(),
-            actual,
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use sha2::{Digest as _, Sha256};
+
     use super::*;
+    use crate::storage::native::{CHUNK_PAYLOAD_BYTES, EntityContextPayloadKind, chunk_key};
     use xln_rscore_protocol::{CanonicalValue, PersistentRadixMap};
 
     static TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -1394,7 +909,8 @@ mod tests {
             "sourceRuntimeFrame": {"height":7,"timestamp":70},
         });
         if matches!(corruption, WalCorruption::BoundedOutputRow) {
-            output_value["pad"] = serde_json::Value::String("x".repeat(2 * CHUNK_BYTES + 123));
+            output_value["pad"] =
+                serde_json::Value::String("x".repeat(2 * CHUNK_PAYLOAD_BYTES + 123));
         }
         let output = crate::transport::msgpack::encode_framed(&output_value).expect("output");
         let encoded = crate::storage::native::build_runtime_frame_commit(
@@ -1458,7 +974,7 @@ mod tests {
         database.put(index_key, index_row).expect("index row");
         if matches!(corruption, WalCorruption::BoundedOutputRow) {
             assert!(output.len() >= MAX_RUNTIME_OUTPUT_PAYLOAD_BYTES);
-            let chunk_count = output.len().div_ceil(CHUNK_BYTES);
+            let chunk_count = output.len().div_ceil(CHUNK_PAYLOAD_BYTES);
             let manifest = crate::transport::msgpack::encode_framed(&serde_json::json!({
                 "kind": "boundedValue",
                 "version": 1,
@@ -1468,9 +984,8 @@ mod tests {
             }))
             .expect("manifest");
             database.put(output_key, &manifest).expect("manifest row");
-            for (index, chunk) in output.chunks(CHUNK_BYTES).enumerate() {
-                let key = chunk_key(output_key, u32::try_from(index).expect("chunk index"))
-                    .expect("chunk key");
+            for (index, chunk) in output.chunks(CHUNK_PAYLOAD_BYTES).enumerate() {
+                let key = chunk_key(output_key, index).expect("chunk key");
                 database.put(&key, chunk).expect("chunk row");
             }
         } else {
@@ -1483,38 +998,6 @@ mod tests {
             },
             path,
         )
-    }
-
-    #[test]
-    fn entity_context_key_is_a_height_replica_kind_index_path() {
-        let replica_id = format!("{ENTITY}:{SIGNER}");
-        let key =
-            entity_context_key(17, &replica_id, ENTITY_CONTEXT_HTLC_ENTRY, 9).expect("valid path");
-        assert_eq!(key[0], KEY_ENTITY_CONTEXT_PAYLOAD);
-        assert_eq!(&key[1..9], &17_u64.to_be_bytes());
-        assert_eq!(
-            u16::from_be_bytes([key[9], key[10]]) as usize,
-            replica_id.len()
-        );
-        let suffix = 11 + replica_id.len();
-        assert_eq!(&key[11..suffix], replica_id.as_bytes());
-        assert_eq!(key[suffix], ENTITY_CONTEXT_HTLC_ENTRY);
-        assert_eq!(&key[suffix + 1..], &9_u32.to_be_bytes());
-    }
-
-    #[test]
-    fn entity_context_key_rejects_noncanonical_owners_and_height_zero() {
-        let replica_id = format!("{ENTITY}:{SIGNER}");
-        assert!(entity_context_key(0, &replica_id, ENTITY_CONTEXT_MANIFEST, 0).is_err());
-        assert!(
-            entity_context_key(
-                1,
-                &replica_id.to_ascii_uppercase(),
-                ENTITY_CONTEXT_MANIFEST,
-                0,
-            )
-            .is_err()
-        );
     }
 
     #[test]
@@ -1640,7 +1123,7 @@ mod tests {
     }
 
     #[test]
-    fn concrete_wal_source_and_restore_reader_reassemble_a_chunked_context_leaf() {
+    fn concrete_wal_source_reassembles_a_chunked_context_leaf() {
         let (mut reader, path) = wal_reader(WalCorruption::ChunkedContextLeaf);
         let source = reader
             .concrete_wal_source(7)
@@ -1657,7 +1140,7 @@ mod tests {
         let profile_row = raw
             .context_rows
             .iter()
-            .find(|(key, _)| key[key.len() - 5] == ENTITY_CONTEXT_GOSSIP_PROFILE)
+            .find(|(key, _)| key[key.len() - 5] == EntityContextPayloadKind::GossipProfile as u8)
             .expect("profile leaf");
         assert!(profile_row.1.len() >= MAX_RUNTIME_OUTPUT_PAYLOAD_BYTES);
         let stored = reader
@@ -1666,11 +1149,6 @@ mod tests {
             .expect("owner row")
             .to_vec();
         assert!(stored.len() < MAX_RUNTIME_OUTPUT_PAYLOAD_BYTES);
-        // The restore path reads the same rows through live LevelDB gets.
-        let restored = reader
-            .entity_context_full(7, &replica_id, &context.commitment)
-            .expect("restore reader reassembles chunked leaves");
-        assert_eq!(restored, context.value);
         drop(reader);
         std::fs::remove_dir_all(path).expect("clean fixture");
     }
