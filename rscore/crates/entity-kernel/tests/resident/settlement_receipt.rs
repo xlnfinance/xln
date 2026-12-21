@@ -81,9 +81,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
                 .unwrap()
             })
             .collect();
-        let replica_with = |peer: &EntityId, status: &str| {
-            let mut workspace = case["accountView"]["settlementWorkspace"].clone();
-            workspace["status"] = status.into();
+        let replica_with = |peer: &EntityId, workspace: &serde_json::Value| {
             let identity = AccountIdentity::new(
                 domain(),
                 peer.clone(),
@@ -103,7 +101,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
                 swap_offers: vec![],
                 lending_intents: vec![],
                 pulls: vec![],
-                settlement_workspace: Some(canonical(&workspace)),
+                settlement_workspace: Some(canonical(workspace)),
             })
             .unwrap();
             let mut replica = AccountReplica::new(owner.clone(), state).unwrap();
@@ -112,7 +110,27 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
         };
         // An earlier peer still owes its signature; that must not hold this one back.
         let silent = EntityId::parse(&format!("0x{:064x}", 1)).unwrap();
-        let replica = replica_with(&peer, "ready_to_submit");
+        let signed = &case["accountView"]["settlementWorkspace"];
+        let replica = replica_with(&peer, signed);
+        // A different peer needs its own workspace, without the signed peer's proofs.
+        let CanonicalValue::Array(ops) = canonical(&signed["ops"]) else {
+            panic!("fixture settlement ops");
+        };
+        let pending_hash = xln_rscore_engine::settlement_workspace_body_hash(
+            &silent.to_string(),
+            &owner.to_string(),
+            1,
+            &ops,
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        let pending = serde_json::json!({
+            "status": "awaiting_counterparty", "workspaceHash": pending_hash,
+            "revision": 1, "lastModifiedByLeft": false, "executorIsLeft": false,
+            "ops": signed["ops"], "createdAt": 1, "lastUpdatedAt": 1,
+        });
         xln_rscore_engine::prepare_settlement_execution(&replica)
             .expect("actual signed TS workspace");
         let signing = SigningIdentity::lazy_from_seed(
@@ -131,34 +149,34 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
             derive_signer_key("entity-settlement-semantic-fixture", "local").unwrap(),
             signer.clone(),
             support::market(),
-            [
-                (&silent, replica_with(&silent, "awaiting_counterparty")),
-                (&peer, replica),
-            ]
-            .map(|(peer, replica)| AccountSeed {
-                account_id: AccountId::from_bytes(*peer.as_bytes()),
-                replica,
-                consensus: None,
-            })
-            .into(),
+            [(&silent, replica_with(&silent, &pending)), (&peer, replica)]
+                .map(|(peer, replica)| AccountSeed {
+                    account_id: AccountId::from_bytes(*peer.as_bytes()),
+                    replica,
+                    consensus: None,
+                })
+                .into(),
         )
         .unwrap();
         let mut state = EntityStateSlice::empty(owner.to_string(), 2000);
         state
             .known_accounts
             .extend([&silent, &peer].map(|peer| peer.to_string()));
-        let continuation = CanonicalValue::Object(vec![
-            (
-                "workspaceHash".into(),
-                canonical(&case["accountView"]["settlementWorkspace"]["workspaceHash"]),
-            ),
-            ("actions".into(), CanonicalValue::Array(actions)),
-            ("broadcast".into(), CanonicalValue::Bool(false)),
-        ]);
+        let continuation = |workspace: &serde_json::Value| {
+            CanonicalValue::Object(vec![
+                (
+                    "workspaceHash".into(),
+                    canonical(&workspace["workspaceHash"]),
+                ),
+                ("actions".into(), CanonicalValue::Array(actions.clone())),
+                ("broadcast".into(), CanonicalValue::Bool(false)),
+            ])
+        };
         state.settlement_continuations = Some(
-            EntityCanonicalCollection::from_entries(
-                [&silent, &peer].map(|peer| (peer.to_string(), continuation.clone())),
-            )
+            EntityCanonicalCollection::from_entries([
+                (silent.to_string(), continuation(&pending)),
+                (peer.to_string(), continuation(signed)),
+            ])
             .unwrap(),
         );
         state.j_batch_state = Some(JBatchState {
