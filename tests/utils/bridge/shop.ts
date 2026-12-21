@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
+import { formatSettlementDuration } from '../../../ui/src/runtime/financial/payment-receipt-view';
 
 type Order = { id: string; amount: string; asset: string; invoice: string; walletUrl: string; status: string };
 type Raster = { width: number; height: number; data: Uint8Array };
@@ -122,11 +123,16 @@ async function authorizePayment(wallet: Page, order: Order, payload: string, ent
   await expect(wallet.getByTestId('pay-note')).toBeDisabled();
   // The earlier USDC deposit to this merchant recorded a real settlement.
   await expect(wallet.getByTestId('pay-route-auto')).toHaveText('Auto · Fastest measured', { timeout: 30_000 });
-  await expect(wallet.getByTestId('pay-route-timing')).toContainText('Median settlement');
   const quote = wallet.getByTestId('pay-quote');
   await expect(quote).toHaveAttribute('data-recipient-amount', '4000000');
   await expect(quote).toHaveAttribute('data-latency-ms', /^[1-9]\d*$/);
   await expect(quote).toHaveAttribute('data-latency-samples', /^[1-9]\d*$/);
+  const timing = wallet.locator('[data-testid="pay-route-options"] [aria-pressed="true"]').getByTestId('pay-route-timing');
+  const latency = Number(await quote.getAttribute('data-latency-ms'));
+  const samples = await quote.getAttribute('data-latency-samples');
+  await expect(timing).toBeVisible();
+  await expect(timing).toHaveText(`Median ${formatSettlementDuration(latency)}`);
+  await expect(timing).toHaveAttribute('title', `Last 24 hours · ${samples} settled`);
   expect((await quote.getAttribute('data-route-path'))?.split(',').at(-1)).toBe(entityId);
   const debit = BigInt((await quote.getAttribute('data-sender-amount'))!);
   const fee = BigInt((await quote.getAttribute('data-fee-amount'))!);
