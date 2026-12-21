@@ -5832,7 +5832,7 @@ mod tests {
             },
         );
         assert_eq!(requested(&state, prepare.clone()), Vec::<String>::new());
-        assert_eq!(requested(&state, timeouts), [peer.clone()]);
+        assert_eq!(requested(&state, timeouts), std::slice::from_ref(&peer));
         state.known_accounts.insert(peer.clone());
         assert_eq!(requested(&state, prepare), [peer]);
     }

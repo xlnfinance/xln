@@ -1292,7 +1292,10 @@ impl CollateralDraft {
     ) -> Result<(Self, Option<DraftBatchReserveIssue>), EntityKernelError> {
         let mut batch = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
         if receiving_entity == counterparty {
-            return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
+            return Err(EntityKernelError::rejected(
+                "r2c",
+                "ACCOUNT_PARTIES_INVALID",
+            ));
         }
         let token_id = U256::from(token_id);
         let pair = EntityAmount {
@@ -1317,7 +1320,7 @@ impl CollateralDraft {
                     known.amount = known
                         .amount
                         .checked_add(amount)
-                        .ok_or_else(|| invalid("r2c", "AMOUNT_OVERFLOW"))?;
+                        .ok_or_else(|| EntityKernelError::rejected("r2c", "AMOUNT_OVERFLOW"))?;
                 }
                 None => pairs.push(pair),
             }
@@ -1639,7 +1642,7 @@ fn draft_batch_with_candidate(
     kind: &'static str,
 ) -> Result<JBatch, EntityKernelError> {
     if token_id == 0 || token_id > u64::from(u16::MAX) || amount.is_zero() {
-        return Err(invalid(kind, "TOKEN_OR_AMOUNT_INVALID"));
+        return Err(EntityKernelError::rejected(kind, "TOKEN_OR_AMOUNT_INVALID"));
     }
     Ok(state
         .j_batch_state

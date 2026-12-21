@@ -210,11 +210,11 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
   },
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 256, amount: 0n } }, reason: 'E2R_TOKEN_INVALID:256:0' },
   {
-    tx: { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: 1n << 256n, amount: 1n } },
-    reason: `E2R_TOKEN_INVALID:0:${1n << 256n}`,
+    tx: { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: -1n, amount: 1n } },
+    reason: 'E2R_TOKEN_INVALID:0:-1',
   },
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, amount: 0n } }, reason: 'AMOUNT_INVALID' },
-  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, amount: 1n << 256n } }, reason: 'AMOUNT_INVALID' },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, amount: -1n } }, reason: 'AMOUNT_INVALID' },
 ];
 
 const refusalVectors = async () => {

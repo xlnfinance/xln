@@ -104,17 +104,11 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
                 || detail.starts_with("ENTITY_PROPOSAL_EPOCH_MISMATCH:")
                 || detail.starts_with("ENTITY_PROPOSAL_DUPLICATE_VOTE:")
         }
-        "e2r" => detail.starts_with("J_BATCH_LIMIT_EXCEEDED:"),
+        "e2r" | "r2r" | "r2e" | "r2c" => detail.starts_with("J_BATCH_LIMIT_EXCEEDED:"),
         "settle_execute" => {
             matches!(
                 detail,
                 "J_BATCH_SETTLEMENT_CONFLICT" | "J_BATCH_SETTLEMENT_ROW_LIMIT_EXCEEDED"
-            ) || detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
-        }
-        "r2r" | "r2e" | "r2c" => {
-            matches!(
-                detail,
-                "TOKEN_OR_AMOUNT_INVALID" | "ACCOUNT_PARTIES_INVALID" | "AMOUNT_OVERFLOW"
             ) || detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
         }
         _ => false,
