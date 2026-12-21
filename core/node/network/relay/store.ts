@@ -134,7 +134,6 @@ export type RelayStore = {
   clientReports: ClientReportRecord[];
   clientReportSeq: number;
   clientReportSink?: ((report: ClientReportRecord) => void) | undefined;
-  wsCounter: number;
   activeHubEntityIds: string[];
 };
 
@@ -218,7 +217,6 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     clientReports: Array.from(options.initialClientReports ?? []).slice(-MAX_CLIENT_REPORTS),
     clientReportSeq: Math.max(0, Math.floor(Number(options.initialClientReportSeq ?? 0))),
     ...(options.clientReportSink ? { clientReportSink: options.clientReportSink } : {}),
-    wsCounter: 0,
     activeHubEntityIds: [],
   };
 };
@@ -248,8 +246,6 @@ export const pushClientReport = (
 export const isCanonicalRuntimeId = isRuntimeId;
 
 export const normalizeRuntimeKey = (runtimeId: unknown): string => normalizeRuntimeId(runtimeId);
-
-export const nextWsTimestamp = (store: RelayStore): number => ++store.wsCounter;
 
 const isRelaySocketOpen = (ws: unknown): boolean => {
   if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return false;
@@ -698,7 +694,7 @@ export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySo
   store.clients.set(key, {
     ws,
     runtimeId: key,
-    lastSeen: nextWsTimestamp(store),
+    lastSeen: Date.now(),
     consecutiveBackpressuredSends: 0,
     backpressureStartedAt: 0,
   });

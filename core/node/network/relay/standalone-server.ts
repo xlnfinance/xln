@@ -70,7 +70,6 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
       maxPayloadLength: resolveRuntimeWsMaxMessageBytes(),
       open(ws) {
         ws.data.relaySlot.open(ws);
-        store.wsCounter += 1;
         helloChallenges.issue(ws, relayAudience);
       },
       message: (ws, message) => handleSharedRelayMessage(sharedOptions, ws, message),

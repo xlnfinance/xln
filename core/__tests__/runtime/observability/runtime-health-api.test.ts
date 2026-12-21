@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Profile } from '../../../entity/profile';
-import { createRelayStore, storeVerifiedGossipProfile } from '../../../node/network/relay/store';
+import { createRelayStore, registerClient, storeVerifiedGossipProfile } from '../../../node/network/relay/store';
 import { createEmptyEnv } from '../../../runtime';
 import { handleRuntimeHealth, type RuntimeHealthCacheEntry, type RuntimeHealthDeps } from '../../../node/api/server/health/api';
 import { createMarketMakerServerState } from '../../../node/api/server/health/market-maker';
@@ -96,6 +96,20 @@ describe('runtime health API handler', () => {
     expect(settled).toBeFalse();
     releaseWriter();
     expect((await response).status).toBe(200);
+  });
+
+  test('reports the age of a relay client registered just now in wall-clock time', async () => {
+    const { deps, relayStore } = createHealthDeps();
+    relayStore.clients.clear();
+    expect(registerClient(relayStore, `0x${'cc'.repeat(20)}`, { send: () => true, readyState: 1 } as never)).toBeTrue();
+    const response = await handleRuntimeHealth(
+      new Request('http://127.0.0.1:8080/api/health'),
+      { 'Content-Type': 'application/json' },
+      deps,
+      true,
+    );
+    const [client] = (await response.json()).relay.clientsDetailed;
+    expect(client.ageMs).toBeLessThan(60_000);
   });
 
   test('coalesces concurrent health requests through one in-flight computation', async () => {

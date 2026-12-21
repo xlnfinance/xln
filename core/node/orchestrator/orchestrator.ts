@@ -525,7 +525,6 @@ const clearRelayState = (): void => {
   marketCapController.clear();
   relayStore.activeHubEntityIds = [];
   clearDebugTimeline(relayStore);
-  relayStore.wsCounter = 0;
   marketSubscriptionStack.clear();
 };
 

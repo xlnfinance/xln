@@ -13,7 +13,6 @@ import {
   type RelayStore,
   isCanonicalRuntimeId,
   normalizeRuntimeKey,
-  nextWsTimestamp,
   pushDebugEvent,
   storeVerifiedGossipProfile,
   getProfileBatchPage,
@@ -854,7 +853,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
       closeInvalidRelaySession(store, ws, 'relay-session-evicted');
       return false;
     }
-    existing.lastSeen = nextWsTimestamp(store);
+    existing.lastSeen = Date.now();
   }
   if (from && !fromEncryptionPubKey && type !== 'ping' && type !== 'pong') {
     pushDebugEvent(store, {
