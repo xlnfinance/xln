@@ -2,70 +2,67 @@ import {
   FinancialDataCorruptionError,
   validateMapInstance,
 } from '../../protocol/boundary/validation-primitives';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { isTokenId } from '../../protocol/units';
 import { PersistentEntityAccountMap } from '../state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 
 const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
+const ZERO_ENTITY_ID = `0x${'00'.repeat(32)}`;
+const MAX_CONTINUATION_ACTIONS = 1;
 
-export const validateSettlementContinuationValue = (
-  value: unknown,
-  context: string,
-): void => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new FinancialDataCorruptionError(`${context} value invalid`);
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+/** Who receives each action; only an R2C may also name the funded side. */
+const ACTION_RECIPIENTS: Readonly<Record<string, readonly [recipient: string, optional?: string]>> = {
+  r2r: ['toEntityId'],
+  r2e: ['receivingEntity'],
+  r2c: ['counterpartyId', 'receivingEntityId'],
+};
+
+const continuationActionIssue = (value: unknown): string | null => {
+  const action = asRecord(value);
+  const type = action?.['type'];
+  const recipients = typeof type === 'string' && Object.hasOwn(ACTION_RECIPIENTS, type) ? ACTION_RECIPIENTS[type] : null;
+  if (!action || !recipients) return 'ACTION_INVALID';
+  const allowed = ['type', 'tokenId', 'amount', ...recipients];
+  if (Object.keys(action).some(key => !allowed.includes(key))) return 'ACTION_INVALID';
+  if (action['tokenId'] === 0 || !isTokenId(action['tokenId'])) return 'TOKEN_INVALID';
+  const amount = action['amount'];
+  if (typeof amount !== 'bigint' || amount <= 0n || amount > UINT256_MAX) return 'AMOUNT_INVALID';
+  const isEntityId = (id: unknown): boolean => typeof id === 'string' && ENTITY_ID_PATTERN.test(id);
+  const [recipient, optional] = recipients;
+  // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
+  if (!isEntityId(action[recipient]) || (type === 'r2r' && action[recipient] === ZERO_ENTITY_ID)) return 'ENTITY_INVALID';
+  if (optional && action[optional] !== undefined && !isEntityId(action[optional])) return 'ENTITY_INVALID';
+  return null;
+};
+
+/** Why a continuation cannot run later. Rust `validate_continuation` names the same reasons in the same order. */
+export const settlementContinuationIssue = (value: unknown): string | null => {
+  const continuation = asRecord(value);
+  if (!continuation) return 'SETTLEMENT_CONTINUATION_FIELDS_INVALID';
+  const actions = continuation['actions'];
+  if (!Array.isArray(actions)) return 'SETTLEMENT_CONTINUATION_ACTIONS_INVALID';
+  if (actions.length > MAX_CONTINUATION_ACTIONS) return `SETTLEMENT_CONTINUATION_ACTION_LIMIT_EXCEEDED:${actions.length}`;
+  if (typeof continuation['broadcast'] !== 'boolean') return 'SETTLEMENT_CONTINUATION_BROADCAST_INVALID';
+  if (Object.keys(continuation).length !== 2) return 'SETTLEMENT_CONTINUATION_FIELDS_INVALID';
+  for (const [index, action] of actions.entries()) {
+    const issue = continuationActionIssue(action);
+    if (issue) return `SETTLEMENT_CONTINUATION_${issue}:${index}`;
   }
-  const continuation = value as Record<string, unknown>;
-  const keys = Object.keys(continuation).sort();
-  if (keys.join(',') !== 'actions,broadcast,workspaceHash') {
-    throw new FinancialDataCorruptionError(`${context} fields invalid`);
-  }
-  if (!ENTITY_ID_PATTERN.test(String(continuation['workspaceHash'] ?? ''))) {
+  return null;
+};
+
+/** The stored continuation is the proposed one next to the hash of its workspace. */
+export const validateSettlementContinuationValue = (value: unknown, context: string): void => {
+  const { workspaceHash, ...proposed } = asRecord(value) ?? {};
+  if (typeof workspaceHash !== 'string' || !ENTITY_ID_PATTERN.test(workspaceHash)) {
     throw new FinancialDataCorruptionError(`${context} workspace hash invalid`);
   }
-  const actions = continuation['actions'];
-  if (!Array.isArray(actions) || actions.length > 1) {
-    throw new FinancialDataCorruptionError(`${context} actions invalid`);
-  }
-  if (typeof continuation['broadcast'] !== 'boolean') {
-    throw new FinancialDataCorruptionError(`${context} broadcast invalid`);
-  }
-  for (const [index, rawAction] of actions.entries()) {
-    if (!rawAction || typeof rawAction !== 'object' || Array.isArray(rawAction)) {
-      throw new FinancialDataCorruptionError(`${context} action ${index} invalid`);
-    }
-    const action = rawAction as Record<string, unknown>;
-    const type = action['type'];
-    const expectedKeys = type === 'r2r'
-      ? ['amount', 'toEntityId', 'tokenId', 'type']
-      : type === 'r2e'
-        ? ['amount', 'receivingEntity', 'tokenId', 'type']
-        : type === 'r2c'
-          ? [
-              'amount',
-              'counterpartyId',
-              ...(action['receivingEntityId'] === undefined ? [] : ['receivingEntityId']),
-              'tokenId',
-              'type',
-            ].sort()
-          : [];
-    if (expectedKeys.length === 0 || Object.keys(action).sort().join(',') !== expectedKeys.join(',')) {
-      throw new FinancialDataCorruptionError(`${context} action ${index} fields invalid`);
-    }
-    if (!Number.isSafeInteger(action['tokenId']) || Number(action['tokenId']) < 0) {
-      throw new FinancialDataCorruptionError(`${context} action ${index} token invalid`);
-    }
-    if (typeof action['amount'] !== 'bigint' || action['amount'] <= 0n) {
-      throw new FinancialDataCorruptionError(`${context} action ${index} amount invalid`);
-    }
-    const ids = type === 'r2r'
-      ? [action['toEntityId']]
-      : type === 'r2e'
-        ? [action['receivingEntity']]
-        : [action['counterpartyId'], ...(action['receivingEntityId'] === undefined ? [] : [action['receivingEntityId']])];
-    if (ids.some((id) => typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id))) {
-      throw new FinancialDataCorruptionError(`${context} action ${index} entity invalid`);
-    }
-  }
+  const issue = settlementContinuationIssue(proposed);
+  if (issue) throw new FinancialDataCorruptionError(`${context} ${issue}`);
 };
 
 export const validateEntityAccountMetadata = (

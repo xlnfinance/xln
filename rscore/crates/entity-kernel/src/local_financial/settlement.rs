@@ -118,7 +118,7 @@ fn number(
 }
 
 /// The proposer's own continuation. It is read before any state changes, so a wrong one rejects
-/// this transaction; the reasons are the TypeScript ones (`assertSettlementContinuation`).
+/// this transaction; the reasons are the TypeScript ones (`settlementContinuationIssue`).
 fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
     let refuse = |detail: String| {
@@ -161,10 +161,11 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             return Err(refuse("ACTION_INVALID"));
         }
         let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
-        if token.is_none_or(|token| u32::try_from(token).is_err()) {
+        if token.is_none_or(|token| !(1..=u64::from(u16::MAX)).contains(&token)) {
             return Err(refuse("TOKEN_INVALID"));
         }
-        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into())
+        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount))
+            if amount > &0.into() && amount.bits() <= 256)
         {
             return Err(refuse("AMOUNT_INVALID"));
         }
@@ -900,6 +901,13 @@ mod committed_tests {
         for (field, value, reason) in [
             ("toEntityId", id("00"), "ENTITY_INVALID:0"),
             ("tokenId", text("1"), "TOKEN_INVALID:0"),
+            ("tokenId", n(0), "TOKEN_INVALID:0"),
+            ("tokenId", n(65_536), "TOKEN_INVALID:0"),
+            (
+                "amount",
+                CanonicalValue::BigInt(num_bigint::BigInt::from(1) << 256),
+                "AMOUNT_INVALID:0",
+            ),
             (
                 "amount",
                 CanonicalValue::BigInt(0.into()),

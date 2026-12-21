@@ -46,6 +46,7 @@ import {
   createSettlementDeltaValue,
   projectSettlementDeltaOverrides,
 } from '../../../../account/settlement/settlement-projection';
+import { settlementContinuationIssue } from '../../../account/account-metadata-validation';
 import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
 import { deriveDelta } from '../../../../account/utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
@@ -185,42 +186,6 @@ const assertNoPendingSettlementTransition = (account: AccountReplica): void => {
   if (hasPendingSettlementTransition(account)) throw new Error('SETTLEMENT_TRANSITION_ALREADY_PENDING');
 };
 
-const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
-const MAX_SETTLEMENT_CONTINUATION_ACTIONS = 1;
-
-const assertSettlementContinuation = (
-  continuation: NonNullable<Extract<EntityTx, { type: 'settle_propose' }>['data']['continuation']>,
-): void => {
-  if (!Array.isArray(continuation.actions)) {
-    throw new Error('SETTLEMENT_CONTINUATION_ACTIONS_INVALID');
-  }
-  if (continuation.actions.length > MAX_SETTLEMENT_CONTINUATION_ACTIONS) {
-    throw new Error(
-      `SETTLEMENT_CONTINUATION_ACTION_LIMIT_EXCEEDED:${continuation.actions.length}`,
-    );
-  }
-  if (typeof continuation.broadcast !== 'boolean') {
-    throw new Error('SETTLEMENT_CONTINUATION_BROADCAST_INVALID');
-  }
-  for (const [index, action] of continuation.actions.entries()) {
-    if (!Number.isSafeInteger(action.tokenId) || action.tokenId < 0) {
-      throw new Error(`SETTLEMENT_CONTINUATION_TOKEN_INVALID:${index}`);
-    }
-    if (typeof action.amount !== 'bigint' || action.amount <= 0n) {
-      throw new Error(`SETTLEMENT_CONTINUATION_AMOUNT_INVALID:${index}`);
-    }
-    const ids = action.type === 'r2r'
-      ? [action.toEntityId]
-      : action.type === 'r2e'
-        ? [action.receivingEntity]
-        : [action.counterpartyId, ...(action.receivingEntityId === undefined ? [] : [action.receivingEntityId])];
-    // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
-    if (ids.some((id) => !ENTITY_ID_PATTERN.test(id)) || (action.type === 'r2r' && BigInt(action.toEntityId) === 0n)) {
-      throw new Error(`SETTLEMENT_CONTINUATION_ENTITY_INVALID:${index}`);
-    }
-  }
-};
-
 /**
  * settle_propose: Queue a new settlement workspace for Account consensus
  */
@@ -260,7 +225,8 @@ export async function handleSettlePropose(
   // signature it created itself.
   const executorIsLeft = execParam ?? isLeft;
   if (continuation) {
-    assertSettlementContinuation(continuation);
+    const issue = settlementContinuationIssue(continuation);
+    if (issue) throw rejectFailure(issue);
     if (executorIsLeft !== isLeft) {
       throw new Error('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
     }

@@ -118,6 +118,11 @@ test('compileOps rejects settlements the Solidity ABI or Account contract cannot
     { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 1n },
     { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 1n },
   ], true)).toThrow('SETTLEMENT_DUPLICATE_FORGIVENESS_SLOT:true:7:0');
+
+  // Debt sequences start at 1, as the stored-workspace check requires.
+  expect(() => compileOps([
+    { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 0n },
+  ], true)).toThrow('SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op=0');
 });
 
 test('getNextSettlementNonce reserves MAX_SAFE_INTEGER - 1 for dispute finality', async () => {
