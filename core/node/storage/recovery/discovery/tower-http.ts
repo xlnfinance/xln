@@ -64,32 +64,6 @@ export async function withTowerDeadline<T>(
   }
 }
 
-export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, signal?: AbortSignal): Promise<TowerServerInfo> {
-  const normalizedUrl = normalizeTowerBaseUrl(towerUrl);
-  const cached = recoveryTowerInfoCache.get(normalizedUrl);
-  const now = Date.now();
-  if (cached && now - cached.fetchedAt < RECOVERY_TOWER_INFO_TTL_MS) {
-    return cached.info;
-  }
-  const payload = await withTowerDeadline(signal, async requestSignal => {
-    const response = await fetch(buildTowerRequestUrl(normalizedUrl, '/api/tower/healthz', pageUrl), {
-      signal: requestSignal,
-      method: 'GET',
-      headers: { accept: 'application/json' },
-    });
-    if (!response.ok) {
-      throw new Error(`TOWER_INFO_HTTP_${response.status}`);
-    }
-    const payload = (await response.json()) as TowerServerInfo;
-    if (!payload.ok) {
-      throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
-    }
-    return payload;
-  });
-  recoveryTowerInfoCache.set(normalizedUrl, { fetchedAt: now, info: payload });
-  return payload;
-}
-
 // A rejected fetch (offline, DNS, refused, TLS, CORS) is transport failure,
 // never evidence about a backup. Code it here, where it is known, so the
 // classifier never reads browser- or source-supplied text. Cancellation keeps
@@ -102,6 +76,32 @@ const fetchTower = async (url: string, init: RequestInit): Promise<Response> => 
     throw new Error(`RECOVERY_TOWER_UNREACHABLE: ${error instanceof Error ? error.message : String(error)}`);
   }
 };
+
+export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, signal?: AbortSignal): Promise<TowerServerInfo> {
+  const normalizedUrl = normalizeTowerBaseUrl(towerUrl);
+  const cached = recoveryTowerInfoCache.get(normalizedUrl);
+  const now = Date.now();
+  if (cached && now - cached.fetchedAt < RECOVERY_TOWER_INFO_TTL_MS) {
+    return cached.info;
+  }
+  const payload = await withTowerDeadline(signal, async requestSignal => {
+    const response = await fetchTower(buildTowerRequestUrl(normalizedUrl, '/api/tower/healthz', pageUrl), {
+      signal: requestSignal,
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP_${response.status}`);
+    }
+    const payload = (await response.json()) as TowerServerInfo;
+    if (!payload.ok) {
+      throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
+    }
+    return payload;
+  });
+  recoveryTowerInfoCache.set(normalizedUrl, { fetchedAt: now, info: payload });
+  return payload;
+}
 
 /**
  * Ask before restoring. A tower that holds nothing answers this cheaply, so a

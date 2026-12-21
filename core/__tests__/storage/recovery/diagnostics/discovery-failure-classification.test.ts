@@ -53,6 +53,17 @@ test('an unreachable tower is coded where fetch fails and stays a retryable outa
   ]);
 });
 
+test('a tower that cannot answer its health check is an outage, not a contradiction', async () => {
+  const { fetchTowerServerInfo } = await import('../../../../node/storage/recovery/discovery/tower-http');
+  const failing = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('', { status: 503 }) });
+  servers.push(failing);
+  await expect(fetchTowerServerInfo(`http://127.0.0.1:${failing.port}`)).rejects.toThrow(/^HTTP_503$/);
+  const closed = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
+  const url = `http://127.0.0.1:${closed.port}`;
+  closed.stop(true);
+  await expect(fetchTowerServerInfo(url)).rejects.toThrow(/^RECOVERY_TOWER_UNREACHABLE: /);
+});
+
 test('a malformed declared bundle cannot downgrade a backup to its valid prefix', async () => {
   const { extractEncryptedRecoveryBundles } = await import('../../../../node/storage/recovery/discovery/candidates');
   const valid = { version: 1, runtimeId: 'r', lookupKey: 'l', bundleHash: 'b', iv: 'i', ciphertext: 'c' };
