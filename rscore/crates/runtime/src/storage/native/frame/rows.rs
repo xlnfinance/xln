@@ -1,10 +1,11 @@
 use serde_json::Value;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::types::{
     AccountAuthorityCheckpointRef, Digest, RuntimeFrameCodecError, RuntimeFrameEntityHash,
     TouchedAccount,
 };
-use super::value::{format_hash, number, object, text};
+use super::value::{number, object, text};
 
 pub(super) fn canonical_entity_hashes(
     rows: &[RuntimeFrameEntityHash],
@@ -21,7 +22,7 @@ pub(super) fn canonical_entity_hashes(
         .map(|row| {
             Ok(object(vec![
                 ("entityId", text(row.entity_id.to_lowercase())),
-                ("hash", text(format_hash(&row.hash))),
+                ("hash", text(encode_hex_prefixed(&row.hash))),
                 (
                     "cellCount",
                     number("canonicalEntityHashes.cellCount", row.cell_count)?,
@@ -57,7 +58,7 @@ pub(super) fn context_refs(
     Ok((!rows.is_empty()).then(|| {
         tagged_map(
             rows.into_iter()
-                .map(|(key, hash)| (text(key), text(format_hash(&hash))))
+                .map(|(key, hash)| (text(key), text(encode_hex_prefixed(&hash))))
                 .collect(),
         )
     }))
@@ -100,15 +101,24 @@ fn checkpoint_ref(row: AccountAuthorityCheckpointRef) -> Result<Value, RuntimeFr
         ));
     }
     Ok(object(vec![
-        ("ownerEntityId", text(format_hash(&row.owner_entity_id))),
+        (
+            "ownerEntityId",
+            text(encode_hex_prefixed(&row.owner_entity_id)),
+        ),
         (
             "protocolFingerprint",
-            text(format_hash(&row.protocol_fingerprint)),
+            text(encode_hex_prefixed(&row.protocol_fingerprint)),
         ),
         ("baseRevision", text(row.base_revision)),
         ("revision", text(row.revision)),
-        ("accountsRoot", text(format_hash(&row.accounts_root))),
-        ("signerDigest", text(format_hash(&row.signer_digest))),
+        (
+            "accountsRoot",
+            text(encode_hex_prefixed(&row.accounts_root)),
+        ),
+        (
+            "signerDigest",
+            text(encode_hex_prefixed(&row.signer_digest)),
+        ),
         (
             "accountCount",
             number(

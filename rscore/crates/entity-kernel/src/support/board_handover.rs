@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use xln_rscore_engine::JurisdictionEvent;
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::{
     CanonicalEntityTx, ConsensusMode, EntityConsensusConfig, EntityFrameAuthority,
@@ -13,17 +14,6 @@ fn invalid(detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::BoardHandoverInvalid {
         detail: detail.into(),
     }
-}
-
-fn word(value: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in value {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn object<'a>(
@@ -209,13 +199,13 @@ pub fn resolve_board_handover_authority(
         if event.entity_id.as_bytes() != entity_id {
             continue;
         }
-        let previous = word(&event.previous_board_hash);
+        let previous = encode_hex_prefixed(&event.previous_board_hash);
         if previous != expected {
             return Err(invalid(format!(
                 "BOARD_HANDOVER_ACTIVATION_CHAIN_INVALID:{previous}:{expected}"
             )));
         }
-        expected = word(&event.new_board_hash);
+        expected = encode_hex_prefixed(&event.new_board_hash);
         activation_count = activation_count
             .checked_add(1)
             .ok_or_else(|| invalid("BOARD_HANDOVER_ACTIVATION_COUNT_OVERFLOW"))?;

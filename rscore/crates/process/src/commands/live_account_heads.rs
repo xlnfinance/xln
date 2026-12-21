@@ -2,6 +2,7 @@
 use serde_json::{Value, json};
 use xln_rscore_batch::AccountId;
 use xln_rscore_engine::{AccountConsensus, StateError};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V};
 use xln_rscore_runtime::{
     ResidentRuntimeService, RuntimeEntityKey, tagged_json_from_canonical_value,
@@ -20,7 +21,7 @@ fn project(account: &AccountConsensus) -> Result<V, StateError> {
     let pending = account.pending().is_some();
     let hash = account
         .current()
-        .map(|frame| super::digest_hex(&frame.state_hash))
+        .map(|frame| encode_hex_prefixed(&frame.state_hash))
         .unwrap_or_default();
     Ok(V::Object(vec![
         (
@@ -47,12 +48,12 @@ fn ordered_rows(
     if peers.len() != rows.len() {
         return Err("RRS_ACCOUNT_HEADS_COUNT".into());
     }
-    let hub = super::digest_hex(owner);
+    let hub = encode_hex_prefixed(owner);
     peers
         .iter()
         .zip(rows)
         .map(|(requested, (id, row))| {
-            let peer = super::digest_hex(id.as_bytes());
+            let peer = encode_hex_prefixed(id.as_bytes());
             let key = if owner < id.as_bytes() {
                 format!("{hub}:{peer}")
             } else {
@@ -126,10 +127,10 @@ pub(super) fn read(
     let accounts = ordered_rows(&owner.entity_id, &peers, rows)?;
     Ok(json!({
         "ok": true,
-        "hubEntityId": super::digest_hex(&owner.entity_id),
+        "hubEntityId": encode_hex_prefixed(&owner.entity_id),
         "runtimeHeight": replica.state.height,
-        "runtimeFrameHash": super::digest_hex(&replica.durable.prev_frame_hash()),
-        "accountsRoot": super::digest_hex(&state.accounts_root),
+        "runtimeFrameHash": encode_hex_prefixed(&replica.durable.prev_frame_hash()),
+        "accountsRoot": encode_hex_prefixed(&state.accounts_root),
         "accounts": accounts,
     }))
 }
@@ -165,7 +166,7 @@ mod tests {
             std::mem::swap(&mut a, &mut b);
         }
         let entity = |signer: &SigningIdentity| {
-            EntityId::parse(&super::super::digest_hex(signer.entity_id())).unwrap()
+            EntityId::parse(&encode_hex_prefixed(signer.entity_id())).unwrap()
         };
         let left = entity(&a);
         let right = entity(&b);
@@ -281,7 +282,7 @@ mod tests {
                 "counterpartyEntityId": right.to_string(),
                 "accountKey": format!("{left}:{right}"),
                 "currentHeight":1,
-                "currentStateHash": super::super::digest_hex(&hash),
+                "currentStateHash": encode_hex_prefixed(&hash),
                 "pendingFrame": false, "pendingProposal": false, "mempool":0,
             })
         );

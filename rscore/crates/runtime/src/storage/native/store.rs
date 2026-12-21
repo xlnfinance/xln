@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rusty_leveldb::{DB, LdbIterator, Options, WriteBatch};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::bounded::{
     logical_length, physical_keys_for_length, physical_keys_for_value, physical_rows,
@@ -363,7 +364,7 @@ impl NativeRuntimeStore {
                 .iter()
                 .map(|leaf| (leaf.path_bytes.clone(), leaf.value_bytes.clone()))
                 .collect(),
-            &format_hash(&machine_root.root_hash),
+            &encode_hex_prefixed(&machine_root.root_hash),
             expected_leaf_count,
         )?;
         Ok(())
@@ -756,17 +757,6 @@ fn runtime_machine_keys(database: &mut DB) -> Result<BTreeMap<Vec<u8>, usize>, N
         }
     }
     Ok(keys)
-}
-
-fn format_hash(value: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in value {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn read_head(database: &mut DB) -> Result<StorageHead, NativeStorageError> {

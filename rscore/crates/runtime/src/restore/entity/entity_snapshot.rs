@@ -10,6 +10,7 @@ use xln_rscore_entity_kernel::{
     EntityStateSlice, EntityStateSnapshot, LendingState, PaybookEntry, PaybookState,
     compute_entity_owned_sections,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::{EntityCheckpointError, canonical_value_from_tagged_json};
 
@@ -28,17 +29,6 @@ pub enum EntitySnapshotRestoreError {
 
 fn invalid(detail: impl Into<String>) -> EntitySnapshotRestoreError {
     EntitySnapshotRestoreError::Invalid(detail.into())
-}
-
-fn entity_hex(bytes: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn object<'a>(
@@ -483,7 +473,7 @@ pub fn entity_snapshot_from_graph(
 ) -> Result<EntityStateSnapshot, EntitySnapshotRestoreError> {
     let core = object(&graph.core, "core")?;
     let entity_id = text(required(core, "entityId", "core")?, "core.entityId")?;
-    let expected_id = entity_hex(&graph.entity_id);
+    let expected_id = encode_hex_prefixed(&graph.entity_id);
     if entity_id != expected_id {
         return Err(invalid(format!("ENTITY_ID:{entity_id}:{expected_id}")));
     }

@@ -22,17 +22,6 @@ pub(super) fn object(entries: Vec<(&str, Value)>) -> Value {
     ))
 }
 
-pub(super) fn format_hash(value: &Digest) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in value {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
-}
-
 pub(super) fn parse_hash(value: &str) -> Result<Digest, RuntimeFrameCodecError> {
     xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
         .ok_or(RuntimeFrameCodecError::Field("postStateHash"))

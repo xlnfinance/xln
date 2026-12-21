@@ -1,5 +1,6 @@
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, ConsensusMessagePackError, encode_canonical_consensus_bytes,
 };
@@ -44,21 +45,10 @@ pub(super) fn binary_payload(value: &CanonicalValue) -> Result<Vec<u8>, EntityEn
     Ok(output)
 }
 
-pub(super) fn hex_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
-}
-
 pub(super) fn parse_digest(value: &str) -> Option<[u8; 32]> {
     xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(value)
 }
 
 pub(super) fn keccak_bytes(bytes: &[u8]) -> String {
-    hex_digest(&Keccak256::digest(bytes))
+    encode_hex_prefixed(&Keccak256::digest(bytes))
 }

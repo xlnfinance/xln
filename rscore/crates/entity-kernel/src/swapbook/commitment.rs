@@ -1,4 +1,5 @@
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::EntityKernelError;
 
@@ -18,17 +19,6 @@ fn framed(part: &[u8], output: &mut Vec<u8>) -> Result<(), EntityKernelError> {
     output.extend_from_slice(&length.to_be_bytes());
     output.extend_from_slice(part);
     Ok(())
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 /// Exact `computeBookCommitmentHash` bytes from the TypeScript orderbook.
@@ -51,5 +41,5 @@ pub fn compute_book_commitment_hash(book: &BookState) -> Result<String, EntityKe
     for part in &parts {
         framed(part.as_bytes(), &mut encoded)?;
     }
-    Ok(hex_digest(&Sha256::digest(encoded)))
+    Ok(encode_hex_prefixed(&Sha256::digest(encoded)))
 }

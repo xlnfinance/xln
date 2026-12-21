@@ -3,6 +3,7 @@ use std::fmt;
 
 use num_bigint::BigInt;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, PersistentRadixMap, encode_canonical_consensus_bytes,
     encode_raw_text_key,
@@ -274,16 +275,7 @@ fn event_location(metadata: &JEventMetadata) -> (u64, String) {
     let block = metadata.block_number.unwrap_or(0);
     let transaction = metadata
         .transaction_hash
-        .map(|hash| {
-            const DIGITS: &[u8; 16] = b"0123456789abcdef";
-            let mut output = String::with_capacity(66);
-            output.push_str("0x");
-            for byte in hash {
-                output.push(DIGITS[usize::from(byte >> 4)] as char);
-                output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-            }
-            output
-        })
+        .map(|hash| encode_hex_prefixed(&hash))
         .unwrap_or_default();
     (block, transaction)
 }

@@ -13,6 +13,7 @@ use thiserror::Error;
 use xln_rscore_engine::{
     BoardDelays, SigningIdentity, address_of_private_key, derive_signer_key, sign_digest,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::authority::{EntityAuthorityError, EntityFrameAuthority};
 use super::encoding::parse_digest;
@@ -74,7 +75,7 @@ impl std::fmt::Debug for EntitySingleSigner {
         formatter
             .debug_struct("EntitySingleSigner")
             .field("signerId", &self.signer_id)
-            .field("entityId", &super::encoding::hex_digest(&self.entity_id))
+            .field("entityId", &encode_hex_prefixed(&self.entity_id))
             .field("weight", &self.weight)
             .field("threshold", &self.threshold)
             .finish_non_exhaustive()
@@ -180,7 +181,7 @@ impl EntitySingleSigner {
     }
 
     pub fn entity_id_text(&self) -> String {
-        super::encoding::hex_digest(&self.entity_id)
+        encode_hex_prefixed(&self.entity_id)
     }
 
     /// Sign a public Entity projection and bind its authority digest with the

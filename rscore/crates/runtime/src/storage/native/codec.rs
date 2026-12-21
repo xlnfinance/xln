@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::NativeStorageError;
@@ -118,7 +119,7 @@ pub(super) fn encode_checkpoint(
         ("height".to_string(), number(height)?),
         (
             "stateRoot".to_string(),
-            CanonicalValue::String(format_hash(state_root)),
+            CanonicalValue::String(encode_hex_prefixed(state_root)),
         ),
     ];
     crate::encode_storage_payload(&CanonicalValue::Object(fields)).map_err(Into::into)
@@ -176,15 +177,4 @@ fn parse_hash(value: Option<&Value>, field: &'static str) -> Result<[u8; 32], Na
         .and_then(Value::as_str)
         .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
         .ok_or(NativeStorageError::FrameField(field))
-}
-
-fn format_hash(value: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in value {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }

@@ -5,6 +5,7 @@ use std::fmt;
 use num_bigint::{BigInt, Sign};
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::PersistentRadixMap;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::EntityKernelError;
 
@@ -85,7 +86,7 @@ impl fmt::Debug for BookPricePageTree {
         formatter
             .debug_struct("BookPricePageTree")
             .field("len", &resolved.map.len())
-            .field("root", &hex_digest(&resolved.map.root_hash()))
+            .field("root", &encode_hex_prefixed(&resolved.map.root_hash()))
             .finish()
     }
 }
@@ -104,17 +105,6 @@ impl Eq for BookPricePageTree {}
 
 fn page_error(code: impl Into<String>) -> EntityKernelError {
     EntityKernelError::orderbook(code)
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn unsigned_bytes(value: &BigInt) -> Result<Vec<u8>, EntityKernelError> {
@@ -375,7 +365,7 @@ impl BookPricePageTree {
 
     pub(crate) fn root_hash(&self) -> String {
         let resolved = self.materialized_for_read();
-        hex_digest(&resolved.map.root_hash())
+        encode_hex_prefixed(&resolved.map.root_hash())
     }
 
     pub(crate) fn restore(

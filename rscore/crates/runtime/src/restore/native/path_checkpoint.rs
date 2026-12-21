@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Map, Number, Value};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::checkpoint_node_key::{
     JClaimAccumulatorRef, JClaimPhysicalRow, RadixPhysicalRow, j_claim_accumulators,
@@ -44,17 +45,6 @@ struct DecodedAccountMeta {
 
 fn invalid(detail: impl Into<String>) -> PathCheckpointRestoreError {
     PathCheckpointRestoreError::Invalid(detail.into())
-}
-
-fn render_hex32(bytes: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 fn object<'a>(
@@ -312,7 +302,7 @@ fn replica_metadata(
     // Normalize at the restore boundary instead of leaking storage encoding
     // details into the state machine.
     let mut normalized = meta.clone();
-    normalized.insert("entityId".into(), Value::String(render_hex32(owner)));
+    normalized.insert("entityId".into(), Value::String(encode_hex_prefixed(owner)));
     normalized.insert("signerId".into(), Value::String(signer_id.clone()));
     normalized.insert("isProposer".into(), Value::Bool(is_proposer));
     let value = Value::Object(normalized);

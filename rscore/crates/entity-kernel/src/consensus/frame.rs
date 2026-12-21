@@ -12,11 +12,11 @@ use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use thiserror::Error;
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::catalog::{EntityTxCatalogError, EntityTxKind};
 use super::encoding::{
-    EntityEncodingError, binary_payload, hex_digest, keccak_bytes, number, object, parse_digest,
-    text,
+    EntityEncodingError, binary_payload, keccak_bytes, number, object, parse_digest, text,
 };
 
 const ENTITY_FRAME_TXS_DOMAIN: &[u8] = b"xln:entity-frame-txs:binary";
@@ -257,7 +257,7 @@ fn txs_commitment<'a>(
         digest.update(length.to_be_bytes());
         digest.update(encoded);
     }
-    Ok((hex_digest(&digest.finalize()), total_bytes))
+    Ok((encode_hex_prefixed(&digest.finalize()), total_bytes))
 }
 
 /// Exact bytes contributed by one transaction to the canonical ordered
@@ -392,7 +392,7 @@ fn encode_entity_frame_wire<'a>(
     let state_root = canonical_root("stateRoot", state_root)?;
     let authority_root = canonical_root("authorityRoot", authority_root)?;
     let tx_count = u64::try_from(txs.len()).map_err(|_| EntityFrameError::TxPreimageTooLarge)?;
-    let context_digest = hex_digest(&Sha256::digest(entity_context_bytes));
+    let context_digest = encode_hex_prefixed(&Sha256::digest(entity_context_bytes));
     let events = events_value(events);
     let event_bytes = if events == CanonicalValue::Array(Vec::new()) {
         0
@@ -744,7 +744,9 @@ mod tests {
     #[test]
     fn empty_event_parity_vector_matches_typescript() {
         assert_eq!(
-            hex_digest(&compute_entity_events_parity_digest(&[]).expect("empty event digest"),),
+            encode_hex_prefixed(
+                &compute_entity_events_parity_digest(&[]).expect("empty event digest"),
+            ),
             "0x701d6f37973653c3cd817e7c8b7cbc401a10bdad404170e7cda85a02f605d656",
         );
     }

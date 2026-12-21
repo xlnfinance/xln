@@ -14,6 +14,7 @@ use xln_rscore_entity_kernel::{
     ResidentEntityError, can_propose_beside_waiting_legs, cross_j_opening_account_ids,
     select_cross_j_opening_proposal,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::apply::has_pending_local_j_event;
 use super::{RuntimeEntityKey, RuntimeEntityReplica, RuntimeEntityState, RuntimeMachineError};
@@ -75,7 +76,7 @@ fn collect_one(
 ) -> Result<CrossJOpeningSiblingEntityView, RuntimeMachineError> {
     if source.key.entity_id != source.replica.entity_id
         || source.key.signer_id != source.replica.signer_id
-        || source.state.entity.entity_id != render_entity_id(&source.key.entity_id)
+        || source.state.entity.entity_id != encode_hex_prefixed(&source.key.entity_id)
     {
         return Err(RuntimeMachineError::EntityStateMap(
             "CROSS_J_SIBLING_SLOT_IDENTITY_MISMATCH".into(),
@@ -152,7 +153,7 @@ fn has_work(
     queued: &[ResidentCrossJOpeningAccountView],
     siblings: &[CrossJOpeningSiblingEntityView],
 ) -> Result<bool, RuntimeMachineError> {
-    let entity_id = render_entity_id(entity_id);
+    let entity_id = encode_hex_prefixed(entity_id);
     for view in queued {
         let selection = select_cross_j_opening_proposal(&entity_id, routes, view, siblings)
             .map_err(ResidentEntityError::from)?;
@@ -273,17 +274,6 @@ pub fn collect_cross_j_opening_room(
     Ok(())
 }
 
-fn render_entity_id(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(HEX[usize::from(byte >> 4)] as char);
-        output.push(HEX[usize::from(byte & 0x0f)] as char);
-    }
-    output
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::types::EntityPendingWork;
@@ -292,7 +282,7 @@ mod tests {
     #[test]
     fn entity_id_rendering_is_canonical_lowercase_hex() {
         assert_eq!(
-            render_entity_id(&[0xab; 32]),
+            encode_hex_prefixed(&[0xab; 32]),
             format!("0x{}", "ab".repeat(32))
         );
     }

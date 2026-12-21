@@ -1,6 +1,7 @@
 //! One live Entity collection plus the exact fsynced Runtime commitment.
 use serde_json::{Value, json};
 use xln_rscore_process::runtime_http::CrossJurisdictionStateResponse;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::{
     ResidentRuntimeService, decode_storage_payload, tagged_json_from_canonical_value,
 };
@@ -69,7 +70,7 @@ pub(super) fn read(
         return Err("RRS_CROSS_STATE_WAL_HEIGHT_MISMATCH".into());
     }
     Ok(CrossJurisdictionStateResponse::State(
-        json!({"entityId":super::digest_hex(&key.entity_id),"signerId":key.signer_id,"jurisdiction":jurisdiction,"frame":{"height":height,"canonicalStateHash":canonical_hash},"routes":routes}),
+        json!({"entityId":encode_hex_prefixed(&key.entity_id),"signerId":key.signer_id,"jurisdiction":jurisdiction,"frame":{"height":height,"canonicalStateHash":canonical_hash},"routes":routes}),
     ))
 }
 
@@ -143,7 +144,7 @@ mod tests {
         ));
         let mut roots = Vec::new();
         for height in 1..=2 {
-            let input = RuntimeEntityInput::decode(json!({"entityId":super::super::digest_hex(&key.entity_id),"signerId":key.signer_id,"entityTxs":[{"type":"chat","data":{"from":key.signer_id,"message":format!("committed-{height}")}}]})).unwrap();
+            let input = RuntimeEntityInput::decode(json!({"entityId":encode_hex_prefixed(&key.entity_id),"signerId":key.signer_id,"entityTxs":[{"type":"chat","data":{"from":key.signer_id,"message":format!("committed-{height}")}}]})).unwrap();
             service
                 .process_local_entity_inputs_at(vec![input], height + 1)
                 .unwrap()

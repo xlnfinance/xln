@@ -14,6 +14,7 @@ use sha3::Keccak256;
 use thiserror::Error;
 use x25519_dalek::{PublicKey, StaticSecret};
 use xln_rscore_engine::{HTLC_OPAQUE_CIPHERTEXT_VERSION, OpaqueHtlcCiphertext};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::{HtlcPreparedBinding, HtlcPreparedOutcome, PreparedHtlcEntry};
 
@@ -110,17 +111,6 @@ fn lower_hex<const N: usize>(
 ) -> Result<[u8; N], PreparedContextError> {
     xln_rscore_protocol::hex_util::decode_canonical_hex_array::<N>(value)
         .ok_or(PreparedContextError::BindingInvalid { detail: field })
-}
-
-fn prefixed_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(HEX[usize::from(byte >> 4)]));
-        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn uint256_bytes(value: &BigInt, field: &'static str) -> Result<[u8; 32], PreparedContextError> {
@@ -349,7 +339,7 @@ pub fn decode_onion_layer(bytes: &[u8]) -> Result<DecodedOnionLayer, PreparedCon
     }
     match reader.u8()? {
         1 => {
-            let secret = prefixed_hex(reader.raw(32)?);
+            let secret = encode_hex_prefixed(reader.raw(32)?);
             let flags = reader.u8()?;
             if flags & !3 != 0 {
                 return Err(PreparedContextError::OnionInvalid { detail: "FLAGS" });
@@ -480,7 +470,7 @@ fn validate_materialize_input(input: &HtlcMaterializeInput) -> Result<(), Prepar
         || input.binding.timelock <= BigInt::from(0)
         || input.binding.account_height == 0
         || input.binding.reveal_before_height == 0
-        || prefixed_hex(&input.envelope.integrity_hash()) != input.binding.envelope_hash
+        || encode_hex_prefixed(&input.envelope.integrity_hash()) != input.binding.envelope_hash
     {
         return Err(PreparedContextError::BindingInvalid {
             detail: "ECONOMICS_OR_ENVELOPE",
@@ -580,7 +570,7 @@ fn materialize_decrypted_one(
             } => {
                 // Authenticated ciphertext can still contain a non-paying preimage.
                 let bytes = lower_hex::<32>(&secret, "FINAL_SECRET")?;
-                if prefixed_hex(&Keccak256::digest(bytes)) != input.binding.hashlock {
+                if encode_hex_prefixed(&Keccak256::digest(bytes)) != input.binding.hashlock {
                     return Ok(reject(input.binding, "ciphertext_invalid"));
                 }
                 // A late lock is already committed. Keep its secret: the payer
@@ -809,7 +799,7 @@ mod tests {
         let secret = format!("0x{}", "42".repeat(32));
         let outcome = |timelock: u64, reveal_before_height: u64| {
             let binding = HtlcPreparedBinding {
-                hashlock: prefixed_hex(&Keccak256::digest([0x42; 32])),
+                hashlock: encode_hex_prefixed(&Keccak256::digest([0x42; 32])),
                 timelock: timelock.into(),
                 reveal_before_height,
                 ..golden_binding()
@@ -884,7 +874,7 @@ mod tests {
     fn matches_typescript_context_hash_and_decrypts_final_layer() {
         let binding = golden_binding();
         assert_eq!(
-            prefixed_hex(&compute_htlc_envelope_context_hash(&binding).expect("context")),
+            encode_hex_prefixed(&compute_htlc_envelope_context_hash(&binding).expect("context")),
             "0x9b94710457f5228c8956ad0d46c62edb0f426cd27d5dfdbdb6729deacd762616",
         );
         let private_key =
@@ -926,7 +916,7 @@ mod tests {
         packed[0] = 7;
         let envelope = OpaqueHtlcCiphertext::from_packed(packed).expect("shape-valid envelope");
         let mut binding = golden_binding();
-        binding.envelope_hash = prefixed_hex(&envelope.integrity_hash());
+        binding.envelope_hash = encode_hex_prefixed(&envelope.integrity_hash());
         let rows = materialize_htlc_prepared_entries(
             vec![HtlcMaterializeInput { binding, envelope }],
             &HtlcMaterializeEnvironment {

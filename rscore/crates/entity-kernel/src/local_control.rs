@@ -1,6 +1,7 @@
 use ethabi::{Token, ethereum_types::U256};
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::hex_util::{
     decode_canonical_hex_array, decode_canonical_hex_bytes, decode_hex_array_ascii,
 };
@@ -287,17 +288,6 @@ fn hex_bytes(value: &str, kind: &'static str, name: &str) -> Result<Vec<u8>, Ent
     decode_canonical_hex_bytes(value)
         .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| invalid(kind, format!("{name}:HEX")))
-}
-
-fn render_hex(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(ALPHABET[usize::from(byte >> 4)] as char);
-        output.push(ALPHABET[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 /// Depository `TypeERC721` (`jurisdictions/solidity/Types.sol`).
@@ -1213,7 +1203,7 @@ fn apply_control_board_proposal(
         message: format!(
             "🗳️ CONTROL vote {} → {}",
             &state.entity_id[state.entity_id.len().saturating_sub(4)..],
-            &render_hex(&tx.target_entity_id)[62..]
+            &encode_hex_prefixed(&tx.target_entity_id)[62..]
         ),
     });
     let jurisdiction_name = jurisdiction_text(authority, "name")?;
@@ -1233,11 +1223,11 @@ fn apply_control_board_proposal(
             },
         }],
         hashes_to_sign: vec![HashToSign {
-            hash: render_hex(&proposal_hash),
+            hash: encode_hex_prefixed(&proposal_hash),
             kind: HashType::EntityRegistryAction,
             context: format!(
                 "controlBoard:{}:nonce:{}",
-                &render_hex(&tx.target_entity_id)[62..],
+                &encode_hex_prefixed(&tx.target_entity_id)[62..],
                 tx.action_nonce
             ),
         }],
@@ -1271,7 +1261,10 @@ fn apply_activate_board(
         ));
     }
     events.push(EntityFrameEvent::Status {
-        message: format!("🔐 Activate board {}", &render_hex(&target_entity_id)[62..]),
+        message: format!(
+            "🔐 Activate board {}",
+            &encode_hex_prefixed(&target_entity_id)[62..]
+        ),
     });
     Ok(LocalEntityControlResult {
         j_outputs: vec![EntityJOutput::GovernanceIntent {
@@ -1820,7 +1813,7 @@ fn broadcast(
             fee_overrides: fees,
         }],
         hashes_to_sign: vec![HashToSign {
-            hash: render_hex(&hash),
+            hash: encode_hex_prefixed(&hash),
             kind: HashType::JBatch,
             context: format!(
                 "jBatch:{}:nonce:{nonce}{}",
@@ -2209,7 +2202,7 @@ fn apply_provider_action(
             )
         },
     });
-    let action_hash = render_hex(&intent.action_hash);
+    let action_hash = encode_hex_prefixed(&intent.action_hash);
     let context = format!(
         "entityRegistryAction:{}:{}:nonce:{}",
         &state.entity_id[state.entity_id.len().saturating_sub(4)..],
@@ -2260,8 +2253,8 @@ fn apply_provider_cancel(
             "entityRegistryAction",
             format!(
                 "ENTITY_REGISTRY_ACTION_CANCEL_TARGET_MISMATCH:{}:{}",
-                render_hex(&requested_hash),
-                render_hex(&pending.action_hash)
+                encode_hex_prefixed(&requested_hash),
+                encode_hex_prefixed(&pending.action_hash)
             ),
         ));
     }
@@ -2394,7 +2387,7 @@ pub(crate) fn apply_control_with_paybook(
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→R: {amount} token {token_id} to {} (use jBroadcast to commit)",
-                    &render_hex(&receiving_entity)[62..]
+                    &encode_hex_prefixed(&receiving_entity)[62..]
                 ),
             });
         }
@@ -2419,7 +2412,7 @@ pub(crate) fn apply_control_with_paybook(
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→E: {amount} token {token_id} to {} (use jBroadcast to commit)",
-                    &render_hex(&receiving_entity)[58..]
+                    &encode_hex_prefixed(&receiving_entity)[58..]
                 ),
             });
         }
@@ -2435,8 +2428,8 @@ pub(crate) fn apply_control_with_paybook(
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→C: {amount} token {token_id} to {}↔{} (use j_broadcast to commit)",
-                    &render_hex(&receiving_entity)[62..],
-                    &render_hex(&counterparty)[62..]
+                    &encode_hex_prefixed(&receiving_entity)[62..],
+                    &encode_hex_prefixed(&counterparty)[62..]
                 ),
             });
         }
@@ -3890,7 +3883,7 @@ mod tests {
             .and_then(|state| state.pending.as_ref())
             .expect("pending intent");
         assert_eq!(
-            render_hex(&pending.action_hash),
+            encode_hex_prefixed(&pending.action_hash),
             "0x7b47e48377e20de225763b037cee9fedadb386ee355ca6e554478e7518eaee97"
         );
         assert_eq!(result.j_outputs.len(), 1);

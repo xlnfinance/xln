@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use xln_rscore_engine::BoardDelays;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::processor::{EntityRoute, EntityRouteTable};
 use xln_rscore_runtime::restore::{
     ConcreteCheckpointConfiguration, ConcreteCheckpointSource, ConcreteWalSource,
@@ -421,12 +422,12 @@ fn assert_source_commitments(
     {
         return Err(format!(
             "RUNTIME_REPLAY_FRAME_MISMATCH:{height}:expectedFrame={}:actualFrame={}:expectedOut={}/{}:actualOut={}/{}",
-            hex(&expected.frame_hash),
-            hex(&actual.runtime_frame_hash),
+            encode_hex_prefixed(&expected.frame_hash),
+            encode_hex_prefixed(&actual.runtime_frame_hash),
             expected.output_count,
-            hex(&expected.output_digest),
+            encode_hex_prefixed(&expected.output_digest),
             actual.runtime_output_count,
-            hex(&actual.runtime_outputs_digest),
+            encode_hex_prefixed(&actual.runtime_outputs_digest),
         ));
     }
     Ok(())
@@ -503,7 +504,7 @@ fn assert_checkpoint_runtime_root(source: &ConcreteCheckpointSource) -> Result<(
     let actual =
         compute_canonical_runtime_state_hash(source.height, validated.timestamp, &entity_hashes)
             .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT:{error}"))?;
-    let expected = hex(&expected);
+    let expected = encode_hex_prefixed(&expected);
     if actual == expected {
         Ok(())
     } else {
@@ -740,8 +741,8 @@ pub fn replay_runtime_wal(
             if source_root != expected_root {
                 return Err(format!(
                     "RUNTIME_REPLAY_RUNTIME_ROOT_MISMATCH:{height}:expected={}:actual={}",
-                    hex(&expected_root),
-                    hex(&source_root),
+                    encode_hex_prefixed(&expected_root),
+                    encode_hex_prefixed(&source_root),
                 ));
             }
             let input = &mut decoded.input;
@@ -946,9 +947,9 @@ pub fn replay_runtime_wal(
                 for entity_commitment in &commitments.entities {
                     eprintln!(
                         "RUNTIME_REPLAY_ACTUAL_ENTITY_FRAME:{height}:{}:hash={}:root={}",
-                        hex(&entity_commitment.entity_id),
-                        hex(&entity_commitment.certified_frame_hash),
-                        hex(&entity_commitment.state_root),
+                        encode_hex_prefixed(&entity_commitment.entity_id),
+                        encode_hex_prefixed(&entity_commitment.certified_frame_hash),
+                        encode_hex_prefixed(&entity_commitment.state_root),
                     );
                 }
                 let actual = processor
@@ -1147,26 +1148,17 @@ pub fn replay_runtime_wal(
             expected_height,
             actual_accounts_roots,
             expected_accounts_roots,
-            hex(&actual.durable.prev_frame_hash()),
-            hex(&expected_lineage),
+            encode_hex_prefixed(&actual.durable.prev_frame_hash()),
+            encode_hex_prefixed(&expected_lineage),
         ));
     }
     Ok(metrics)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in bytes {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
 }
 
 fn accounts_roots(state: &xln_rscore_runtime::RuntimeState) -> BTreeMap<String, String> {
     state
         .e_replicas
         .iter()
-        .map(|(key, state)| (key.replica_id(), hex(&state.accounts_root)))
+        .map(|(key, state)| (key.replica_id(), encode_hex_prefixed(&state.accounts_root)))
         .collect()
 }

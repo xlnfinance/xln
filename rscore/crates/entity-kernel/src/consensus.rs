@@ -8,6 +8,7 @@
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{
     CanonicalValue, ConsensusMessagePackError, encode_canonical_consensus_bytes,
 };
@@ -28,17 +29,6 @@ pub enum EntityConsensusError {
     DuplicateSection(String),
     #[error("ENTITY_CONSENSUS_SECTION_DIGEST_INVALID:field={field}:digest={digest}")]
     InvalidDigest { field: String, digest: String },
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn canonical_digest(value: &str) -> bool {
@@ -71,7 +61,7 @@ pub fn compute_entity_section_digest(
     value: &CanonicalValue,
 ) -> Result<String, EntityConsensusError> {
     let encoded = encode_canonical_consensus_bytes(value)?;
-    Ok(hex_digest(&Sha256::digest(encoded)))
+    Ok(encode_hex_prefixed(&Sha256::digest(encoded)))
 }
 
 /// Exact TypeScript Entity root from an unordered complete section manifest.
@@ -110,7 +100,7 @@ pub fn compute_entity_consensus_root(
         ("sections", CanonicalValue::Array(rows)),
     ]);
     let encoded = encode_canonical_consensus_bytes(&manifest)?;
-    Ok(hex_digest(&Keccak256::digest(encoded)))
+    Ok(encode_hex_prefixed(&Keccak256::digest(encoded)))
 }
 
 #[cfg(test)]

@@ -3,23 +3,13 @@ use xln_rscore_entity_kernel::{
     CanonicalEntityTx, ScheduledWake, ScheduledWakeJob, ScheduledWakeJobKind, SchedulerError,
     scheduled_wake_entity_tx,
 };
-
-fn entity_id_text(entity_id: [u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in entity_id {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
-}
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 pub(super) fn empty_entity_input(entity_id: [u8; 32], signer_id: &str) -> Value {
     Value::Object(Map::from_iter([
         (
             "entityId".to_string(),
-            Value::String(entity_id_text(entity_id)),
+            Value::String(encode_hex_prefixed(&entity_id)),
         ),
         ("signerId".to_string(), Value::String(signer_id.to_string())),
         ("entityTxs".to_string(), Value::Array(Vec::new())),
@@ -159,7 +149,7 @@ pub(super) fn scheduled_wake_entity_input(
     let canonical = Value::Object(Map::from_iter([
         (
             "entityId".to_string(),
-            Value::String(entity_id_text(entity_id)),
+            Value::String(encode_hex_prefixed(&entity_id)),
         ),
         (
             "signerId".to_string(),

@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::{RuntimeComponentDigest, RuntimePostStateCommitment, compute_storage_post_state_hash};
 
@@ -11,7 +12,7 @@ use super::types::{
     CanonicalRuntimeFrameDraft, Digest, EncodedRuntimeFrame, RuntimeFrameCodecError,
     ValidatedRuntimeFrame,
 };
-use super::value::{format_hash, number, object, parse_hash, text};
+use super::value::{number, object, parse_hash, text};
 use super::{FRAME_DOMAIN, MAX_SAFE_INTEGER};
 
 fn validate_runtime_input(
@@ -43,10 +44,10 @@ fn post_state_hash(
         &RuntimePostStateCommitment {
             height: draft.height,
             timestamp: draft.timestamp,
-            replica_meta_digest: format_hash(&draft.replica_meta_digest),
+            replica_meta_digest: encode_hex_prefixed(&draft.replica_meta_digest),
             runtime_component_digests: components,
             runtime_output_count: count,
-            runtime_outputs_digest: format_hash(outputs_digest),
+            runtime_outputs_digest: encode_hex_prefixed(outputs_digest),
         },
     )?)
 }
@@ -113,13 +114,16 @@ fn required_fields(
         ("timestamp".into(), number("timestamp", draft.timestamp)?),
         (
             "prevFrameHash".into(),
-            text(format_hash(&draft.prev_frame_hash)),
+            text(encode_hex_prefixed(&draft.prev_frame_hash)),
         ),
         (
             "replicaMetaDigest".into(),
-            text(format_hash(&draft.replica_meta_digest)),
+            text(encode_hex_prefixed(&draft.replica_meta_digest)),
         ),
-        ("postStateHash".into(), text(format_hash(post_state_hash))),
+        (
+            "postStateHash".into(),
+            text(encode_hex_prefixed(post_state_hash)),
+        ),
         (
             "materializedState".into(),
             Value::Bool(draft.materialized_state),
@@ -134,7 +138,7 @@ fn required_fields(
         ),
         (
             "runtimeOutputsDigest".into(),
-            text(format_hash(outputs_digest)),
+            text(encode_hex_prefixed(outputs_digest)),
         ),
         (
             "touchedEntities".into(),
@@ -159,7 +163,7 @@ fn add_optional_fields(
     if let Some(state) = &draft.canonical_state {
         fields.insert(
             "canonicalStateHash".into(),
-            text(format_hash(&state.state_hash)),
+            text(encode_hex_prefixed(&state.state_hash)),
         );
         fields.insert(
             "canonicalEntityHashes".into(),
@@ -173,7 +177,7 @@ fn add_optional_fields(
         fields.insert(
             "runtimeMachineRoot".into(),
             object(vec![
-                ("rootHash", text(format_hash(&root.root_hash))),
+                ("rootHash", text(encode_hex_prefixed(&root.root_hash))),
                 (
                     "leafCount",
                     number("runtimeMachineRoot.leafCount", root.leaf_count)?,

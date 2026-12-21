@@ -21,6 +21,7 @@ use xln_rscore_engine::{
     AccountTx, CommittedFrameEvidence, Disposition, EntityId, HtlcResolveOutcome, HtlcResolveTx,
     JurisdictionEvent,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, SlotOutcome, SlotWork};
 
 use crate::commitment::compute_commitments;
@@ -780,19 +781,8 @@ impl ResidentEntityCoreResult {
     }
 }
 
-fn hex_prefixed(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
-}
-
 fn account_text(account_id: AccountId) -> String {
-    hex_prefixed(account_id.as_bytes())
+    encode_hex_prefixed(account_id.as_bytes())
 }
 
 pub(crate) fn account_id(value: &str) -> Result<AccountId, ResidentEntityError> {
@@ -1342,7 +1332,7 @@ fn ordered_commit(
         // than entering a compatibility bridge.
         scope: JurisdictionScope::Same,
         committed_via_new_frame: evidence.committed_via_new_frame,
-        frame_state_hash: hex_prefixed(state_hash),
+        frame_state_hash: encode_hex_prefixed(state_hash),
         inbound_position,
         frame_height: evidence.frame.height,
         frame_timestamp: evidence.frame.timestamp,
@@ -1564,7 +1554,7 @@ fn collect_verdict_certification(
             events.push(EntityFrameEvent::Status {
                 message: format!("🤝 Accepted frame {height} from Entity {suffix}"),
             });
-            let hash = hex_prefixed(state_hash);
+            let hash = encode_hex_prefixed(state_hash);
             hashes.push(HashToSign {
                 hash: hash.clone(),
                 kind: HashType::AccountFrame,
@@ -1590,7 +1580,7 @@ fn collect_verdict_certification(
                         .ok_or_else(|| ResidentEntityError::FrameHash {
                             detail: "ACCOUNT_ACK_DISPUTE_HANKO_MISSING".into(),
                         })?;
-                let hash = hex_prefixed(&dispute.hash);
+                let hash = encode_hex_prefixed(&dispute.hash);
                 hashes.push(HashToSign {
                     hash: hash.clone(),
                     kind: HashType::Dispute,
@@ -1629,7 +1619,7 @@ fn collect_verdict_certification(
             ..
         } => {
             append_status_events(events, refusal_events);
-            let hash = hex_prefixed(&proof.hash);
+            let hash = encode_hex_prefixed(&proof.hash);
             hashes.push(HashToSign {
                 hash: hash.clone(),
                 kind: HashType::Dispute,
@@ -1751,7 +1741,7 @@ fn refuse_input_after_status_change(
 fn refusal_output(verdict: &AccountInputVerdict) -> Option<crate::LocalEntityOutput> {
     match verdict {
         AccountInputVerdict::FrameRefused { input, .. } => Some(crate::LocalEntityOutput {
-            entity_id: hex_prefixed(&input.envelope.to_entity_id),
+            entity_id: encode_hex_prefixed(&input.envelope.to_entity_id),
             target_signer_id: None,
             entity_txs: vec![crate::LocalEntityOutputTx::AccountInput(input.clone())],
         }),
@@ -1792,7 +1782,7 @@ fn collect_round_certification(
             continue;
         };
         append_status_events(&mut events, &proposed.events);
-        let hash = hex_prefixed(&proposed.state_hash);
+        let hash = encode_hex_prefixed(&proposed.state_hash);
         hashes.push(HashToSign {
             hash: hash.clone(),
             kind: HashType::AccountFrame,
@@ -1825,7 +1815,7 @@ fn collect_round_certification(
                     .ok_or_else(|| ResidentEntityError::FrameHash {
                         detail: "ACCOUNT_DISPUTE_HANKO_MISSING".into(),
                     })?;
-            let hash = hex_prefixed(&dispute.hash);
+            let hash = encode_hex_prefixed(&dispute.hash);
             hashes.push(HashToSign {
                 hash: hash.clone(),
                 kind: HashType::Dispute,
@@ -2521,7 +2511,7 @@ fn materialize_deferred_settlement_approvals(
                     .unwrap_or(&account);
                 if let Some(hash) = pending.draft.settlement_hash {
                     hashes.push(HashToSign {
-                        hash: hex_prefixed(&hash),
+                        hash: encode_hex_prefixed(&hash),
                         kind: HashType::Settlement,
                         context: format!(
                             "settlement:{suffix}:nonce:{}",
@@ -2531,7 +2521,7 @@ fn materialize_deferred_settlement_approvals(
                 }
                 if let Some(hash) = pending.draft.dispute_hash {
                     hashes.push(HashToSign {
-                        hash: hex_prefixed(&hash),
+                        hash: encode_hex_prefixed(&hash),
                         kind: HashType::Dispute,
                         context: format!(
                             "settlement:{suffix}:post-dispute:nonce:{}",
@@ -2964,7 +2954,7 @@ fn collect_failed_intents(
         }
     }
     for failed in failed_htlc_locks {
-        let hashlock = hex_prefixed(&failed.hashlock);
+        let hashlock = encode_hex_prefixed(&failed.hashlock);
         if failed.lock_id != hashlock {
             return Err(ResidentEntityError::Entity(EntityKernelError::htlc(
                 "PAYBOOK_FAILED_LOCK_ID_MISMATCH",
@@ -3332,7 +3322,7 @@ fn refuse_counterparty_credit_policy_mix(
             ResidentEntityOperation::AccountRange { start, len } => {
                 for row_index in *start..(*start + *len) {
                     let row = &request.inbound.rows[row_index];
-                    let peer = hex_prefixed(&row.input.envelope.from_entity_id);
+                    let peer = encode_hex_prefixed(&row.input.envelope.from_entity_id);
                     if updated.contains(&peer) {
                         return Err(ResidentEntityError::OperationPlan(format!(
                             "COUNTERPARTY_CREDIT_POLICY_ACCOUNT_INPUT_MIXED:{peer}"
@@ -3377,7 +3367,7 @@ fn refuse_counterparty_board_activation_mix(
         if activated.contains(&from) {
             return Err(ResidentEntityError::CounterpartyBoardActivationMixed {
                 row_index,
-                counterparty: hex_prefixed(&from),
+                counterparty: encode_hex_prefixed(&from),
             });
         }
     }
@@ -3621,7 +3611,7 @@ fn apply_j_ingress(
         .chain(
             counterparty_board_activations(&request.inbound.owner_entity_id, &j_events.batches)
                 .iter()
-                .map(|entity| hex_prefixed(entity)),
+                .map(|entity| encode_hex_prefixed(entity)),
         )
         .chain(status_account_ids)
         .filter(|account| state.known_accounts.contains(account))
@@ -3706,7 +3696,7 @@ fn apply_resident_entity_round_core_attempt(
 ) -> Result<ResidentEntityCoreResult, ResidentEntityError> {
     let total_started = Instant::now();
     let owner_entity_id = request.inbound.owner_entity_id;
-    let request_owner = hex_prefixed(&owner_entity_id);
+    let request_owner = encode_hex_prefixed(&owner_entity_id);
     if state.entity_id != request_owner {
         return Err(ResidentEntityError::OwnerMismatch {
             state: state.entity_id,
@@ -3863,7 +3853,7 @@ fn apply_resident_entity_round_core_attempt(
                 for failed in failed_htlc_locks {
                     out.entry(account_text(account_id))
                         .or_default()
-                        .insert(hex_prefixed(&failed.hashlock));
+                        .insert(encode_hex_prefixed(&failed.hashlock));
                 }
             }
             AccountInputVerdict::AckFrameApplied { ack, frame } => {
@@ -5931,7 +5921,7 @@ mod tests {
         )
         .expect("manifest");
         assert!(!hashes.iter().any(|entry| {
-            entry.hash == hex_prefixed(&dispute.hash)
+            entry.hash == encode_hex_prefixed(&dispute.hash)
                 && entry.kind == HashType::Dispute
                 && entry.context.ends_with(":ack-dispute")
         }));
@@ -5949,7 +5939,7 @@ mod tests {
                     timestamp: 1,
                     j_height: 0,
                     txs: Vec::new(),
-                    prev_frame_hash: hex_prefixed(&[0; 32]),
+                    prev_frame_hash: encode_hex_prefixed(&[0; 32]),
                     account_state_root: [0; 32],
                 },
                 state_hash: [0x11; 32],
@@ -5990,7 +5980,7 @@ mod tests {
                         timestamp: 1,
                         j_height: 0,
                         txs: Vec::new(),
-                        prev_frame_hash: hex_prefixed(&[0x11; 32]),
+                        prev_frame_hash: encode_hex_prefixed(&[0x11; 32]),
                         account_state_root: [0; 32],
                     },
                     state_hash: [0x22; 32],
@@ -6260,7 +6250,7 @@ mod tests {
         let upstream = AccountId::from_bytes([0x02; 32]);
         let downstream = AccountId::from_bytes([0x03; 32]);
         let hashlock_bytes = [0xab; 32];
-        let hashlock = hex_prefixed(&hashlock_bytes);
+        let hashlock = encode_hex_prefixed(&hashlock_bytes);
         let mut state = EntityStateSlice::empty(account_text(owner), 1);
         let mut paybook = PaybookChanges::default();
         paybook

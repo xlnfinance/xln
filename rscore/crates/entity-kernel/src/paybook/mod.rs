@@ -6,6 +6,7 @@ use xln_rscore_engine::{
     ACCOUNT_MEMPOOL_SIZE, AccountOutput, AccountTx, DeliveryMode, HtlcLockTx, HtlcResolveOutcome,
     HtlcResolveTx,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_protocol::{PersistentRadixMutation, SlotWork, hex_util::decode_hex_array_ascii};
 
 use crate::commitment::{canonical_paybook_entry, consensus_digest_bytes};
@@ -600,7 +601,7 @@ fn validate_binding<'a>(
     let envelope_hash = tx
         .envelope
         .as_ref()
-        .map(|value| hex_digest(&value.integrity_hash()));
+        .map(|value| encode_hex_prefixed(&value.integrity_hash()));
     let matches = binding.from_entity_id == commit.account_id
         && binding.to_entity_id == state_entity_id
         && binding.domain == commit.domain
@@ -618,17 +619,6 @@ fn validate_binding<'a>(
         });
     }
     Ok(prepared)
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(HEX[(byte >> 4) as usize]));
-        output.push(char::from(HEX[(byte & 0x0f) as usize]));
-    }
-    output
 }
 
 fn queue_error(effects: &mut PaybookEffects<'_>, account_id: &str, lock_id: &str, reason: String) {
@@ -1605,7 +1595,7 @@ mod key_tests {
                 domain: commit.domain.clone(),
                 account_frame_hash: commit.frame_state_hash.clone(),
                 account_height: commit.frame_height,
-                envelope_hash: super::hex_digest(&envelope.integrity_hash()),
+                envelope_hash: super::encode_hex_prefixed(&envelope.integrity_hash()),
                 hashlock: hashlock.clone(),
                 token_id: tx.token_id.get(),
                 amount: tx.amount.clone(),

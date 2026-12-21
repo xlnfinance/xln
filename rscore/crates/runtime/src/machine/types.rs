@@ -1,5 +1,6 @@
 use sha2::Digest as _;
 use std::collections::{BTreeMap, VecDeque};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use serde_json::Value;
 use thiserror::Error;
@@ -78,7 +79,11 @@ impl RuntimeEntityKey {
     }
 
     pub fn replica_id(&self) -> String {
-        format!("{}:{}", render_hex(&self.entity_id), self.signer_id)
+        format!(
+            "{}:{}",
+            encode_hex_prefixed(&self.entity_id),
+            self.signer_id
+        )
     }
 }
 
@@ -219,7 +224,7 @@ impl RuntimeEntityInput {
         let entity_id = parse_hex32(entity_id_text).ok_or_else(|| {
             RuntimeMachineError::EntityInputEntityIdInvalid(entity_id_text.into())
         })?;
-        if render_hex(&entity_id) != entity_id_text {
+        if encode_hex_prefixed(&entity_id) != entity_id_text {
             return Err(RuntimeMachineError::EntityInputEntityIdInvalid(
                 entity_id_text.into(),
             ));
@@ -1119,7 +1124,7 @@ impl RuntimeEntityReplica {
                 resident: actual_root,
             });
         }
-        let entity_id_text = render_hex(&entity_id);
+        let entity_id_text = encode_hex_prefixed(&entity_id);
         if state.entity.entity_id != entity_id_text {
             return Err(RuntimeMachineError::EntityStateOwnerMismatch {
                 runtime: entity_id_text,
@@ -1185,7 +1190,7 @@ impl RuntimeEntityReplica {
             .as_object()
             .ok_or_else(|| RuntimeMachineError::ReplicaMetadata("OBJECT_REQUIRED".into()))?;
         let identity_matches = meta.get("entityId").and_then(Value::as_str)
-            == Some(render_hex(&self.entity_id).as_str())
+            == Some(encode_hex_prefixed(&self.entity_id).as_str())
             && meta.get("signerId").and_then(Value::as_str) == Some(self.signer_id.as_str());
         if !identity_matches || meta.get("isProposer").and_then(Value::as_bool).is_none() {
             return Err(RuntimeMachineError::ReplicaMetadata(
@@ -1249,7 +1254,7 @@ impl RuntimeReplica {
             || e_replicas.is_empty()
             || e_replicas.iter().any(|(key, replica)| {
                 state.e_replicas.get(key).is_none_or(|state| {
-                    state.entity.entity_id != render_hex(&key.entity_id)
+                    state.entity.entity_id != encode_hex_prefixed(&key.entity_id)
                         || state.accounts_root != replica.accounts.accounts_root()
                 }) || replica.entity_id != key.entity_id
                     || replica.signer_id != key.signer_id
@@ -1547,17 +1552,6 @@ impl RuntimeApplyResult {
                 .map(|head| (output.entity_id, &head.frame))
         })
     }
-}
-
-fn render_hex(bytes: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 #[derive(Debug, Error)]

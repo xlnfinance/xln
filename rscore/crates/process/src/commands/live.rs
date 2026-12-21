@@ -18,6 +18,7 @@ use xln_rscore_process::runtime_http::{
     runtime_http_command_channel,
 };
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::processor::{EntityRoute, EntityRouteTable};
 use xln_rscore_runtime::transport::{DirectRuntimeIngress, DirectRuntimeIngressConfig};
 use xln_rscore_runtime::{
@@ -53,17 +54,6 @@ fn optional_usize(args: &[String], name: &str, default: usize) -> Result<usize, 
         .ok_or_else(|| format!("RRS_RUNTIME_ARG_INVALID:{name}"))
 }
 
-fn digest_hex(value: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(66);
-    encoded.push_str("0x");
-    for byte in value {
-        encoded.push(DIGITS[usize::from(byte >> 4)] as char);
-        encoded.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    encoded
-}
-
 fn wall_clock_ms() -> Result<u64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -71,17 +61,6 @@ fn wall_clock_ms() -> Result<u64, String> {
         .as_millis()
         .try_into()
         .map_err(|_| "RRS_RUNTIME_LOCAL_COMMAND_CLOCK".to_string())
-}
-
-fn bytes_hex(value: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(value.len() * 2 + 2);
-    encoded.push_str("0x");
-    for byte in value {
-        encoded.push(DIGITS[usize::from(byte >> 4)] as char);
-        encoded.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    encoded
 }
 
 fn parse_hex32(value: &str, field: &str) -> Result<[u8; 32], String> {
@@ -142,13 +121,13 @@ fn profile_owner_key<'a>(
     if state != live {
         return Err(format!(
             "RRS_RUNTIME_PROFILE_SLOT_DIVERGED:{}:state={state:?}:replica={live:?}",
-            bytes_hex(&entity_id)
+            encode_hex_prefixed(&entity_id)
         ));
     }
     if state.len() > 1 {
         return Err(format!(
             "RRS_RUNTIME_PROFILE_OWNER_AMBIGUOUS:{}:owners={state:?}",
-            bytes_hex(&entity_id)
+            encode_hex_prefixed(&entity_id)
         ));
     }
     Ok(state.first().map(|key| (*key).clone()))
@@ -315,7 +294,7 @@ fn native_market_slot(
     .ok_or_else(|| {
         format!(
             "RRS_RUNTIME_MARKET_OWNER_MISSING:{}",
-            bytes_hex(&hub_entity_id)
+            encode_hex_prefixed(&hub_entity_id)
         )
     })?;
     entity_slot(replica, &entity_key)
@@ -916,8 +895,8 @@ fn http_snapshot(
             "minFrameDelayMs": service.min_frame_delay_ms()
                 .map_err(|error| format!("RRS_RUNTIME_FRAME_INTERVAL:{error}"))?,
             "height": replica.state.height,
-            "runtimeFrameHash": digest_hex(&replica.durable.prev_frame_hash()),
-            "accountsRoot": digest_hex(&entity_state.accounts_root),
+            "runtimeFrameHash": encode_hex_prefixed(&replica.durable.prev_frame_hash()),
+            "accountsRoot": encode_hex_prefixed(&entity_state.accounts_root),
             "orderbookMinTradeSize": orderbook_min_trade_size,
             "storage": {"persistencePaused": false},
         },
@@ -1103,7 +1082,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     let metrics_ms = optional_usize(&args, "--metrics-ms", 1_000)?;
     let entity_signer_key = derive_signer_key(runtime_seed, &entity_signer_label)
         .map_err(|error| format!("RRS_RUNTIME_ENTITY_SIGNER_KEY:{error}"))?;
-    let local_entity_signer_id = bytes_hex(
+    let local_entity_signer_id = encode_hex_prefixed(
         &address_of_private_key(&entity_signer_key)
             .ok_or_else(|| "RRS_RUNTIME_ENTITY_SIGNER_ADDRESS".to_string())?,
     );
@@ -1305,8 +1284,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         workers,
         min_frame_delay_ms,
         restored.state.height,
-        digest_hex(&restored.durable.prev_frame_hash()),
-        digest_hex(&restored_entity.accounts_root),
+        encode_hex_prefixed(&restored.durable.prev_frame_hash()),
+        encode_hex_prefixed(&restored_entity.accounts_root),
         restored_frames,
         restore_micros,
     );
@@ -1811,7 +1790,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                     .as_micros();
             }
             if let Some(commitments) = report.commitments.as_ref() {
-                post_state_hash = digest_hex(&commitments.post_state_hash);
+                post_state_hash = encode_hex_prefixed(&commitments.post_state_hash);
             }
             http_state.publish(http_snapshot(
                 &service,
@@ -1833,8 +1812,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                     "status": "ready", "runtimeId": service.runtime_id(),
                     "listen": service.local_address().to_string(), "workers": workers,
                     "minFrameDelayMs": min_frame_delay_ms, "height": replica.state.height,
-                    "runtimeFrameHash": digest_hex(&replica.durable.prev_frame_hash()),
-                    "accountsRoot": digest_hex(&entity.accounts_root),
+                    "runtimeFrameHash": encode_hex_prefixed(&replica.durable.prev_frame_hash()),
+                    "accountsRoot": encode_hex_prefixed(&entity.accounts_root),
                     "restoredFrames": restored_frames, "restoreMicros": restore_micros,
                 })
             );

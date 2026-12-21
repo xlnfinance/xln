@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::RuntimeDurableCommitments;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,10 +337,10 @@ fn assert_ts_parity_report_binding(
     if report_binding != recording_binding {
         return Err(format!(
             "RUNTIME_REPLAY_TS_PARITY_REPORT_BINDING:recordingSeed={}:reportSeed={}:recordingWal={}:reportWal={}",
-            hex(&recording_binding.0),
-            hex(&report_binding.0),
-            hex(&recording_binding.1),
-            hex(&report_binding.1),
+            encode_hex_prefixed(&recording_binding.0),
+            encode_hex_prefixed(&report_binding.0),
+            encode_hex_prefixed(&recording_binding.1),
+            encode_hex_prefixed(&report_binding.1),
         ));
     }
     let expected_manifest_value = Value::String(expected_manifest_hash.to_string());
@@ -351,8 +352,8 @@ fn assert_ts_parity_report_binding(
     if report_manifest != expected_manifest {
         return Err(format!(
             "RUNTIME_REPLAY_TS_PARITY_REPORT_MANIFEST_HASH:expected={}:actual={}",
-            hex(&expected_manifest),
-            hex(&report_manifest),
+            encode_hex_prefixed(&expected_manifest),
+            encode_hex_prefixed(&report_manifest),
         ));
     }
     Ok(())
@@ -421,8 +422,8 @@ impl ReplayExpectations {
                 "RUNTIME_REPLAY_ENTITY_EFFECTS_MISMATCH:{height}:expectedCount={}:actualCount={}:expectedDigest={}:actualDigest={}",
                 expected.count,
                 commitments.entity_effect_count,
-                hex(&expected.digest),
-                hex(&commitments.entity_effects_parity_digest),
+                encode_hex_prefixed(&expected.digest),
+                encode_hex_prefixed(&commitments.entity_effects_parity_digest),
             ))
         }
     }
@@ -445,8 +446,8 @@ impl ReplayExpectations {
                 "RUNTIME_REPLAY_ENTITY_EVENTS_MISMATCH:{height}:expectedCount={}:actualCount={}:expectedDigest={}:actualDigest={}",
                 expected.count,
                 commitments.entity_event_count,
-                hex(&expected.digest),
-                hex(&commitments.events_parity_digest),
+                encode_hex_prefixed(&expected.digest),
+                encode_hex_prefixed(&commitments.events_parity_digest),
             ))
         }
     }
@@ -483,8 +484,8 @@ impl ReplayExpectations {
         if actual != expected.canonical_state_hash {
             return Err(format!(
                 "RUNTIME_REPLAY_PROJECTED_ROOT_MISMATCH:{height}:expected={}:actual={}",
-                hex(&expected.canonical_state_hash),
-                hex(&actual),
+                encode_hex_prefixed(&expected.canonical_state_hash),
+                encode_hex_prefixed(&actual),
             ));
         }
         if commitments.height != height
@@ -494,12 +495,12 @@ impl ReplayExpectations {
         {
             return Err(format!(
                 "RUNTIME_REPLAY_DURABLE_MISMATCH:{height}:expectedPost={}:actualPost={}:expectedOut={}/{}:actualOut={}/{}",
-                hex(&expected.post_state_hash),
-                hex(&commitments.post_state_hash),
+                encode_hex_prefixed(&expected.post_state_hash),
+                encode_hex_prefixed(&commitments.post_state_hash),
                 expected.output_count,
-                hex(&expected.output_digest),
+                encode_hex_prefixed(&expected.output_digest),
                 commitments.runtime_output_count,
-                hex(&commitments.runtime_outputs_digest),
+                encode_hex_prefixed(&commitments.runtime_outputs_digest),
             ));
         }
         Ok(actual)
@@ -521,15 +522,6 @@ impl ReplayExpectations {
             .get(&height)
             .ok_or_else(|| format!("RUNTIME_REPLAY_EXPECTED_RUNTIME_FRAME_MISSING:{height}"))
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in bytes {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
 }
 
 #[cfg(test)]

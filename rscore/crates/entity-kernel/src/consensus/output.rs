@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 use xln_rscore_batch::{AccountInput, AccountInputKind};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::frame::{CanonicalEntityTx, HashType};
 
@@ -41,17 +42,6 @@ pub struct EntityHankoWitness {
 
 pub type EntityHankoWitnessMap = BTreeMap<String, EntityHankoWitness>;
 
-fn bytes32_text(bytes: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
-}
-
 impl LocalEntityOutput {
     pub fn non_mutating_wake(entity_id: String) -> Self {
         Self {
@@ -67,7 +57,7 @@ impl LocalEntityOutput {
     ) -> Result<Self, EntityOutputError> {
         attach_account_input_hankos(&mut input, witnesses)?;
         Ok(Self {
-            entity_id: bytes32_text(&input.envelope.to_entity_id),
+            entity_id: encode_hex_prefixed(&input.envelope.to_entity_id),
             target_signer_id: None,
             entity_txs: vec![LocalEntityOutputTx::AccountInput(Box::new(input))],
         })
@@ -144,7 +134,7 @@ fn attach_or_assert_hanko(
         Some(existing) if existing.as_slice() != witness => {
             Err(EntityOutputError::AccountHankoMismatch {
                 kind: label,
-                hash: bytes32_text(digest),
+                hash: encode_hex_prefixed(digest),
             })
         }
         Some(_) => Ok(()),
@@ -159,7 +149,7 @@ fn attach_frame_hankos(
     frame: &mut xln_rscore_engine::IncomingFrame,
     witnesses: &EntityHankoWitnessMap,
 ) -> Result<(), EntityOutputError> {
-    let frame_hash = bytes32_text(&frame.state_hash);
+    let frame_hash = encode_hex_prefixed(&frame.state_hash);
     if let Some(witness) = witnesses.get(&frame_hash) {
         if witness.kind != HashType::AccountFrame {
             return Err(EntityOutputError::AccountHankoType {
@@ -190,7 +180,7 @@ fn attach_ack_hankos(
     ack: &mut xln_rscore_engine::IncomingAck,
     witnesses: &EntityHankoWitnessMap,
 ) -> Result<(), EntityOutputError> {
-    let frame_hash = bytes32_text(&ack.frame_hash);
+    let frame_hash = encode_hex_prefixed(&ack.frame_hash);
     if let Some(witness) = witnesses.get(&frame_hash) {
         if witness.kind != HashType::AccountFrame {
             return Err(EntityOutputError::AccountHankoType {
@@ -222,7 +212,7 @@ fn attach_dispute_hanko(
     dispute: &mut xln_rscore_engine::CounterpartyDispute,
     witnesses: &EntityHankoWitnessMap,
 ) -> Result<(), EntityOutputError> {
-    let dispute_hash = bytes32_text(&dispute.hash);
+    let dispute_hash = encode_hex_prefixed(&dispute.hash);
     if let Some(witness) = witnesses.get(&dispute_hash) {
         if witness.kind != HashType::Dispute {
             return Err(EntityOutputError::AccountHankoType {
@@ -255,7 +245,7 @@ fn attach_account_input_hankos(
         AccountInputKind::Ack(ack) => attach_ack_hankos(ack, witnesses),
         AccountInputKind::Dispute(dispute) => attach_dispute_hanko(dispute, witnesses),
         AccountInputKind::BoardHankoRefresh(refresh) => {
-            let frame_hash = bytes32_text(&refresh.frame_hash);
+            let frame_hash = encode_hex_prefixed(&refresh.frame_hash);
             if let Some(witness) = witnesses.get(&frame_hash) {
                 if witness.kind != HashType::AccountFrame {
                     return Err(EntityOutputError::AccountHankoType {
@@ -371,14 +361,14 @@ mod tests {
         };
         let witnesses = EntityHankoWitnessMap::from([
             (
-                bytes32_text(&frame_hash),
+                encode_hex_prefixed(&frame_hash),
                 EntityHankoWitness {
                     kind: HashType::AccountFrame,
                     hanko: frame_hanko,
                 },
             ),
             (
-                bytes32_text(&dispute_hash),
+                encode_hex_prefixed(&dispute_hash),
                 EntityHankoWitness {
                     kind: HashType::Dispute,
                     hanko: dispute_hanko.clone(),

@@ -3,6 +3,7 @@ use xln_rscore_engine::{
     DisputeFinalizationEvidence, JurisdictionEvent, canonical_dispute_finalization_evidence_hash,
     canonical_events, canonical_events_hash, normalize_dispute_finalization_evidence,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::EntityKernelError;
 
@@ -146,7 +147,7 @@ pub fn fold_j_history_root(
             text_hash(HISTORY_LEAF_DOMAIN_TEXT),
             text_hash(jurisdiction_ref),
             word(block.j_height),
-            text_hash(&render_hex(&block.j_block_hash)),
+            text_hash(&encode_hex_prefixed(&block.j_block_hash)),
             block.events_hash,
             block.dispute_finalization_evidence_hash,
         ]);
@@ -164,7 +165,7 @@ pub fn canonical_j_event_range_hash(
         .collect::<Vec<_>>();
     let block_hashes = blocks
         .iter()
-        .map(|block| text_hash(&render_hex(&block.j_block_hash)))
+        .map(|block| text_hash(&encode_hex_prefixed(&block.j_block_hash)))
         .collect::<Vec<_>>();
     let event_hashes = blocks
         .iter()
@@ -204,7 +205,7 @@ pub fn j_event_range_digest(
         text_hash(signer_id),
         word(base_height),
         word(scanned_through),
-        text_hash(&render_hex(tip_block_hash)),
+        text_hash(&encode_hex_prefixed(tip_block_hash)),
         *event_history_root,
         *range_hash,
     ]))
@@ -263,15 +264,4 @@ pub fn j_history_anchor_claim_digest(
         word(anchor.anchor_height),
         j_history_anchor_root(anchor)?,
     ]))
-}
-
-fn render_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 15)] as char);
-    }
-    output
 }

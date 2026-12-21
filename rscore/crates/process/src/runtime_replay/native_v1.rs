@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::DurableRuntimeProcessor;
 use xln_rscore_runtime::decode_storage_payload;
 use xln_rscore_runtime::processor::{EntityRoute, EntityRouteTable};
@@ -14,7 +15,7 @@ use xln_rscore_runtime::restore::{
 use xln_rscore_runtime::storage::native::{NativeRuntimeStore, NativeStorageConfig};
 
 use super::{
-    assert_source_commitments, direct_payment_count, hex, sole_entity_commitment,
+    assert_source_commitments, direct_payment_count, sole_entity_commitment,
     sole_entity_replica, sole_entity_state,
 };
 use crate::native_genesis::{NativeGenesisConfig, create_native_genesis_replay_processor};
@@ -240,20 +241,20 @@ fn replay_frame(
     assert_source_commitments(height, &source_frame, commitments)?;
     evidence
         .events
-        .update(hex(&commitments.events_parity_digest));
+        .update(encode_hex_prefixed(&commitments.events_parity_digest));
     evidence
         .effects
-        .update(hex(&commitments.entity_effects_parity_digest));
+        .update(encode_hex_prefixed(&commitments.entity_effects_parity_digest));
     evidence
         .metadata
-        .update(hex(&commitments.replica_meta_digest));
-    metrics.runtime_frame_hash = hex(&commitments.runtime_frame_hash);
+        .update(encode_hex_prefixed(&commitments.replica_meta_digest));
+    metrics.runtime_frame_hash = encode_hex_prefixed(&commitments.runtime_frame_hash);
     // Fixed-width triples from the verified replay, including empty frames.
     evidence.frames.update(&metrics.runtime_frame_hash);
-    evidence.frames.update(hex(&commitments.post_state_hash));
+    evidence.frames.update(encode_hex_prefixed(&commitments.post_state_hash));
     evidence
         .frames
-        .update(hex(&commitments.runtime_outputs_digest));
+        .update(encode_hex_prefixed(&commitments.runtime_outputs_digest));
     let transcript = &mut evidence.transitions;
     transcript.update(height.to_be_bytes());
     transcript.update(commitments.runtime_frame_hash);
@@ -285,7 +286,7 @@ fn replay_frame(
     metrics.projection += report.timings.projection;
     add_wall_decomposition(metrics, &report);
     if !commitments.entities.is_empty() {
-        metrics.accounts_root = hex(&sole_entity_commitment(commitments)?.accounts_root);
+        metrics.accounts_root = encode_hex_prefixed(&sole_entity_commitment(commitments)?.accounts_root);
     }
     metrics.verification += verification_started.elapsed();
     Ok(())
@@ -406,12 +407,12 @@ pub fn replay_native_v1(
             replica.state.height,
         ));
     }
-    metrics.accounts_root = hex(&sole_entity_state(replica)?.accounts_root);
-    metrics.transcript_digest = hex(&transcript.transitions.finalize());
-    metrics.entity_event_digest = hex(&transcript.events.finalize());
-    metrics.entity_effect_digest = hex(&transcript.effects.finalize());
-    metrics.frame_sequence_digest = hex(&transcript.frames.finalize());
-    metrics.metadata_digest = hex(&transcript.metadata.finalize());
+    metrics.accounts_root = encode_hex_prefixed(&sole_entity_state(replica)?.accounts_root);
+    metrics.transcript_digest = encode_hex_prefixed(&transcript.transitions.finalize());
+    metrics.entity_event_digest = encode_hex_prefixed(&transcript.events.finalize());
+    metrics.entity_effect_digest = encode_hex_prefixed(&transcript.effects.finalize());
+    metrics.frame_sequence_digest = encode_hex_prefixed(&transcript.frames.finalize());
+    metrics.metadata_digest = encode_hex_prefixed(&transcript.metadata.finalize());
     metrics.account_phase_metrics = sole_entity_replica(replica)?
         .accounts
         .account_phase_metrics();

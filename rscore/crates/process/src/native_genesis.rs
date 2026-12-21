@@ -17,6 +17,7 @@ use xln_rscore_entity_kernel::{
     EntityStateSlice,
 };
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 use xln_rscore_runtime::processor::{EntityRouteTable, RuntimeDurableEnvelope};
 use xln_rscore_runtime::storage::native::{NativeRuntimeStore, NativeStorageConfig};
 use xln_rscore_runtime::{
@@ -277,17 +278,9 @@ fn decode_hex32(value: &Value, field: &str) -> Result<[u8; 32], String> {
         .ok_or_else(|| format!("RRS_NATIVE_GENESIS_{field}"))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::from("0x"), |mut value, byte| {
-        let _ = write!(value, "{byte:02x}");
-        value
-    })
-}
-
 fn expected_runtime_id(runtime_seed: &str, runtime_signer_label: &str) -> Result<String, String> {
     derive_signer_address(runtime_seed, runtime_signer_label)
-        .map(|address| hex(&address))
+        .map(|address| encode_hex_prefixed(&address))
         .map_err(|error| format!("RRS_NATIVE_GENESIS_RUNTIME_ID:{error}"))
 }
 
@@ -436,8 +429,10 @@ fn create_native_genesis_processor(
     for owner in &genesis.entities {
         let key = derive_signer_key(runtime_seed, &owner.signer_label)
             .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_KEY:{error}"))?;
-        let signer = hex(&derive_signer_address(runtime_seed, &owner.signer_label)
-            .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?);
+        let signer = encode_hex_prefixed(
+            &derive_signer_address(runtime_seed, &owner.signer_label)
+                .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?,
+        );
         processor.install_custody_key(&signer, key)?;
     }
 
@@ -459,8 +454,10 @@ pub fn validate_native_owner_inventory(
 ) -> Result<(), String> {
     let mut expected = BTreeMap::new();
     for owner in &genesis.entities {
-        let signer = hex(&derive_signer_address(runtime_seed, &owner.signer_label)
-            .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?);
+        let signer = encode_hex_prefixed(
+            &derive_signer_address(runtime_seed, &owner.signer_label)
+                .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?,
+        );
         let key = derive_signer_key(runtime_seed, &owner.signer_label)
             .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_KEY:{error}"))?;
         let identity = SigningIdentity::lazy_from_key(key, &signer, 1, 1, BoardDelays::default())
@@ -528,13 +525,15 @@ fn create_genesis_entity(
 > {
     let private_key = derive_signer_key(runtime_seed, &owner.signer_label)
         .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_KEY:{error}"))?;
-    let signer_id = hex(&derive_signer_address(runtime_seed, &owner.signer_label)
-        .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?);
+    let signer_id = encode_hex_prefixed(
+        &derive_signer_address(runtime_seed, &owner.signer_label)
+            .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_SIGNER:{error}"))?,
+    );
     let identity =
         SigningIdentity::lazy_from_key(private_key, &signer_id, 1, 1, BoardDelays::default())
             .map_err(|error| format!("RRS_NATIVE_GENESIS_ENTITY_ID:{error}"))?;
     let entity_id = *identity.entity_id();
-    let entity_id_text = hex(&entity_id);
+    let entity_id_text = encode_hex_prefixed(&entity_id);
     let authority = EntityFrameAuthority {
         config: EntityConsensusConfig {
             mode: ConsensusMode::ProposerBased,
