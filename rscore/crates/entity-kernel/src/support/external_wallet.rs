@@ -374,7 +374,7 @@ fn bigint(value: &CanonicalValue, path: &str) -> Result<BigInt, EntityKernelErro
 
 fn fixed<const N: usize>(value: &CanonicalValue, path: &str) -> Result<[u8; N], EntityKernelError> {
     let text = string(value, path)?;
-    let bytes = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<N>(text)
+    let bytes = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<N>(&text)
         .ok_or_else(|| invalid(format!("HEX:{path}")))?;
     if text != hex(&bytes) {
         return Err(invalid(format!("HEX_CANONICAL:{path}")));

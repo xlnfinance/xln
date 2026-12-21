@@ -107,7 +107,7 @@ fn hex_bytes(
     expected_length: Option<usize>,
     path: &str,
 ) -> Result<Vec<u8>, EntityFrameHeadRestoreError> {
-    let bytes = xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(text(value, path)?)
+    let bytes = xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(&text(value, path)?)
         .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| invalid(format!("HEX:{path}")))?;
     if expected_length.is_some_and(|expected| bytes.len() != expected) {
