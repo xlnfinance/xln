@@ -75,17 +75,15 @@ export type RuntimeRecoveryDiscoveryResult = {
 
 export type TowerServerInfo = {
   ok: boolean;
-  service?: string;
-  towerId?: string;
   signerAddress?: string;
-  maxStoredBytesPerLookupKey?: number;
-  maxBundlesPerLookupKey?: number;
 };
 
 export type TowerRestorePayload = {
   ok: boolean;
-  receipt?: TowerReceiptV1;
-  bundles?: EncryptedRuntimeRecoveryBundleV1[];
+  /** Unverified until `verifyTowerReceipt`. */
+  receipt?: Record<string, unknown>;
+  /** Unverified until `extractEncryptedRecoveryBundles`. */
+  bundles?: unknown;
   error?: string;
 };
 
