@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tungstenite::WebSocket;
 
 use super::RuntimeTransportError;
@@ -34,6 +34,8 @@ impl SessionCounters {
     }
 }
 
+/// One direction of a session: `from` sends, `to` receives, and `encryption_public_hex` is the
+/// static key of `from`.
 pub(super) struct SessionFrameContext<'a> {
     pub key: &'a [u8; 32],
     pub from: &'a str,
@@ -257,19 +259,42 @@ pub(super) fn send_delivery_ready<S: Read + Write>(
     send_value(socket, &sign_frame(&unsigned, frame)?, max_message_bytes)
 }
 
-pub(super) struct ReadinessFrameContext<'a> {
-    pub key: &'a [u8; 32],
-    pub from: &'a str,
-    pub to: &'a str,
-    pub encryption_public_hex: &'a str,
-    pub audience: &'a str,
-    pub challenge: &'a str,
-    pub auth_timestamp: &'a mut u64,
+/// Checks who signed an inbound message for this session, and that its auth tick is a new one.
+/// The caller stores the returned tick after it accepts the whole message.
+pub(super) fn verify_session_mac(
+    object: &Map<String, Value>,
+    frame: &SessionFrameContext<'_>,
+    kind: &str,
+) -> Result<u64, RuntimeTransportError> {
+    let auth = object
+        .get("auth")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuntimeTransportError::Inbound(format!("{kind}-auth")))?;
+    let fields = &["nonce", "timestamp", "mac"];
+    exact_fields(auth, fields, &[], &format!("{kind}-auth"))?;
+    let timestamp = safe_u64(auth, "timestamp")?;
+    if auth.get("nonce").and_then(Value::as_str) != Some(frame.challenge)
+        || timestamp <= frame.counters.auth_timestamp
+    {
+        return Err(RuntimeTransportError::Inbound(format!("{kind}-auth-order")));
+    }
+    let mut unsigned = object.clone();
+    unsigned.remove("v");
+    unsigned.remove("auth");
+    verify_frame_mac(
+        frame.key,
+        &Value::Object(unsigned),
+        frame.audience,
+        frame.challenge,
+        timestamp,
+        text(auth, "mac")?,
+    )?;
+    Ok(timestamp)
 }
 
 pub(super) fn decode_delivery_ready(
     value: Value,
-    frame: &mut ReadinessFrameContext<'_>,
+    frame: &mut SessionFrameContext<'_>,
 ) -> Result<bool, RuntimeTransportError> {
     let object = value
         .as_object()
@@ -303,28 +328,6 @@ pub(super) fn decode_delivery_ready(
         .get("payload")
         .and_then(Value::as_bool)
         .ok_or_else(|| RuntimeTransportError::Inbound("readiness-boolean".into()))?;
-    let auth = object
-        .get("auth")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuntimeTransportError::Inbound("readiness-auth".into()))?;
-    exact_fields(auth, &["nonce", "timestamp", "mac"], &[], "readiness-auth")?;
-    let timestamp = safe_u64(auth, "timestamp")?;
-    if text(auth, "nonce")? != frame.challenge || timestamp <= *frame.auth_timestamp {
-        return Err(RuntimeTransportError::Inbound(
-            "readiness-auth-replay".into(),
-        ));
-    }
-    let mut unsigned = object.clone();
-    unsigned.remove("v");
-    unsigned.remove("auth");
-    verify_frame_mac(
-        frame.key,
-        &Value::Object(unsigned),
-        frame.audience,
-        frame.challenge,
-        timestamp,
-        text(auth, "mac")?,
-    )?;
-    *frame.auth_timestamp = timestamp;
+    frame.counters.auth_timestamp = verify_session_mac(object, frame, "readiness")?;
     Ok(ready)
 }

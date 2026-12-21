@@ -19,14 +19,13 @@ use mio::{Events, Interest, Poll, Token, Waker};
 use super::super::RuntimeTransportError;
 use super::super::crypto::static_public_hex;
 use super::super::entity_inputs_frame::{
-    ReadinessFrameContext, SessionCounters, SessionFrameContext, decode_delivery_ready,
-    send_delivery_ready, send_entity_inputs, send_profiles, take_profile_batch,
+    SessionCounters, SessionFrameContext, decode_delivery_ready, send_delivery_ready,
+    send_entity_inputs, send_profiles, take_profile_batch,
 };
 use super::super::wire::{Socket, tcp_stream, try_read_value};
-use super::frame::FrameState;
 use super::reply::{OutboundCompletion, OutboundWork, SessionReplies};
 use super::session::{AcceptedHello, AcceptedSession, PeerGuard, SessionSide};
-use super::{SharedIngress, enqueue_batch, enqueue_gossip, session_failed};
+use super::{InboundRuntimeEvent, SharedIngress, enqueue, session_failed};
 
 const WAKE_TOKEN: Token = Token(0);
 const ACCEPTED_SESSION_QUEUE: usize = 2_048;
@@ -138,7 +137,7 @@ struct LiveSession {
     audience: String,
     challenge: String,
     outbound: SessionCounters,
-    inbound: FrameState,
+    inbound: SessionCounters,
     work: SessionReplies,
     pending_write: Option<OutboundWork>,
     pending_control: bool,
@@ -168,50 +167,32 @@ impl LiveSession {
 
     fn read(&mut self, shared: &SharedIngress) -> Result<(), RuntimeTransportError> {
         while let Some(message) = try_read_value(&mut self.socket)? {
+            let mut frame = SessionFrameContext {
+                key: self.side.incoming_key(&self.keys),
+                from: &self.accepted.peer_runtime_id,
+                to: &shared.config.runtime_id,
+                encryption_public_hex: &self.accepted.peer_static_public_hex,
+                audience: &self.audience,
+                challenge: &self.challenge,
+                counters: &mut self.inbound,
+            };
             match message.get("type").and_then(serde_json::Value::as_str) {
                 Some("entity_inputs") => {
-                    let batch = super::frame::decode(
-                        message,
-                        &self.accepted,
-                        self.side.incoming_key(&self.keys),
-                        &self.audience,
-                        &self.challenge,
-                        &shared.config.runtime_id,
-                        &mut self.inbound,
-                    )?;
+                    let batch = super::frame::decode(&message, &mut frame)?;
                     if !shared.local_ready.load(Ordering::Acquire) {
                         return Err(RuntimeTransportError::Inbound(
                             "DIRECT_RECIPIENT_NOT_READY".into(),
                         ));
                     }
-                    enqueue_batch(shared, batch)?;
+                    enqueue(shared, InboundRuntimeEvent::EntityInputs(batch))?;
                 }
                 Some("delivery_ready") => {
-                    let ready = decode_delivery_ready(
-                        message,
-                        &mut ReadinessFrameContext {
-                            key: self.side.incoming_key(&self.keys),
-                            from: &self.accepted.peer_runtime_id,
-                            to: &shared.config.runtime_id,
-                            encryption_public_hex: &self.accepted.peer_static_public_hex,
-                            audience: &self.audience,
-                            challenge: &self.challenge,
-                            auth_timestamp: &mut self.inbound.auth_timestamp,
-                        },
-                    )?;
+                    let ready = decode_delivery_ready(message, &mut frame)?;
                     self.peer_ready.store(ready, Ordering::Release);
                 }
                 Some("gossip_announce") => {
-                    let gossip = super::gossip::decode(
-                        message,
-                        &self.accepted,
-                        self.side.incoming_key(&self.keys),
-                        &self.audience,
-                        &self.challenge,
-                        &shared.config.runtime_id,
-                        &mut self.inbound,
-                    )?;
-                    enqueue_gossip(shared, gossip)?;
+                    let gossip = super::gossip::decode(&message, &mut frame)?;
+                    enqueue(shared, InboundRuntimeEvent::GossipAnnouncement(gossip))?;
                 }
                 Some(kind) => {
                     return Err(RuntimeTransportError::Inbound(format!(
@@ -228,20 +209,21 @@ impl LiveSession {
         if self.pending_write.is_some() || self.pending_control {
             return Ok(true);
         }
+        let mut frame = SessionFrameContext {
+            key: self.side.outgoing_key(&self.keys),
+            from: &shared.config.runtime_id,
+            to: &self.accepted.peer_runtime_id,
+            encryption_public_hex: &self.encryption_public_hex,
+            audience: &self.audience,
+            challenge: &self.challenge,
+            counters: &mut self.outbound,
+        };
         let ready = shared.local_ready.load(Ordering::Acquire);
         if self.announced_ready != Some(ready) {
             let result = send_delivery_ready(
                 &mut self.socket,
                 ready,
-                &mut SessionFrameContext {
-                    key: self.side.outgoing_key(&self.keys),
-                    from: &shared.config.runtime_id,
-                    to: &self.accepted.peer_runtime_id,
-                    encryption_public_hex: &self.encryption_public_hex,
-                    audience: &self.audience,
-                    challenge: &self.challenge,
-                    counters: &mut self.outbound,
-                },
+                &mut frame,
                 shared.config.max_message_bytes,
             );
             self.announced_ready = Some(ready);
@@ -271,15 +253,6 @@ impl LiveSession {
             self.announced_profiles = cache.revision;
         }
         if !self.pending_profiles.is_empty() {
-            let mut frame = SessionFrameContext {
-                key: self.side.outgoing_key(&self.keys),
-                from: &shared.config.runtime_id,
-                to: &self.accepted.peer_runtime_id,
-                encryption_public_hex: &self.encryption_public_hex,
-                audience: &self.audience,
-                challenge: &self.challenge,
-                counters: &mut self.outbound,
-            };
             let profiles = take_profile_batch(
                 &mut self.pending_profiles,
                 &frame,
@@ -313,15 +286,7 @@ impl LiveSession {
                     let result = send_entity_inputs(
                         &mut self.socket,
                         &work.envelope,
-                        &mut SessionFrameContext {
-                            key: self.side.outgoing_key(&self.keys),
-                            from: &shared.config.runtime_id,
-                            to: &self.accepted.peer_runtime_id,
-                            encryption_public_hex: &self.encryption_public_hex,
-                            audience: &self.audience,
-                            challenge: &self.challenge,
-                            counters: &mut self.outbound,
-                        },
+                        &mut frame,
                         shared.config.max_message_bytes,
                     );
                     match result {

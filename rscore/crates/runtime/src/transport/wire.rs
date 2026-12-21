@@ -92,27 +92,11 @@ pub(super) fn send_value<S: Read + Write>(
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))
 }
 
+/// Reads one message from a socket whose read timeout bounds the wait.
 pub(super) fn read_value<S: Read + Write>(
     socket: &mut WebSocket<S>,
 ) -> Result<Value, RuntimeTransportError> {
-    loop {
-        match socket
-            .read()
-            .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?
-        {
-            Message::Binary(bytes) => return decode_framed(&bytes),
-            Message::Ping(bytes) => socket
-                .send(Message::Pong(bytes))
-                .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?,
-            Message::Close(frame) => {
-                return Err(RuntimeTransportError::Handshake(format!(
-                    "closed:{frame:?}"
-                )));
-            }
-            Message::Text(_) => return Err(RuntimeTransportError::Handshake("text-wire".into())),
-            _ => {}
-        }
-    }
+    try_read_value(socket)?.ok_or_else(|| RuntimeTransportError::Handshake("read-timeout".into()))
 }
 
 pub(super) fn try_read_value<S: Read + Write>(
@@ -144,30 +128,19 @@ pub(super) fn try_read_value<S: Read + Write>(
     }
 }
 
-pub(super) fn set_timeouts(
-    socket: &mut Socket,
-    timeout: Duration,
-) -> Result<(), RuntimeTransportError> {
-    match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => set_stream_timeout(stream, timeout),
-        MaybeTlsStream::Rustls(stream) => set_stream_timeout(stream.get_mut(), timeout),
-        _ => Ok(()),
-    }
-}
-
 pub(super) fn set_nonblocking(
-    socket: &mut Socket,
+    socket: &Socket,
     nonblocking: bool,
 ) -> Result<(), RuntimeTransportError> {
-    let result = match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => stream.set_nonblocking(nonblocking),
-        MaybeTlsStream::Rustls(stream) => stream.get_mut().set_nonblocking(nonblocking),
-        _ => return Err(RuntimeTransportError::Config("socket-stream-kind")),
-    };
-    result.map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))
+    tcp_stream(socket)?
+        .set_nonblocking(nonblocking)
+        .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))
 }
 
-fn set_stream_timeout(stream: &TcpStream, timeout: Duration) -> Result<(), RuntimeTransportError> {
+pub(super) fn set_timeouts(
+    stream: &TcpStream,
+    timeout: Duration,
+) -> Result<(), RuntimeTransportError> {
     stream
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(timeout)))

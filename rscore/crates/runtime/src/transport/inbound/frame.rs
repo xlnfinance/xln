@@ -1,26 +1,56 @@
 use serde_json::Value;
 
 use super::super::RuntimeTransportError;
-use super::super::crypto::{decrypt_session, verify_frame_mac};
+use super::super::crypto::decrypt_session;
+use super::super::entity_inputs_frame::{SessionCounters, SessionFrameContext, verify_session_mac};
 use super::super::routing::{normalize_entity_id, normalize_runtime_id};
 use super::envelope::{InboundEntityInputs, exact_fields, safe_u64, text, typed_array};
-use super::session::AcceptedHello;
 
-#[derive(Default)]
-pub(in crate::transport) struct FrameState {
-    pub(in crate::transport) auth_timestamp: u64,
-    pub(in crate::transport) encryption_sequence: u64,
+/// The authenticated plaintext of one `entity_inputs` message.
+pub(in crate::transport) struct OpenedEntityInputs {
+    pub(in crate::transport) plaintext: Vec<u8>,
+    message_id: String,
+    ingress_timestamp: u64,
+    transaction_count: u64,
+    auth_timestamp: u64,
+    encryption_sequence: u64,
 }
 
-pub(in crate::transport) fn decode(
-    value: Value,
-    peer: &AcceptedHello,
-    key: &[u8; 32],
-    audience: &str,
-    challenge: &str,
-    local_runtime_id: &str,
-    state: &mut FrameState,
+impl OpenedEntityInputs {
+    /// The session accepted this message, so the next one must follow it.
+    pub(in crate::transport) fn commit(&self, counters: &mut SessionCounters) {
+        counters.auth_timestamp = self.auth_timestamp;
+        counters.encryption_sequence = self.encryption_sequence;
+    }
+}
+
+pub(super) fn decode(
+    value: &Value,
+    frame: &mut SessionFrameContext<'_>,
 ) -> Result<InboundEntityInputs, RuntimeTransportError> {
+    let opened = open(value, frame)?;
+    let batch = super::envelope::decode_envelope(
+        &opened.plaintext,
+        frame.from,
+        frame.to,
+        opened.message_id.clone(),
+        Some(opened.ingress_timestamp),
+    )?;
+    if batch.entity_tx_count != opened.transaction_count {
+        return Err(RuntimeTransportError::Inbound(format!(
+            "frame-tx-count:declared={}:decoded={}",
+            opened.transaction_count, batch.entity_tx_count,
+        )));
+    }
+    opened.commit(frame.counters);
+    Ok(batch)
+}
+
+/// Checks the header, route, order and MAC of a message, then decrypts it.
+pub(in crate::transport) fn open(
+    value: &Value,
+    frame: &SessionFrameContext<'_>,
+) -> Result<OpenedEntityInputs, RuntimeTransportError> {
     let object = value
         .as_object()
         .ok_or_else(|| RuntimeTransportError::Inbound("frame-object".into()))?;
@@ -51,10 +81,10 @@ pub(in crate::transport) fn decode(
     }
     let from = normalize_runtime_id(text(object, "from")?)?;
     let to = normalize_runtime_id(text(object, "to")?)?;
-    if from != peer.peer_runtime_id || to != local_runtime_id {
+    if from != frame.from || to != frame.to {
         return Err(RuntimeTransportError::Inbound("frame-route".into()));
     }
-    if text(object, "fromEncryptionPubKey")?.to_ascii_lowercase() != peer.peer_static_public_hex {
+    if text(object, "fromEncryptionPubKey")?.to_ascii_lowercase() != frame.encryption_public_hex {
         return Err(RuntimeTransportError::Inbound("frame-static-key".into()));
     }
     if let Some(entity_id) = object.get("entityId") {
@@ -70,7 +100,8 @@ pub(in crate::transport) fn decode(
     }
     let encryption_sequence = safe_u64(object, "encSeq")?;
     if encryption_sequence
-        != state
+        != frame
+            .counters
             .encryption_sequence
             .checked_add(1)
             .ok_or_else(|| RuntimeTransportError::Inbound("enc-seq-overflow".into()))?
@@ -79,48 +110,18 @@ pub(in crate::transport) fn decode(
     }
     let ingress_timestamp = safe_u64(object, "timestamp")?;
     let transaction_count = safe_u64(object, "txs")?;
-    let auth = object
-        .get("auth")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuntimeTransportError::Inbound("frame-auth".into()))?;
-    exact_fields(auth, &["nonce", "timestamp", "mac"], &[], "frame-auth")?;
-    let auth_timestamp = safe_u64(auth, "timestamp")?;
-    if auth.get("nonce").and_then(Value::as_str) != Some(challenge)
-        || auth_timestamp <= state.auth_timestamp
-    {
-        return Err(RuntimeTransportError::Inbound("frame-auth-order".into()));
-    }
-    let mut unsigned = object.clone();
-    unsigned.remove("v");
-    unsigned.remove("auth");
-    verify_frame_mac(
-        key,
-        &Value::Object(unsigned),
-        audience,
-        challenge,
-        auth_timestamp,
-        text(auth, "mac")?,
-    )?;
+    let auth_timestamp = verify_session_mac(object, frame, "frame")?;
     let ciphertext = typed_array(
         object
             .get("payload")
             .ok_or_else(|| RuntimeTransportError::Inbound("frame-payload".into()))?,
     )?;
-    let plaintext = decrypt_session(&ciphertext, key, encryption_sequence)?;
-    let batch = super::envelope::decode_envelope(
-        &plaintext,
-        &peer.peer_runtime_id,
-        local_runtime_id,
-        message_id.into(),
-        Some(ingress_timestamp),
-    )?;
-    if batch.entity_tx_count != transaction_count {
-        return Err(RuntimeTransportError::Inbound(format!(
-            "frame-tx-count:declared={transaction_count}:decoded={}",
-            batch.entity_tx_count,
-        )));
-    }
-    state.auth_timestamp = auth_timestamp;
-    state.encryption_sequence = encryption_sequence;
-    Ok(batch)
+    Ok(OpenedEntityInputs {
+        plaintext: decrypt_session(&ciphertext, frame.key, encryption_sequence)?,
+        message_id: message_id.into(),
+        ingress_timestamp,
+        transaction_count,
+        auth_timestamp,
+        encryption_sequence,
+    })
 }
