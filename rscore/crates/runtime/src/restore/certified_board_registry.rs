@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{CertifiedBoardRecord, CertifiedBoardSource};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
+use crate::json_read::{InvalidJson, exact_fields, object};
 use crate::{StorageMessagePackError, decode_storage_payload};
 
 use super::HydratedEntityGraph;
@@ -18,7 +19,7 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Debug, Error)]
 pub enum CertifiedBoardRegistryRestoreError {
     #[error("RRS_RESTORE_CERTIFIED_BOARD:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
 }
@@ -50,32 +51,7 @@ struct StoredNode {
 }
 
 fn invalid(detail: impl Into<String>) -> CertifiedBoardRegistryRestoreError {
-    CertifiedBoardRegistryRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, CertifiedBoardRegistryRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), CertifiedBoardRegistryRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
+    CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn word(value: &Value, path: &str) -> Result<[u8; 32], CertifiedBoardRegistryRestoreError> {
@@ -581,7 +557,7 @@ mod tests {
         invalid_tuple["source"] = Value::String("EntityRegistered".into());
         assert!(matches!(
             parse_record(&invalid_tuple),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+            Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
                 if detail == "RECORD_ROTATION_TUPLE"
         ));
 
@@ -589,7 +565,7 @@ mod tests {
         let rows = BTreeMap::from([(key.clone(), value.clone())]);
         assert!(matches!(
             hydrate_certified_board_state(&rows, &core([0x99; 32])),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+            Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
                 if detail == "NODE_MISSING"
         ));
 
@@ -599,7 +575,7 @@ mod tests {
             let corrupt_rows = BTreeMap::from([(key.clone(), encode(&corrupt_value))]);
             assert!(matches!(
                 hydrate_certified_board_state(&corrupt_rows, &core(root)),
-                Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+                Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
                     if detail == "ROW_HASH_MISMATCH"
             ));
         }
@@ -607,7 +583,7 @@ mod tests {
         let orphan_rows = BTreeMap::from([(key, value), (orphan_key, orphan_value)]);
         assert!(matches!(
             hydrate_certified_board_state(&orphan_rows, &core(root)),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+            Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
                 if detail.starts_with("NODE_ORPHAN:")
         ));
     }
@@ -821,7 +797,7 @@ mod tests {
                 &BTreeMap::from([(key, value)]),
                 &core(empty_root()),
             ),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+            Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
                 if detail == "ROWS_FOR_EMPTY_ROOT"
         ));
     }

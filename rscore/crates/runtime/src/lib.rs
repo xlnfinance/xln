@@ -35,6 +35,7 @@ mod j_authority;
 mod j_import;
 pub mod j_submit;
 mod j_watcher;
+mod json_read;
 mod leveldb;
 mod machine;
 mod machine_graph;

@@ -2,46 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use num_bigint::BigInt;
+use crate::json_read::{InvalidJson, bigint, exact_fields, object, unsigned};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
     EntityReferral, HubProfile, OrderbookConsensusMetadata, PairDimensions, SpreadDistribution,
 };
+use xln_rscore_protocol::hex_util::is_canonical_hex;
 
 #[derive(Debug, Error)]
 pub enum OrderbookMetadataRestoreError {
     #[error("RRS_RESTORE_ORDERBOOK_METADATA:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
 }
 
 fn invalid(detail: impl Into<String>) -> OrderbookMetadataRestoreError {
-    OrderbookMetadataRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, OrderbookMetadataRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), OrderbookMetadataRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
+    OrderbookMetadataRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn text(value: &Value, path: &str) -> Result<String, OrderbookMetadataRestoreError> {
@@ -54,39 +30,14 @@ fn text(value: &Value, path: &str) -> Result<String, OrderbookMetadataRestoreErr
 
 fn entity(value: &Value, path: &str) -> Result<String, OrderbookMetadataRestoreError> {
     let value = text(value, path)?;
-    if value.len() != 66
-        || !value.starts_with("0x")
-        || value[2..]
-            .bytes()
-            .any(|byte| !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte))
-    {
+    if !is_canonical_hex(&value, 32) {
         return Err(invalid(format!("ENTITY:{path}")));
     }
     Ok(value)
 }
 
-fn unsigned(value: &Value, path: &str) -> Result<u64, OrderbookMetadataRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
 fn u32_value(value: &Value, path: &str) -> Result<u32, OrderbookMetadataRestoreError> {
     u32::try_from(unsigned(value, path)?).map_err(|_| invalid(format!("U32:{path}")))
-}
-
-fn bigint(value: &Value, path: &str) -> Result<BigInt, OrderbookMetadataRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
 }
 
 fn tagged_map<'a>(

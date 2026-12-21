@@ -11,6 +11,7 @@ use crate::checkpoint_node_key::{
     JClaimAccumulatorRef, JClaimPhysicalRow, RadixPhysicalRow, j_claim_accumulators,
     restore_j_claim_rows, restore_radix_leaf_rows, unpack_radix16_path,
 };
+use crate::json_read::{InvalidJson, exact_fields, object};
 use crate::{StorageMessagePackError, StoredRscoreCheckpoint, decode_storage_payload};
 
 const ACCOUNT_META_TAG: u8 = 0x17;
@@ -22,7 +23,7 @@ const MAX_ACCOUNTS: usize = 65_536;
 #[derive(Debug, Error)]
 pub enum PathCheckpointRestoreError {
     #[error("RRS_RESTORE_PATH_CHECKPOINT:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
 }
@@ -44,16 +45,7 @@ struct DecodedAccountMeta {
 }
 
 fn invalid(detail: impl Into<String>) -> PathCheckpointRestoreError {
-    PathCheckpointRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, PathCheckpointRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
+    PathCheckpointRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn array<'a>(
@@ -66,22 +58,6 @@ fn array<'a>(
         .filter(|value| value.len() == length)
         .map(Vec::as_slice)
         .ok_or_else(|| invalid(format!("ARRAY:{path}:{length}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    fields: &[&str],
-    path: &str,
-) -> Result<(), PathCheckpointRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = fields.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
 }
 
 fn text<'a>(value: &'a Value, path: &str) -> Result<&'a str, PathCheckpointRestoreError> {

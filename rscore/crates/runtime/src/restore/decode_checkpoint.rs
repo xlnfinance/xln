@@ -9,6 +9,7 @@ use thiserror::Error;
 use xln_rscore_engine::{BoardDelays, SwapMarketPolicy};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex_bytes;
 
+use crate::json_read::{InvalidJson, exact_fields, object};
 use crate::{RuntimeDurableEnvelope, RuntimeDurableEnvelopeError, RuntimeLimits};
 
 use super::concrete_source::{verified_checkpoint_frame, verify_checkpoint_source};
@@ -54,7 +55,7 @@ pub enum MigrationOrigin {
 #[derive(Debug, Error)]
 pub enum ConcreteCheckpointDecodeError {
     #[error("RRS_RESTORE_CHECKPOINT_DECODE:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Source(#[from] ConcreteRestoreSourceError),
     #[error(transparent)]
@@ -80,52 +81,18 @@ pub enum ConcreteCheckpointDecodeError {
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteCheckpointDecodeError {
-    ConcreteCheckpointDecodeError::Invalid(detail.into())
+    ConcreteCheckpointDecodeError::Invalid(InvalidJson(detail.into()))
 }
 
 #[path = "native/checkpoint_owners.rs"]
 mod checkpoint_owners;
 use checkpoint_owners::{expected_entity_roots, partition_state_rows, signer_keyring};
 
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, ConcreteCheckpointDecodeError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteCheckpointDecodeError> {
     value
         .as_str()
         .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
-fn entity_text(owner: &[u8; 32]) -> String {
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in owner {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
-}
-
-fn exact_fields(
-    object: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), ConcreteCheckpointDecodeError> {
-    let mut actual = object.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
 }
 
 fn tagged_bigint(value: &Value, path: &str) -> Result<BigInt, ConcreteCheckpointDecodeError> {

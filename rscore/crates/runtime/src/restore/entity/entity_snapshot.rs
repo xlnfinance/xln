@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, bigint, object, required, text, unsigned};
 use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -10,7 +11,7 @@ use xln_rscore_entity_kernel::{
     EntityStateSlice, EntityStateSnapshot, LendingState, PaybookEntry, PaybookState,
     compute_entity_owned_sections,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed, is_canonical_hex};
 
 use crate::{EntityCheckpointError, canonical_value_from_tagged_json};
 
@@ -20,7 +21,7 @@ use super::orderbook_graph::HydratedOrderbook;
 #[derive(Debug, Error)]
 pub enum EntitySnapshotRestoreError {
     #[error("RRS_RESTORE_ENTITY_SNAPSHOT:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Checkpoint(#[from] EntityCheckpointError),
     #[error("RRS_RESTORE_ENTITY_SNAPSHOT_KERNEL:{0}")]
@@ -28,63 +29,17 @@ pub enum EntitySnapshotRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> EntitySnapshotRestoreError {
-    EntitySnapshotRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntitySnapshotRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn required<'a>(
-    value: &'a Map<String, Value>,
-    name: &str,
-    path: &str,
-) -> Result<&'a Value, EntitySnapshotRestoreError> {
-    value
-        .get(name)
-        .ok_or_else(|| invalid(format!("FIELD:{path}.{name}")))
-}
-
-fn text(value: &Value, path: &str) -> Result<String, EntitySnapshotRestoreError> {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(format!("TEXT:{path}")))
-}
-
-fn unsigned(value: &Value, path: &str) -> Result<u64, EntitySnapshotRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
+    EntitySnapshotRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn token(value: &Value, path: &str) -> Result<u16, EntitySnapshotRestoreError> {
     u16::try_from(unsigned(value, path)?).map_err(|_| invalid(format!("TOKEN:{path}")))
 }
 
-fn bigint(value: &Value, path: &str) -> Result<BigInt, EntitySnapshotRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
-}
-
-fn optional<T>(
+fn optional<T, E>(
     value: Option<&Value>,
-    decode: impl FnOnce(&Value) -> Result<T, EntitySnapshotRestoreError>,
-) -> Result<Option<T>, EntitySnapshotRestoreError> {
+    decode: impl FnOnce(&Value) -> Result<T, E>,
+) -> Result<Option<T>, E> {
     value.map(decode).transpose()
 }
 
@@ -162,15 +117,7 @@ fn exact_allowed(
 
 fn hex32(value: &Value, path: &str) -> Result<String, EntitySnapshotRestoreError> {
     let value = text(value, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| invalid(format!("HEX32:{path}")))?;
-    if value != value.to_lowercase()
-        || payload
-            .bytes()
-            .any(|byte| !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte))
-    {
+    if !is_canonical_hex(&value, 32) {
         return Err(invalid(format!("HEX32:{path}")));
     }
     Ok(value)

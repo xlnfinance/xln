@@ -3,9 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 use xln_rscore_crypto::{address_of_private_key, derive_signer_key};
 
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+
 use super::{
     ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, RuntimeDurableEnvelope, digest,
-    entity_text, exact_fields, hex_bytes, invalid, object,
+    exact_fields, hex_bytes, invalid, object,
 };
 
 type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
@@ -35,7 +37,7 @@ pub(super) fn expected_entity_roots(
         if roots.insert(owner, root).is_some() {
             return Err(invalid(format!(
                 "CANONICAL_ENTITY_DUPLICATE:{}",
-                entity_text(&owner)
+                encode_hex_prefixed(&owner)
             )));
         }
     }
@@ -62,7 +64,7 @@ pub(super) fn partition_state_rows(
         if !roots.contains_key(&owner) {
             return Err(invalid(format!(
                 "STATE_OWNER_UNDECLARED:{}",
-                entity_text(&owner)
+                encode_hex_prefixed(&owner)
             )));
         }
         if key[0] == 0x21 {

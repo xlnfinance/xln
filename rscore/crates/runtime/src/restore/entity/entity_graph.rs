@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, exact_fields, object, unsigned_usize};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_entity_kernel::EntityConsensusSection;
+use xln_rscore_protocol::hex_util::decode_hex_array_ascii;
 
 use crate::{
     EntityCheckpointError, EntityCheckpointProjectionMetadata, EntityFieldProjectionDescriptor,
@@ -21,7 +23,7 @@ const ENTITY_PATH_TAGS: &[u8] = &[0x21, 0x36, 0x37, 0x38];
 #[derive(Debug, Error)]
 pub enum EntityGraphRestoreError {
     #[error("RRS_RESTORE_ENTITY_GRAPH:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
     #[error(transparent)]
@@ -50,51 +52,14 @@ struct ParsedEntityManifest {
 }
 
 fn invalid(detail: impl Into<String>) -> EntityGraphRestoreError {
-    EntityGraphRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntityGraphRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), EntityGraphRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
+    EntityGraphRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], EntityGraphRestoreError> {
-    let payload = value
-        .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))?;
-    let mut output = [0_u8; 32];
-    hex::decode_to_slice(payload, &mut output).map_err(|_| invalid(format!("DIGEST:{path}")))?;
-    Ok(output)
-}
-
-fn safe_usize(value: &Value, path: &str) -> Result<usize, EntityGraphRestoreError> {
     value
-        .as_u64()
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value <= 9_007_199_254_740_991_usize)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
+        .as_str()
+        .and_then(decode_hex_array_ascii)
+        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
 }
 
 fn field_name(tag: u8) -> Option<&'static str> {
@@ -166,11 +131,11 @@ fn field_descriptor(
         .and_then(|value| u8::try_from(value).ok())
         .filter(|tag| field_name(*tag).is_some())
         .ok_or_else(|| invalid(format!("FIELD_TAG:{index}")))?;
-    let byte_length = safe_usize(&row["byteLength"], "field.byteLength")?;
+    let byte_length = unsigned_usize(&row["byteLength"], "field.byteLength")?;
     if byte_length == 0 {
         return Err(invalid(format!("FIELD_BYTES:{index}")));
     }
-    let chunk_count = safe_usize(&row["chunkCount"], "field.chunkCount")?;
+    let chunk_count = unsigned_usize(&row["chunkCount"], "field.chunkCount")?;
     let expected_chunks = if byte_length < MAX_ENTITY_STORAGE_VALUE_BYTES {
         0
     } else {
@@ -204,7 +169,7 @@ fn tree_descriptor(value: &Value, index: usize) -> Result<TreeDescriptor, Entity
         namespace: namespace.to_string(),
         namespace_tag,
         root: digest(&row["rootHash"], "tree.rootHash")?,
-        leaf_count: safe_usize(&row["leafCount"], "tree.leafCount")?,
+        leaf_count: unsigned_usize(&row["leafCount"], "tree.leafCount")?,
     })
 }
 
@@ -465,7 +430,7 @@ mod tests {
         assert!(entity_projection_metadata(&rows, &[0x33; 32]).is_err());
         // The full decoder must still reject an unpartitioned/foreign graph.
         assert!(
-            matches!(hydrate_entity_graph(&rows), Err(EntityGraphRestoreError::Invalid(ref code)) if code == "ROOT_COUNT:2")
+            matches!(hydrate_entity_graph(&rows), Err(EntityGraphRestoreError::Invalid(InvalidJson(ref code))) if code == "ROOT_COUNT:2")
         );
     }
 }

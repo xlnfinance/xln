@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, object};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
@@ -63,7 +64,7 @@ pub(crate) struct VerifiedWalFrame {
 #[derive(Debug, Error)]
 pub enum ConcreteRestoreSourceError {
     #[error("RRS_RESTORE_SOURCE:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Graph(#[from] RuntimeMachineGraphError),
     #[error(transparent)]
@@ -73,7 +74,7 @@ pub enum ConcreteRestoreSourceError {
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteRestoreSourceError {
-    ConcreteRestoreSourceError::Invalid(detail.into())
+    ConcreteRestoreSourceError::Invalid(InvalidJson(detail.into()))
 }
 
 impl VerifiedWalFrame {
@@ -175,15 +176,6 @@ impl ConcreteWalSource {
     pub fn outputs(&self) -> &[Vec<u8>] {
         &self.outputs
     }
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, ConcreteRestoreSourceError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
 }
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteRestoreSourceError> {

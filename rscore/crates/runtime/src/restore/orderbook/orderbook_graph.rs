@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, bigint, exact_fields, object, unsigned, unsigned_usize};
 use num_bigint::{BigInt, Sign};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest as _, Sha256};
@@ -10,7 +11,7 @@ use xln_rscore_entity_kernel::{
     BookPricePageEntrySnapshot, BookPricePageSnapshot, BookStateSnapshot,
     OrderbookConsensusMetadata, OrderbookStateSnapshot,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed as hex, is_canonical_hex};
 use xln_rscore_protocol::{PersistentNodeRecord, PersistentRadixMap, pack_path16};
 
 use crate::{StorageMessagePackError, decode_storage_payload};
@@ -27,7 +28,7 @@ const MAX_ORDERS_PER_PAIR: usize = 10_000;
 #[derive(Debug, Error)]
 pub enum OrderbookGraphRestoreError {
     #[error("RRS_RESTORE_ORDERBOOK_GRAPH:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
     #[error(transparent)]
@@ -37,60 +38,7 @@ pub enum OrderbookGraphRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> OrderbookGraphRestoreError {
-    OrderbookGraphRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, OrderbookGraphRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), OrderbookGraphRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
-}
-
-fn safe_usize(value: &Value, path: &str) -> Result<usize, OrderbookGraphRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
-fn safe_u64(value: &Value, path: &str) -> Result<u64, OrderbookGraphRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
-fn bigint(value: &Value, path: &str) -> Result<BigInt, OrderbookGraphRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
+    OrderbookGraphRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn digest_text(
@@ -100,13 +48,7 @@ fn digest_text(
 ) -> Result<String, OrderbookGraphRestoreError> {
     let value = value
         .as_str()
-        .filter(|value| value.len() == bytes.saturating_mul(2).saturating_add(2))
-        .filter(|value| value.starts_with("0x"))
-        .filter(|value| {
-            value[2..]
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
+        .filter(|value| is_canonical_hex(value, bytes))
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))?;
     Ok(value.to_owned())
 }
@@ -202,7 +144,7 @@ fn page_entry(
         order_id,
         owner_id,
         qty_lots: bigint(&value["qtyLots"], "page.qtyLots")?,
-        seq: safe_u64(&value["seq"], "page.seq")?,
+        seq: unsigned(&value["seq"], "page.seq")?,
     }))
 }
 
@@ -228,9 +170,9 @@ fn page_snapshot(
     Ok(BookPricePageSnapshot {
         price_ticks,
         page_sequence,
-        head_slot: safe_usize(&value["headSlot"], "page.headSlot")?,
-        next_slot: safe_usize(&value["nextSlot"], "page.nextSlot")?,
-        live_count: safe_usize(&value["liveCount"], "page.liveCount")?,
+        head_slot: unsigned_usize(&value["headSlot"], "page.headSlot")?,
+        next_slot: unsigned_usize(&value["nextSlot"], "page.nextSlot")?,
+        live_count: unsigned_usize(&value["liveCount"], "page.liveCount")?,
         total_qty_lots: bigint(&value["totalQtyLots"], "page.totalQtyLots")?,
         slots,
     })
@@ -398,21 +340,21 @@ fn header(
         &["bucketWidthTicks", "maxOrders", "stpPolicy"],
         "header.params",
     )?;
-    let stp_policy = safe_u64(&params["stpPolicy"], "header.stpPolicy")?;
+    let stp_policy = unsigned(&params["stpPolicy"], "header.stpPolicy")?;
     if stp_policy > 1 {
         return Err(invalid("HEADER_STP_POLICY"));
     }
     let bid_root = digest_text(&value["bidRootHash"], 32, "header.bidRootHash")?;
     let ask_root = digest_text(&value["askRootHash"], 32, "header.askRootHash")?;
-    let bid_count = safe_usize(&value["bidLeafCount"], "header.bidLeafCount")?;
-    let ask_count = safe_usize(&value["askLeafCount"], "header.askLeafCount")?;
+    let bid_count = unsigned_usize(&value["bidLeafCount"], "header.bidLeafCount")?;
+    let ask_count = unsigned_usize(&value["askLeafCount"], "header.askLeafCount")?;
     Ok((
         BookStateSnapshot {
             bucket_width_ticks: bigint(&params["bucketWidthTicks"], "header.bucketWidthTicks")?,
             stp_policy: u8::try_from(stp_policy).map_err(|_| invalid("HEADER_STP_POLICY"))?,
-            max_orders: safe_usize(&params["maxOrders"], "header.maxOrders")?,
-            next_seq: safe_u64(&value["nextSeq"], "header.nextSeq")?,
-            trade_count: safe_u64(&value["tradeCount"], "header.tradeCount")?,
+            max_orders: unsigned_usize(&params["maxOrders"], "header.maxOrders")?,
+            next_seq: unsigned(&value["nextSeq"], "header.nextSeq")?,
+            trade_count: unsigned(&value["tradeCount"], "header.tradeCount")?,
             trade_qty_sum: bigint(&value["tradeQtySum"], "header.tradeQtySum")?,
             last_trade_price_ticks: bigint(
                 &value["lastTradePriceTicks"],

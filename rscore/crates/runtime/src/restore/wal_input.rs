@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
+use crate::json_read::{InvalidJson, object};
 use crate::{
     FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
     RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
@@ -17,20 +18,11 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Debug, Error)]
 pub enum ConcreteWalDecodeError {
     #[error("RRS_RESTORE_WAL_DECODE:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteWalDecodeError {
-    ConcreteWalDecodeError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, ConcreteWalDecodeError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
+    ConcreteWalDecodeError::Invalid(InvalidJson(detail.into()))
 }
 
 fn array<'a>(value: &'a Value, path: &str) -> Result<&'a [Value], ConcreteWalDecodeError> {
