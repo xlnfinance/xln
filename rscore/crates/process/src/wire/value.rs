@@ -120,13 +120,7 @@ pub fn hex_fixed(
     if bytes.len() != length {
         return Err(ProcessError::Expected(field));
     }
-    let mut output = String::with_capacity(length * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(output, "{byte:02x}").map_err(|_| ProcessError::Expected(field))?;
-    }
-    Ok(output)
+    Ok(xln_rscore_protocol::hex_util::encode_hex_prefixed(bytes))
 }
 
 pub fn exact<'a>(

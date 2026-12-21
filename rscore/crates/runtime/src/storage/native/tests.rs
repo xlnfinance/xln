@@ -1529,34 +1529,45 @@ fn a_damaged_path_key_stops_the_read() {
     }
 }
 
+fn manifest(byte_length: usize, digest: String) -> Vec<u8> {
+    let number = |value: usize| {
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(value as u64).expect("safe"),
+        )
+    };
+    let chunks = byte_length.div_ceil(super::bounded::CHUNK_PAYLOAD_BYTES);
+    crate::encode_storage_payload(&CanonicalValue::Object(vec![
+        ("kind".into(), CanonicalValue::String("boundedValue".into())),
+        ("version".into(), number(1)),
+        ("byteLength".into(), number(byte_length)),
+        ("chunkCount".into(), number(chunks)),
+        ("digest".into(), CanonicalValue::String(digest)),
+    ]))
+    .expect("manifest")
+}
+
 /// The reader reserves the length a manifest names, so a length no chunk key can index is damage.
 #[test]
 fn a_manifest_longer_than_its_chunk_keys_is_refused_before_it_is_read() {
-    let manifest = |byte_length: usize| {
-        let number = |value: usize| {
-            CanonicalValue::Number(
-                xln_rscore_protocol::CanonicalNumber::try_from_u64(value as u64).expect("safe"),
-            )
-        };
-        let chunks = byte_length.div_ceil(super::bounded::CHUNK_PAYLOAD_BYTES);
-        crate::encode_storage_payload(&CanonicalValue::Object(vec![
-            ("kind".into(), CanonicalValue::String("boundedValue".into())),
-            ("version".into(), number(1)),
-            ("byteLength".into(), number(byte_length)),
-            ("chunkCount".into(), number(chunks)),
-            (
-                "digest".into(),
-                CanonicalValue::String(format!("0x{}", "11".repeat(32))),
-            ),
-        ]))
-        .expect("manifest")
-    };
     let largest = u32::MAX as usize * super::bounded::CHUNK_PAYLOAD_BYTES;
-    let length = |bytes| super::bounded::logical_length(&manifest(bytes));
+    let digest = format!("0x{}", "11".repeat(32));
+    let length = |bytes| super::bounded::logical_length(&manifest(bytes, digest.clone()));
     assert_eq!(length(largest).expect("every chunk has a key"), largest);
     for bytes in [largest + 1, 9_000_000_000_000_000] {
         let refused = length(bytes).expect_err("no such chunk key").to_string();
         assert!(refused.contains("CHUNK_COUNT"), "{refused}");
+    }
+}
+
+/// Parity: "a manifest digest has the one spelling that the writer uses" (bounded-value.test.ts).
+#[test]
+fn a_manifest_digest_has_one_spelling() {
+    let length = |digest| super::bounded::logical_length(&manifest(20_000, digest));
+    let digits = "ab".repeat(32);
+    assert_eq!(length(format!("0x{digits}")).expect("written form"), 20_000);
+    for digest in [format!("0x{}", digits.to_uppercase()), digits] {
+        let refused = length(digest).expect_err("another spelling").to_string();
+        assert!(refused.contains("DIGEST_FORMAT"), "{refused}");
     }
 }
 

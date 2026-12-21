@@ -3,7 +3,7 @@
 use rusty_leveldb::DB;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed, is_canonical_hex};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::NativeStorageError;
@@ -202,9 +202,10 @@ fn decode_manifest(encoded: &[u8]) -> Result<Option<Manifest>, NativeStorageErro
     let digest = object
         .get("digest")
         .and_then(Value::as_str)
-        .filter(|value| valid_digest(value))
+        // The writer knows one spelling, so any other is damage. TS `validateManifest`.
+        .filter(|value| is_canonical_hex(value, 32))
         .ok_or_else(|| NativeStorageError::BoundedValue("DIGEST_FORMAT".into()))?
-        .to_ascii_lowercase();
+        .to_owned();
     Ok(Some(Manifest {
         byte_length,
         chunk_count,
@@ -230,12 +231,4 @@ fn number(value: usize, field: &'static str) -> Result<CanonicalNumber, NativeSt
         .map_err(|_| NativeStorageError::BoundedValue(format!("{field}:RANGE")))?;
     CanonicalNumber::try_from_u64(value)
         .map_err(|_| NativeStorageError::BoundedValue(format!("{field}:SAFE_INTEGER")))
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 66
-        && value.starts_with("0x")
-        && value.as_bytes()[2..]
-            .iter()
-            .all(|byte| byte.is_ascii_hexdigit())
 }

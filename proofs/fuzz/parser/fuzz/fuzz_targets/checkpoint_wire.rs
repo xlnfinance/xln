@@ -1,6 +1,7 @@
 #![no_main]
 //! C7 target 4 — checkpoint wire decode
-//! (`rscore/crates/process/src/checkpoint_wire/decode.rs`) plus the entity
+//! (`rscore/crates/process/src/checkpoint_wire/mod.rs::restore_request`, which reads its rows with
+//! `rscore/crates/runtime/src/restore/account/account_checkpoint.rs`) plus the entity
 //! snapshot orderbook page wire it shares a session with.
 //!
 //! The checkpoint decoder is reached through the production session entry:

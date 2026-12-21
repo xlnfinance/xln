@@ -35,7 +35,8 @@ const validateManifest = (value: unknown): BoundedValueManifest => {
   if (!Number.isSafeInteger(chunkCount) || chunkCount !== expectedChunks) {
     throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${chunkCount}:${expectedChunks}`);
   }
-  const digest = String(manifest['digest'] || '').toLowerCase();
+  // The writer knows one spelling, so any other is damage. Rust `decode_manifest`.
+  const digest = String(manifest['digest'] || '');
   if (!/^0x[0-9a-f]{64}$/.test(digest)) {
     throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${digest}`);
   }
