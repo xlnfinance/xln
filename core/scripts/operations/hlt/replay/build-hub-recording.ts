@@ -73,7 +73,6 @@ const meshRootSeed = readFileSync(join(workDir, 'secrets', 'mesh-root.seed'), 'u
 if (!meshRootSeed) throw new Error('HLT_HUB_RECORDING_MESH_ROOT_SEED_MISSING');
 const runtimeSeed = deriveMeshChildSeed(meshRootSeed, 'runtime:h1');
 const runtimeId = deriveRuntimeIdFromSeed(runtimeSeed);
-if (!runtimeId) throw new Error('HLT_HUB_RECORDING_RUNTIME_ID_MISSING');
 const snapshot = validateRuntimeRecoveryBundle(safeParse(readFileSync(snapshotPath, 'utf8')));
 if (!snapshot.checkpoint) throw new Error('HLT_HUB_RECORDING_SNAPSHOT_CHECKPOINT_MISSING');
 // Detached replay executes the same Entity consensus transitions as the live

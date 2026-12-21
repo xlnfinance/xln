@@ -1,30 +1,17 @@
 import { deriveSignerAddressSync } from '../../account/crypto';
 import { dbRootPath } from '../../runtime/replica/platform';
 import type { RuntimeReplica } from '../../runtime/types';
-import { createStructuredLogger } from '../../support/logger';
 import { nodeProcess } from '../../support/process/runtime-process';
 
 import { normalizeDbNamespace } from '../../runtime/replica/db-namespace';
 
-const storageLog = createStructuredLogger('runtime.storage');
 const DEFAULT_DB_NAMESPACE = 'default';
 
 type RuntimeDbKind = 'core' | 'infra';
 
-const formatStorageError = (error: unknown): string =>
-  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-
 export { normalizeDbNamespace };
 
-export const deriveRuntimeIdFromSeed = (seed?: string | null): string | null => {
-  if (!seed) return null;
-  try {
-    return deriveSignerAddressSync(seed, '1').toLowerCase();
-  } catch (error) {
-    storageLog.warn('namespace.derive_runtime_id_failed', { error: formatStorageError(error) });
-    return null;
-  }
-};
+export const deriveRuntimeIdFromSeed = (seed: string): string => deriveSignerAddressSync(seed, '1').toLowerCase();
 
 export const resolveDbNamespace = (
   options: { env?: RuntimeReplica | null; runtimeId?: string | null; runtimeSeed?: string | null } = {},
@@ -34,8 +21,9 @@ export const resolveDbNamespace = (
   const runtimeId = options.runtimeId ?? options.env?.runtimeId;
   if (runtimeId) return normalizeDbNamespace(runtimeId);
   const seed = options.runtimeSeed ?? options.env?.runtimeSeed;
-  const derived = deriveRuntimeIdFromSeed(seed ?? null);
-  return derived ?? DEFAULT_DB_NAMESPACE;
+  // A seed that cannot be derived must stop here: the default namespace is
+  // shared, so falling back to it would open another Runtime's store.
+  return seed ? deriveRuntimeIdFromSeed(seed) : DEFAULT_DB_NAMESPACE;
 };
 
 export const resolveDbPath = (env: RuntimeReplica, kind: RuntimeDbKind = 'core'): string => {
