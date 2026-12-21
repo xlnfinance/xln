@@ -928,10 +928,10 @@ describe('audit fail-fast regressions', () => {
     expect(rejectedLocal.env.infrastructure?.halted).not.toBe(true);
     expect(rejectedLocal.env.runtimeMempool?.entityInputs).toEqual([]);
 
-    const invariantLocal = makeRuntime('local-money-invariant-is-fatal');
-    const invariantFrameTxs = await buildQuorumAuthorizedFrameTxs(
-      invariantLocal.env,
-      invariantLocal.state,
+    const unopenedLocal = makeRuntime('local-unopened-account-isolated');
+    const unopenedFrameTxs = await buildQuorumAuthorizedFrameTxs(
+      unopenedLocal.env,
+      unopenedLocal.state,
       [{
         type: 'placeSwapOffer',
         data: {
@@ -945,13 +945,14 @@ describe('audit fail-fast regressions', () => {
       } as any],
     );
     await expect(
-      processRuntime(invariantLocal.env, [{
-        entityId: invariantLocal.entityId,
-        signerId: invariantLocal.signerId,
-        entityTxs: invariantFrameTxs,
+      processRuntime(unopenedLocal.env, [{
+        entityId: unopenedLocal.entityId,
+        signerId: unopenedLocal.signerId,
+        entityTxs: unopenedFrameTxs,
       }]),
-    ).rejects.toThrow('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer');
-    expect(invariantLocal.env.infrastructure?.halted).toBe(true);
+    ).resolves.toBe(unopenedLocal.env);
+    expect(unopenedLocal.env.infrastructure?.halted).not.toBe(true);
+    expect(unopenedLocal.env.runtimeMempool?.entityInputs).toEqual([]);
 
     const malformed = new RuntimeEntityInputApplyError(
       {
@@ -1756,34 +1757,32 @@ describe('audit fail-fast regressions', () => {
     ).rejects.toThrow('j_event rejected: invalid proposer signature');
   });
 
-  test('swap requests fail loud when the target account is missing', async () => {
+  test('a swap request for an unopened account is refused alone', async () => {
     const env = createEmptyEnv('swap-request-missing-account');
     const state = makeEntityState(`0x${'62'.repeat(32)}`);
     const missingCounterparty = `0x${'63'.repeat(32)}`;
 
-    await expect(
-      applyEntityTx(env, state, {
-        type: 'placeSwapOffer',
-        data: {
-          counterpartyEntityId: missingCounterparty,
-          offerId: 'missing-account-offer',
-          giveTokenId: 1,
-          giveAmount: 100n,
-          wantTokenId: 2,
-          wantAmount: 200n,
-        },
-      } as any),
-    ).rejects.toThrow('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer');
+    const placed = await applyEntityTx(env, state, {
+      type: 'placeSwapOffer',
+      data: {
+        counterpartyEntityId: missingCounterparty,
+        offerId: 'missing-account-offer',
+        giveTokenId: 1,
+        giveAmount: 100n,
+        wantTokenId: 2,
+        wantAmount: 200n,
+      },
+    } as any);
+    expect(placed.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer');
 
-    await expect(
-      applyEntityTx(env, state, {
-        type: 'proposeCancelSwap',
-        data: {
-          counterpartyEntityId: missingCounterparty,
-          offerId: 'missing-account-offer',
-        },
-      } as any),
-    ).rejects.toThrow('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap');
+    const cancelled = await applyEntityTx(env, state, {
+      type: 'proposeCancelSwap',
+      data: {
+        counterpartyEntityId: missingCounterparty,
+        offerId: 'missing-account-offer',
+      },
+    } as any);
+    expect(cancelled.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap');
   });
 
   test('direct payment rejects invalid route topology without an invariant halt', async () => {

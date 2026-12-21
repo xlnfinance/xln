@@ -28,7 +28,10 @@ pub(super) fn apply(
     tx.secret = tx.secret.to_ascii_lowercase();
     let account_id = tx.counterparty_entity_id.to_ascii_lowercase();
     if !state.known_accounts.contains(&account_id) {
-        return Err(EntityKernelError::AccountMissing { account_id });
+        return Err(EntityKernelError::rejected(
+            "resolveHtlcLock",
+            format!("HTLC_RESOLVE_ACCOUNT_MISSING:{account_id}"),
+        ));
     }
     let view = account_views
         .get(&account_id)

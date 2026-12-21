@@ -4,11 +4,19 @@ use crate::{EntityKernelError, EntityStateSlice};
 
 use super::types::{PlaceSwapOfferEntityTx, ProposeCancelSwapEntityTx};
 
-fn require_account(state: &EntityStateSlice, account_id: &str) -> Result<(), EntityKernelError> {
+fn require_account(
+    state: &EntityStateSlice,
+    account_id: &str,
+    kind: &'static str,
+) -> Result<(), EntityKernelError> {
     if !state.known_accounts.contains(account_id) {
-        return Err(EntityKernelError::AccountMissing {
-            account_id: account_id.to_string(),
-        });
+        return Err(EntityKernelError::rejected(
+            kind,
+            format!(
+                "SWAP_REQUEST_ACCOUNT_MISSING:{kind}:entity={}:counterparty={account_id}",
+                state.entity_id
+            ),
+        ));
     }
     Ok(())
 }
@@ -19,7 +27,7 @@ pub(super) fn apply_place_swap_offer(
     account_txs: &mut Vec<(String, AccountTx)>,
     wake_targets: &mut Vec<String>,
 ) -> Result<(), EntityKernelError> {
-    require_account(state, &tx.counterparty_entity_id)?;
+    require_account(state, &tx.counterparty_entity_id, "placeSwapOffer")?;
     account_txs.push((
         tx.counterparty_entity_id,
         AccountTx::SwapOffer {
@@ -47,7 +55,7 @@ pub(super) fn apply_cancel_swap(
     account_txs: &mut Vec<(String, AccountTx)>,
     wake_targets: &mut Vec<String>,
 ) -> Result<(), EntityKernelError> {
-    require_account(state, &tx.counterparty_entity_id)?;
+    require_account(state, &tx.counterparty_entity_id, "proposeCancelSwap")?;
     account_txs.push((
         tx.counterparty_entity_id,
         AccountTx::SwapCancelRequest {
