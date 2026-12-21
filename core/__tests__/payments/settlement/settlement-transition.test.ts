@@ -1011,6 +1011,30 @@ describe('atomic settlement Account transition', () => {
     });
   });
 
+  test('proposal refuses impossible reserve actions before saving a continuation', async () => {
+    const env = createEmptyEnv('settlement-invalid-continuation');
+    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
+    const state = makeState(LEFT, addr('31'), jurisdiction, RIGHT);
+    const action = { type: 'r2c' as const, counterpartyId: RIGHT, tokenId: 1, amount: 1n };
+    for (const [reason, invalid] of [
+      ['TOKEN', { tokenId: 0 }],
+      ['TOKEN', { tokenId: 65536 }],
+      ['AMOUNT', { amount: 1n << 256n }],
+      ['ENTITY', { receivingEntityId: RIGHT }],
+    ] as const) {
+      await expect(handleSettlePropose(state, {
+        type: 'settle_propose',
+        data: {
+          counterpartyEntityId: RIGHT,
+          ops: [{ type: 'c2r', tokenId: 1, amount: 4n }],
+          executorIsLeft: true,
+          continuation: { actions: [{ ...action, ...invalid }], broadcast: true },
+        },
+      }, env)).rejects.toThrow(`SETTLEMENT_CONTINUATION_${reason}_INVALID:0`);
+      expect(state.settlementContinuations?.has(RIGHT)).toBeFalsy();
+    }
+  });
+
   test('Entity proposal commits an exact continuation hash beside the Account transition', async () => {
     const env = createEmptyEnv('settlement-transition-continuation-proposal');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');

@@ -14,6 +14,8 @@
 import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState , HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
+import { MAX_TOKEN_ID } from '../../../../protocol/units';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
@@ -203,10 +205,10 @@ const assertSettlementContinuation = (
     throw new Error('SETTLEMENT_CONTINUATION_BROADCAST_INVALID');
   }
   for (const [index, action] of continuation.actions.entries()) {
-    if (!Number.isSafeInteger(action.tokenId) || action.tokenId < 0) {
+    if (!Number.isSafeInteger(action.tokenId) || action.tokenId <= 0 || action.tokenId > MAX_TOKEN_ID) {
       throw new Error(`SETTLEMENT_CONTINUATION_TOKEN_INVALID:${index}`);
     }
-    if (typeof action.amount !== 'bigint' || action.amount <= 0n) {
+    if (typeof action.amount !== 'bigint' || action.amount <= 0n || action.amount > UINT256_MAX) {
       throw new Error(`SETTLEMENT_CONTINUATION_AMOUNT_INVALID:${index}`);
     }
     const ids = action.type === 'r2r'
@@ -215,7 +217,11 @@ const assertSettlementContinuation = (
         ? [action.receivingEntity]
         : [action.counterpartyId, ...(action.receivingEntityId === undefined ? [] : [action.receivingEntityId])];
     // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
-    if (ids.some((id) => !ENTITY_ID_PATTERN.test(id)) || (action.type === 'r2r' && BigInt(action.toEntityId) === 0n)) {
+    if (
+      ids.some((id) => !ENTITY_ID_PATTERN.test(id)) ||
+      (action.type === 'r2r' && BigInt(action.toEntityId) === 0n) ||
+      (action.type === 'r2c' && action.receivingEntityId === action.counterpartyId)
+    ) {
       throw new Error(`SETTLEMENT_CONTINUATION_ENTITY_INVALID:${index}`);
     }
   }

@@ -1,4 +1,104 @@
 {
+  "admission": [
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": -1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 65535
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 65536
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": -1
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 0
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 256
+        },
+        "type": "e2r"
+      }
+    }
+  ],
   "canonicalSource": "TypeScript production EntityTx reducers",
   "cases": [
     {
@@ -278,6 +378,20 @@
           "tokenId": 1
         },
         "type": "r2c"
+      }
+    },
+    {
+      "reason": "E2R_TOKEN_INVALID:256",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 256
+        },
+        "type": "e2r"
       }
     },
     {

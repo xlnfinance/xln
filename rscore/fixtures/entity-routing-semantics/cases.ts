@@ -15,6 +15,7 @@ import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { applyEntityFrame } from '../../../core/entity/consensus/frame/application';
 import type { EntityCandidateEffect, EntityState } from '../../../core/entity/types';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
+import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import { createEmptyEnv } from '../../../core/runtime';
 import { buildJEventRangeData } from '../../../core/__tests__/helpers/j-history';
@@ -167,6 +168,7 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
   { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2c', data: { counterpartyId: PEER, receivingEntityId: PEER, tokenId: 1, amount: 1n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 256, amount: 1n } }, reason: 'E2R_TOKEN_INVALID:256' },
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 0n } }, reason: 'AMOUNT_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
@@ -185,6 +187,26 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
     reason: 'ERC721_AMOUNT_NOT_ONE',
   },
 ];
+
+// Invalid wire fields never reach the reducer, unlike a valid command that cannot execute.
+const admissionVectors = () => {
+  const rows = [
+    ...[-1, 1, 65535, 65536].map(tokenId => ({
+      type: 'r2r', data: { toEntityId: PEER, tokenId, amount: 1n },
+    })),
+    ...[-1, 0, 256].map(tokenType => ({
+      type: 'e2r', data: { contractAddress: CONTRACT, tokenType, amount: 1n },
+    })),
+  ];
+  return JSON.parse(safeStringify(rows.map(tx => {
+    try {
+      validateEntityTx(tx, 'ROUTING_ADMISSION');
+      return { tx, admitted: true };
+    } catch {
+      return { tx, admitted: false };
+    }
+  })));
+};
 
 const refusalVectors = async () => {
   const rows = [];
@@ -285,6 +307,7 @@ export const executeEntityRoutingSemanticVectors = async () => {
   return {
     version: 1, canonicalSource: 'TypeScript production EntityTx reducers', cases,
     selfContinuation: await selfContinuationVector(),
+    admission: admissionVectors(),
     refusals: await refusalVectors(),
   };
 };

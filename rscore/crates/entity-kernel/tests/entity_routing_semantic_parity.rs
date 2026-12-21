@@ -198,6 +198,25 @@ fn reserve_and_j_batch_control_reducers_match_typescript_roots_events_effects_an
 }
 
 #[test]
+fn transfer_admission_matches_typescript_before_decoding() {
+    let fixture = fixture();
+    let rows = fixture["admission"].as_array().expect("admission");
+    assert!(rows.iter().any(|row| row["admitted"] == true));
+    assert!(rows.iter().any(|row| row["admitted"] == false));
+    for row in rows {
+        let kind = EntityTxKind::parse(row["tx"]["type"].as_str().expect("type")).expect("kind");
+        let tx = CanonicalEntityTx::from_frame_projection(kind, canonical(&row["tx"]["data"]))
+            .expect("canonical tx");
+        let admitted = xln_rscore_entity_kernel::require_entity_tx_schema(&tx).is_ok();
+        assert_eq!(
+            admitted,
+            row["admitted"].as_bool().expect("admitted"),
+            "{row}"
+        );
+    }
+}
+
+#[test]
 fn a_refused_transfer_decodes_and_is_rejected_alone_with_the_typescript_reason() {
     let fixture = fixture();
     let refusals = fixture["refusals"].as_array().expect("refusals");

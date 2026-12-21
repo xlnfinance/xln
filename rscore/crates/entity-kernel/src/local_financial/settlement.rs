@@ -161,10 +161,10 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             return Err(refuse("ACTION_INVALID"));
         }
         let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
-        if token.is_none_or(|token| u32::try_from(token).is_err()) {
+        if token.is_none_or(|token| token == 0 || u16::try_from(token).is_err()) {
             return Err(refuse("TOKEN_INVALID"));
         }
-        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into())
+        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into() && amount.bits() <= 256)
         {
             return Err(refuse("AMOUNT_INVALID"));
         }
@@ -173,12 +173,12 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             _ => None,
         };
         // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
-        let recipient_holds = field(action, recipient)
-            .and_then(entity)
-            .is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
+        let recipient_id = field(action, recipient).and_then(entity);
+        let recipient_holds =
+            recipient_id.is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
         let optional_holds = optional
             .and_then(|name| field(action, name))
-            .is_none_or(|value| entity(value).is_some());
+            .is_none_or(|value| entity(value).is_some_and(|id| Some(id) != recipient_id));
         if !recipient_holds || !optional_holds {
             return Err(refuse("ENTITY_INVALID"));
         }
@@ -897,9 +897,29 @@ mod committed_tests {
                 ));
             }
         }
+        let deposit = |recipient| {
+            continuation(vec![
+                ("type", text("r2c")),
+                ("counterpartyId", id("22")),
+                ("receivingEntityId", recipient),
+            ])
+        };
+        assert!(validate_continuation(&deposit(id("33"))).is_ok());
+        assert!(matches!(
+            validate_continuation(&deposit(id("22"))),
+            Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
+        ));
         for (field, value, reason) in [
             ("toEntityId", id("00"), "ENTITY_INVALID:0"),
             ("tokenId", text("1"), "TOKEN_INVALID:0"),
+            ("tokenId", n(0), "TOKEN_INVALID:0"),
+            ("tokenId", n(65536), "TOKEN_INVALID:0"),
+            (
+                "amount",
+                CanonicalValue::BigInt(num_bigint::BigInt::from(1) << 256usize),
+                "AMOUNT_INVALID:0",
+            ),
             (
                 "amount",
                 CanonicalValue::BigInt(0.into()),

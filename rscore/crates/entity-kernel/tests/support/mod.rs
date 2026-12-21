@@ -26,7 +26,7 @@ pub fn canonical(value: &serde_json::Value) -> CanonicalValue {
         serde_json::Value::Bool(value) => CanonicalValue::Bool(*value),
         serde_json::Value::String(value) => CanonicalValue::String(value.clone()),
         serde_json::Value::Number(value) => CanonicalValue::Number(
-            CanonicalNumber::try_from_u64(value.as_u64().expect("fixture unsigned integer"))
+            CanonicalNumber::try_from_i64(value.as_i64().expect("fixture integer"))
                 .expect("fixture safe integer"),
         ),
         serde_json::Value::Array(values) => {

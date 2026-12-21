@@ -11,6 +11,7 @@
  * - Failed batches are retried (with exponential backoff)
  */
 import { isValidEntityId, toEntityId } from '../../../protocol/identity';
+import { MAX_TOKEN_ID } from '../../../protocol/units';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { ethers } from 'ethers';
 import { compareEntityIds } from '../../../entity/id';
@@ -722,7 +723,7 @@ export function batchAddSettlement(
 
 /** Why no batch can hold this reserve spend; the Rust engine names the same reasons. */
 export const reserveSpendIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null => {
-  if (!Number.isSafeInteger(tokenId) || tokenId <= 0 || amount <= 0n || amount > UINT256_MAX) {
+  if (!Number.isSafeInteger(tokenId) || tokenId <= 0 || tokenId > MAX_TOKEN_ID || amount <= 0n || amount > UINT256_MAX) {
     return 'TOKEN_OR_AMOUNT_INVALID';
   }
   return isValidEntityId(receivingEntity) ? null : 'RECEIVING_ENTITY_INVALID';
