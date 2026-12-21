@@ -161,7 +161,7 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             return Err(refuse("ACTION_INVALID"));
         }
         let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
-        if !token.is_some_and(|token| u32::try_from(token).is_ok()) {
+        if token.is_none_or(|token| u32::try_from(token).is_err()) {
             return Err(refuse("TOKEN_INVALID"));
         }
         if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into())
