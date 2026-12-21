@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { validateSettlementContinuationValue } from '../../../entity/account/account-metadata-validation';
+import { applyEntityTx } from '../../../entity/tx/apply';
 import { handleSettlePropose } from '../../../entity/tx/handlers/payments/settle';
 import { createEmptyEnv } from '../../../runtime';
 import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
@@ -9,6 +10,31 @@ const LEFT = entity('11');
 const RIGHT = entity('22');
 
 describe('settlement continuation admission', () => {
+  test('a remote executor or duplicate continuation rejects only the proposal', async () => {
+    const env = createEmptyEnv('continuation-executor');
+    const state = makeState(LEFT, addr('31'), makeJurisdiction('settlement-transition', 31337, 'a1', 'b2'), RIGHT);
+    const propose = (executorIsLeft: boolean) => ({
+      type: 'settle_propose' as const,
+      data: {
+        counterpartyEntityId: RIGHT,
+        ops: [{ type: 'c2r' as const, tokenId: 1, amount: 4n }],
+        continuation: { actions: [], broadcast: false },
+        executorIsLeft,
+      },
+    });
+    const remote = await applyEntityTx(env, state, propose(false));
+    expect(remote.skippedError).toBe('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
+    expect(remote.newState).toBe(state);
+    expect(remote.candidateEffects).toEqual([]);
+    const local = await handleSettlePropose(state, propose(true), env);
+    const saved = local.newState.settlementContinuations?.get(RIGHT);
+    expect(saved).toBeDefined();
+    const duplicate = await applyEntityTx(env, local.newState, propose(true));
+    expect(duplicate.skippedError).toBe('SETTLEMENT_CONTINUATION_ALREADY_PENDING');
+    expect(duplicate.newState.settlementContinuations?.get(RIGHT)).toEqual(saved);
+    expect(duplicate.candidateEffects).toEqual([]);
+  });
+
   test('Entity proposal commits an exact continuation hash beside the Account transition', async () => {
     const env = createEmptyEnv('settlement-transition-continuation-proposal');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');

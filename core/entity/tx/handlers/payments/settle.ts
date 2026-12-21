@@ -183,7 +183,7 @@ export const buildSettlementHankoDraft = (
 type AccountTxTarget = { accountId: string; tx: import('../../../../types/account').AccountTx };
 
 const assertNoPendingSettlementTransition = (account: AccountReplica): void => {
-  if (hasPendingSettlementTransition(account)) throw new Error('SETTLEMENT_TRANSITION_ALREADY_PENDING');
+  if (hasPendingSettlementTransition(account)) throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
 };
 
 /** The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the request says. */
@@ -235,10 +235,10 @@ export async function handleSettlePropose(
     const issue = settlementContinuationIssue(continuation, entityState.entityId);
     if (issue) throw rejectFailure(issue);
     if (executorIsLeft !== isLeft) {
-      throw new Error('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
+      throw rejectFailure('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
     }
     if (newState.settlementContinuations?.has(counterpartyEntityId)) {
-      throw new Error(`SETTLEMENT_CONTINUATION_ALREADY_PENDING:${counterpartyEntityId}`);
+      throw rejectFailure('SETTLEMENT_CONTINUATION_ALREADY_PENDING');
     }
     const workspaceHash = createSettlementWorkspaceHash(account.state, {
       revision: 1,
@@ -367,7 +367,8 @@ export async function handleSettleApprove(
     return { newState, outputs, accountTxs };
   }
   if (requestedWorkspaceHash !== canonicalWorkspaceHash) {
-    throw new Error(
+    throw rejectFailure(
+      'SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH',
       `SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:${requestedWorkspaceHash}:${canonicalWorkspaceHash}`,
     );
   }
@@ -654,9 +655,7 @@ export async function handleSettleExecute(
   const { workspace, workspaceHash } = committed;
   // User execution can race the hub scheduler after observing ready_to_submit.
   // Reject before batch or workspace mutation; the existing signed work wins.
-  if (hasPendingSettlementTransition(account)) {
-    throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
-  }
+  assertNoPendingSettlementTransition(account);
   if (workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
     settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
@@ -665,7 +664,10 @@ export async function handleSettleExecute(
 
   const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
   if (workspace.executorIsLeft !== iAmLeft) {
-    throw new Error(`SETTLEMENT_EXECUTOR_MISMATCH:expected=${workspace.executorIsLeft ? 'left' : 'right'}`);
+    throw rejectFailure(
+      'SETTLEMENT_EXECUTOR_MISMATCH',
+      `SETTLEMENT_EXECUTOR_MISMATCH:expected=${workspace.executorIsLeft ? 'left' : 'right'}`,
+    );
   }
   const counterpartyHanko = iAmLeft ? workspace.rightHanko : workspace.leftHanko;
   if (!counterpartyHanko) {
@@ -750,7 +752,7 @@ export async function handleSettleReject(
     workspace.rightHanko ||
     workspace.postSettlementDisputeProof
   ) {
-    throw new Error('SETTLEMENT_REJECT_SIGNED_FORBIDDEN');
+    throw rejectFailure('SETTLEMENT_REJECT_SIGNED_FORBIDDEN');
   }
   accountTxs.push({
     accountId: counterpartyEntityId,

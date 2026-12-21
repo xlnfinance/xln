@@ -82,6 +82,29 @@ const fetchTower = async (
   }
 };
 
+const requireOptionalText = (value: unknown, code: string): string | undefined => {
+  if (value !== undefined && typeof value !== 'string') throw rejectFailure(code);
+  return value;
+};
+
+const decodeTowerServerInfo = (value: unknown): TowerServerInfo => {
+  const info = requireBoundaryRecord(value, 'TOWER_INFO_PAYLOAD_INVALID');
+  const signerAddress = requireOptionalText(info['signerAddress'], 'TOWER_INFO_SIGNER_INVALID');
+  return { ok: info['ok'] === true, ...(signerAddress === undefined ? {} : { signerAddress }) };
+};
+
+const decodeTowerRestorePayload = (value: unknown): TowerRestorePayload => {
+  const payload = requireBoundaryRecord(value, 'TOWER_RESTORE_PAYLOAD_INVALID');
+  const error = requireOptionalText(payload['error'], 'TOWER_RESTORE_ERROR_INVALID');
+  const receipt = payload['receipt'];
+  return {
+    ok: payload['ok'] === true,
+    bundles: payload['bundles'],
+    ...(receipt ? { receipt: requireBoundaryRecord(receipt, 'TOWER_RECEIPT_PAYLOAD_INVALID') } : {}),
+    ...(error === undefined ? {} : { error }),
+  };
+};
+
 export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, signal?: AbortSignal): Promise<TowerServerInfo> {
   const normalizedUrl = normalizeTowerBaseUrl(towerUrl);
   const cached = recoveryTowerInfoCache.get(normalizedUrl);
@@ -99,7 +122,7 @@ export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, s
       // The status is about the tower, so a 404 here must not read as "no backup".
       throw new Error(`RECOVERY_TOWER_UNHEALTHY: HTTP_${response.status}`);
     }
-    const payload = response.json() as TowerServerInfo;
+    const payload = decodeTowerServerInfo(response.json());
     if (!payload.ok) {
       throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
     }
@@ -158,6 +181,6 @@ export async function fetchTowerRecoveryBundles(
       body: safeStringify({ lookupKey }),
     });
     if (!response.ok) return { ok: false, message: `HTTP_${response.status}` };
-    return { ok: true, payload: response.json() as TowerRestorePayload };
+    return { ok: true, payload: decodeTowerRestorePayload(response.json()) };
   });
 }

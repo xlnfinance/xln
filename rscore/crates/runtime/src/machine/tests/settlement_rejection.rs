@@ -196,7 +196,7 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
         let bad = input(serde_json::json!([tx]));
         let mixed = run(vec![bad.clone(), healthy()]);
         assert_eq!(entity(&mixed.replica), entity(&baseline.replica), "{tx}");
-        assert_rejected_alone_and_replayed(bad);
+        assert_rejected_alone_and_replayed(bad, pending_replica);
     }
 }
 
@@ -219,8 +219,8 @@ fn a_dispute_against_an_unopened_account_is_answered_and_the_runtime_goes_on() {
     assert!(events.contains("No account with eeee"), "{events}");
 }
 
-fn assert_rejected_alone_and_replayed(bad: RuntimeEntityInput) {
-    let before = pending_replica();
+fn assert_rejected_alone_and_replayed(bad: RuntimeEntityInput, initial: fn() -> RuntimeReplica) {
+    let before = initial();
     let key = entity_key();
     let before_entity = before.state.e_replicas[&key].entity.clone();
     let before_root = before.state.e_replicas[&key].accounts_root;
@@ -251,7 +251,7 @@ fn assert_rejected_alone_and_replayed(bad: RuntimeEntityInput) {
     assert!(applied.frame.entity_contexts.is_empty());
     assert!(applied.frame.failed_entity_proposals.is_empty());
     let replay = apply_runtime(
-        pending_replica(),
+        initial(),
         RuntimeInput {
             runtime_txs: applied.runtime_txs,
             entity_inputs: applied
@@ -315,7 +315,7 @@ pub(crate) fn separated_attempts(reject_last: bool) -> (RuntimeReplica, Vec<Runt
 }
 
 #[test]
-fn negative_settlement_proposal_rejects_without_losing_healthy_inputs() {
+fn invalid_settlement_proposals_reject_without_losing_healthy_inputs() {
     let owner = hex32(owner_bytes());
     let before = serde_json::json!({"type":"profile-update","data":{"profile":{"entityId":owner,"name":"healthy-before-reject"}}});
     let bad = serde_json::json!({"type":"settle_propose","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32)),"ops":[{"type":"r2r","tokenId":1,"amount":{"__xlnType":"BigInt","value":"-1"}}]}});
@@ -337,18 +337,28 @@ fn negative_settlement_proposal_rejects_without_losing_healthy_inputs() {
     ])
     .unwrap();
     let poison = serde_json::json!({"type":"profile-update","data":{"profile":{"entityId":owner,"name":"must-rollback"}}});
-    let actual = run(vec![
-        input(serde_json::json!([before])),
-        input(serde_json::json!([poison, bad])),
-        input(serde_json::json!([after])),
-    ])
-    .expect("invalid user amount cannot halt runtime");
-    assert_eq!(
-        actual.replica.state.e_replicas[&entity_key()].entity,
-        expected.replica.state.e_replicas[&entity_key()].entity
-    );
-    assert_eq!(
-        actual.replica.state.e_replicas[&entity_key()].accounts_root,
-        expected.replica.state.e_replicas[&entity_key()].accounts_root
-    );
+    let remote = serde_json::json!({"type":"settle_propose","data":{
+        "counterpartyEntityId":format!("0x{}", "ff".repeat(32)), "executorIsLeft":false,
+        "ops":[{"type":"c2r","tokenId":1,"amount":{"__xlnType":"BigInt","value":"4"}}],
+        "continuation":{"actions":[], "broadcast":false}
+    }});
+    assert_rejected_alone_and_replayed(input(serde_json::json!([remote])), || {
+        replica_with_account_setup(RuntimeLimits::hlt(), Vec::new(), |seed| seed).unwrap()
+    });
+    for bad in [bad, remote] {
+        let actual = run(vec![
+            input(serde_json::json!([before])),
+            input(serde_json::json!([poison, bad])),
+            input(serde_json::json!([after])),
+        ])
+        .expect("bad proposal cannot halt runtime");
+        assert_eq!(
+            actual.replica.state.e_replicas[&entity_key()].entity,
+            expected.replica.state.e_replicas[&entity_key()].entity
+        );
+        assert_eq!(
+            actual.replica.state.e_replicas[&entity_key()].accounts_root,
+            expected.replica.state.e_replicas[&entity_key()].accounts_root
+        );
+    }
 }

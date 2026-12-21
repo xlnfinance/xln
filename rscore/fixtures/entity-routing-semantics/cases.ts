@@ -226,7 +226,11 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
 
 // Invalid wire fields never reach the reducer, unlike a valid command that cannot execute.
 const admissionVectors = () => {
+  const limit = 1n << 256n;
   const rows = [
+    ...[-limit, 1n - limit, limit - 1n, limit].map(amount => ({
+      type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount },
+    })),
     { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: 1n << 256n, amount: 1n } },
     { type: 'e2r', data: { contractAddress: CONTRACT, amount: 1n << 256n } },
     { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } },

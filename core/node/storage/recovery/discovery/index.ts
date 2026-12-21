@@ -76,11 +76,11 @@ const collectTowerCandidates = async (
       // An expired or unavailable retention proof must not hide a restorable snapshot.
       const receipt = restore.payload.receipt;
       if (receipt) {
-        const bundle = result.candidate.encryptedBundles.find(item => item.bundleHash === receipt.bundleHash);
+        const bundle = result.candidate.encryptedBundles.find(item => item.bundleHash === receipt['bundleHash']);
         if (!bundle) return onInvalid('TOWER_RECEIPT_HASH_MISMATCH');
         const info = await fetchTowerServerInfo(tower.url, pageUrl, signal);
         result.candidate.receipt = verifyTowerReceipt(receipt, {
-          lookupKey: request.lookupKey, bundle, slot: receipt.slot ?? 0,
+          lookupKey: request.lookupKey, bundle, slot: typeof receipt['slot'] === 'number' ? receipt['slot'] : 0,
         }, info.signerAddress);
       }
     } catch (error) {

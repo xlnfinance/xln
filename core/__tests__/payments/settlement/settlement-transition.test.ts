@@ -1539,7 +1539,7 @@ describe('atomic settlement Account transition', () => {
     expect(state.jBatchState).toBeUndefined();
   });
 
-  test('non-executor settlement execution fails before creating any J batch state', async () => {
+  test('stale approvals, wrong executors and signed cancellations refuse only the request', async () => {
     const env = createEmptyEnv('settlement-transition-non-executor');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
     const leftSigner = registerTestSigner(env, 'settlement-transition-non-executor', '1');
@@ -1555,10 +1555,17 @@ describe('atomic settlement Account transition', () => {
     account.state.settlementWorkspace!.nonceAtSign = 1;
     account.state.settlementWorkspace!.settlementHash = `0x${'91'.repeat(32)}`;
 
-    await expect(handleSettleExecute(leftState, {
-      type: 'settle_execute',
-      data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true },
-    }, env)).rejects.toThrow('SETTLEMENT_EXECUTOR_MISMATCH');
+    for (const [tx, reason] of [
+      [{ type: 'settle_execute', data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true } }, 'SETTLEMENT_EXECUTOR_MISMATCH'],
+      [{ type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash: entity('98') } }, 'SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH'],
+      [{ type: 'settle_reject', data: { counterpartyEntityId: RIGHT } }, 'SETTLEMENT_REJECT_SIGNED_FORBIDDEN'],
+    ] satisfies [EntityTx, string][]) {
+      const rejected = await applyEntityTx(env, leftState, tx);
+      expect(rejected.skippedError).toContain(reason);
+      expect(rejected.newState).toBe(leftState);
+      expect(rejected.candidateEffects).toEqual([]);
+      expect(rejected.storageChanges).toEqual([]);
+    }
 
     expect(leftState.jBatchState).toBeUndefined();
     expect(account.mempool).toHaveLength(0);
