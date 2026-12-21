@@ -750,12 +750,42 @@
       }
     },
     {
+      "reason": "E2R_TOKEN_INVALID:0:-1",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "externalTokenId": {
+            "__xlnType": "BigInt",
+            "value": "-1"
+          }
+        },
+        "type": "e2r"
+      }
+    },
+    {
       "reason": "AMOUNT_INVALID",
       "tx": {
         "data": {
           "amount": {
             "__xlnType": "BigInt",
             "value": "0"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444"
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "reason": "AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-1"
           },
           "contractAddress": "0x4444444444444444444444444444444444444444"
         },
