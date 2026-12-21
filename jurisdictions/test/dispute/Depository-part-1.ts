@@ -2158,30 +2158,19 @@ describe('Depository', () => {
       startedByLeft: true,
       cooperative: false,
     };
-    // Oversize input is rejected at the public boundary, before any soft decoding.
+    const submit = async (args: typeof finalization) => {
+      const batch = emptyBatch({ disputeFinalizations: [args] });
+      const tx = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
+      return depository.connect(left.signer).processBatch(tx.entityId, tx.encodedBatch, tx.hankoData, tx.nonce);
+    };
     const oversized = ethers.hexlify(new Uint8Array(64 * 1024 + 1));
     const active = await depository._accounts(acctKey);
     for (const side of ['starterArguments', 'otherArguments']) {
-      const rejected = await signDepositoryBatch(
-        depository, left.entityId, left.privateKey,
-        emptyBatch({ disputeFinalizations: [{ ...finalization, [side]: oversized }] }),
-      );
-      await expect(depository.connect(left.signer).processBatch(
-        rejected.entityId, rejected.encodedBatch, rejected.hankoData, rejected.nonce,
-      )).to.be.revertedWithCustomError(depository, 'E10');
+      await expect(submit({ ...finalization, [side]: oversized })).to.be.revertedWithCustomError(depository, 'E10');
       expect((await depository._accounts(acctKey)).disputeHash).to.equal(active.disputeHash);
       expect(await depository.entityNonces(left.entityId)).to.equal(start.nonce);
     }
-    const final = await signDepositoryBatch(
-      depository,
-      left.entityId,
-      left.privateKey,
-      emptyBatch({ disputeFinalizations: [finalization] }),
-    );
-
-    await expect(
-      depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
-    ).to.emit(depository, 'DisputeFinalized');
+    await expect(submit(finalization)).to.emit(depository, 'DisputeFinalized');
     expect((await depository._accounts(acctKey)).disputeHash).to.equal(ethers.ZeroHash);
     expect(await depository._reserves(left.entityId, 1n)).to.equal(0n);
     expect(await depository._reserves(right.entityId, 2n)).to.equal(0n);

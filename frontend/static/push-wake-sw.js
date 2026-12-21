@@ -28,9 +28,10 @@ function localUrl(value, fallback) {
 function wakeTarget(clients, requested) {
   const worker = new URL(self.location.href);
   const wallet = localUrl(worker.searchParams.get('wallet'), new URL('/app', worker.origin));
-  const { href } = localUrl(requested, wallet);
+  const destination = localUrl(requested, null);
+  const { href } = destination ?? wallet;
   const exact = clients.find(client => client.url === href);
-  if (exact || href !== wallet.href) return { client: exact, href };
+  if (exact || destination) return { client: exact, href };
 
   // A generic wake can reuse a nested wallet page without discarding its draft.
   const root = wallet.pathname.replace(/\/$/, '');
