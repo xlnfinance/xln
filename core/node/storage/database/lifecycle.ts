@@ -62,7 +62,6 @@ import type {
 import {
   assertStorageAccountDocBinding,
   assertStorageEntityDocBinding,
-  validateStorageAccountDocValue,
   validateStorageHeadValue,
   validateStorageSnapshotManifestValue,
 } from '../schema/authoritative-schema';
@@ -106,7 +105,7 @@ export const readSnapshotDocs = async (
       entityId,
       counterpartyId,
       value: assertStorageAccountDocBinding(
-        validateStorageAccountDocValue(stored.doc),
+        stored.doc,
         entityId,
         counterpartyId,
         `snapshot:${height}`,

@@ -116,7 +116,6 @@ export {
   listStorageSnapshotHeights,
   listStorageSnapshotReplicaMetas,
   listStorageReplicaMetas,
-  loadEntityStateFromStorage,
   loadEntityStatesAtHeightFromStorage,
   readStorageFrameRecord,
   readStorageFramePayloads,

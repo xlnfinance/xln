@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { createEmptyEnv, readPersistedAccountFrameHistory } from '../../../runtime';
 import { requireStorageDbOpen } from '../../../node/storage/commit/availability';
-import { loadEntityStateFromStorage } from '../../../node/storage/read/read';
+import { loadEntityStatesAtHeightFromStorage } from '../../../node/storage/read/read';
 
 test('storage availability distinguishes an unavailable handle from an empty database', async () => {
   await expect(requireStorageDbOpen(
@@ -13,14 +13,13 @@ test('storage availability distinguishes an unavailable handle from an empty dat
 
 test('authoritative Entity reads fail when storage cannot be opened', async () => {
   const env = createEmptyEnv('storage-truthfulness-entity-read');
-  await expect(loadEntityStateFromStorage({
+  await expect(loadEntityStatesAtHeightFromStorage({
     env,
     tryOpenDb: async () => false,
     getRuntimeDb: () => {
       throw new Error('TEST_DB_HANDLE_MUST_NOT_BE_READ');
     },
-    entityId: `0x${'11'.repeat(32)}`,
-  })).rejects.toThrow('STORAGE_DB_UNAVAILABLE:entity-state');
+  })).rejects.toThrow('STORAGE_DB_UNAVAILABLE:entity-states');
 });
 
 test('Account history fails when its authoritative Runtime WAL is unavailable', async () => {

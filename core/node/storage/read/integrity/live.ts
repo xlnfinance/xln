@@ -44,7 +44,6 @@ import { ENTITY_COLLECTION_NAMESPACE_TAG } from '../../schema/entity/graph-codec
 import {
   assertStorageAccountDocBinding,
   assertStorageEntityDocBinding,
-  validateStorageAccountDocValue,
 } from '../../schema/authoritative-schema';
 import type { RuntimeDbLike } from '../../types';
 import { readStorageBookGraph } from '../book-graph';
@@ -97,7 +96,7 @@ export const verifyLiveStorageIntegrity = async (db: RuntimeDbLike): Promise<voi
     const stored = await readAccountStorageLayout(db, parsed.entityId, parsed.counterpartyId, key);
     if (!stored) throw new Error(`STORAGE_LIVE_ACCOUNT_MISSING:${key.toString('hex')}`);
     assertStorageAccountDocBinding(
-      validateStorageAccountDocValue(stored.doc),
+      stored.doc,
       parsed.entityId,
       parsed.counterpartyId,
       'startup-integrity',

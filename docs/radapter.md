@@ -83,8 +83,8 @@ projections.
 | `checkpoints`                              | `Array<{ height, timestamp }>`         | `listStorageSnapshotHeights`                              |
 
 `atHeight=N` rewrites any path to read at a historical snapshot. Implementation
-calls `loadEntityStateFromStorage(db, entityId, N)` from
-`core/storage/index.ts:2537` and reads from the materialized state.
+replays the Runtime WAL to N (`core/node/storage/queries/entity.ts`) and reads
+from the replayed Runtime.
 
 For `accounts` pagination: cursor is the last `counterpartyId` from the previous
 page. Server scans `KEY_LIVE_ACCOUNT_<entityId>_<cursor>..` with `limit` and
@@ -174,7 +174,7 @@ resolveRead(env, path, query):
     'frame/:h'                   → loadStorageFrameRecord(db, h) on storage layer
     'frame/latest'               → loadStorageFrameRecord(db, env.height)
     'checkpoints'                → listStorageSnapshotHeights(db)
-  apply atHeight: if set, swap env for replayed env from loadEntityStateFromStorage
+  apply atHeight: if set, swap env for the env replayed from the Runtime WAL
   validate: throw E_BAD_PATH / E_NOT_FOUND on miss
 ```
 
@@ -308,8 +308,7 @@ class TokenBucket {
 ### 3. read isolation
 
 `atHeight` reads must never block live writes. Storage layer already supports
-this — `loadEntityStateFromStorage` does materialize-replay against an
-overlay; live env writes continue to `KEY_LIVE_*`. Verify in soak test:
+this: a historical read replays the WAL into its own Runtime; live env writes continue to `KEY_LIVE_*`. Verify in soak test:
 hub serving 100 historical reads/sec while processing live frames must
 show no consensus delay.
 

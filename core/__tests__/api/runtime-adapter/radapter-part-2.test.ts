@@ -71,7 +71,7 @@ import { projectAccountDoc, projectEntityReplicaCoreView } from '../../../node/s
 
 import {
   loadEntityAccountDocFromStorage,
-  loadEntityStateFromStorage,
+  loadEntityStatesAtHeightFromStorage,
   loadEntityViewPageFromStorage,
 } from '../../../node/storage/read/read';
 
@@ -702,11 +702,10 @@ test('storage readers reject requested heights beyond the persisted head', async
   const futureHeight = env.state.height + 1;
 
   await expect(
-    loadEntityStateFromStorage({
+    loadEntityStatesAtHeightFromStorage({
       env,
       tryOpenDb: async () => true,
       getRuntimeDb: () => db,
-      entityId,
       height: futureHeight,
     }),
   ).rejects.toThrow('STORAGE_HEIGHT_UNAVAILABLE');

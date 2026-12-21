@@ -14,7 +14,7 @@ import {
   createSnapshotRuntimeMachineGraphView,
 } from '../database/snapshot-graph-view';
 import { readRequiredRaw, iterateKeys, readValidatedOrNull } from '../database/level';
-import { listSnapshotHeights } from '../database/lifecycle';
+import { listSnapshotHeights, readSnapshotDocs } from '../database/lifecycle';
 import { compareAscii } from '../../../support/collections/sorted-map-index';
 import { groupDocsByEntity } from './hydration';
 import { hydrateEntityStateFromStorage } from './projections';
@@ -38,7 +38,6 @@ import {
   assertStorageEntityDocBinding,
   validatePersistedAccountJClaimPathNode,
   validatePersistedCertifiedBoardPathNode,
-  validateStorageAccountDocValue,
   validateStorageFrameRecordValue,
   validateStorageHeadValue,
   validateStorageSnapshotManifestValue,
@@ -52,7 +51,6 @@ import type {
   RuntimeFrame,
   RuntimeFramePayloads,
   StorageAccountDoc,
-  StorageDoc,
   StorageEntityCoreDoc,
   StorageHead,
   StorageReplicaMeta,
@@ -72,14 +70,6 @@ export type StorageEntityViewPage = {
   core: StorageEntityCoreDoc;
   accounts: StorageAccountDocPage;
   books: StorageBookDocPage;
-};
-
-const assertEntityDocKeyBinding = (
-  doc: StorageEntityCoreDoc | null,
-  expectedEntityId: string,
-  scope: string,
-): StorageEntityCoreDoc | null => {
-  return doc ? assertStorageEntityDocBinding(doc, expectedEntityId, scope) : null;
 };
 
 type StoredBinaryPatriciaNode =
@@ -338,10 +328,7 @@ export const readStorageFramePayloads = async (
   if (options?.includeRuntimeMachine !== false && frame.runtimeMachineRoot) {
     const head = await readStorageHead(db);
     if (!head) throw new Error('STORAGE_RUNTIME_MACHINE_HEAD_MISSING');
-    const currentMaterializedHeight = Math.max(
-      0,
-      Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-    );
+    const currentMaterializedHeight = head.latestMaterializedHeight;
     if (currentMaterializedHeight === targetHeight) {
       runtimeMachine = await readRuntimeMachineGraph(db, frame.runtimeMachineRoot);
     } else {
@@ -562,7 +549,7 @@ const listAccountPageFromKeyspace = async (options: {
       throw new Error(`STORAGE_ACCOUNT_GRAPH_MISSING:${options.entityId}:${counterpartyId}`);
     }
     const doc = assertStorageAccountDocBinding(
-      validateStorageAccountDocValue(stored.doc),
+      stored.doc,
       options.entityId,
       counterpartyId,
       'page',
@@ -650,118 +637,6 @@ const requireDirectGraphSource = async (
   );
 };
 
-const loadSnapshotDocsForEntity = async (db: RuntimeDbLike, snapshotHeight: number, entityId: string): Promise<Map<string, StorageDoc>> => {
-  const docs = new Map<string, StorageDoc>();
-
-  const entityStored = await readEntityStorageLayout(
-    createSnapshotEntityGraphView(db, snapshotHeight),
-    entityId,
-    keyLiveEntity(entityId),
-  );
-  const entityBuffer = assertEntityDocKeyBinding(
-    entityStored?.doc ?? null,
-    entityId,
-    `snapshot:${snapshotHeight}`,
-  );
-  if (entityBuffer) {
-    docs.set(`e:${toEntityId(entityId)}`, { family: 'entity', entityId: toEntityId(entityId), value: entityBuffer });
-  }
-
-  for await (const key of iterateKeys(db, { prefix: keySnapshotAccountPrefix(snapshotHeight, entityId) })) {
-    const { height: keyHeight, entityId: entity, counterpartyId: counterparty } = parseSnapshotAccountKey(key);
-    if (keyHeight !== snapshotHeight) throw new Error(`STORAGE_SNAPSHOT_ACCOUNT_HEIGHT_MISMATCH:${keyHeight}:${snapshotHeight}`);
-    const stored = await readAccountStorageLayout(
-      createSnapshotAccountGraphView(db, snapshotHeight),
-      entity,
-      counterparty,
-      keyLiveAccount(entity, counterparty),
-    );
-    if (!stored) throw new Error(`STORAGE_SNAPSHOT_ACCOUNT_GRAPH_MISSING:${snapshotHeight}:${entity}:${counterparty}`);
-    const value = assertStorageAccountDocBinding(
-      stored.doc,
-      entity,
-      counterparty,
-      `snapshot:${snapshotHeight}`,
-    );
-    docs.set(`a:${toEntityId(entity)}:${toEntityId(counterparty)}`, {
-      family: 'account',
-      entityId: toEntityId(entity),
-      counterpartyId: toEntityId(counterparty),
-      value,
-    });
-  }
-
-  for await (const key of iterateKeys(db, { prefix: keySnapshotBookPrefix(snapshotHeight, entityId) })) {
-    const parsed = parseLiveBookKey(key, 9);
-    const value = await readSnapshotBookGraph(db, snapshotHeight, parsed.entityId, parsed.pairId);
-    if (!value) throw new Error(`STORAGE_SNAPSHOT_BOOK_GRAPH_MISSING:${snapshotHeight}:${parsed.entityId}:${parsed.pairId}`);
-    docs.set(`b:${toEntityId(parsed.entityId)}:${parsed.pairId}`, {
-      family: 'book',
-      entityId: toEntityId(parsed.entityId),
-      pairId: parsed.pairId,
-      value,
-    });
-  }
-
-  return docs;
-};
-
-const loadSnapshotDocsAtHeight = async (
-  db: RuntimeDbLike,
-  snapshotHeight: number,
-): Promise<Map<string, StorageDoc>> => {
-  const docs = new Map<string, StorageDoc>();
-  if (snapshotHeight <= 0) return docs;
-
-  for await (const key of iterateKeys(db, { prefix: keySnapshotEntityPrefix(snapshotHeight) })) {
-    const { height: keyHeight, entityId } = parseSnapshotEntityKey(key);
-    if (keyHeight !== snapshotHeight) throw new Error(`STORAGE_SNAPSHOT_ENTITY_HEIGHT_MISMATCH:${keyHeight}:${snapshotHeight}`);
-    const stored = await readEntityStorageLayout(
-      createSnapshotEntityGraphView(db, snapshotHeight),
-      entityId,
-      keyLiveEntity(entityId),
-    );
-    if (!stored) throw new Error(`STORAGE_SNAPSHOT_ENTITY_GRAPH_MISSING:${snapshotHeight}:${entityId}`);
-    const value = assertStorageEntityDocBinding(
-      stored.doc,
-      entityId,
-      `snapshot:${snapshotHeight}`,
-    );
-    if (value) docs.set(`e:${toEntityId(entityId)}`, { family: 'entity', entityId, value });
-  }
-  for await (const key of iterateKeys(db, { prefix: keySnapshotAccountPrefix(snapshotHeight) })) {
-    const { entityId, counterpartyId } = parseSnapshotAccountKey(key);
-    const stored = await readAccountStorageLayout(
-      createSnapshotAccountGraphView(db, snapshotHeight),
-      entityId,
-      counterpartyId,
-      keyLiveAccount(entityId, counterpartyId),
-    );
-    if (!stored) throw new Error(`STORAGE_SNAPSHOT_ACCOUNT_GRAPH_MISSING:${snapshotHeight}:${entityId}:${counterpartyId}`);
-    const value = assertStorageAccountDocBinding(
-      stored.doc,
-      entityId,
-      counterpartyId,
-      `snapshot:${snapshotHeight}`,
-    );
-    docs.set(`a:${toEntityId(entityId)}:${toEntityId(counterpartyId)}`, {
-      family: 'account', entityId, counterpartyId, value,
-    });
-  }
-  for await (const key of iterateKeys(db, { prefix: keySnapshotBookPrefix(snapshotHeight) })) {
-    const { entityId, pairId } = parseLiveBookKey(key, 9);
-    const value = await readSnapshotBookGraph(db, snapshotHeight, entityId, pairId);
-    if (!value) throw new Error(`STORAGE_SNAPSHOT_BOOK_GRAPH_MISSING:${snapshotHeight}:${entityId}:${pairId}`);
-    docs.set(`b:${toEntityId(entityId)}:${pairId}`, {
-      family: 'book',
-      entityId,
-      pairId,
-      value,
-    });
-  }
-  return docs;
-};
-
 const loadEntityCoreDocAtHeight = async (
   db: RuntimeDbLike,
   entityId: string,
@@ -779,22 +654,16 @@ const loadEntityCoreDocAtHeight = async (
   );
   if (source === 'live') {
     const stored = await readEntityStorageLayout(db, normalized, keyLiveEntity(normalized));
-    return assertEntityDocKeyBinding(
-      stored?.doc ?? null,
-      normalized,
-      'live',
-    );
+    return stored ? assertStorageEntityDocBinding(stored.doc, normalized, 'live') : null;
   }
   const snapshotStored = await readEntityStorageLayout(
     createSnapshotEntityGraphView(db, targetHeight),
     normalized,
     keyLiveEntity(normalized),
   );
-  return assertEntityDocKeyBinding(
-    snapshotStored?.doc ?? null,
-    normalized,
-    `snapshot:${targetHeight}`,
-  );
+  return snapshotStored
+    ? assertStorageEntityDocBinding(snapshotStored.doc, normalized, `snapshot:${targetHeight}`)
+    : null;
 };
 
 const loadAccountDocPageAtHeight = async (
@@ -871,7 +740,7 @@ const loadAccountDocAtHeight = async (
     );
     if (!stored) return null;
     return assertStorageAccountDocBinding(
-      validateStorageAccountDocValue(stored.doc),
+      stored.doc,
       normalized,
       counterparty,
       'live',
@@ -885,7 +754,7 @@ const loadAccountDocAtHeight = async (
   );
   return stored
     ? assertStorageAccountDocBinding(
-        validateStorageAccountDocValue(stored.doc),
+        stored.doc,
         normalized,
         counterparty,
         `snapshot:${targetHeight}`,
@@ -1059,10 +928,7 @@ export const loadEntityViewPageFromStorage = async (options: {
   if (!head) return null;
   const targetHeight = resolveTargetStorageHeight(head, options.height, `entity-view:${toEntityId(options.entityId)}`);
   const entityId = toEntityId(options.entityId);
-  const latestMaterializedHeight = Math.max(
-    0,
-    Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-  );
+  const { latestMaterializedHeight } = head;
 
   const liveStateReadable = options.liveStateReadable !== false;
   const core = await loadEntityCoreDocAtHeight(db, entityId, targetHeight, latestMaterializedHeight, liveStateReadable);
@@ -1108,10 +974,7 @@ export const loadEntityAccountDocFromStorage = async (options: {
     options.height,
     `account:${toEntityId(options.entityId)}:${toEntityId(options.counterpartyId)}`,
   );
-  const latestMaterializedHeight = Math.max(
-    0,
-    Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-  );
+  const { latestMaterializedHeight } = head;
   return loadAccountDocAtHeight(
     db,
     options.entityId,
@@ -1122,89 +985,39 @@ export const loadEntityAccountDocFromStorage = async (options: {
   );
 };
 
-export const loadEntityStateFromStorage = async (options: {
-  env: RuntimeReplica;
-  tryOpenDb: (env: RuntimeReplica) => Promise<boolean>;
-  getRuntimeDb: (env: RuntimeReplica) => RuntimeDbLike;
-  entityId: string;
-  height?: number;
-  liveStateReadable?: boolean;
-}): Promise<EntityState | null> => {
-  await requireStorageDbOpen(
-    () => options.tryOpenDb(options.env),
-    'entity-state',
-  );
-  const db = options.getRuntimeDb(options.env);
-  const head = await readStorageHead(db);
-  if (!head) return null;
-  const targetHeight = resolveTargetStorageHeight(head, options.height, `entity-state:${toEntityId(options.entityId)}`);
-  const entityId = toEntityId(options.entityId);
-  const latestMaterializedHeight = Math.max(
-    0,
-    Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-  );
-
-  if (options.liveStateReadable !== false && targetHeight === latestMaterializedHeight) {
-    const entityStored = await readEntityStorageLayout(db, entityId, keyLiveEntity(entityId));
-    if (!entityStored) return null;
-    const entityCore = assertStorageEntityDocBinding(
-      entityStored.doc,
-      entityId,
-      'live-state',
-    );
-    if (!entityCore) return null;
-    const accounts = new Map<string, StorageAccountDoc>();
-    const accountKeys: Buffer[] = [];
-    for await (const key of iterateKeys(db, { prefix: keyLiveAccountPrefix(entityId) })) accountKeys.push(key);
-    // Accounts are independent graphs: read them together, bind them in key order.
-    const layouts = await Promise.all(accountKeys.map(key => {
-      const parsed = parseLiveAccountKey(key);
-      return readAccountStorageLayout(db, parsed.entityId, parsed.counterpartyId, key);
-    }));
-    for (const [index, key] of accountKeys.entries()) {
-      const parsed = parseLiveAccountKey(key);
-      const stored = layouts[index];
-      if (!stored) throw new Error(`STORAGE_LIVE_ACCOUNT_LAYOUT_MISSING:${key.toString('hex')}`);
-      const doc = assertStorageAccountDocBinding(
-        validateStorageAccountDocValue(stored.doc),
-        parsed.entityId,
-        parsed.counterpartyId,
-        'live-state',
-      );
-      accounts.set(parsed.counterpartyId, doc);
-    }
-    const books = new Map<string, BookState>();
-    for await (const key of iterateKeys(db, { prefix: keyLiveBookPrefix(entityId) })) {
-      const parsed = parseLiveBookKey(key);
-      const book = await readStorageBookGraph(db, parsed.entityId, parsed.pairId);
-      if (!book) throw new Error(`STORAGE_BOOK_GRAPH_MISSING:${parsed.entityId}:${parsed.pairId}`);
-      books.set(parsed.pairId, book);
-    }
-    return hydrateEntityWithCertifiedBoardNodes(options.env, db, entityCore, accounts, books);
-  }
-
-  await requireDirectGraphSource(
-    db,
-    targetHeight,
-    latestMaterializedHeight,
-    options.liveStateReadable !== false,
-    `entity-state:${entityId}`,
-  );
-  const docs = await loadSnapshotDocsForEntity(db, targetHeight, entityId);
-
-  const core = docs.get(`e:${entityId}`) as Extract<StorageDoc, { family: 'entity' }> | undefined;
-  if (!core) return null;
+const loadLiveEntityState = async (
+  env: RuntimeReplica,
+  db: RuntimeDbLike,
+  entityId: string,
+): Promise<EntityState> => {
+  const entityStored = await readEntityStorageLayout(db, entityId, keyLiveEntity(entityId));
+  if (!entityStored) throw new Error(`STORAGE_LIVE_ENTITY_STATE_MISSING:${entityId}`);
+  const entityCore = assertStorageEntityDocBinding(entityStored.doc, entityId, 'live-state');
   const accounts = new Map<string, StorageAccountDoc>();
-  const books = new Map<string, BookState>();
-  for (const doc of docs.values()) {
-    if (doc.family === 'account' && toEntityId(doc.entityId) === entityId) {
-      accounts.set(doc.counterpartyId, doc.value);
-    } else if (doc.family === 'book' && toEntityId(doc.entityId) === entityId) {
-      books.set(doc.pairId, doc.value);
-    }
+  const accountKeys: Buffer[] = [];
+  for await (const key of iterateKeys(db, { prefix: keyLiveAccountPrefix(entityId) })) accountKeys.push(key);
+  // Accounts are independent graphs: read them together, bind them in key order.
+  const layouts = await Promise.all(accountKeys.map(key => {
+    const parsed = parseLiveAccountKey(key);
+    return readAccountStorageLayout(db, parsed.entityId, parsed.counterpartyId, key);
+  }));
+  for (const [index, key] of accountKeys.entries()) {
+    const parsed = parseLiveAccountKey(key);
+    const stored = layouts[index];
+    if (!stored) throw new Error(`STORAGE_LIVE_ACCOUNT_LAYOUT_MISSING:${key.toString('hex')}`);
+    accounts.set(
+      parsed.counterpartyId,
+      assertStorageAccountDocBinding(stored.doc, parsed.entityId, parsed.counterpartyId, 'live-state'),
+    );
   }
-
-  return hydrateEntityWithCertifiedBoardNodes(options.env, db, core.value, accounts, books, targetHeight);
+  const books = new Map<string, BookState>();
+  for await (const key of iterateKeys(db, { prefix: keyLiveBookPrefix(entityId) })) {
+    const parsed = parseLiveBookKey(key);
+    const book = await readStorageBookGraph(db, parsed.entityId, parsed.pairId);
+    if (!book) throw new Error(`STORAGE_BOOK_GRAPH_MISSING:${parsed.entityId}:${parsed.pairId}`);
+    books.set(parsed.pairId, book);
+  }
+  return hydrateEntityWithCertifiedBoardNodes(env, db, entityCore, accounts, books);
 };
 
 export const loadEntityStatesAtHeightFromStorage = async (options: {
@@ -1223,23 +1036,10 @@ export const loadEntityStatesAtHeightFromStorage = async (options: {
   const targetHeight = resolveTargetStorageHeight(head, options.height, 'entity-states');
   if (targetHeight <= 0) return new Map();
 
-  const latestMaterializedHeight = Math.max(
-    0,
-    Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-  );
-  if (targetHeight === latestMaterializedHeight) {
-    const states = new Map<string, EntityState>();
+  const states = new Map<string, EntityState>();
+  if (targetHeight === head.latestMaterializedHeight) {
     for (const entityId of await listStorageLiveEntityIds(db)) {
-      const state = await loadEntityStateFromStorage({
-        ...options,
-        entityId,
-        height: targetHeight,
-        liveStateReadable: true,
-      });
-      if (!state) {
-        throw new Error(`STORAGE_LIVE_ENTITY_STATE_MISSING:${entityId}:${targetHeight}`);
-      }
-      states.set(entityId, state);
+      states.set(entityId, await loadLiveEntityState(options.env, db, entityId));
     }
     return states;
   }
@@ -1247,13 +1047,11 @@ export const loadEntityStatesAtHeightFromStorage = async (options: {
   await requireDirectGraphSource(
     db,
     targetHeight,
-    latestMaterializedHeight,
+    head.latestMaterializedHeight,
     false,
     'entity-states',
   );
-  const docs = await loadSnapshotDocsAtHeight(db, targetHeight);
-  const states = new Map<string, EntityState>();
-  for (const { core, accounts, books } of groupDocsByEntity([...docs.values()])) {
+  for (const { core, accounts, books } of groupDocsByEntity(await readSnapshotDocs(db, targetHeight))) {
     states.set(core.entityId, await hydrateEntityWithCertifiedBoardNodes(
       options.env, db, core, accounts, books, targetHeight,
     ));

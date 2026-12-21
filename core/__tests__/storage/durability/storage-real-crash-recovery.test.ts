@@ -40,7 +40,7 @@ import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certifie
 import {
   readStorageHead,
   readStorageFrameRecord,
-  loadEntityStateFromStorage,
+  loadEntityStatesAtHeightFromStorage,
   recoverStorageDbFromWal,
   type StoragePersistenceBoundary,
 } from '../../../node/storage';
@@ -456,12 +456,11 @@ describe('real process storage crash recovery', () => {
       expect(await readStorageHead(currentDb)).toEqual(await readStorageHead(historyDb));
 
       const entityId = generateNumberedEntityId(2).toLowerCase();
-      const rebuiltState = await loadEntityStateFromStorage({
+      const rebuiltState = (await loadEntityStatesAtHeightFromStorage({
         env: restored,
         tryOpenDb: tryOpenStorageDb,
         getRuntimeDb: getRuntimeStorageDb,
-        entityId,
-      });
+      })).get(entityId) ?? null;
       // Shared storage materializes the certified Entity lineage, not an
       // arbitrary validator-local replica selected by Map insertion order.
       const restoredState = buildCertifiedEntityHeadPlan(restored).lookup.get(entityId)?.state;
