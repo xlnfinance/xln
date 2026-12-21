@@ -1049,7 +1049,7 @@ contract EntityRegistry is ERC1155 {
   /// @notice True once at least 1 Class A CONTROL share circulates outside both
   ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
   ///         either now or at the prior-second checkpoint.
-  ///         Reverts for an unregistered entityNumber; protocol callers check registration first.
+  ///         An unregistered entity has no circulating shares.
   function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool) {
     return _hasExternalCirculatingControl(entityNumber);
   }
@@ -1061,11 +1061,13 @@ contract EntityRegistry is ERC1155 {
     bytes32 entityId = bytes32(entityNumber);
     // Before its first checkpoint an entity has no shares at all, which is not circulation. Compare seconds,
     // not blocks: fast chains put several blocks into the registration second.
-    uint256 passes = block.timestamp > _controlTreasuryCheckpoints[entityNumber].at(0)._key ? 2 : 1;
+    Checkpoints.Trace208 storage treasury = _controlTreasuryCheckpoints[entityNumber];
+    if (treasury.length() == 0) return false;
+    uint256 passes = block.timestamp > treasury.at(0)._key ? 2 : 1;
     uint256 depositoryCount = _shareDepositories.length;
     for (uint256 pass = 0; pass < passes; pass++) {
       uint48 snapshotTs = uint48(block.timestamp - pass);
-      uint256 heldInternally = _controlTreasuryCheckpoints[entityNumber].upperLookupRecent(snapshotTs);
+      uint256 heldInternally = treasury.upperLookupRecent(snapshotTs);
       for (uint256 d = 0; d < depositoryCount; d++) {
         address depository = _shareDepositories[d];
         uint256 internalTokenId = controlReserveTokenIds[entityId][depository];

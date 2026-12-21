@@ -1196,6 +1196,7 @@ library Court {
     CollateralToReserve memory c2r,
     address entityRegistry
   ) external {
+    if (c2r.counterparty == bytes32(0) || c2r.counterparty == entityId) revert E7();
     bool isLeft = entityId < c2r.counterparty;
     bytes32 leftEntity = isLeft ? entityId : c2r.counterparty;
     bytes32 rightEntity = isLeft ? c2r.counterparty : entityId;

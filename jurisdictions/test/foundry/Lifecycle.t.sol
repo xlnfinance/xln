@@ -207,17 +207,42 @@ contract LifecycleTest is XlnFixture {
     );
   }
 
+  function test_noCirculatingControlBeforeRegistration() public view {
+    assertFalse(ep.hasExternalCirculatingControl(0));
+    assertFalse(ep.hasExternalCirculatingControl(ep.nextNumber()));
+  }
+
+  function test_reserveMintRejectsUnlistedToken() public {
+    vm.expectRevert(bytes4(keccak256("E11()")));
+    dep.mintToReserve(entity[0], 0, 1);
+    assertEq(dep._reserves(entity[0], 0), 0);
+  }
+
+  function test_collateralWithdrawalRequiresAnotherEntity() public {
+    Batch memory b = XlnHanko.emptyBatch();
+    b.collateralToReserve = new CollateralToReserve[](1);
+    b.collateralToReserve[0] = _c2rLeg(0, 0, 1);
+    _expectRejectedBatch(b, bytes4(keccak256("E7()")));
+    b.collateralToReserve[0].counterparty = bytes32(0);
+    _expectRejectedBatch(b, bytes4(keccak256("E7()")));
+  }
+
   /// @notice A zero R2R moves nothing and is refused, like every other zero transfer.
   function test_zeroReserveToReserveReverts() public {
     dep.mintToReserve(entity[0], T, 100);
     Batch memory b = XlnHanko.emptyBatch();
     b.reserveToReserve = new ReserveToReserve[](1);
     b.reserveToReserve[0] = ReserveToReserve({ receivingEntity: entity[2], tokenId: T, amount: 0 });
+    _expectRejectedBatch(b, bytes4(keccak256("E1()")));
+  }
+
+  function _expectRejectedBatch(Batch memory b, bytes4 reason) internal {
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entity[0]) + 1;
     bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce);
-    vm.expectRevert(bytes4(keccak256("E1()")));
+    vm.expectRevert(reason);
     dep.processBatch(entity[0], encoded, _hanko(0, h), nonce);
+    assertEq(dep.entityNonces(entity[0]), nonce - 1);
   }
 
   /// @notice (b) Same overdraw with no repayment reverts E3 and leaves no trace.

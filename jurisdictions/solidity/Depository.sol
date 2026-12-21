@@ -475,9 +475,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
    */
   function mintToReserve(bytes32 entity, uint tokenId, uint amount) external onlyLocalDevAdmin {
     if (amount == 0) revert E1();
-    // Every other reserve source is bound to a listed token; keep reserves
-    // enumerable over [0, _tokens.length) for storage-proven import.
-    if (tokenId >= _tokens.length) revert E11();
+    // Slot zero is the unlisted-token sentinel.
+    if (tokenId == 0 || tokenId >= _tokens.length) revert E11();
     _increaseReserve(entity, tokenId, amount);
   }
 

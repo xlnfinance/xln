@@ -13,6 +13,19 @@ contract WideTransformerTest is Test {
     transformer = new ClauseEvaluator();
   }
 
+  function test_unrepresentableLoanInterestRejectsCovenant() public {
+    ClauseEvaluator.Batch memory batch;
+    batch.loans = new ClauseEvaluator.TermLoan[](1);
+    batch.loans[0] = ClauseEvaluator.TermLoan(0, true, MAX, 10000, 0, 0, 0, 0, 1000, 1000);
+    uint256[] memory tokens = new uint256[](1);
+    tokens[0] = 1;
+    vm.expectRevert(ClauseEvaluator.InvalidLendingCovenant.selector);
+    transformer.applyBatch(
+      new Int768[](1), tokens, abi.encode(batch), "", "", 0, 0,
+      bytes32(uint256(1)), bytes32(uint256(2)), 2, 3, 0, 0
+    );
+  }
+
   /// This test is the caller, so it is the reveal registry: nothing is revealed on chain.
   function secretReveals(bytes32) external pure returns (uint256) {
     return 0;

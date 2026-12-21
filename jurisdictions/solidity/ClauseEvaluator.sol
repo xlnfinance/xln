@@ -299,8 +299,11 @@ contract ClauseEvaluator {
   function _earnedLendingInterest(TermLoan memory claim, uint256 elapsed) private pure returns (uint256) {
     uint256 denominator = 10000 * claim.termMs;
     uint256 factor = claim.interestBps * elapsed;
-    return Math.mulDiv(claim.principal, factor, denominator)
-      + (mulmod(claim.principal, factor, denominator) + claim.interestRemainder) / denominator;
+    // A quotient wider than uint256 cannot fit beside the positive principal.
+    if (WideMath.mul512(claim.principal, factor).high >= denominator) revert InvalidLendingCovenant();
+    uint256 interest = Math.mulDiv(claim.principal, factor, denominator);
+    if (interest == type(uint256).max) revert InvalidLendingCovenant();
+    return interest + (mulmod(claim.principal, factor, denominator) + claim.interestRemainder) / denominator;
   }
 
   function validateArgumentsStrict(bytes calldata encoded) external pure {
