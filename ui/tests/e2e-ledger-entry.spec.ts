@@ -28,9 +28,13 @@ test('The Ledger bookmark opens a signed hub account and starts a payment', { ta
   await expect(capacity.getByText(/^\$[\d,]+\.\d{2}$/)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('region', { name: 'Transaction journal' })).toBeVisible();
   const funds = page.locator('details.ledger-faucet');
-  await funds.locator('summary').click();
-  await expect(funds.getByTestId('home-faucet')).toBeEnabled({ timeout: 30_000 });
-  await funds.locator('summary').click();
+  const toggle = funds.getByText('Test funds', { exact: true });
+  const faucet = funds.getByTestId('home-faucet');
+  await toggle.click();
+  await expect(faucet).toBeVisible();
+  await expect(faucet).toBeEnabled({ timeout: 30_000 });
+  await toggle.click();
+  await expect(faucet).toBeHidden();
 
   await expect.poll(() => liveRelays.size, { message: 'The wallet must receive data on its live relay', timeout: 15_000 })
     .toBeGreaterThan(0);
