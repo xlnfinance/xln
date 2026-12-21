@@ -181,7 +181,18 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             return Err(invalid(KIND, "CONTINUATION_ACTION_FIELDS"));
         }
         match action_type {
-            "r2r" => canonical_entity(required(action, "toEntityId", KIND)?, KIND)?,
+            "r2r" => {
+                let to = required(action, "toEntityId", KIND)?;
+                canonical_entity(to, KIND)?;
+                // The Depository refuses Entity 0, so a signed continuation must not hold it.
+                if string(to, KIND, "CONTINUATION_ENTITY_INVALID")?
+                    .bytes()
+                    .skip(2)
+                    .all(|byte| byte == b'0')
+                {
+                    return Err(invalid(KIND, "CONTINUATION_ENTITY_INVALID"));
+                }
+            }
             "r2e" => canonical_entity(required(action, "receivingEntity", KIND)?, KIND)?,
             "r2c" => {}
             _ => unreachable!(),
@@ -888,6 +899,26 @@ mod committed_tests {
 
     fn n(value: u64) -> CanonicalValue {
         CanonicalValue::Number(CanonicalNumber::try_from_u64(value).expect("safe number"))
+    }
+
+    #[test]
+    fn a_continuation_cannot_hold_an_r2r_to_entity_zero() {
+        let continuation = |to: String| {
+            CanonicalValue::Object(vec![
+                (
+                    "actions".into(),
+                    CanonicalValue::Array(vec![CanonicalValue::Object(vec![
+                        ("type".into(), CanonicalValue::String("r2r".into())),
+                        ("toEntityId".into(), CanonicalValue::String(to)),
+                        ("tokenId".into(), n(1)),
+                        ("amount".into(), CanonicalValue::BigInt(5.into())),
+                    ])]),
+                ),
+                ("broadcast".into(), CanonicalValue::Bool(false)),
+            ])
+        };
+        assert!(validate_continuation(&continuation(format!("0x{}", "22".repeat(32)))).is_ok());
+        assert!(validate_continuation(&continuation(format!("0x{}", "00".repeat(32)))).is_err());
     }
 
     fn financial_view(workspace: CanonicalValue) -> LocalAccountFinancialView {

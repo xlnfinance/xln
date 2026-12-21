@@ -10,7 +10,7 @@
  * - Batch is cleared after successful submission
  * - Failed batches are retried (with exponential backoff)
  */
-import { toEntityId } from '../../../protocol/identity';
+import { isValidEntityId, toEntityId } from '../../../protocol/identity';
 
 
 import { ethers } from 'ethers';
@@ -724,6 +724,7 @@ export function batchAddSettlement(
 /** Why the Depository refuses this R2R; the Rust engine names the same reasons. */
 export const reserveToReserveIssue = (receivingEntity: string, amount: bigint): string | null => {
   if (amount <= 0n) return 'TOKEN_OR_AMOUNT_INVALID';
+  if (!isValidEntityId(receivingEntity)) return 'RECEIVING_ENTITY_INVALID';
   // Entity 0 can never spend what it receives.
   if (BigInt(receivingEntity) === 0n) return 'RECEIVING_ENTITY_ZERO';
   return null;

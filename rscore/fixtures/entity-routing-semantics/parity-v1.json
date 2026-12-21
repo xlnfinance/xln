@@ -6,7 +6,7 @@
       "effects": [],
       "events": [
         {
-          "message": "📦 Queued E→R: 9 via 0x44444444... (use j_broadcast to commit)",
+          "message": "📦 Queued E→R: 1 via 0x44444444... (use j_broadcast to commit)",
           "type": "status"
         }
       ],
@@ -18,7 +18,7 @@
         "outputs": []
       },
       "outboxDigest": "0x52bc6e18a252ef009c4f52a849ffc421fb2e135c6ea675dfe62a7d129cd7df3d",
-      "stateRoot": "0x1fc829bde86e49092f071522d3a887a5e53e49793fd3c010f234869863b47929",
+      "stateRoot": "0xa1c6661bc44d2ffa5c4b3e8ecf3df3ff3b98f0f77c23d4c570ffc7b30bf0c5b2",
       "txType": "e2r"
     },
     {

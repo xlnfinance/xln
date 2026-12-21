@@ -321,10 +321,6 @@ fn decode_e2r(
     }
     let token_type = u8::try_from(safe_u64(entries, "tokenType", "e2r", 0)?)
         .map_err(|_| invalid("e2r", "tokenType:UINT8"))?;
-    // The Depository moves one NFT as exactly 1, in both directions.
-    if token_type == TOKEN_TYPE_ERC721 && amount != U256::from(1_u8) {
-        return Err(EntityKernelError::rejected("e2r", "ERC721_AMOUNT_NOT_ONE"));
-    }
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
         target_entity,
@@ -348,18 +344,15 @@ fn decode_reserve_tx(
         return Err(invalid(label, "TOKEN_OR_AMOUNT_INVALID"));
     }
     match kind {
-        EntityTxKind::R2r => {
-            let receiving_entity = fixed_hex(&string(entries, "toEntityId", label)?, label, "toEntityId")?;
-            // The Depository refuses Entity 0: nothing can ever spend what it receives.
-            if receiving_entity == [0; 32] {
-                return Err(invalid(label, "RECEIVING_ENTITY_ZERO"));
-            }
-            Ok(LocalEntityControlTx::R2r {
-                receiving_entity,
-                token_id,
-                amount,
-            })
-        }
+        EntityTxKind::R2r => Ok(LocalEntityControlTx::R2r {
+            receiving_entity: fixed_hex(
+                &string(entries, "toEntityId", label)?,
+                label,
+                "toEntityId",
+            )?,
+            token_id,
+            amount,
+        }),
         EntityTxKind::R2e => Ok(LocalEntityControlTx::R2e {
             receiving_entity: fixed_hex(
                 &string(entries, "receivingEntity", label)?,
@@ -1367,6 +1360,10 @@ fn apply_e2r(
     tx: E2r,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<(), EntityKernelError> {
+    // The Depository moves one NFT as exactly 1, in both directions.
+    if tx.token_type == TOKEN_TYPE_ERC721 && tx.amount != U256::from(1_u8) {
+        return Err(EntityKernelError::rejected("e2r", "ERC721_AMOUNT_NOT_ONE"));
+    }
     let entity = match tx.target_entity {
         Some(target) => target,
         None => fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?,
@@ -2363,6 +2360,10 @@ pub(crate) fn apply_control_with_paybook(
             token_id,
             amount,
         } => {
+            // The Depository refuses Entity 0: nothing can ever spend what it receives.
+            if receiving_entity == [0; 32] {
+                return Err(EntityKernelError::rejected("r2r", "RECEIVING_ENTITY_ZERO"));
+            }
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2r")?;
             require_room(&candidate, "r2r")?;
             candidate.reserve_to_reserve.push(ReserveToReserve {
@@ -3078,45 +3079,46 @@ mod tests {
     }
 
     #[test]
-    fn deposits_and_transfers_the_depository_refuses_are_rejected_at_entry() {
-        let e2r = |token_type: u64, amount: u64| {
-            let tx = CanonicalEntityTx::from_frame_projection(
-                EntityTxKind::E2r,
-                object(vec![
-                    (
-                        "contractAddress",
-                        CanonicalValue::String(format!("0x{}", "22".repeat(20))),
-                    ),
-                    ("tokenType", number(token_type).expect("token type")),
-                    ("amount", CanonicalValue::BigInt(amount.into())),
-                ]),
-            )
-            .expect("tx");
-            decode_local_entity_control_tx(&tx)
+    fn deposits_and_transfers_the_depository_refuses_are_rejected_without_mutation() {
+        let entity = format!("0x{}", "11".repeat(32));
+        let apply = |tx: LocalEntityControlTx| {
+            let mut state = EntityStateSlice::empty(entity.clone(), 1);
+            state.reserves.insert(1, BigInt::from(10));
+            let result = apply_local_entity_control_tx(
+                &mut state,
+                tx,
+                &mut Vec::new(),
+                &authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            );
+            (result.map(|_| ()), state.j_batch_state.is_some())
         };
-        assert!(e2r(1, 1).is_ok());
-        assert!(e2r(0, 2).is_ok());
+        let nft = |amount: u64| {
+            LocalEntityControlTx::E2r(E2r {
+                target_entity: None,
+                contract_text: format!("0x{}", "22".repeat(20)),
+                contract_address: [0x22; 20],
+                token_type: TOKEN_TYPE_ERC721,
+                external_token_id: U256::from(7_u8),
+                internal_token_id: U256::from(1_u8),
+                amount: U256::from(amount),
+            })
+        };
+        assert!(matches!(apply(nft(1)), (Ok(()), true)));
         assert!(matches!(
-            e2r(1, 2),
-            Err(EntityKernelError::RejectedEntityTx { detail, .. }) if detail == "ERC721_AMOUNT_NOT_ONE"
+            apply(nft(2)),
+            (Err(EntityKernelError::RejectedEntityTx { detail, .. }), false) if detail == "ERC721_AMOUNT_NOT_ONE"
         ));
-        let r2r = |to: &str| {
-            let tx = CanonicalEntityTx::from_frame_projection(
-                EntityTxKind::R2r,
-                object(vec![
-                    ("toEntityId", CanonicalValue::String(to.into())),
-                    ("tokenId", number(1).expect("token id")),
-                    ("amount", CanonicalValue::BigInt(5.into())),
-                ]),
-            )
-            .expect("tx");
-            decode_local_entity_control_tx(&tx)
+        let r2r = |receiving_entity: [u8; 32]| LocalEntityControlTx::R2r {
+            receiving_entity,
+            token_id: 1,
+            amount: U256::from(5_u8),
         };
-        assert!(r2r(&format!("0x{}", "22".repeat(32))).is_ok());
-        let zero = r2r(&format!("0x{}", "00".repeat(32))).expect_err("entity 0");
+        assert!(matches!(apply(r2r([0x22; 32])), (Ok(()), true)));
         assert!(matches!(
-            zero.into_user_reject(),
-            EntityKernelError::RejectedEntityTx { detail, .. } if detail == "RECEIVING_ENTITY_ZERO"
+            apply(r2r([0; 32])),
+            (Err(EntityKernelError::RejectedEntityTx { detail, .. }), false) if detail == "RECEIVING_ENTITY_ZERO"
         ));
     }
 

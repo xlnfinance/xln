@@ -129,7 +129,7 @@ const selfContinuationVector = async () => {
 const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
   {
     name: 'e2r-queues-external-token-deposit',
-    tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, externalTokenId: 7n, internalTokenId: 1, amount: 9n } },
+    tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, externalTokenId: 7n, internalTokenId: 1, amount: 1n } },
   },
   {
     name: 'r2e-queues-external-withdrawal',

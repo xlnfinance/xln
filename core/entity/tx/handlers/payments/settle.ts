@@ -214,7 +214,8 @@ const assertSettlementContinuation = (
       : action.type === 'r2e'
         ? [action.receivingEntity]
         : [action.counterpartyId, ...(action.receivingEntityId ? [action.receivingEntityId] : [])];
-    if (ids.some((id) => !ENTITY_ID_PATTERN.test(id))) {
+    // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
+    if (ids.some((id) => !ENTITY_ID_PATTERN.test(id)) || (action.type === 'r2r' && BigInt(action.toEntityId) === 0n)) {
       throw new Error(`SETTLEMENT_CONTINUATION_ENTITY_INVALID:${index}`);
     }
   }
