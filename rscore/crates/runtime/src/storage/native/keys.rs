@@ -7,7 +7,7 @@ pub(super) const KEY_RUNTIME_MACHINE_LEAF: u8 = 0x16;
 pub(super) const KEY_HEAD: &[u8] = &[0x20];
 pub(super) const KEY_NATIVE_CHECKPOINT: &[u8] = &[0x39];
 
-const PATH_KEY_TAGS: &[u8] = &[
+pub(super) const PATH_KEY_TAGS: &[u8] = &[
     0x17, // Rust Account checkpoint meta: owner.
     0x18, // Rust Account scalar replica row: owner + Account.
     0x19, // Rust Account Patricia: owner + Account + namespace + path.

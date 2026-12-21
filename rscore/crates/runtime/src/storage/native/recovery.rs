@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use rusty_leveldb::LdbIterator;
+use rusty_leveldb::{DB, LdbIterator};
 
 use super::NativeRuntimeStore;
 use super::NativeStorageError;
 
-type RawPathNodeRow = (Vec<u8>, Vec<u8>);
+type RawRow = (Vec<u8>, Vec<u8>);
 use super::codec::{decode_checkpoint, output_digest, validate_storage_row};
 use super::entity_context::{
     EntityContextPayloadRow, EntityContextPayloadRows, entity_context_height_prefix,
@@ -15,7 +15,7 @@ use super::entity_context::{
 };
 use super::frame::validate_runtime_frame;
 use super::keys::{
-    KEY_NATIVE_CHECKPOINT, frame_key, is_path_node_key, runtime_machine_leaf_prefix,
+    KEY_NATIVE_CHECKPOINT, PATH_KEY_TAGS, frame_key, is_path_node_key, runtime_machine_leaf_prefix,
 };
 use super::types::{
     DurableRuntimeFrame, NativeRuntimeRecovery, RecoveredCheckpoint, RecoveredOutboxFrame,
@@ -235,16 +235,8 @@ impl NativeRuntimeStore {
         height: u64,
     ) -> Result<EntityContextPayloadRows, NativeStorageError> {
         let prefix = entity_context_height_prefix(height)?;
-        let mut iterator = self
-            .database
-            .new_iter()
-            .map_err(|error| NativeStorageError::Database(error.to_string()))?;
-        iterator.seek(&prefix);
         let mut rows = Vec::new();
-        while let Some((key, value)) = iterator.current() {
-            if !key.starts_with(&prefix) {
-                break;
-            }
+        for (key, value) in prefixed_rows(&mut self.database, &prefix)? {
             let (row_height, replica_id, kind, index) = parse_entity_context_payload_key(&key)?;
             if row_height != height {
                 return Err(NativeStorageError::EntityContext(
@@ -257,9 +249,6 @@ impl NativeRuntimeStore {
             rows.push(EntityContextPayloadRow::new(
                 replica_id, kind, index, value,
             )?);
-            if !iterator.advance() {
-                break;
-            }
         }
         EntityContextPayloadRows::validate(rows).map_err(Into::into)
     }
@@ -287,19 +276,15 @@ impl NativeRuntimeStore {
         Ok(physical)
     }
 
-    pub(crate) fn path_node_rows(&mut self) -> Result<Vec<RawPathNodeRow>, NativeStorageError> {
-        let mut iterator = self
-            .database
-            .new_iter()
-            .map_err(|error| NativeStorageError::Database(error.to_string()))?;
-        iterator.seek(&[0]);
+    pub(crate) fn path_node_rows(&mut self) -> Result<Vec<RawRow>, NativeStorageError> {
         let mut rows = BTreeMap::new();
-        while let Some((key, value)) = iterator.current() {
-            if is_path_node_key(&key) {
-                rows.insert(key.to_vec(), value.to_vec());
-            }
-            if !iterator.advance() {
-                break;
+        // Frames, outbox bodies and every other retained height sort outside
+        // these tags, so the cost follows the state and never the history.
+        for tag in PATH_KEY_TAGS {
+            for (key, value) in prefixed_rows(&mut self.database, &[*tag])? {
+                if is_path_node_key(&key) {
+                    rows.insert(key, value);
+                }
             }
         }
         rows.into_iter()
@@ -314,16 +299,8 @@ impl NativeRuntimeStore {
         &mut self,
     ) -> Result<Vec<RuntimeMachineLeafRow>, NativeStorageError> {
         let prefix = runtime_machine_leaf_prefix();
-        let mut iterator = self
-            .database
-            .new_iter()
-            .map_err(|error| NativeStorageError::Database(error.to_string()))?;
-        iterator.seek(&prefix);
         let mut rows = Vec::new();
-        while let Some((key, value)) = iterator.current() {
-            if !key.starts_with(&prefix) {
-                break;
-            }
+        for (key, value) in prefixed_rows(&mut self.database, &prefix)? {
             let path_bytes = key
                 .get(prefix.len()..)
                 .filter(|path| !path.is_empty())
@@ -333,10 +310,26 @@ impl NativeRuntimeStore {
                 path_bytes,
                 value_bytes: super::bounded::collapse(&mut self.database, &key, &value)?,
             });
-            if !iterator.advance() {
-                break;
-            }
         }
         Ok(rows)
     }
+}
+
+/// Every physical row under `prefix`, in key order, touching nothing outside it.
+fn prefixed_rows(database: &mut DB, prefix: &[u8]) -> Result<Vec<RawRow>, NativeStorageError> {
+    let mut iterator = database
+        .new_iter()
+        .map_err(|error| NativeStorageError::Database(error.to_string()))?;
+    iterator.seek(prefix);
+    let mut rows = Vec::new();
+    while let Some((key, value)) = iterator.current() {
+        if !key.starts_with(prefix) {
+            break;
+        }
+        rows.push((key.to_vec(), value.to_vec()));
+        if !iterator.advance() {
+            break;
+        }
+    }
+    Ok(rows)
 }
