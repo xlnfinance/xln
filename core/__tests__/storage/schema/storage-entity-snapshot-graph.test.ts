@@ -17,12 +17,15 @@ import {
   KEY_SNAPSHOT_GRAPH,
   KEY_SNAPSHOT_REPLICA_META,
   STORAGE_SCHEMA_VERSION,
+  keyLiveAccount,
+  keyLiveBook,
   keyLiveEntity,
   keyLiveEntityField,
   keyRuntimeMachineLeaf,
 } from '../../../node/storage/keys';
 import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
 import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity/live';
+import { loadEntityStatesAtHeightFromStorage } from '../../../node/storage/read/read';
 import { hydrateEntityStatesFromDocs } from '../../../node/storage/read/hydration';
 import {
   MAX_ENTITY_STORAGE_VALUE_BYTES,
@@ -198,6 +201,25 @@ test('a checkpoint Account or book without its Entity is refused, not dropped', 
   ]) {
     expect(() => hydrateEntityStatesFromDocs([orphan as never]))
       .toThrow(`STORAGE_CHECKPOINT_ENTITY_DOC_MISSING:${orphan.family}:${entityId}`);
+  }
+});
+
+test('the latest state refuses a live Account or book row whose Entity is missing', async () => {
+  const stranger = `0x${'77'.repeat(32)}`;
+  for (const [family, key] of [
+    ['account', keyLiveAccount(stranger, counterpartyId)],
+    ['book', keyLiveBook(stranger, '1/2')],
+  ] as const) {
+    const db = new MemoryRuntimeDb();
+    const batch = db.batch();
+    batch.put(KEY_HEAD, encodeBuffer(head()));
+    batch.put(key, Buffer.from([1]));
+    await batch.write();
+    await expect(loadEntityStatesAtHeightFromStorage({
+      env: {} as never,
+      tryOpenDb: async () => true,
+      getRuntimeDb: () => db,
+    })).rejects.toThrow(`STORAGE_CHECKPOINT_ENTITY_DOC_MISSING:${family}:${stranger}`);
   }
 });
 
