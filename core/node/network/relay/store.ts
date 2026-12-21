@@ -76,7 +76,7 @@ export type RelayDebugEvent = {
   encrypted?: boolean | undefined;
   size?: number | undefined;
   queueSize?: number | undefined;
-  delivery?: RelayDeliveryResult | undefined;
+  delivery?: DeliveryResult | undefined;
   details?: unknown;
 };
 
@@ -96,8 +96,6 @@ export type RelayDebugIncident = {
   lastEventId: number;
   sample: RelayDebugEvent;
 };
-
-export type RelayDeliveryResult = DeliveryResult;
 
 export type RelayStore = {
   admission?: RelayPool;

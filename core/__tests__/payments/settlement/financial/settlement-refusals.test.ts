@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
 
-import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
-import { validateSettlementContinuationValue } from '../../../entity/account/account-metadata-validation';
-import { commitEntityAccountCandidate } from '../../../entity/state/candidate-map';
-import { applyEntityTx } from '../../../entity/tx/apply';
-import { handleSettlePropose } from '../../../entity/tx/handlers/payments/settle';
-import { createEmptyEnv } from '../../../runtime';
-import type { SettlementOp } from '../../../types/account';
-import type { EntityTx } from '../../../types/entity-tx';
-import { addr, entity, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
+import { createSettlementWorkspaceHash } from '../../../../account/tx/handlers/settlement/transition';
+import { validateSettlementContinuationValue } from '../../../../entity/account/account-metadata-validation';
+import { commitEntityAccountCandidate } from '../../../../entity/state/candidate-map';
+import { applyEntityTx } from '../../../../entity/tx/apply';
+import { handleSettlePropose } from '../../../../entity/tx/handlers/payments/settle';
+import { createEmptyEnv } from '../../../../runtime';
+import type { SettlementOp } from '../../../../types/account';
+import type { EntityTx } from '../../../../types/entity-tx';
+import { addr, entity, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
 
 const LEFT = entity('11');
 const RIGHT = entity('22');
