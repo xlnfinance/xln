@@ -42,23 +42,13 @@ impl<'a> CrossJOpeningRuntimeSlot<'a> {
 }
 
 fn account_id(value: &str) -> Result<xln_rscore_batch::AccountId, RuntimeMachineError> {
-    let body = value.strip_prefix("0x").ok_or_else(|| {
-        RuntimeMachineError::EntityStateMap(format!("CROSS_J_SIBLING_ACCOUNT_ID_INVALID:{value}"))
-    })?;
-    if body.len() != 64 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(RuntimeMachineError::EntityStateMap(format!(
-            "CROSS_J_SIBLING_ACCOUNT_ID_INVALID:{value}"
-        )));
-    }
-    let mut bytes = [0_u8; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).map_err(|_| {
+    xln_rscore_protocol::hex_util::decode_hex_array_ascii(value)
+        .map(xln_rscore_batch::AccountId::from_bytes)
+        .ok_or_else(|| {
             RuntimeMachineError::EntityStateMap(format!(
                 "CROSS_J_SIBLING_ACCOUNT_ID_INVALID:{value}"
             ))
-        })?;
-    }
-    Ok(xln_rscore_batch::AccountId::from_bytes(bytes))
+        })
 }
 
 fn opening_account_ids(

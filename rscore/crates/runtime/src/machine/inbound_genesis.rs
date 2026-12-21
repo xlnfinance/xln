@@ -287,18 +287,9 @@ fn token_key(token_id: u16) -> Vec<u8> {
 /// hex needs no checksum, mixed case must match EIP-55 exactly. Invalid mixed
 /// case is rejected outright, never silently lowercased.
 fn parse_address(value: &str, code: &str) -> Result<[u8; 20], RuntimeMachineError> {
-    let body = value
-        .strip_prefix("0x")
-        .filter(|body| body.len() == 40 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    let output = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<20>(value)
+        .filter(|_| is_eip55_acceptable(&value[2..]))
         .ok_or_else(|| policy_error(&format!("{code}_INVALID")))?;
-    if !is_eip55_acceptable(body) {
-        return Err(policy_error(&format!("{code}_INVALID")));
-    }
-    let mut output = [0_u8; 20];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16)
-            .map_err(|_| policy_error(&format!("{code}_INVALID")))?;
-    }
     if output == [0; 20] {
         return Err(policy_error(&format!("{code}_ZERO")));
     }

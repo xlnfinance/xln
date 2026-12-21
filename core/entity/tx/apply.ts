@@ -124,7 +124,6 @@ export interface ApplyEntityTxResult {
   /** Exact action bytes released only by a real signed proposal quorum. */
   approvedEntityTxs?: EntityTx[];
   settlementQueued?: boolean;
-  jBatchQueued?: boolean;
   skippedError?: string;
 }
 

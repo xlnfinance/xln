@@ -569,12 +569,9 @@ const materializeSettlementContinuation = async (
       if (result.skippedError) {
         throw new MalformedEntityFrameInputError(String(entityTx.type), result.skippedError);
       }
-      if (
-        (entityTx.type === 'settle_execute' && result.settlementQueued !== true) ||
-        (entityTx.type === 'r2c' && result.jBatchQueued !== true)
-      ) {
-        // Stale signatures or deferred dependent action: abort the whole
-        // continuation without publishing a partial batch or erasing the intent.
+      if (entityTx.type === 'settle_execute' && result.settlementQueued !== true) {
+        // Stale signatures: abort the whole continuation without publishing a
+        // partial batch or erasing the intent.
         stagedContext.bookIntents.rollbackTo(bookCheckpoint);
         if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
         return state;
@@ -588,6 +585,15 @@ const materializeSettlementContinuation = async (
   } catch (error) {
     stagedContext.bookIntents.rollbackTo(bookCheckpoint);
     if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
+    // Nobody sent this step now, so nobody can be refused: the intent waits as it does for a signature.
+    if (error instanceof FailureDispositionError && error.disposition === 'reject') {
+      entityLog.warn('settlement_continuation.deferred', {
+        entity: shortId(state.entityId),
+        counterparty: shortId(disposition.counterpartyId),
+        reason: error.message,
+      });
+      return state;
+    }
     throw error;
   }
   commitStagedContinuationEffects(context, stagedContext);

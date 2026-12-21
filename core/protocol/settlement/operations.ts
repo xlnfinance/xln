@@ -91,10 +91,10 @@ const compileForgivenessOp = (
     throw new Error(`SETTLEMENT_FORGIVENESS_SIDE_INVALID:op=${index}`);
   }
   if (!Number.isSafeInteger(op.debtIndex) || op.debtIndex < 0) {
-    throw new Error(`SETTLEMENT_FORGIVENESS_INDEX_INVALID:${String(op.debtIndex)}`);
+    throw new Error(`SETTLEMENT_FORGIVENESS_DEBT_INDEX_INVALID:op=${index}`);
   }
-  if (typeof op.createdSeq !== 'bigint' || op.createdSeq < 0n || op.createdSeq > MAX_CREATED_SEQ) {
-    throw new Error(`SETTLEMENT_FORGIVENESS_SEQ_INVALID:${String(op.createdSeq)}`);
+  if (typeof op.createdSeq !== 'bigint' || op.createdSeq < 1n || op.createdSeq > MAX_CREATED_SEQ) {
+    throw new Error(`SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op=${index}`);
   }
   const slotKey = `${op.leftIsDebtor ? 'L' : 'R'}:${op.tokenId}:${op.debtIndex}`;
   if (forgivenSlots.has(slotKey)) {

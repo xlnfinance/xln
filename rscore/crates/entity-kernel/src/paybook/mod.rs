@@ -288,7 +288,7 @@ pub(crate) struct PaybookEffects<'a> {
 /// Transient, frame-local overlay over the canonical Paybook radix map.
 /// Reads observe prior writes in transaction order; only the final value of
 /// each hashlock is encoded and committed once after Entity execution.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PaybookChanges {
     pending: BTreeMap<Vec<u8>, Option<PaybookEntry>>,
 }

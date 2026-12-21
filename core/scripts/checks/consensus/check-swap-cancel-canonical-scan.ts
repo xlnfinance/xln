@@ -48,7 +48,7 @@ assertNotIncludes(handler, `Extract<EntityTx, { type: '${retiredResolve}' }>`, h
 assertNotIncludes(handler, "'cancelSwapOffer' | 'cancelSwap' | 'proposeCancelSwap'", handlerPath);
 assertNotIncludes(handler, 'console.error', handlerPath);
 assertNotIncludes(handler, 'return { newState: entityState, outputs: [] };', handlerPath);
-assertIncludes(handler, 'throw haltRuntimeFailure(', handlerPath);
+assertIncludes(handler, 'throw rejectFailure(', handlerPath);
 
 const frameApplicationPath = 'core/entity/consensus/frame/application.ts';
 const frameApplication = readText(frameApplicationPath);
@@ -92,9 +92,9 @@ assertNotIncludes(activity, `case '${retiredResolve}':`, activityPath);
 
 const regressionPath = 'core/__tests__/audit-failfast-regressions.test.ts';
 const regression = readText(regressionPath);
-assertIncludes(regression, 'swap requests fail loud when the target account is missing', regressionPath);
-assertIncludes(regression, "rejects.toThrow('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer')", regressionPath);
-assertIncludes(regression, "rejects.toThrow('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap')", regressionPath);
+assertIncludes(regression, 'a swap request for an unopened account is refused alone', regressionPath);
+assertIncludes(regression, "expect(placed.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer')", regressionPath);
+assertIncludes(regression, "expect(cancelled.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap')", regressionPath);
 
 const sameOrderbookDirectory = 'core/entity/tx/handlers/account/orderbook/same';
 const sameOrderbookFiles = readdirSync(sameOrderbookDirectory)

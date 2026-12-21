@@ -1,6 +1,8 @@
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, Sign};
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_array, decode_canonical_hex_bytes, encode_hex_prefixed as hex,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use super::*;
@@ -681,42 +683,13 @@ fn values<'a>(
     }
 }
 
-fn hex_bytes(value: &CanonicalValue, bytes: usize, context: &str) -> Result<Vec<u8>, JBatchError> {
-    let value = string(value, context)?;
-    let raw = value
-        .strip_prefix("0x")
-        .ok_or_else(|| err(format!("HEX:{context}")))?;
-    if raw.len() != bytes * 2
-        || !raw.bytes().all(|b| b.is_ascii_hexdigit())
-        || raw.bytes().any(|b| b.is_ascii_uppercase())
-    {
-        return Err(err(format!("HEX:{context}")));
-    }
-    (0..raw.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| err(format!("HEX:{context}"))))
-        .collect()
-}
 fn bytes(value: &CanonicalValue, context: &str) -> Result<Vec<u8>, JBatchError> {
-    let value = string(value, context)?;
-    let raw = value
-        .strip_prefix("0x")
-        .ok_or_else(|| err(format!("HEX:{context}")))?;
-    if raw.len() % 2 != 0
-        || !raw.bytes().all(|b| b.is_ascii_hexdigit())
-        || raw.bytes().any(|b| b.is_ascii_uppercase())
-    {
-        return Err(err(format!("HEX:{context}")));
-    }
-    (0..raw.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| err(format!("HEX:{context}"))))
-        .collect()
+    decode_canonical_hex_bytes(&string(value, context)?)
+        .ok_or_else(|| err(format!("HEX:{context}")))
 }
 fn fixed<const N: usize>(value: &CanonicalValue, context: &str) -> Result<[u8; N], JBatchError> {
-    hex_bytes(value, N, context)?
-        .try_into()
-        .map_err(|_| err(format!("HEX:{context}")))
+    decode_canonical_hex_array(&string(value, context)?)
+        .ok_or_else(|| err(format!("HEX:{context}")))
 }
 
 fn decode_vec<T>(

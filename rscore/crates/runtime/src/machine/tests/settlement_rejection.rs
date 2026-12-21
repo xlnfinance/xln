@@ -174,6 +174,8 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
             "route":[hex32(owner_bytes()),id("ee")],"deliveryMode":"direct"}}),
         serde_json::json!({"type":"r2r","data":{"toEntityId":id("AB"),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"r2e","data":{"receivingEntity":"0x33","tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2c","data":{"counterpartyId":hex32(owner_bytes()),"tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2c","data":{"counterpartyId":hex32(owner_bytes()),"tokenId":1,"amount":amount,"rebalanceQuoteId":1}}),
         serde_json::json!({"type":"r2c","data":{"counterpartyId":id("é"),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"requestCredit","data":{"counterpartyEntityId":id("ee"),"tokenId":1,"amount":amount,
             "requestId":"credit-1111111111111111"}}),

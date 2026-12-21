@@ -17,6 +17,17 @@ pub enum DraftBatchReserveOpType {
     ReserveToExternalToken,
 }
 
+impl std::fmt::Display for DraftBatchReserveOpType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::ReserveToReserve => "reserveToReserve",
+            Self::Settlement => "settlement",
+            Self::ReserveToCollateral => "reserveToCollateral",
+            Self::ReserveToExternalToken => "reserveToExternalToken",
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockedOwnControl {
     pub token_ids: BTreeSet<u16>,
@@ -28,6 +39,8 @@ pub struct DraftBatchReserveIssue {
     pub token_id: u16,
     pub op_type: DraftBatchReserveOpType,
     pub op_index: usize,
+    /// A signed forgiveness did not identify a live outgoing debt at settlement time.
+    pub unresolved_debt_index: Option<U256>,
     pub required_amount: BigInt,
     pub available_after_debt: BigInt,
     pub debt_claim_paid: BigInt,
@@ -36,6 +49,33 @@ pub struct DraftBatchReserveIssue {
     /// (Depository reverts unless every deficit is zero at the end). Zero when
     /// the op itself is rejected on the spot.
     pub unrepaid_deficit: BigInt,
+}
+
+/// TS `describeReserveIssue`: the owner reads this text, and both engines refuse with it.
+impl std::fmt::Display for DraftBatchReserveIssue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            token_id,
+            op_type,
+            op_index,
+            ..
+        } = self;
+        if let Some(debt) = self.unresolved_debt_index {
+            return write!(
+                formatter,
+                "❌ Settlement {op_index} cannot forgive debt {debt} for token {token_id}"
+            );
+        }
+        let purpose = match op_type {
+            DraftBatchReserveOpType::ReserveToCollateral => " for collateral deposit",
+            _ => "",
+        };
+        write!(
+            formatter,
+            "❌ Insufficient spendable reserve{purpose}: have {}, need {} token {token_id} ({op_type}[{op_index}])",
+            self.available_after_debt, self.required_amount
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,6 +344,7 @@ fn issue(
         token_id,
         op_type,
         op_index,
+        unresolved_debt_index: None,
         required_amount,
         available_after_debt: sweep.available_after_debt,
         debt_claim_paid: sweep.debt_claim_paid,
@@ -496,6 +537,9 @@ fn forgive_settlement_debts(
                     BigInt::from(0),
                     BigInt::from(0),
                 );
+                if let Some(issue) = state.issues.last_mut() {
+                    issue.unresolved_debt_index = Some(forgive.debt_index);
+                }
                 return Ok(false);
             };
             if let Some(queue) = queues.get_mut(&token_id) {

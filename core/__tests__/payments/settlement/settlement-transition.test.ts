@@ -13,6 +13,8 @@ import { prepareAccountJClaimTx } from '../../../account/j-claims/j-claim-transi
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { applyEntityTx } from '../../../entity/tx/apply';
+import type { EntityTx } from '../../../types/entity-tx';
 import { selectSettlementContinuation } from '../../../entity/consensus/account/settlement-continuation';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -953,22 +955,20 @@ describe('atomic settlement Account transition', () => {
 
     // Rejects unilateral R2C when the token is not yet in signed account deltas
     state.reserves.set(4, 100n);
-    const missingToken = await handleR2C(env, state, {
-      type: 'r2c', data: { counterpartyId: peer, tokenId: 4, amount: 60n },
-    });
-    expect(missingToken.accountTxs).toBeUndefined();
-    expect(missingToken.newState.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    const refused = async (from: EntityState, tokenId: number, reason: string) => {
+      await expect(handleR2C(env, from, {
+        type: 'r2c', data: { counterpartyId: peer, tokenId, amount: 60n },
+      })).rejects.toMatchObject({ disposition: 'reject', rejection: `❌ Cannot deposit collateral: ${reason}` });
+      expect(from.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    };
+    await refused(state, 4, `token 4 is not in signed account deltas with ${peer.slice(-4)}`);
 
     // Rejects unilateral R2C before the counterparty has signed frame height >= 1
     const unsignedState = makeState(self, addr('31'), makeJurisdiction('first-r2c-unsigned', 31337, 'a1', 'b2'), peer);
     unsignedState.reserves.set(1, 100n);
     putDelta(writableAccount(unsignedState, peer), { ...createDefaultDelta(1), collateral: 0n });
     sealWritableAccounts(unsignedState);
-    const unsignedResult = await handleR2C(env, unsignedState, {
-      type: 'r2c', data: { counterpartyId: peer, tokenId: 1, amount: 60n },
-    });
-    expect(unsignedResult.accountTxs).toBeUndefined();
-    expect(unsignedResult.newState.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
+    await refused(unsignedState, 1, `wait for counterparty ${peer.slice(-4)} to sign account before funding`);
 
     const funded = writableAccount(state, peer);
     funded.currentHeight = 1;
@@ -1008,64 +1008,6 @@ describe('atomic settlement Account transition', () => {
     expect(result.accountTxs[0]?.tx).toMatchObject({
       type: 'settle_transition',
       data: { kind: 'upsert', revision: 1, executorIsLeft: false },
-    });
-  });
-
-  test('proposal refuses impossible reserve actions before saving a continuation', async () => {
-    const env = createEmptyEnv('settlement-invalid-continuation');
-    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
-    const state = makeState(LEFT, addr('31'), jurisdiction, RIGHT);
-    const action = { type: 'r2c' as const, counterpartyId: RIGHT, tokenId: 1, amount: 1n };
-    for (const [reason, invalid] of [
-      ['TOKEN', { tokenId: 0 }],
-      ['TOKEN', { tokenId: 65536 }],
-      ['AMOUNT', { amount: 1n << 256n }],
-      ['ENTITY', { receivingEntityId: RIGHT }],
-    ] as const) {
-      await expect(handleSettlePropose(state, {
-        type: 'settle_propose',
-        data: {
-          counterpartyEntityId: RIGHT,
-          ops: [{ type: 'c2r', tokenId: 1, amount: 4n }],
-          executorIsLeft: true,
-          continuation: { actions: [{ ...action, ...invalid }], broadcast: true },
-        },
-      }, env)).rejects.toThrow(`SETTLEMENT_CONTINUATION_${reason}_INVALID:0`);
-      expect(state.settlementContinuations?.has(RIGHT)).toBeFalsy();
-    }
-  });
-
-  test('Entity proposal commits an exact continuation hash beside the Account transition', async () => {
-    const env = createEmptyEnv('settlement-transition-continuation-proposal');
-    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
-    const leftState = makeState(LEFT, addr('31'), jurisdiction, RIGHT);
-    const ops = [{ type: 'c2r' as const, tokenId: 1, amount: 4n }];
-    const result = await handleSettlePropose(leftState, {
-      type: 'settle_propose',
-      data: {
-        counterpartyEntityId: RIGHT,
-        ops,
-        executorIsLeft: true,
-        continuation: {
-          actions: [{ type: 'r2r', toEntityId: entity('33'), tokenId: 1, amount: 4n }],
-          broadcast: true,
-        },
-      },
-    }, env);
-
-    const continuation = result.newState.settlementContinuations?.get(RIGHT);
-    expect(continuation).toEqual({
-      workspaceHash: createSettlementWorkspaceHash(
-        result.newState.accounts.get(RIGHT)!.state,
-        {
-          revision: 1,
-          ops,
-          lastModifiedByLeft: true,
-          executorIsLeft: true,
-        },
-      ),
-      actions: [{ type: 'r2r', toEntityId: entity('33'), tokenId: 1, amount: 4n }],
-      broadcast: true,
     });
   });
 
@@ -2678,6 +2620,34 @@ describe('atomic settlement Account transition', () => {
     expect(entityHankoSource.slice(postRight, postRight + 80)).toContain("'historicalEvidence'");
   });
 
+  test('a corrupt stored workspace stops the Runtime whatever the command says', async () => {
+    const env = createEmptyEnv('settlement-workspace-corruption');
+    const ops: SettlementOp[] = [{ type: 'c2r', tokenId: 1, amount: 4n }];
+    const body = { revision: 1, ops, lastModifiedByLeft: false, executorIsLeft: false, status: 'awaiting_counterparty' as const };
+    const workspaceHash = createSettlementWorkspaceHash({ leftEntity: LEFT, rightEntity: RIGHT }, body);
+    const wrongHash = `0x${'ab'.repeat(32)}`;
+    for (const [corrupt, reason] of [
+      [{ workspaceHash: wrongHash }, 'SETTLEMENT_WORKSPACE_HASH_CORRUPTION'],
+      [{ workspaceHash, status: 'proposed' as never }, 'SETTLEMENT_WORKSPACE_PHASE_INVALID:proposed'],
+    ] as const) {
+      const state = makeState(LEFT, addr('31'), makeJurisdiction('settlement-transition', 31337, 'a1', 'b2'), RIGHT);
+      writableAccount(state, RIGHT).state.settlementWorkspace = { ...body, createdAt: 1, lastUpdatedAt: 1, ...corrupt };
+      sealWritableAccounts(state);
+      for (const tx of [
+        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash } },
+        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash: wrongHash } },
+        { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } },
+        { type: 'settle_reject', data: { counterpartyEntityId: RIGHT } },
+        { type: 'settle_execute', data: { counterpartyEntityId: RIGHT } },
+      ] satisfies EntityTx[]) {
+        await expect(applyEntityTx(env, state, tx)).rejects.toMatchObject({
+          disposition: 'halt_runtime',
+          message: expect.stringContaining(reason),
+        });
+      }
+    }
+  });
+
   test('stale settle_propose/settle_update reject with FailureDispositionError and continuations skip waiting peers', async () => {
     const state = makeState(LEFT, 100);
     const missingPeer = entity('99');
@@ -2699,7 +2669,7 @@ describe('atomic settlement Account transition', () => {
       ops,
       lastModifiedByLeft: true,
       executorIsLeft: true,
-      status: 'proposed' as const,
+      status: 'awaiting_counterparty' as const,
       leftHanko: `0x${'11'.repeat(65)}`,
     };
     const hashA = createSettlementWorkspaceHash(acctA.state, baseA);

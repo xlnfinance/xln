@@ -118,8 +118,8 @@ fn number(
 }
 
 /// The proposer's own continuation. It is read before any state changes, so a wrong one rejects
-/// this transaction; the reasons are the TypeScript ones (`assertSettlementContinuation`).
-fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError> {
+/// this transaction; the reasons are the TypeScript ones (`settlementContinuationIssue`).
+fn validate_continuation(value: &CanonicalValue, executor: &str) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
     let refuse = |detail: String| {
         EntityKernelError::rejected(KIND, format!("SETTLEMENT_CONTINUATION_{detail}"))
@@ -161,10 +161,11 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
             return Err(refuse("ACTION_INVALID"));
         }
         let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
-        if token.is_none_or(|token| token == 0 || u16::try_from(token).is_err()) {
+        if token.is_none_or(|token| !(1..=u64::from(u16::MAX)).contains(&token)) {
             return Err(refuse("TOKEN_INVALID"));
         }
-        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into() && amount.bits() <= 256)
+        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount))
+            if amount > &0.into() && amount.bits() <= 256)
         {
             return Err(refuse("AMOUNT_INVALID"));
         }
@@ -176,9 +177,13 @@ fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError
         let recipient_id = field(action, recipient).and_then(entity);
         let recipient_holds =
             recipient_id.is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
-        let optional_holds = optional
-            .and_then(|name| field(action, name))
-            .is_none_or(|value| entity(value).is_some_and(|id| Some(id) != recipient_id));
+        let optional_holds = optional.is_none_or(|name| {
+            let receiving = match field(action, name) {
+                Some(value) => entity(value),
+                None => decode_canonical_hex_array::<32>(executor),
+            };
+            receiving.is_some() && receiving != recipient_id
+        });
         if !recipient_holds || !optional_holds {
             return Err(refuse("ENTITY_INVALID"));
         }
@@ -198,14 +203,22 @@ fn pending(view: &LocalAccountFinancialView, kind: &'static str) -> Result<(), E
     }
 }
 
-fn workspace_fields<'a>(
+/// The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the
+/// request says. TS `committedWorkspace`.
+pub(super) fn workspace_fields<'a>(
+    state: &EntityStateSlice,
+    peer: &str,
     view: &'a LocalAccountFinancialView,
     kind: &'static str,
 ) -> Result<Option<&'a [(String, CanonicalValue)]>, EntityKernelError> {
-    view.settlement_workspace
-        .as_ref()
-        .map(|value| object(value, kind, "SETTLEMENT_WORKSPACE_OBJECT_REQUIRED"))
-        .transpose()
+    let Some(value) = view.settlement_workspace.as_ref() else {
+        return Ok(None);
+    };
+    let own = state.entity_id.as_str();
+    let (left, right) = if own < peer { (own, peer) } else { (peer, own) };
+    xln_rscore_engine::verify_settlement_workspace(left, right, value)
+        .map_err(|detail| invalid(kind, detail))?;
+    object(value, kind, "SETTLEMENT_WORKSPACE_OBJECT_REQUIRED").map(Some)
 }
 
 fn number_value(value: u64, kind: &'static str) -> Result<CanonicalValue, EntityKernelError> {
@@ -236,15 +249,10 @@ pub(crate) fn apply_committed_settlement_followup(
         return Ok(true);
     }
     let view = view.ok_or_else(|| invalid(KIND, format!("ACCOUNT_VIEW_MISSING:{counterparty}")))?;
-    let workspace_value = view
-        .settlement_workspace
-        .as_ref()
-        .ok_or_else(|| invalid(KIND, "COMMITTED_WORKSPACE_MISSING"))?;
-    let workspace = object(
-        workspace_value,
-        KIND,
-        "SETTLEMENT_WORKSPACE_OBJECT_REQUIRED",
-    )?;
+    let workspace_value = view.settlement_workspace.as_ref();
+    let workspace_value =
+        workspace_value.ok_or_else(|| invalid(KIND, "COMMITTED_WORKSPACE_MISSING"))?;
+    let workspace = workspace_fields(state, counterparty, view, KIND)?.expect("present above");
     let revision = number(required(workspace, "revision", KIND)?, KIND, "REVISION")?;
     let transition_revision = number(
         required(transition, "revision", KIND)?,
@@ -330,10 +338,10 @@ pub(super) fn apply_propose(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(refused(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    if let Some(fields) = workspace_fields(account, KIND)? {
+    if let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? {
         let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?;
         events.push(EntityFrameEvent::Status {
             message: format!(
@@ -347,7 +355,7 @@ pub(super) fn apply_propose(
     validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
     let executor_is_left = tx.executor_is_left.unwrap_or(proposer_is_left);
     if let Some(continuation) = tx.continuation.as_ref() {
-        validate_continuation(continuation)?;
+        validate_continuation(continuation, &state.entity_id)?;
         if executor_is_left != proposer_is_left {
             return Err(refused(
                 KIND,
@@ -425,17 +433,14 @@ pub(super) fn apply_update(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_update";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(refused(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
+    let fields = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)?
+        .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
     pending(account, KIND)?;
-    let fields =
-        workspace_fields(account, KIND)?.ok_or_else(|| refused(KIND, "WORKSPACE_MISSING"))?;
     if !is_unsigned_workspace(fields) {
-        return Err(refused(
-            KIND,
-            "SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN",
-        ));
+        return Err(refused(KIND, "SETTLEMENT_WORKSPACE_ALREADY_SIGNED"));
     }
     let proposer_is_left = local_is_left(state, &tx.counterparty_entity_id);
     validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
@@ -491,12 +496,12 @@ pub(super) fn apply_approve(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_approve";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(refused(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
+    let fields = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)?
+        .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
     pending(account, KIND)?;
-    let fields =
-        workspace_fields(account, KIND)?.ok_or_else(|| refused(KIND, "WORKSPACE_MISSING"))?;
     if string(required(fields, "status", KIND)?, KIND, "WORKSPACE_STATUS")? == "submitted" {
         events.push(EntityFrameEvent::Status {
             message: "⏭️ settle_execute skipped: workspace already submitted".into(),
@@ -541,10 +546,10 @@ pub(super) fn apply_reject(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_reject";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(refused(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let Some(fields) = workspace_fields(account, KIND)? else {
+    let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? else {
         return Ok(());
     };
     pending(account, KIND)?;
@@ -764,7 +769,7 @@ pub(super) fn apply_execute(
         return Ok(());
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let Some(fields) = workspace_fields(account, KIND)? else {
+    let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? else {
         events.push(EntityFrameEvent::Status {
             message: format!(
                 "⏭️ settle_execute skipped: no workspace with {}",
@@ -789,15 +794,16 @@ pub(super) fn apply_execute(
         return Ok(());
     }
     let local_left = local_is_left(state, &tx.counterparty_entity_id);
-    if boolean(
+    let executor = boolean(
         required(fields, "executorIsLeft", KIND)?,
         KIND,
         "EXECUTOR_IS_LEFT",
-    )? != local_left
-    {
-        return Err(EntityKernelError::rejected(
+    )?;
+    if executor != local_left {
+        let side = if executor { "left" } else { "right" };
+        return Err(refused(
             KIND,
-            "SETTLEMENT_EXECUTOR_MISMATCH",
+            format!("SETTLEMENT_EXECUTOR_MISMATCH:expected={side}"),
         ));
     }
     let peer_hanko = if local_left {
@@ -860,6 +866,9 @@ mod committed_tests {
 
     #[test]
     fn a_wrong_continuation_rejects_the_proposal_with_the_typescript_reason() {
+        let executor = format!("0x{}", "11".repeat(32));
+        let validate_continuation =
+            |plan: &CanonicalValue| super::validate_continuation(plan, &executor);
         let text = |value: &str| CanonicalValue::String(value.into());
         let continuation = |fields: Vec<(&str, CanonicalValue)>| {
             let mut action = vec![
@@ -897,6 +906,13 @@ mod committed_tests {
                 ));
             }
         }
+        let local = |peer| continuation(vec![("type", text("r2c")), ("counterpartyId", peer)]);
+        assert!(validate_continuation(&local(id("22"))).is_ok());
+        assert!(matches!(
+            validate_continuation(&local(id("11"))),
+            Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
+        ));
         let deposit = |recipient| {
             continuation(vec![
                 ("type", text("r2c")),
@@ -914,10 +930,10 @@ mod committed_tests {
             ("toEntityId", id("00"), "ENTITY_INVALID:0"),
             ("tokenId", text("1"), "TOKEN_INVALID:0"),
             ("tokenId", n(0), "TOKEN_INVALID:0"),
-            ("tokenId", n(65536), "TOKEN_INVALID:0"),
+            ("tokenId", n(65_536), "TOKEN_INVALID:0"),
             (
                 "amount",
-                CanonicalValue::BigInt(num_bigint::BigInt::from(1) << 256usize),
+                CanonicalValue::BigInt(num_bigint::BigInt::from(1) << 256),
                 "AMOUNT_INVALID:0",
             ),
             (
@@ -934,6 +950,111 @@ mod committed_tests {
                 Err(EntityKernelError::RejectedEntityTx { detail, .. })
                     if detail == format!("SETTLEMENT_CONTINUATION_{reason}")
             ));
+        }
+    }
+
+    /// A stored workspace between Entity 0x11… (left) and 0x22…, with its real hash.
+    fn stored(
+        revision: u64,
+        status: &str,
+        executor_is_left: bool,
+        amount: u8,
+        extra: &[(&str, CanonicalValue)],
+    ) -> (CanonicalValue, String) {
+        let [left, right] = ["11", "22"].map(|byte| format!("0x{}", byte.repeat(32)));
+        let ops = vec![CanonicalValue::Object(vec![
+            ("type".into(), CanonicalValue::String("r2r".into())),
+            ("tokenId".into(), n(1)),
+            ("amount".into(), CanonicalValue::BigInt(amount.into())),
+        ])];
+        let hash = xln_rscore_engine::settlement_workspace_body_hash(
+            &left,
+            &right,
+            revision,
+            &ops,
+            false,
+            executor_is_left,
+            None,
+        )
+        .expect("workspace hash");
+        let mut fields = vec![
+            ("revision", n(revision)),
+            ("workspaceHash", CanonicalValue::String(hash.clone())),
+            ("lastModifiedByLeft", CanonicalValue::Bool(false)),
+            ("executorIsLeft", CanonicalValue::Bool(executor_is_left)),
+            ("status", CanonicalValue::String(status.into())),
+            ("ops", CanonicalValue::Array(ops)),
+        ];
+        for (name, value) in extra {
+            fields.retain(|(known, _)| known != name);
+            fields.push((name, value.clone()));
+        }
+        let fields = fields.into_iter().map(|(name, value)| (name.into(), value));
+        (CanonicalValue::Object(fields.collect()), hash)
+    }
+
+    #[test]
+    fn a_corrupt_stored_workspace_stops_the_runtime_whatever_the_command_says() {
+        let [local, peer] = ["11", "22"].map(|byte| format!("0x{}", byte.repeat(32)));
+        let text = |value: String| CanonicalValue::String(value);
+        let (_, right_hash) = stored(1, "awaiting_counterparty", true, 10, &[]);
+        let wrong_hash = format!("0x{}", "ab".repeat(32));
+        for (corrupt, reason) in [
+            (
+                ("workspaceHash", text(wrong_hash.clone())),
+                "SETTLEMENT_WORKSPACE_HASH_CORRUPTION:",
+            ),
+            (
+                ("status", text("proposed".into())),
+                "SETTLEMENT_WORKSPACE_PHASE_INVALID:proposed",
+            ),
+        ] {
+            let (workspace, _) = stored(1, "awaiting_counterparty", true, 10, &[corrupt]);
+            let views = BTreeMap::from([(peer.clone(), financial_view(workspace))]);
+            let mut state = EntityStateSlice::empty(local.clone(), 1_000);
+            state.known_accounts = [peer.clone()].into_iter().collect();
+            let before = state.clone();
+            let (mut txs, mut events) = (Vec::new(), Vec::new());
+            let mut results = Vec::new();
+            for hash in [&right_hash, &wrong_hash] {
+                let approve = SettleApproveEntityTx {
+                    counterparty_entity_id: peer.clone(),
+                    workspace_hash: hash.clone(),
+                };
+                results.push(apply_approve(&mut state, approve, &views, &mut events));
+            }
+            let update = SettleUpdateEntityTx {
+                counterparty_entity_id: peer.clone(),
+                ops: Vec::new(),
+                executor_is_left: None,
+                memo: None,
+            };
+            results.push(apply_update(&state, update, &views, &mut txs, &mut events));
+            let reject = SettleRejectEntityTx {
+                counterparty_entity_id: peer.clone(),
+                reason: None,
+            };
+            results.push(apply_reject(&state, reject, &views, &mut txs, &mut events));
+            let execute = SettleExecuteEntityTx {
+                counterparty_entity_id: peer.clone(),
+                disable_c2r_shortcut: false,
+            };
+            results.push(apply_execute(
+                &mut state,
+                execute,
+                &views,
+                &mut txs,
+                &mut events,
+            ));
+            for result in results {
+                assert!(
+                    matches!(&result, Err(EntityKernelError::InvalidLocalEntityTx { detail, .. })
+                        if detail.starts_with(reason)),
+                    "{result:?}"
+                );
+            }
+            assert_eq!(state, before);
+            assert!(txs.is_empty() && events.is_empty());
         }
     }
 
@@ -971,28 +1092,7 @@ mod committed_tests {
     fn peer_committed_safe_final_workspace_defers_exact_account_approval() {
         let local = format!("0x{}", "11".repeat(32));
         let peer = format!("0x{}", "22".repeat(32));
-        let workspace_hash = format!("0x{}", "33".repeat(32));
-        let workspace = CanonicalValue::Object(vec![
-            ("revision".into(), n(1)),
-            (
-                "workspaceHash".into(),
-                CanonicalValue::String(workspace_hash.clone()),
-            ),
-            ("lastModifiedByLeft".into(), CanonicalValue::Bool(false)),
-            ("executorIsLeft".into(), CanonicalValue::Bool(false)),
-            (
-                "status".into(),
-                CanonicalValue::String("awaiting_counterparty".into()),
-            ),
-            (
-                "ops".into(),
-                CanonicalValue::Array(vec![CanonicalValue::Object(vec![
-                    ("type".into(), CanonicalValue::String("r2r".into())),
-                    ("tokenId".into(), n(1)),
-                    ("amount".into(), CanonicalValue::BigInt(10.into())),
-                ])]),
-            ),
-        ]);
+        let (workspace, workspace_hash) = stored(1, "awaiting_counterparty", false, 10, &[]);
         let view = financial_view(workspace);
         let tx = AccountTx::SettleTransition {
             data: CanonicalValue::Object(vec![
@@ -1016,28 +1116,8 @@ mod committed_tests {
         // Parity: settlement-transition.test.ts. The peer replaces the workspace
         // before our approval materializes; the newer workspace takes the slot
         // instead of failing APPROVAL_ALREADY_DEFERRED after commit.
-        let replaced_hash = format!("0x{}", "44".repeat(32));
-        let replaced = financial_view(CanonicalValue::Object(vec![
-            ("revision".into(), n(2)),
-            (
-                "workspaceHash".into(),
-                CanonicalValue::String(replaced_hash.clone()),
-            ),
-            ("lastModifiedByLeft".into(), CanonicalValue::Bool(false)),
-            ("executorIsLeft".into(), CanonicalValue::Bool(false)),
-            (
-                "status".into(),
-                CanonicalValue::String("awaiting_counterparty".into()),
-            ),
-            (
-                "ops".into(),
-                CanonicalValue::Array(vec![CanonicalValue::Object(vec![
-                    ("type".into(), CanonicalValue::String("r2r".into())),
-                    ("tokenId".into(), n(1)),
-                    ("amount".into(), CanonicalValue::BigInt(5.into())),
-                ])]),
-            ),
-        ]));
+        let (replaced, replaced_hash) = stored(2, "awaiting_counterparty", false, 5, &[]);
+        let replaced = financial_view(replaced);
         let replacement = AccountTx::SettleTransition {
             data: CanonicalValue::Object(vec![
                 ("kind".into(), CanonicalValue::String("upsert".into())),
@@ -1070,15 +1150,10 @@ mod committed_tests {
         let peer = format!("0x{}", "22".repeat(32));
         let mut state = EntityStateSlice::empty(local, 1_000);
         state.known_accounts = [peer.clone()].into_iter().collect();
-        let mut pending_view = financial_view(CanonicalValue::Object(vec![
-            (
-                "status".into(),
-                CanonicalValue::String("ready_to_submit".into()),
-            ),
-            ("leftHanko".into(), CanonicalValue::String("0x1234".into())),
-            ("rightHanko".into(), CanonicalValue::String("0x5678".into())),
-            ("nonceAtSign".into(), n(7)),
-        ]));
+        let hankos = [("leftHanko", "0x1234"), ("rightHanko", "0x5678")]
+            .map(|(name, hanko)| (name, CanonicalValue::String(hanko.into())));
+        let (workspace, _) = stored(1, "ready_to_submit", true, 10, &hankos);
+        let mut pending_view = financial_view(workspace);
         pending_view.settlement_transition_pending = true;
         let mut views = BTreeMap::from([(peer.clone(), pending_view)]);
         let before = state.clone();
@@ -1106,34 +1181,9 @@ mod committed_tests {
         assert_eq!(views, views_before);
         assert!(account_txs.is_empty());
         assert!(events.is_empty());
-        // Corrupt canonical workspace evidence remains a fatal invariant.
-        views
-            .get_mut(&peer)
-            .expect("view")
-            .settlement_transition_pending = false;
-        assert!(matches!(
-            apply_execute(&mut state, execute, &views, &mut account_txs, &mut events),
-            Err(EntityKernelError::InvalidLocalEntityTx { kind: "settle_execute", detail })
-                if detail == "WORKSPACE_FIELD_MISSING:workspaceHash"
-        ));
-        assert_eq!(state, before);
-        assert!(account_txs.is_empty());
-        assert!(events.is_empty());
         // The side that may not execute is an ordinary wrong request.
-        views.insert(
-            peer.clone(),
-            financial_view(CanonicalValue::Object(vec![
-                (
-                    "workspaceHash".into(),
-                    CanonicalValue::String("0xab".into()),
-                ),
-                (
-                    "status".into(),
-                    CanonicalValue::String("ready_to_submit".into()),
-                ),
-                ("executorIsLeft".into(), CanonicalValue::Bool(false)),
-            ])),
-        );
+        let (workspace, _) = stored(1, "ready_to_submit", false, 10, &hankos);
+        views.insert(peer.clone(), financial_view(workspace));
         let execute = SettleExecuteEntityTx {
             counterparty_entity_id: peer,
             disable_c2r_shortcut: false,
@@ -1142,7 +1192,7 @@ mod committed_tests {
             apply_execute(&mut state, execute, &views, &mut account_txs, &mut events),
             Err(EntityKernelError::RejectedEntityTx {
                 kind: "settle_execute",
-                detail: "SETTLEMENT_EXECUTOR_MISMATCH".into(),
+                detail: "SETTLEMENT_EXECUTOR_MISMATCH:expected=right".into(),
             }),
         );
         assert_eq!(state, before);

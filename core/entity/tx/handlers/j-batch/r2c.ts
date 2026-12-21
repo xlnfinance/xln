@@ -19,7 +19,6 @@
 import type { EntityState, EntityInput } from '../../../types';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { isValidEntityId } from '../../../../protocol/identity';
 import { QUOTE_EXPIRY_MS } from '../../../../types/finance/rebalance';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -110,6 +109,16 @@ const collectRebalanceFee = (
   return true;
 };
 
+const getR2CAdmissionIssue = (
+  receivingEntity: string,
+  counterpartyId: string,
+  tokenId: number,
+  amount: bigint,
+): string | null => {
+  const issue = reserveSpendIssue(receivingEntity, tokenId, amount) ?? reserveSpendIssue(counterpartyId, tokenId, amount);
+  return issue ?? (receivingEntity === counterpartyId ? 'ACCOUNT_PARTIES_INVALID' : null);
+};
+
 const validateLocalR2CAccount = (
   entityState: EntityState,
   counterpartyId: string,
@@ -161,7 +170,6 @@ export async function handleR2C(
   outputs: EntityInput[];
   jOutputs?: JInput[];
   accountTxs?: never[];
-  jBatchQueued?: boolean;
 }> {
   const { counterpartyId, receivingEntityId, tokenId, amount, rebalanceQuoteId } = entityTx.data;
   const receivingEntity = String(receivingEntityId || entityState.entityId || '').trim().toLowerCase();
@@ -177,10 +185,9 @@ export async function handleR2C(
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
 
-  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
-  if (issue) throw new MalformedEntityFrameInputError('r2c', issue);
-  if (!isValidEntityId(counterpartyId)) throw new MalformedEntityFrameInputError('r2c', 'RECEIVING_ENTITY_INVALID');
-  if (receivingEntity === counterpartyId) throw new MalformedEntityFrameInputError('r2c', 'ACCOUNT_PARTIES_INVALID');
+  // A deposit that cannot enter the batch rejects this transaction, as R2R and R2E do.
+  const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
+  if (admissionIssue) throw new MalformedEntityFrameInputError('r2c', admissionIssue);
 
   // Validate: Do we have enough reserve?
   const reserveIssue = getReserveCandidateIssue(entityState, {
@@ -200,24 +207,21 @@ export async function handleR2C(
       currentReserve: formatAmount(reserveIssue.availableAfterDebt),
       amount: formatAmount(reserveIssue.requiredAmount),
     });
-    addMessage(newState, describeReserveIssue(reserveIssue));
-    return { newState, outputs, jBatchQueued: false };
+    throw new MalformedEntityFrameInputError('r2c', describeReserveIssue(reserveIssue));
   }
 
   // Validate: Does account exist, stay active, and already commit this tokenId in signed deltas?
   const accountIssue = isLocalReceivingEntity ? validateLocalR2CAccount(entityState, counterpartyId, tokenId) : null;
-  if (accountIssue) {
-    addMessage(newState, accountIssue);
-    return { newState, outputs, jBatchQueued: false };
-  }
+  if (accountIssue) throw new MalformedEntityFrameInputError('r2c', accountIssue);
 
+  // A quote that no longer holds is an answer to the hub operator: the transaction applies, nothing is queued.
   if (!collectRebalanceFee(
     env,
     entityState,
     newState,
     entityTx,
     isLocalReceivingEntity,
-  )) return { newState, outputs, jBatchQueued: false };
+  )) return { newState, outputs };
 
   // Both entities update balances only from the committed SettlementProcessed event.
   newState.jBatchState ??= initJBatch();
@@ -235,5 +239,5 @@ export async function handleR2C(
     amount: formatAmount(amount),
   });
 
-  return { newState, outputs, accountTxs: [], jBatchQueued: true };
+  return { newState, outputs, accountTxs: [] };
 }

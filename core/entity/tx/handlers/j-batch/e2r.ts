@@ -17,22 +17,19 @@ export async function handleE2R(
   const recipientEntityId = targetEntityId ? targetEntityId.trim().toLowerCase() : entityState.entityId;
   // The contract reads a zero recipient as the sender, so it is refused instead of meaning two things.
   if (targetEntityId !== undefined && (!isValidEntityId(recipientEntityId) || BigInt(recipientEntityId) === 0n)) {
-    throw new MalformedEntityFrameInputError(
-      'e2r',
-      `INVALID_ENTITY_ID:${targetEntityId}`,
-    );
+    throw new MalformedEntityFrameInputError('e2r', `INVALID_ENTITY_ID:${targetEntityId}`);
   }
   const tokenType = typeof entityTx.data.tokenType === 'number' ? entityTx.data.tokenType : 0;
   const externalTokenId = typeof entityTx.data.externalTokenId === 'bigint' ? entityTx.data.externalTokenId : 0n;
   const internalTokenId = typeof entityTx.data.internalTokenId === 'number' ? entityTx.data.internalTokenId : 0;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-
   if (!/^0x[0-9a-fA-F]{40}$/.test(entityTx.data.contractAddress) || BigInt(contractAddress) === 0n) {
     throw new MalformedEntityFrameInputError('e2r', `INVALID_CONTRACT:${entityTx.data.contractAddress}`);
   }
   const tokenIssue = externalTokenToReserveIssue(tokenType, amount, externalTokenId);
   if (tokenIssue) throw new MalformedEntityFrameInputError('e2r', tokenIssue);
+
+  const newState = prepareEntityTxState(entityState, mutableFrameState);
+  const outputs: EntityInput[] = [];
 
   if (!newState.jBatchState) {
     newState.jBatchState = initJBatch();

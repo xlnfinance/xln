@@ -168,7 +168,7 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
   { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2c', data: { counterpartyId: PEER, receivingEntityId: PEER, tokenId: 1, amount: 1n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
-  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 256, amount: 1n } }, reason: 'E2R_TOKEN_INVALID:256' },
+  { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 0n } }, reason: 'AMOUNT_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
@@ -183,14 +183,48 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
     reason: 'RECEIVING_ENTITY_INVALID',
   },
   {
+    tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 101n } },
+    reason: '❌ Insufficient spendable reserve: have 100, need 101 token 1 (reserveToReserve[0])',
+  },
+  {
+    tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 2, amount: 5n } },
+    reason: '❌ Insufficient spendable reserve: have 0, need 5 token 2 (reserveToExternalToken[0])',
+  },
+  { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 0, amount: 5n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: PEER, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: HUB, tokenId: 1, amount: 5n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
+  {
+    tx: { type: 'r2c', data: { receivingEntityId: PEER, counterpartyId: EXTERNAL, tokenId: 1, amount: 101n } },
+    reason: '❌ Insufficient spendable reserve for collateral deposit: have 100, need 101 token 1 (reserveToCollateral[0])',
+  },
+  {
+    tx: { type: 'r2c', data: { counterpartyId: EXTERNAL, tokenId: 1, amount: 5n } },
+    reason: '❌ Cannot deposit collateral: no account with 3333',
+  },
+  {
     tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 2n } },
     reason: 'ERC721_AMOUNT_NOT_ONE',
   },
+  // Every field is broken here: both engines must judge them in one order.
+  {
+    tx: { type: 'e2r', data: { targetEntityId: '0x33', contractAddress: '0x44', tokenType: 256, amount: 0n } },
+    reason: 'INVALID_ENTITY_ID:0x33',
+  },
+  { tx: { type: 'e2r', data: { contractAddress: '0xAB', tokenType: 256, amount: 0n } }, reason: 'INVALID_CONTRACT:0xAB' },
+  {
+    tx: { type: 'e2r', data: { contractAddress: `0x${'00'.repeat(20)}`, amount: 1n } },
+    reason: `INVALID_CONTRACT:0x${'00'.repeat(20)}`,
+  },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 256, amount: 0n } }, reason: 'E2R_TOKEN_INVALID:256:0' },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, amount: 0n } }, reason: 'AMOUNT_INVALID' },
 ];
 
 // Invalid wire fields never reach the reducer, unlike a valid command that cannot execute.
 const admissionVectors = () => {
   const rows = [
+    { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: 1n << 256n, amount: 1n } },
+    { type: 'e2r', data: { contractAddress: CONTRACT, amount: 1n << 256n } },
+    { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } },
     ...[-1, 1, 65535, 65536].map(tokenId => ({
       type: 'r2r', data: { toEntityId: PEER, tokenId, amount: 1n },
     })),
@@ -211,6 +245,7 @@ const admissionVectors = () => {
 const refusalVectors = async () => {
   const rows = [];
   for (const { tx, reason } of REFUSALS) {
+    validateEntityTx(tx, 'ROUTING_REFUSAL_INPUT');
     const initial = state();
     const before = computeCanonicalEntityConsensusStateHashCold(initial);
     const { newState, skippedError } = await applyEntityTx(env, initial, tx);

@@ -114,10 +114,7 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
         "r2r" | "r2e" | "r2c" => {
             matches!(
                 detail,
-                "TOKEN_OR_AMOUNT_INVALID"
-                    | "INSUFFICIENT_RESERVE"
-                    | "ACCOUNT_PARTIES_INVALID"
-                    | "AMOUNT_OVERFLOW"
+                "TOKEN_OR_AMOUNT_INVALID" | "ACCOUNT_PARTIES_INVALID" | "AMOUNT_OVERFLOW"
             ) || detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
         }
         _ => false,

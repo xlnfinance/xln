@@ -79,23 +79,10 @@ fn exact_fields(
 }
 
 fn word(value: &Value, path: &str) -> Result<[u8; 32], CertifiedBoardRegistryRestoreError> {
-    let text = value
+    value
         .as_str()
-        .filter(|text| text.starts_with("0x") && text.len() == 66)
-        .ok_or_else(|| invalid(format!("WORD:{path}")))?;
-    if text
-        .bytes()
-        .skip(2)
-        .any(|byte| !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte))
-    {
-        return Err(invalid(format!("WORD:{path}")));
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2 + 2..index * 2 + 4], 16)
-            .map_err(|_| invalid(format!("WORD:{path}")))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
+        .ok_or_else(|| invalid(format!("WORD:{path}")))
 }
 
 fn safe_u64(value: &Value, path: &str) -> Result<u64, CertifiedBoardRegistryRestoreError> {

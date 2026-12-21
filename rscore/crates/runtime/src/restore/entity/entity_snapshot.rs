@@ -177,14 +177,10 @@ fn hex32(value: &Value, path: &str) -> Result<String, EntitySnapshotRestoreError
 }
 
 fn hex32_bytes(value: &Value, path: &str) -> Result<[u8; 32], EntitySnapshotRestoreError> {
-    let value = hex32(value, path)?;
-    let payload = &value[2..];
-    let mut bytes = [0u8; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("HEX32:{path}")))?;
-    }
-    Ok(bytes)
+    value
+        .as_str()
+        .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
+        .ok_or_else(|| invalid(format!("HEX32:{path}")))
 }
 
 fn pending_self_continuations(

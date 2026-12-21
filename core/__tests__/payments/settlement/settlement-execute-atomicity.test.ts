@@ -194,3 +194,37 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
     expect(applied.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(false);
   });
 });
+
+test('a continuation whose dependent step cannot run waits whole and leaves the Runtime alive', async () => {
+  await withReadySettlement(async (left, right) => {
+    const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const account = baseReplica.state.accounts.get(right.entityId)!;
+    const workspaceHash = createSettlementWorkspaceHash(account.state, account.state.settlementWorkspace!);
+    const env = {
+      ...left.env,
+      accountAuthorityExecutionMode: undefined,
+      accountAuthorityEntityStageProvider: undefined,
+    };
+    const stranger = `0x${'ee'.repeat(32)}`;
+    for (const action of [
+      { type: 'r2r' as const, toEntityId: right.entityId, tokenId: 2, amount: 100n },
+      { type: 'r2e' as const, receivingEntity: stranger, tokenId: 2, amount: 100n },
+      { type: 'r2c' as const, counterpartyId: stranger, tokenId: 1, amount: 1n },
+    ]) {
+      const continuation = { workspaceHash, actions: [action], broadcast: true };
+      const replica = {
+        ...baseReplica,
+        state: { ...baseReplica.state, settlementContinuations: new Map([[right.entityId, continuation]]) },
+      };
+      const { outcome, workingReplica } = await applyEntityInput(env, replica, {
+        entityId: left.entityId,
+        signerId: left.signerId,
+        entityTxs: [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }],
+      });
+      expect(outcome.kind).toBe('committed');
+      expect(workingReplica.state.jBatchState?.batch.settlements ?? []).toHaveLength(0);
+      expect(workingReplica.state.jBatchState?.sentBatch).toBeUndefined();
+      expect(workingReplica.state.settlementContinuations?.get(right.entityId)).toEqual(continuation);
+    }
+  });
+});

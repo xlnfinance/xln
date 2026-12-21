@@ -985,17 +985,34 @@ export const loadEntityAccountDocFromStorage = async (options: {
   );
 };
 
+/** Every live key of one family by owner. A child without its Entity is corruption, never a row to skip. */
+const listLiveKeysByEntity = async (
+  db: RuntimeDbLike,
+  entityIds: readonly string[],
+  family: 'account' | 'book',
+): Promise<Map<string, Buffer[]>> => {
+  const owners = new Map<string, Buffer[]>(entityIds.map(entityId => [entityId, []]));
+  const prefix = family === 'account' ? keyLiveAccountPrefix() : keyLiveBookPrefix();
+  for await (const key of iterateKeys(db, { prefix })) {
+    const { entityId } = family === 'account' ? parseLiveAccountKey(key) : parseLiveBookKey(key);
+    const owned = owners.get(entityId);
+    if (!owned) throw new Error(`STORAGE_CHECKPOINT_ENTITY_DOC_MISSING:${family}:${entityId}`);
+    owned.push(key);
+  }
+  return owners;
+};
+
 const loadLiveEntityState = async (
   env: RuntimeReplica,
   db: RuntimeDbLike,
   entityId: string,
+  accountKeys: readonly Buffer[],
+  bookKeys: readonly Buffer[],
 ): Promise<EntityState> => {
   const entityStored = await readEntityStorageLayout(db, entityId, keyLiveEntity(entityId));
   if (!entityStored) throw new Error(`STORAGE_LIVE_ENTITY_STATE_MISSING:${entityId}`);
   const entityCore = assertStorageEntityDocBinding(entityStored.doc, entityId, 'live-state');
   const accounts = new Map<string, StorageAccountDoc>();
-  const accountKeys: Buffer[] = [];
-  for await (const key of iterateKeys(db, { prefix: keyLiveAccountPrefix(entityId) })) accountKeys.push(key);
   // Accounts are independent graphs: read them together, bind them in key order.
   const layouts = await Promise.all(accountKeys.map(key => {
     const parsed = parseLiveAccountKey(key);
@@ -1011,7 +1028,7 @@ const loadLiveEntityState = async (
     );
   }
   const books = new Map<string, BookState>();
-  for await (const key of iterateKeys(db, { prefix: keyLiveBookPrefix(entityId) })) {
+  for (const key of bookKeys) {
     const parsed = parseLiveBookKey(key);
     const book = await readStorageBookGraph(db, parsed.entityId, parsed.pairId);
     if (!book) throw new Error(`STORAGE_BOOK_GRAPH_MISSING:${parsed.entityId}:${parsed.pairId}`);
@@ -1038,8 +1055,13 @@ export const loadEntityStatesAtHeightFromStorage = async (options: {
 
   const states = new Map<string, EntityState>();
   if (targetHeight === head.latestMaterializedHeight) {
-    for (const entityId of await listStorageLiveEntityIds(db)) {
-      states.set(entityId, await loadLiveEntityState(options.env, db, entityId));
+    const entityIds = await listStorageLiveEntityIds(db);
+    const accountKeys = await listLiveKeysByEntity(db, entityIds, 'account');
+    const bookKeys = await listLiveKeysByEntity(db, entityIds, 'book');
+    for (const entityId of entityIds) {
+      states.set(entityId, await loadLiveEntityState(
+        options.env, db, entityId, accountKeys.get(entityId) ?? [], bookKeys.get(entityId) ?? [],
+      ));
     }
     // Live rows can change across awaits. Never return a mix of materializations.
     if ((await readStorageHead(db))?.latestMaterializedHeight !== targetHeight) {

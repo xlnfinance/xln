@@ -193,17 +193,10 @@ fn unsigned(value: &Value, path: &str) -> Result<u64, String> {
 }
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], String> {
-    let body = value
+    value
         .as_str()
-        .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| format!("RUNTIME_REPLAY_EXPECTED_DIGEST:{path}"))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16)
-            .map_err(|_| format!("RUNTIME_REPLAY_EXPECTED_DIGEST:{path}"))?;
-    }
-    Ok(output)
+        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii)
+        .ok_or_else(|| format!("RUNTIME_REPLAY_EXPECTED_DIGEST:{path}"))
 }
 
 fn runtime_expectations(root: &Value) -> Result<BTreeMap<u64, RuntimeFrameExpectation>, String> {

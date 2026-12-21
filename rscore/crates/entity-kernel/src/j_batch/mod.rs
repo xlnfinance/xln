@@ -21,8 +21,7 @@ use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_asc
 pub use decode::{decode_final_dispute_token, decode_j_batch, decode_proof_body};
 pub(crate) use encode::{
     MAX_BATCH_OPS, MAX_COUNTER_DISPUTES, MAX_DISPUTE_STARTS, MAX_HASH_LADDER_REGISTRATIONS,
-    MAX_R2C_PAIRS, MAX_R2C_PAIRS_TOTAL, MAX_SECRET_REVEALS, MAX_SETTLEMENTS,
-    encoded_batch_too_large,
+    MAX_SECRET_REVEALS, MAX_SETTLEMENTS, encoded_batch_too_large,
 };
 pub use encode::{encode_j_batch, encode_proof_body};
 pub(crate) use reserve::draft_free_reserves;

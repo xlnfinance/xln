@@ -419,9 +419,11 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
             let counterparty_text = parameter("counterpartyEntityId")
                 .ok_or_else(|| "RRS_RUNTIME_HTTP_ACCOUNT_COUNTERPARTY".to_string())?;
             let hub_entity_id =
-                parse_hex32(hub_text).ok_or_else(|| "RRS_RUNTIME_HTTP_ACCOUNT_HUB".to_string())?;
-            let counterparty_bytes = parse_hex32(counterparty_text)
-                .ok_or_else(|| "RRS_RUNTIME_HTTP_ACCOUNT_COUNTERPARTY".to_string())?;
+                xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(hub_text)
+                    .ok_or_else(|| "RRS_RUNTIME_HTTP_ACCOUNT_HUB".to_string())?;
+            let counterparty_bytes =
+                xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(counterparty_text)
+                    .ok_or_else(|| "RRS_RUNTIME_HTTP_ACCOUNT_COUNTERPARTY".to_string())?;
             let token_ids = parameter("tokenIds")
                 .unwrap_or("")
                 .split(',')
@@ -480,7 +482,9 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                     &json!({"error":"RRS_CROSS_STATE_QUERY_FIELDS"}),
                 );
             }
-            let Some(entity_id) = parse_hex32(&parameters[0].1) else {
+            let Some(entity_id) =
+                xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&parameters[0].1)
+            else {
                 return response(stream, 400, &json!({"error":"RRS_CROSS_STATE_ENTITY_ID"}));
             };
             let (reply, result) = sync_channel(1);
@@ -531,8 +535,9 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
                 })
                 .ok_or_else(|| "RRS_RUNTIME_HTTP_PROFILE_ENTITY_ID".to_string())?;
-            let entity_id = parse_hex32(entity_id_text)
-                .ok_or_else(|| "RRS_RUNTIME_HTTP_PROFILE_ENTITY_ID".to_string())?;
+            let entity_id =
+                xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(entity_id_text)
+                    .ok_or_else(|| "RRS_RUNTIME_HTTP_PROFILE_ENTITY_ID".to_string())?;
             let commands = state
                 .commands
                 .as_ref()
@@ -696,8 +701,9 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                     &json!({"code":"FAUCET_USER_ENTITY_ID_REQUIRED","error":"Missing userEntityId"}),
                 );
             };
-            let Some(user_entity_id) = parse_hex32(&user_entity_id_text.to_ascii_lowercase())
-            else {
+            let Some(user_entity_id) = xln_rscore_protocol::hex_util::decode_canonical_hex_array::<
+                32,
+            >(&user_entity_id_text.to_ascii_lowercase()) else {
                 return response(
                     stream,
                     400,
@@ -713,7 +719,9 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            let Some(hub_entity_id) = parse_hex32(&hub_entity_id_text) else {
+            let Some(hub_entity_id) = xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(
+                &hub_entity_id_text,
+            ) else {
                 return response(
                     stream,
                     400,
@@ -739,7 +747,9 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .map(str::to_ascii_lowercase)
-                .filter(|value| parse_hex20(value).is_some());
+                .filter(|value| {
+                    xln_rscore_protocol::hex_util::decode_canonical_hex_array::<20>(value).is_some()
+                });
             let Some(user_runtime_id) = user_runtime_id else {
                 return response(
                     stream,
@@ -825,8 +835,9 @@ fn market_hub(target: &str, state: &RuntimeHttpState) -> Result<([u8; 32], Strin
             .ok_or_else(|| "RRS_RUNTIME_HTTP_MARKET_HUB".to_string())?
             .to_string(),
     };
-    let hub_entity_id = parse_hex32(&hub_entity_id_text)
-        .ok_or_else(|| "RRS_RUNTIME_HTTP_MARKET_HUB".to_string())?;
+    let hub_entity_id =
+        xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(&hub_entity_id_text)
+            .ok_or_else(|| "RRS_RUNTIME_HTTP_MARKET_HUB".to_string())?;
     Ok((hub_entity_id, hub_entity_id_text))
 }
 
@@ -963,38 +974,6 @@ fn response(stream: &mut TcpStream, status: u16, body: &Value) -> Result<(), Str
         .write_all(header.as_bytes())
         .and_then(|_| stream.write_all(&body))
         .map_err(|error| format!("RRS_RUNTIME_HTTP_WRITE:{error}"))
-}
-
-fn parse_hex32(value: &str) -> Option<[u8; 32]> {
-    let body = value.strip_prefix("0x")?;
-    if body.len() != 64
-        || !body
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(output)
-}
-
-fn parse_hex20(value: &str) -> Option<[u8; 20]> {
-    let body = value.strip_prefix("0x")?;
-    if body.len() != 40
-        || !body
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    let mut output = [0_u8; 20];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&body[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(output)
 }
 
 #[cfg(test)]
