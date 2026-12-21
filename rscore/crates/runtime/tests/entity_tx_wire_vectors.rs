@@ -161,3 +161,35 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
         admission_failures.join("\n"),
     );
 }
+
+/// The same rule and count as "every command names its counterparty by the canonical id" (TS).
+#[test]
+fn every_command_names_its_counterparty_by_the_canonical_id() {
+    let mut naming = 0;
+    for (name, bytes) in vectors() {
+        let tx = decode_storage_payload(&bytes).expect("EntityTx");
+        let Some(id) = tx["data"]["counterpartyEntityId"].as_str() else {
+            continue;
+        };
+        naming += 1;
+        for wrong in [
+            format!("0x{}", id[2..].to_ascii_uppercase()),
+            format!(" {id}"),
+            id[2..].to_string(),
+            id[..4].to_string(),
+        ] {
+            let mut tx = tx.clone();
+            tx["data"]["counterpartyEntityId"] = wrong.into();
+            let refused = RuntimeEntityInput::decode(serde_json::json!({
+                "entityId": OWNER, "signerId": "owner", "entityTxs": [tx],
+            }))
+            .expect_err("only the canonical id is a counterparty");
+            let refused = refused.to_string();
+            assert!(
+                refused.contains("counterpartyEntityId:SCHEMA"),
+                "{name}: {refused}"
+            );
+        }
+    }
+    assert_eq!(naming, 17);
+}

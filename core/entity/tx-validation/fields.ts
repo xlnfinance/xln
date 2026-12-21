@@ -14,6 +14,7 @@ type EntityTxFieldKind =
   | 'array'
   | 'bigint'
   | 'boolean'
+  | 'entityId'
   | 'integer'
   | 'nullableBigint'
   | 'record'
@@ -41,6 +42,10 @@ const validateField = (
       return;
     case 'boolean':
       requireBoolean(value, code);
+      return;
+    // The Account map finds an id in any case, but what a command stores and prints keeps its text.
+    case 'entityId':
+      if (!/^0x[0-9a-f]{64}$/.test(requireString(value, code))) throw new Error(`${code}_NONCANONICAL`);
       return;
     case 'integer':
       requireBoundaryInteger(value, code);

@@ -146,6 +146,17 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
     expect(new Set(ENTITY_TX_TYPES).size).toBe(68);
   });
+  // The same rule and count: every_command_names_its_counterparty_by_the_canonical_id (Rust).
+  test('every command names its counterparty by the canonical id', () => {
+    const naming = CASES.filter(tx => 'counterpartyEntityId' in tx.data);
+    expect(naming).toHaveLength(17);
+    for (const tx of naming) {
+      for (const id of [`0x${'BB'.repeat(32)}`, ` ${B}`, 'bb'.repeat(32), '0xbb']) {
+        expect(() => validateEntityTx({ ...tx, data: { ...tx.data, counterpartyEntityId: id } }, 'TX'))
+          .toThrow('TX_DATA_COUNTERPARTYENTITYID_NONCANONICAL');
+      }
+    }
+  });
   test('TypeScript writes the reviewed shared bytes', () => {
     const recorded = new Map(vectors().map(row => [row.name, row.bytes]));
     for (const tx of validatedCases()) {

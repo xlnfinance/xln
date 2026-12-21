@@ -10,29 +10,29 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     literals: { deliveryMode: ['direct', 'trusted'] },
   },
   resolveHtlcLock: {
-    required: { counterpartyEntityId: 'string', lockId: 'string', secret: 'string' },
+    required: { counterpartyEntityId: 'entityId', lockId: 'string', secret: 'string' },
     optional: { crossJurisdictionRouteId: 'string', description: 'string' },
   },
   crossPullClose: {
-    required: { counterpartyEntityId: 'string', pullId: 'string', binary: 'string', proof: 'record' },
+    required: { counterpartyEntityId: 'entityId', pullId: 'string', binary: 'string', proof: 'record' },
     optional: { route: 'record', description: 'string' },
   },
   requestCollateral: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint',
+      counterpartyEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint',
       feeAmount: 'bigint', policyVersion: 'integer',
     },
     optional: { feeTokenId: 'tokenId' },
   },
   prepareDispute: {
-    required: { counterpartyEntityId: 'string' },
+    required: { counterpartyEntityId: 'entityId' },
     optional: {
       description: 'string', minCooldownMs: 'integer', crossJurisdictionRouteId: 'string',
       starterInitialArguments: 'string',
     },
   },
   disputeStart: {
-    required: { counterpartyEntityId: 'string' },
+    required: { counterpartyEntityId: 'entityId' },
     // The counter commitment is derived from the higher-priority bilaterally
     // signed proof. A wire override is not Hanko-bound and must remain an
     // unknown field instead of becoming attacker-selected finalize evidence.
@@ -42,7 +42,7 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     },
   },
   disputeFinalize: {
-    required: { counterpartyEntityId: 'string' },
+    required: { counterpartyEntityId: 'entityId' },
     optional: { description: 'string' },
   },
   processHtlcTimeouts: { optional: { expiredLocks: 'array' } },
