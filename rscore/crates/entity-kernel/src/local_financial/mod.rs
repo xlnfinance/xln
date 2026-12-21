@@ -33,7 +33,7 @@ mod routing_semantic_parity;
 mod same_j_semantic_parity;
 mod settlement;
 pub(crate) use settlement::{
-    ContinuationDisposition, check_continuation, continuation_probe, select_continuation,
+    ContinuationDisposition, check_continuation, continuation_txs, select_continuation,
 };
 #[cfg(test)]
 #[path = "semantic_parity/dispute_fixtures.rs"]

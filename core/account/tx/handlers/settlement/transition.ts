@@ -354,6 +354,13 @@ export const nonexecutorMayRelease = (workspace: SettlementWorkspace, sourceIsLe
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko);
 
+/** This side has handed over every Hanko that the workspace takes from it in its current phase. */
+export const settlementSideHasSigned = (workspace: SettlementWorkspace, sideIsLeft: boolean): boolean => {
+  const proof = workspace.postSettlementDisputeProof;
+  return Boolean(sideIsLeft ? proof?.leftHanko : proof?.rightHanko)
+    && (!nonexecutorMayRelease(workspace, sideIsLeft) || Boolean(sideIsLeft ? workspace.leftHanko : workspace.rightHanko));
+};
+
 const prepareSettlementHanko = (
   draft: AccountReplica,
   transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,

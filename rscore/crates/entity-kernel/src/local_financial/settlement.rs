@@ -1,9 +1,10 @@
 #[path = "payments/settlement_continuation.rs"]
 mod continuation;
-pub(crate) use continuation::{ContinuationDisposition, continuation_probe, select_continuation};
+pub(crate) use continuation::{ContinuationDisposition, continuation_txs, select_continuation};
 use ethabi::ethereum_types::U256;
 use xln_rscore_engine::{
-    AccountTx, SettlementExecutionError, settlement_workspace_body_hash, validate_settlement_ops,
+    AccountTx, SettlementExecutionError, Side, settlement_side_has_signed,
+    settlement_workspace_body_hash, validate_settlement_ops,
 };
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -511,6 +512,19 @@ pub(super) fn apply_approve(
             ),
         ));
     }
+    let side = if local_is_left(state, &tx.counterparty_entity_id) {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    let workspace = account.settlement_workspace.as_ref();
+    let signed = workspace.map(|workspace| settlement_side_has_signed(workspace, side));
+    if signed.transpose().map_err(|detail| invalid(KIND, detail))? == Some(true) {
+        events.push(EntityFrameEvent::Status {
+            message: "⏭️ settle_approve skipped: this side has already signed".into(),
+        });
+        return Ok(());
+    }
     let deferred = state
         .deferred_account_proposals
         .get_or_insert_with(EntityCanonicalCollection::empty);
@@ -741,18 +755,15 @@ fn execution_hankos_are_current(
     prepared: &xln_rscore_engine::PreparedSettlementExecution,
 ) -> Result<bool, EntityKernelError> {
     const KIND: &str = "settle_execute";
+    let board = |entity: &[u8; 32]| state.board_authority(entity);
     let holds = |entity: &str, hanko: &[u8], digest: &[u8; 32], allow_previous_board: bool| {
         let entity = entity_word(entity, KIND)?;
-        let boards = state.certified_board_state.as_ref();
-        let authority = boards
-            .and_then(|boards| boards.resolve(&entity))
-            .map(crate::CertifiedBoardRecord::authority);
         Ok::<_, EntityKernelError>(
-            xln_rscore_engine::verify_dispute_hanko_with_authority(
+            xln_rscore_engine::verify_hanko_with_boards(
                 hanko,
                 digest,
                 &entity,
-                authority.as_ref(),
+                &board,
                 state.timestamp,
                 allow_previous_board,
             )

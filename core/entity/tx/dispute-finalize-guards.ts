@@ -234,6 +234,21 @@ const makeRefusedBatchPredicate = (
   return { inDispute, settles, self };
 };
 
+/**
+ * Whether the chain refuses by now this settlement, or the deposit that goes with it. Such work waits: a broadcast
+ * would take a part out and send the rest alone. Rust `chain_refuses_settlement`.
+ */
+export const chainRefusesSettlement = (
+  state: EntityState,
+  counterpartyId: string,
+  nonce: number,
+  deposit?: { receivingEntityId?: string; counterpartyId: string },
+): boolean => {
+  const { inDispute, settles, self } = makeRefusedBatchPredicate(state);
+  return !settles(counterpartyId, nonce)
+    || (deposit !== undefined && inDispute(peerOfSelf(self, deposit.receivingEntityId ?? self, deposit.counterpartyId)));
+};
+
 const dropRefusedOpsFromBatch = (
   batch: JBatch,
   state: EntityState,

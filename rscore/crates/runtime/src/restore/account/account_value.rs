@@ -175,19 +175,7 @@ pub fn optional_fixed_bytes<const N: usize>(
 pub fn boolean(value: &AbiValue, field: &'static str) -> Result<bool, AccountWireRestoreError> {
     match value {
         AbiValue::Bool(value) => Ok(*value),
-        AbiValue::Integer(0) => Ok(false),
-        AbiValue::Integer(1) => Ok(true),
         _ => Err(invalid(format!("BOOLEAN:{field}"))),
-    }
-}
-
-pub fn strict_boolean(
-    value: &AbiValue,
-    field: &'static str,
-) -> Result<bool, AccountWireRestoreError> {
-    match value {
-        AbiValue::Bool(value) => Ok(*value),
-        _ => Err(invalid(format!("STRICT_BOOLEAN:{field}"))),
     }
 }
 
@@ -211,13 +199,7 @@ pub fn hex_fixed(
     if bytes.len() != length {
         return Err(invalid(format!("HEX_FIXED:{field}:{length}")));
     }
-    let mut output = String::with_capacity(length.saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in bytes {
-        use std::fmt::Write as _;
-        write!(output, "{byte:02x}").map_err(|_| invalid(format!("HEX_FIXED:{field}")))?;
-    }
-    Ok(output)
+    Ok(xln_rscore_protocol::hex_util::encode_hex_prefixed(&bytes))
 }
 
 pub fn entity(value: &AbiValue, field: &'static str) -> Result<EntityId, AccountWireRestoreError> {

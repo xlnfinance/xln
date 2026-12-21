@@ -4,21 +4,7 @@ use crate::{AdmittedLocalEntityTx, CanonicalEntityTx, EntityTxKind};
 pub(crate) enum ContinuationDisposition {
     Wait,
     Discard(&'static str),
-    Execute(Vec<AdmittedLocalEntityTx>),
-}
-
-pub(crate) fn continuation_probe(
-    counterparty: &str,
-    signer: &str,
-) -> Result<AdmittedLocalEntityTx, EntityKernelError> {
-    admitted(
-        EntityTxKind::SettleExecute,
-        vec![(
-            "counterpartyEntityId".into(),
-            CanonicalValue::String(counterparty.into()),
-        )],
-        signer,
-    )
+    Execute,
 }
 
 fn admitted(
@@ -44,9 +30,11 @@ pub(crate) fn select_continuation(
     continuation: &CanonicalValue,
     views: &std::collections::BTreeMap<String, LocalAccountFinancialView>,
     queued_transition: bool,
-    signer: &str,
+    txs: &[AdmittedLocalEntityTx],
 ) -> Result<ContinuationDisposition, EntityKernelError> {
     const KIND: &str = "settlementContinuation";
+    let owner = entity_word(&state.entity_id, KIND)?;
+    let peer = entity_word(counterparty, KIND)?;
     let account = view(views, counterparty, KIND)?;
     if queued_transition || account.settlement_transition_pending {
         return Ok(ContinuationDisposition::Wait);
@@ -82,6 +70,32 @@ pub(crate) fn select_continuation(
     }) {
         return Ok(ContinuationDisposition::Wait);
     }
+    let nonce = field(workspace, "nonceAtSign").map(|nonce| number(nonce, KIND, "NONCE_AT_SIGN"));
+    let deposit = txs.iter().find_map(|tx| match &tx.tx {
+        crate::LocalEntityTx::Control(crate::LocalEntityControlTx::R2c {
+            receiving_entity,
+            counterparty,
+            ..
+        }) => Some((receiving_entity.unwrap_or(owner), *counterparty)),
+        _ => None,
+    });
+    // A signed workspace without its nonce is damaged; `settle_execute` stops over it.
+    if let Some(nonce) = nonce.transpose()?
+        && crate::j_batch::chain_refuses_settlement(owner, views, &peer, nonce, deposit)
+    {
+        return Ok(ContinuationDisposition::Wait);
+    }
+    Ok(ContinuationDisposition::Execute)
+}
+
+/// The settlement, what depends on it and the broadcast, in the order of the signed intent.
+pub(crate) fn continuation_txs(
+    counterparty: &str,
+    continuation: &CanonicalValue,
+    signer: &str,
+) -> Result<Vec<AdmittedLocalEntityTx>, EntityKernelError> {
+    const KIND: &str = "settlementContinuation";
+    let fields = object(continuation, KIND, "CONTINUATION_OBJECT")?;
     let CanonicalValue::Array(actions) = required(fields, "actions", KIND)? else {
         return Err(invalid(KIND, "ACTIONS_ARRAY"));
     };
@@ -117,5 +131,5 @@ pub(crate) fn select_continuation(
     if boolean(required(fields, "broadcast", KIND)?, KIND, "BROADCAST")? {
         txs.push(admitted(EntityTxKind::JBroadcast, vec![], signer)?);
     }
-    Ok(ContinuationDisposition::Execute(txs))
+    Ok(txs)
 }

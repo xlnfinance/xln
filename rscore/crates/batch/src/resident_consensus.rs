@@ -2132,29 +2132,31 @@ impl ResidentConsensusEngine {
                     if account.pending().is_some() || transition_queued {
                         return Ok(DeferredSettlementApproval::Wait { account_id });
                     }
-                    let Some(CanonicalValue::Object(workspace)) =
-                        account.replica().state().settlement_workspace()
-                    else {
+                    let state = account.replica().state();
+                    let Some(stored) = state.settlement_workspace() else {
                         return Ok(DeferredSettlementApproval::Invalid { account_id });
+                    };
+                    let corrupt = |detail| BatchError::AccountsTree { account_id, detail };
+                    let identity = state.identity();
+                    let current_hash = xln_rscore_engine::verify_settlement_workspace(
+                        &identity.left().to_string(),
+                        &identity.right().to_string(),
+                        stored,
+                    )
+                    .map_err(corrupt)?;
+                    let CanonicalValue::Object(workspace) = stored else {
+                        return Err(corrupt("SETTLEMENT_WORKSPACE_OBJECT_REQUIRED".into()));
                     };
                     let get = |name: &str| {
                         workspace
                             .iter()
                             .find_map(|(key, value)| (key == name).then_some(value))
                     };
-                    let Some(CanonicalValue::String(current_hash)) = get("workspaceHash") else {
-                        return Err(BatchError::AccountsTree {
-                            account_id,
-                            detail: "SETTLEMENT_WORKSPACE_HASH_INVALID".into(),
-                        });
-                    };
-                    let Some(CanonicalValue::String(status)) = get("status") else {
-                        return Err(BatchError::AccountsTree {
-                            account_id,
-                            detail: "SETTLEMENT_WORKSPACE_STATUS_INVALID".into(),
-                        });
-                    };
-                    if !current_hash.eq_ignore_ascii_case(&approved_hash) || status == "submitted" {
+                    let submitted = matches!(
+                        get("status"),
+                        Some(CanonicalValue::String(status)) if status == "submitted"
+                    );
+                    if !current_hash.eq_ignore_ascii_case(&approved_hash) || submitted {
                         return Ok(DeferredSettlementApproval::Invalid { account_id });
                     }
                     let proof_pinned = [

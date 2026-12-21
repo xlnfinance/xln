@@ -173,9 +173,6 @@ export const handleDisputeStart = async (
   _storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
-  if (entityTx.data.starterCounterArguments !== undefined) {
-    throw haltRuntimeFailure("DISPUTE_INCREMENTED_ARGUMENT_OVERRIDE_UNSUPPORTED", 'DISPUTE_INCREMENTED_ARGUMENT_OVERRIDE_UNSUPPORTED');
-  }
   validateCrossJurisdictionDisputeRoute(entityState, entityTx);
   const counterpartyId = entityTx.data.counterpartyEntityId;
   const newState = prepareEntityTxState(entityState, mutableFrameState);

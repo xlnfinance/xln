@@ -307,7 +307,6 @@ fn intended_start(
         description: text("description"),
         cross_jurisdiction_route_id: text("crossJurisdictionRouteId"),
         starter_initial_arguments: text("starterInitialArguments"),
-        starter_counter_arguments: None,
     })
 }
 
@@ -415,16 +414,11 @@ fn start_hanko_is_valid(
             ),
         ));
     }
-    let authority = state
-        .certified_board_state
-        .as_ref()
-        .and_then(|boards| boards.resolve(&proof.counterentity))
-        .map(crate::CertifiedBoardRecord::authority);
-    Ok(xln_rscore_engine::verify_dispute_hanko_with_authority(
+    Ok(xln_rscore_engine::verify_hanko_with_boards(
         &proof.sig,
         &digest,
         &proof.counterentity,
-        authority.as_ref(),
+        &|entity| state.board_authority(entity),
         state.timestamp,
         true,
     )
@@ -444,12 +438,6 @@ pub(super) fn start(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "disputeStart";
     let counterparty = tx.counterparty_entity_id.as_str();
-    if tx.starter_counter_arguments.is_some() {
-        return Err(invalid(
-            KIND,
-            "DISPUTE_INCREMENTED_ARGUMENT_OVERRIDE_UNSUPPORTED",
-        ));
-    }
     if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
         crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
     }
@@ -704,6 +692,12 @@ pub(super) fn apply_prepare(
             events,
         );
     }
+    // The request is judged before anything moves. TS `handlePrepareDispute`.
+    let ready_after = state
+        .timestamp
+        .checked_add(tx.min_cooldown_ms)
+        .filter(|ready_after| *ready_after <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
+        .ok_or_else(|| EntityKernelError::rejected(KIND, "PREPARE_DISPUTE_COOLDOWN_INVALID"))?;
     let pending_removals = remove_resting_orders(
         state,
         counterparty,
@@ -712,10 +706,6 @@ pub(super) fn apply_prepare(
         events,
         orderbook_deltas,
     )?;
-    let ready_after = state
-        .timestamp
-        .checked_add(tx.min_cooldown_ms)
-        .ok_or_else(|| invalid(KIND, "READY_AFTER_OVERFLOW"))?;
     let description = tx
         .description
         .unwrap_or_else(|| "prepare-dispute".to_string());

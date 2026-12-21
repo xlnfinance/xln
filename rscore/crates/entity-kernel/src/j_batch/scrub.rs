@@ -189,6 +189,38 @@ pub(crate) fn prune_empty_recovery_batches(state: &mut JBatchState) {
         .retain(|batch| !batch_is_empty(batch));
 }
 
+fn dispute_view<'a>(
+    accounts: &'a AccountViews,
+    peer: &[u8; 32],
+) -> Option<&'a xln_rscore_batch::ResidentAccountDisputeView> {
+    accounts.get(&encode_hex_prefixed(peer))?.dispute.as_ref()
+}
+
+fn in_dispute(accounts: &AccountViews, peer: &[u8; 32]) -> bool {
+    dispute_view(accounts, peer).is_some_and(|view| view.active_dispute.is_some())
+}
+
+fn settles(accounts: &AccountViews, peer: &[u8; 32], nonce: U256) -> bool {
+    let spent = dispute_view(accounts, peer).map_or(0, |view| view.j_nonce);
+    !in_dispute(accounts, peer) && nonce > U256::from(spent)
+}
+
+/// Whether the chain refuses by now this settlement, or the deposit (receiver, counterparty) that
+/// goes with it. Such work waits: a broadcast would take a part out and send the rest alone.
+/// TS `chainRefusesSettlement`.
+pub(crate) fn chain_refuses_settlement(
+    owner: [u8; 32],
+    accounts: &AccountViews,
+    counterparty: &[u8; 32],
+    nonce: u64,
+    deposit: Option<([u8; 32], [u8; 32])>,
+) -> bool {
+    !settles(accounts, counterparty, nonce.into())
+        || deposit
+            .and_then(|(receiver, entity)| peer_of(owner, receiver, entity))
+            .is_some_and(|peer| in_dispute(accounts, &peer))
+}
+
 /// Take out of every waiting batch what the chain refuses by now (TS `dropRefusedOps`). One such operation
 /// reverts all that travels with it, on every retry, and a peer can cause it at will: from T an answer is
 /// late, an open dispute refuses deposits and settlements of its Account, and a settlement nonce counts once.
@@ -201,32 +233,20 @@ fn drop_refused_ops_from_batch(
     latches: &mut Latches,
     preserve_unconfirmed_counters: bool,
 ) -> usize {
-    let view = |peer: &[u8; 32]| {
-        let account = accounts.get(&encode_hex_prefixed(peer))?;
-        account.dispute.as_ref()
-    };
-    let in_dispute = |peer: &[u8; 32]| {
-        view(peer)
-            .and_then(|view| view.active_dispute.as_ref())
-            .is_some()
-    };
-    let settles = |peer: &[u8; 32], nonce: U256| {
-        !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
-    };
     let mut dropped =
         scrub_expired_counter_disputes(batch, now_sec, accounts, preserve_unconfirmed_counters);
     dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
-        !settles(&op.counterparty, op.nonce)
+        !settles(accounts, &op.counterparty, op.nonce)
     });
     dropped += remove_matching(&mut batch.settlements, |op| {
         peer_of(owner, op.left_entity, op.right_entity)
-            .is_some_and(|peer| !settles(&peer, op.nonce))
+            .is_some_and(|peer| !settles(accounts, &peer, op.nonce))
     });
     for deposit in &mut batch.reserve_to_collateral {
         let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
         dropped += remove_matching(&mut deposit.pairs, |pair| {
-            let refused =
-                peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
+            let refused = peer_of(owner, receiver, pair.entity)
+                .is_some_and(|peer| in_dispute(accounts, &peer));
             let account = encode_hex_prefixed(&pair.entity);
             if refused && known_accounts.contains(&account) {
                 latches.push(release_submitted(account, token_id));

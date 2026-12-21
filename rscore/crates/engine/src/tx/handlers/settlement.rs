@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::{encode_hex_prefixed as hex_bytes, hex_nibble_ascii};
+use xln_rscore_protocol::hex_util::{decode_hex_bytes_ascii, encode_hex_prefixed as hex_bytes};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
 use crate::tx::apply_types::MutationDecision;
@@ -681,6 +681,18 @@ fn nonexecutor_may_release(workspace: &WorkspaceView<'_>, source: Side) -> Resul
     Ok(source != executor && post_proof_hanko(workspace, executor)?.is_some())
 }
 
+/// This side has handed over every Hanko that the workspace takes from it in its current phase.
+/// TS `settlementSideHasSigned`.
+fn side_has_signed(workspace: &WorkspaceView<'_>, side: Side) -> Result<bool, String> {
+    Ok(post_proof_hanko(workspace, side)?.is_some()
+        && (!nonexecutor_may_release(workspace, side)?
+            || optional_nonempty_string(workspace.fields, side_hanko(side)).is_some()))
+}
+
+pub fn settlement_side_has_signed(workspace: &CanonicalValue, side: Side) -> Result<bool, String> {
+    side_has_signed(&workspace_view(workspace)?, side)
+}
+
 /// Our own proof already approved this exact frozen workspace; the executor's
 /// proof is what our settlement Hanko was still waiting for.
 pub fn settlement_release_due(workspace: &CanonicalValue, local: Side) -> Result<bool, String> {
@@ -1007,20 +1019,9 @@ fn exact_hanko_text<'a>(
 }
 
 fn decode_hex_bytes(value: &str) -> Result<Vec<u8>, String> {
-    let body = value
-        .strip_prefix("0x")
-        .ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-    if body.is_empty() || body.len() % 2 != 0 {
-        return Err("SETTLEMENT_HANKO_HEX_INVALID".into());
-    }
-    body.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let high = hex_nibble_ascii(pair[0]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-            let low = hex_nibble_ascii(pair[1]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-            Ok((high << 4) | low)
-        })
-        .collect()
+    decode_hex_bytes_ascii(value)
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or_else(|| "SETTLEMENT_HANKO_HEX_INVALID".into())
 }
 
 fn decode_hash(value: &str) -> Result<[u8; 32], String> {
@@ -1321,6 +1322,59 @@ pub fn verify_settlement_workspace(
         ));
     }
     Ok(expected)
+}
+
+/// A workspace read back from storage also holds every field that its phase pins, so a restored
+/// Account never lacks evidence that a live one has. TS `assertSettlementWorkspacePhase`.
+pub fn verify_stored_settlement_workspace(
+    left_entity: &str,
+    right_entity: &str,
+    workspace: &CanonicalValue,
+) -> Result<(), String> {
+    verify_settlement_workspace(left_entity, right_entity, workspace)?;
+    let view = workspace_view(workspace)?;
+    let holds = |name: &str| field(view.fields, name).is_some();
+    let text = |name: &str| optional_nonempty_string(view.fields, name).is_some();
+    let rows = |name: &str| matches!(field(view.fields, name), Some(CanonicalValue::Array(_)));
+    let pinned = rows("compiledDiffs")
+        && rows("compiledForgiveDebts")
+        && text("settlementHash")
+        && number_u64(view.fields, "nonceAtSign").is_some_and(|nonce| nonce > 0)
+        && holds("postSettlementDisputeProof");
+    let proofs = [Side::Left, Side::Right].map(|side| post_proof_hanko(&view, side));
+    let [left_proof, right_proof] = proofs;
+    let (left_proof, right_proof) = (left_proof?.is_some(), right_proof?.is_some());
+    let unsigned = [
+        "compiledDiffs",
+        "compiledForgiveDebts",
+        "leftHanko",
+        "rightHanko",
+        "settlementHash",
+        "nonceAtSign",
+        "postSettlementDisputeProof",
+    ]
+    .iter()
+    .all(|name| !holds(name));
+    let complete = match view.status {
+        "draft" => unsigned,
+        "awaiting_counterparty" => unsigned || (pinned && (left_proof || right_proof)),
+        _ => {
+            let executor = view.executor();
+            pinned
+                && left_proof
+                && right_proof
+                && !holds(side_hanko(executor))
+                && text(side_hanko(executor.opposite()))
+        }
+    };
+    if complete {
+        Ok(())
+    } else {
+        Err(format!(
+            "SETTLEMENT_WORKSPACE_PHASE_INVALID:{}",
+            view.status
+        ))
+    }
 }
 
 fn assert_workspace_hash(
@@ -1748,10 +1802,7 @@ pub fn build_settlement_hanko_draft(
     let local_side = account.owner_side();
     let existing_hanko = post_proof_hanko(&workspace, local_side)?;
     let releases = nonexecutor_may_release(&workspace, local_side)?;
-    if existing_hanko.is_some()
-        && (!releases
-            || optional_nonempty_string(workspace.fields, side_hanko(local_side)).is_some())
-    {
+    if side_has_signed(&workspace, local_side)? {
         return Err("SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED".into());
     }
     let workspace_hash = assert_workspace_hash(account, &workspace)?;

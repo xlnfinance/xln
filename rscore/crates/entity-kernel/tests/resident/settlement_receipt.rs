@@ -48,6 +48,10 @@ struct Ready {
     silent: EntityId,
     /// A peer whose Account has a signed first frame, so collateral may enter it.
     funded: EntityId,
+    /// The last nonce that the chain spent on the settlement's Account.
+    spent_nonce: u64,
+    /// The peer whose dispute the chain has shown.
+    disputed: Option<EntityId>,
 }
 
 impl Ready {
@@ -68,6 +72,8 @@ impl Ready {
             silent: id(&format!("0x{:064x}", 1)),
             funded: id(&format!("0x{:064x}", 2)),
             workspace: case["accountView"]["settlementWorkspace"].clone(),
+            spent_nonce: 0,
+            disputed: None,
             setup,
         }
     }
@@ -105,7 +111,11 @@ impl Ready {
             dispute_config: AccountDisputeConfig::new(86400, 3600).expect("dispute config"),
             deltas: deltas.collect(),
             locks: vec![],
-            j_nonce: 0,
+            j_nonce: if peer == &self.peer {
+                self.spent_nonce
+            } else {
+                0
+            },
             last_finalized_j_height: 0,
             carried: Default::default(),
             rebalance_fee_policies: vec![],
@@ -117,6 +127,17 @@ impl Ready {
         .expect("Account state");
         let mut replica = AccountReplica::new(self.owner.clone(), state).expect("replica");
         replica.set_clause_evaluator([0x77; 20]);
+        if self.disputed.as_ref() == Some(peer) {
+            let active = canonical(&serde_json::json!({
+                "startedByLeft": false, "initialNonce": 1, "disputeTimeout": 9_999_999,
+                "observedOnChain": true,
+            }));
+            let mut envelope = replica.envelope().clone();
+            envelope
+                .set_field("activeDispute".into(), active)
+                .expect("dispute");
+            replica.set_envelope(envelope);
+        }
         replica
     }
 
@@ -384,6 +405,77 @@ fn a_receipt_runs_the_ready_continuation_unless_one_of_its_steps_cannot_run() {
     assert!(!ready.executes(funding, vec![vec![prepare]]));
 }
 
+/// A broadcast takes out what the chain refuses and sends the rest, so an intent with such a part
+/// waits whole. Parity: "a continuation that the chain would refuse in part waits whole" (TS).
+#[test]
+fn a_continuation_that_the_chain_refuses_in_part_waits_whole() {
+    let nothing = || serde_json::json!([]);
+    let mut spent = Ready::new();
+    spent.spent_nonce = 1;
+    assert!(!spent.executes(nothing(), vec![]));
+
+    let mut frozen = Ready::new();
+    frozen.disputed = Some(frozen.peer.clone());
+    assert!(!frozen.executes(nothing(), vec![]));
+
+    let mut other = Ready::new();
+    other.disputed = Some(other.funded.clone());
+    let inward = serde_json::json!([deposit(&other.funded)]);
+    assert!(!other.executes(inward, vec![]));
+    let mut remote = deposit(&other.owner);
+    remote["receivingEntityId"] = other.funded.to_string().into();
+    assert!(!other.executes(serde_json::json!([remote]), vec![]));
+    // The dispute of an Account that the intent does not touch holds nothing back.
+    assert!(other.executes(nothing(), vec![]));
+}
+
+/// Parity: "a second approval of the same workspace is answered and defers nothing" (TS).
+#[test]
+fn a_second_approval_of_the_same_workspace_defers_nothing() {
+    let ready = Ready::new();
+    let approve = command(
+        "settle_approve",
+        serde_json::json!({
+            "counterpartyEntityId": ready.peer.to_string(),
+            "workspaceHash": ready.workspace["workspaceHash"],
+        }),
+    );
+    let result = ready
+        .round(serde_json::json!([]), vec![vec![approve]])
+        .expect("answered");
+    let events = format!("{:?}", result.entity_frame_events);
+    assert!(events.contains("already signed"), "{events}");
+    let deferred = result.state.deferred_account_proposals.as_ref();
+    assert!(deferred.is_none_or(|deferred| deferred.get(&ready.peer.to_string()).is_none()));
+}
+
+/// A restored Account holds every field that its phase pins, as in TypeScript.
+#[test]
+fn a_stored_workspace_without_its_pinned_evidence_is_refused() {
+    let ready = Ready::new();
+    let [left, right] = [&ready.peer, &ready.owner].map(ToString::to_string);
+    let verify = |workspace: &serde_json::Value| {
+        xln_rscore_engine::verify_stored_settlement_workspace(&left, &right, &canonical(workspace))
+    };
+    verify(&ready.workspace).expect("signed workspace");
+    for name in [
+        "compiledDiffs",
+        "compiledForgiveDebts",
+        "leftHanko",
+        "nonceAtSign",
+        "postSettlementDisputeProof",
+        "settlementHash",
+    ] {
+        let mut damaged = ready.workspace.clone();
+        damaged
+            .as_object_mut()
+            .expect("workspace")
+            .remove(name)
+            .unwrap_or_else(|| panic!("{name} is written"));
+        assert!(verify(&damaged).is_err(), "{name}");
+    }
+}
+
 /// Two deposits of one frame name the same fee quote: the first spends it.
 #[test]
 fn a_fee_quote_pays_for_one_deposit() {
@@ -438,11 +530,15 @@ fn a_peer_hanko_that_no_longer_verifies_keeps_the_intent_and_moves_nothing() {
 #[test]
 fn damaged_signed_evidence_stops_the_runtime() {
     let wrong = serde_json::json!(format!("0x{}", "ab".repeat(32)));
+    let not_hex = serde_json::json!("0xzz");
     for (name, value) in [
         ("/settlementHash", &wrong),
         ("/nonceAtSign", &serde_json::json!(7)),
         ("/postSettlementDisputeProof/proofBodyHash", &wrong),
         ("/postSettlementDisputeProof/disputeHash", &wrong),
+        ("/postSettlementDisputeProof/leftHanko", &not_hex),
+        ("/postSettlementDisputeProof/rightHanko", &not_hex),
+        ("/leftHanko", &not_hex),
     ] {
         let mut ready = Ready::new();
         *ready.workspace.pointer_mut(name).expect("signed evidence") = value.clone();
@@ -476,51 +572,82 @@ fn an_account_opened_in_this_frame_answers_the_next_command() {
     let word = |byte: &str| format!("0x{}", byte.repeat(32));
     let peer = || opened.to_string();
     let ops = serde_json::json!([{"type": "r2c", "tokenId": 1, "amount": big(1)}]);
+    // The answers of the TypeScript handlers.
     let followers = [
-        command(
-            "resolveHtlcLock",
-            serde_json::json!({
-                "counterpartyEntityId": peer(), "lockId": word("aa"), "secret": word("bb"),
-            }),
+        (
+            command(
+                "resolveHtlcLock",
+                serde_json::json!({
+                    "counterpartyEntityId": peer(), "lockId": word("aa"), "secret": word("bb"),
+                }),
+            ),
+            Err("HTLC_RESOLVE_LOCK_MISSING"),
         ),
-        command(
-            "settle_execute",
-            serde_json::json!({"counterpartyEntityId": peer()}),
+        (
+            command(
+                "settle_execute",
+                serde_json::json!({"counterpartyEntityId": peer()}),
+            ),
+            Ok("settle_execute skipped: no workspace"),
         ),
-        command(
-            "settle_approve",
-            serde_json::json!({
-                "counterpartyEntityId": peer(), "workspaceHash": word("aa"),
-            }),
+        (
+            command(
+                "settle_approve",
+                serde_json::json!({
+                    "counterpartyEntityId": peer(), "workspaceHash": word("aa"),
+                }),
+            ),
+            Err("SETTLEMENT_WORKSPACE_MISSING"),
         ),
-        command(
-            "r2c",
-            serde_json::json!({
-                "counterpartyId": peer(), "tokenId": 1, "amount": big(1),
-            }),
+        (
+            command(
+                "r2c",
+                serde_json::json!({
+                    "counterpartyId": peer(), "tokenId": 1, "amount": big(1),
+                }),
+            ),
+            Err("wait for counterparty"),
         ),
-        command(
-            "settle_propose",
-            serde_json::json!({
-                "counterpartyEntityId": peer(), "ops": ops, "executorIsLeft": true,
-                "continuation": {"actions": [deposit(&opened)], "broadcast": false},
-            }),
+        (
+            command(
+                "settle_propose",
+                serde_json::json!({
+                    "counterpartyEntityId": peer(), "ops": ops, "executorIsLeft": true,
+                    "continuation": {"actions": [deposit(&opened)], "broadcast": false},
+                }),
+            ),
+            Ok("Settlement proposal queued"),
         ),
     ];
-    for next in followers {
+    for (next, answer) in followers {
         let kind = next["type"].clone();
-        for commands in [
+        let rounds = [
             vec![vec![open.clone(), next.clone()]],
             vec![vec![open.clone()], vec![next.clone()]],
-        ] {
-            match ready.round(serde_json::json!([]), commands) {
-                Ok(result) => {
-                    assert!(result.state.known_accounts.contains(&opened.to_string()));
+        ]
+        .map(|commands| ready.round(serde_json::json!([]), commands));
+        match (rounds, answer) {
+            ([Ok(together), Ok(apart)], Ok(message)) => {
+                assert_eq!(together.state, apart.state, "{kind}");
+                assert_eq!(together.commitments, apart.commitments, "{kind}");
+                assert!(together.state.known_accounts.contains(&opened.to_string()));
+                let events = format!("{:?}", together.entity_frame_events);
+                assert!(events.contains(message), "{kind}: {events}");
+                let intents = together.state.settlement_continuations.as_ref();
+                let kept = intents.is_some_and(|kept| kept.get(&opened.to_string()).is_some());
+                assert_eq!(kept, kind == "settle_propose");
+            }
+            (rounds, Err(reason)) => {
+                for round in rounds {
+                    let Err(ResidentEntityError::LocalCommandRejected { detail, .. }) = round
+                    else {
+                        panic!("{kind}: {:?}", round.err());
+                    };
+                    assert!(detail.contains(reason), "{kind}: {detail}");
                 }
-                Err(ResidentEntityError::LocalCommandRejected { detail, .. }) => {
-                    assert!(!detail.contains("VIEW"), "{kind}: {detail}");
-                }
-                Err(failure) => panic!("{kind} stopped the Runtime: {failure:?}"),
+            }
+            (rounds, answer) => {
+                panic!("{kind} {answer:?}: {:?}", rounds.map(Result::err));
             }
         }
     }

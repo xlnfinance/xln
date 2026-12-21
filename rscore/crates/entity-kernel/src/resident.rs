@@ -2266,16 +2266,16 @@ fn local_account_views(
         batch_reads
             .accounts
             .extend(batches.flat_map(crate::j_batch::recovery::recovery_accounts));
-        for account in batch_reads.accounts.into_iter().map(AccountId::from_bytes) {
-            if !holds(account) {
-                continue;
-            }
-            let index = *positions.entry(account).or_insert_with(|| {
-                requests.push((account, Default::default()));
-                requests.len() - 1
-            });
-            requests[index].1.dispute = true;
+    }
+    for account in batch_reads.accounts.into_iter().map(AccountId::from_bytes) {
+        if !holds(account) {
+            continue;
         }
+        let index = *positions.entry(account).or_insert_with(|| {
+            requests.push((account, Default::default()));
+            requests.len() - 1
+        });
+        requests[index].1.dispute = true;
     }
     for request in
         crate::cross_j::cross_jurisdiction_account_view_requests(state, &cross_jurisdiction)?
@@ -2398,7 +2398,7 @@ struct BatchReads {
     profile_accounts: BTreeSet<AccountId>,
     /// A broadcast, an abort or a clear judges every operation that waits.
     queue: bool,
-    /// Deposits that this operation queues itself.
+    /// Accounts of the settlements and deposits that this operation queues itself.
     accounts: BTreeSet<[u8; 32]>,
     /// Peers whose signed Account a deposit needs.
     funded_accounts: BTreeSet<[u8; 32]>,
@@ -2422,6 +2422,10 @@ fn collect_account_view_txs(
         crate::LocalEntityTx::Financial(tx) => {
             if let LocalEntityFinancialTx::QuoteBackedR2c(deposit) = tx {
                 batch_reads.funded_accounts.insert(deposit.counterparty);
+            }
+            if let LocalEntityFinancialTx::SettleExecute(settle) = tx {
+                let peer = account_id(&settle.counterparty_entity_id)?;
+                batch_reads.accounts.insert(*peer.as_bytes());
             }
             financial.push(tx.clone());
         }
@@ -4685,11 +4689,12 @@ fn apply_resident_entity_round_core_attempt(
     continuations.sort_by(|left, right| left.0.cmp(&right.0));
     // One peer that still owes its signature must not block the next one.
     for (counterparty, continuation) in &continuations {
-        let probe = crate::local_financial::continuation_probe(
+        let txs = crate::local_financial::continuation_txs(
             counterparty,
+            continuation,
             &request.expected_proposer_signer_id,
         )?;
-        let views = frame_views(accounts, &kernel, &[probe], context)?;
+        let views = frame_views(accounts, &kernel, &txs, context)?;
         let queued_transition = queues_settlement(&kernel.proposal_work, counterparty);
         match crate::local_financial::select_continuation(
             &kernel.state,
@@ -4697,7 +4702,7 @@ fn apply_resident_entity_round_core_attempt(
             continuation,
             &views,
             queued_transition,
-            &request.expected_proposer_signer_id,
+            &txs,
         )? {
             crate::local_financial::ContinuationDisposition::Wait => continue,
             crate::local_financial::ContinuationDisposition::Discard(reason) => {
@@ -4711,8 +4716,7 @@ fn apply_resident_entity_round_core_attempt(
                     message: format!("Settlement continuation cleared: {reason}"),
                 });
             }
-            crate::local_financial::ContinuationDisposition::Execute(txs) => {
-                let views = frame_views(accounts, &kernel, &txs, context)?;
+            crate::local_financial::ContinuationDisposition::Execute => {
                 let attempt = apply_entity_transitions(
                     kernel.state.clone(),
                     kernel.paybook_changes.clone(),

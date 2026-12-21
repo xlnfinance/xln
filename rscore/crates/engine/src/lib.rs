@@ -58,6 +58,7 @@ pub use consensus::replica::{
 pub use consensus::signing::{
     CertifiedBoardAuthority, SigningIdentity, verify_ack_hanko_with_authority,
     verify_dispute_hanko_with_authority, verify_frame_hanko, verify_frame_hanko_with_authority,
+    verify_hanko_with_boards,
 };
 pub use crypto::{
     EcdsaRecoveryProfileSnapshot, address_of_private_key, derive_signer_address, derive_signer_key,
@@ -132,8 +133,9 @@ pub use tx::handlers::settlement::{
     PreparedSettlementExecution, SettlementExecutionError, SettlementHankoDraft,
     attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
     can_auto_approve_settlement_ops, can_auto_approve_settlement_workspace,
-    prepare_settlement_execution, settlement_release_due, settlement_workspace_body_hash,
-    validate_settlement_ops, verify_settlement_workspace,
+    prepare_settlement_execution, settlement_release_due, settlement_side_has_signed,
+    settlement_workspace_body_hash, validate_settlement_ops, verify_settlement_workspace,
+    verify_stored_settlement_workspace,
 };
 pub use tx::{ACCOUNT_TX_TYPES, AccountTx, DeliveryMode, LendingTermId, RebalanceRefundReason};
 pub use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};

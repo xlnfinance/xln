@@ -425,7 +425,6 @@ fn dispute_start(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Entit
         &[
             "crossJurisdictionRouteId",
             "starterInitialArguments",
-            "starterCounterArguments",
             "description",
         ],
         KIND,
@@ -448,12 +447,6 @@ fn dispute_start(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Entit
             "starterInitialArguments",
             KIND,
             "STARTER_INITIAL_ARGUMENTS",
-        )?,
-        starter_counter_arguments: optional_string(
-            data,
-            "starterCounterArguments",
-            KIND,
-            "STARTER_COUNTER_ARGUMENTS",
         )?,
     }))
 }

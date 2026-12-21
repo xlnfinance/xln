@@ -41,6 +41,7 @@ import {
   createSettlementWorkspaceHash,
   hasPendingSettlementTransition,
   nonexecutorMayRelease,
+  settlementSideHasSigned,
 } from '../../../../account/tx/handlers/settlement/transition';
 import {
   createSettlementDeltaValue,
@@ -111,7 +112,7 @@ export const buildSettlementHankoDraft = (
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko;
   const releasesSettlement = nonexecutorMayRelease(workspace, iAmLeft);
-  if (existingPostHanko && (!releasesSettlement || (iAmLeft ? workspace.leftHanko : workspace.rightHanko))) {
+  if (settlementSideHasSigned(workspace, iAmLeft)) {
     throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
   }
 
@@ -371,6 +372,11 @@ export async function handleSettleApprove(
       `SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:${requestedWorkspaceHash}:${canonicalWorkspaceHash}`,
     );
   }
+  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
+  if (settlementSideHasSigned(committed.workspace, iAmLeft)) {
+    addMessage(newState, '⏭️ settle_approve skipped: this side has already signed');
+    return { newState, outputs, accountTxs };
+  }
   newState.deferredAccountProposals = ensureEntityCollectionCandidate(
     newState.deferredAccountProposals,
     value => value,
@@ -379,7 +385,7 @@ export async function handleSettleApprove(
   // hash names a workspace the peer has since replaced: approve the current one.
   newState.deferredAccountProposals.set(counterpartyEntityId, canonicalWorkspaceHash);
   settleLog.debug('approve.deferred_until_account_idle', {
-    side: getAccountPerspective(account.state, entityState.entityId).iAmLeft ? 'left' : 'right',
+    side: iAmLeft ? 'left' : 'right',
     workspaceHash: canonicalWorkspaceHash,
   });
   addMessage(newState, `⚖️ Settlement approval accepted; waiting for prior Account work`);
@@ -482,6 +488,10 @@ const prepareSettlementExecution = (
   }
   if (!postProof.leftHanko || !postProof.rightHanko) {
     throw new Error('POST_SETTLEMENT_PROOF_HANKO_MISSING');
+  }
+  // Every Hanko was decoded when it came in. Bytes that no longer decode are damage, not a retired board.
+  for (const hanko of [workspace.leftHanko, workspace.rightHanko, postProof.leftHanko, postProof.rightHanko]) {
+    if (hanko !== undefined && !/^0x(?:[0-9a-f]{2})+$/i.test(hanko)) throw new Error('SETTLEMENT_HANKO_HEX_INVALID');
   }
   return {
     diffs,

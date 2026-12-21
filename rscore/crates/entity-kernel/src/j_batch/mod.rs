@@ -32,7 +32,7 @@ pub use reserve::{
 };
 pub use schema::final_dispute as final_dispute_param;
 pub(crate) use scrub::{
-    drop_refused_ops, has_refused_sent_batch, has_refused_sent_batch_ops,
+    chain_refuses_settlement, drop_refused_ops, has_refused_sent_batch, has_refused_sent_batch_ops,
     prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,

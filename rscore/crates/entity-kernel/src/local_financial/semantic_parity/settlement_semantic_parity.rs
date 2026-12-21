@@ -306,7 +306,6 @@ fn transaction(case: &Value) -> LocalEntityFinancialTx {
             description: data.get("description").map(text),
             cross_jurisdiction_route_id: None,
             starter_initial_arguments: None,
-            starter_counter_arguments: None,
         }),
         other => panic!("unsupported settlement fixture case {other}"),
     }
@@ -470,21 +469,14 @@ fn actual_native_withdrawal_continuation_waits_for_ack_then_derives_exact_order(
     view.settlement_workspace = Some(canonical(&recorded["workspace"]));
     view.settlement_transition_pending = false;
     let mut views = BTreeMap::from([(peer.clone(), view)]);
+    let txs = continuation_txs(&peer, &continuation, "local-validator").expect("steps");
     let choose = |views: &BTreeMap<String, LocalAccountFinancialView>, queued| {
-        select_continuation(
-            &state,
-            &peer,
-            &continuation,
-            views,
-            queued,
-            "local-validator",
-        )
+        select_continuation(&state, &peer, &continuation, views, queued, &txs)
     };
-    let ContinuationDisposition::Execute(txs) =
-        choose(&views, false).expect("ready signed withdrawal")
-    else {
-        panic!("execute")
-    };
+    assert!(matches!(
+        choose(&views, false).expect("ready signed withdrawal"),
+        ContinuationDisposition::Execute
+    ));
     assert_eq!(txs.len(), 3);
     assert!(
         matches!(&txs[0].tx, crate::LocalEntityTx::Financial(LocalEntityFinancialTx::SettleExecute(tx)) if tx.disable_c2r_shortcut && tx.counterparty_entity_id == peer)
