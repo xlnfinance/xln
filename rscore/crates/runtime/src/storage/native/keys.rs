@@ -79,6 +79,8 @@ pub(crate) fn valid_path_key(key: &[u8]) -> bool {
                 _ => false,
             }
         }
+        // A corrupt key may be shorter than its owner id.
+        0x23 | 0x2d | 0x2e if key.len() < 33 => false,
         0x23 => canonical_text(&key[33..]).is_some_and(|end| 33 + end == key.len()),
         0x24 => matches!(key.len(), 66 | 70) && key.get(65).is_some_and(|field| *field != 0),
         0x26 => key.len() == 65 && key[33..45].iter().all(|byte| *byte == 0),
@@ -165,4 +167,20 @@ pub(super) fn runtime_machine_leaf_key(path_bytes: &[u8]) -> Result<Vec<u8>, Nat
     key.extend_from_slice(&prefix);
     key.extend_from_slice(path_bytes);
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_shorter_than_its_owner_id_is_invalid_for_every_tag() {
+        for tag in PATH_KEY_TAGS {
+            for length in 1..33 {
+                let mut key = vec![0; length];
+                key[0] = *tag;
+                assert!(!valid_path_key(&key), "tag={tag:#x} length={length}");
+            }
+        }
+    }
 }
