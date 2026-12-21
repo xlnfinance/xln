@@ -64,13 +64,18 @@ export async function withTowerDeadline<T>(
   }
 }
 
-// A rejected fetch (offline, DNS, refused, TLS, CORS) is transport failure,
-// never evidence about a backup. Code it here, where it is known, so the
-// classifier never reads browser- or source-supplied text. Cancellation keeps
-// its own reason.
-const fetchTower = async (url: string, init: RequestInit): Promise<Response> => {
+// A rejected fetch (offline, DNS, refused, TLS, CORS) and a body cut off halfway are
+// transport failures, never evidence about a backup. Code them here, where they are
+// known, so the classifier never reads browser- or source-supplied text. Cancellation
+// keeps its own reason.
+const fetchTower = async (
+  url: string,
+  init: RequestInit,
+): Promise<{ ok: boolean; status: number; json: () => unknown }> => {
   try {
-    return await fetch(url, init);
+    const response = await fetch(url, init);
+    const body = await response.text();
+    return { ok: response.ok, status: response.status, json: () => JSON.parse(body) };
   } catch (error) {
     if (init.signal?.aborted) throw error;
     throw new Error(`RECOVERY_TOWER_UNREACHABLE: ${error instanceof Error ? error.message : String(error)}`);
@@ -91,9 +96,10 @@ export async function fetchTowerServerInfo(towerUrl: string, pageUrl?: string, s
       headers: { accept: 'application/json' },
     });
     if (!response.ok) {
-      throw new Error(`HTTP_${response.status}`);
+      // The status is about the tower, so a 404 here must not read as "no backup".
+      throw new Error(`RECOVERY_TOWER_UNHEALTHY: HTTP_${response.status}`);
     }
-    const payload = (await response.json()) as TowerServerInfo;
+    const payload = response.json() as TowerServerInfo;
     if (!payload.ok) {
       throw new Error(`TOWER_INFO_INVALID:${normalizedUrl}`);
     }
@@ -123,7 +129,7 @@ export async function towerHasRecoveryBundle(
     if (!response.ok) {
       throw new Error(`HTTP_${response.status}`);
     }
-    const payload = requireBoundaryRecord(await response.json(), 'TOWER_DISCOVERY_PAYLOAD_INVALID');
+    const payload = requireBoundaryRecord(response.json(), 'TOWER_DISCOVERY_PAYLOAD_INVALID');
     if (typeof payload['ok'] !== 'boolean') throw rejectFailure('TOWER_DISCOVERY_OK_INVALID');
     if (!payload['ok']) {
       if (payload['error'] === 'TOWER_BUNDLE_NOT_FOUND') return false;
@@ -151,8 +157,7 @@ export async function fetchTowerRecoveryBundles(
       headers: { 'content-type': 'application/json' },
       body: safeStringify({ lookupKey }),
     });
-    if (response.status === 404) return { ok: false, message: 'HTTP_404' };
     if (!response.ok) return { ok: false, message: `HTTP_${response.status}` };
-    return { ok: true, payload: (await response.json()) as TowerRestorePayload };
+    return { ok: true, payload: response.json() as TowerRestorePayload };
   });
 }

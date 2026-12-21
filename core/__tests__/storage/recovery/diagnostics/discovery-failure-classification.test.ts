@@ -57,11 +57,58 @@ test('a tower that cannot answer its health check is an outage, not a contradict
   const { fetchTowerServerInfo } = await import('../../../../node/storage/recovery/discovery/tower-http');
   const failing = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('', { status: 503 }) });
   servers.push(failing);
-  await expect(fetchTowerServerInfo(`http://127.0.0.1:${failing.port}`)).rejects.toThrow(/^HTTP_503$/);
+  await expect(fetchTowerServerInfo(`http://127.0.0.1:${failing.port}`)).rejects.toThrow(/^RECOVERY_TOWER_UNHEALTHY: HTTP_503$/);
   const closed = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
   const url = `http://127.0.0.1:${closed.port}`;
   closed.stop(true);
   await expect(fetchTowerServerInfo(url)).rejects.toThrow(/^RECOVERY_TOWER_UNREACHABLE: /);
+});
+
+test('a restored backup keeps the warning when the tower answers its health check with 404', async () => {
+  const { requireRuntimeIdForSeed } = await import('../../../../node/storage/recovery/discovery/candidates');
+  const runtimeId = requireRuntimeIdForSeed(seed);
+  const good = {
+    version: 1, runtimeId, lookupKey: 'lookup', height: 7, createdAt: 10,
+    bundleHash: 'good', iv: 'iv', ciphertext: 'valid',
+  };
+  // serveTower knows no /api/tower/healthz, so the health check gets 404.
+  const url = serveTower({ ok: true, bundles: [good], receipt: { bundleHash: 'good', sequence: 50 } });
+  const result = await discoverRuntimeRecoveryCandidates(seed, {
+    towers: [{ url }],
+    crypto: {
+      deriveRuntimeRecoveryLookupKey: () => good.lookupKey,
+      decryptRuntimeRecoveryBundle: async () => ({
+        version: 1, kind: 'snapshot', runtimeId, runtimeHeight: 7, runtimeTimestamp: 10,
+        createdAt: 10, checkpointHash: 'checkpoint', signers: [], signature: 'fixture',
+      }),
+    },
+  });
+  expect(result.candidates).toHaveLength(1);
+  expect(result.failures.map(({ category, code }) => ({ category, code }))).toEqual([
+    { category: 'TransientRace', code: 'RECOVERY_TOWER_UNHEALTHY' },
+  ]);
+});
+
+test('a tower that drops the connection inside its answer is an outage, not a contradiction', async () => {
+  const cut = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      data(socket) {
+        socket.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"ok":');
+        socket.flush();
+        socket.end();
+      },
+    },
+  });
+  try {
+    const result = await discoverRuntimeRecoveryCandidates(seed, { towers: [{ url: `http://127.0.0.1:${cut.port}` }] });
+    expect(result.failures.map(({ category, code }) => ({ category, code }))).toEqual([
+      { category: 'TransientRace', code: 'RECOVERY_TOWER_UNREACHABLE' },
+    ]);
+  } finally {
+    cut.stop(true);
+  }
 });
 
 test('a malformed declared bundle cannot downgrade a backup to its valid prefix', async () => {
