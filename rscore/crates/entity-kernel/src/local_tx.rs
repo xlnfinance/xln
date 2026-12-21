@@ -211,6 +211,20 @@ pub fn decode_local_entity_tx(
     tx: &CanonicalEntityTx,
 ) -> Result<Option<LocalEntityTx>, EntityKernelError> {
     crate::require_entity_tx_schema(tx)?;
+    match decode_admitted(tx) {
+        // TypeScript checks the schema at ingress and judges every later value inside the frame, so
+        // its WAL may hold this command. The command alone is refused, live and in replay.
+        Err(
+            EntityKernelError::InvalidLocalEntityTx { kind, detail }
+            | EntityKernelError::RejectedEntityTx { kind, detail },
+        ) if crate::entity_tx_schema::covers(tx.kind) => Ok(Some(LocalEntityTx::Control(
+            LocalEntityControlTx::Refused { kind, detail },
+        ))),
+        decoded => decoded,
+    }
+}
+
+fn decode_admitted(tx: &CanonicalEntityTx) -> Result<Option<LocalEntityTx>, EntityKernelError> {
     if let Some(financial) = decode_local_entity_financial_tx(tx)? {
         return Ok(Some(LocalEntityTx::Financial(financial)));
     }

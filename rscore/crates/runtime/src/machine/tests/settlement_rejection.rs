@@ -135,6 +135,33 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
     let id = |byte: &str| format!("0x{}", byte.repeat(32));
     let amount = serde_json::json!({"__xlnType":"BigInt","value":"5"});
     let ops = serde_json::json!([{"type":"r2c","tokenId":1,"amount":amount}]);
+    let healthy = || {
+        input(
+            serde_json::json!([{"type":"chat","data":{"from":entity_signer_id(),"message":"healthy"}}]),
+        )
+    };
+    let run = |inputs| {
+        apply_runtime_live(
+            pending_replica(),
+            RuntimeLiveInput {
+                runtime_txs: Vec::new(),
+                entity_inputs: inputs,
+                timestamp: 200,
+            },
+            &mut CanonicalEntityInfraMaterializer::new(),
+        )
+        .expect("only the bad command is refused")
+    };
+    let entity = |replica: &RuntimeReplica| {
+        let entry = &replica.state.e_replicas[&entity_key()];
+        (entry.entity.clone(), entry.accounts_root)
+    };
+    let baseline = run(vec![healthy()]);
+    // A refused payment also leaves its attempt in the WAL, because it reads live routes.
+    let payment = serde_json::json!({"type":"htlcPayment","data":{"targetEntityId":"0xab","tokenId":1,"amount":amount,
+            "maxSenderDebit":amount,"route":["0xab"],"deliveryMode":"soon"}});
+    let mixed = run(vec![input(serde_json::json!([payment])), healthy()]);
+    assert_eq!(entity(&mixed.replica), entity(&baseline.replica));
     for tx in [
         serde_json::json!({"type":"settle_execute","data":{"counterpartyEntityId":id("ff")}}),
         // The peer's transition is still pending.
@@ -148,8 +175,26 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
         serde_json::json!({"type":"r2r","data":{"toEntityId":id("AB"),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"r2e","data":{"receivingEntity":"0x33","tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"r2c","data":{"counterpartyId":id("é"),"tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"requestCredit","data":{"counterpartyEntityId":id("ee"),"tokenId":1,"amount":amount,
+            "requestId":"credit-1111111111111111"}}),
+        serde_json::json!({"type":"proposeCancelSwap","data":{"counterpartyEntityId":id("ee"),"offerId":"offer"}}),
+        serde_json::json!({"type":"placeSwapOffer","data":{"counterpartyEntityId":id("ee"),"offerId":"offer",
+            "giveTokenId":1,"giveTokenDecimals":6,"giveAmount":amount,"wantTokenId":2,"wantTokenDecimals":18,
+            "wantAmount":amount,"maxFee":amount,"minNetReceive":amount}}),
+        serde_json::json!({"type":"resolveHtlcLock","data":{"counterpartyEntityId":id("ee"),"lockId":id("aa"),"secret":id("bb")}}),
+        serde_json::json!({"type":"setAccountCreditPolicy","data":{"counterpartyEntityId":id("ee"),"usdCreditLimitMinor":amount}}),
+        // Values past the schema: TypeScript records the command and refuses it inside the frame.
+        serde_json::json!({"type":"settle_propose","data":{"counterpartyEntityId":id("ff"),"ops":[]}}),
+        serde_json::json!({"type":"settle_approve","data":{"counterpartyEntityId":id("ff"),"workspaceHash":"0xab"}}),
+        serde_json::json!({"type":"settle_reject","data":{"counterpartyEntityId":"0xab"}}),
+        serde_json::json!({"type":"disputeStart","data":{"counterpartyEntityId":"0xab"}}),
+        serde_json::json!({"type":"setAccountCreditPolicy","data":{"counterpartyEntityId":id("ff"),
+            "usdCreditLimitMinor":{"__xlnType":"BigInt","value":"-1"}}}),
     ] {
-        assert_rejected_alone_and_replayed(input(serde_json::json!([tx])));
+        let bad = input(serde_json::json!([tx]));
+        let mixed = run(vec![bad.clone(), healthy()]);
+        assert_eq!(entity(&mixed.replica), entity(&baseline.replica), "{tx}");
+        assert_rejected_alone_and_replayed(bad);
     }
 }
 

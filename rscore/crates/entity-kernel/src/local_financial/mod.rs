@@ -298,15 +298,17 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
             )?,
             LocalEntityFinancialTx::SetAccountCreditPolicy { counterparty, data } => {
                 if !state.known_accounts.contains(&counterparty) {
-                    return Err(EntityKernelError::local(
+                    return Err(EntityKernelError::rejected(
                         "setAccountCreditPolicy",
-                        "ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING",
+                        format!("ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING:{counterparty}"),
                     ));
                 }
                 let max_fee_bps = state
                     .credit
                     .configure(&counterparty, &data, state.timestamp, usd_anchors)
-                    .map_err(|detail| EntityKernelError::local("setAccountCreditPolicy", detail))?;
+                    .map_err(|detail| {
+                        EntityKernelError::rejected("setAccountCreditPolicy", detail)
+                    })?;
                 recheck_auto_rebalance(
                     state,
                     &counterparty,

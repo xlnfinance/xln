@@ -376,18 +376,6 @@ pub(crate) fn decode_reserve_tx(
     }
 }
 
-/// Only a refusal of the sender's own fields survives decoding; any other fault still stops it.
-fn keep_refusal(
-    decoded: Result<LocalEntityControlTx, EntityKernelError>,
-) -> Result<Option<LocalEntityControlTx>, EntityKernelError> {
-    match decoded {
-        Err(EntityKernelError::RejectedEntityTx { kind, detail }) => {
-            Ok(Some(LocalEntityControlTx::Refused { kind, detail }))
-        }
-        decoded => decoded.map(Some),
-    }
-}
-
 fn optional_bool(
     entries: &[(String, CanonicalValue)],
     name: &str,
@@ -480,7 +468,7 @@ pub fn decode_local_entity_control_tx(
             message: string(entries, "message", "chatMessage")?,
         })),
         EntityTxKind::ProfileUpdate => decode_profile(tx).map(Some),
-        EntityTxKind::E2r => keep_refusal(decode_e2r(entries)),
+        EntityTxKind::E2r => decode_e2r(entries).map(Some),
         EntityTxKind::R2r | EntityTxKind::R2e | EntityTxKind::R2c => {
             let decoded = decode_reserve_tx(entries, tx.kind);
             // A quoted fee needs the live Account shadow, which only the financial path reads.
@@ -488,7 +476,7 @@ pub fn decode_local_entity_control_tx(
             if decoded.is_ok() && field(entries, "rebalanceQuoteId").is_some() {
                 return Err(invalid(kind, "REBALANCE_QUOTE_REQUIRES_ACCOUNT_PATH"));
             }
-            keep_refusal(decoded)
+            decoded.map(Some)
         }
         EntityTxKind::JBroadcast => Ok(Some(LocalEntityControlTx::JBroadcast {
             fee_overrides: fee_overrides(entries, "j_broadcast")?,
@@ -3089,7 +3077,7 @@ mod tests {
         ] {
             assert!(matches!(
                 decoded(&wrong),
-                Ok(Some(LocalEntityControlTx::Refused { kind: "e2r", .. }))
+                Err(EntityKernelError::RejectedEntityTx { kind: "e2r", .. })
             ));
         }
     }

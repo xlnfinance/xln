@@ -34,6 +34,10 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "r2c",
         "counterpartyId:string tokenId:tokenId amount:bigint receivingEntityId?:string rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
     ),
+    (
+        "htlcPayment",
+        "targetEntityId:string tokenId:integer amount:positive maxSenderDebit:positive route:stringArray deliveryMode:string description?:string startedAtMs?:integer hashlock?:string",
+    ),
     ("r2r", "toEntityId:string tokenId:tokenId amount:bigint"),
     (
         "r2e",
@@ -237,6 +241,7 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
     match (field.kind, value) {
         ("string", V::String(text)) => !text.is_empty() && literal(text),
         ("bigint", V::BigInt(amount)) => amount.bits() <= 256,
+        ("positive", V::BigInt(amount)) => amount.sign() == num_bigint::Sign::Plus,
         ("nullableBigint", V::Null) => true,
         ("nullableBigint", V::BigInt(amount)) => amount.bits() <= 256,
         ("tokenId", V::Number(id)) => id.as_str().parse::<u16>().is_ok(),
@@ -252,11 +257,18 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
     }
 }
 
+fn table() -> &'static BTreeMap<&'static str, Vec<Field>> {
+    static TABLE: OnceLock<BTreeMap<&'static str, Vec<Field>>> = OnceLock::new();
+    TABLE.get_or_init(|| SCHEMAS.iter().map(|(k, row)| (*k, parse(row))).collect())
+}
+
+pub(crate) fn covers(kind: EntityTxKind) -> bool {
+    table().contains_key(kind.as_str())
+}
+
 /// Kinds outside the table have their own exact decoders.
 pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKernelError> {
-    static TABLE: OnceLock<BTreeMap<&'static str, Vec<Field>>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| SCHEMAS.iter().map(|(k, row)| (*k, parse(row))).collect());
-    let Some(schema) = table.get(tx.kind.as_str()) else {
+    let Some(schema) = table().get(tx.kind.as_str()) else {
         return Ok(());
     };
     let refuse = |name: &str| EntityKernelError::local(tx.kind.as_str(), format!("{name}:SCHEMA"));
@@ -274,6 +286,13 @@ pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKern
         .find(|field| !field.optional && !data.iter().any(|(name, _)| name == field.name))
     {
         return Err(refuse(missing.name));
+    }
+    if tx.kind == EntityTxKind::DirectPayment {
+        let value = |key| data.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+        let trusted = matches!(value("deliveryMode"), Some(CanonicalValue::String(mode)) if mode == "trusted");
+        if trusted != value("trustedGatewayEntityId").is_some() {
+            return Err(refuse("trustedGatewayEntityId"));
+        }
     }
     // TypeScript does not check the route inside `crossPullClose` here either.
     match data.iter().find(|(name, _)| name == "route") {
