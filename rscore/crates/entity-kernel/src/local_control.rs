@@ -3475,8 +3475,9 @@ mod tests {
             ..JBatchState::default()
         });
         let mut send = |peer: usize| {
+            // Entity 0 is refused before any room check, so peers start at 1.
             let tx = LocalEntityControlTx::R2r {
-                receiving_entity: word(peer),
+                receiving_entity: word(peer + 1),
                 token_id: 1,
                 amount: U256::one(),
             };
