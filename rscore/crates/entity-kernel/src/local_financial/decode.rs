@@ -1011,22 +1011,21 @@ fn quote_backed_r2c(
         ],
         KIND,
     )?;
-    let token_id = token(field(data, "tokenId", KIND)?, KIND)?;
-    let amount = bigint(field(data, "amount", KIND)?, KIND, "AMOUNT")?;
-    if amount <= BigInt::from(0) {
-        return Err(invalid(KIND, "AMOUNT"));
-    }
+    // Fields that no deposit can hold stay on the plain path, which refuses the transaction.
+    let Ok(crate::LocalEntityControlTx::R2c {
+        receiving_entity,
+        counterparty,
+        amount,
+        ..
+    }) = crate::local_control::decode_reserve_tx(data, tx.kind)
+    else {
+        return Ok(None);
+    };
     Ok(Some(LocalEntityFinancialTx::QuoteBackedR2c(
         QuoteBackedR2cEntityTx {
-            counterparty_entity_id: entity_id(
-                field(data, "counterpartyId", KIND)?,
-                KIND,
-                "COUNTERPARTY_ENTITY_ID",
-            )?,
-            receiving_entity_id: optional_field(data, "receivingEntityId")
-                .map(|value| entity_id(value, KIND, "RECEIVING_ENTITY_ID"))
-                .transpose()?,
-            token_id,
+            counterparty,
+            receiving_entity,
+            token_id: token(field(data, "tokenId", KIND)?, KIND)?,
             amount,
             rebalance_quote_id: u64_number(
                 field(data, "rebalanceQuoteId", KIND)?,

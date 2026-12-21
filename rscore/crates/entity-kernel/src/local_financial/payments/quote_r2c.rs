@@ -1,7 +1,6 @@
-use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
 use xln_rscore_engine::{AccountTx, DeliveryMode, TokenId};
-use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::{CanonicalValue, hex_util::encode_hex_prefixed as hex};
 
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
 
@@ -56,15 +55,6 @@ fn boolean(fields: &[(String, CanonicalValue)], name: &str) -> Result<bool, Enti
     }
 }
 
-fn word(value: &str) -> Result<[u8; 32], EntityKernelError> {
-    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
-        .ok_or_else(|| invalid("ENTITY_ID"))
-}
-
-fn u256(value: &BigInt) -> Result<U256, EntityKernelError> {
-    U256::from_dec_str(&value.to_string()).map_err(|_| invalid("AMOUNT_U256"))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     state: &mut EntityStateSlice,
@@ -74,33 +64,33 @@ pub(super) fn apply(
     events: &mut Vec<EntityFrameEvent>,
     envelope_mutations: &mut Vec<(String, AccountEnvelopeMutation)>,
 ) -> Result<(), EntityKernelError> {
+    let counterparty = hex(&tx.counterparty);
     let receiving = tx
-        .receiving_entity_id
-        .clone()
-        .unwrap_or_else(|| state.entity_id.clone());
+        .receiving_entity
+        .map_or_else(|| state.entity_id.clone(), |entity| hex(&entity));
     if receiving != state.entity_id {
         events.push(EntityFrameEvent::Status {
             message: "❌ Rebalance fee unsupported for remote reserve → account deposits".into(),
         });
         return Ok(());
     }
-    if !state.known_accounts.contains(&tx.counterparty_entity_id) {
+    if !state.known_accounts.contains(&counterparty) {
         events.push(EntityFrameEvent::Status {
             message: format!(
                 "❌ Cannot deposit collateral: no account with {}",
-                &tx.counterparty_entity_id[tx.counterparty_entity_id.len() - 4..]
+                &counterparty[62..]
             ),
         });
         return Ok(());
     }
     let view = account_views
-        .get(&tx.counterparty_entity_id)
+        .get(&counterparty)
         .ok_or_else(|| invalid("ACCOUNT_VIEW_MISSING"))?;
     let Some(quote) = view.rebalance_active_quote.as_ref() else {
         events.push(EntityFrameEvent::Status {
             message: format!(
                 "❌ Rebalance fee: no active quote for {}",
-                &tx.counterparty_entity_id[tx.counterparty_entity_id.len() - 4..]
+                &counterparty[62..]
             ),
         });
         return Ok(());
@@ -129,7 +119,7 @@ pub(super) fn apply(
     }
     if state.timestamp > quote_id.saturating_add(QUOTE_EXPIRY_MS) {
         envelope_mutations.push((
-            tx.counterparty_entity_id,
+            counterparty,
             AccountEnvelopeMutation::ClearRebalanceActiveQuote,
         ));
         events.push(EntityFrameEvent::Status {
@@ -164,7 +154,7 @@ pub(super) fn apply(
     }
     if fee_amount > BigInt::from(0) {
         account_txs.push((
-            tx.counterparty_entity_id.clone(),
+            counterparty.clone(),
             AccountTx::DirectPayment {
                 token_id: fee_token,
                 amount: fee_amount,
@@ -173,7 +163,7 @@ pub(super) fn apply(
                     "rebalance fee (quoteId: {})",
                     tx.rebalance_quote_id
                 )),
-                from_entity_id: tx.counterparty_entity_id.clone(),
+                from_entity_id: counterparty.clone(),
                 to_entity_id: state.entity_id.clone(),
                 delivery_mode: DeliveryMode::Direct,
                 trusted_gateway_entity_id: None,
@@ -181,23 +171,23 @@ pub(super) fn apply(
         ));
     }
     envelope_mutations.push((
-        tx.counterparty_entity_id.clone(),
+        counterparty.clone(),
         AccountEnvelopeMutation::ClearRebalanceActiveQuote,
     ));
     crate::local_control::queue_reserve_to_collateral(
         state,
-        word(&receiving)?,
-        word(&tx.counterparty_entity_id)?,
+        crate::local_control::fixed_hex(&receiving, "r2c", "entityId")?,
+        tx.counterparty,
         u64::from(tx.token_id.get()),
-        u256(&tx.amount)?,
+        tx.amount,
     )?;
     events.push(EntityFrameEvent::Status {
         message: format!(
             "📦 Queued R→C: {} token {} to {}↔{} (use j_broadcast to commit)",
             tx.amount,
             tx.token_id.get(),
-            &receiving[receiving.len() - 4..],
-            &tx.counterparty_entity_id[tx.counterparty_entity_id.len() - 4..]
+            &receiving[62..],
+            &counterparty[62..]
         ),
     });
     Ok(())

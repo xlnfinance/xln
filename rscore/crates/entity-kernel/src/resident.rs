@@ -1128,7 +1128,7 @@ fn local_financial_view_requests(
             }
             LocalEntityFinancialTx::QuoteBackedR2c(tx) => {
                 requested
-                    .entry(account_id(&tx.counterparty_entity_id)?)
+                    .entry(AccountId::from_bytes(tx.counterparty))
                     .or_default()
                     .token_ids
                     .insert(tx.token_id);
@@ -1186,6 +1186,9 @@ fn local_financial_view_requests(
             _ => {}
         }
     }
+    // A user may name an Account nobody opened. Its handler answers that one
+    // transaction; asking the engine for the missing row would stop the Runtime.
+    requested.retain(|account, _| state.known_accounts.contains(&account_text(*account)));
     for commit in commits {
         for transition in &commit.transitions {
             // A committed cancel authorizes the source Hub to remove this

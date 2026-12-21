@@ -71,9 +71,10 @@ pub(super) fn apply_direct_payment(
     }
     let next_hop = tx.route[1].clone();
     if !state.known_accounts.contains(&next_hop) {
-        return Err(EntityKernelError::AccountMissing {
-            account_id: next_hop,
-        });
+        return Err(EntityKernelError::local(
+            "directPayment",
+            "NEXT_HOP_ACCOUNT_MISSING",
+        ));
     }
     let view = account_views
         .get(&next_hop)

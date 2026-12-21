@@ -19,6 +19,39 @@ pub const MAKER: &str = "0x22222222222222222222222222222222222222222222222222222
 pub const TAKER: &str = "0x3333333333333333333333333333333333333333333333333333333333333333";
 pub const NEXT: &str = "0x4444444444444444444444444444444444444444444444444444444444444444";
 
+/// A TypeScript fixture value, with its tagged BigInts.
+pub fn canonical(value: &serde_json::Value) -> CanonicalValue {
+    match value {
+        serde_json::Value::Null => CanonicalValue::Null,
+        serde_json::Value::Bool(value) => CanonicalValue::Bool(*value),
+        serde_json::Value::String(value) => CanonicalValue::String(value.clone()),
+        serde_json::Value::Number(value) => CanonicalValue::Number(
+            CanonicalNumber::try_from_u64(value.as_u64().expect("fixture unsigned integer"))
+                .expect("fixture safe integer"),
+        ),
+        serde_json::Value::Array(values) => {
+            CanonicalValue::Array(values.iter().map(canonical).collect())
+        }
+        serde_json::Value::Object(fields)
+            if fields.get("__xlnType") == Some(&serde_json::json!("BigInt")) =>
+        {
+            CanonicalValue::BigInt(
+                fields["value"]
+                    .as_str()
+                    .expect("BigInt text")
+                    .parse::<BigInt>()
+                    .expect("BigInt"),
+            )
+        }
+        serde_json::Value::Object(fields) => CanonicalValue::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), canonical(value)))
+                .collect(),
+        ),
+    }
+}
+
 pub fn entity_state(timestamp: u64) -> EntityStateSlice {
     let number = |value: u64| {
         CanonicalValue::Number(CanonicalNumber::try_from_u64(value).expect("safe fixture number"))

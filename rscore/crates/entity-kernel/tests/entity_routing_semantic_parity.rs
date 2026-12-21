@@ -4,16 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
-use support::{HUB, digest_bytes, entity_state};
+use support::{HUB, canonical, digest_bytes, entity_state};
 use xln_rscore_engine::{EntityId, JEventMetadata, JurisdictionEvent, ReserveUpdatedEvent};
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, ConsensusMode, CrossJurisdictionRuntimeOutput, EntityConsensusConfig,
     EntityConsensusSection, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
     EntityLeaderState, EntityStateSlice, EntityTxKind, FinalizedJEventBatch, JReserveUpdate,
-    LocalEntityControlTx, LocalEntityOutput, LocalEntityOutputTx, apply_finalized_j_event_batches,
-    apply_local_entity_control_tx, authorize_runtime_output, compute_entity_consensus_root,
-    compute_entity_owned_sections, decode_local_entity_control_tx,
-    project_entity_consensus_sections,
+    LocalEntityControlTx, LocalEntityOutput, LocalEntityOutputTx, LocalEntityTx,
+    apply_finalized_j_event_batches, apply_local_entity_control_tx, authorize_runtime_output,
+    compute_entity_consensus_root, compute_entity_owned_sections, decode_local_entity_control_tx,
+    decode_local_entity_tx, project_entity_consensus_sections,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -195,6 +195,44 @@ fn reserve_and_j_batch_control_reducers_match_typescript_roots_events_effects_an
             reason: Some("fixture".into()),
         },
     );
+}
+
+#[test]
+fn a_refused_transfer_decodes_and_is_rejected_alone_with_the_typescript_reason() {
+    let fixture = fixture();
+    let refusals = fixture["refusals"].as_array().expect("refusals");
+    assert!(!refusals.is_empty());
+    for refusal in refusals {
+        let kind =
+            EntityTxKind::parse(refusal["tx"]["type"].as_str().expect("type")).expect("kind");
+        let tx = CanonicalEntityTx::from_frame_projection(kind, canonical(&refusal["tx"]["data"]))
+            .expect("canonical tx");
+        // A Runtime input that TypeScript recorded has to replay, so decoding never fails here.
+        let Some(LocalEntityTx::Control(control)) = decode_local_entity_tx(&tx).expect("decode")
+        else {
+            panic!("refusals are control transactions: {refusal}");
+        };
+        let mut state = entity_state(2_000);
+        state.reserves.insert(1, BigInt::from(100));
+        let before = state.clone();
+        let mut events = Vec::new();
+        let result = apply_local_entity_control_tx(
+            &mut state,
+            control,
+            &mut events,
+            &authority(),
+            0,
+            &BTreeMap::new(),
+        );
+        assert!(
+            matches!(&result, Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                if Some(detail.as_str()) == refusal["reason"].as_str()),
+            "{refusal}: {:?}",
+            result.err()
+        );
+        assert_eq!(state, before);
+        assert!(events.is_empty());
+    }
 }
 
 fn nested_abort(reason: &str) -> CanonicalEntityTx {

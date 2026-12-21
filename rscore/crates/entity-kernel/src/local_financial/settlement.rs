@@ -3,6 +3,7 @@ mod continuation;
 pub(crate) use continuation::{ContinuationDisposition, continuation_probe, select_continuation};
 use ethabi::ethereum_types::U256;
 use xln_rscore_engine::{AccountTx, settlement_workspace_body_hash, validate_settlement_ops};
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::j_batch::{CollateralToReserve, Settlement, SettlementDiff};
@@ -13,8 +14,14 @@ use super::types::{
     SettleRejectEntityTx, SettleUpdateEntityTx,
 };
 
+/// Corrupt committed evidence: the Runtime stops.
 fn invalid(kind: &'static str, detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::local(kind, detail.into())
+}
+
+/// A user's wrong or late request: only this transaction is dropped.
+fn refused(kind: &'static str, detail: impl Into<String>) -> EntityKernelError {
+    EntityKernelError::rejected(kind, detail)
 }
 
 fn view<'a>(
@@ -110,108 +117,70 @@ fn number(
         .ok_or_else(|| invalid(kind, detail))
 }
 
-fn canonical_entity(value: &CanonicalValue, kind: &'static str) -> Result<(), EntityKernelError> {
-    let value = string(value, kind, "CONTINUATION_ENTITY_INVALID")?;
-    let valid = value.strip_prefix("0x").is_some_and(|payload| {
-        payload.len() == 64
-            && payload.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && value == value.to_lowercase()
-    });
-    if valid {
-        Ok(())
-    } else {
-        Err(invalid(kind, "CONTINUATION_ENTITY_INVALID"))
-    }
-}
-
+/// The proposer's own continuation. It is read before any state changes, so a wrong one rejects
+/// this transaction; the reasons are the TypeScript ones (`assertSettlementContinuation`).
 fn validate_continuation(value: &CanonicalValue) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
-    let fields = object(value, KIND, "CONTINUATION_OBJECT")?;
-    if fields.len() != 2
-        || field(fields, "actions").is_none()
-        || field(fields, "broadcast").is_none()
-    {
-        return Err(invalid(KIND, "CONTINUATION_FIELDS"));
-    }
-    let CanonicalValue::Array(actions) = required(fields, "actions", KIND)? else {
-        return Err(invalid(KIND, "CONTINUATION_ACTIONS"));
+    let refuse = |detail: String| {
+        EntityKernelError::rejected(KIND, format!("SETTLEMENT_CONTINUATION_{detail}"))
+    };
+    let CanonicalValue::Object(fields) = value else {
+        return Err(refuse("FIELDS_INVALID".into()));
+    };
+    let Some(CanonicalValue::Array(actions)) = field(fields, "actions") else {
+        return Err(refuse("ACTIONS_INVALID".into()));
     };
     if actions.len() > 1 {
-        return Err(invalid(KIND, "CONTINUATION_ACTION_LIMIT_EXCEEDED"));
+        return Err(refuse(format!("ACTION_LIMIT_EXCEEDED:{}", actions.len())));
     }
-    boolean(
-        required(fields, "broadcast", KIND)?,
-        KIND,
-        "CONTINUATION_BROADCAST",
-    )?;
-    for action in actions {
-        let action = object(action, KIND, "CONTINUATION_ACTION_OBJECT")?;
-        let action_type = string(
-            required(action, "type", KIND)?,
-            KIND,
-            "CONTINUATION_ACTION_TYPE",
-        )?;
-        let expected = match action_type {
-            "r2r" => &["type", "toEntityId", "tokenId", "amount"][..],
-            "r2e" => &["type", "receivingEntity", "tokenId", "amount"][..],
-            "r2c" => {
-                let valid = action.iter().all(|(key, _)| {
-                    matches!(
-                        key.as_str(),
-                        "type" | "counterpartyId" | "receivingEntityId" | "tokenId" | "amount"
-                    )
-                }) && field(action, "counterpartyId").is_some()
-                    && field(action, "tokenId").is_some()
-                    && field(action, "amount").is_some();
-                if !valid {
-                    return Err(invalid(KIND, "CONTINUATION_ACTION_FIELDS"));
-                }
-                canonical_entity(required(action, "counterpartyId", KIND)?, KIND)?;
-                if let Some(receiving) = field(action, "receivingEntityId") {
-                    canonical_entity(receiving, KIND)?;
-                }
-                &[][..]
-            }
-            _ => return Err(invalid(KIND, "CONTINUATION_ACTION_TYPE")),
+    if !matches!(field(fields, "broadcast"), Some(CanonicalValue::Bool(_))) {
+        return Err(refuse("BROADCAST_INVALID".into()));
+    }
+    if fields.len() != 2 {
+        return Err(refuse("FIELDS_INVALID".into()));
+    }
+    for (index, action) in actions.iter().enumerate() {
+        let refuse = |reason: &str| refuse(format!("{reason}:{index}"));
+        let CanonicalValue::Object(action) = action else {
+            return Err(refuse("ACTION_INVALID"));
         };
-        if !expected.is_empty()
-            && (action.len() != expected.len()
-                || expected.iter().any(|name| field(action, name).is_none()))
+        let (recipient, optional) = match field(action, "type") {
+            Some(CanonicalValue::String(kind)) => match kind.as_str() {
+                "r2r" => ("toEntityId", None),
+                "r2e" => ("receivingEntity", None),
+                "r2c" => ("counterpartyId", Some("receivingEntityId")),
+                _ => return Err(refuse("ACTION_INVALID")),
+            },
+            _ => return Err(refuse("ACTION_INVALID")),
+        };
+        if action.iter().any(|(key, _)| {
+            key != recipient
+                && Some(key.as_str()) != optional
+                && !matches!(key.as_str(), "type" | "tokenId" | "amount")
+        }) {
+            return Err(refuse("ACTION_INVALID"));
+        }
+        let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
+        if !token.is_some_and(|token| u32::try_from(token).is_ok()) {
+            return Err(refuse("TOKEN_INVALID"));
+        }
+        if !matches!(field(action, "amount"), Some(CanonicalValue::BigInt(amount)) if amount > &0.into())
         {
-            return Err(invalid(KIND, "CONTINUATION_ACTION_FIELDS"));
+            return Err(refuse("AMOUNT_INVALID"));
         }
-        match action_type {
-            "r2r" => {
-                let to = required(action, "toEntityId", KIND)?;
-                canonical_entity(to, KIND)?;
-                // The Depository refuses Entity 0, so a signed continuation must not hold it.
-                if string(to, KIND, "CONTINUATION_ENTITY_INVALID")?
-                    .bytes()
-                    .skip(2)
-                    .all(|byte| byte == b'0')
-                {
-                    // A user proposal, not a broken invariant: reject it, never halt.
-                    return Err(EntityKernelError::rejected(
-                        KIND,
-                        "CONTINUATION_ENTITY_ZERO",
-                    ));
-                }
-            }
-            "r2e" => canonical_entity(required(action, "receivingEntity", KIND)?, KIND)?,
-            "r2c" => {}
-            _ => unreachable!(),
-        }
-        let token = number(
-            required(action, "tokenId", KIND)?,
-            KIND,
-            "CONTINUATION_TOKEN_INVALID",
-        )?;
-        if u32::try_from(token).is_err() {
-            return Err(invalid(KIND, "CONTINUATION_TOKEN_INVALID"));
-        }
-        match required(action, "amount", KIND)? {
-            CanonicalValue::BigInt(amount) if amount > &0.into() => {}
-            _ => return Err(invalid(KIND, "CONTINUATION_AMOUNT_INVALID")),
+        let entity = |value: &CanonicalValue| match value {
+            CanonicalValue::String(id) => decode_canonical_hex_array::<32>(id),
+            _ => None,
+        };
+        // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
+        let recipient_holds = field(action, recipient)
+            .and_then(entity)
+            .is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
+        let optional_holds = optional
+            .and_then(|name| field(action, name))
+            .is_none_or(|value| entity(value).is_some());
+        if !recipient_holds || !optional_holds {
+            return Err(refuse("ENTITY_INVALID"));
         }
     }
     Ok(())
@@ -223,7 +192,7 @@ fn local_is_left(state: &EntityStateSlice, peer: &str) -> bool {
 
 fn pending(view: &LocalAccountFinancialView, kind: &'static str) -> Result<(), EntityKernelError> {
     if view.settlement_transition_pending {
-        Err(invalid(kind, "SETTLEMENT_TRANSITION_ALREADY_PENDING"))
+        Err(refused(kind, "SETTLEMENT_TRANSITION_ALREADY_PENDING"))
     } else {
         Ok(())
     }
@@ -361,7 +330,7 @@ pub(super) fn apply_propose(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(invalid(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
     if let Some(fields) = workspace_fields(account, KIND)? {
@@ -375,12 +344,12 @@ pub(super) fn apply_propose(
     }
     pending(account, KIND)?;
     let proposer_is_left = local_is_left(state, &tx.counterparty_entity_id);
-    validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| invalid(KIND, detail))?;
+    validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
     let executor_is_left = tx.executor_is_left.unwrap_or(proposer_is_left);
     if let Some(continuation) = tx.continuation.as_ref() {
         validate_continuation(continuation)?;
         if executor_is_left != proposer_is_left {
-            return Err(invalid(
+            return Err(refused(
                 KIND,
                 "SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR",
             ));
@@ -419,7 +388,7 @@ pub(super) fn apply_propose(
             .settlement_continuations
             .get_or_insert_with(EntityCanonicalCollection::empty);
         if continuations.get(&tx.counterparty_entity_id).is_some() {
-            return Err(invalid(KIND, "SETTLEMENT_CONTINUATION_ALREADY_PENDING"));
+            return Err(refused(KIND, "SETTLEMENT_CONTINUATION_ALREADY_PENDING"));
         }
         continuations.insert(tx.counterparty_entity_id.clone(), value)?;
     }
@@ -456,20 +425,20 @@ pub(super) fn apply_update(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_update";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(invalid(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
     pending(account, KIND)?;
     let fields =
-        workspace_fields(account, KIND)?.ok_or_else(|| invalid(KIND, "WORKSPACE_MISSING"))?;
+        workspace_fields(account, KIND)?.ok_or_else(|| refused(KIND, "WORKSPACE_MISSING"))?;
     if !is_unsigned_workspace(fields) {
-        return Err(invalid(
+        return Err(refused(
             KIND,
             "SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN",
         ));
     }
     let proposer_is_left = local_is_left(state, &tx.counterparty_entity_id);
-    validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| invalid(KIND, detail))?;
+    validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
     let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?
         .checked_add(1)
         .ok_or_else(|| invalid(KIND, "REVISION_OVERFLOW"))?;
@@ -522,12 +491,12 @@ pub(super) fn apply_approve(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_approve";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(invalid(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
     pending(account, KIND)?;
     let fields =
-        workspace_fields(account, KIND)?.ok_or_else(|| invalid(KIND, "WORKSPACE_MISSING"))?;
+        workspace_fields(account, KIND)?.ok_or_else(|| refused(KIND, "WORKSPACE_MISSING"))?;
     if string(required(fields, "status", KIND)?, KIND, "WORKSPACE_STATUS")? == "submitted" {
         events.push(EntityFrameEvent::Status {
             message: "⏭️ settle_execute skipped: workspace already submitted".into(),
@@ -540,7 +509,7 @@ pub(super) fn apply_approve(
         "WORKSPACE_HASH",
     )?;
     if canonical_hash != tx.workspace_hash {
-        return Err(invalid(
+        return Err(refused(
             KIND,
             format!(
                 "SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:{}:{}",
@@ -572,7 +541,7 @@ pub(super) fn apply_reject(
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_reject";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
-        return Err(invalid(KIND, "ACCOUNT_MISSING"));
+        return Err(refused(KIND, "ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
     let Some(fields) = workspace_fields(account, KIND)? else {
@@ -588,7 +557,7 @@ pub(super) fn apply_reject(
     .iter()
     .any(|name| field(fields, name).is_some())
     {
-        return Err(invalid(KIND, "SETTLEMENT_REJECT_SIGNED_FORBIDDEN"));
+        return Err(refused(KIND, "SETTLEMENT_REJECT_SIGNED_FORBIDDEN"));
     }
     let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?;
     let workspace_hash = string(
@@ -619,8 +588,7 @@ pub(super) fn apply_reject(
 }
 
 fn entity_word(value: &str, kind: &'static str) -> Result<[u8; 32], EntityKernelError> {
-    xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(value)
-        .ok_or_else(|| invalid(kind, "ENTITY_ID_INVALID"))
+    decode_hex_array_ascii::<32>(value).ok_or_else(|| invalid(kind, "ENTITY_ID_INVALID"))
 }
 
 fn positive_u256(
@@ -808,12 +776,7 @@ pub(super) fn apply_execute(
     // A signed user execute may race the hub scheduler after both observed
     // ready_to_submit. Reject before touching the batch or signed workspace;
     // an ordinary duplicate request has no authority to halt the Runtime.
-    if account.settlement_transition_pending {
-        return Err(EntityKernelError::rejected(
-            KIND,
-            "SETTLEMENT_TRANSITION_ALREADY_PENDING",
-        ));
-    }
+    pending(account, KIND)?;
     let workspace_hash = string(
         required(fields, "workspaceHash", KIND)?,
         KIND,
@@ -896,26 +859,62 @@ mod committed_tests {
     }
 
     #[test]
-    fn a_continuation_cannot_hold_an_r2r_to_entity_zero() {
-        let continuation = |to: String| {
+    fn a_wrong_continuation_rejects_the_proposal_with_the_typescript_reason() {
+        let text = |value: &str| CanonicalValue::String(value.into());
+        let continuation = |fields: Vec<(&str, CanonicalValue)>| {
+            let mut action = vec![
+                ("tokenId", n(1)),
+                ("amount", CanonicalValue::BigInt(5.into())),
+            ];
+            for (key, value) in fields {
+                action.retain(|(name, _)| *name != key);
+                action.push((key, value));
+            }
+            let action = action
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value));
             CanonicalValue::Object(vec![
                 (
                     "actions".into(),
-                    CanonicalValue::Array(vec![CanonicalValue::Object(vec![
-                        ("type".into(), CanonicalValue::String("r2r".into())),
-                        ("toEntityId".into(), CanonicalValue::String(to)),
-                        ("tokenId".into(), n(1)),
-                        ("amount".into(), CanonicalValue::BigInt(5.into())),
-                    ])]),
+                    CanonicalValue::Array(vec![CanonicalValue::Object(action.collect())]),
                 ),
                 ("broadcast".into(), CanonicalValue::Bool(false)),
             ])
         };
-        assert!(validate_continuation(&continuation(format!("0x{}", "22".repeat(32)))).is_ok());
-        assert!(matches!(
-            validate_continuation(&continuation(format!("0x{}", "00".repeat(32)))),
-            Err(EntityKernelError::RejectedEntityTx { detail, .. }) if detail == "CONTINUATION_ENTITY_ZERO"
-        ));
+        let id = |byte: &str| text(&format!("0x{}", byte.repeat(32)));
+        for (kind, name) in [
+            ("r2r", "toEntityId"),
+            ("r2e", "receivingEntity"),
+            ("r2c", "counterpartyId"),
+        ] {
+            let with = |value| continuation(vec![("type", text(kind)), (name, value)]);
+            assert!(validate_continuation(&with(id("22"))).is_ok());
+            for wrong in [id("AB"), id("é"), text("0x22"), n(1)] {
+                assert!(matches!(
+                    validate_continuation(&with(wrong)),
+                    Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                        if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
+                ));
+            }
+        }
+        for (field, value, reason) in [
+            ("toEntityId", id("00"), "ENTITY_INVALID:0"),
+            ("tokenId", text("1"), "TOKEN_INVALID:0"),
+            (
+                "amount",
+                CanonicalValue::BigInt(0.into()),
+                "AMOUNT_INVALID:0",
+            ),
+            ("extra", n(1), "ACTION_INVALID:0"),
+        ] {
+            let mut fields = vec![("type", text("r2r")), ("toEntityId", id("22"))];
+            fields.push((field, value));
+            assert!(matches!(
+                validate_continuation(&continuation(fields)),
+                Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                    if detail == format!("SETTLEMENT_CONTINUATION_{reason}")
+            ));
+        }
     }
 
     fn financial_view(workspace: CanonicalValue) -> LocalAccountFinancialView {

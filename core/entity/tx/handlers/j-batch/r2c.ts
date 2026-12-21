@@ -19,6 +19,7 @@
 import type { EntityState, EntityInput } from '../../../types';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { isValidEntityId } from '../../../../protocol/identity';
 import { QUOTE_EXPIRY_MS } from '../../../../types/finance/rebalance';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -28,6 +29,7 @@ import { createStructuredLogger, formatAmount, shortId } from '../../../../suppo
 import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 
 const r2cLog = createStructuredLogger('entity.r2c');
 
@@ -117,8 +119,8 @@ const getR2CAdmissionIssue = (
   if (amount <= 0n || !Number.isSafeInteger(tokenId) || tokenId <= 0) {
     return '❌ Collateral deposit requires a positive amount and registered tokenId';
   }
-  if (!receivingEntity || receivingEntity === counterpartyId.toLowerCase()) {
-    return '❌ Collateral deposit requires two distinct non-empty entities';
+  if (receivingEntity === counterpartyId) {
+    return '❌ Collateral deposit requires two distinct entities';
   }
   return null;
 };
@@ -190,6 +192,10 @@ export async function handleR2C(
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
 
+  // No batch can encode another spelling, so the transaction is rejected before it reaches one.
+  if (!isValidEntityId(receivingEntity) || !isValidEntityId(counterpartyId)) {
+    throw new MalformedEntityFrameInputError('r2c', 'RECEIVING_ENTITY_INVALID');
+  }
   const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
   if (admissionIssue) {
     addMessage(newState, admissionIssue);

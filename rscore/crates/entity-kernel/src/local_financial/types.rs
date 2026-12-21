@@ -114,10 +114,10 @@ pub struct SetRebalancePolicyEntityTx {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuoteBackedR2cEntityTx {
-    pub counterparty_entity_id: String,
-    pub receiving_entity_id: Option<String>,
+    pub counterparty: [u8; 32],
+    pub receiving_entity: Option<[u8; 32]>,
     pub token_id: TokenId,
-    pub amount: BigInt,
+    pub amount: ethabi::ethereum_types::U256,
     pub rebalance_quote_id: u64,
     pub rebalance_fee_token_id: Option<TokenId>,
     pub rebalance_fee_amount: Option<BigInt>,

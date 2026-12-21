@@ -10,6 +10,7 @@ import { readEntityFrameEvents } from '../../../core/entity/frame-events';
 import type { EntityRuntimeContext } from '../../../core/entity/runtime-context';
 import { PersistentEntityAccountMap } from '../../../core/entity/state/persistent-account-map';
 import { initCrontab } from '../../../core/entity/scheduler';
+import { safeStringify } from '../../../core/protocol/serialization';
 import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { applyEntityFrame } from '../../../core/entity/consensus/frame/application';
 import type { EntityCandidateEffect, EntityState } from '../../../core/entity/types';
@@ -159,6 +160,45 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
   },
 ];
 
+// A refused transfer leaves no trace: both engines reject this one transaction by the same reason.
+const WRONG_ID = `0x${'AB'.repeat(32)}`;
+const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
+  { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_ZERO' },
+  { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: '0x33', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: EXTERNAL, receivingEntityId: '0x22', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  {
+    tx: { type: 'r2c', data: { counterpartyId: '0x33', tokenId: 1, amount: 5n, rebalanceQuoteId: 1 } },
+    reason: 'RECEIVING_ENTITY_INVALID',
+  },
+  {
+    tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 2n } },
+    reason: 'ERC721_AMOUNT_NOT_ONE',
+  },
+];
+
+const refusalVectors = async () => {
+  const rows = [];
+  for (const { tx, reason } of REFUSALS) {
+    const initial = state();
+    const before = computeCanonicalEntityConsensusStateHashCold(initial);
+    const { newState, skippedError } = await applyEntityTx(env, initial, tx);
+    if (skippedError !== `ENTITY_FRAME_TX_FAILED: type=${tx.type} error=${reason}`) {
+      throw new Error(`ENTITY_ROUTING_REFUSAL_EXPECTED:${tx.type}:${reason}:${skippedError ?? 'applied'}`);
+    }
+    if (computeCanonicalEntityConsensusStateHashCold(newState) !== before) {
+      throw new Error(`ENTITY_ROUTING_REFUSAL_MUTATED:${tx.type}:${reason}`);
+    }
+    rows.push({ tx, reason });
+  }
+  // The fixture is JSON: keep its tagged BigInt form on both sides of the comparison.
+  return JSON.parse(safeStringify(rows));
+};
+
 const projectEffects = (effects: readonly EntityCandidateEffect[]) => effects.map(effect => ({
   kind: effect.kind,
   ...(effect.kind === 'runtimeEvent' ? { eventName: effect.eventName, data: effect.data } : {}),
@@ -240,5 +280,6 @@ export const executeEntityRoutingSemanticVectors = async () => {
   return {
     version: 1, canonicalSource: 'TypeScript production EntityTx reducers', cases,
     selfContinuation: await selfContinuationVector(),
+    refusals: await refusalVectors(),
   };
 };

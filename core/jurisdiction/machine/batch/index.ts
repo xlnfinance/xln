@@ -721,14 +721,16 @@ export function batchAddSettlement(
   });
 }
 
-/** Why the Depository refuses this R2R; the Rust engine names the same reasons. */
-export const reserveToReserveIssue = (receivingEntity: string, amount: bigint): string | null => {
+/** Why no batch can hold this reserve spend; the Rust engine names the same reasons. */
+export const reserveSpendIssue = (receivingEntity: string, amount: bigint): string | null => {
   if (amount <= 0n) return 'TOKEN_OR_AMOUNT_INVALID';
-  if (!isValidEntityId(receivingEntity)) return 'RECEIVING_ENTITY_INVALID';
-  // Entity 0 can never spend what it receives.
-  if (BigInt(receivingEntity) === 0n) return 'RECEIVING_ENTITY_ZERO';
-  return null;
+  return isValidEntityId(receivingEntity) ? null : 'RECEIVING_ENTITY_INVALID';
 };
+
+/** The Depository also refuses an R2R to Entity 0, which can never spend what it receives. */
+export const reserveToReserveIssue = (receivingEntity: string, amount: bigint): string | null =>
+  reserveSpendIssue(receivingEntity, amount) ??
+  (BigInt(receivingEntity) === 0n ? 'RECEIVING_ENTITY_ZERO' : null);
 
 /** Depository `TypeERC721`: one NFT moves as exactly 1, in both directions. */
 const ERC721_TOKEN_TYPE = 1;
@@ -744,8 +746,6 @@ export function batchAddReserveToReserve(
   tokenId: number,
   amount: bigint,
 ): void {
-  const issue = reserveToReserveIssue(receivingEntity, amount);
-  if (issue) throw new Error(`R2R_${issue}`);
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'R2R');
   requireBatchRoom(jBatchState.batch, 'reserveToReserve');
@@ -777,8 +777,6 @@ export function batchAddExternalTokenToReserve(
   externalTokenId: bigint = 0n,
   internalTokenId: number = 0,
 ): void {
-  const issue = externalTokenToReserveIssue(tokenType, amount);
-  if (issue) throw new Error(`E2R_${issue}`);
   assertBatchNotPending(jBatchState, 'E2R');
   requireBatchRoom(jBatchState.batch, 'externalTokenToReserve');
 

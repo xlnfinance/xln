@@ -1,7 +1,9 @@
 use ethabi::{Token, ethereum_types::U256};
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_array, decode_canonical_hex_bytes, decode_hex_array_ascii,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use crate::cross_j::trim_ecmascript;
@@ -52,6 +54,12 @@ pub enum LocalEntityControlTx {
     },
     ProfileUpdate(ProfileUpdate),
     E2r(E2r),
+    /// A well-typed transfer whose own fields no batch can hold. Decoding keeps it, so a recorded
+    /// Runtime input still replays; applying it rejects this one transaction, as TypeScript does.
+    Refused {
+        kind: &'static str,
+        detail: String,
+    },
     Propose(EntityPropose),
     Vote(EntityVote),
     R2r {
@@ -298,87 +306,74 @@ const TOKEN_TYPE_ERC721: u8 = 1;
 fn decode_e2r(
     entries: &[(String, CanonicalValue)],
 ) -> Result<LocalEntityControlTx, EntityKernelError> {
+    let refuse = |detail: String| EntityKernelError::rejected("e2r", detail);
     let target_entity = optional_string(entries, "targetEntityId", "e2r")?
         .filter(|target| !target.is_empty())
         .map(|target| {
-            let canonical = trim_ecmascript(&target).to_ascii_lowercase();
-            let id = fixed_hex::<32>(&canonical, "e2r", "targetEntityId")?;
             // The contract reads a zero recipient as the sender, so it is refused.
-            if id == [0; 32] {
-                return Err(invalid("e2r", "targetEntityId:ZERO"));
-            }
-            Ok(id)
+            decode_canonical_hex_array(&trim_ecmascript(&target).to_ascii_lowercase())
+                .filter(|id| *id != [0; 32])
+                .ok_or_else(|| refuse(format!("INVALID_ENTITY_ID:{target}")))
         })
         .transpose()?;
     let contract = string(entries, "contractAddress", "e2r")?;
-    let contract_address = fixed_hex::<20>(&contract, "e2r", "contractAddress")?;
-    if contract_address.iter().all(|byte| *byte == 0) {
-        return Err(invalid("e2r", format!("INVALID_CONTRACT:{contract}")));
-    }
-    let amount = positive_u256(entries, "amount", "e2r", false)?;
-    if amount.is_zero() {
-        return Err(invalid("e2r", "AMOUNT_NOT_POSITIVE"));
-    }
-    let token_type = u8::try_from(safe_u64(entries, "tokenType", "e2r", 0)?)
-        .map_err(|_| invalid("e2r", "tokenType:UINT8"))?;
+    let contract_address = decode_hex_array_ascii(&contract)
+        .filter(|address| *address != [0; 20])
+        .ok_or_else(|| refuse(format!("INVALID_CONTRACT:{contract}")))?;
+    let amount = positive_u256(entries, "amount", "e2r", false)
+        .ok()
+        .filter(|amount| !amount.is_zero())
+        .ok_or_else(|| refuse("AMOUNT_INVALID".into()))?;
+    let token_type = safe_u64(entries, "tokenType", "e2r", 0)?;
+    let token_type =
+        u8::try_from(token_type).map_err(|_| refuse(format!("E2R_TOKEN_INVALID:{token_type}")))?;
     let internal_token_id = U256::from(safe_u64(entries, "internalTokenId", "e2r", 0)?);
     Ok(LocalEntityControlTx::E2r(E2r {
         target_entity,
         contract_text: contract,
         contract_address,
         token_type,
-        external_token_id: positive_u256(entries, "externalTokenId", "e2r", true)?,
+        external_token_id: positive_u256(entries, "externalTokenId", "e2r", true)
+            .map_err(|_| refuse("E2R_TOKEN_INVALID".into()))?,
         internal_token_id,
         amount,
     }))
 }
 
-fn decode_reserve_tx(
+pub(crate) fn decode_reserve_tx(
     entries: &[(String, CanonicalValue)],
     kind: EntityTxKind,
 ) -> Result<LocalEntityControlTx, EntityKernelError> {
     let label = kind.as_str();
+    let refuse = |detail: &str| EntityKernelError::rejected(label, detail);
+    let entity = |value: &str| {
+        decode_canonical_hex_array::<32>(value).ok_or_else(|| refuse("RECEIVING_ENTITY_INVALID"))
+    };
     let token_id = safe_u64(entries, "tokenId", label, 0)?;
-    let amount = positive_u256(entries, "amount", label, false)?;
-    if token_id == 0 || amount.is_zero() {
-        return Err(invalid(label, "TOKEN_OR_AMOUNT_INVALID"));
-    }
+    let amount = positive_u256(entries, "amount", label, false)
+        .ok()
+        .filter(|amount| token_id != 0 && !amount.is_zero())
+        .ok_or_else(|| refuse("TOKEN_OR_AMOUNT_INVALID"))?;
     match kind {
         EntityTxKind::R2r => Ok(LocalEntityControlTx::R2r {
-            receiving_entity: fixed_hex(
-                &string(entries, "toEntityId", label)?,
-                label,
-                "toEntityId",
-            )?,
+            receiving_entity: entity(&string(entries, "toEntityId", label)?)?,
             token_id,
             amount,
         }),
         EntityTxKind::R2e => Ok(LocalEntityControlTx::R2e {
-            receiving_entity: fixed_hex(
-                &string(entries, "receivingEntity", label)?,
-                label,
-                "receivingEntity",
-            )?,
+            receiving_entity: entity(&string(entries, "receivingEntity", label)?)?,
             token_id,
             amount,
         }),
         EntityTxKind::R2c => {
+            // An empty recipient means this Entity, and its spelling is normalized, as in TypeScript.
             let receiving_entity = optional_string(entries, "receivingEntityId", label)?
-                .map(|value| fixed_hex(&value, label, "receivingEntityId"))
+                .filter(|value| !value.is_empty())
+                .map(|value| entity(&trim_ecmascript(&value).to_ascii_lowercase()))
                 .transpose()?;
-            let counterparty = fixed_hex(
-                &string(entries, "counterpartyId", label)?,
-                label,
-                "counterpartyId",
-            )?;
+            let counterparty = entity(&string(entries, "counterpartyId", label)?)?;
             if receiving_entity == Some(counterparty) {
-                return Err(invalid(label, "ACCOUNT_PARTIES_INVALID"));
-            }
-            // Quote-backed fees require the exact live Account shadow, which
-            // is handled by the Account-owning financial path. Silently
-            // ignoring it would undercharge, so reject this control decoder.
-            if field(entries, "rebalanceQuoteId").is_some() {
-                return Err(invalid(label, "REBALANCE_QUOTE_REQUIRES_ACCOUNT_PATH"));
+                return Err(refuse("ACCOUNT_PARTIES_INVALID"));
             }
             Ok(LocalEntityControlTx::R2c {
                 receiving_entity,
@@ -388,6 +383,18 @@ fn decode_reserve_tx(
             })
         }
         _ => unreachable!(),
+    }
+}
+
+/// Only a refusal of the sender's own fields survives decoding; any other fault still stops it.
+fn keep_refusal(
+    decoded: Result<LocalEntityControlTx, EntityKernelError>,
+) -> Result<Option<LocalEntityControlTx>, EntityKernelError> {
+    match decoded {
+        Err(EntityKernelError::RejectedEntityTx { kind, detail }) => {
+            Ok(Some(LocalEntityControlTx::Refused { kind, detail }))
+        }
+        decoded => decoded.map(Some),
     }
 }
 
@@ -483,9 +490,15 @@ pub fn decode_local_entity_control_tx(
             message: string(entries, "message", "chatMessage")?,
         })),
         EntityTxKind::ProfileUpdate => decode_profile(tx).map(Some),
-        EntityTxKind::E2r => decode_e2r(entries).map(Some),
+        EntityTxKind::E2r => keep_refusal(decode_e2r(entries)),
         EntityTxKind::R2r | EntityTxKind::R2e | EntityTxKind::R2c => {
-            decode_reserve_tx(entries, tx.kind).map(Some)
+            let decoded = decode_reserve_tx(entries, tx.kind);
+            // A quoted fee needs the live Account shadow, which only the financial path reads.
+            // Ignoring the quote here would undercharge.
+            if decoded.is_ok() && field(entries, "rebalanceQuoteId").is_some() {
+                return Err(invalid(kind, "REBALANCE_QUOTE_REQUIRES_ACCOUNT_PATH"));
+            }
+            keep_refusal(decoded)
         }
         EntityTxKind::JBroadcast => Ok(Some(LocalEntityControlTx::JBroadcast {
             fee_overrides: fee_overrides(entries, "j_broadcast")?,
@@ -2348,6 +2361,9 @@ pub(crate) fn apply_control_with_paybook(
             }
             apply_profile(state, update)?;
         }
+        LocalEntityControlTx::Refused { kind, detail } => {
+            return Err(EntityKernelError::rejected(kind, detail));
+        }
         LocalEntityControlTx::E2r(tx) => apply_e2r(state, tx, events)?,
         LocalEntityControlTx::Propose(tx) => {
             result.approved_entity_txs = apply_propose(state, tx, authority, events)?;
@@ -3073,9 +3089,16 @@ mod tests {
         assert_eq!(credited(&recipient), [0xab; 32]);
         assert_eq!(credited(&format!(" 0x{} ", "AB".repeat(32))), [0xab; 32]);
         assert_eq!(credited(""), [0x11; 32]);
-        assert!(decoded(" ").is_err());
-        assert!(decoded("0xab").is_err());
-        assert!(decoded(&format!("0x{}", "00".repeat(32))).is_err());
+        for wrong in [
+            " ".to_string(),
+            "0xab".into(),
+            format!("0x{}", "00".repeat(32)),
+        ] {
+            assert!(matches!(
+                decoded(&wrong),
+                Ok(Some(LocalEntityControlTx::Refused { kind: "e2r", .. }))
+            ));
+        }
     }
 
     #[test]

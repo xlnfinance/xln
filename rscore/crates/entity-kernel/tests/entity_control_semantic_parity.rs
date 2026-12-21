@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
 use serde_json::{Value, json};
+use support::canonical;
 use xln_rscore_engine::{BoardActivatedEvent, EntityId, JEventMetadata, JurisdictionEvent};
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, CertifiedBoardRecord, CertifiedBoardSource, CertifiedBoardState,
@@ -18,7 +19,7 @@ use xln_rscore_entity_kernel::{
     decode_signed_entity_command, project_entity_consensus_sections,
     resolve_board_handover_authority,
 };
-use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
+use xln_rscore_protocol::CanonicalValue;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(concat!(
@@ -26,36 +27,6 @@ fn fixture() -> Value {
         "/../../fixtures/entity-control-semantics/group-b-v1.json"
     )))
     .expect("TypeScript Entity control fixture")
-}
-
-fn canonical(value: &Value) -> CanonicalValue {
-    match value {
-        Value::Null => CanonicalValue::Null,
-        Value::Bool(value) => CanonicalValue::Bool(*value),
-        Value::String(value) => CanonicalValue::String(value.clone()),
-        Value::Number(value) => CanonicalValue::Number(
-            CanonicalNumber::try_from_u64(value.as_u64().expect("fixture unsigned integer"))
-                .expect("fixture safe integer"),
-        ),
-        Value::Array(values) => CanonicalValue::Array(values.iter().map(canonical).collect()),
-        Value::Object(fields)
-            if fields.get("__xlnType") == Some(&Value::String("BigInt".into())) =>
-        {
-            CanonicalValue::BigInt(
-                fields["value"]
-                    .as_str()
-                    .expect("BigInt text")
-                    .parse::<BigInt>()
-                    .expect("BigInt"),
-            )
-        }
-        Value::Object(fields) => CanonicalValue::Object(
-            fields
-                .iter()
-                .map(|(key, value)| (key.clone(), canonical(value)))
-                .collect(),
-        ),
-    }
 }
 
 fn tagged(value: &CanonicalValue) -> Value {

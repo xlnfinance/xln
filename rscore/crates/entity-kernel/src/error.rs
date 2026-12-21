@@ -68,13 +68,6 @@ pub enum EntityKernelError {
 /// what TS rejects at mempool admission before its reducer runs.
 fn user_validation_reject(kind: &str, detail: &str) -> bool {
     match kind {
-        // These amounts come directly from the sender's unsigned proposal,
-        // before any workspace mutation; invalid money cannot halt the hub.
-        "settle_propose" | "settle_update" => {
-            detail.starts_with("SETTLEMENT_WORKSPACE_AMOUNT_INVALID:index=")
-                || detail.starts_with("SETTLEMENT_TOKEN_INVALID:workspace-op=")
-                || detail == "SETTLEMENT_WORKSPACE_OPS_EMPTY"
-        }
         "directPayment" => true,
         // TS WAL records only accepted origins. The rejected raw command is
         // still replayed from Runtime input, so absence of its individual
@@ -111,7 +104,13 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
                 || detail.starts_with("ENTITY_PROPOSAL_EPOCH_MISMATCH:")
                 || detail.starts_with("ENTITY_PROPOSAL_DUPLICATE_VOTE:")
         }
-        "e2r" | "settle_execute" => detail.starts_with("J_BATCH_LIMIT_EXCEEDED:"),
+        "e2r" => detail.starts_with("J_BATCH_LIMIT_EXCEEDED:"),
+        "settle_execute" => {
+            matches!(
+                detail,
+                "J_BATCH_SETTLEMENT_CONFLICT" | "J_BATCH_SETTLEMENT_ROW_LIMIT_EXCEEDED"
+            ) || detail.starts_with("J_BATCH_LIMIT_EXCEEDED:")
+        }
         "r2r" | "r2e" | "r2c" => {
             matches!(
                 detail,

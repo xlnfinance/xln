@@ -131,10 +131,48 @@ fn rejected_settlement_outer_command_preserves_healthy_command_and_nonce() {
 }
 
 #[test]
-fn rejected_settlement_only_command_has_no_entity_frame_and_replays() {
-    let bad = input(serde_json::json!([
-        {"type":"settle_execute","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32))}}
-    ]));
+fn a_rejected_only_command_has_no_entity_frame_and_replays() {
+    let id = |byte: &str| format!("0x{}", byte.repeat(32));
+    let amount = serde_json::json!({"__xlnType":"BigInt","value":"5"});
+    let ops = serde_json::json!([{"type":"r2c","tokenId":1,"amount":amount}]);
+    for tx in [
+        serde_json::json!({"type":"settle_execute","data":{"counterpartyEntityId":id("ff")}}),
+        // The peer's transition is still pending.
+        serde_json::json!({"type":"settle_update","data":{"counterpartyEntityId":id("ff"),"ops":ops}}),
+        serde_json::json!({"type":"settle_approve","data":{"counterpartyEntityId":id("ff"),"workspaceHash":id("aa")}}),
+        // Nobody opened this Account.
+        serde_json::json!({"type":"settle_propose","data":{"counterpartyEntityId":id("ee"),"ops":ops}}),
+        serde_json::json!({"type":"settle_approve","data":{"counterpartyEntityId":id("ee"),"workspaceHash":id("aa")}}),
+        serde_json::json!({"type":"directPayment","data":{"targetEntityId":id("ee"),"tokenId":1,"amount":amount,
+            "route":[hex32(owner_bytes()),id("ee")],"deliveryMode":"direct"}}),
+        serde_json::json!({"type":"r2r","data":{"toEntityId":id("AB"),"tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2e","data":{"receivingEntity":"0x33","tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2c","data":{"counterpartyId":id("é"),"tokenId":1,"amount":amount}}),
+    ] {
+        assert_rejected_alone_and_replayed(input(serde_json::json!([tx])));
+    }
+}
+
+#[test]
+fn a_dispute_against_an_unopened_account_is_answered_and_the_runtime_goes_on() {
+    let prepare = serde_json::json!({
+        "type":"prepareDispute","data":{"counterpartyEntityId":format!("0x{}", "ee".repeat(32))}
+    });
+    let result = apply_runtime_live(
+        pending_replica(),
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![input(serde_json::json!([prepare]))],
+            timestamp: 200,
+        },
+        &mut CanonicalEntityInfraMaterializer::new(),
+    )
+    .expect("the handler answers, the Runtime goes on");
+    let events = format!("{:?}", result.outputs.entities[0].entity_frame_events);
+    assert!(events.contains("No account with eeee"), "{events}");
+}
+
+fn assert_rejected_alone_and_replayed(bad: RuntimeEntityInput) {
     let before = pending_replica();
     let key = entity_key();
     let before_entity = before.state.e_replicas[&key].entity.clone();

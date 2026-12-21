@@ -61,7 +61,7 @@ export const validateSettlementContinuationValue = (
       ? [action['toEntityId']]
       : type === 'r2e'
         ? [action['receivingEntity']]
-        : [action['counterpartyId'], ...(action['receivingEntityId'] ? [action['receivingEntityId']] : [])];
+        : [action['counterpartyId'], ...(action['receivingEntityId'] === undefined ? [] : [action['receivingEntityId']])];
     if (ids.some((id) => typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id))) {
       throw new FinancialDataCorruptionError(`${context} action ${index} entity invalid`);
     }

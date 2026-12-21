@@ -222,6 +222,150 @@
       "txType": "j_event"
     }
   ],
+  "refusals": [
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0xéééééééééééééééééééééééééééééééé",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_ZERO",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "receivingEntity": "0x33",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "receivingEntity": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "receivingEntityId": "0x22",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "RECEIVING_ENTITY_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x33",
+          "rebalanceQuoteId": 1,
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "ERC721_AMOUNT_NOT_ONE",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "2"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 1
+        },
+        "type": "e2r"
+      }
+    }
+  ],
   "selfContinuation": {
     "committedHash": "0x682c2aca2978f34efc3200b6e613179a7fd178ec003fe07ab4e76d20fcb2701c",
     "initialSection": "0x5b4b191888bee8319f5e3dc1e9847badfa999170576f8f142dee526dd2f7530d",
