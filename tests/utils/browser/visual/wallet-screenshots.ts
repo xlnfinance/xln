@@ -164,6 +164,7 @@ export async function captureReactWalletScreens(
   await captureAccount(page, firstHub, snap);
   await captureActions(page, snap);
   await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').first().click();
+  await page.getByTestId('settings-appearance-tab').click();
   await expect(page.getByTestId('design-sample')).toBeVisible(READY);
-  await snap('settings', 'Settings', 'Canonical wallet identity and appearance controls.');
+  await snap('settings', 'Settings', 'Wallet appearance controls and live preview.');
 }
