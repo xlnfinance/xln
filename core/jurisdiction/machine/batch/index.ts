@@ -746,6 +746,8 @@ export function batchAddReserveToReserve(
   tokenId: number,
   amount: bigint,
 ): void {
+  const issue = reserveToReserveIssue(receivingEntity, amount);
+  if (issue) throw new Error(`R2R_${issue}`);
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'R2R');
   requireBatchRoom(jBatchState.batch, 'reserveToReserve');
@@ -777,6 +779,8 @@ export function batchAddExternalTokenToReserve(
   externalTokenId: bigint = 0n,
   internalTokenId: number = 0,
 ): void {
+  const issue = externalTokenToReserveIssue(tokenType, amount);
+  if (issue) throw new Error(`E2R_${issue}`);
   assertBatchNotPending(jBatchState, 'E2R');
   requireBatchRoom(jBatchState.batch, 'externalTokenToReserve');
 
@@ -808,6 +812,8 @@ export function batchAddReserveToExternal(
   tokenId: number,
   amount: bigint,
 ): void {
+  const issue = reserveSpendIssue(receivingEntity, amount);
+  if (issue) throw new Error(`R2E_${issue}`);
   assertBatchNotPending(jBatchState, 'R2E');
   requireBatchRoom(jBatchState.batch, 'reserveToExternalToken');
 
