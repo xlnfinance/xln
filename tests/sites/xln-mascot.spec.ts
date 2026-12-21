@@ -110,6 +110,11 @@ async function assertInsideViewport(page: Page, selector: string): Promise<void>
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.height);
 }
 
+async function openAppearance(page: Page) {
+  await page.getByTestId('nav-settings').locator('visible=true').first().click();
+  await page.getByTestId('settings-appearance-tab').click();
+}
+
 async function newPage(browser: Browser, width: number, height: number, theme: 'dark' | 'light') {
   const context = await browser.newContext({
     viewport: { width, height },
@@ -200,12 +205,12 @@ test.describe('xln mascot assistant', () => {
       await capture(page, testInfo, 'laptop-dark-reduced-motion-chat');
       await page.getByTestId('xln-mascot-close').click();
 
-      await page.getByTestId('nav-settings').locator('visible=true').first().click();
+      await openAppearance(page);
       await page.getByRole('checkbox', { name: 'Show xln guide', exact: true }).uncheck();
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await reloadWallet(page);
       await expect(page.getByTestId('xln-mascot-root')).toHaveCount(0);
-      await page.getByTestId('nav-settings').locator('visible=true').first().click();
+      await openAppearance(page);
       await page.getByRole('checkbox', { name: 'Show xln guide', exact: true }).check();
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await reloadWallet(page);
@@ -241,7 +246,7 @@ test.describe('xln mascot assistant', () => {
       await capture(page, testInfo, 'iphone-dark-mascot-chat-open');
       await page.getByTestId('xln-mascot-close').click();
 
-      await page.getByTestId('nav-settings').locator('visible=true').first().click();
+      await openAppearance(page);
       await page.getByRole('button', { name: 'Light', exact: true }).click();
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.emulateMedia({ colorScheme: 'light' });

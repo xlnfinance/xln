@@ -129,7 +129,8 @@ async function captureOnboardingScreens(
   await expect(hub).toBeVisible({ timeout: 20_000 });
   await hub.click({ timeout: 20_000 });
   await expect(sheet.getByText('Credit line you extend · optional', { exact: true })).toBeVisible();
-  await expect(sheet.getByTestId('open-account-credit')).toHaveValue('10000');
+  await expect(sheet.getByTestId('open-account-credit')).toHaveValue('50000');
+  await expect(sheet.getByTestId('open-multi-asset-defaults')).toBeChecked();
   await expect(sheet.getByTestId('open-auto-collateral')).not.toBeChecked();
   await sheet.getByTestId('open-auto-collateral').check();
   const soft = sheet.getByPlaceholder('Soft limit', { exact: true });
