@@ -1,6 +1,4 @@
-import * as secp256k1 from '@noble/secp256k1';
-import { keccak256 } from 'ethers';
-import { signDigest } from '../../../../account/crypto';
+import { recoverAddressFromDigestSignature, signDigest } from '../../../../account/crypto';
 import {
   hashHelloMessage,
   hashRuntimeWsFrame,
@@ -10,23 +8,20 @@ import {
   type RuntimeWsMessage,
 } from '../ws-protocol';
 
+/**
+ * Admits exactly the signatures Rust `verify_peer_signature` admits: an optional
+ * 0x, exactly 65 bytes of hex, recovery byte 0/1/27/28. The digest is already
+ * canonical, so it is not prehashed again.
+ */
 const recoverHelloAddress = (digestHex: string, signatureHex: string): string => {
-  const sig = signatureHex.replace('0x', '');
-  if (sig.length < 130) {
-    throw new Error('Signature too short');
-  }
-  const compact = sig.slice(0, 128);
-  const recovery = Number.parseInt(sig.slice(128, 130), 16);
-  const messageBytes = Buffer.from(digestHex.replace('0x', ''), 'hex');
-  const signatureBytes = Buffer.from(compact, 'hex');
-  // Hello already commits to its canonical digest; do not prehash it again.
-  const publicKey = secp256k1.Point.fromBytes(
-    secp256k1.recoverPublicKey(Buffer.concat([Buffer.from([recovery]), signatureBytes]), messageBytes, {
-      prehash: false,
-    }),
-  ).toBytes(false);
-  const hash = keccak256(publicKey.slice(1));
-  return `0x${hash.slice(-40)}`.toLowerCase();
+  const body = signatureHex.startsWith('0x') ? signatureHex.slice(2) : signatureHex;
+  if (!/^[0-9a-f]{130}$/i.test(body)) throw new Error('Signature must be 65 bytes of hex');
+  const bytes = Buffer.from(body, 'hex');
+  const v = bytes[64]!;
+  const recovery = v === 0 || v === 1 ? v : v === 27 || v === 28 ? v - 27 : -1;
+  const recovered = recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), bytes.subarray(0, 64), recovery);
+  if (!recovered) throw new Error('Signature does not recover');
+  return recovered;
 };
 
 export const verifyHelloAuth = (

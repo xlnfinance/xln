@@ -151,6 +151,33 @@ describe('bound websocket session authority', () => {
     }
   });
 
+  test('hello admits exactly the signature forms the Rust engine admits', () => {
+    const fixedNow = Date.now();
+    const nowSpy = spyOn(Date, 'now').mockReturnValue(fixedNow);
+    try {
+      const nonce = 'rust-parity';
+      const audience = 'relay:test';
+      const signature = signDigest(
+        CLIENT_SEED,
+        '1',
+        hashHelloMessage(CLIENT_RUNTIME_ID, CLIENT_KEY, fixedNow, nonce, audience),
+      );
+      const verify = (candidate: string) =>
+        verifyHelloAuth(CLIENT_RUNTIME_ID, CLIENT_KEY, { nonce, timestamp: fixedNow, signature: candidate }, 1, audience);
+      const v = Number.parseInt(signature.slice(130, 132), 16);
+      expect(verify(signature)).toBeNull();
+      expect(verify(signature.slice(2))).toBeNull();
+      expect(verify(`${signature.slice(0, 130)}${(v + 27).toString(16)}`)).toBeNull();
+      // Rust decodes exactly 65 bytes: trailing bytes, junk and other recovery bytes are refused.
+      expect(verify(`${signature}00`)).toContain('signature invalid');
+      expect(verify(`${signature}zz`)).toContain('signature invalid');
+      expect(verify(`${signature.slice(0, 130)}02`)).toContain('signature invalid');
+      expect(verify(`00x${signature.slice(2)}`)).toContain('signature invalid');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   test('send validation failure reports once without recursive debug transport', () => {
     const errors: string[] = [];
     const socket = makeSocket();
