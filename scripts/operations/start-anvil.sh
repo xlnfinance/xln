@@ -84,7 +84,7 @@ if [ -n "${ANVIL_MNEMONIC:-}" ]; then
         [ -n "$funded_account" ] && ANVIL_CHAIN_ARGS+=(--fund-accounts "${funded_account}:10000")
     done < <(REPO_ROOT="$REPO_ROOT" bun -e '
       import { getIndexedAccountPath, HDNodeWallet, Mnemonic } from "ethers";
-      const { revealWalletOf } = await import(`${process.env.REPO_ROOT}/core/node/watchtower/reveal-wallet.ts`);
+      const { revealWalletOf } = await import(`${process.env.REPO_ROOT}/core/node/watchtower/reveal-port/wallet.ts`);
       const m = Mnemonic.fromPhrase(process.env.ANVIL_MNEMONIC ?? "");
       const accounts = Array.from({ length: 10 }, (_, i) => HDNodeWallet.fromMnemonic(m, getIndexedAccountPath(i)));
       // start-watchtower.sh takes account 5, and its tower pays for reveals from a second wallet.

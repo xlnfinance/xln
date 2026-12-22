@@ -5,7 +5,7 @@ import { HUB_NAMES } from '../../../config/constants';
 import { createMarketMakerIdentityResolver } from '../market-maker/identity-resolver';
 import { readMeshSeedOverrides } from '../mesh/mesh-seeds';
 import { buildWatchtowerEnv } from '../process/spawn/watchtower';
-import { revealWalletOf } from '../../watchtower/reveal-wallet';
+import { revealWalletOf } from '../../watchtower/reveal-port/wallet';
 import { buildAttachedPlan } from './operator-pair';
 
 const SEED_VARIABLES = ['XLN_MESH_RUNTIME_SEEDS_JSON', 'XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'] as const;

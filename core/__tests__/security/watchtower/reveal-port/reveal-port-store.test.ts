@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, Wallet } from 'ethers';
 
 import { crossJDeadlines } from '../../../../extensions/cross-j/deadlines';
-import { revealPortDeadline, type RevealPortOrder } from '../../../../extensions/cross-j/reveal-port';
+import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '../../../../extensions/cross-j/reveal-port';
 import type { TowerAppointmentV1 } from '../../../../node/storage/recovery/bundle/types';
 import { MAX_REVEAL_PORT_SECONDS, revealPortOrdersOf } from '../../../../node/watchtower/reveal-port';
 import { createWatchtowerStore, type WatchtowerStore } from '../../../../node/watchtower/store';
@@ -14,7 +14,6 @@ import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../..
 import { addr, entity, jref, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
 const START = 1_800_000_000;
-const TX = `0x${'7e'.repeat(32)}`;
 /** A reveal wallet with money for any number of orders. */
 const FUNDED = Infinity;
 const ethereum = jref(makeJurisdiction('Ethereum', 1, '11', '12'));
@@ -54,44 +53,64 @@ afterEach(async () => {
 });
 
 describe('orders kept by a tower', () => {
-  test('are due for exactly the hour in which only the second registry still takes a reveal', async () => {
+  const kept = async (store: WatchtowerStore, seconds = START): Promise<RevealPortOrder[]> =>
+    (await store.listRevealPorts(seconds)).map(({ order }) => order);
+
+  test('are listed until the second registry takes no reveal any more', async () => {
     const store = openStore({ seconds: START });
-    const kept = order('window');
-    await store.putRevealPort(kept, FUNDED);
-    const dueAt = async (seconds: number) => (await store.listDueRevealPorts(seconds)).length;
-    expect(await dueAt(kept.sourceDeadline)).toBe(0);
-    expect(await dueAt(kept.sourceDeadline + 1)).toBe(1);
-    expect(await dueAt(revealPortDeadline(kept))).toBe(1);
-    expect(await dueAt(revealPortDeadline(kept) + 1)).toBe(0);
+    const window = order('window');
+    await store.putRevealPort(window, FUNDED);
+    expect(await kept(store)).toEqual([window]);
+    expect(await kept(store, revealPortDeadline(window))).toEqual([window]);
+    expect(await kept(store, revealPortDeadline(window) + 1)).toEqual([]);
   });
 
-  test('keep the broadcast already made when the wallet sends the same order again', async () => {
+  test('are covered only while the wallet can pay for them and for all accepted before them on one chain', async () => {
     const store = openStore({ seconds: START });
-    const kept = order('again');
-    const key = await store.putRevealPort(kept, FUNDED);
-    await store.recordRevealPortTx(kept, TX);
-    expect(await store.putRevealPort({ ...kept }, FUNDED)).toBe(key);
-    expect(await store.listDueRevealPorts(kept.sourceDeadline + 1)).toEqual([{ order: kept, txHash: TX }]);
-  });
-
-  test('are covered only while the wallet can pay for all that wait on one network', async () => {
-    const clock = { seconds: START };
-    const store = openStore(clock);
-    const [first, second] = [order('first'), order('second')];
-    const unfunded = `TOWER_REVEAL_PORT_UNFUNDED:${base}`;
-    await expect(store.putRevealPort(first, 0)).rejects.toThrow(unfunded);
-    await store.putRevealPort(first, 1);
-    await store.putRevealPort(first, 1);
-    await expect(store.putRevealPort(second, 1)).rejects.toThrow(unfunded);
-    await store.putRevealPort({ ...second, source: base, target: ethereum }, 1);
+    const [first, second, elsewhere] = [order('first'), order('second'), { ...order('elsewhere'), source: base, target: ethereum }];
+    const full = `TOWER_REVEAL_PORT_FULL:${base}`;
+    await expect(store.putRevealPort(first, 0)).rejects.toThrow(full);
+    const key = await store.putRevealPort(first, 1);
+    await expect(store.putRevealPort(second, 1)).rejects.toThrow(full);
+    await store.putRevealPort(elsewhere, 1);
     await store.putRevealPort(second, 2);
-    // The price of the network has doubled, so neither can rely on the tower any more.
-    for (const kept of [first, second]) await expect(store.putRevealPort(kept, 1)).rejects.toThrow(unfunded);
-    // One of them is paid, so its money is not needed again.
-    await store.recordRevealPortTx(first, TX);
+    // The price of the network has doubled. The one who came first can still rely on the tower.
+    expect(await store.putRevealPort({ ...first }, 1)).toBe(key);
+    await expect(store.putRevealPort(second, 1)).rejects.toThrow(full);
+    // A sweep has seen the reveal of the first one on Target, so its money is free.
+    await store.settleRevealPort(first, true);
     await store.putRevealPort(first, 0);
     await store.putRevealPort(second, 1);
-    expect((await store.listDueRevealPorts(START + 101)).length).toBe(3);
+    // The chain forgot that block.
+    await store.settleRevealPort(first, false);
+    await expect(store.putRevealPort(second, 1)).rejects.toThrow(full);
+    expect(await kept(store)).toEqual([first, elsewhere, second]);
+  });
+
+  test('of two contracts on one chain share the money of one wallet', async () => {
+    const store = openStore({ seconds: START });
+    const second = { ...order('another contract'), target: jref(makeJurisdiction('Base', 8453, '31', '32')) };
+    await store.putRevealPort(order('one contract'), 1);
+    await expect(store.putRevealPort(second, 1)).rejects.toThrow('TOWER_REVEAL_PORT_FULL');
+    await store.putRevealPort(second, 2);
+  });
+
+  test('keep the order of acceptance and the wallet its open transactions when the tower restarts', async () => {
+    const clock = { seconds: START };
+    const orders = Array.from({ length: 12 }, (_, index) => order(`restart ${index}`));
+    const before = openStore(clock, 20);
+    for (const next of orders) await before.putRevealPort(next, FUNDED);
+    const sent = [7, 8].map(nonce => ({
+      nonce, txHash: `0x${`${nonce}e`.repeat(32)}`, orderKey: revealPortOrderKey(orders[nonce]!),
+    }));
+    await before.keepSentReveals(8453, sent);
+    await before.close();
+    const after = createWatchtowerStore({ dbPath: before.dbPath, maxLookupKeys: 20, now: () => clock.seconds * 1_000 });
+    stores.push(after);
+    await after.putRevealPort(order('the last one'), FUNDED);
+    expect(await kept(after)).toEqual([...orders, order('the last one')]);
+    expect(await after.listSentReveals(8453)).toEqual(sent);
+    expect(await after.listSentReveals(1)).toEqual([]);
   });
 
   test('never take the place of a backup, and a full tower says so', async () => {
@@ -105,13 +124,13 @@ describe('orders kept by a tower', () => {
   test('are deleted once no registry would take the reveal, and free their place', async () => {
     const clock = { seconds: START };
     const store = openStore(clock, 1);
-    const kept = order('expired');
-    await store.putRevealPort(kept, FUNDED);
-    clock.seconds = revealPortDeadline(kept);
+    const expired = order('expired');
+    await store.putRevealPort(expired, FUNDED);
+    clock.seconds = revealPortDeadline(expired);
     expect(await store.pruneExpired()).toEqual({ deleted: 0 });
     clock.seconds += 1;
     expect(await store.pruneExpired()).toEqual({ deleted: 1 });
-    await expect(store.putRevealPort(kept, FUNDED)).rejects.toThrow('TOWER_REVEAL_PORT_EXPIRED');
+    await expect(store.putRevealPort(expired, FUNDED)).rejects.toThrow('TOWER_REVEAL_PORT_EXPIRED');
     await store.putRevealPort(order('next', clock.seconds + 100), FUNDED);
   });
 });

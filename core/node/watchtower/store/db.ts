@@ -25,6 +25,7 @@ export const STATS_CACHE_TTL_MS = 5_000;
 export const META_STATS_KEY = 'meta:stats:v1';
 export const BOARD_EXPIRY_PREFIX = 'board_expiry:';
 export const REVEAL_PORT_PREFIX = 'reveal_port:';
+export const SENT_REVEALS_PREFIX = 'sent_reveals:';
 
 export class WatchtowerGlobalQuotaError extends Error {
   readonly code = 'TOWER_GLOBAL_QUOTA_EXCEEDED';

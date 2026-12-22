@@ -275,7 +275,9 @@ export const pruneExpired = async (context: WatchtowerStoreContext): Promise<{ d
         } satisfies StoredTowerMetaStats),
       },
     ]);
-    if (deletedCountedRecord) context.lookupUsage = context.revealPorts = null;
+    if (deletedCountedRecord) context.lookupUsage = null;
+    const ports = await context.revealPorts;
+    for (const key of keysToDelete) ports?.delete(key);
     invalidateWatchtowerStats(context);
     return { deleted: deletedLookups + keysToDelete.length };
   });

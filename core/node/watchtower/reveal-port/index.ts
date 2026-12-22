@@ -1,13 +1,13 @@
 import { ethers } from 'ethers';
-import { isRevealBeneficiary, revealPortOrderOf, type RevealPortOrder } from '../../extensions/cross-j/reveal-port';
-import { parseJurisdictionStackIdentity } from '../../jurisdiction/machine/jurisdiction-stack';
-import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
-import type { EntityReplica } from '../../entity/types';
+import { isRevealBeneficiary, revealPortOrderOf, type RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
+import { parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
+import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
+import type { EntityReplica } from '../../../entity/types';
 
 /** An order has no owner who could renew or withdraw it, so a tower keeps none for longer. */
 export const MAX_REVEAL_PORT_SECONDS = 31 * 86_400;
 
-const bytes32 = (value: unknown, code: string): string => {
+export const bytes32 = (value: unknown, code: string): string => {
   if (typeof value !== 'string' || !ethers.isHexString(value, 32)) throw new Error(code);
   return value.toLowerCase();
 };
@@ -17,6 +17,9 @@ const stackId = (value: unknown): string => {
   if (!stack) throw new Error('TOWER_REVEAL_PORT_STACK_INVALID');
   return `stack:${stack.chainId}:${stack.depositoryAddress}`;
 };
+
+/** A wallet has one balance and one row of nonces on a chain, whatever stacks it serves there. */
+export const chainIdOf = (stack: string): number => Number(stack.split(':')[1]);
 
 export const decodeRevealPortOrder = (value: unknown): RevealPortOrder => {
   const order = requireBoundaryRecord(value, 'TOWER_REVEAL_PORT_INVALID');

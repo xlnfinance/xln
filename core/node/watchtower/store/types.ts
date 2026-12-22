@@ -73,8 +73,14 @@ export type StoredBoardExpiryStartRecord = {
   updatedAt: number;
 };
 
-/** `txHash` is the last broadcast for this order, so a restarted tower waits for it instead of paying again. */
-export type StoredRevealPort = { order: RevealPortOrder; txHash?: string };
+/** `place` is the order of acceptance: if money gets short, those who came first are paid first. */
+export type StoredRevealPort = { order: RevealPortOrder; place: number };
+
+/** `isSettled` means that the last sweep found nothing left to carry. It is not kept on disk: the next sweep sees it again. */
+export type RevealPort = StoredRevealPort & { isSettled: boolean };
+
+/** One transaction of the reveal wallet and the order it is for. Its nonce was still open when it was written. */
+export type SentReveal = { nonce: number; txHash: string; orderKey: string };
 
 export type LastResortTowerAppointment = {
   lookupKey: string;
@@ -117,6 +123,6 @@ export type WatchtowerStoreContext = {
   opened: boolean;
   cachedStats: { cachedAt: number; value: WatchtowerStoreStats } | null;
   lookupUsage: { bytesByKey: Map<string, number>; totalStoredBytes: number } | null;
-  revealPorts: Promise<Map<string, StoredRevealPort>> | null;
+  revealPorts: Promise<Map<string, RevealPort>> | null;
   appointmentWriteQueue: Promise<void>;
 };

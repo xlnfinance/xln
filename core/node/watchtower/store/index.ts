@@ -10,15 +10,15 @@ import {
   pruneExpired,
   upsertBoardExpiryStart,
 } from './actions';
-import { listDueRevealPorts, putRevealPort, recordRevealPortTx } from './reveal-ports';
-import type { StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
+import { keepSentReveals, listRevealPorts, listSentReveals, putRevealPort, settleRevealPort } from './reveal-ports';
+import type { SentReveal, StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
 import type { RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
-import { revealWalletOf } from '../reveal-wallet';
+import { revealWalletOf } from '../reveal-port/wallet';
 
 export type {
   LastResortTowerAppointment,
+  RevealPort,
   StoredBoardExpiryStartRecord,
-  StoredRevealPort,
   StoredTowerActionReceipt,
   WatchtowerStoreOptions,
 } from './types';
@@ -44,8 +44,10 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     upsertBoardExpiryStart: (record: StoredBoardExpiryStartRecord) => upsertBoardExpiryStart(context, record),
     listBoardExpiryStarts: (lookupKey?: string) => listBoardExpiryStarts(context, lookupKey),
     putRevealPort: (order: RevealPortOrder, payable: number) => putRevealPort(context, order, payable),
-    listDueRevealPorts: (now: number) => listDueRevealPorts(context, now),
-    recordRevealPortTx: (order: RevealPortOrder, txHash: string) => recordRevealPortTx(context, order, txHash),
+    settleRevealPort: (order: RevealPortOrder, isSettled: boolean) => settleRevealPort(context, order, isSettled),
+    listRevealPorts: (now: number) => listRevealPorts(context, now),
+    listSentReveals: (chainId: number) => listSentReveals(context, chainId),
+    keepSentReveals: (chainId: number, sent: readonly SentReveal[]) => keepSentReveals(context, chainId, sent),
     appendComplaint: (payload: Record<string, unknown>) => appendComplaint(context, payload),
     getStats: () => getStats(context),
     pruneExpired: () => pruneExpired(context),

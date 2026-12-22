@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Wallet, parseEther } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter/kernel/factory';
-import { revealWalletOf } from '../../../../node/watchtower/reveal-wallet';
+import { revealWalletOf } from '../../../../node/watchtower/reveal-port/wallet';
 import { requireArray, requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
 

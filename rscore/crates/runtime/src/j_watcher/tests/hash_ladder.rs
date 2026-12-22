@@ -1,5 +1,5 @@
 //! Anyone may write the reveal registry, for any ladder and any deadline a uint256 can hold, and may
-//! raise one slot as often as there are ratios. TS: `cross-j-reveal-audience`.
+//! raise one slot as often as there are ratios. TS: `hash-ladder-reveal-audience`.
 use super::super::abi::HASH_LADDER_REVEAL_REGISTERED_TOPIC;
 use super::super::types::MAX_SAFE_INTEGER;
 use super::super::watcher::build_block_batch;

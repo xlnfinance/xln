@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
-import type { JsonRpcProvider } from 'ethers';
+import type { ContractTransactionResponse, JsonRpcProvider, Overrides } from 'ethers';
 
 import { revealPortDeadline, type RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
@@ -65,14 +65,18 @@ export const chainTime = async (...chains: RevealChain[]): Promise<number> => Ma
 );
 
 /** Whoever calls this is nobody special: the registry asks no signature on either chain. */
-export const registerReveal = async (
-  { adapter, stackId }: RevealChain, order: RevealPortOrder, reveal: HashLadderReveal,
-): Promise<void> => {
+export const sendReveal = (
+  { adapter, stackId }: RevealChain, order: RevealPortOrder, reveal: HashLadderReveal, overrides: Overrides = {},
+): Promise<ContractTransactionResponse> => {
   const { fullHash, partialRoot } = order;
   const deadline = stackId === order.source ? order.sourceDeadline : revealPortDeadline(order);
-  await (await adapter.depository.registerHashLadderReveal({
-    fullHash, partialRoot, deadline, witness: revealWitness(reveal),
-  })).wait();
+  return adapter.depository.registerHashLadderReveal(
+    { fullHash, partialRoot, deadline, witness: revealWitness(reveal) }, overrides,
+  );
+};
+
+export const registerReveal = async (...reveal: Parameters<typeof sendReveal>): Promise<void> => {
+  await (await sendReveal(...reveal)).wait();
 };
 
 /** The ratio that the Target Pull of this order is paid by. */

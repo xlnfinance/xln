@@ -15,7 +15,7 @@ import type {
   TowerLastResortPayloadV1,
 } from '../../../core/node/storage/recovery/bundle/types';
 import { encodeTowerCounterDisputeRemedy } from '../../../core/node/watchtower/action';
-import { revealWalletOf } from '../../../core/node/watchtower/reveal-wallet';
+import { revealWalletOf } from '../../../core/node/watchtower/reveal-port/wallet';
 
 // Synthetic, deterministic identities for the native TVM watchtower drill. They hold no value outside
 // the disposable stand ledger and are never a user wallet. The watched party is always the Left entity.

@@ -22,8 +22,9 @@ This folder owns the standalone recovery/watchtower API service.
 - `action.ts`
   Delayed last-resort sweep engine. Reads last-resort appointments, watches dispute
   state, and submits tower-only counter-disputes in the final rescue window.
-- `reveal-port.ts`
-  The order that covers one cross-network swap: what a wallet sends and a tower accepts.
+- `reveal-port/`
+  The order that covers one cross-network swap: what a wallet sends and a tower accepts. And the wallet that pays for the
+  reveals.
 - `client.ts`
   The wallet side: receipt checks and the offer of live swaps to every tower.
 - `standalone-server.ts`

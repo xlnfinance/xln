@@ -3,6 +3,28 @@ import { isTronChainId } from '../../jurisdiction/adapter/chain-ids';
 import { createTronSigner } from '../../jurisdiction/adapter/operations/tron-signer';
 
 /**
+ * The sweep is serial: one RPC that never answers stalled it for every other
+ * appointment, so every chain call of a sweep is bounded.
+ */
+export const withWatchtowerRpcTimeout = async <T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs: number,
+): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label}_TIMEOUT:${timeoutMs}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+};
+
+/**
  * Validate that a chain can execute watchtower counter-disputes.
  * EVM chains sign via ethers Wallet; native TRON chains sign and broadcast
  * through the canonical `TronSigner` (`triggerSmartContract` + Protobuf
