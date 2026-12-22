@@ -67,7 +67,6 @@ pub struct DecodedRuntimeEntityCheckpoint {
 
 pub struct DecodedRuntimeWalFrame {
     pub height: u64,
-    pub timestamp: u64,
     pub input: RuntimeInput,
     /// Canonical Runtime hashes may re-commit an unchanged Entity on a
     /// Runtime-only frame. Retain the Entity id with the root instead of
@@ -316,6 +315,7 @@ pub fn replay_decoded_runtime_wal_observed(
                 actual: frame.height,
             });
         }
+        let timestamp = frame.input.frame.timestamp;
         let applied = apply_runtime(restored.replica, frame.input)?;
         if applied.replica.state.height != frame.height {
             return Err(ConcreteRestoreError::WalHeight {
@@ -349,7 +349,7 @@ pub fn replay_decoded_runtime_wal_observed(
             frame.expected_previous_frame_hash,
             frame.expected_frame_hash,
         )?;
-        observe(frame.height, frame.timestamp, &applied.outputs);
+        observe(frame.height, timestamp, &applied.outputs);
         restored.replica = replica;
     }
     Ok(restored)

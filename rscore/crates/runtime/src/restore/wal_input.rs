@@ -498,7 +498,6 @@ pub fn decode_concrete_runtime_wal_frame(
     let validated = source.validated();
     Ok(DecodedRuntimeWalFrame {
         height,
-        timestamp,
         input: RuntimeInput {
             runtime_txs,
             entity_inputs,

@@ -733,7 +733,7 @@ pub fn replay_runtime_wal(
                 send_raw(next_read)?;
                 next_read += 1;
             }
-            expectations.assert_timestamp(height, decoded.timestamp)?;
+            expectations.assert_timestamp(height, decoded.input.frame.timestamp)?;
             let expected_root = expectations.expected_canonical_state_hash(height)?;
             let source_root = decoded
                 .canonical_state_hash
