@@ -105,6 +105,7 @@ import {
 
 const LEFT = entity('11');
 const RIGHT = entity('22');
+const externalWallet = `0x${'00'.repeat(12)}${'44'.repeat(20)}`;
 const TEST_ACCOUNT_CONTRACT = addr('c1');
 const TEST_CLAUSE_EVALUATOR = addr('d1');
 
@@ -1059,7 +1060,7 @@ describe('atomic settlement Account transition', () => {
     installProofStack(env, state);
     const command = buildCollectiveEntityProposalTx(signer, [{ type: 'settle_propose', data: {
       counterpartyEntityId: right, ops: [{ type: 'c2r', tokenId: 1, amount: 4n }],
-      continuation: { actions: [{ type: 'r2e', receivingEntity: entity('44'), tokenId: 1, amount: 4n }], broadcast: true },
+      continuation: { actions: [{ type: 'r2e', receivingEntity: externalWallet, tokenId: 1, amount: 4n }], broadcast: true },
     } }]);
     const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : null;
     try {
@@ -1094,7 +1095,7 @@ describe('atomic settlement Account transition', () => {
       RIGHT,
       {
         workspaceHash: workspace.workspaceHash,
-        actions: [{ type: 'r2e', receivingEntity: entity('44'), tokenId: 1, amount: 4n }],
+        actions: [{ type: 'r2e', receivingEntity: externalWallet, tokenId: 1, amount: 4n }],
         broadcast: true,
       },
     ]]);
@@ -1109,18 +1110,18 @@ describe('atomic settlement Account transition', () => {
         },
         {
           type: 'r2e',
-          data: { receivingEntity: entity('44'), tokenId: 1, amount: 4n },
+          data: { receivingEntity: externalWallet, tokenId: 1, amount: 4n },
         },
         { type: 'j_broadcast', data: {} },
       ],
     };
     expect(selectSettlementContinuation(state)).toEqual(executable);
 
-    const unrelatedBatch = createEmptyBatch();
     // A recovered batch leaves first and may spend the same reserve.
     state.jBatchState = { ...initJBatch(), recoveryBatches: [createEmptyBatch()] };
     expect(selectSettlementContinuation(state)).toEqual({ kind: 'wait', counterpartyId: RIGHT });
 
+    const unrelatedBatch = createEmptyBatch();
     unrelatedBatch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
     const encodedBatch = encodeJBatch(unrelatedBatch);
     const batchHash = keccak256(encodedBatch);

@@ -173,10 +173,15 @@ pub(crate) fn check_continuation(value: &CanonicalValue) -> Result<(), String> {
             CanonicalValue::String(id) => decode_canonical_hex_array::<32>(id),
             _ => None,
         };
-        // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
-        let recipient_holds = field(action, recipient)
-            .and_then(entity)
-            .is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
+        // The Depository refuses an R2R to Entity 0 and an R2E past an address, so a signed continuation must not hold them.
+        let recipient_holds =
+            field(action, recipient)
+                .and_then(entity)
+                .is_some_and(|id| match recipient {
+                    "toEntityId" => id != [0; 32],
+                    "receivingEntity" => crate::local_control::is_external_recipient(&id),
+                    _ => true,
+                });
         let optional_holds = optional
             .and_then(|name| field(action, name))
             .is_none_or(|value| entity(value).is_some());
@@ -928,7 +933,11 @@ mod committed_tests {
             ("r2c", "counterpartyId"),
         ] {
             let with = |value| continuation(vec![("type", text(kind)), (name, value)]);
-            assert_eq!(check_continuation(&with(id("22"))), Ok(()));
+            let address = text(&format!("0x{}{}", "00".repeat(12), "22".repeat(20)));
+            assert_eq!(check_continuation(&with(address)), Ok(()));
+            // Only an R2E pays an address; the others name an Entity.
+            let entity = check_continuation(&with(id("22")));
+            assert_eq!(entity.is_ok(), kind != "r2e");
             for wrong in [id("AB"), id("é"), text("0x22"), n(1)] {
                 assert_eq!(
                     check_continuation(&with(wrong)),

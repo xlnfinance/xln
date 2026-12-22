@@ -81,7 +81,7 @@ describe('EntityInput typed failure dispositions', () => {
 
     const r2eErr = await handleR2E(state, {
       type: 'r2e',
-      data: { receivingEntity: targetId, tokenId: 1, amount: 100n },
+      data: { receivingEntity: `0x${'00'.repeat(12)}${'22'.repeat(20)}`, tokenId: 1, amount: 100n },
     }).catch(e => e);
     expect(r2eErr).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(r2eErr))).toBe('reject');

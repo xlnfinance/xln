@@ -38,7 +38,7 @@
         "outputs": []
       },
       "outboxDigest": "0x52bc6e18a252ef009c4f52a849ffc421fb2e135c6ea675dfe62a7d129cd7df3d",
-      "stateRoot": "0x4f18a3152678aa5287a9d05cb5e0a9a3b338b9924dc7097c2d988761e4d9014a",
+      "stateRoot": "0x312b750d9aab66417f073a26828505b7ac0c6bfa30fd3837f49dd29a54fba4c1",
       "txType": "r2e"
     },
     {
@@ -301,7 +301,35 @@
             "__xlnType": "BigInt",
             "value": "0"
           },
+          "receivingEntity": "0x0000000000000000000000003333333333333333333333333333333333333333",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "RECEIVING_ADDRESS_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
           "receivingEntity": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "RECEIVING_ADDRESS_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "receivingEntity": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "tokenId": 1
         },
         "type": "r2e"
@@ -373,7 +401,7 @@
             "__xlnType": "BigInt",
             "value": "5"
           },
-          "receivingEntity": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "receivingEntity": "0x0000000000000000000000003333333333333333333333333333333333333333",
           "tokenId": 2
         },
         "type": "r2e"

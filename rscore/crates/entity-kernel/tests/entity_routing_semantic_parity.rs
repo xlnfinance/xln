@@ -19,6 +19,16 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 const PEER: [u8; 32] = [0x22; 32];
 const EXTERNAL: [u8; 32] = [0x33; 32];
+/// The Depository pays an R2E to an address, so the id is one address with leading zero bytes.
+const EXTERNAL_ADDRESS: [u8; 32] = {
+    let mut id = [0x33; 32];
+    let mut index = 0;
+    while index < 12 {
+        id[index] = 0;
+        index += 1;
+    }
+    id
+};
 
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
@@ -154,7 +164,7 @@ fn reserve_and_j_batch_control_reducers_match_typescript_roots_events_effects_an
     assert_case(
         "r2e-queues-external-withdrawal",
         LocalEntityControlTx::R2e {
-            receiving_entity: EXTERNAL,
+            receiving_entity: EXTERNAL_ADDRESS,
             token_id: 1,
             amount: U256::from(8),
         },

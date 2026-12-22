@@ -238,7 +238,7 @@ test('a continuation whose dependent step cannot run waits whole and leaves the 
     const stranger = `0x${'ee'.repeat(32)}`;
     for (const action of [
       { type: 'r2r' as const, toEntityId: right.entityId, tokenId: 2, amount: 100n },
-      { type: 'r2e' as const, receivingEntity: stranger, tokenId: 2, amount: 100n },
+      { type: 'r2e' as const, receivingEntity: `0x${'00'.repeat(12)}${'ee'.repeat(20)}`, tokenId: 2, amount: 100n },
       { type: 'r2c' as const, counterpartyId: stranger, tokenId: 1, amount: 1n },
     ]) {
       const continuation = { workspaceHash, actions: [action], broadcast: true };

@@ -733,6 +733,14 @@ export const reserveToReserveIssue = (receivingEntity: string, tokenId: number, 
   reserveSpendIssue(receivingEntity, tokenId, amount) ??
   (BigInt(receivingEntity) === 0n ? 'RECEIVING_ENTITY_ZERO' : null);
 
+/** The Depository pays an R2E to an address: a nonzero id with twelve leading zero bytes. */
+export const isExternalRecipient = (receivingEntity: string): boolean =>
+  /^0x0{24}[0-9a-f]{40}$/i.test(receivingEntity) && BigInt(receivingEntity) !== 0n;
+
+export const reserveToExternalIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null =>
+  reserveSpendIssue(receivingEntity, tokenId, amount) ??
+  (isExternalRecipient(receivingEntity) ? null : 'RECEIVING_ADDRESS_INVALID');
+
 /** Depository `TypeERC721`: one NFT moves as exactly 1, in both directions. */
 const ERC721_TOKEN_TYPE = 1;
 export const externalTokenToReserveIssue = (tokenType: number, amount: bigint): string | null =>
@@ -813,7 +821,7 @@ export function batchAddReserveToExternal(
   tokenId: number,
   amount: bigint,
 ): void {
-  const issue = reserveSpendIssue(receivingEntity, tokenId, amount);
+  const issue = reserveToExternalIssue(receivingEntity, tokenId, amount);
   if (issue) throw new Error(`R2E_${issue}`);
   assertBatchNotPending(jBatchState, 'R2E');
   requireBatchRoom(jBatchState.batch, 'reserveToExternalToken');

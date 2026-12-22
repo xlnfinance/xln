@@ -1670,6 +1670,11 @@ fn draft_reserve_issue(
     Ok((!issues.is_empty()).then(|| issues.swap_remove(own.unwrap_or(0))))
 }
 
+/// The Depository pays an R2E to an address: a nonzero id with twelve leading zero bytes.
+pub(crate) fn is_external_recipient(receiving_entity: &[u8; 32]) -> bool {
+    receiving_entity[..12] == [0; 12] && *receiving_entity != [0; 32]
+}
+
 /// Reserve first, then the contract limits, as TypeScript reads them.
 fn queue_reserve_spend(
     state: &mut EntityStateSlice,
@@ -2493,6 +2498,12 @@ pub(crate) fn apply_control_with_paybook(
             token_id,
             amount,
         } => {
+            if !is_external_recipient(&receiving_entity) {
+                return Err(EntityKernelError::rejected(
+                    "r2e",
+                    "RECEIVING_ADDRESS_INVALID",
+                ));
+            }
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2e")?;
             let index = candidate.reserve_to_external_token.len();
             candidate
