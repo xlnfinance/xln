@@ -76,7 +76,10 @@ Runtime and watchtower decide in the same way, and only from the two slots (`cor
 
 Before $D_{\text{source}}$ a raise is carried only when it doubles the Target ratio or adds a sixteenth of the order (`isRevealWorthCarrying`). A hub that raises its slot step by step therefore costs the user fewer than 30 transactions, and a low reveal that the hub carries to Target first does not hold back the real one.
 
-A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them.
+A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them. Two rules keep the history of a chain the same for every validator of an Entity and small enough for one frame:
+
+- **Every Entity reads every reveal** whose deadline a Pull could have, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
+- **One block brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block, and half of these events would not fit into an Entity frame.
 
 ---
 

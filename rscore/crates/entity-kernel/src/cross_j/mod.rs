@@ -414,6 +414,18 @@ fn route_registry_slot(
     Ok(Some((ladder_hash, pull_deadline(pull)?)))
 }
 
+/// Whether this slot pays that leg. The deadline goes first: every reveal of the chain is compared
+/// with every route, and only a hash costs anything.
+fn slot_pays_leg(
+    route: &CanonicalValue,
+    leg: &str,
+    stack: &str,
+    slot: RegistrySlot,
+) -> Result<bool, EntityKernelError> {
+    let deadline = field(route, &format!("{leg}Pull")).and_then(|pull| unsigned(pull, "deadline"));
+    Ok(deadline == Some(slot.1) && route_registry_slot(route, leg, stack)? == Some(slot))
+}
+
 fn stored_routes(state: &EntityStateSlice) -> impl Iterator<Item = &CanonicalValue> {
     state
         .cross_jurisdiction_swaps
@@ -433,21 +445,6 @@ fn routes_as<'state>(
         nested_text(route, leg, party)
             .is_some_and(|id| trim_ecmascript(id).eq_ignore_ascii_case(&entity))
     })
-}
-
-/// Every registry slot on this Entity's chain that pays a stored route: the only reveals it reads.
-pub fn watched_registry_slots(
-    state: &EntityStateSlice,
-    authority: Option<&EntityFrameAuthority>,
-) -> Result<BTreeSet<RegistrySlot>, EntityKernelError> {
-    let stack = own_stack(authority);
-    let mut slots = BTreeSet::new();
-    for route in stored_routes(state) {
-        for leg in ["source", "target"] {
-            slots.extend(route_registry_slot(route, leg, &stack)?);
-        }
-    }
-    Ok(slots)
 }
 
 /// The routes whose Source leg pays this Hub from one Account.
@@ -1495,7 +1492,7 @@ pub(crate) fn apply_hash_ladder_reveal_registered(
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
 ) -> Result<Vec<(String, String)>, EntityKernelError> {
-    let slot = Some((event.ladder_hash, event.deadline));
+    let slot = (event.ladder_hash, event.deadline);
     let fill_ratio = u64::from(event.fill_ratio);
     let mut raised = Vec::new();
     for route in stored_routes(state) {
@@ -1503,7 +1500,7 @@ pub(crate) fn apply_hash_ladder_reveal_registered(
             ("source", "sourceRegistryFillRatio"),
             ("target", "targetRegistryFillRatio"),
         ] {
-            if route_registry_slot(route, leg, stack)? == slot
+            if slot_pays_leg(route, leg, stack, slot)?
                 && unsigned(route, known).unwrap_or(0) < fill_ratio
             {
                 let ratio = canonical_event_number(fill_ratio, "CROSS_J_REGISTRY_FILL_RATIO")?;
@@ -1534,10 +1531,10 @@ pub(crate) fn target_accounts(
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
 ) -> Result<Vec<String>, EntityKernelError> {
-    let slot = Some((event.ladder_hash, event.deadline));
+    let slot = (event.ladder_hash, event.deadline);
     let mut accounts = Vec::new();
     for route in stored_routes(state) {
-        if route_registry_slot(route, "target", stack)? == slot {
+        if slot_pays_leg(route, "target", stack, slot)? {
             accounts.extend(nested_text(route, "target", "entityId").map(normalized));
         }
     }

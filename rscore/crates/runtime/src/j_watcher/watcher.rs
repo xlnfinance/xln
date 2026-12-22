@@ -379,6 +379,7 @@ pub(super) fn build_block_batch_with_references(
                 .ok_or(JWatcherError::Cursor)?;
         }
     }
+    keep_last_reveals(&mut events);
     if events.is_empty() {
         return Ok(None);
     }
@@ -391,6 +392,22 @@ pub(super) fn build_block_batch_with_references(
     )
     .map(Some)
     .map_err(|error| JWatcherError::Account(error.to_string()))
+}
+
+/// A registry slot only rises, so its last reveal in a block says all of them. One slot can rise
+/// 65,535 times for little gas, and half of that would fill a frame: a block that fits into no
+/// frame stops every Entity of the chain. TS: `keepLastReveals`.
+fn keep_last_reveals(events: &mut Vec<JurisdictionEvent>) {
+    let mut seen = BTreeSet::new();
+    let mut last = |event: &JurisdictionEvent| match event {
+        JurisdictionEvent::HashLadderRevealRegistered(reveal) => {
+            seen.insert((reveal.ladder_hash, reveal.deadline))
+        }
+        _ => true,
+    };
+    events.reverse();
+    events.retain(&mut last);
+    events.reverse();
 }
 
 /// The audience of every dispute event: its sender and its counterentity, as
@@ -573,18 +590,15 @@ fn collect_single_event(
         }
         ContractEventKind::HashLadderRevealRegistered => {
             let words = decode_static_words(log, 2, 6)?;
-            // Any deadline can be written, also one that fits no route and no u64.
+            // Anyone may write a reveal, and the event names nobody: every Entity reads it. No Pull
+            // has a deadline beyond a safe integer.
             let Ok(deadline) = safe_uint(&words.topics[1], "deadline") else {
                 return Ok(());
             };
-            let ladder_hash = words.topics[0];
-            if !config.registry_slots.contains(&(ladder_hash, deadline)) {
-                return Ok(());
-            }
             let witness = words.hash_ladder_witness()?;
             JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
                 metadata,
-                ladder_hash,
+                ladder_hash: words.topics[0],
                 deadline,
                 fill_ratio: witness.fill_ratio,
                 full_secret: witness.full_secret,

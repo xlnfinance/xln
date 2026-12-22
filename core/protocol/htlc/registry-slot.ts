@@ -8,20 +8,19 @@ export const ladderHashForPull = (pull: { fullHash: string; partialRoot: string 
 
 /**
  * The registry files a reveal under (ladder, deadline) and never says for whom. Both legs of a route share the ladder,
- * so the deadline and the chain tell which leg this slot pays. Anyone can write any deadline: compare it as text, before
- * it is ever turned into a number.
+ * so the deadline and the chain tell which leg this slot pays. The deadline goes first: every reveal of the chain is
+ * compared with every route, and only a hash costs anything.
  */
 export const routeLegOfRegistrySlot = (
   route: CrossJurisdictionSwapRoute,
   stackId: string,
-  slot: { ladderHash: unknown; deadline: unknown },
+  slot: { ladderHash: string; deadline: number },
 ): 'source' | 'target' | undefined =>
   (['source', 'target'] as const).find(leg => {
     const pull = leg === 'source' ? route.sourcePull : route.targetPull;
-    return pull !== undefined
-      && String(pull.deadline) === String(slot.deadline)
+    return pull?.deadline === slot.deadline
       && route[leg].jurisdiction.toLowerCase() === stackId
-      && ladderHashForPull(pull) === String(slot.ladderHash).toLowerCase();
+      && ladderHashForPull(pull) === slot.ladderHash;
   });
 
 /** The form the contract takes: the unused half of a witness is zero. */

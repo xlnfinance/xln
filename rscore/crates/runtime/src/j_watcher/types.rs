@@ -5,7 +5,6 @@ use serde_json::Value;
 use thiserror::Error;
 use xln_rscore_engine::EntityId;
 use xln_rscore_entity_kernel::FinalizedJEventBatch;
-use xln_rscore_entity_kernel::j_batch::RegistrySlot;
 
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(crate) const ACCOUNT_SETTLED_TOPIC: [u8; 32] = [
@@ -52,10 +51,6 @@ pub struct JWatcherConfig {
     /// registry would permanently omit newly registered token logs.
     pub erc20_tokens: BTreeMap<[u8; 20], u64>,
     pub external_wallets: Vec<WatchedExternalWallet>,
-    /// Anyone may write a reveal and the event names nobody. The committed routes
-    /// decide who reads it, so a stranger's slot reaches no Entity. Routes open and
-    /// close while the watcher runs: every poll takes them from the Entity again.
-    pub registry_slots: BTreeSet<RegistrySlot>,
     pub confirmation_depth: u64,
     pub max_blocks_per_poll: u64,
     /// Entity-certified delivery fence; reference remembrance remains height-agnostic.

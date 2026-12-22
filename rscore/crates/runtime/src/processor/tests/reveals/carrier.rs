@@ -1,23 +1,116 @@
 //! A Runtime carries the reveals of its own users to the second chain.
 //! TS: `cross-jurisdiction-reveal-carrier`.
-use super::watched_routes::{
-    HOME_CHAIN, committed_ratio, directory, hex_text, ingress, processor, repeat, stack,
-};
 use super::*;
+use crate::canonical_value_from_tagged_json as canonical;
 use crate::j_submit::{
     Eip1559Transaction, HashLadderRegistration, HashLadderWitness, JPreparedTransactionData,
     apply_j_prepared_transaction, unsigned_prepared_attempt,
 };
 use crate::j_watcher::tests::FakeRpcServer;
+use crate::processor::{EntityRouteTable, RuntimeDurableEnvelope, RuntimeSignerLabel};
+use crate::storage::native::{NativeRuntimeStore, NativeStorageConfig};
+use crate::transport::{DirectRuntimeIngressConfig, derive_local_runtime_id};
 use serde_json::json;
 use sha3::{Digest, Keccak256};
-use xln_rscore_entity_kernel::RevealPortOrder;
+use std::path::PathBuf;
+use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealPortOrder};
 
+const SEED: &str = "reveal-carrier";
+const LABEL: &str = "runtime";
+const HOME_CHAIN: u64 = 31_337;
 const AWAY_CHAIN: u64 = 31_338;
 const SLOW_CHAIN: u64 = 31_339;
 const OPERATOR_KEY: [u8; 32] = [0x21; 32];
 /// The last second in which the Source registry takes a reveal.
 const CLOSES: u64 = 1_900_000_000;
+
+fn repeat(byte: u8, length: usize) -> String {
+    hex_text(&vec![byte; length])
+}
+
+fn hex_text(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+fn stack(chain_id: u64) -> String {
+    format!("stack:{chain_id}:{}", repeat(0x88, 20))
+}
+
+fn directory(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("xln-{SEED}-{name}-{}", std::process::id()))
+}
+
+/// One Entity on the home chain, a Runtime that knows three chains, and the routes that this frame
+/// left. The Entity is the user of both of their legs.
+fn frame(
+    name: &str,
+    frame: usize,
+    chains: [&FakeRpcServer; 3],
+    routes: &[Value],
+) -> DurableRuntimeProcessor {
+    let depository = repeat(0x88, 20);
+    let entity_registry = repeat(0x12, 20);
+    let mut replica = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
+    let key = replica.state.e_replicas.keys().next().unwrap().clone();
+    let live = replica.e_replicas.get_mut(&key).unwrap();
+    live.entity_consensus.state.authority.config.jurisdiction = Some(
+        canonical(
+            &json!({"name":"test", "chainId":HOME_CHAIN, "depositoryAddress":depository,
+            "entityRegistryAddress":entity_registry}),
+        )
+        .unwrap(),
+    );
+    let ids = [HOME_CHAIN, AWAY_CHAIN, SLOW_CHAIN];
+    let rows = ids.iter().zip(chains).map(|(chain_id, chain)| {
+        let name = format!("chain-{chain_id}");
+        json!([name, {"chainId":chain_id, "rpcs":[chain.endpoint], "name":name,
+            "blockDelayMs":1, "lastBlockTimestamp":0, "mempool":[], "stateRoot":null,
+            "position":{"x":0,"y":0,"z":0}, "entityRegistryDeploymentBlock":1,
+            "contracts":{"depository":depository, "entityRegistry":entity_registry},
+            "blockNumber":{"__xlnType":"BigInt", "value":"0"}, "watcherConfirmationDepth":0}])
+    });
+    let runtime_id = derive_local_runtime_id(SEED, LABEL).unwrap();
+    replica.durable = RuntimeDurableEnvelope::decode(
+        &json!({"runtimeId":runtime_id, "runtimeConfig":{"minFrameDelayMs":5}, "infrastructure":{},
+            "jReplicas":rows.collect::<Vec<_>>()}),
+        [0; 32],
+    )
+    .unwrap();
+    let mut stored = EntityCanonicalCollection::empty();
+    let user = hex_text(&key.entity_id);
+    for route in routes {
+        let mut route = route.clone();
+        route["source"]["entityId"] = json!(user);
+        route["target"]["counterpartyEntityId"] = json!(user);
+        let order_id = route["orderId"].as_str().unwrap().to_string();
+        stored.insert(order_id, canonical(&route).unwrap()).unwrap();
+    }
+    let state = replica.state.e_replicas.get_mut(&key).unwrap();
+    state.entity.cross_jurisdiction_swaps = Some(stored);
+    let directory = directory(&format!("{name}-{frame}"));
+    DurableRuntimeProcessor::new(
+        replica,
+        NativeRuntimeStore::open(directory, NativeStorageConfig::default()).unwrap(),
+        EntityRouteTable::new([]).unwrap(),
+        SEED,
+        RuntimeSignerLabel::new(LABEL).unwrap(),
+    )
+    .unwrap()
+}
+
+fn ingress() -> DirectRuntimeIngress {
+    let address = "127.0.0.1:0".parse().unwrap();
+    let config = DirectRuntimeIngressConfig::production(address, SEED, LABEL);
+    DirectRuntimeIngress::bind(config).unwrap()
+}
+
+/// The ratio that this Runtime committed for a slot of the route.
+fn committed_ratio(service: &ResidentRuntimeService, order_id: &str, slot: &str) -> Option<u64> {
+    let replica = service.processor.replica().unwrap();
+    let state = replica.state.e_replicas.values().next().unwrap();
+    let routes = state.entity.cross_jurisdiction_swaps.as_ref().unwrap();
+    canonical_u64(canonical_field(routes.get(order_id).unwrap(), slot))
+}
 
 /// The user of both legs of every swap here, at home on the Target chain.
 struct User {
@@ -164,24 +257,6 @@ impl User {
             std::fs::remove_dir_all(directory(&format!("{}-{frame}", self.name))).unwrap();
         }
     }
-}
-
-fn frame(
-    name: &str,
-    frame: usize,
-    chains: [&FakeRpcServer; 3],
-    routes: &[Value],
-) -> DurableRuntimeProcessor {
-    let ids = [HOME_CHAIN, AWAY_CHAIN, SLOW_CHAIN];
-    let chains = [0, 1, 2].map(|index| (ids[index], chains[index].endpoint.as_str()));
-    processor(&format!("{name}-{frame}"), &chains, |user| {
-        let mut routes = routes.to_vec();
-        for route in &mut routes {
-            route["source"]["entityId"] = json!(user);
-            route["target"]["counterpartyEntityId"] = json!(user);
-        }
-        routes
-    })
 }
 
 fn start(processor: DurableRuntimeProcessor) -> ResidentRuntimeService {

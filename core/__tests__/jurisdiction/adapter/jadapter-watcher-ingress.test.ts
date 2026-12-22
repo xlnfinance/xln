@@ -2,7 +2,7 @@ import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AbiCoder, Interface, keccak256, solidityPacked } from 'ethers';
+import { AbiCoder, Interface, keccak256 } from 'ethers';
 
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import {
@@ -1047,53 +1047,6 @@ describe('JAdapter watcher ingress', () => {
     validator.state.lastFinalizedJHeight = 10;
     expect(resolveCommittedWatcherCursor(env, pending, 20, 9)).toBe(20);
     expect(pending.has(10)).toBe(false);
-  });
-
-  test('a registry reveal names nobody: only an Entity whose committed route has that slot reads it', () => {
-    const env = createEmptyEnv('jadapter-hash-ladder-account-scope');
-    const hub = `0x${'67'.repeat(32)}`;
-    const user = `0x${'68'.repeat(32)}`;
-    const targetUser = `0x${'69'.repeat(32)}`;
-    const unrelated = `0x${'6a'.repeat(32)}`;
-    const sourceJ = makeJurisdiction('Source', 1, `0x${'76'.repeat(20)}`);
-    const targetJ = makeJurisdiction('Target', 2, `0x${'77'.repeat(20)}`);
-    const stack = (jurisdiction: typeof sourceJ) => `stack:${jurisdiction.chainId}:${jurisdiction.depositoryAddress}`;
-    const ladder = { fullHash: `0x${'73'.repeat(32)}`, partialRoot: `0x${'74'.repeat(32)}` };
-    const ladderHash = keccak256(solidityPacked(['bytes32', 'bytes32'], [ladder.fullHash, ladder.partialRoot]));
-    const route = {
-      source: { jurisdiction: stack(sourceJ), entityId: user, counterpartyEntityId: hub },
-      target: { jurisdiction: stack(targetJ), entityId: hub, counterpartyEntityId: targetUser },
-      sourcePull: { ...ladder, deadline: 4_600 },
-      targetPull: { ...ladder, deadline: 8_200 },
-    } as never;
-    for (const [entityId, signerId, jurisdiction, routes] of [
-      [hub, '1', sourceJ, [route]],
-      [user, '2', sourceJ, [route]],
-      [targetUser, '3', targetJ, [route]],
-      [unrelated, '4', sourceJ, []],
-    ] as const) {
-      const replica = makeReplica(entityId, signerId, true);
-      replica.state.config.jurisdiction = jurisdiction;
-      replica.state.crossJurisdictionSwaps = new Map(routes.map((entry, index) => [`route-${index}`, entry]));
-      env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
-    }
-    const readers = (deadline: bigint, hash = ladderHash) => collectRelevantJEventReplicaKeys(env, [
-      {
-        name: 'HashLadderRevealRegistered',
-        args: { ladderHash: hash, deadline, fillRatio: 1 },
-        blockNumber: 10,
-        blockHash: `0x${'71'.repeat(32)}`,
-        transactionHash: `0x${'72'.repeat(32)}`,
-        logIndex: 0,
-      },
-    ]);
-
-    // One ladder, two deadlines: each leg has its own slot on its own chain.
-    expect(readers(4_600n)).toEqual([`${hub}:1`, `${user}:2`]);
-    expect(readers(8_200n)).toEqual([`${targetUser}:3`]);
-    // Anyone may write any slot, so a slot no route names wakes nobody up.
-    for (const deadline of [0n, 4_601n, 2n ** 64n + 4_600n, 2n ** 256n - 1n]) expect(readers(deadline)).toEqual([]);
-    expect(readers(4_600n, `0x${'75'.repeat(32)}`)).toEqual([]);
   });
 
   test('semantic watcher event holds finality when its validator already signed the current round', () => {

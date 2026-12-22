@@ -623,20 +623,15 @@ impl ResidentRuntimeService {
                 continue;
             }
             watcher.next_poll = Instant::now() + watcher.poll_interval;
-            let (state, live) = self
+            let certified_height = self
                 .processor
                 .replica()?
                 .entity_slot(watcher.config.entity_id.as_bytes(), &watcher.signer_id)
-                .ok_or_else(|| {
-                    ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into())
-                })?;
-            let certified_height = state.entity.last_finalized_j_height;
+                .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("ENTITY_SLOT_MISSING".into()))?
+                .0
+                .entity
+                .last_finalized_j_height;
             watcher.config.last_finalized_j_height = certified_height;
-            watcher.config.registry_slots = xln_rscore_entity_kernel::watched_registry_slots(
-                &state.entity,
-                Some(&live.entity_consensus.state.authority),
-            )
-            .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
             let certified_height = self
                 .j_watchers
                 .iter()
@@ -2373,7 +2368,6 @@ fn live_j_watchers(
                 .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?,
                 erc20_tokens,
                 external_wallets,
-                registry_slots: BTreeSet::new(),
                 confirmation_depth,
                 max_blocks_per_poll: J_WATCHER_MAX_BLOCKS_PER_POLL,
                 last_finalized_j_height: entity_state.entity.last_finalized_j_height,
@@ -2765,10 +2759,6 @@ mod replacement_tests;
 #[cfg(test)]
 #[path = "tests/reveals/carrier.rs"]
 mod reveal_carrier_tests;
-
-#[cfg(test)]
-#[path = "tests/reveals/watched_routes.rs"]
-mod watched_routes;
 
 #[cfg(test)]
 mod tests {

@@ -2,11 +2,9 @@ import {
   CANONICAL_J_EVENTS,
   type CanonicalJEvent,
 } from '../../machine/event-catalog';
+import { normalizeInt } from '../../machine/event-normalization-primitives';
 import type { RuntimeReplica } from '../../../runtime/types';
-import type { EntityState } from '../../../entity/types';
 import type { JEventIngress } from '../types';
-import { getJurisdictionStackId } from '../../machine/jurisdiction-stack';
-import { routeLegOfRegistrySlot } from '../../../protocol/htlc/registry-slot';
 
 export type CanonicalJEventIngress = JEventIngress & {
   name: CanonicalJEvent;
@@ -19,15 +17,6 @@ export const isCanonicalEvent = (
 ): event is CanonicalJEventIngress => canonicalEventNames.has(event.name);
 
 const normalizedId = (value: unknown): string => String(value).toLowerCase();
-
-const registrySlotPaysStoredRoute = (event: CanonicalJEventIngress, state: EntityState | undefined): boolean => {
-  const stackId = getJurisdictionStackId(state?.config?.jurisdiction);
-  const slot = { ladderHash: event.args['ladderHash'], deadline: event.args['deadline'] };
-  for (const route of state?.crossJurisdictionSwaps?.values?.() ?? []) {
-    if (routeLegOfRegistrySlot(route, stackId, slot)) return true;
-  }
-  return false;
-};
 
 const accountSettlementNamesEntity = (
   event: CanonicalJEventIngress,
@@ -47,13 +36,15 @@ const accountSettlementNamesEntity = (
 /**
  * One exhaustive fan-out policy for every canonical Jurisdiction event.
  *
+ * The audience follows from the event alone. Validators of one Entity read a block at different moments, so a rule that
+ * asked their state would split their histories, and only a common history is ever finalized.
+ *
  * Unknown transport logs are ignored before this boundary. Adding a canonical
  * event without deciding its Entity audience is a compile-time error here.
  */
 export const isEventRelevantToEntity = (
   event: JEventIngress,
   entityId: string,
-  state?: EntityState,
 ): boolean => {
   if (!isCanonicalEvent(event)) return false;
 
@@ -66,9 +57,8 @@ export const isEventRelevantToEntity = (
     case 'SecretRevealed':
       return true;
     case 'HashLadderRevealRegistered':
-      // Anyone may write a reveal and the event names nobody. The committed
-      // route decides who reads it, so a stranger's slot reaches no Entity.
-      return registrySlotPaysStoredRoute(event, state);
+      // Anyone may write a reveal, and the event names nobody. No Pull has a deadline beyond a safe integer.
+      return normalizeInt(args['deadline']) !== null;
     case 'CounterDisputeRegistered':
       return (
         normalizedId(args['sender']) === normalizedEntity
@@ -119,7 +109,7 @@ export const collectRelevantJEventReplicaKeys = (
     ).toLowerCase();
     if (
       entityId &&
-      canonicalEvents.some(event => isEventRelevantToEntity(event, entityId, replica.state))
+      canonicalEvents.some(event => isEventRelevantToEntity(event, entityId))
     ) {
       replicaKeys.add(replicaKey);
     }
