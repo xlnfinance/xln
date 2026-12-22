@@ -19,7 +19,7 @@ import {
   unpackHankoSignatures,
 } from './codec';
 
-const SHORT_HANKO_RE = /^0x[0-9a-f]{130}$/i;
+const SHORT_HANKO_RE = /^0x[0-9a-fA-F]{130}$/;
 
 export const isShortHanko = (hanko: string): boolean => SHORT_HANKO_RE.test(hanko);
 

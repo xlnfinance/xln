@@ -1,3 +1,4 @@
+import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { decodeHankoEnvelope } from '../../../../hanko/codec';
 import type { HankoString } from '../../../../types/hanko';
 import type { SettlementWorkspace } from '../../../../types/account';
@@ -121,11 +122,15 @@ export const isSubmittedSettlementWorkspace = (
 
 /**
  * Every Hanko was verified when it came in. One that is present and no longer decodes is damage,
- * not a retired board; whether one may be absent is for the phase to say.
+ * not a retired board, so it stops the Runtime. Whether one may be absent is for the phase to say.
  */
 export const assertSettlementHankosDecode = ({ leftHanko, rightHanko, postSettlementDisputeProof: proof }: SettlementWorkspace): void => {
   for (const hanko of [leftHanko, rightHanko, proof?.leftHanko, proof?.rightHanko]) {
-    if (hanko !== undefined) decodeHankoEnvelope(hanko);
+    if (hanko === undefined) continue;
+    try { decodeHankoEnvelope(hanko); }
+    catch (error) {
+      throw haltRuntimeFailure('SETTLEMENT_WORKSPACE_CORRUPTION', error instanceof Error ? error.message : String(error), error);
+    }
   }
 };
 
