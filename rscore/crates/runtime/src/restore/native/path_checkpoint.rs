@@ -132,16 +132,12 @@ fn owner_rows<'a>(
 fn tree_value(
     namespace: u8,
     row: &[Value],
-    key_bytes: &[u8],
     path: &str,
 ) -> Result<Value, PathCheckpointRestoreError> {
     if row.first().and_then(Value::as_u64) != Some(1) {
         return Err(invalid(format!("LEAF_TAG:{path}")));
     }
     let encoded_key = typed_bytes(&row[2], &format!("{path}.key"))?;
-    if encoded_key != key_bytes {
-        return Err(invalid(format!("LEAF_KEY:{path}")));
-    }
     match namespace {
         3 | 10 => {
             let length = encoded_key
@@ -232,8 +228,7 @@ fn account_nodes(
     } else {
         for decoded in restore_radix_leaf_rows(radix_rows).map_err(invalid)? {
             let row = array(&decoded, 4, "accountLeaf")?;
-            let key = typed_bytes(&row[2], "accountLeaf.key")?;
-            values.push(tree_value(namespace, row, &key, "accountLeaf")?);
+            values.push(tree_value(namespace, row, "accountLeaf")?);
         }
     }
     Ok(values)
