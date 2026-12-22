@@ -368,13 +368,21 @@ describe('rscore checkpoint wire', () => {
 
 });
 
-for (const status of ['awaiting_counterparty', 'ready_to_submit'] as const) {
-  test(`checkpoint restores the canonical Account leaf with ${status} settlement`, () => {
-    const workspace: NonNullable<AccountState['settlementWorkspace']> = {
-      workspaceHash: `0x${'77'.repeat(32)}`, ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
-      lastModifiedByLeft: true, status, revision: 1, createdAt: 1, lastUpdatedAt: 1,
-      executorIsLeft: true, leftHanko: '0x1234',
-    };
+const unsignedWorkspace = {
+  workspaceHash: `0x${'77'.repeat(32)}`, ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
+  lastModifiedByLeft: true, status: 'awaiting_counterparty', revision: 1, createdAt: 1, lastUpdatedAt: 1, executorIsLeft: true,
+} satisfies NonNullable<AccountState['settlementWorkspace']>;
+const readyWorkspace = {
+  ...unsignedWorkspace, status: 'ready_to_submit', rightHanko: '0x1234', nonceAtSign: 1, settlementHash: `0x${'78'.repeat(32)}`,
+  compiledDiffs: [], compiledForgiveDebts: [],
+  postSettlementDisputeProof: {
+    disputeHash: `0x${'79'.repeat(32)}`, proofBodyHash: `0x${'7a'.repeat(32)}`, nonce: 2, proposerIsLeft: true,
+    leftHanko: '0x12', rightHanko: '0x34',
+  },
+} satisfies NonNullable<AccountState['settlementWorkspace']>;
+
+for (const workspace of [unsignedWorkspace, readyWorkspace]) {
+  test(`checkpoint restores the canonical Account leaf with ${workspace.status} settlement`, () => {
     const fixture = restoreFixture(4, 4, workspace);
     const decoded = decodeRscoreAccountRestoreRow(fixture.row);
     expect(decoded.accountStateRoot).toBe(fixture.stateRoot);
@@ -384,3 +392,8 @@ for (const status of ['awaiting_counterparty', 'ready_to_submit'] as const) {
     expect(changed.stateRoot).not.toBe(fixture.stateRoot);
   });
 }
+
+test('checkpoint refuses a settlement that no command can produce', () => {
+  const unsignedReady = restoreFixture(4, 4, { ...unsignedWorkspace, status: 'ready_to_submit' });
+  expect(() => decodeRscoreAccountRestoreRow(unsignedReady.row)).toThrow('RESTORE_SETTLEMENT_WORKSPACE_PHASE_INVALID');
+});

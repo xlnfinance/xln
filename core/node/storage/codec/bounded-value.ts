@@ -26,21 +26,19 @@ const validateManifest = (value: unknown): BoundedValueManifest => {
   if (manifest['kind'] !== 'boundedValue' || manifest['version'] !== 1) {
     throw new Error('STORAGE_BOUNDED_MANIFEST_VERSION_INVALID');
   }
-  const byteLength = Number(manifest['byteLength']);
-  const chunkCount = Number(manifest['chunkCount']);
-  if (!Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(manifest['byteLength'])}`);
+  const { byteLength, chunkCount, digest } = manifest;
+  if (typeof byteLength !== 'number' || !Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(byteLength)}`);
   }
   const expectedChunks = Math.ceil(byteLength / BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES);
-  if (!Number.isSafeInteger(chunkCount) || chunkCount !== expectedChunks) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${chunkCount}:${expectedChunks}`);
+  if (chunkCount !== expectedChunks) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${String(chunkCount)}:${expectedChunks}`);
   }
   // The writer knows one spelling, so any other is damage. Rust `decode_manifest`.
-  const digest = String(manifest['digest'] || '');
-  if (!/^0x[0-9a-f]{64}$/.test(digest)) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${digest}`);
+  if (typeof digest !== 'string' || !/^0x[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${String(digest)}`);
   }
-  return { kind: 'boundedValue', version: 1, byteLength, chunkCount, digest };
+  return { kind: 'boundedValue', version: 1, byteLength, chunkCount: expectedChunks, digest };
 };
 
 const maybeManifest = (value: unknown): BoundedValueManifest | null => {

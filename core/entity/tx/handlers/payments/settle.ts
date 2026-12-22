@@ -491,7 +491,7 @@ const prepareSettlementExecution = (
   }
   // Every Hanko was decoded when it came in. Bytes that no longer decode are damage, not a retired board.
   for (const hanko of [workspace.leftHanko, workspace.rightHanko, postProof.leftHanko, postProof.rightHanko]) {
-    if (hanko !== undefined && !/^0x(?:[0-9a-f]{2})+$/i.test(hanko)) throw new Error('SETTLEMENT_HANKO_HEX_INVALID');
+    if (hanko !== undefined && !/^0x(?:[0-9a-fA-F]{2})+$/.test(hanko)) throw new Error('SETTLEMENT_HANKO_HEX_INVALID');
   }
   return {
     diffs,

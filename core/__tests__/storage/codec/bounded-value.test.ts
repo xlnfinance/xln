@@ -99,6 +99,17 @@ describe('bounded physical storage values', () => {
     }
   });
 
+  test('a manifest number is a number, as Rust reads it', async () => {
+    const ownerKey = Buffer.from([0x03, 0, 0, 0, 4]);
+    const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(20_000, 0x11) }));
+    const manifest = decodeBuffer(rows[0]!.value) as { byteLength: number; chunkCount: number };
+    for (const [field, reason] of [['byteLength', 'BYTE_LENGTH'], ['chunkCount', 'CHUNK_COUNT']] as const) {
+      const retyped = { key: ownerKey, value: encodeBuffer({ ...manifest, [field]: String(manifest[field]) }) };
+      await expect(readBoundedEncodedValue(makeMemoryDb([retyped, ...rows.slice(1)]).db, ownerKey))
+        .rejects.toThrow(reason);
+    }
+  });
+
   test('deletes the owner and every continuation in one committed batch', async () => {
     const ownerKey = Buffer.from([0x02, 0, 0, 0, 3]);
     const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(23_000, 0x22) }));

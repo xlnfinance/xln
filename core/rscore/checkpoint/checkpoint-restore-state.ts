@@ -3,6 +3,7 @@ import { validateRebalanceFeePolicySnapshot } from '../../account/validation/reb
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import { assertAccountJClaimAccumulatorState } from '../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
+import { assertSettlementWorkspacePhase } from '../../account/tx/handlers/settlement/workspace-views';
 import { validateDelta } from '../../account/validation/delta-validation';
 import { LIMITS } from '../../config/constants';
 import type {
@@ -585,10 +586,10 @@ export const decodeRscoreAccountStateSeed = (
     ...(header[9] === null
       ? {}
       : {
-          settlementWorkspace: decodeRscoreCanonicalValue(
-            header[9],
+          settlementWorkspace: assertSettlementWorkspacePhase(
+            decodeRscoreCanonicalValue(header[9], 'RESTORE_SETTLEMENT_WORKSPACE') as SettlementWorkspace,
             'RESTORE_SETTLEMENT_WORKSPACE',
-          ) as SettlementWorkspace,
+          ),
         }),
     ...trees,
   };
