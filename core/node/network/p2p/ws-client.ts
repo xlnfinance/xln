@@ -102,29 +102,21 @@ const waitForSocketClose = async (ws: WebSocketLike | null, timeoutMs = 1_000): 
 
     if (isNodeWebSocket(ws)) {
       ws.on('close', finish);
-      try {
-        const readyState = readSocketReadyState(ws);
-        if (readyState === 3) finish();
-        else if (readyState !== 2) ws.close();
-      } catch (error) {
-        fail(error instanceof Error ? error : new Error(String(error)));
-      }
-      return;
+    } else {
+      const browserWs = ws as BrowserWebSocket;
+      const prevOnClose = browserWs.onclose;
+      browserWs.onclose = event => {
+        try {
+          prevOnClose?.call(browserWs as WebSocket, event);
+        } finally {
+          finish();
+        }
+      };
     }
-
-    const browserWs = ws as BrowserWebSocket;
-    const prevOnClose = browserWs.onclose;
-    browserWs.onclose = event => {
-      try {
-        prevOnClose?.call(browserWs as WebSocket, event);
-      } finally {
-        finish();
-      }
-    };
     try {
-      const readyState = readSocketReadyState(browserWs);
+      const readyState = readSocketReadyState(ws);
       if (readyState === 3) finish();
-      else if (readyState !== 2) browserWs.close();
+      else if (readyState !== 2) ws.close();
     } catch (error) {
       fail(error instanceof Error ? error : new Error(String(error)));
     }
@@ -255,6 +247,13 @@ export class RuntimeWsClient {
     return this.options.url;
   }
 
+  private resetSession(): void {
+    this.helloAcknowledged = false;
+    this.sessionKeys = null;
+    this.inboundEncSeq = 0;
+    this.outstandingEntityInputs.clear();
+  }
+
   connect(): Promise<void> {
     if (this.closed) return Promise.reject(new Error('WS_CONNECT_AFTER_TERMINAL_CLOSE'));
     if (this.connectPromise) return this.connectPromise;
@@ -262,7 +261,7 @@ export class RuntimeWsClient {
     if (this.connecting) return Promise.resolve();
     this.connecting = true;
     this.helloSent = false;
-    this.helloAcknowledged = false;
+    this.resetSession();
     this.updatePeerReady(false);
     this.helloAudience = null;
     this.helloNonce = null;
@@ -270,10 +269,7 @@ export class RuntimeWsClient {
     this.lastInboundAuthTimestamp = 0;
     this.outboundAuthTimestamp = 0;
     this.sessionEphemeral = null;
-    this.sessionKeys = null;
     this.outboundEncSeq = 0;
-    this.inboundEncSeq = 0;
-    this.outstandingEntityInputs.clear();
     this.suppressNextClose = false;
     const generation = ++this.lifecycleGeneration;
     const attempt = this.connectForGeneration(generation);
@@ -355,10 +351,7 @@ export class RuntimeWsClient {
       `generation=${generation}:code=${code}:reason=${reason || 'n/a'}${cleanSuffix}:` +
       `helloAcknowledged=${this.helloAcknowledged ? 1 : 0}:readyState=${this.ws ? readSocketReadyState(this.ws) : -1}:` +
       `buffered=${Number(this.ws && isNodeWebSocket(this.ws) ? this.ws.bufferedAmount ?? 0 : 0)}`;
-    this.helloAcknowledged = false;
-    this.sessionKeys = null;
-    this.inboundEncSeq = 0;
-    this.outstandingEntityInputs.clear();
+    this.resetSession();
     if (!authenticated) {
       wsLog.warn('initial_connect.closed', { summary });
       return;
@@ -437,10 +430,7 @@ export class RuntimeWsClient {
   private rejectPeerSession(code: string, details: Record<string, unknown>): void {
     wsLog.error('peer_session.rejected', { code, runtimeId: this.options.runtimeId, url: this.options.url, ...details });
     countOp(`socket.direct.peerSessionRejected.${code}`);
-    this.helloAcknowledged = false;
-    this.sessionKeys = null;
-    this.inboundEncSeq = 0;
-    this.outstandingEntityInputs.clear();
+    this.resetSession();
     this.updatePeerReady(false);
     this.rejectPendingRecoveryBundleRequests(new Error(code));
     const socket = this.ws;
@@ -574,8 +564,6 @@ export class RuntimeWsClient {
   private decodeMessage(raw: string | Buffer | ArrayBuffer): RuntimeWsMessage | null {
     try {
       const msg = deserializeWsMessage(raw, { authenticated: this.helloAcknowledged || this.everAuthenticated });
-      failfastAssert(!!msg && typeof msg === 'object', 'WS_MSG_NOT_OBJECT', 'WS message must be an object');
-      failfastAssert(typeof msg.type === 'string', 'WS_MSG_TYPE_INVALID', 'WS message type must be a string', { msg });
       const transport = this.options.url.includes('/relay') ? 'relay' : 'direct';
       countOp(`socket.${transport}.in.${msg.type}`, typeof raw === 'string' ? raw.length : raw.byteLength);
       return msg;
@@ -1039,53 +1027,32 @@ export class RuntimeWsClient {
     return sent;
   }
 
-  sendGossipRequest(to: string, payload: unknown, id = makeMessageId()): boolean {
+  private sendPeerMessage(
+    type: 'gossip_request' | 'gossip_response' | 'gossip_announce' | 'recovery_bundle_request',
+    to: string,
+    payload: unknown,
+    id = makeMessageId(),
+  ): boolean {
     return this.sendRaw({
-      type: 'gossip_request',
+      type,
       id,
       from: this.options.runtimeId,
       to,
       timestamp: this.nextMessageTimestamp(),
       payload,
     });
+  }
+
+  sendGossipRequest(to: string, payload: unknown, id?: string): boolean {
+    return this.sendPeerMessage('gossip_request', to, payload, id);
   }
 
   sendGossipResponse(to: string, payload: unknown): boolean {
-    return this.sendRaw({
-      type: 'gossip_response',
-      id: makeMessageId(),
-      from: this.options.runtimeId,
-      to,
-      timestamp: this.nextMessageTimestamp(),
-      payload,
-    });
+    return this.sendPeerMessage('gossip_response', to, payload);
   }
 
   sendGossipAnnounce(to: string, payload: unknown): boolean {
-    return this.sendRaw({
-      type: 'gossip_announce',
-      id: makeMessageId(),
-      from: this.options.runtimeId,
-      to,
-      timestamp: this.nextMessageTimestamp(),
-      payload,
-    });
-  }
-
-  private sendRecoveryBundleRequestWithId(to: string, lookupKey: string, id: string): boolean {
-    const key = String(lookupKey || '').trim();
-    if (!key) {
-      this.options.onError?.(new Error('RECOVERY_LOOKUP_KEY_MISSING'));
-      return false;
-    }
-    return this.sendRaw({
-      type: 'recovery_bundle_request',
-      id,
-      from: this.options.runtimeId,
-      to,
-      timestamp: this.nextMessageTimestamp(),
-      payload: { lookupKey: key },
-    });
+    return this.sendPeerMessage('gossip_announce', to, payload);
   }
 
   requestRecoveryBundles<T = unknown>(
@@ -1111,7 +1078,7 @@ export class RuntimeWsClient {
         resolve: (payload: unknown) => resolve(payload as T),
         reject,
       });
-      const sent = this.sendRecoveryBundleRequestWithId(targetRuntimeId, key, id);
+      const sent = this.sendPeerMessage('recovery_bundle_request', targetRuntimeId, { lookupKey: key }, id);
       if (!sent) {
         this.pendingRecoveryBundleRequests.delete(id);
         clearTimeout(timer);
@@ -1147,12 +1114,6 @@ export class RuntimeWsClient {
         : msg;
     try {
       failfastAssert(
-        typeof outboundMsg.type === 'string',
-        'WS_SEND_TYPE_INVALID',
-        'Outgoing WS message type must be string',
-        { msg: outboundMsg },
-      );
-      failfastAssert(
         typeof outboundMsg.from === 'string' && outboundMsg.from.length > 0,
         'WS_SEND_FROM_INVALID',
         'Outgoing WS message missing from',
@@ -1171,19 +1132,14 @@ export class RuntimeWsClient {
           'Outgoing WS message missing id',
           { msgType: outboundMsg.type },
         );
-      }
-      if (outboundMsg.type !== 'hello') {
         const { seed, signerId } = this.options;
         const audience = this.helloAudience;
         const nonce = this.helloNonce;
         failfastAssert(
-          !!seed && !!signerId && !!audience && !!nonce,
+          seed && signerId && audience && nonce,
           'WS_SEND_SESSION_AUTH_MISSING',
           'Authenticated WS frame requires a completed bound hello',
         );
-        if (!seed || !signerId || !audience || !nonce) {
-          throw new Error('WS_SEND_SESSION_AUTH_MISSING');
-        }
         outboundMsg.auth = buildRuntimeWsSessionAuth({
           message: outboundMsg,
           audience,
@@ -1207,13 +1163,16 @@ export class RuntimeWsClient {
       toRuntimeId: String(outboundMsg.to ?? ''),
       bytes: payload.length,
     });
+    const hop = {
+      runtimeId: this.options.runtimeId,
+      targetRuntimeId: outboundMsg.to,
+      messageId: outboundMsg.id,
+      generation: this.lifecycleGeneration,
+      bytes: payload.length,
+    };
     if (accountEnvelope) {
       traceAccountDeliveryHop('ws-send-start', accountEnvelope, {
-        runtimeId: this.options.runtimeId,
-        targetRuntimeId: outboundMsg.to,
-        messageId: outboundMsg.id,
-        generation: this.lifecycleGeneration,
-        bytes: payload.length,
+        ...hop,
         readyState: this.ws ? readSocketReadyState(this.ws) : -1,
         bufferedAmount: Number(this.ws && isNodeWebSocket(this.ws) ? this.ws.bufferedAmount ?? 0 : 0),
       });
@@ -1221,32 +1180,24 @@ export class RuntimeWsClient {
     try {
       if (isNodeWebSocket(this.ws)) {
         const socket = this.ws;
-        const sendGeneration = this.lifecycleGeneration;
-        const messageId = String(outboundMsg.id || '');
-        const messageType = String(outboundMsg.type || '');
-        const targetRuntimeId = String(outboundMsg.to || '');
         socket.send(payload, error => {
           if (!error) {
             if (accountEnvelope) {
               traceAccountDeliveryHop('ws-send-flushed', accountEnvelope, {
-                runtimeId: this.options.runtimeId,
-                targetRuntimeId,
-                messageId,
-                generation: sendGeneration,
-                bytes: payload.length,
+                ...hop,
                 bufferedAmount: Number(socket.bufferedAmount ?? 0),
               });
             }
             return;
           }
-          if (this.closed || sendGeneration !== this.lifecycleGeneration) return;
+          if (this.closed || hop.generation !== this.lifecycleGeneration) return;
           try {
             if (readSocketReadyState(socket) < 2) socket.close();
           } catch {
             // Best-effort socket teardown on async send failure.
           }
           this.options.onError?.(new Error(
-            `WS_ASYNC_SEND_FAILED:type=${messageType}:id=${messageId}:to=${targetRuntimeId}:` +
+            `WS_ASYNC_SEND_FAILED:type=${outboundMsg.type}:id=${hop.messageId || ''}:to=${hop.targetRuntimeId || ''}:` +
             `bytes=${payload.length}:buffered=${Number(socket.bufferedAmount ?? 0)}:` +
             `error=${error.message}:envelope=${accountEnvelope ? safeStringify(accountEnvelope) : '<non-financial>'}`,
             { cause: error },
@@ -1256,11 +1207,7 @@ export class RuntimeWsClient {
         this.ws.send(payload);
         if (accountEnvelope) {
           traceAccountDeliveryHop('ws-send-flushed', accountEnvelope, {
-            runtimeId: this.options.runtimeId,
-            targetRuntimeId: outboundMsg.to,
-            messageId: outboundMsg.id,
-            generation: this.lifecycleGeneration,
-            bytes: payload.length,
+            ...hop,
             browserSendReturned: true,
           });
         }
