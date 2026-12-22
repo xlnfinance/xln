@@ -5,7 +5,7 @@ use crate::{RuntimeEntityInput, RuntimeFrameContext, RuntimeInput};
 
 use super::super::RuntimeTransportError;
 use super::super::msgpack::decode_transport;
-use super::super::routing::normalize_runtime_id;
+use super::super::routing::{decode_atomic_pair, normalize_runtime_id};
 
 const MAX_ENTITY_INPUTS: usize = 10_000;
 const MAX_ENTITY_TXS_PER_INPUT: usize = 10_000;
@@ -110,7 +110,11 @@ pub(in crate::transport) fn decode_envelope(
             rows.len()
         )));
     }
-    let atomic_pair = decode_atomic_pair(&envelope, rows.len())?;
+    let atomic_pair = decode_atomic_pair(&envelope)
+        .map_err(|reason| RuntimeTransportError::Inbound(reason.into()))?;
+    if atomic_pair.is_some() && rows.len() != 2 {
+        return Err(RuntimeTransportError::Inbound("atomic-pair-rows".into()));
+    }
     let mut entity_inputs = Vec::with_capacity(rows.len());
     let mut entity_tx_count = 0_u64;
     for (index, row) in rows.into_iter().enumerate() {
@@ -156,8 +160,9 @@ pub(in crate::transport) fn decode_envelope(
                 ("timestamp".into(), Value::from(source_runtime_timestamp)),
             ])),
         );
-        if let Some(pair) = atomic_pair.as_ref() {
-            row.insert("atomicCrossJurisdictionPair".into(), pair.clone());
+        if atomic_pair.is_some() {
+            let pair = envelope["atomicCrossJurisdictionPair"].clone();
+            row.insert("atomicCrossJurisdictionPair".into(), pair);
         }
         entity_inputs.push(
             RuntimeEntityInput::decode(Value::Object(row)).map_err(|error| {
@@ -174,37 +179,6 @@ pub(in crate::transport) fn decode_envelope(
         entity_tx_count,
         entity_inputs,
     })
-}
-
-fn decode_atomic_pair(
-    envelope: &Map<String, Value>,
-    input_count: usize,
-) -> Result<Option<Value>, RuntimeTransportError> {
-    let Some(value) = envelope.get("atomicCrossJurisdictionPair") else {
-        return Ok(None);
-    };
-    let pair = value
-        .as_object()
-        .ok_or_else(|| RuntimeTransportError::Inbound("atomic-pair-object".into()))?;
-    exact_fields(pair, &["phase", "pairKey"], &[], "atomic-pair")?;
-    let phase = pair
-        .get("phase")
-        .and_then(Value::as_str)
-        .filter(|phase| matches!(*phase, "proposal" | "ack"));
-    let pair_key = pair
-        .get("pairKey")
-        .and_then(Value::as_str)
-        .filter(|key| !key.is_empty());
-    let (Some(phase), Some(pair_key)) = (phase, pair_key) else {
-        return Err(RuntimeTransportError::Inbound("atomic-pair-invalid".into()));
-    };
-    if input_count != 2 {
-        return Err(RuntimeTransportError::Inbound("atomic-pair-invalid".into()));
-    }
-    Ok(Some(Value::Object(Map::from_iter([
-        ("phase".into(), Value::String(phase.to_owned())),
-        ("pairKey".into(), Value::String(pair_key.to_owned())),
-    ]))))
 }
 
 pub(in crate::transport) fn exact_fields(

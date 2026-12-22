@@ -9,8 +9,8 @@ use super::RuntimeTransportError;
 use super::crypto::{EncryptionIdentity, derive_local_runtime_id, encryption_identity};
 use super::inbound::{InboundSessionTable, OutboundCompletion, QueueOwnedResult};
 use super::routing::{
-    DirectRouteTable, OutboundEnvelope, PreparedEnvelopeBatch, normalize_entity_id,
-    prepare_envelopes, prepare_envelopes_from_values,
+    DirectRouteTable, OutboundEnvelope, PreparedEnvelopeBatch, decode_rows, normalize_entity_id,
+    prepare_envelopes_from_values,
 };
 use super::session::{DirectSession, SessionConfig};
 
@@ -293,27 +293,20 @@ impl DirectOutboxPublisher {
         rows: &[Vec<u8>],
         values: Option<Vec<serde_json::Value>>,
     ) -> Result<PreparedEnvelopeBatch, RuntimeTransportError> {
-        let prepared = match values {
-            Some(values) => prepare_envelopes_from_values(
-                &self.source_runtime_id,
-                rows,
-                values,
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config
-                    .max_plaintext_bytes
-                    .min(self.config.max_queue_bytes),
-            )?,
-            None => prepare_envelopes(
-                &self.source_runtime_id,
-                rows,
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config
-                    .max_plaintext_bytes
-                    .min(self.config.max_queue_bytes),
-            )?,
+        let values = match values {
+            Some(values) => values,
+            None => decode_rows(rows)?,
         };
+        let prepared = prepare_envelopes_from_values(
+            &self.source_runtime_id,
+            rows,
+            values,
+            &self.config.local_entity_signers,
+            self.config.max_envelope_rows,
+            self.config
+                .max_plaintext_bytes
+                .min(self.config.max_queue_bytes),
+        )?;
         self.check_envelopes(&prepared)?;
         Ok(prepared)
     }

@@ -1,4 +1,4 @@
-use super::{Encoder, RuntimeTransportError, encode_framed, shape_hash};
+use super::{Encoder, FRAMED_CAPACITY, RuntimeTransportError, encode_framed, shape_hash};
 use serde_json::json;
 
 #[test]
@@ -29,7 +29,7 @@ fn unicode_after_ascii_uses_utf16_order_and_reuses_the_sorted_shape() {
 
 #[test]
 fn hash_collision_does_not_reuse_a_different_record() {
-    let mut encoder = Encoder::new_framed();
+    let mut encoder = Encoder::new_framed(FRAMED_CAPACITY);
     encoder.writer.write_array_len(3).expect("array");
     // Deliberately put the first shape in the second one's hash bucket.
     let hash = shape_hash(["b"].into_iter());
