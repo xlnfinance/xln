@@ -21,7 +21,6 @@ import {
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import type { WebSocketSendResult } from '../websocket-send-result';
 import type { RelayFlow, RelayPool } from './admission';
-import type { EntityMarketCapEntry } from './market/cap/market-cap';
 import {
   computeJurisdictionGossipHash,
   decodeJurisdictionGossipAnnouncement,
@@ -103,8 +102,6 @@ export type RelayStore = {
   /** Snapshot of gossipProfiles reused across gossip requests until the map changes. */
   gossipProfilesSnapshot?: { size: number; last?: { profile: Profile; timestamp: number } | undefined; profiles: Profile[] } | undefined;
   routeGraphCache: RouteGraphCache;
-  marketCapEntries: Map<string, EntityMarketCapEntry>;
-  marketCapUpdatedAt: number;
   gossipJurisdictions: Map<string, JurisdictionGossipAnnouncement>;
   officialFoundationSignerId?: string | undefined;
   debugEvents: RelayDebugEvent[];
@@ -147,8 +144,6 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     gossipProfiles: new Map(),
     gossipSeq: 0,
     routeGraphCache: createRouteGraphCache(),
-    marketCapEntries: new Map(),
-    marketCapUpdatedAt: 0,
     gossipJurisdictions: new Map(),
     ...(options.officialFoundationSignerId
       ? { officialFoundationSignerId: options.officialFoundationSignerId }
