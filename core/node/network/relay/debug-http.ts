@@ -2,8 +2,8 @@ import { safeStringify } from '../../../protocol/serialization';
 import {
   pushClientReport,
   pushDebugEvent,
+  isRelayDebugIncidentState,
   setDebugIncidentState,
-  type RelayDebugIncidentState,
   type RelayStore,
 } from './store';
 import {
@@ -11,6 +11,7 @@ import {
   isClientPerfKind,
   isValidClientReportKind,
   queryClientReports,
+  readClientReportText,
   sanitizeClientReportPayload,
 } from './client-reports';
 import { requireBoundaryRecord, requireBoundaryUint } from '../../../protocol/boundary-validation';
@@ -80,32 +81,28 @@ const handleEvents = (input: RelayDebugHttpInput): Response => {
   } catch {
     return json(input, { ok: false, error: 'DEBUG_EVENTS_LAST_INVALID' }, 400);
   }
-  const event = input.url.searchParams.get('event') || undefined;
-  const runtimeId = input.url.searchParams.get('runtimeId') || undefined;
-  const from = input.url.searchParams.get('from') || undefined;
-  const to = input.url.searchParams.get('to') || undefined;
-  const msgType = input.url.searchParams.get('msgType') || undefined;
-  const status = input.url.searchParams.get('status') || undefined;
+  const param = (name: string): string | undefined => input.url.searchParams.get(name) || undefined;
+  const runtimeId = param('runtimeId');
+  const exact = {
+    event: param('event'),
+    from: param('from'),
+    to: param('to'),
+    msgType: param('msgType'),
+    status: param('status'),
+  };
   const since = Number(input.url.searchParams.get('since') || '0');
-  let filtered = input.store.debugEvents;
-  if (since > 0) filtered = filtered.filter(entry => entry.ts >= since);
-  if (event) filtered = filtered.filter(entry => entry.event === event);
-  if (runtimeId) {
-    filtered = filtered.filter(entry =>
-      entry.runtimeId === runtimeId || entry.from === runtimeId || entry.to === runtimeId,
-    );
-  }
-  if (from) filtered = filtered.filter(entry => entry.from === from);
-  if (to) filtered = filtered.filter(entry => entry.to === to);
-  if (msgType) filtered = filtered.filter(entry => entry.msgType === msgType);
-  if (status) filtered = filtered.filter(entry => entry.status === status);
+  const filtered = input.store.debugEvents.filter(entry =>
+    !(since > 0 && entry.ts < since) &&
+    (!runtimeId || [entry.runtimeId, entry.from, entry.to].includes(runtimeId)) &&
+    (Object.keys(exact) as Array<keyof typeof exact>)
+      .every(field => !exact[field] || entry[field] === exact[field]));
   const events = filtered.slice(-last);
   return json(input, {
     ok: true,
     total: input.store.debugEvents.length,
     returned: events.length,
     serverTime: Date.now(),
-    filters: { last, event, runtimeId, from, to, msgType, status, since: Number.isFinite(since) ? since : 0 },
+    filters: { last, runtimeId, ...exact, since: Number.isFinite(since) ? since : 0 },
     events,
   });
 };
@@ -177,16 +174,7 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
     const severity = event['severity'] === 'info' || event['severity'] === 'warn' || event['severity'] === 'error'
       ? event['severity']
       : (rawKind === 'perf_investigate' ? 'warn' : 'error');
-    const runtimeId = boundedString(event['runtimeId'], 200);
-    const entityId = boundedString(event['entityId'], 200);
-    const code = boundedString(event['code'], 200);
-    const action = boundedString(event['action'], 120);
-    const phase = boundedString(event['phase'], 160);
-    const tier = boundedString(event['tier'], 80);
-    const route = boundedString(event['route'], 500);
-    const sessionId = boundedString(event['sessionId'], 100);
-    const build = boundedString(event['build'], 200);
-    const stack = boundedString(event['stack'], 8000);
+    const text = readClientReportText(event, boundedString);
     const spans = sanitizeClientReportPayload(event['spans']);
     const env = sanitizeClientReportPayload(event['env']);
     const rawAt = event['at'];
@@ -203,17 +191,8 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
         kind,
         severity,
         message,
-        code,
-        action,
-        phase,
+        ...text,
         durationMs,
-        tier,
-        route,
-        sessionId,
-        runtimeId,
-        entityId,
-        build,
-        stack,
         spans,
         env,
         ...(clientAt !== undefined ? { ts: clientAt } : {}),
@@ -224,6 +203,7 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
     // escalate non-perf browser errors into blocking server incidents.
     if (perfEvent || !input.operatorAuthorized) continue;
 
+    const { runtimeId, code, tier: _tier, ...context } = text;
     pushDebugEvent(input.store, {
       event: 'browser_error',
       runtimeId,
@@ -234,14 +214,8 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
         severity: 'error',
         kind,
         message,
-        stack,
-        route,
-        sessionId,
-        entityId,
-        build,
-        action,
+        ...context,
         durationMs,
-        phase,
         clientAt,
       },
     });
@@ -272,8 +246,7 @@ const handleIncidents = (input: RelayDebugHttpInput): Response => {
   const runtimeId = boundedString(input.url.searchParams.get('runtimeId'), 200);
   const afterId = Math.max(0, Math.floor(Number(input.url.searchParams.get('afterId') || '0')));
   const limit = Math.max(1, Math.min(1000, Math.floor(Number(input.url.searchParams.get('limit') || '200'))));
-  const states = new Set<RelayDebugIncidentState>(['unread', 'acknowledged', 'resolved']);
-  if (state && state !== 'open' && !states.has(state as RelayDebugIncidentState)) {
+  if (state && state !== 'open' && !isRelayDebugIncidentState(state)) {
     return json(input, { ok: false, error: 'DEBUG_INCIDENT_STATE_INVALID' }, 400);
   }
   const incidents = Array.from(input.store.debugIncidents.values())
@@ -296,12 +269,8 @@ const handleIncidentState = async (input: RelayDebugHttpInput): Promise<Response
   if (!input.operatorAuthorized) return json(input, { ok: false, error: 'OPERATOR_AUTH_REQUIRED' }, 403);
   const body = optionalBoundaryRecord(await input.request.json().catch(() => null));
   const fingerprint = boundedString(body?.['fingerprint'], 300);
-  const stateValue = boundedString(body?.['state'], 30);
-  const state: RelayDebugIncidentState | undefined = stateValue === 'unread' || stateValue === 'acknowledged' || stateValue === 'resolved'
-    ? stateValue
-    : undefined;
-  const states = new Set<RelayDebugIncidentState>(['unread', 'acknowledged', 'resolved']);
-  if (!fingerprint || !state || !states.has(state)) {
+  const state = boundedString(body?.['state'], 30);
+  if (!fingerprint || !isRelayDebugIncidentState(state)) {
     return json(input, { ok: false, error: 'DEBUG_INCIDENT_STATE_INPUT_INVALID' }, 400);
   }
   try {

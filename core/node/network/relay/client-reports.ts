@@ -3,41 +3,48 @@ import { dirname } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 
-const CLIENT_PERF_KINDS = new Set([
-  'perf_investigate',
-  'perf_hard_debug',
-  'action_stalled',
-]);
+const CLIENT_PERF_KINDS = ['perf_investigate', 'perf_hard_debug', 'action_stalled'] as const;
 
 const CLIENT_REPORT_KINDS = [
   'console_error',
   'window_error',
   'unhandled_rejection',
   'svelte_error',
-  'perf_investigate',
-  'perf_hard_debug',
-  'action_stalled',
+  ...CLIENT_PERF_KINDS,
 ] as const;
 
 export type ClientReportKind = (typeof CLIENT_REPORT_KINDS)[number];
 
-export type ClientReportRecord = {
+/** Optional text fields of a report and the longest value ingest keeps. */
+const CLIENT_REPORT_TEXT_LIMITS = {
+  code: 200,
+  action: 120,
+  phase: 160,
+  tier: 80,
+  route: 500,
+  sessionId: 100,
+  runtimeId: 200,
+  entityId: 200,
+  build: 200,
+  stack: 8000,
+} as const;
+
+type ClientReportText = { [Field in keyof typeof CLIENT_REPORT_TEXT_LIMITS]?: string | undefined };
+
+export const readClientReportText = (
+  source: Record<string, unknown>,
+  read: (value: unknown, maxLength: number) => string | undefined,
+): ClientReportText => Object.fromEntries(
+  Object.entries(CLIENT_REPORT_TEXT_LIMITS).map(([field, maxLength]) => [field, read(source[field], maxLength)]),
+);
+
+export type ClientReportRecord = ClientReportText & {
   id: number;
   ts: number;
   kind: ClientReportKind;
   severity: 'info' | 'warn' | 'error';
   message: string;
-  code?: string | undefined;
-  action?: string | undefined;
-  phase?: string | undefined;
   durationMs?: number | undefined;
-  tier?: string | undefined;
-  route?: string | undefined;
-  sessionId?: string | undefined;
-  runtimeId?: string | undefined;
-  entityId?: string | undefined;
-  build?: string | undefined;
-  stack?: string | undefined;
   spans?: unknown;
   env?: unknown;
 };
@@ -81,34 +88,31 @@ const parsePersistedClientReport = (raw: unknown): ClientReportRecord | null => 
     kind: kind as ClientReportKind,
     severity,
     message,
-    code: optionalStr(obj['code']),
-    action: optionalStr(obj['action']),
-    phase: optionalStr(obj['phase']),
+    ...readClientReportText(obj, optionalStr),
     durationMs: optionalNum(obj['durationMs']),
-    tier: optionalStr(obj['tier']),
-    route: optionalStr(obj['route']),
-    sessionId: optionalStr(obj['sessionId']),
-    runtimeId: optionalStr(obj['runtimeId']),
-    entityId: optionalStr(obj['entityId']),
-    build: optionalStr(obj['build']),
-    stack: optionalStr(obj['stack']),
     spans: obj['spans'],
     env: obj['env'],
   };
 };
 
-let unauthWindowStartMs = 0;
-let unauthWindowCount = 0;
-
-export const allowUnauthenticatedClientReport = (nowMs = Date.now()): boolean => {
-  if (nowMs - unauthWindowStartMs >= 60_000) {
-    unauthWindowStartMs = nowMs;
-    unauthWindowCount = 0;
-  }
-  if (unauthWindowCount >= MAX_UNAUTH_REPORTS_PER_MINUTE) return false;
-  unauthWindowCount += 1;
-  return true;
+/** Admits at most `limit` calls per fixed 60-second window. */
+const createMinuteWindow = (limit: number): ((nowMs: number) => boolean) => {
+  let startMs = 0;
+  let count = 0;
+  return nowMs => {
+    if (nowMs - startMs >= 60_000) {
+      startMs = nowMs;
+      count = 0;
+    }
+    if (count >= limit) return false;
+    count += 1;
+    return true;
+  };
 };
+
+const unauthenticatedWindow = createMinuteWindow(MAX_UNAUTH_REPORTS_PER_MINUTE);
+
+export const allowUnauthenticatedClientReport = (nowMs = Date.now()): boolean => unauthenticatedWindow(nowMs);
 
 export const sanitizeClientReportPayload = (value: unknown): unknown => {
   if (value === undefined || value === null) return undefined;
@@ -118,7 +122,7 @@ export const sanitizeClientReportPayload = (value: unknown): unknown => {
   return { truncated: true, originalBytes: encoded.length, preview: encoded.slice(0, 2_000) };
 };
 
-export const isClientPerfKind = (kind: string): boolean => CLIENT_PERF_KINDS.has(kind);
+export const isClientPerfKind = (kind: string): boolean => CLIENT_PERF_KINDS.some(perfKind => perfKind === kind);
 
 export const isValidClientReportKind = (kind: string): kind is ClientReportKind =>
   VALID_REPORT_KINDS.has(kind);
@@ -141,21 +145,14 @@ export const openClientReportJournal = (path: string): ClientReportJournal => {
       }
     }
   }
-  let windowStartMs = 0;
-  let windowWrites = 0;
+  const diskWindow = createMinuteWindow(MAX_DISK_REPORTS_PER_MINUTE);
   return {
     path,
     initialReports,
     lastId,
     record(report: ClientReportRecord): void {
       try {
-        const now = Date.now();
-        if (now - windowStartMs >= 60_000) {
-          windowStartMs = now;
-          windowWrites = 0;
-        }
-        if (windowWrites >= MAX_DISK_REPORTS_PER_MINUTE) return;
-        windowWrites += 1;
+        if (!diskWindow(Date.now())) return;
         mkdirSync(dirname(path), { recursive: true });
         if (existsSync(path) && statSync(path).size >= MAX_CLIENT_REPORT_FILE_BYTES) {
           renameSync(path, `${path}.prev`);

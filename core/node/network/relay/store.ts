@@ -71,7 +71,10 @@ export type RelayDebugEvent = {
   details?: unknown;
 };
 
-export type RelayDebugIncidentState = 'unread' | 'acknowledged' | 'resolved';
+const RELAY_DEBUG_INCIDENT_STATES = ['unread', 'acknowledged', 'resolved'] as const;
+export type RelayDebugIncidentState = (typeof RELAY_DEBUG_INCIDENT_STATES)[number];
+export const isRelayDebugIncidentState = (value: unknown): value is RelayDebugIncidentState =>
+  RELAY_DEBUG_INCIDENT_STATES.some(state => state === value);
 
 export type RelayDebugIncident = {
   fingerprint: string;
@@ -273,13 +276,16 @@ const classifyDebugIncident = (
   };
 };
 
+type RetainedIncident = Pick<RelayDebugIncident, 'state' | 'lastSeen'>;
+
+/** Incidents to keep come first: open before resolved, then the most recent. */
+export const compareIncidentRetention = (left: RetainedIncident, right: RetainedIncident): number =>
+  Number(left.state === 'resolved') - Number(right.state === 'resolved') || right.lastSeen - left.lastSeen;
+
 const trimDebugIncidents = (store: RelayStore): void => {
   if (store.debugIncidents.size <= MAX_DEBUG_INCIDENTS) return;
-  const candidates = Array.from(store.debugIncidents.values()).sort((left, right) => {
-    const leftResolved = left.state === 'resolved' ? 0 : 1;
-    const rightResolved = right.state === 'resolved' ? 0 : 1;
-    return leftResolved - rightResolved || left.lastSeen - right.lastSeen;
-  });
+  const candidates = Array.from(store.debugIncidents.values())
+    .sort((left, right) => compareIncidentRetention(right, left));
   for (const incident of candidates.slice(0, store.debugIncidents.size - MAX_DEBUG_INCIDENTS)) {
     store.debugIncidents.delete(incident.fingerprint);
   }
