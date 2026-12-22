@@ -78,43 +78,33 @@ export const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targ
     const snapFrame = entry.snapshot.frames?.find(frame => frame.height === height);
     return snapFrame?.postStateHash ? String(snapFrame.postStateHash).toLowerCase() : '';
   };
-  const tipPostStateHashOf = (entry: RecoveryCandidate): string =>
-    framePostStateHashAt(entry, entry.height);
-  const chosenTipHash = tipPostStateHashOf(candidate);
+  const conflict = (height: number, detail: string) => rejectFailure(
+    'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
+    `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${height}:${detail}`,
+  );
+  const chosenTipHash = framePostStateHashAt(candidate, candidate.height);
   if (candidate.height > 0 && chosenTipHash.length === 0) {
-    throw rejectFailure(
-      'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:missing-tip-hash`,
-    );
+    throw conflict(candidate.height, 'missing-tip-hash');
   }
   // Check both same-height equivocation and cross-height forks sharing the
   // chosen snapshot window: every competing branch tip >= snapshot.runtimeHeight
   // must match the chosen chain's postStateHash at that height.
   for (const other of candidates) {
     if (other === candidate) continue;
-    const otherHash = tipPostStateHashOf(other);
+    const otherHash = framePostStateHashAt(other, other.height);
     if (other.height > 0 && otherHash.length === 0) {
-      throw rejectFailure(
-        'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-        `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${other.height}:missing-other-tip-hash`,
-      );
+      throw conflict(other.height, 'missing-other-tip-hash');
     }
     if (other.height === candidate.height) {
       if (otherHash !== chosenTipHash) {
-        throw rejectFailure(
-          'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-          `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${otherHash}`,
-        );
+        throw conflict(candidate.height, `left=${chosenTipHash}:right=${otherHash}`);
       }
       continue;
     }
     if (other.height < candidate.height && other.height >= candidate.snapshot.runtimeHeight) {
       const chosenAtOther = framePostStateHashAt(candidate, other.height);
       if (chosenAtOther.length === 0 || chosenAtOther !== otherHash) {
-        throw rejectFailure(
-          'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-          `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${other.height}:left=${chosenAtOther}:right=${otherHash}`,
-        );
+        throw conflict(other.height, `left=${chosenAtOther}:right=${otherHash}`);
       }
     }
   }

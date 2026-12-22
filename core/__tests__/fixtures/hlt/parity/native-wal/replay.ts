@@ -26,7 +26,6 @@ try {
   process.umask(0o077);
   process.env['XLN_LOG_SCOPES'] = 'reverse-only';
   process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
-  delete process.env['XLN_STORAGE_DEBUG_REPLICA_META_HEIGHT'];
   const { replayNativeWal } = await import('./verify');
   const result = await replayNativeWal(realpathSync(paths[0]), Number(workers), progress, mode);
   process.stdout.write(safeStringify(result) + '\n');

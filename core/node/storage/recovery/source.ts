@@ -23,6 +23,10 @@ export type PersistedRestoreSource = {
   restoredStates: Map<string, EntityState>;
 };
 
+/** Restore the newest retained height unless the caller asks for an older one. */
+export const clampRestoreHeight = (latestHeight: number, requested?: number): number =>
+  Math.max(1, Math.min(latestHeight, Number.isFinite(Number(requested)) ? Math.floor(Number(requested)) : latestHeight));
+
 export const resolvePersistedRestoreSource = async (
   deps: RuntimeStorageApiDeps,
   reads: PersistedStorageReadApi,
@@ -37,15 +41,7 @@ export const resolvePersistedRestoreSource = async (
   );
   if (latestHeight <= 0) return null;
 
-  const targetHeight = Math.max(
-    1,
-    Math.min(
-      latestHeight,
-      Number.isFinite(Number(targetHeightOverride))
-        ? Math.floor(Number(targetHeightOverride))
-        : latestHeight,
-    ),
-  );
+  const targetHeight = clampRestoreHeight(latestHeight, targetHeightOverride);
   const frame = await reads.readPersistedStorageFrameRecord(env, targetHeight);
   if (!frame) {
     const latestSnapshotHeight = persistedHandles.reduce(
