@@ -478,21 +478,58 @@ fn a_stored_workspace_without_its_pinned_evidence_is_refused() {
         let mut signed = ready.workspace.clone();
         signed["status"] = status.into();
         verify(&signed).expect(status);
-        for path in [
-            "/leftHanko",
-            "/postSettlementDisputeProof/leftHanko",
-            "/postSettlementDisputeProof/rightHanko",
-        ] {
-            let mut damaged = signed.clone();
-            let hanko = damaged.pointer_mut(path).expect(path);
-            *hanko = hanko.as_str().expect(path).replacen("0x", "0X", 1).into();
-            assert!(verify(&damaged).is_err(), "{status} {path}");
-        }
     }
     // The last Hanko to arrive makes the workspace ready in the same transition.
     let mut waiting = ready.workspace.clone();
     waiting["status"] = "awaiting_counterparty".into();
     assert!(verify(&waiting).is_err());
+}
+
+/// Parity: `refuses a stored Hanko that does not decode, wherever the workspace holds one`
+/// (settlement-workspace-views.test.ts).
+#[test]
+fn a_stored_hanko_that_does_not_decode_is_damage() {
+    let ready = Ready::new();
+    let [left, right] = [&ready.peer, &ready.owner].map(ToString::to_string);
+    let verify = |workspace: &serde_json::Value| {
+        xln_rscore_engine::verify_stored_settlement_workspace(&left, &right, &canonical(workspace))
+    };
+    let envelope = ready.workspace["leftHanko"].as_str().expect("Hanko text");
+    let mut submitted = ready.workspace.clone();
+    submitted["status"] = "submitted".into();
+    let mut waiting = ready.workspace.clone();
+    waiting["status"] = "awaiting_counterparty".into();
+    waiting["postSettlementDisputeProof"]
+        .as_object_mut()
+        .expect("proof")
+        .remove("leftHanko");
+    let damage = [
+        serde_json::json!(""),
+        serde_json::json!("0x"),
+        serde_json::json!("0x1"),
+        serde_json::json!("0xzz"),
+        serde_json::json!("0x11"),
+        serde_json::json!(envelope.replacen("0x", "0X", 1)),
+        serde_json::json!(format!("{envelope}00")),
+        serde_json::Value::Null,
+        serde_json::json!(7),
+        serde_json::json!({}),
+    ];
+    for workspace in [ready.workspace.clone(), submitted, waiting] {
+        verify(&workspace).expect("undamaged workspace");
+        for hanko in &damage {
+            for side in ["leftHanko", "rightHanko"] {
+                let mut outer = workspace.clone();
+                outer[side] = hanko.clone();
+                let mut inner = workspace.clone();
+                inner["postSettlementDisputeProof"][side] = hanko.clone();
+                for damaged in [outer, inner] {
+                    let error = verify(&damaged).expect_err("damage went unnoticed");
+                    assert!(error.contains("HANKO_"), "{side} {hanko}: {error}");
+                }
+            }
+        }
+    }
 }
 
 /// Two deposits of one frame name the same fee quote: the first spends it.
@@ -550,6 +587,7 @@ fn a_peer_hanko_that_no_longer_verifies_keeps_the_intent_and_moves_nothing() {
 fn damaged_signed_evidence_stops_the_runtime() {
     let wrong = serde_json::json!(format!("0x{}", "ab".repeat(32)));
     let not_hex = serde_json::json!("0xzz");
+    let not_hanko = serde_json::json!("0x11");
     for (name, value) in [
         ("/settlementHash", &wrong),
         ("/nonceAtSign", &serde_json::json!(7)),
@@ -558,9 +596,14 @@ fn damaged_signed_evidence_stops_the_runtime() {
         ("/postSettlementDisputeProof/leftHanko", &not_hex),
         ("/postSettlementDisputeProof/rightHanko", &not_hex),
         ("/leftHanko", &not_hex),
+        ("/leftHanko", &serde_json::json!("")),
+        ("/leftHanko", &not_hanko),
+        ("/postSettlementDisputeProof/leftHanko", &not_hanko),
+        ("/rightHanko", &not_hanko),
     ] {
         let mut ready = Ready::new();
-        *ready.workspace.pointer_mut(name).expect("signed evidence") = value.clone();
+        let (parent, field) = name.rsplit_once('/').expect("path");
+        ready.workspace.pointer_mut(parent).expect("evidence")[field] = value.clone();
         let failure = ready.round(serde_json::json!([]), vec![]).err();
         let failure = failure.unwrap_or_else(|| panic!("{name} went unnoticed"));
         assert!(

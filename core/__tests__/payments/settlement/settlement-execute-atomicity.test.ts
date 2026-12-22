@@ -121,6 +121,11 @@ test('settle_execute stops the Runtime over damaged signed evidence', async () =
       { postSettlementDisputeProof: { ...proof, leftHanko: '0xzz' } },
       { postSettlementDisputeProof: { ...proof, rightHanko: '0xzz' } },
       { rightHanko: '0xzz' },
+      { rightHanko: '' },
+      // Hex, but no Hanko envelope.
+      { rightHanko: '0x11' },
+      { postSettlementDisputeProof: { ...proof, leftHanko: '0x11' } },
+      { leftHanko: '0x11' },
     ]) {
       const damaged = createEntityFrameCandidateState(committed);
       const account = getEntityAccountForWrite(damaged.accounts, right.entityId)!;

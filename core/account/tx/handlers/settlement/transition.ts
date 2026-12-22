@@ -25,7 +25,6 @@ import {
   settlementHankoNonceRejection,
 } from '../../apply-result';
 import {
-  assertSettlementWorkspacePhase,
   isUnsignedSettlementWorkspace,
   type UnsignedSettlementWorkspace,
 } from './workspace-views';
@@ -277,7 +276,6 @@ const assertCurrentWorkspace = (
   assertVersion(revision);
   const workspace = account.state.settlementWorkspace;
   if (!workspace) throw new Error('SETTLEMENT_WORKSPACE_MISSING');
-  assertSettlementWorkspacePhase(workspace, 'SETTLEMENT_WORKSPACE');
   const currentHash = assertCanonicalSettlementWorkspace(account.state, workspace);
   const requestedHash = assertWorkspaceHash(suppliedHash, 'SETTLEMENT_WORKSPACE_TARGET_HASH_INVALID');
   if (workspace.revision !== revision) {

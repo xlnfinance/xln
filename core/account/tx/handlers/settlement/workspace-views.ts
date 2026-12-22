@@ -1,3 +1,4 @@
+import { decodeHankoEnvelope } from '../../../../hanko/codec';
 import type { HankoString } from '../../../../types/hanko';
 import type { SettlementWorkspace } from '../../../../types/account';
 import { hasNonEmptyString } from '../../../../support/boundary-guards';
@@ -118,20 +119,30 @@ export const isSubmittedSettlementWorkspace = (
   && hasCompletePostProof(workspace)
   && hasExactNonExecutorHanko(workspace);
 
-/** Every Hanko was decoded when it came in. Bytes that no longer decode are damage, not a retired board. */
-export const settlementHankosDecode = ({ leftHanko, rightHanko, postSettlementDisputeProof: proof }: SettlementWorkspace): boolean =>
-  [leftHanko, rightHanko, proof?.leftHanko, proof?.rightHanko]
-    .every(hanko => hanko === undefined || /^0x(?:[0-9a-fA-F]{2})+$/.test(hanko));
+/**
+ * Every Hanko was verified when it came in. One that is present and no longer decodes is damage,
+ * not a retired board; whether one may be absent is for the phase to say.
+ */
+export const assertSettlementHankosDecode = ({ leftHanko, rightHanko, postSettlementDisputeProof: proof }: SettlementWorkspace): void => {
+  for (const hanko of [leftHanko, rightHanko, proof?.leftHanko, proof?.rightHanko]) {
+    if (hanko !== undefined) decodeHankoEnvelope(hanko);
+  }
+};
 
+/**
+ * Evidence enters memory through restore, which ends here, and through the Account's own
+ * transitions, which verify each Hanko. Transitions therefore do not judge the phase again.
+ */
 export const assertSettlementWorkspacePhase = (
   workspace: SettlementWorkspace,
   context: string,
 ): ValidSettlementWorkspacePhase => {
-  if (settlementHankosDecode(workspace) && (
+  assertSettlementHankosDecode(workspace);
+  if (
     isUnsignedSettlementWorkspace(workspace)
     || isHankoPendingSettlementWorkspace(workspace)
     || isReadySettlementWorkspace(workspace)
     || isSubmittedSettlementWorkspace(workspace)
-  )) return workspace;
+  ) return workspace;
   throw new Error(`${context}_PHASE_INVALID:${workspace.status}`);
 };

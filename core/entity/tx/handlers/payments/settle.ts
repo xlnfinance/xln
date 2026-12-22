@@ -48,7 +48,7 @@ import {
   projectSettlementDeltaOverrides,
 } from '../../../../account/settlement/settlement-projection';
 import { settlementContinuationIssue } from '../../../account/account-metadata-validation';
-import { isUnsignedSettlementWorkspace, settlementHankosDecode } from '../../../../account/tx/handlers/settlement/workspace-views';
+import { assertSettlementHankosDecode, isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
 import { deriveDelta } from '../../../../account/utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { lendingMaximumAmount } from '../../../../protocol/dispute/lending-covenant';
@@ -490,7 +490,7 @@ const prepareSettlementExecution = (
   if (!postProof.leftHanko || !postProof.rightHanko) {
     throw new Error('POST_SETTLEMENT_PROOF_HANKO_MISSING');
   }
-  if (!settlementHankosDecode(workspace)) throw new Error('SETTLEMENT_HANKO_HEX_INVALID');
+  assertSettlementHankosDecode(workspace);
   return {
     diffs,
     forgiveDebts,
@@ -692,7 +692,7 @@ export async function handleSettleExecute(
     );
   }
   const counterpartyHanko = iAmLeft ? workspace.rightHanko : workspace.leftHanko;
-  if (!counterpartyHanko) {
+  if (counterpartyHanko === undefined) {
     addMessage(newState, `⏭️ settle_execute skipped: missing counterparty signature`);
     settleLog.warn('execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
     return { newState, outputs, accountTxs, settlementQueued: false };

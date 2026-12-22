@@ -13,6 +13,7 @@ import {
   decodeRscoreCheckpointChanges,
   type RscoreCheckpointToken,
 } from '../../rscore/checkpoint/checkpoint-wire';
+import { hankoEnvelope } from '../helpers/consensus/hanko-envelope';
 
 const root = Buffer.alloc(32, 0x31);
 const signer = Buffer.alloc(32, 0x42);
@@ -373,11 +374,11 @@ const unsignedWorkspace = {
   lastModifiedByLeft: true, status: 'awaiting_counterparty', revision: 1, createdAt: 1, lastUpdatedAt: 1, executorIsLeft: true,
 } satisfies NonNullable<AccountState['settlementWorkspace']>;
 const readyWorkspace = {
-  ...unsignedWorkspace, status: 'ready_to_submit', rightHanko: '0x1234', nonceAtSign: 1, settlementHash: `0x${'78'.repeat(32)}`,
+  ...unsignedWorkspace, status: 'ready_to_submit', rightHanko: hankoEnvelope('12'), nonceAtSign: 1, settlementHash: `0x${'78'.repeat(32)}`,
   compiledDiffs: [], compiledForgiveDebts: [],
   postSettlementDisputeProof: {
     disputeHash: `0x${'79'.repeat(32)}`, proofBodyHash: `0x${'7a'.repeat(32)}`, nonce: 2, proposerIsLeft: true,
-    leftHanko: '0x12', rightHanko: '0x34',
+    leftHanko: hankoEnvelope('34'), rightHanko: hankoEnvelope('56'),
   },
 } satisfies NonNullable<AccountState['settlementWorkspace']>;
 

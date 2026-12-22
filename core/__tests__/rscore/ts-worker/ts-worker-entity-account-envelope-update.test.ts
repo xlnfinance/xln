@@ -22,6 +22,7 @@ import {
   makeState,
   openWritableEntityAccounts,
 } from '../../helpers/cross-j';
+import { hankoEnvelope } from '../../helpers/consensus/hanko-envelope';
 
 const OWNER = entity('11');
 const COUNTERPARTY = entity('22');
@@ -39,14 +40,13 @@ const buildEntityState = (): EntityState => {
     prevFrameHash: 'genesis',
   };
   account.currentFrame.stateHash = computeFrameHash(account.currentFrame);
-  const hanko = (byte: string): string => `0x${byte.repeat(65)}`;
   const workspace = {
     ops: [], compiledDiffs: [], compiledForgiveDebts: [], settlementHash: entity('85'), nonceAtSign: 9,
     lastModifiedByLeft: true, status: 'ready_to_submit' as const, revision: 1, createdAt: 1, lastUpdatedAt: 1,
-    executorIsLeft: true, rightHanko: hanko('84'),
+    executorIsLeft: true, rightHanko: hankoEnvelope('84'),
     postSettlementDisputeProof: {
       nonce: 10, proposerIsLeft: true, proofBodyHash: entity('81'), disputeHash: entity('82'),
-      leftHanko: hanko('83'), rightHanko: hanko('86'),
+      leftHanko: hankoEnvelope('83'), rightHanko: hankoEnvelope('86'),
     },
   };
   account.state.settlementWorkspace = { ...workspace, workspaceHash: createSettlementWorkspaceHash(account.state, workspace) };

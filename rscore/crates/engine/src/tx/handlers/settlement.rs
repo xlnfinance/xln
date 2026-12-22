@@ -669,6 +669,26 @@ fn post_proof_hanko<'a>(
     )
 }
 
+/// Every Hanko was verified when it came in. One that is present and no longer decodes is damage,
+/// not a retired board; whether one may be absent is for the phase to say.
+/// TS `assertSettlementHankosDecode`.
+fn assert_hankos_decode(workspace: &WorkspaceView<'_>) -> Result<(), String> {
+    let proof = match field(workspace.fields, "postSettlementDisputeProof") {
+        Some(proof) => object(proof, "POST_SETTLEMENT_PROOF_INVALID")?,
+        None => &[],
+    };
+    for fields in [workspace.fields, proof] {
+        for side in [Side::Left, Side::Right] {
+            let text = optional_string_ref(fields, side_hanko(side), "SETTLEMENT_HANKO_INVALID")?;
+            if let Some(text) = text {
+                xln_rscore_hanko::decode_hanko_envelope(&decode_hex_bytes(text)?)
+                    .map_err(|error| format!("SETTLEMENT_HANKO_INVALID:{error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The executor can broadcast as soon as it holds the peer's settlement Hanko,
 /// and the settlement voids every older dispute proof. The peer therefore hands
 /// it over only after Account consensus pinned the executor's new proof;
@@ -1341,21 +1361,11 @@ pub fn verify_stored_settlement_workspace(
         && text("settlementHash")
         && number_u64(view.fields, "nonceAtSign").is_some_and(|nonce| nonce > 0)
         && holds("postSettlementDisputeProof");
-    let proofs = [Side::Left, Side::Right].map(|side| post_proof_hanko(&view, side));
-    let [left_proof, right_proof] = proofs;
-    let (left_proof, right_proof) = (left_proof?, right_proof?);
-    let peer_hanko = optional_nonempty_string(view.fields, side_hanko(view.executor().opposite()));
-    let executor_hanko = optional_nonempty_string(view.fields, side_hanko(view.executor()));
-    // Every Hanko was decoded when it came in, so bytes that no longer decode are damage.
-    for hanko in [left_proof, right_proof, peer_hanko, executor_hanko]
-        .into_iter()
-        .flatten()
-    {
-        decode_hex_bytes(hanko)?;
-    }
-    let (left_proof, right_proof) = (left_proof.is_some(), right_proof.is_some());
+    assert_hankos_decode(&view)?;
+    let left_proof = post_proof_hanko(&view, Side::Left)?.is_some();
+    let right_proof = post_proof_hanko(&view, Side::Right)?.is_some();
     // The last Hanko to arrive makes the workspace ready in the same transition.
-    let signed = left_proof && right_proof && peer_hanko.is_some();
+    let signed = left_proof && right_proof && holds(side_hanko(view.executor().opposite()));
     let unsigned = [
         "compiledDiffs",
         "compiledForgiveDebts",
@@ -1926,6 +1936,7 @@ pub fn prepare_settlement_execution(
             workspace.status
         )));
     }
+    assert_hankos_decode(&workspace)?;
     let counterparty_hanko_field = if account.owner_side() == Side::Left {
         "rightHanko"
     } else {
