@@ -33,13 +33,12 @@ pub use entity_context::{
     EntityContextPayloadRow, EntityContextPayloadRows,
 };
 pub(crate) use entity_context::{
-    decoded_frame_entity_context_refs, entity_context_height_prefix,
-    parse_entity_context_payload_key,
+    entity_context_height_prefix, parse_applied_replica_id, parse_entity_context_payload_key,
 };
 pub use frame::{
-    AccountAuthorityCheckpointRef, CanonicalRuntimeFrameDraft, CanonicalStateCommitment,
-    EncodedRuntimeFrame, RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot,
-    TouchedAccount, ValidatedRuntimeFrame, build_runtime_frame_commit, validate_runtime_frame,
+    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, EncodedRuntimeFrame,
+    RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot, TouchedAccount,
+    ValidatedRuntimeFrame, build_runtime_frame_commit, validate_runtime_frame,
 };
 pub(crate) use frame::{canonical_entity_roots, decode_and_validate_runtime_frame};
 #[cfg(test)]

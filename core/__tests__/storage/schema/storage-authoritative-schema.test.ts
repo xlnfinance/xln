@@ -219,7 +219,7 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     const root = (rootHash: string) => ({ materializedState: true, runtimeMachineRoot: { rootHash, leafCount: 1 } });
     expect(read(hash, hash, root(hash))).not.toThrow();
     expect(read(hash, hash, root(upper))).toThrow('_ROOT_HASH');
-    const refs = (digest: string) => ({ entityContextRefs: new Map([[`${hash}:0x${'11'.repeat(20)}`, digest]]) });
+    const refs = (digest: string) => ({ entityContextRefs: new Map([[`${hash}:0x${'11'.repeat(20)}:1`, digest]]) });
     expect(read(hash, hash, refs(hash))).not.toThrow();
     expect(read(hash, hash, refs(upper))).toThrow(':ENTRY');
   });

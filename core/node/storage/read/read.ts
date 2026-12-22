@@ -1,6 +1,5 @@
 import { walkBinaryPatricia, type BinaryPatriciaNode, type BinaryPatriciaPath } from '../../../protocol/state/binary-patricia';
 import { toEntityId, toSignerId } from '../../../protocol/identity';
-import { assertTypeScriptStorageFrame } from './integrity/native-authority';
 import type { BookState } from '../../../books/swap';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -277,7 +276,6 @@ export const readStorageFrameRecord = async (db: RuntimeDbLike, height: number):
   if (frame && frame.height !== targetHeight) {
     throw new Error(`STORAGE_FRAME_KEY_HEIGHT_MISMATCH:key=${targetHeight}:value=${frame.height}`);
   }
-  if (frame) assertTypeScriptStorageFrame(frame);
   return frame;
 };
 

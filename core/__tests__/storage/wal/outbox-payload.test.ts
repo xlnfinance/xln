@@ -320,10 +320,10 @@ describe('Runtime outbox rows', () => {
 
 describe('path-addressed Entity replay contexts', () => {
   test('round-trips exact replica-bound context without a frame blob', async () => {
-    const replicaId = `${ENTITY_ID}:${SIGNER_ID}`;
+    const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     const context = {
       version: 1 as const,
-      proposerReplicaId: replicaId,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
       entityId: ENTITY_ID,
       proposerSignerId: SIGNER_ID,
       parentFrameHash: `0x${'33'.repeat(32)}`,
@@ -350,7 +350,7 @@ describe('path-addressed Entity replay contexts', () => {
   });
 
   test('a wide batch of prepared HTLCs stays inside the record cap', async () => {
-    const replicaId = `${ENTITY_ID}:${SIGNER_ID}`;
+    const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     const entries = Array.from({ length: 120 }, (_, index) => ({
       binding: {
         fromEntityId: ENTITY_ID,
@@ -369,11 +369,11 @@ describe('path-addressed Entity replay contexts', () => {
     }));
     const context = {
       version: 1 as const,
-      proposerReplicaId: replicaId,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
       entityId: ENTITY_ID,
       proposerSignerId: SIGNER_ID,
       parentFrameHash: `0x${'33'.repeat(32)}`,
-      height: 3,
+      height: 2,
       gossipProfiles: [],
       peerAssertions: [],
       htlc: { version: 1 as const, entries, originated: [] },
@@ -389,7 +389,7 @@ describe('path-addressed Entity replay contexts', () => {
   });
 
   test('a manifest wider than one physical row is bounded on disk and reads back whole', async () => {
-    const replicaId = `${ENTITY_ID}:${SIGNER_ID}`;
+    const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     // 25,000 prepared HTLCs → 391 digest pages → a manifest past the 10 KB row cap
     // (a 2,000-tx Hub frame listed ~370 pages and halted the Runtime).
     const entries = Array.from({ length: 25_000 }, (_, index) => ({
@@ -410,11 +410,11 @@ describe('path-addressed Entity replay contexts', () => {
     }));
     const context = {
       version: 1 as const,
-      proposerReplicaId: replicaId,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
       entityId: ENTITY_ID,
       proposerSignerId: SIGNER_ID,
       parentFrameHash: `0x${'33'.repeat(32)}`,
-      height: 3,
+      height: 2,
       gossipProfiles: [],
       peerAssertions: [],
       htlc: { version: 1 as const, entries, originated: [] },
@@ -435,7 +435,7 @@ describe('path-addressed Entity replay contexts', () => {
 
   test('binds catch-up context to the recipient Entity without rewriting its proposer', async () => {
     const proposerReplicaId = `${ENTITY_ID}:${SIGNER_ID}`;
-    const recipientReplicaId = `${ENTITY_ID}:0x${'55'.repeat(20)}`;
+    const recipientReplicaId = `${ENTITY_ID}:0x${'55'.repeat(20)}:2`;
     const context = {
       version: 1 as const,
       proposerReplicaId,
@@ -461,10 +461,10 @@ describe('path-addressed Entity replay contexts', () => {
   });
 
   test('in-process skip encodes the same rows as a second parse', () => {
-    const replicaId = `${ENTITY_ID}:${SIGNER_ID}`;
+    const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     const context = {
       version: 1 as const,
-      proposerReplicaId: replicaId,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
       entityId: ENTITY_ID,
       proposerSignerId: SIGNER_ID,
       parentFrameHash: `0x${'33'.repeat(32)}`,
@@ -481,7 +481,7 @@ describe('path-addressed Entity replay contexts', () => {
   });
 
   test('in-process skip still binds the replica identity', () => {
-    const wrongReplicaId = `${`0x${'44'.repeat(32)}`}:${SIGNER_ID}`;
+    const wrongReplicaId = `${`0x${'44'.repeat(32)}`}:${SIGNER_ID}:2`;
     expect(() => prepareEntityContextPayloadRows(RUNTIME_HEIGHT, new Map([[wrongReplicaId, {
       version: 1,
       proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
@@ -496,7 +496,7 @@ describe('path-addressed Entity replay contexts', () => {
   });
 
   test('rejects a context stored under another replica identity', () => {
-    const wrongReplicaId = `${`0x${'44'.repeat(32)}`}:${SIGNER_ID}`;
+    const wrongReplicaId = `${`0x${'44'.repeat(32)}`}:${SIGNER_ID}:2`;
     expect(() => prepareEntityContextPayloadRows(RUNTIME_HEIGHT, new Map([[wrongReplicaId, {
       version: 1,
       proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
@@ -510,11 +510,33 @@ describe('path-addressed Entity replay contexts', () => {
     }]]))).toThrow('STORAGE_ENTITY_CONTEXT_REPLICA_BINDING');
   });
 
+  test('a stored context names the exact Entity height of its frame', () => {
+    const context = {
+      version: 1 as const,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
+      entityId: ENTITY_ID,
+      proposerSignerId: SIGNER_ID,
+      parentFrameHash: `0x${'33'.repeat(32)}`,
+      height: 2,
+      gossipProfiles: [],
+      peerAssertions: [],
+      htlc: { version: 1 as const, entries: [], originated: [] },
+    };
+    const prepare = (suffix: string) => () => prepareEntityContextPayloadRows(
+      RUNTIME_HEIGHT, new Map([[`${ENTITY_ID}:${SIGNER_ID}${suffix}`, context]]),
+    );
+    expect(prepare(':2')).not.toThrow();
+    expect(prepare(':3')).toThrow('STORAGE_ENTITY_CONTEXT_REPLICA_BINDING');
+    for (const suffix of ['', ':0', ':02', ':+2', ':9007199254740992', ':2:1']) {
+      expect(prepare(suffix)).toThrow('STORAGE_ENTITY_CONTEXT_REPLICA_ID_INVALID');
+    }
+  });
+
   test('uses a permanent logical key while the committed digest verifies changing bytes', async () => {
-    const replicaId = `${ENTITY_ID}:${SIGNER_ID}`;
+    const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     const base = {
       version: 1 as const,
-      proposerReplicaId: replicaId,
+      proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
       entityId: ENTITY_ID,
       proposerSignerId: SIGNER_ID,
       parentFrameHash: `0x${'33'.repeat(32)}`,
@@ -526,7 +548,7 @@ describe('path-addressed Entity replay contexts', () => {
     const first = prepareEntityContextPayloadRows(RUNTIME_HEIGHT, new Map([[replicaId, base]]));
     const second = prepareEntityContextPayloadRows(
       RUNTIME_HEIGHT,
-      new Map([[replicaId, { ...base, height: 3 }]]),
+      new Map([[replicaId, { ...base, parentFrameHash: `0x${'34'.repeat(32)}` }]]),
     );
     const expectedKey = keyEntityContextPayload(RUNTIME_HEIGHT, replicaId, 'manifest', 0);
     expect(first.rows[0]?.key).toEqual(expectedKey);

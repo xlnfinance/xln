@@ -195,7 +195,6 @@ fn frame(height: u64, outputs: Vec<Vec<u8>>) -> RuntimeFrameCommit {
             canonical_state: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],

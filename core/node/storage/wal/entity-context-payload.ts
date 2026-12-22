@@ -33,6 +33,7 @@ import { requireStorageHash } from '../schema/schema-primitives';
 import { LIMITS } from '../../../config/constants';
 import {
   keyEntityContextPayload,
+  parseAppliedReplicaId,
   type EntityContextPayloadPathKind,
 } from '../keys';
 import type {
@@ -121,19 +122,12 @@ type PayloadRow = Readonly<{
 const hashContext = (value: Uint8Array): EntityContextPayloadHash =>
   toEntityContextPayloadHash(computeIntegrityDigest(value).toLowerCase());
 
-const assertReplicaId = (replicaId: string, code: string): void => {
-  if (
-    replicaId !== replicaId.toLowerCase() ||
-    !/^0x[0-9a-f]{64}:0x[0-9a-f]{40}(:[1-9][0-9]*)?$/.test(replicaId)
-  ) throw new Error(`${code}:${replicaId}`);
-};
-
-const assertAppliedReplicaEntity = (
+const assertAppliedReplicaContext = (
   appliedReplicaId: string,
   context: EntityInfraContext,
 ): void => {
-  const appliedEntityId = appliedReplicaId.split(':')[0];
-  if (appliedEntityId !== context.entityId) {
+  const applied = parseAppliedReplicaId(appliedReplicaId, 'STORAGE_ENTITY_CONTEXT_REPLICA_ID_INVALID');
+  if (applied.entityId !== context.entityId || applied.entityHeight !== context.height) {
     throw new Error(`STORAGE_ENTITY_CONTEXT_REPLICA_BINDING:${appliedReplicaId}`);
   }
 };
@@ -214,7 +208,6 @@ export const prepareEntityContextPayloadRows = (
   const rows: PayloadRow[] = [];
   for (const [replicaId, context] of [...contexts.entries()].sort(([left], [right]) =>
     left < right ? -1 : left > right ? 1 : 0)) {
-    assertReplicaId(replicaId, 'STORAGE_ENTITY_CONTEXT_REPLICA_ID_INVALID');
     // Live saveEnvToDB never runs during WAL replay. Each collected context
     // already passed materialize or apply this tick; re-parse is a second
     // HTLC graph walk. Recovery read still full-parses. Default false keeps
@@ -223,9 +216,9 @@ export const prepareEntityContextPayloadRows = (
       ? context
       : validateEntityInfraContext(context);
     // A catch-up frame is proposed by one signer and applied by another local
-    // replica. The map key binds the recipient Entity; the payload's validated
+    // replica. The map key binds the recipient Entity and frame height; the payload's validated
     // proposerReplicaId independently binds the proposer identity.
-    assertAppliedReplicaEntity(replicaId, decoded);
+    assertAppliedReplicaContext(replicaId, decoded);
     const profileDigests = decoded.gossipProfiles.map((profile, index) => prepareRow(
       runtimeHeight, replicaId, 'gossipProfile', index,
       { kind: 'gossipProfile', version: 2, profile }, rows,
@@ -296,7 +289,7 @@ export const decodeEntityContextPayloadRefs = (
   const refs = new Map<string, EntityContextPayloadHash>();
   for (const [replicaId, rawHash] of value) {
     if (typeof replicaId !== 'string') throw new Error(`${code}:ENTRY`);
-    assertReplicaId(replicaId, `${code}:REPLICA_ID`);
+    parseAppliedReplicaId(replicaId, `${code}:REPLICA_ID`);
     refs.set(replicaId, toEntityContextPayloadHash(requireStorageHash(rawHash, `${code}:ENTRY`)));
   }
   return refs;
@@ -493,7 +486,7 @@ export const readEntityContextPayloads = async (
       gossipProfiles,
       htlc,
     });
-    assertAppliedReplicaEntity(replicaId, context);
+    assertAppliedReplicaContext(replicaId, context);
     contexts.set(replicaId, context);
   }
   return contexts;

@@ -55,7 +55,7 @@ import type { JReplica, JTx } from '../../../types/jurisdiction-runtime';
 
 const ENTITY_ID = `0x${'11'.repeat(32)}`;
 const SIGNER_ID = `0x${'22'.repeat(20)}`;
-const REPLICA_ID = `${ENTITY_ID}:${SIGNER_ID}`;
+const REPLICA_ID = `${ENTITY_ID}:${SIGNER_ID}:2`;
 const NEXT_HOP = `0x${'aa'.repeat(32)}`;
 const KEY = `0x${'22'.repeat(32)}`;
 const RUNTIME_HEIGHT = 17;
@@ -153,7 +153,7 @@ const context = (
   ciphertextBytes: number,
 ): EntityInfraContext => ({
   version: 1,
-  proposerReplicaId: REPLICA_ID,
+  proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
   entityId: ENTITY_ID,
   proposerSignerId: SIGNER_ID,
   parentFrameHash: `0x${'33'.repeat(32)}`,
@@ -242,9 +242,10 @@ describe('bounded physical rows for peer-sized Entity contexts', () => {
     const small = context([], 64);
     const prepared = prepareEntityContextPayloadRows(RUNTIME_HEIGHT, new Map([[REPLICA_ID, small]]));
     expect(prepared.rows.some(row => row.key[0] === KEY_BOUNDED_VALUE_CHUNK)).toBe(false);
-    // Golden captured on ac2ab22e7, before any leaf used the bounded layout.
+    // The ref golden was captured on ac2ab22e7, before any leaf used the bounded
+    // layout. The rows digest also covers the keys, which name the Entity height.
     expect(rowsDigest(prepared.rows)).toBe(
-      'bcad50b2c8160caee16fbca7c4464dc4bf4cdfffc6a50779d44cfeacb743e982',
+      '7462accf6c1876ed866dbde02b7a54d1d4ec8c79160a7d4d6487b681c4dbcd8e',
     );
     expect(prepared.refs.get(REPLICA_ID)).toBe(
       '0x199b597b25ddd9a63a264fbebfd004a5df19a933fbb635d37719336a5ccfbb2d',

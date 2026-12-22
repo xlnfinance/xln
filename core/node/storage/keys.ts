@@ -268,14 +268,18 @@ const ENTITY_CONTEXT_PAYLOAD_PATH_TAG = Object.freeze({
   peerAssertionDigests: 8,
 } satisfies Record<EntityContextPayloadPathKind, number>);
 
-const normalizedReplicaIdBytes = (replicaId: string): Buffer => {
-  if (
-    replicaId !== replicaId.toLowerCase() ||
-    !/^0x[0-9a-f]{64}:0x[0-9a-f]{40}(:[1-9][0-9]*)?$/.test(replicaId)
-  ) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_REPLICA_ID_INVALID:${replicaId}`);
-  }
-  return textBytes(replicaId);
+/**
+ * `entity:signer:height`. Several certified Entity frames of one replica may
+ * commit in one Runtime frame, so a context always names its Entity height.
+ */
+export const parseAppliedReplicaId = (
+  replicaId: string,
+  code: string,
+): { entityId: string; entityHeight: number } => {
+  const match = /^(0x[0-9a-f]{64}):0x[0-9a-f]{40}:([1-9][0-9]*)$/.exec(replicaId);
+  const entityHeight = Number(match?.[2]);
+  if (!match?.[1] || !Number.isSafeInteger(entityHeight)) throw new Error(`${code}:${replicaId}`);
+  return { entityId: match[1], entityHeight };
 };
 
 /**
@@ -291,11 +295,12 @@ export const keyEntityContextPayload = (
   if (!Number.isSafeInteger(runtimeHeight) || runtimeHeight < 1) {
     throw new Error(`STORAGE_ENTITY_CONTEXT_HEIGHT_INVALID:${String(runtimeHeight)}`);
   }
+  parseAppliedReplicaId(replicaId, 'STORAGE_ENTITY_CONTEXT_REPLICA_ID_INVALID');
   const indexBytes = u32Bytes(index, 'STORAGE_ENTITY_CONTEXT_INDEX_INVALID');
   return rowKey(
     KEY_ENTITY_CONTEXT_PAYLOAD,
     encodeHeight(runtimeHeight),
-    normalizedReplicaIdBytes(replicaId),
+    textBytes(replicaId),
     Buffer.from([ENTITY_CONTEXT_PAYLOAD_PATH_TAG[kind]]),
     indexBytes,
   );

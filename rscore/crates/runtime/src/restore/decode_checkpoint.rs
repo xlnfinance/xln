@@ -129,28 +129,10 @@ fn htlc_infrastructure_state(
     Ok((routing_fee_ppm, routing_base_fee))
 }
 
-fn verify_native_checkpoint_frame(
-    frame: &Map<String, Value>,
-) -> Result<(), ConcreteCheckpointDecodeError> {
-    // Account checkpoint rows are part of the one path-keyed checkpoint graph.
-    // Their reconstructed accounts root is checked again through the Entity
-    // consensus root below. A frame-level descriptor would be a second copy of
-    // the same authority and is not emitted by the canonical production path.
-    if frame.contains_key("accountAuthorityCheckpoints") {
-        Err(invalid("NATIVE_ACCOUNT_CHECKPOINT_REF_FORBIDDEN"))
-    } else {
-        Ok(())
-    }
-}
-
 fn verify_offline_import_rows(
-    frame: &Map<String, Value>,
     rows: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
     stored: &crate::StoredRscoreCheckpoint,
 ) -> Result<(), ConcreteCheckpointDecodeError> {
-    if frame.contains_key("accountAuthorityCheckpoints") {
-        return Err(invalid("OFFLINE_IMPORT_FRAME_REF_PRESENT"));
-    }
     let owner = stored.owner_entity_id;
     let rust_accounts = rows
         .keys()
@@ -208,7 +190,6 @@ enum AccountCheckpointBinding {
 #[allow(clippy::too_many_arguments)]
 fn decode_entity_checkpoint(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
-    frame: &Map<String, Value>,
     owner: [u8; 32],
     expected_entity_root: [u8; 32],
     configuration: &ConcreteCheckpointConfiguration,
@@ -220,13 +201,8 @@ fn decode_entity_checkpoint(
         return Err(invalid("CANONICAL_ENTITY_OWNER"));
     }
     let (stored_accounts, metadata) = restore_path_checkpoint(rows, owner)?;
-    match binding {
-        AccountCheckpointBinding::SignedRuntimeFrame => {
-            verify_native_checkpoint_frame(frame)?;
-        }
-        AccountCheckpointBinding::OfflineTsImport => {
-            verify_offline_import_rows(frame, rows, &stored_accounts)?;
-        }
+    if matches!(binding, AccountCheckpointBinding::OfflineTsImport) {
+        verify_offline_import_rows(rows, &stored_accounts)?;
     }
     let account_rows = decode_account_rows(&stored_accounts.accounts)?;
     let known_accounts = account_rows
@@ -297,7 +273,6 @@ fn decode_checkpoint(
         .map(|(owner, rows)| {
             decode_entity_checkpoint(
                 rows,
-                frame,
                 *owner,
                 roots[owner],
                 &configuration,
@@ -405,47 +380,15 @@ mod tests {
             (key(0x2f, owner, account, &[1, 0]), vec![]),
             (key(0x30, owner, account, &[1, 1]), vec![]),
         ]);
-        verify_offline_import_rows(&Map::new(), &rows, &stored)
-            .expect("one exact TS/Rust account set");
+        verify_offline_import_rows(&rows, &stored).expect("one exact TS/Rust account set");
 
         rows.insert(key(0x30, owner, [0x33; 32], &[1, 1]), vec![]);
-        let error = verify_offline_import_rows(&Map::new(), &rows, &stored)
+        let error = verify_offline_import_rows(&rows, &stored)
             .expect_err("orphan TS Account path must fail");
         assert!(
             error
                 .to_string()
                 .contains("OFFLINE_IMPORT_TS_ACCOUNT_PATH_ORPHAN")
-        );
-    }
-
-    #[test]
-    fn offline_import_never_accepts_a_signed_native_checkpoint_as_migration() {
-        let owner = [0x11; 32];
-        let account = [0x22; 32];
-        let rows = std::collections::BTreeMap::from([
-            (key(0x18, owner, account, &[]), vec![]),
-            (key(0x22, owner, account, &[]), vec![]),
-        ]);
-        let frame = Map::from_iter([("accountAuthorityCheckpoints".into(), Value::Array(vec![]))]);
-        let error = verify_offline_import_rows(&frame, &rows, &imported(owner))
-            .expect_err("signed native frame belongs to normal restore");
-        assert!(
-            error
-                .to_string()
-                .contains("OFFLINE_IMPORT_FRAME_REF_PRESENT")
-        );
-    }
-
-    #[test]
-    fn native_checkpoint_uses_only_the_path_keyed_account_graph() {
-        verify_native_checkpoint_frame(&Map::new()).expect("canonical native frame has no sidecar");
-        let frame = Map::from_iter([("accountAuthorityCheckpoints".into(), Value::Array(vec![]))]);
-        let error = verify_native_checkpoint_frame(&frame)
-            .expect_err("a second Account checkpoint descriptor is forbidden");
-        assert!(
-            error
-                .to_string()
-                .contains("NATIVE_ACCOUNT_CHECKPOINT_REF_FORBIDDEN")
         );
     }
 }

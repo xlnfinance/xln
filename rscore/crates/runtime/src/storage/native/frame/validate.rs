@@ -8,7 +8,9 @@ use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
 
 use crate::decode_storage_payload;
+use crate::restore::decode_failed_entity_proposal;
 
+use super::super::entity_context::decoded_frame_entity_context_refs;
 use super::types::{
     Digest, RuntimeFrameCodecError, RuntimeMachineGraphRoot, ValidatedRuntimeFrame,
 };
@@ -46,11 +48,10 @@ const REQUIRED_FIELDS: [&str; 13] = [
     "touchedBookEntities",
 ];
 
-const OPTIONAL_FIELDS: [&str; 5] = [
+const OPTIONAL_FIELDS: [&str; 4] = [
     "canonicalStateHash",
     "canonicalEntityHashes",
     "runtimeMachineRoot",
-    "accountAuthorityCheckpoints",
     "entityContextRefs",
 ];
 
@@ -111,26 +112,33 @@ fn validate_fields(frame: &Map<String, Value>) -> Result<(), RuntimeFrameCodecEr
     Ok(())
 }
 
-fn validate_runtime_input(
-    value: &Value,
-    field: &'static str,
-) -> Result<(), RuntimeFrameCodecError> {
-    let input = object(value, field)?;
-    let required = ["runtimeTxs", "entityInputs"];
-    let allowed = [
-        "runtimeTxs",
-        "entityInputs",
-        "jInputs",
-        "timestamp",
-        "queuedAt",
-        "failedEntityProposals",
-    ];
-    if required.iter().any(|key| !input.contains_key(*key))
-        || input.keys().any(|key| !allowed.contains(&key.as_str()))
-        || !input["runtimeTxs"].is_array()
-        || !input["entityInputs"].is_array()
-    {
-        return Err(RuntimeFrameCodecError::RuntimeInputObject(field));
+/// The one shape of a stored Runtime input. A frame refused here is neither
+/// written nor replayed.
+pub(super) fn validate_runtime_input(input: &Value) -> Result<(), RuntimeFrameCodecError> {
+    let invalid = |field| Err(RuntimeFrameCodecError::Field(field));
+    let input = object(input, "runtimeInput")?;
+    for name in ["runtimeTxs", "entityInputs"] {
+        if !field(input, name)?.is_array() {
+            return invalid(name);
+        }
+    }
+    for (name, value) in input {
+        match name.as_str() {
+            "runtimeTxs" | "entityInputs" => {}
+            "timestamp" => drop(unsigned(input, "timestamp")?),
+            "queuedAt" => drop(unsigned(input, "queuedAt")?),
+            "jInputs" if value.is_array() => {}
+            "failedEntityProposals" => {
+                let rows = value
+                    .as_array()
+                    .ok_or(RuntimeFrameCodecError::Field("failedEntityProposals"))?;
+                for row in rows {
+                    decode_failed_entity_proposal(row, "failedEntityProposals")
+                        .map_err(|_| RuntimeFrameCodecError::Field("failedEntityProposals"))?;
+                }
+            }
+            _ => return invalid("runtimeInput"),
+        }
     }
     Ok(())
 }
@@ -198,21 +206,16 @@ pub(crate) fn canonical_entity_roots(
     Ok(roots)
 }
 
-fn sorted_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
-    let Some(value) = frame.get_mut("canonicalEntityHashes") else {
-        return Ok(());
-    };
-    canonical_entity_roots(value)?;
-    if let Value::Array(rows) = value {
+fn sort_entity_hashes(frame: &mut Map<String, Value>) {
+    if let Some(Value::Array(rows)) = frame.get_mut("canonicalEntityHashes") {
         rows.sort_by(|left, right| left["entityId"].as_str().cmp(&right["entityId"].as_str()));
     }
-    Ok(())
 }
 
 fn recompute_frame_hash(frame: &Map<String, Value>) -> Result<Digest, RuntimeFrameCodecError> {
     let mut base = frame.clone();
     base.remove("frameHash");
-    sorted_entity_hashes(&mut base)?;
+    sort_entity_hashes(&mut base);
     base.insert("kind".into(), Value::String(FRAME_DOMAIN.into()));
     base.entry("canonicalEntityHashes")
         .or_insert_with(|| Value::Array(vec![]));
@@ -273,13 +276,18 @@ pub(crate) fn decode_and_validate_runtime_frame(
     let materialized_state = field(frame, "materializedState")?
         .as_bool()
         .ok_or(RuntimeFrameCodecError::Field("materializedState"))?;
-    validate_runtime_input(field(frame, "runtimeInput")?, "runtimeInput")?;
+    validate_runtime_input(field(frame, "runtimeInput")?)?;
     validate_canonical_roots(frame)?;
     let canonical_state_hash = frame
         .get("canonicalStateHash")
         .map(|value| digest(value, "canonicalStateHash"))
         .transpose()?;
     let runtime_machine_root = runtime_machine_root(frame)?;
+    let canonical_entity_count = match frame.get("canonicalEntityHashes") {
+        Some(rows) => canonical_entity_roots(rows)?.len(),
+        None => 0,
+    };
+    let entity_context_refs = decoded_frame_entity_context_refs(&value)?;
     let output_count = usize::try_from(unsigned(frame, "runtimeOutputCount")?)
         .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputCount"))?;
     if output_count > super::super::MAX_OUTPUT_ROWS {
@@ -302,6 +310,8 @@ pub(crate) fn decode_and_validate_runtime_frame(
             output_digest,
             canonical_state_hash,
             runtime_machine_root,
+            canonical_entity_count,
+            entity_context_refs,
         },
     ))
 }

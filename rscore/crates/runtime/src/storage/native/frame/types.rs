@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use crate::RuntimeComponentDigest;
 
-use super::super::RuntimeFrameCommit;
+use super::super::{EntityContextPayloadError, RuntimeFrameCommit};
 
 pub type Digest = [u8; 32];
 
@@ -27,17 +27,6 @@ pub struct RuntimeMachineGraphRoot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AccountAuthorityCheckpointRef {
-    pub owner_entity_id: Digest,
-    pub protocol_fingerprint: Digest,
-    pub base_revision: String,
-    pub revision: String,
-    pub accounts_root: Digest,
-    pub signer_digest: Digest,
-    pub account_count: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TouchedAccount {
     pub entity_id: String,
     pub counterparty_id: String,
@@ -56,7 +45,6 @@ pub struct CanonicalRuntimeFrameDraft {
     pub canonical_state: Option<CanonicalStateCommitment>,
     pub runtime_input: Value,
     pub runtime_machine_root: Option<RuntimeMachineGraphRoot>,
-    pub account_authority_checkpoints: Vec<AccountAuthorityCheckpointRef>,
     pub touched_entities: Vec<String>,
     pub touched_accounts: Vec<TouchedAccount>,
     pub touched_book_entities: Vec<String>,
@@ -86,6 +74,10 @@ pub struct ValidatedRuntimeFrame {
     pub output_digest: Digest,
     pub canonical_state_hash: Option<Digest>,
     pub runtime_machine_root: Option<RuntimeMachineGraphRoot>,
+    /// Entities whose state a materialized frame certifies.
+    pub canonical_entity_count: usize,
+    /// Applied replica to manifest digest, in replica-id order.
+    pub entity_context_refs: Vec<(String, Digest)>,
 }
 
 #[derive(Debug, Error)]
@@ -104,12 +96,6 @@ pub enum RuntimeFrameCodecError {
     CheckpointGraphRequired,
     #[error("RRS_RUNTIME_FRAME_CHECKPOINT_GRAPH_MATERIALIZED_ONLY")]
     CheckpointGraphMaterializedOnly,
-    #[error("RRS_RUNTIME_FRAME_CHECKPOINT_OWNER_ORDER")]
-    CheckpointOwnerOrder,
-    #[error("RRS_RUNTIME_FRAME_CHECKPOINT_REVISION:{0}")]
-    CheckpointRevision(String),
-    #[error("RRS_RUNTIME_FRAME_CHECKPOINT_ACCOUNT_COUNT:{0}")]
-    CheckpointAccountCount(u64),
     #[error("RRS_RUNTIME_FRAME_DUPLICATE_ENTITY:{0}")]
     DuplicateEntity(String),
     #[error("RRS_RUNTIME_FRAME_DUPLICATE_CONTEXT:{0}")]
@@ -134,6 +120,8 @@ pub enum RuntimeFrameCodecError {
     },
     #[error("RRS_RUNTIME_FRAME_ENCODING:{0}")]
     Encoding(String),
+    #[error(transparent)]
+    EntityContext(#[from] EntityContextPayloadError),
     #[error(transparent)]
     Commitment(#[from] crate::RuntimeCommitmentError),
     #[error(transparent)]

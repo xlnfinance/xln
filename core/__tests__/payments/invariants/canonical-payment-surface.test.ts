@@ -163,7 +163,7 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
     .toThrow('CANONICAL_SWAP_TYPE_UNKNOWN');
   const offer = {
     counterpartyEntityId: hub, offerId: 'order', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 1n,
-    wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1n, maxFee: 0n, minNetReceive: 0n,
+    wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1n, maxFee: 0n, minNetReceive: 1n,
   };
   expect(validateEntityTx({ type: 'placeSwapOffer', data: offer }, 'CANONICAL_SWAP').type).toBe('placeSwapOffer');
   expect(() => validateEntityTx({ type: 'placeSwapOffer', data: { ...offer, crossJurisdiction: {} } }, 'CANONICAL_SWAP'))

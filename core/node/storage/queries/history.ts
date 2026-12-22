@@ -1,5 +1,4 @@
 import { normalizeEntityRef } from '../../../support/boundary-guards';
-import { assertTypeScriptStorageFrame } from '../read/integrity/native-authority';
 import {
   buildRuntimeActivityEvents,
   dedupeRuntimeActivityEvents,
@@ -38,7 +37,6 @@ export const buildRecoveryJournalFromStorageFrame = (
   payloads: RuntimeFramePayloads,
   logs: FrameLogEntry[] = [],
 ): PersistedFrameJournal => {
-  assertTypeScriptStorageFrame(frame);
   return {
     height: frame.height,
     timestamp: frame.timestamp,

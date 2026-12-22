@@ -17,7 +17,6 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import { dbRootPath } from '../../../runtime/replica/platform';
 import {
   computeStorageFrameHash,
-  readStorageFramePayloads,
   readStorageFrameRecord,
   recoverStorageDbFromWal,
   resolveStorageRuntimeConfig,
@@ -31,7 +30,6 @@ import {
   keyRscoreAccountRadixLeafNode,
   keyRscoreCheckpoint,
 } from '../../../node/storage/keys';
-import { buildRecoveryJournalFromStorageFrame } from '../../../node/storage/queries/history';
 import { assertTypeScriptStorageNamespaces } from '../../../node/storage/read/integrity/native-authority';
 import type { RuntimeFrame, StorageRscoreCheckpointRef } from '../../../node/storage/types';
 
@@ -118,27 +116,15 @@ for (const [key, value] of nativeRows) {
   });
 }
 
-test('native frame metadata rejects before journal projection, without dropping its original hash domain', async () => {
+test('a frame that carries the retired Account token field is refused on read and on restore', async () => {
   const env = await savedRuntime();
   const wal = getRuntimeWalDb(env);
-  const original = await storedFrame(env);
-  const payloads = await readStorageFramePayloads(wal, original);
-  const nativeFrame = { ...original, accountAuthorityCheckpoints: [nativeRef] };
-  const frame = { ...nativeFrame, frameHash: computeStorageFrameHash(nativeFrame) };
-  expect(frame.frameHash).not.toBe(original.frameHash);
-  expect(() => buildRecoveryJournalFromStorageFrame(frame, payloads)).toThrow('STORAGE_NATIVE_AUTHORITY_RETIRED');
+  const retired = { ...await storedFrame(env), accountAuthorityCheckpoints: [nativeRef] };
+  const frame = { ...retired, frameHash: computeStorageFrameHash(retired) };
   await wal.put(keyFrame(1), encodeBuffer(frame));
-  await expect(readStorageFrameRecord(wal, 1)).rejects.toThrow('STORAGE_NATIVE_AUTHORITY_RETIRED');
+  await expect(readStorageFrameRecord(wal, 1)).rejects.toThrow('STORAGE_FRAME_INVALID_FIELDS');
   await close(env);
-  await expect(restore(env)).rejects.toThrow('STORAGE_NATIVE_AUTHORITY_RETIRED');
-});
-
-test('a corrupt native frame fails its original hash before retirement policy', async () => {
-  const env = await savedRuntime();
-  const wal = getRuntimeWalDb(env);
-  const original = await storedFrame(env);
-  await wal.put(keyFrame(1), encodeBuffer({ ...original, accountAuthorityCheckpoints: [nativeRef] }));
-  await expect(readStorageFrameRecord(wal, 1)).rejects.toThrow('STORAGE_VERIFY_FRAME_HASH_MISMATCH');
+  await expect(restore(env)).rejects.toThrow('STORAGE_FRAME_INVALID_FIELDS');
 });
 
 test('read-only replay rejects native rows instead of suppressing authority', async () => {
@@ -150,20 +136,17 @@ test('read-only replay rejects native rows instead of suppressing authority', as
   ).rejects.toThrow('STORAGE_NATIVE_AUTHORITY_RETIRED');
 });
 
-test('direct recovery validates native frame hashes before clearing a missing current head', async () => {
+test('direct recovery refuses a retired frame before clearing a missing current head', async () => {
   const env = await savedRuntime();
   const wal = getRuntimeWalDb(env);
   const current = getRuntimeStorageDb(env);
-  const original = await storedFrame(env);
-  const nativeFrame = { ...original, accountAuthorityCheckpoints: [nativeRef] };
+  const retired = { ...await storedFrame(env), accountAuthorityCheckpoints: [nativeRef] };
   await current.del(KEY_HEAD);
   const before = await Array.fromAsync(current.iterator());
-  const recover = () => recoverStorageDbFromWal({ db: current, walDb: wal, config: resolveStorageRuntimeConfig(env) });
-  await wal.put(keyFrame(1), encodeBuffer(nativeFrame));
-  await expect(recover()).rejects.toThrow('STORAGE_VERIFY_FRAME_HASH_MISMATCH');
-  expect(await Array.fromAsync(current.iterator())).toEqual(before);
-  await wal.put(keyFrame(1), encodeBuffer({ ...nativeFrame, frameHash: computeStorageFrameHash(nativeFrame) }));
-  await expect(recover()).rejects.toThrow('STORAGE_NATIVE_AUTHORITY_RETIRED');
+  await wal.put(keyFrame(1), encodeBuffer({ ...retired, frameHash: computeStorageFrameHash(retired) }));
+  await expect(recoverStorageDbFromWal({
+    db: current, walDb: wal, config: resolveStorageRuntimeConfig(env),
+  })).rejects.toThrow('STORAGE_FRAME_INVALID_FIELDS');
   expect(await Array.fromAsync(current.iterator())).toEqual(before);
 });
 
@@ -223,7 +206,6 @@ test('ordinary TS restore retains exact persisted frame bytes and roots', async 
   const env = await savedRuntime();
   const before = await getRuntimeWalDb(env).get(keyFrame(1));
   const frame = await storedFrame(env);
-  expect(frame.accountAuthorityCheckpoints).toBeUndefined();
   await close(env);
   const restored = await restore(env);
   if (!restored) throw new Error('TEST_TS_RESTORE_MISSING');

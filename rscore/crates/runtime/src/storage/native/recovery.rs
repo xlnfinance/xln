@@ -11,7 +11,7 @@ type RawRow = (Vec<u8>, Vec<u8>);
 use super::codec::{decode_checkpoint, output_digest, validate_storage_row};
 use super::entity_context::{
     EntityContextPayloadRow, EntityContextPayloadRows, entity_context_height_prefix,
-    frame_entity_context_refs, parse_entity_context_payload_key,
+    parse_entity_context_payload_key,
 };
 use super::frame::{ValidatedRuntimeFrame, validate_runtime_frame};
 use super::keys::{
@@ -162,7 +162,7 @@ impl NativeRuntimeStore {
         let outputs =
             self.read_outputs(validated.output_count, &validated.output_digest, height)?;
         let entity_contexts = self.read_entity_contexts(height)?;
-        if frame_entity_context_refs(&frame_bytes)? != entity_contexts.frame_refs() {
+        if validated.entity_context_refs != entity_contexts.frame_refs() {
             return Err(NativeStorageError::EntityContext(
                 super::EntityContextPayloadError::FrameRefs,
             ));

@@ -892,7 +892,6 @@ pub(crate) fn project_durable_frame(
         // The canonical TS Runtime frame does not commit an implementation-
         // specific Account-engine handle. Path-keyed node changes at the
         // materialization cadence are sufficient for either engine.
-        account_authority_checkpoints: Vec::new(),
         // Parity target: `storageRefsFromOverlay` (core/storage/schema/
         // overlay-docs.ts) keys touches by ref, so an Account or Entity that
         // committed twice inside one Runtime frame (an external input plus its

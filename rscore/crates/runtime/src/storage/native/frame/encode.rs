@@ -5,13 +5,12 @@ use crate::{RuntimePostStateCommitment, compute_storage_post_state_hash};
 
 use super::super::codec::output_digest;
 use super::super::{CheckpointGraph, EntityContextPayloadRows, RuntimeFrameCommit};
-use super::rows::{
-    canonical_entity_hashes, checkpoint_refs, context_refs, sorted_strings, touched_accounts,
-};
+use super::rows::{canonical_entity_hashes, context_refs, sorted_strings, touched_accounts};
 use super::types::{
     CanonicalRuntimeFrameDraft, Digest, EncodedRuntimeFrame, RuntimeFrameCodecError,
     ValidatedRuntimeFrame,
 };
+use super::validate::validate_runtime_input;
 use super::value::{number, object, parse_hash, text};
 use super::{FRAME_DOMAIN, MAX_SAFE_INTEGER};
 
@@ -54,9 +53,7 @@ fn validate_draft(draft: &CanonicalRuntimeFrameDraft) -> Result<(), RuntimeFrame
             value: draft.timestamp,
         });
     }
-    if !draft.runtime_input.is_object() {
-        return Err(RuntimeFrameCodecError::RuntimeInputObject("runtimeInput"));
-    }
+    validate_runtime_input(&draft.runtime_input)?;
     if draft.materialized_state && draft.canonical_state.is_none() {
         return Err(RuntimeFrameCodecError::MaterializedRootsRequired);
     }
@@ -151,9 +148,6 @@ fn add_optional_fields(
             ]),
         );
     }
-    if let Some(value) = checkpoint_refs(&draft.account_authority_checkpoints)? {
-        fields.insert("accountAuthorityCheckpoints".into(), value);
-    }
     Ok(())
 }
 
@@ -212,6 +206,11 @@ pub fn build_runtime_frame_commit(
             .as_ref()
             .map(|canonical| canonical.state_hash),
         runtime_machine_root: draft.runtime_machine_root.clone(),
+        canonical_entity_count: draft
+            .canonical_state
+            .as_ref()
+            .map_or(0, |canonical| canonical.entity_hashes.len()),
+        entity_context_refs: entity_contexts.frame_refs().to_vec(),
     };
     Ok(EncodedRuntimeFrame {
         frame_hash,

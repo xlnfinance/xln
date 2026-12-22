@@ -163,8 +163,6 @@ export type RuntimeFrame = {
   entityContextRefs?: Map<string, EntityContextPayloadHash>;
   /** Root of the exact typed Runtime checkpoint Patricia graph for this height. */
   runtimeMachineRoot?: RuntimeMachineGraphRoot;
-  /** Exact Rust Account-authority restore tokens made durable by this frame. */
-  accountAuthorityCheckpoints?: StorageRscoreCheckpointRef[];
   /** Count and byte-order digest of this frame's outbox; see `wal/outbox-payload.ts` for the rows. */
   runtimeOutputCount: number;
   runtimeOutputsDigest: RuntimeOutputsDigest;

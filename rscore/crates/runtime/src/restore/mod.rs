@@ -78,7 +78,6 @@ pub(crate) use path_checkpoint::checkpoint_protocol_fingerprint;
 pub use path_checkpoint::{
     PathCheckpointRestoreError, RestoredReplicaMetadata, restore_path_checkpoint,
 };
-#[cfg(test)]
 pub(crate) use wal_input::decode_failed_entity_proposal;
 pub use wal_input::{
     ConcreteWalDecodeError, decode_concrete_runtime_wal_frame,

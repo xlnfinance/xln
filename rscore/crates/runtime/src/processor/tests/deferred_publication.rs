@@ -80,7 +80,6 @@ fn frame_with_outputs(
             canonical_state,
             runtime_input: json!({"runtimeTxs":[], "entityInputs":[]}),
             runtime_machine_root,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],

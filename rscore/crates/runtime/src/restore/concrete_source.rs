@@ -7,10 +7,7 @@ use serde_json::Value;
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
-use crate::storage::native::{
-    EntityContextPayloadError, ValidatedRuntimeFrame, decode_and_validate_runtime_frame,
-    decoded_frame_entity_context_refs,
-};
+use crate::storage::native::{ValidatedRuntimeFrame, decode_and_validate_runtime_frame};
 use crate::{RuntimeMachineGraphError, rebuild_runtime_machine_graph};
 
 /// A materialized checkpoint has two independent row families. Runtime-machine
@@ -56,7 +53,6 @@ pub(crate) struct VerifiedWalFrame {
     frame_bytes: Vec<u8>,
     frame: Value,
     validated: ValidatedRuntimeFrame,
-    context_refs: BTreeMap<String, [u8; 32]>,
 }
 
 #[derive(Debug, Error)]
@@ -67,8 +63,6 @@ pub enum ConcreteRestoreSourceError {
     Graph(#[from] RuntimeMachineGraphError),
     #[error("RRS_RESTORE_SOURCE_FRAME:{0}")]
     Frame(String),
-    #[error(transparent)]
-    ContextRefs(#[from] EntityContextPayloadError),
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteRestoreSourceError {
@@ -88,24 +82,16 @@ impl VerifiedWalFrame {
                 validated.height,
             )));
         }
-        let context_refs = decoded_frame_entity_context_refs(&frame)?
-            .into_iter()
-            .collect();
         Ok(Self {
             height,
             frame_bytes,
             frame,
             validated,
-            context_refs,
         })
     }
 
     pub(crate) fn validated(&self) -> &ValidatedRuntimeFrame {
         &self.validated
-    }
-
-    pub(crate) fn context_refs(&self) -> &BTreeMap<String, [u8; 32]> {
-        &self.context_refs
     }
 
     pub(crate) fn into_source(
@@ -116,13 +102,14 @@ impl VerifiedWalFrame {
         if self.validated.output_count != outputs.len() {
             return Err(invalid("WAL_HEADER"));
         }
+        let expected = &self.validated.entity_context_refs;
         let actual = entity_contexts
             .iter()
             .map(|(replica, context)| (replica.clone(), context.commitment))
-            .collect::<BTreeMap<_, _>>();
-        if self.context_refs != actual {
-            let expected_keys = self.context_refs.keys().cloned().collect::<BTreeSet<_>>();
-            let actual_keys = actual.keys().cloned().collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        if *expected != actual {
+            let expected_keys = expected.iter().map(|(key, _)| key).collect::<BTreeSet<_>>();
+            let actual_keys = actual.iter().map(|(key, _)| key).collect::<BTreeSet<_>>();
             return Err(invalid(format!(
                 "CONTEXT_SET:missing={:?}:extra={:?}",
                 expected_keys.difference(&actual_keys).collect::<Vec<_>>(),
@@ -214,12 +201,7 @@ pub fn verify_checkpoint_source(
     // The first committed Runtime frame may import only a jurisdiction. It
     // has no Entity/Account rows; only an explicitly empty certified owner set
     // permits that shape. Missing state for any owner remains a hard error.
-    if source.state_rows.is_empty()
-        && !frame
-            .get("canonicalEntityHashes")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-    {
+    if source.state_rows.is_empty() && validated.canonical_entity_count > 0 {
         return Err(invalid("CHECKPOINT_STATE_ROWS_EMPTY"));
     }
     let machine = rebuild_runtime_machine_graph(
@@ -312,7 +294,6 @@ mod tests {
                     root_hash,
                     leaf_count: rows.len() as u64,
                 }),
-                account_authority_checkpoints: vec![],
                 touched_entities: vec![],
                 touched_accounts: vec![],
                 touched_book_entities: vec![],

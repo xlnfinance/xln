@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
 use crate::json_read::{InvalidJson, object};
-use crate::storage::native::canonical_entity_roots;
+use crate::storage::native::{canonical_entity_roots, parse_applied_replica_id};
 use crate::{
     FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
     RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
@@ -54,28 +54,6 @@ fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteWalDecodeError>
         .as_str()
         .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
-fn validate_runtime_input_fields(value: &Map<String, Value>) -> Result<(), ConcreteWalDecodeError> {
-    for name in value.keys() {
-        if !matches!(
-            name.as_str(),
-            "runtimeTxs"
-                | "entityInputs"
-                | "jInputs"
-                | "timestamp"
-                | "queuedAt"
-                | "failedEntityProposals"
-        ) {
-            return Err(invalid(format!("RUNTIME_INPUT_FIELD:{name}")));
-        }
-    }
-    for name in ["runtimeTxs", "entityInputs"] {
-        if !value.contains_key(name) {
-            return Err(invalid(format!("RUNTIME_INPUT_FIELD_MISSING:{name}")));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn decode_failed_entity_proposal(
@@ -378,7 +356,6 @@ pub fn decode_concrete_runtime_wal_frame(
     let timestamp = safe_unsigned(field(frame, "timestamp", "frame")?, "frame.timestamp")?;
     let runtime_input = field(frame, "runtimeInput", "frame")?;
     let runtime_input_object = object(runtime_input, "frame.runtimeInput")?;
-    validate_runtime_input_fields(runtime_input_object)?;
     let runtime_txs = array(
         field(runtime_input, "runtimeTxs", "frame.runtimeInput")?,
         "runtimeTxs",
@@ -425,30 +402,10 @@ pub fn decode_concrete_runtime_wal_frame(
         std::collections::BTreeMap::<RuntimeEntityKey, Vec<(u64, RuntimeEntityFrameContext)>>::new(
         );
     for (replica_id, context) in source.entity_contexts() {
-        // Canonical native WAL always binds one context to one exact Entity
-        // frame height. A bare `entity:signer` key collapses multiple frames
-        // and is rejected rather than treated as a compatibility format.
-        let mut replica_parts = replica_id.split(':');
-        let entity_text = replica_parts
-            .next()
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let signer_id = replica_parts
-            .next()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let entity_height = replica_parts
-            .next()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|value| *value > 0 && *value <= MAX_SAFE_INTEGER)
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        if replica_parts.next().is_some() {
-            return Err(invalid(format!(
-                "ENTITY_CONTEXT_REPLICA:{height}:{replica_id}"
-            )));
-        }
-        let entity_id = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(entity_text)
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let key = RuntimeEntityKey::new(entity_id, signer_id)
+        let applied = parse_applied_replica_id(replica_id)
+            .map_err(|error| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{error}")))?;
+        let entity_height = applied.entity_height;
+        let key = RuntimeEntityKey::new(applied.entity_id, applied.signer_id)
             .map_err(|error| invalid(format!("ENTITY_CONTEXT_KEY:{height}:{error}")))?;
         let encoded_height = context
             .value
@@ -473,7 +430,7 @@ pub fn decode_concrete_runtime_wal_frame(
             .any(|(seen_height, _)| *seen_height == entity_height)
         {
             return Err(invalid(format!(
-                "ENTITY_CONTEXT_DUPLICATE:{height}:{entity_text}:{entity_height}"
+                "ENTITY_CONTEXT_DUPLICATE:{height}:{replica_id}"
             )));
         }
         contexts.push((entity_height, decoded));
