@@ -4,7 +4,9 @@ use thiserror::Error;
 use xln_rscore_engine::CertifiedBoardAuthority;
 use xln_rscore_hanko::verify_canonical_hanko;
 use xln_rscore_protocol::encode_canonical_consensus_bytes;
-use xln_rscore_protocol::hex_util::{decode_hex_bytes_ascii, encode_hex_prefixed as render_hex};
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_bytes, decode_hex_bytes_ascii, encode_hex_prefixed as render_hex,
+};
 
 const ENTITY_ID_BYTES: usize = 32;
 const RUNTIME_ID_BYTES: usize = 20;
@@ -297,11 +299,7 @@ fn normalized_hex(
 }
 
 fn hex_bytes(value: &str, field: &'static str) -> Result<Vec<u8>, ProfileRouteError> {
-    let body = value
-        .strip_prefix("0x")
-        .filter(|body| body.len() % 2 == 0)
-        .ok_or(ProfileRouteError::Invalid(field))?;
-    hex::decode(body).map_err(|_| ProfileRouteError::Invalid(field))
+    decode_canonical_hex_bytes(value).ok_or(ProfileRouteError::Invalid(field))
 }
 
 fn parse_hex(value: &str, width: usize) -> Option<Vec<u8>> {
@@ -406,6 +404,10 @@ mod tests {
         let mut forged = profile.clone();
         forged["name"] = Value::String("forged".into());
         assert!(verify_profile_route(&forged, &runtime_id, None).is_err());
+        let mut respelled = profile.clone();
+        respelled["metadata"]["profileHanko"] =
+            Value::String(format!("0x{}", hex::encode_upper(&hanko)));
+        assert!(verify_profile_route(&respelled, &runtime_id, None).is_err());
         assert_eq!(routes.authenticated_profiles(), vec![profile.clone()]);
         let inbound_output = |source_signer: &str, peer: &str| {
             let target_entity = format!("0x{}", "55".repeat(32));

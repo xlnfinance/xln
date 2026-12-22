@@ -55,7 +55,7 @@ const repeatedAckMaterial = (
   if (!currentHash || ack.frameHash.toLowerCase() !== currentHash.toLowerCase()) {
     return { ok: false, error: 'ACK current frameHash mismatch' };
   }
-  if (!ack.frameHanko || ack.frameHanko.toLowerCase() !== account.counterpartyFrameHanko?.toLowerCase()) {
+  if (!ack.frameHanko || ack.frameHanko !== account.counterpartyFrameHanko) {
     return { ok: false, error: 'ACK current Hanko conflict' };
   }
   // After a refusal we hold a newer proof of this same state. The peer's next
@@ -64,7 +64,7 @@ const repeatedAckMaterial = (
     && dispute.nonce < Number(account.counterpartyDisputeProofNonce ?? 0)
     && dispute.proofBodyHash.toLowerCase() === account.counterpartyDisputeProofBodyHash?.toLowerCase();
   if (dispute && !superseded && (
-    dispute.hanko.toLowerCase() !== account.counterpartyDisputeProofHanko?.toLowerCase()
+    dispute.hanko !== account.counterpartyDisputeProofHanko
     || dispute.hash.toLowerCase() !== account.counterpartyDisputeHash?.toLowerCase()
     || dispute.proofBodyHash.toLowerCase() !== account.counterpartyDisputeProofBodyHash?.toLowerCase()
     || dispute.nonce !== account.counterpartyDisputeProofNonce

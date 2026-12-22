@@ -101,10 +101,10 @@ describe('canonical Hanko wire codec', () => {
       })),
     });
     expect(() => decodeHankoEnvelope(`${encoded}00`)).toThrow('HANKO_ABI_NON_CANONICAL');
-    // Rust reads the digits in either case and only a lowercase prefix.
-    const upperDigits = `0x${encoded.slice(2).toUpperCase()}`;
-    expect(decodeHankoEnvelope(upperDigits)).toEqual(decodeHankoEnvelope(encoded));
-    expect(() => decodeHankoEnvelope(encoded.replace('0x', '0X'))).toThrow('HANKO_ENVELOPE_HEX_INVALID');
+    // One Hanko has one text in both engines.
+    for (const written of [`0x${encoded.slice(2).toUpperCase()}`, encoded.replace('0x', '0X')]) {
+      expect(() => decodeHankoEnvelope(written)).toThrow('HANKO_ENVELOPE_HEX_INVALID');
+    }
   });
 
   test('mirrors HankoVerifier entity and per-claim member caps before signing', () => {

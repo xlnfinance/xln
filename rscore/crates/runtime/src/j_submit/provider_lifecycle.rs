@@ -10,7 +10,7 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use crate::{RuntimeReplica, tagged_json_from_canonical_value};
 
 use super::lifecycle::{
-    JAdapterFailure, JSubmitLifecycleError, error, fixed_hex, hanko_for_kind,
+    JAdapterFailure, JSubmitLifecycleError, bytes_hex, error, fixed_hex, hanko_for_kind,
     infrastructure_pending_mut, metadata_object, normalize, pending_tx_type, safe_number,
     stable_json,
 };
@@ -211,16 +211,12 @@ fn parse_attempt(
                 .ok_or_else(|| error("PROVIDER_PENDING_SIGNER"))?,
             "PROVIDER_PENDING_SIGNER",
         )?,
-        hanko: hex::decode(
-            normalize(
-                data.get("hankoSignature")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| error("PROVIDER_PENDING_HANKO"))?,
-            )
-            .strip_prefix("0x")
-            .ok_or_else(|| error("PROVIDER_PENDING_HANKO"))?,
-        )
-        .map_err(|_| error("PROVIDER_PENDING_HANKO"))?,
+        hanko: bytes_hex(
+            data.get("hankoSignature")
+                .and_then(Value::as_str)
+                .ok_or_else(|| error("PROVIDER_PENDING_HANKO"))?,
+            "PROVIDER_PENDING_HANKO",
+        )?,
         attempt_id: metadata
             .get("attemptId")
             .and_then(Value::as_str)

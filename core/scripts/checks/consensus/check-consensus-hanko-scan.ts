@@ -361,7 +361,7 @@ assertDirectCallCount(hankoSigningPath, 'hashBoard', 1);
 assertIncludes(hankoSigning, 'const verified = verifyCanonicalHanko({', hankoSigningPath);
 assertIncludes(hankoSigning, 'validateBoardAuthority: (entityId, reconstructedBoardHash) => {', hankoSigningPath);
 assertIncludes(hankoCodec, 'HANKO_PACKED_SIGNATURE_PADDING_NONZERO', hankoCodecPath);
-assertIncludes(hankoCodec, 'if (encodeHankoEnvelope(envelope).toLowerCase() !== canonicalInput)', hankoCodecPath);
+assertIncludes(hankoCodec, 'if (encodeHankoEnvelope(envelope).toLowerCase() !== encoded)', hankoCodecPath);
 assertIncludes(hankoClaims, 'HANKO_FIRST_MEMBER_EOA_REQUIRED', hankoClaimsPath);
 assertIncludes(hankoClaims, "if (reachable.size !== claims.length) invalidHanko('HANKO_UNUSED_CLAIM');", hankoClaimsPath);
 assertIncludes(hankoClaims, 'claim.delays.boardChangeDelay', hankoClaimsPath);

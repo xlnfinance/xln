@@ -153,7 +153,7 @@ const rejectInvalidCurrentFrameRetry = (
   }
   // A committed-frame retry is not fresh authority. It is admissible only
   // when it repeats the peer certificate already stored for these exact bytes.
-  if (received.toLowerCase() !== stored.toLowerCase()) {
+  if (received !== stored) {
     return reject('ACCOUNT_INPUT_FRAME_HANKO_INVALID', 'DUPLICATE_FRAME_COUNTERPARTY_HANKO_CONFLICT');
   }
   return undefined;
@@ -406,7 +406,7 @@ const reusePendingDuplicateAck = async (
     }
     if (
       !sameAccountFrameHash(retainedAck.frameHash, pendingAck.frameHash)
-      || retainedAck.frameHanko.toLowerCase() !== pendingAck.frameHanko?.toLowerCase()
+      || retainedAck.frameHanko !== pendingAck.frameHanko
     ) {
       throw new Error(`DUPLICATE_ACK_CACHED_HANKO_CONFLICT:height=${receivedHeight}`);
     }

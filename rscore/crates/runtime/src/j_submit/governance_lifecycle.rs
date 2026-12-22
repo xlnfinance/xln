@@ -7,8 +7,8 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use crate::RuntimeReplica;
 
 use super::lifecycle::{
-    JAdapterFailure, JSubmitLifecycleError, error, fixed_hex, infrastructure_pending_mut,
-    normalize, pending_tx_type, safe_number, stable_json,
+    JAdapterFailure, JSubmitLifecycleError, bytes_hex, error, fixed_hex,
+    infrastructure_pending_mut, normalize, pending_tx_type, safe_number, stable_json,
 };
 
 const RETRY_MS: u64 = 60_000;
@@ -323,13 +323,12 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
                 data.get("registration")
                     .ok_or_else(|| error("REVEAL_REGISTRATION"))?,
             )?,
-            hanko: hex::decode(
+            hanko: bytes_hex(
                 data.get("hankoSignature")
                     .and_then(Value::as_str)
-                    .and_then(|v| v.strip_prefix("0x"))
                     .ok_or_else(|| error("REVEAL_HANKO"))?,
-            )
-            .map_err(|_| error("REVEAL_HANKO"))?,
+                "REVEAL_HANKO",
+            )?,
         }
     } else {
         let votes = data
@@ -346,16 +345,12 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
                             .ok_or_else(|| error("GOVERNANCE_VOTE_ENTITY"))?,
                         "GOVERNANCE_VOTE_ENTITY",
                     )?,
-                    hanko: hex::decode(
-                        normalize(
-                            row.get("hankoSignature")
-                                .and_then(Value::as_str)
-                                .ok_or_else(|| error("GOVERNANCE_VOTE_HANKO"))?,
-                        )
-                        .strip_prefix("0x")
-                        .ok_or_else(|| error("GOVERNANCE_VOTE_HANKO"))?,
-                    )
-                    .map_err(|_| error("GOVERNANCE_VOTE_HANKO"))?,
+                    hanko: bytes_hex(
+                        row.get("hankoSignature")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| error("GOVERNANCE_VOTE_HANKO"))?,
+                        "GOVERNANCE_VOTE_HANKO",
+                    )?,
                 })
             })
             .collect::<Result<Vec<_>, JSubmitLifecycleError>>()?;

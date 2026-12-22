@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::{decode_hex_bytes_ascii, encode_hex_prefixed as hex_bytes};
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_bytes, decode_hex_array_ascii, encode_hex_prefixed as hex_bytes,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
 use crate::tx::apply_types::MutationDecision;
@@ -297,7 +299,7 @@ fn post_settlement_halves(
     )?;
     let half = |side: Side| {
         optional_nonempty_string(proof, side_hanko(side))
-            .map(decode_hex_bytes)
+            .map(decode_hanko)
             .transpose()
     };
     let local = crate::DisputeDraft {
@@ -542,7 +544,7 @@ fn apply_hanko(
     )?;
     let source = account.state().identity().entity(proposer);
     let post_hanko_text = exact_hanko_text(post, "hanko", "POST_SETTLEMENT_PROOF_HANKO_MISSING")?;
-    let post_hanko = decode_hex_bytes(post_hanko_text)?;
+    let post_hanko = decode_hanko(post_hanko_text)?;
     crate::consensus::signing::verify_dispute_hanko_with_authority(
         &post_hanko,
         &expected_dispute,
@@ -566,7 +568,7 @@ fn apply_hanko(
         .transpose()?;
     if let Some(text) = settlement_hanko_text {
         crate::consensus::signing::verify_frame_hanko_with_authority(
-            &decode_hex_bytes(text)?,
+            &decode_hanko(text)?,
             &decode_hash(&expected_settlement_hash)?,
             source.as_bytes(),
             binding.proposer_board_authority.as_ref(),
@@ -681,7 +683,7 @@ fn assert_hankos_decode(workspace: &WorkspaceView<'_>) -> Result<(), String> {
         for side in [Side::Left, Side::Right] {
             let text = optional_string_ref(fields, side_hanko(side), "SETTLEMENT_HANKO_INVALID")?;
             if let Some(text) = text {
-                xln_rscore_hanko::decode_hanko_envelope(&decode_hex_bytes(text)?)
+                xln_rscore_hanko::decode_hanko_envelope(&decode_hanko(text)?)
                     .map_err(|error| format!("SETTLEMENT_HANKO_INVALID:{error}"))?;
             }
         }
@@ -1017,7 +1019,7 @@ fn canonical_diff(diff: &OpDiff) -> Result<CanonicalValue, String> {
 }
 
 fn assert_same_hanko(existing: Option<&str>, supplied: &str, error: &str) -> Result<(), String> {
-    if existing.is_some_and(|value| !value.eq_ignore_ascii_case(supplied)) {
+    if existing.is_some_and(|value| value != supplied) {
         Err(error.into())
     } else {
         Ok(())
@@ -1033,21 +1035,17 @@ fn exact_hanko_text<'a>(
     if value == "0x" {
         return Err(error.into());
     }
-    decode_hex_bytes(value)
-        .map(|_| value)
-        .map_err(|_| error.into())
+    decode_hanko(value).map(|_| value).map_err(|_| error.into())
 }
 
-fn decode_hex_bytes(value: &str) -> Result<Vec<u8>, String> {
-    decode_hex_bytes_ascii(value)
+fn decode_hanko(value: &str) -> Result<Vec<u8>, String> {
+    decode_canonical_hex_bytes(value)
         .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| "SETTLEMENT_HANKO_HEX_INVALID".into())
 }
 
 fn decode_hash(value: &str) -> Result<[u8; 32], String> {
-    decode_hex_bytes(value)?
-        .try_into()
-        .map_err(|_| "SETTLEMENT_HASH_LENGTH_INVALID".into())
+    decode_hex_array_ascii(value).ok_or_else(|| "SETTLEMENT_HASH_LENGTH_INVALID".into())
 }
 
 fn abi_u64(value: u64) -> [u8; 32] {
@@ -1946,7 +1944,7 @@ pub fn prepare_settlement_execution(
     } else {
         "leftHanko"
     };
-    let counterparty_hanko = decode_hex_bytes(exact_hanko_text(
+    let counterparty_hanko = decode_hanko(exact_hanko_text(
         workspace.fields,
         counterparty_hanko_field,
         "SETTLEMENT_COUNTERPARTY_HANKO_MISSING",
@@ -1967,7 +1965,7 @@ pub fn prepare_settlement_execution(
         .into());
     }
     let post_hanko = |side| {
-        decode_hex_bytes(exact_hanko_text(
+        decode_hanko(exact_hanko_text(
             post,
             side,
             "POST_SETTLEMENT_PROOF_HANKO_MISSING",
@@ -2927,6 +2925,26 @@ mod tests {
             "POST_SETTLEMENT_PROOF_PROPOSER_MISMATCH:false:true"
         );
         assert_eq!(account.state().settlement_workspace().cloned(), before);
+    }
+
+    #[test]
+    fn a_settlement_hanko_has_one_text() {
+        // Parity: `decodeHankoEnvelope`. Two texts of one Hanko are not the same Hanko.
+        for (written, valid) in [
+            ("0xab", true),
+            ("0xAB", false),
+            ("0Xab", false),
+            ("0x", false),
+        ] {
+            let fields = vec![("hanko".into(), CanonicalValue::String(written.into()))];
+            assert_eq!(
+                exact_hanko_text(&fields, "hanko", "MISSING").is_ok(),
+                valid,
+                "{written}"
+            );
+        }
+        assert!(assert_same_hanko(Some("0xab"), "0xab", "OTHER").is_ok());
+        assert!(assert_same_hanko(Some("0xab"), "0xAB", "OTHER").is_err());
     }
 
     #[test]

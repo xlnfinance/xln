@@ -18,7 +18,7 @@ use xln_rscore_engine::{
     JEventMetadata, JurisdictionEvent, LendingTermId, OpaqueHtlcCiphertext, RebalanceRefundReason,
     TokenId, WatchSeed,
 };
-use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_ascii};
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
@@ -230,19 +230,16 @@ fn fixed_hex<const N: usize>(
     decode_hex_array_ascii(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
 }
 
-fn hex_bytes(
+/// One Hanko has one text: the leaf of an Account hashes it in lower case.
+fn hanko_bytes(
     value: &Value,
     operation_index: u64,
     path: &str,
 ) -> Result<Vec<u8>, AccountInputJsonError> {
     let value = text(value, operation_index, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .ok_or_else(|| invalid(operation_index, path, "HEX_PREFIX_REQUIRED"))?;
-    if payload.is_empty() || payload.len() % 2 != 0 {
-        return Err(invalid(operation_index, path, "HEX_LENGTH_INVALID"));
-    }
-    decode_hex_bytes_ascii(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
+    decode_canonical_hex_bytes(&value)
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or_else(|| invalid(operation_index, path, "HANKO_HEX_INVALID"))
 }
 
 fn token_id(
@@ -1961,7 +1958,7 @@ fn decode_dispute(
     Ok(CounterpartyDispute {
         hanko: dispute
             .get("hanko")
-            .map(|value| hex_bytes(value, operation_index, &format!("{path}.hanko")))
+            .map(|value| hanko_bytes(value, operation_index, &format!("{path}.hanko")))
             .transpose()?,
         hash: fixed_hex(
             field(dispute, "hash", operation_index, path)?,
@@ -2020,7 +2017,7 @@ fn decode_ack(
         )?,
         frame_hanko: ack
             .get("frameHanko")
-            .map(|value| hex_bytes(value, operation_index, &format!("{path}.frameHanko")))
+            .map(|value| hanko_bytes(value, operation_index, &format!("{path}.frameHanko")))
             .transpose()?,
         dispute: ack
             .get("disputeHanko")
@@ -2063,7 +2060,7 @@ fn decode_board_hanko_refresh(
         )?,
         frame_hanko: refresh
             .get("frameHanko")
-            .map(|value| hex_bytes(value, operation_index, &format!("{path}.frameHanko")))
+            .map(|value| hanko_bytes(value, operation_index, &format!("{path}.frameHanko")))
             .transpose()?,
         dispute: refresh
             .get("disputeHanko")
@@ -2100,7 +2097,7 @@ fn decode_proposal(
         state_hash,
         frame_hanko: proposal
             .get("frameHanko")
-            .map(|value| hex_bytes(value, operation_index, &format!("{path}.frameHanko")))
+            .map(|value| hanko_bytes(value, operation_index, &format!("{path}.frameHanko")))
             .transpose()?,
         dispute: proposal
             .get("disputeHanko")
@@ -2515,6 +2512,32 @@ mod tests {
                 assert!(matches!(frame.frame.txs[0], AccountTx::HtlcLock(_)));
             }
             other => panic!("wrong kind: {other:?}"),
+        }
+    }
+
+    /// Parity: `decodeHankoEnvelope`. The Account leaf hashes a Hanko in lower case, so another
+    /// text of the same bytes would give the two engines different roots.
+    #[test]
+    fn a_hanko_has_one_text() {
+        let (owner, counterparty) = (id("11"), id("22"));
+        let mut row = peer(&owner, &counterparty, "ack_frame");
+        for path in ["/ack/frameHanko", "/proposal/frameHanko"] {
+            for (written, valid) in [
+                ("0xab", true),
+                ("0xAB", false),
+                ("0Xab", false),
+                ("ab", false),
+                ("0xabc", false),
+                ("0x", false),
+            ] {
+                *row.pointer_mut(path).expect("hanko field") = json!(written);
+                assert_eq!(
+                    decode_account_input_row(&owner, 7, &row).is_ok(),
+                    valid,
+                    "{path}={written}"
+                );
+            }
+            *row.pointer_mut(path).expect("hanko field") = json!("0xab");
         }
     }
 

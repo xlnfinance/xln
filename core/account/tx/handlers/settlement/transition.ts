@@ -302,7 +302,7 @@ const assertSameOptionalHanko = (
   supplied: string,
   context: string,
 ): void => {
-  if (existing !== undefined && existing.toLowerCase() !== supplied.toLowerCase()) {
+  if (existing !== undefined && existing !== supplied) {
     throw new Error(context);
   }
 };

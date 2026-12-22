@@ -599,9 +599,9 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     expect(workerRes).toEqual({ valid: true, entityId: parentEntityId });
     expect(workerRes).toEqual(inlineRes);
 
-    // Digits may be written in either case; the prefix has one spelling, as in Rust.
-    const digits = nestedHanko.slice(2).toUpperCase();
-    for (const [written, valid] of [[`0x${digits}`, true], [`0X${digits}`, false]] as const) {
+    // One Hanko has one text, as in Rust.
+    const digits = nestedHanko.slice(2);
+    for (const [written, valid] of [[nestedHanko, true], [`0x${digits.toUpperCase()}`, false], [`0X${digits}`, false]] as const) {
       expect((await workerCtx.verifyHanko(written, digestHex, parentEntityId, {
         registeredBoardHash: parentBoardHash,
         allowPreviousBoard: false,

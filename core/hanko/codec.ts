@@ -212,13 +212,14 @@ export const decodeHankoEnvelope = (encoded: HankoString): HankoEnvelope => {
 };
 
 const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
-  const canonicalInput = asHex(encoded, 'ENVELOPE');
-  if ((canonicalInput.length - 2) / 2 > HANKO_MAX_BYTES) {
+  // One Hanko has one text: hashes and replay checks use it, and Rust prints it in lower case.
+  if (typeof encoded !== 'string' || !/^0x(?:[0-9a-f]{2})*$/.test(encoded)) invalidHanko('HANKO_ENVELOPE_HEX_INVALID');
+  if ((encoded.length - 2) / 2 > HANKO_MAX_BYTES) {
     invalidHanko('HANKO_PROOF_TOO_LARGE');
   }
   let tuple: readonly unknown[];
   try {
-    tuple = decodeHankoAbi(canonicalInput);
+    tuple = decodeHankoAbi(encoded);
   } catch (error) {
     invalidHanko(`HANKO_ABI_DECODE_INVALID:${error instanceof Error ? error.message : String(error)}`);
   }
@@ -236,7 +237,7 @@ const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
       asHex(requireAbiString(value, `MEMBER_SIGNATURE_${index}`), `MEMBER_SIGNATURE_${index}`))),
   };
   assertContractHankoShape(envelope);
-  if (encodeHankoEnvelope(envelope).toLowerCase() !== canonicalInput) {
+  if (encodeHankoEnvelope(envelope).toLowerCase() !== encoded) {
     invalidHanko('HANKO_ABI_NON_CANONICAL');
   }
   return Object.freeze(envelope);

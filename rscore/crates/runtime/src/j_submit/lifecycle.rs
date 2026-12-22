@@ -139,8 +139,11 @@ pub(super) fn fixed_hex<const N: usize>(
     decode_canonical_hex_array(&normalize(value)).ok_or_else(|| error(field))
 }
 
-fn bytes_hex(value: &str, field: &'static str) -> Result<Vec<u8>, JSubmitLifecycleError> {
-    decode_canonical_hex_bytes(&normalize(value)).ok_or_else(|| error(field))
+pub(super) fn bytes_hex(
+    value: &str,
+    field: &'static str,
+) -> Result<Vec<u8>, JSubmitLifecycleError> {
+    decode_canonical_hex_bytes(value).ok_or_else(|| error(field))
 }
 
 /// TS `safeStringify` sorts object keys recursively. `serde_json::Map` uses a
