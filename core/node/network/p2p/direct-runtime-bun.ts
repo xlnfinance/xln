@@ -265,7 +265,7 @@ const timeOp = <T>(name: string, fn: () => T): T => {
   return result;
 };
 
-const send = (ws: DirectWebSocket, msg: RuntimeWsMessage): void => {
+const encodeDirectFrame = (msg: RuntimeWsMessage): ReturnType<typeof serializeWsMessage> => {
   const payload = serializeWsMessage(msg);
   countOp(`socket.directServer.out.${msg.type}`, payload.length);
   recordOpEvent('socket.directServer.out.wire', {
@@ -274,6 +274,11 @@ const send = (ws: DirectWebSocket, msg: RuntimeWsMessage): void => {
     toRuntimeId: String(msg.to ?? ''),
     bytes: payload.length,
   });
+  return payload;
+};
+
+const send = (ws: DirectWebSocket, msg: RuntimeWsMessage): void => {
+  const payload = encodeDirectFrame(msg);
   if (classifyWebSocketSendResult(ws.send(payload)) === 'dropped') {
     throw retryFailure('DIRECT_CONTROL_FRAME_DROPPED', `DIRECT_CONTROL_FRAME_DROPPED:${msg.type}`);
   }
@@ -327,15 +332,8 @@ const trySend = (ws: DirectWebSocket, msg: RuntimeWsMessage): DirectSendAttempt 
   let result: WebSocketSendResult;
   try {
     const serializeAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    const payload = serializeWsMessage(msg);
+    const payload = encodeDirectFrame(msg);
     countOp('socket.directServer.out.serialize', payload.length, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - serializeAt) * 1_000) : 0);
-    countOp(`socket.directServer.out.${msg.type}`, payload.length);
-    recordOpEvent('socket.directServer.out.wire', {
-      type: msg.type,
-      fromRuntimeId: String(msg.from ?? ''),
-      toRuntimeId: String(msg.to ?? ''),
-      bytes: payload.length,
-    });
     result = timeOp('socket.directServer.out.wsSend', () => ws.send(payload));
   } catch (error) {
     return { sent: false, error: error instanceof Error ? error.message : String(error) };
@@ -482,22 +480,6 @@ const sendRecoveryBundleResponse = (
   ...body,
 });
 
-const resultFromSendAttempt = (
-  attempt: DirectSendAttempt,
-  acceptedCode: string,
-  failureCode: string,
-): DeliveryResult => {
-  if (attempt.sent) return deliveryAccepted(acceptedCode);
-  // A dropped or throwing send is the peer's socket state (backpressure, a
-  // closing socket), not a local contradiction: callers retain, never halt.
-  return deliveryFailure({
-    category: 'TransientRace',
-    code: failureCode,
-    message: attempt.error ?? 'WebSocket send returned dropped',
-    terminal: true,
-  });
-};
-
 const getDeliverableSession = (
   context: DirectRuntimeWsContext,
   targetRuntimeId: string,
@@ -573,6 +555,8 @@ const sendEntityInputsDelivery = (
       terminal: true,
     });
   }
+  const sendFailed = (category: 'Contradiction' | 'TransientRace', message: string): DeliveryResult =>
+    deliveryFailure({ category, code: 'ROUTE_DIRECT_SEND_FAILED', message, terminal: true });
   let msg: RuntimeWsMessage;
   const sessionKeys = target.session.sessionKeys;
   // The counter advances only after the socket accepted the frame: a
@@ -585,24 +569,14 @@ const sendEntityInputsDelivery = (
         encryptSessionPayload(envelope, sessionKeys.s2c, encSeq),
       );
     } catch (error) {
-      return deliveryFailure({
-        category: 'Contradiction',
-        code: 'ROUTE_DIRECT_SEND_FAILED',
-        message: error instanceof Error ? error.message : String(error),
-        terminal: true,
-      });
+      return sendFailed('Contradiction', error instanceof Error ? error.message : String(error));
     }
   } else {
     const signedUnkeyedEnvelope = envelope.sourceSignature
       ? envelope
       : context.options.signEnvelope?.(target.targetKey, envelope);
     if (!signedUnkeyedEnvelope?.sourceSignature) {
-      return deliveryFailure({
-        category: 'Contradiction',
-        code: 'ROUTE_DIRECT_SEND_FAILED',
-        message: 'DIRECT_UNKEYED_ENVELOPE_UNSIGNED',
-        terminal: true,
-      });
+      return sendFailed('Contradiction', 'DIRECT_UNKEYED_ENVELOPE_UNSIGNED');
     }
     try {
       encryptedPayload = encryptPayload(signedUnkeyedEnvelope, hexToPubKey(peerKey));
@@ -641,12 +615,7 @@ const sendEntityInputsDelivery = (
       txs: envelope.entityInputs.reduce((count, input) => count + (input.entityTxs?.length ?? 0), 0),
     };
   } catch (error) {
-    return deliveryFailure({
-      category: 'Contradiction',
-      code: 'ROUTE_DIRECT_SEND_FAILED',
-      message: error instanceof Error ? error.message : String(error),
-      terminal: true,
-    });
+    return sendFailed('Contradiction', error instanceof Error ? error.message : String(error));
   }
   const attempt = trySend(target.session.ws, signSessionFrame(context, target.session, msg));
   if (attempt.sent) {
@@ -664,7 +633,10 @@ const sendEntityInputsDelivery = (
     sent: attempt.sent,
     backpressured: attempt.sent ? attempt.backpressured : false,
   });
-  return resultFromSendAttempt(attempt, 'ROUTE_DIRECT_DELIVERED', 'ROUTE_DIRECT_SEND_FAILED');
+  if (attempt.sent) return deliveryAccepted('ROUTE_DIRECT_DELIVERED');
+  // A dropped or throwing send is the peer's socket state (backpressure, a
+  // closing socket), not a local contradiction: callers retain, never halt.
+  return sendFailed('TransientRace', attempt.error ?? 'WebSocket send returned dropped');
 };
 
 
@@ -675,23 +647,19 @@ const handleHandshake = async (
   msg: RuntimeWsMessage,
 ): Promise<boolean> => {
   if (session.handshakeDone) return false;
-  if (!session.handshakeDone && context.sessions.get(ws) !== session) return true;
-  if (msg.type !== 'hello' || typeof msg.from !== 'string') {
-    send(ws, {
-      type: 'error',
-      error: `Handshake required: send hello with runtimeId (got type=${String(msg.type || 'missing')})`,
-    });
-    ws.close();
-    return true;
-  }
-  const normalizedFrom = normalizeRuntimeId(msg.from);
-  if (!normalizedFrom || normalizedFrom === context.serverRuntimeId) {
-    const error = normalizedFrom
-      ? 'Direct runtime websocket only accepts inter-runtime peers'
-      : 'Invalid runtimeId in hello';
+  const refuse = (error: string): true => {
     send(ws, { type: 'error', error });
     ws.close();
     return true;
+  };
+  if (msg.type !== 'hello' || typeof msg.from !== 'string') {
+    return refuse(`Handshake required: send hello with runtimeId (got type=${String(msg.type || 'missing')})`);
+  }
+  const normalizedFrom = normalizeRuntimeId(msg.from);
+  if (!normalizedFrom || normalizedFrom === context.serverRuntimeId) {
+    return refuse(normalizedFrom
+      ? 'Direct runtime websocket only accepts inter-runtime peers'
+      : 'Invalid runtimeId in hello');
   }
   const peerKey = normalizeEncryptionPubKey(msg.fromEncryptionPubKey);
   let validPeerKey = Boolean(peerKey);
@@ -712,11 +680,7 @@ const handleHandshake = async (
     audience: msg.audience,
   });
   const peerSessionPubKey = msg.sessionPubKey === undefined ? undefined : normalizeEncryptionPubKey(msg.sessionPubKey);
-  if (peerSessionPubKey === null) {
-    send(ws, { type: 'error', error: 'Invalid sessionPubKey' });
-    ws.close();
-    return true;
-  }
+  if (peerSessionPubKey === null) return refuse('Invalid sessionPubKey');
   const authError = binding
     ? verifyHelloAuth(
         normalizedFrom,
@@ -727,11 +691,7 @@ const handleHandshake = async (
         peerSessionPubKey,
       )
     : 'Hello challenge missing, expired, or already consumed';
-  if (!binding || authError) {
-    send(ws, { type: 'error', error: authError || 'Hello challenge missing, expired, or already consumed' });
-    ws.close();
-    return true;
-  }
+  if (!binding || authError) return refuse(authError || 'Hello challenge missing, expired, or already consumed');
   const peers = context.sessionsByRuntime.size;
   const hub = context.options.hub;
   if (hub && (peers >= MAX_PEERS ||
@@ -911,10 +871,6 @@ const handleEntityInputs = async (
 ): Promise<void> => {
   if (msg.type !== 'entity_inputs') {
     rejectDirectMessage(context, session, msg, 'Unsupported direct ws message type');
-    return;
-  }
-  if (normalizeRuntimeId(msg.to || '') !== context.serverRuntimeId) {
-    rejectDirectMessage(context, session, msg, 'Direct target runtimeId mismatch');
     return;
   }
   if (!msg.encrypted || !(msg.payload instanceof Uint8Array)) {
