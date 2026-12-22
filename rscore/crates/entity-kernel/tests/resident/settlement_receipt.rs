@@ -610,6 +610,8 @@ fn damaged_signed_evidence_stops_the_runtime() {
             matches!(
                 failure,
                 ResidentEntityError::Entity(EntityKernelError::InvalidLocalEntityTx { .. })
+                    // The Account view reads the peer's proof before the settlement does.
+                    | ResidentEntityError::Account(xln_rscore_batch::BatchError::FinancialView(_))
             ),
             "{name}: {failure:?}"
         );
