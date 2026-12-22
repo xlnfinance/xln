@@ -23,13 +23,13 @@ test('a waiting cross-network order is covered only after the user adds a watcht
   await openCrossSwap(page);
   const targetEntityId = await page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select').inputValue();
   await waitForOpeningHub(page, targetEntityId, USDT);
-  const hub = (await page.locator('.hop.me').innerText()).trim();
-  await page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select').selectOption({ label: hub });
   await page.getByTestId('swap-want').locator('..').getByRole('button').click();
   await page.getByRole('option', { name: /^USDT/ }).click();
   // Ten percent better than the market, so the order waits in the book.
   await page.getByTestId('swap-give').fill('10');
   await page.getByTestId('swap-want').fill('11');
+  const hub = (await page.locator('.hop.me').innerText()).trim();
+  await page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select').selectOption({ label: hub });
   await page.getByTestId('swap-submit').click();
   const order = page.getByTestId('cross-order-row');
   await expect(order).toHaveCount(1, { timeout: 20_000 });

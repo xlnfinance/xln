@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Wallet, type JsonRpcProvider } from 'ethers';
 
+import { generateLazyEntityId } from '../../../../entity/factory';
 import { CROSS_J_LEG_MARGIN } from '../../../../extensions/cross-j/deadlines';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
 import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-stack';
@@ -22,9 +23,11 @@ import {
   type StandaloneWatchtowerOptions,
   type StandaloneWatchtowerServer,
 } from '../../../../node/watchtower/standalone-server';
+import { encodeSignedAmount } from '../../../../protocol/crypto/abi-money';
 import { buildHashLadderProof, revealHashLadder } from '../../../../protocol/htlc/hash-ladder';
 import { ladderHashForPull, revealWitness } from '../../../../protocol/htlc/registry-slot';
 import { safeStringify } from '../../../../protocol/serialization';
+import { startShortfallDispute, type DisputeParty } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
 
 /** Real contracts on two real chains. The tower knows a ladder, two stacks and a deadline, and holds nobody's key. */
 type Chain = { process: ChildProcess; provider: JsonRpcProvider; adapter: JAdapter; rpcUrl: string; stackId: string };
@@ -114,11 +117,11 @@ const chainTime = async (): Promise<number> => Math.max(
   ...await Promise.all([source, target].map(async ({ provider }) => (await provider.getBlock('latest'))!.timestamp)),
 );
 
-const makeSwap = async (seed: string, secondsToClose = 600) => {
+const makeSwap = async (seed: string) => {
   const ladder = buildHashLadderProof(`reveal-port:${seed}`);
   const order: RevealPortOrder = {
     fullHash: ladder.fullHash, partialRoot: ladder.partialRoot,
-    sourceDeadline: await chainTime() + secondsToClose, source: source.stackId, target: target.stackId,
+    sourceDeadline: await chainTime() + 600, source: source.stackId, target: target.stackId,
   };
   /** Whoever calls this is nobody special: the registry asks no signature on either chain. */
   const reveal = async (chain: Chain, fillRatio: number): Promise<void> => {
@@ -156,14 +159,19 @@ afterAll(async () => {
 });
 
 describe('a watchtower carries a hash-ladder reveal to the second chain', () => {
-  test('a user who went offline after the fill is paid for all of it, on the schedule of the tower alone', async () => {
-    const { order, reveal, paidRatio } = await makeSwap('offline', 3);
+  test('a running tower carries a reveal by itself once the Source registry closes', async () => {
+    const { order, reveal, paidRatio } = await makeSwap('schedule');
     const tower = startTower({ sweepIntervalMs: 1_000 });
     expect(await offerRevealPorts(new Map([['swap', order]]), [urlOf(tower)])).toEqual(new Set(['swap']));
     await reveal(source, 0xffff);
     expect(await paidRatio()).toBe(0);
-    await until('ported reveal', async () => await paidRatio() === 0xffff, 40_000);
-  }, 60_000);
+    try {
+      setSystemTime((order.sourceDeadline + 1) * 1_000);
+      await until('ported reveal', async () => await paidRatio() === 0xffff);
+    } finally {
+      setSystemTime();
+    }
+  }, 15_000);
 
   test('nothing is sent before the Source registry closes, and one reveal is paid for once', async () => {
     const { order, reveal, paidRatio } = await makeSwap('once');
@@ -271,6 +279,45 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     expect(await refusal({}, startTower({ allowedRpcUrls: [source.rpcUrl] }))).toBe('WATCHTOWER_CHAIN_UNREACHABLE:31338');
     expect(await refusal({}, startTower({ enableLastResortAgent: false }))).toBe('TOWER_REVEAL_PORT_NOT_SERVED');
   });
+
+  // Last here: it moves both chains past the Target deadline.
+  test('a user who went offline after the fill is paid for all of it', async () => {
+    const { order, reveal } = await makeSwap('offline');
+    const [user, hub] = [Wallet.createRandom(), Wallet.createRandom()]
+      .map(wallet => ({ wallet, entityId: generateLazyEntityId([wallet.address], 1n).toLowerCase() }))
+      .sort((a, b) => a.entityId < b.entityId ? -1 : 1) as [DisputeParty, DisputeParty];
+    // The user (LEFT) signed one Pull on each chain and left: 1000 to the hub on Source, 1000 back on Target.
+    // The hub is honest: it disputes both Accounts and later closes both.
+    const dispute = async (chain: Chain, payer: DisputeParty, amount: bigint, deadline: number) => {
+      const { depository, clauseEvaluator, addresses } = chain.adapter;
+      await chain.adapter.debugFundReserves(payer.entityId, 1, 1_000n);
+      const { fullHash, partialRoot } = order;
+      const encodedBatch = await clauseEvaluator.encodeBatch({
+        payment: [], swap: [], loans: [],
+        pull: [{ deltaIndex: 0, amount: encodeSignedAmount(amount), claimedRatio: 0, deadline, fullHash, partialRoot }],
+      });
+      const close = await startShortfallDispute(chain.adapter, chain.adapter.chainId, user, hub, 0n, 'e1', 1n, 1n, [{
+        transformerAddress: addresses.clauseEvaluator, encodedBatch,
+        allowances: [{ deltaIndex: 0, rightAllowance: amount < 0n ? 1_000n : 0n, leftAllowance: amount > 0n ? 1_000n : 0n }],
+      }]);
+      return { close, balances: () => Promise.all([user, hub].map(party => depository._reserves(party.entityId, 1n))) };
+    };
+    const onSource = await dispute(source, user, -1_000n, order.sourceDeadline);
+    const onTarget = await dispute(target, hub, 1_000n, revealPortDeadline(order));
+
+    const tower = startTower();
+    await accept(tower, order);
+    await reveal(source, 0xffff);
+    expect(await sweepAt(tower, order.sourceDeadline + 1)).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+    // Whoever opened a dispute waits one more response window after the last reveal could arrive.
+    for (const { provider } of [source, target]) await provider.send('evm_mine', [revealPortDeadline(order) + 60]);
+    await onSource.close();
+    await onTarget.close();
+
+    expect(await onSource.balances()).toEqual([0n, 1_000n]);
+    expect(await onTarget.balances()).toEqual([1_000n, 0n]);
+    for (const { adapter } of [source, target]) expect(await adapter.depository.entityNonces(user.entityId)).toBe(0n);
+  }, 30_000);
 });
 
 describe('a wallet tells its user that a tower covers a swap', () => {
