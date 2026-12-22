@@ -53,7 +53,6 @@ const makeClient = (options: {
   onOpen?: () => void;
   getTargetEncryptionKey?: (runtimeId: string) => Uint8Array | null;
   onEntityInputs?: (from: string) => Promise<void> | void;
-  onRecoveryBundleRequest?: (from: string, lookupKey: string) => Promise<unknown> | unknown;
   onError?: (error: Error) => void;
 }): RuntimeWsClient => {
   const client = new RuntimeWsClient({
@@ -66,7 +65,6 @@ const makeClient = (options: {
     getTargetEncryptionKey: options.getTargetEncryptionKey,
     onEntityInputs: options.onEntityInputs,
     onOpen: options.onOpen,
-    onRecoveryBundleRequest: options.onRecoveryBundleRequest,
     onError: options.onError,
   });
   clients.push(client);
@@ -224,7 +222,6 @@ describe('runtime websocket recovery requests', () => {
     // frames, so any client could forge a recovery error to another Runtime.
     const relay = startRelay();
     const url = `ws://127.0.0.1:${relay.server.port}`;
-    const seenRequests: string[] = [];
     const requesterErrors: string[] = [];
     const requester = makeClient({
       url,
@@ -238,10 +235,6 @@ describe('runtime websocket recovery requests', () => {
       seed: SEED_B,
       runtimeId: RUNTIME_B,
       signerId: '2',
-      onRecoveryBundleRequest: (_from, lookupKey) => {
-        seenRequests.push(lookupKey);
-        return { ok: true, runtimeId: RUNTIME_B, lookupKey, bundles: [] };
-      },
     });
 
     await requester.connect();
@@ -254,7 +247,6 @@ describe('runtime websocket recovery requests', () => {
     await expect(requester.requestRecoveryBundles(RUNTIME_B, 'lookup/key', 1_000)).rejects.toThrow(
       'RELAY_PEER_FRAME_NOT_ROUTABLE',
     );
-    expect(seenRequests).toEqual([]);
     expect(requesterErrors).toEqual([]);
   });
 

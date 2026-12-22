@@ -8,7 +8,6 @@ import {
   hashHelloMessage,
   makeMessageId,
   MAX_OUTSTANDING_WS_OUTPUT_IDS,
-  readRecoveryLookupKey,
   serializeWsMessage,
   type RuntimeWsMessage,
   type RuntimeWsSessionKeys,
@@ -153,7 +152,6 @@ export type RuntimeWsClientOptions = {
   onGossipRequest?: (from: string, payload: unknown) => Promise<void> | void;
   onGossipResponse?: (from: string, payload: unknown, inReplyTo?: string) => Promise<void> | void;
   onGossipAnnounce?: (from: string, payload: unknown) => Promise<void> | void;
-  onRecoveryBundleRequest?: (from: string, lookupKey: string) => Promise<unknown> | unknown;
   onOpen?: () => void;
   onDeliveryReadyChange?: (ready: boolean) => void;
   onPeerDeliveryReady?: (peerRuntimeId: string, ready: boolean) => void;
@@ -934,38 +932,10 @@ export class RuntimeWsClient {
     return false;
   }
 
-  private async handleRecoveryMessage(msg: RuntimeWsMessage): Promise<boolean> {
-    if (msg.type === 'recovery_bundle_request' && msg.from) {
-      const lookupKey = readRecoveryLookupKey(msg.payload);
-      if (!lookupKey) {
-        this.sendRecoveryBundleResponse(msg.from, msg.id, undefined, 'Recovery lookupKey is required');
-        return true;
-      }
-      if (!this.options.onRecoveryBundleRequest) {
-        this.sendRecoveryBundleResponse(msg.from, msg.id, undefined, 'Recovery bundle reads unavailable');
-        return true;
-      }
-      try {
-        const payload = await this.options.onRecoveryBundleRequest(msg.from, lookupKey);
-        this.sendRecoveryBundleResponse(msg.from, msg.id, payload);
-      } catch (error) {
-        this.sendRecoveryBundleResponse(
-          msg.from,
-          msg.id,
-          undefined,
-          `Recovery bundle request failed: ${(error as Error).message}`,
-        );
-      }
-      return true;
-    }
-    if (msg.type === 'recovery_bundle_response' && msg.from) {
-      if (this.settlePendingRecoveryBundleRequest(msg.inReplyTo, msg.payload, msg.error)) {
-        return true;
-      }
-      if (msg.error) this.options.onError?.(new Error(msg.error));
-      return true;
-    }
-    return false;
+  private handleRecoveryResponse(msg: RuntimeWsMessage): void {
+    if (msg.type !== 'recovery_bundle_response' || !msg.from) return;
+    if (this.settlePendingRecoveryBundleRequest(msg.inReplyTo, msg.payload, msg.error)) return;
+    if (msg.error) this.options.onError?.(new Error(msg.error));
   }
 
   private async handleMessage(
@@ -1007,7 +977,7 @@ export class RuntimeWsClient {
     }
     if (await this.handleEntityInputsMessage(msg)) return;
     if (await this.handleApplicationMessage(msg)) return;
-    await this.handleRecoveryMessage(msg);
+    this.handleRecoveryResponse(msg);
   }
 
   sendEntityInputsRaw(
@@ -1147,23 +1117,6 @@ export class RuntimeWsClient {
         clearTimeout(timer);
         reject(new Error(`RECOVERY_REQUEST_SEND_FAILED: target=${targetRuntimeId}`));
       }
-    });
-  }
-
-  private sendRecoveryBundleResponse(
-    to: string,
-    inReplyTo: string | undefined,
-    payload?: unknown,
-    error?: string,
-  ): boolean {
-    return this.sendRaw({
-      type: 'recovery_bundle_response',
-      id: makeMessageId(),
-      from: this.options.runtimeId,
-      to,
-      timestamp: this.nextMessageTimestamp(),
-      ...(inReplyTo ? { inReplyTo } : {}),
-      ...(error ? { error } : { payload }),
     });
   }
 
