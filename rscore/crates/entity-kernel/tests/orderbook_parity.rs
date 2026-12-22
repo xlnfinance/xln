@@ -776,37 +776,9 @@ fn assert_capacity_cancel(capacity: u64, tif: u8) {
 #[test]
 fn capacity_consumption_cancellation_and_next_level_match_typescript() {
     use std::collections::BTreeMap;
-    use xln_rscore_engine::{AccountDisputeConfig, AccountState, Delta};
     let vector: serde_json::Value = serde_json::from_str(include_str!(
         "../../../fixtures/entity-kernel/capacity.json"
     ))
-    .unwrap();
-    let initial = account(MAKER, &[1, 2]);
-    let delta = Delta::new(
-        support::token(1),
-        0.into(),
-        0.into(),
-        0.into(),
-        vector["makerCapacity"].as_str().unwrap().parse().unwrap(),
-        BigInt::from(10u8).pow(30),
-        0.into(),
-        0.into(),
-        0.into(),
-        0.into(),
-    )
-    .unwrap();
-    let maker = AccountReplica::new(
-        initial.owner().clone(),
-        AccountState::new(
-            initial.state().identity().clone(),
-            AccountDisputeConfig::new(10, 10).unwrap(),
-            vec![
-                delta,
-                initial.state().delta(support::token(2)).unwrap().clone(),
-            ],
-        )
-        .unwrap(),
-    )
     .unwrap();
     let mut accounts = BTreeMap::from([
         (MAKER.to_string(), account(MAKER, &[1, 2])),
@@ -843,9 +815,7 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             outputs,
         ));
     }
-    // The orders were placed with room; the Hub's side of the maker Account shrank afterwards.
-    accounts.insert(MAKER.to_string(), maker);
-    let capacity = accounts
+    let mut capacity: BTreeMap<_, _> = accounts
         .iter()
         .flat_map(|(remote, account)| {
             [1, 2].into_iter().map(move |id| {
@@ -861,6 +831,11 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             })
         })
         .collect();
+    // Only the Hub's quote shrank after admission. Keep the actual orders and holds for settlement.
+    capacity.insert(
+        (MAKER.to_string(), 1),
+        vector["makerCapacity"].as_str().unwrap().parse().unwrap(),
+    );
     let mut state = entity_state(2_000);
     state.known_accounts = accounts.keys().cloned().collect::<BTreeSet<_>>().into();
     state.orderbook = Some(OrderbookState::empty(10_000));
