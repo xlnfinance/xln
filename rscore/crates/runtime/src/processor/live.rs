@@ -965,9 +965,15 @@ impl ResidentRuntimeService {
                 );
             }
         }
-        self.processor
-            .entity_routes()
-            .validate_inbound_runtime_outputs(&batch.peer_runtime_id, &batch.entity_inputs)?;
+        let routes = self.processor.entity_routes();
+        routes.validate_inbound_runtime_outputs(&batch.peer_runtime_id, &batch.entity_inputs)?;
+        let is_local = |entity: &str, signer: &str| {
+            replica.state.e_replicas.keys().any(|key| {
+                format!("0x{}", hex::encode(key.entity_id)) == entity
+                    && key.signer_id.trim().eq_ignore_ascii_case(signer)
+            })
+        };
+        routes.validate_inbound_cross_j(&batch.peer_runtime_id, &batch.entity_inputs, is_local)?;
         Ok(())
     }
 
@@ -2891,10 +2897,9 @@ mod tests {
             "entityTxs": [{"type": "runtimeOutput", "data": {
                 "protocol": "cross-j", "sourceEntityId": source, "sourceSignerId": source_signer,
                 "targetEntityId": format!("0x{}", hex::encode(target.entity_id)),
-                "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "ingress-rejection", "fillSeq": 1,
-                            "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
-                            "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
+                "entityTxs": [{"type": "disputeStart", "data": {
+                    "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                    "crossJurisdictionRouteId": "ingress-rejection"
                 }}]
             }}]
         });

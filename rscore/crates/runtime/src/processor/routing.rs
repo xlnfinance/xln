@@ -1,3 +1,5 @@
+mod cross_j_ingress;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -123,6 +125,11 @@ pub enum EntityRouteError {
         entity_id: String,
         signer_id: String,
         peer_runtime_id: String,
+    },
+    #[error("CROSS_J_RUNTIME_TOPOLOGY_INVALID:{kind}:{reason}")]
+    InboundCrossJTopology {
+        kind: &'static str,
+        reason: &'static str,
     },
     #[error(transparent)]
     Transport(#[from] RuntimeTransportError),
