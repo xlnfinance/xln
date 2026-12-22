@@ -197,7 +197,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "crossJurisdictionForceSiblingDispute",
         "routeId:string observedCounterpartyEntityId:string observedAt?:integer",
     ),
-    ("orderbookSweepCrossJurisdiction", "reason?:string"),
+    ("orderbookSweepCrossJurisdiction", "orderId:string"),
     (
         "admitCrossJurisdictionBookOrder",
         "route:record reason?:string",

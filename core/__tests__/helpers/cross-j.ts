@@ -25,6 +25,7 @@ import {
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { PersistentEntityCollectionMap } from '../../entity/state/persistent-collection-map';
 import { createEntityFrameCandidateState } from '../../entity/state-clone';
+import { initCrontab } from '../../entity/scheduler';
 
 export const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 export const entity = (byte: string): string => `0x${byte.repeat(32)}`;
@@ -217,6 +218,7 @@ export const makeState = (
     },
     crossJurisdictionSwaps: PersistentEntityCollectionMap.empty(),
     swapTradingPairs: [],
+    crontabState: initCrontab(),
   };
   // Cross-j handler tests mutate the same ephemeral Entity-frame overlay that
   // production creates before apply; committed Patricia roots stay immutable.

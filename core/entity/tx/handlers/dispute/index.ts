@@ -161,10 +161,7 @@ export const draftPreparedDisputeStartIfReady = async (
   if (!visible || (visible.status ?? 'active') !== 'dispute_preparing') {
     return { newState: entityState, outputs: [] };
   }
-  const issues = collectDisputeEvidenceReadinessIssues(
-    visible,
-    Number(entityState.timestamp ?? 0),
-  );
+  const issues = collectDisputeEvidenceReadinessIssues(entityState, visible);
   if (issues.length > 0) return { newState: entityState, outputs: [] };
   const intent = visible.disputePrepare?.startIntent;
   return handleDisputeStart(
@@ -197,10 +194,7 @@ const finishDisputePreparation = async (
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[],
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
-  const issues = collectDisputeEvidenceReadinessIssues(
-    account,
-    Number(state.timestamp ?? 0),
-  );
+  const issues = collectDisputeEvidenceReadinessIssues(state, account);
   addMessage(
     state,
     issues.length > 0
@@ -261,10 +255,7 @@ export const handlePrepareDispute = async (
     return { newState, outputs };
   }
   if ((visible.status ?? 'active') === 'dispute_preparing') {
-    const issues = collectDisputeEvidenceReadinessIssues(
-      visible,
-      Number(newState.timestamp ?? 0),
-    );
+    const issues = collectDisputeEvidenceReadinessIssues(newState, visible);
     if (issues.length === 0) {
       return draftPreparedDisputeStartIfReady(
         newState,

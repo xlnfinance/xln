@@ -29,7 +29,7 @@ import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
-import { getEntityCollectionValueForWrite, ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
+import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import { crossJurisdictionExecutableQtyLotsForDimensions, getSwapPairDimensions } from '../../../../books/swap';
 import {
   materializeCrossJurisdictionBookRemainder,
@@ -38,7 +38,7 @@ import {
 } from '../../../../books/swap/cross-j';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { scheduleHook } from '../../../scheduler';
+import { storeCrossJurisdictionRoute } from './route-lifetime';
 import {
   isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
@@ -202,24 +202,9 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
     throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', `CROSS_J_BOOK_ADMIT_REJECTED: order=${route.orderId}`);
   }
   // What this Entity already knows of the order stays: the message can only repeat it.
-  if (!stored) {
-    newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-      newState.crossJurisdictionSwaps,
-      cloneCrossJurisdictionRoute,
-    );
-    newState.crossJurisdictionSwaps.set(route.orderId, cloneCrossJurisdictionRoute(route));
-  }
+  if (!stored) storeCrossJurisdictionRoute(newState, cloneCrossJurisdictionRoute(route));
   const admission = openCrossJurisdictionBookAdmission(newState, route, now);
   const offerEvent = buildCommittedCrossJurisdictionOfferEvent(newState, admission.route);
-  const expiresAt = Number(admission.route.expiresAt);
-  if (newState.crontabState && Number.isSafeInteger(expiresAt) && expiresAt > 0) {
-    scheduleHook(newState.crontabState, {
-      id: `cross-j-expiry:${route.orderId}`,
-      type: 'cross_j_orderbook_sweep',
-      triggerAt: expiresAt,
-      data: { reason: `cross-j-expiry:${route.orderId}` },
-    });
-  }
   addMessage(newState, `🌉 Cross-j book admit ${route.orderId}${entityTx.data.reason ? `: ${entityTx.data.reason}` : ''}`);
   return { newState, outputs: [], swapOffersCreated: [offerEvent] };
 };

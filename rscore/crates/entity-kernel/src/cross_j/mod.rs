@@ -11,6 +11,8 @@ pub(crate) use settlement::terminalize_finalized_routes;
 #[cfg(test)]
 mod group_d_parity;
 mod opening_proposal;
+mod route_lifetime;
+pub(crate) use route_lifetime::end as route_end;
 mod salvage_binary;
 
 pub(crate) use committed::apply_committed_account_tx_followup;
@@ -765,28 +767,19 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                 }
             }
             EntityTxKind::OrderbookSweepCrossJurisdiction => {
-                let local = normalized(&state.entity_id);
-                let routes = state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .map(EntityCanonicalCollection::text_entries)
-                    .transpose()?
-                    .unwrap_or_default();
-                for (order_id, route) in routes {
-                    if terminal_route(&route)
-                        || !route_runtime_expired(&route, state.timestamp)
-                        || nested_text(&route, "source", "counterpartyEntityId")
-                            .is_none_or(|value| normalized(value) != local)
-                    {
-                        continue;
+                let Some((order_id, route)) = text(data, "orderId").and_then(|order_id| {
+                    let routes = state.cross_jurisdiction_swaps.as_ref()?;
+                    Some((order_id, routes.get(order_id)?))
+                }) else {
+                    continue;
+                };
+                for account in route_lifetime::local_accounts(state, route) {
+                    for name in ["sourcePull", "targetPull"] {
+                        let pull_id = field(route, name)
+                            .and_then(|pull| text(pull, "pullId"))
+                            .map(str::to_string);
+                        add(account.clone(), pull_id, Some(order_id.into()), false);
                     }
-                    let source_user = nested_text(&route, "source", "entityId")
-                        .map(normalized)
-                        .ok_or_else(|| invalid(tx.kind, "SOURCE_USER_MISSING"))?;
-                    let pull_id = field(&route, "sourcePull")
-                        .and_then(|pull| text(pull, "pullId"))
-                        .map(str::to_string);
-                    add(source_user, pull_id, Some(order_id), false);
                 }
             }
             _ => {}
@@ -1189,6 +1182,7 @@ pub fn build_proposer_materializations(
     Ok(additions)
 }
 
+/// The user names the route, so a wrong name is this command's refusal.
 pub(crate) fn validate_cross_jurisdiction_dispute_route(
     state: &EntityStateSlice,
     counterparty_entity_id: &str,
@@ -1201,7 +1195,7 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
         .and_then(|routes| routes.get(route_id))
         .filter(|route| text(route, "orderId") == Some(route_id))
         .ok_or_else(|| {
-            invalid(
+            rejected(
                 kind,
                 format!("DISPUTE_START_CROSS_J_ROUTE_MISSING:{route_id}"),
             )
@@ -1216,13 +1210,13 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
                 || (right == local && left == counterparty))
     };
     if pair_matches("source") == pair_matches("target") {
-        return Err(invalid(
+        return Err(rejected(
             kind,
             format!("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:{route_id}"),
         ));
     }
     if terminal_route(route) {
-        return Err(invalid(
+        return Err(rejected(
             kind,
             format!(
                 "DISPUTE_START_CROSS_J_ROUTE_INACTIVE:{route_id}:{}",
@@ -1231,7 +1225,7 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
         ));
     }
     if field(route, "sourcePull").is_none() || field(route, "targetPull").is_none() {
-        return Err(invalid(
+        return Err(rejected(
             kind,
             format!("DISPUTE_START_CROSS_J_PULLS_MISSING:{route_id}"),
         ));
@@ -2908,7 +2902,13 @@ fn apply_materialize_swap(
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|values| values.get(&order_id))
-        .ok_or_else(|| invalid(tx.kind, format!("INTENT_MISSING:{order_id}")))?;
+        // The order expired and was forgotten while this command waited for its frame.
+        .ok_or_else(|| {
+            rejected(
+                tx.kind,
+                format!("CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:{order_id}"),
+            )
+        })?;
     let retired_intent = terminal_route(prior)
         && field(prior, "sourcePull").is_none()
         && field(prior, "targetPull").is_none();
@@ -3184,7 +3184,12 @@ fn apply_register(
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(&order_id));
-    let transition_error = existing.and_then(|prior| route_transition_error(prior, &route));
+    // A route hash opens once: after its end the Entity may already have forgotten it.
+    let transition_error = match existing {
+        Some(prior) => route_transition_error(prior, &route),
+        None => (state.timestamp >= route_lifetime::end(&route)?)
+            .then(|| "the order is over".to_string()),
+    };
     if let Some(error) = transition_error {
         return Ok(CrossJurisdictionApplyResult {
             events: vec![EntityFrameEvent::Status {
@@ -3224,7 +3229,7 @@ fn apply_register(
     for (key, value) in object(&route).unwrap() {
         set(&mut merged, key, value.clone())?;
     }
-    collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), merged)?;
+    route_lifetime::store(state, merged)?;
     Ok(CrossJurisdictionApplyResult {
         proposal_work,
         events: vec![EntityFrameEvent::Status {
@@ -3373,8 +3378,7 @@ fn apply_admit(
     }
     // What this Entity already knows of the order stays: the message can only repeat it.
     if stored.is_none() {
-        collection(&mut state.cross_jurisdiction_swaps)
-            .insert(order_id.clone(), canonical.clone())?;
+        route_lifetime::store(state, canonical.clone())?;
     }
     let now = CanonicalValue::Number(
         CanonicalNumber::try_from_u64(state.timestamp)
@@ -3394,21 +3398,6 @@ fn apply_admit(
         .map(|(name, value)| (name.to_string(), value))
         .collect(),
     );
-    if let Some(crontab) = state.crontab.as_mut()
-        && let Some(expires_at) = unsigned(&canonical, "expiresAt")
-        && expires_at > 0
-    {
-        crate::schedule_hook(
-            crontab,
-            crate::ScheduledHook {
-                id: format!("cross-j-expiry:{order_id}"),
-                trigger_at: expires_at,
-                kind: crate::ScheduledHookKind::CrossJOrderbookSweep {
-                    reason: format!("cross-j-expiry:{order_id}"),
-                },
-            },
-        )?;
-    }
     collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
     let (account_id, offer) = cross_jurisdiction_working_offer(&canonical)?;
     let reason = tx
@@ -5122,6 +5111,7 @@ fn extend_cross_jurisdiction_result(
         .extend(next.account_envelope_mutations);
 }
 
+/// The wake of one order: close it after its expiry, and forget it after its end.
 fn apply_orderbook_sweep(
     state: &mut EntityStateSlice,
     account_views: &std::collections::BTreeMap<
@@ -5130,71 +5120,48 @@ fn apply_orderbook_sweep(
     >,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let local = normalized(&state.entity_id);
-    let routes = state
+    let order_id = tx
+        .frame_data()
+        .and_then(|data| text(data, "orderId"))
+        .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?;
+    // A repeated wake of an order that is already forgotten.
+    let Some(route) = state
         .cross_jurisdiction_swaps
         .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default();
-    let mut combined = CrossJurisdictionApplyResult::default();
-    let mut expired_routes = 0_u64;
-    let mut closed_offers = 0_u64;
-    let mut waiting_routes = 0_u64;
-    for (order_id, route) in routes {
-        if terminal_route(&route) {
-            continue;
-        }
-        if !route_runtime_expired(&route, state.timestamp) {
-            waiting_routes += 1;
-            continue;
-        }
-        expired_routes += 1;
-        let source_hub = nested_text(&route, "source", "counterpartyEntityId")
-            .map(normalized)
-            .ok_or_else(|| {
-                invalid(
-                    EntityTxKind::OrderbookSweepCrossJurisdiction,
-                    format!("SOURCE_HUB_MISSING:{order_id}"),
-                )
-            })?;
-        if source_hub != local {
-            waiting_routes += 1;
-            continue;
-        }
-        // An unmaterialized intent (no pulls) holds no book order or lock:
-        // nothing to clear (TS sweep). Still counted as expired above.
-        if field(&route, "sourcePull").is_none() || field(&route, "targetPull").is_none() {
-            continue;
-        }
-        let clear = projected(
-            EntityTxKind::RequestCrossJurisdictionClear,
-            CanonicalValue::Object(vec![
-                ("orderId".into(), string(order_id)),
-                ("cancelRemainder".into(), CanonicalValue::Bool(true)),
-            ]),
-        )?;
-        let cleared = apply_clear_request(state, account_views, &clear)?;
-        if cleared.proposal_work.iter().any(|work| {
-            work.txs
-                .iter()
-                .any(|tx| matches!(tx, AccountTx::CrossPullClose { .. }))
-        }) {
-            closed_offers += 1;
-        }
-        extend_cross_jurisdiction_result(&mut combined, cleared);
+        .and_then(|routes| routes.get(order_id))
+        .cloned()
+    else {
+        return Ok(Default::default());
+    };
+    if state.timestamp >= route_lifetime::end(&route)?
+        && !route_lifetime::is_needed(state, account_views, &route)?
+    {
+        route_lifetime::forget(state, &route)?;
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!("🌉 Cross-j order {order_id} forgotten"),
+            }],
+            ..Default::default()
+        });
     }
-    let reason = tx
-        .frame_data()
-        .and_then(|data| text(data, "reason"))
-        .filter(|reason| !reason.is_empty());
-    let suffix = reason.map_or_else(String::new, |reason| format!(": {reason}"));
-    combined.events.push(EntityFrameEvent::Status {
-        message: format!(
-            "🌉 Cross-j orderbook sweep{suffix} expired={expired_routes} closedOffers={closed_offers} waiting={waiting_routes}"
-        ),
-    });
-    Ok(combined)
+    route_lifetime::arm(state, &route)?;
+    // Only the source Hub closes, and an intent without Pulls has nothing to close.
+    if terminal_route(&route)
+        || !route_runtime_expired(&route, state.timestamp)
+        || !route_lifetime::is_source_hub(state, &route)
+        || field(&route, "sourcePull").is_none()
+        || field(&route, "targetPull").is_none()
+    {
+        return Ok(Default::default());
+    }
+    let clear = projected(
+        EntityTxKind::RequestCrossJurisdictionClear,
+        CanonicalValue::Object(vec![
+            ("orderId".into(), string(order_id)),
+            ("cancelRemainder".into(), CanonicalValue::Bool(true)),
+        ]),
+    )?;
+    apply_clear_request(state, account_views, &clear)
 }
 
 fn projected_amount(total: &BigInt, ratio: u64) -> BigInt {
@@ -5611,6 +5578,7 @@ pub fn apply_cross_jurisdiction_entity_txs(
 #[cfg(test)]
 mod tests {
     mod review_counterexamples;
+    mod route_lifetime;
     mod sub_step;
     use super::*;
     use std::collections::BTreeMap;
@@ -6692,6 +6660,7 @@ mod tests {
                 pulls: BTreeMap::new(),
                 swap_offers: BTreeMap::new(),
                 pending_cross_pull_close_ids: Default::default(),
+                queued_order_ids: Default::default(),
                 outstanding_txs: 0,
                 staged: Vec::new(),
                 pull_preflights: Vec::new(),

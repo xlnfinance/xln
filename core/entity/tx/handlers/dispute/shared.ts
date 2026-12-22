@@ -1,5 +1,6 @@
 import { decodeInt512, encodeInt512 } from '../../../../protocol/crypto/abi-money';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
 
 import type { AccountReplica, CrossJurisdictionDisputeRecovery } from '../../../../types/account';
 import type { EntityState } from '../../../types';
@@ -219,11 +220,16 @@ export const hasQueuedDisputeStart = (state: EntityState, counterpartyEntityId: 
 export const hasQueuedDisputeFinalize = (state: EntityState, counterpartyEntityId: string): boolean =>
   hasQueuedDisputeOperation(state, counterpartyEntityId, 'disputeFinalizations');
 
-export const collectDisputeEvidenceReadinessIssues = (account: AccountReplica, now: number): string[] => {
+export const collectDisputeEvidenceReadinessIssues = (state: EntityState, account: AccountReplica): string[] => {
   const issues: string[] = [];
+  const now = state.timestamp;
   const readyAfter = Number(account.disputePrepare?.readyAfter ?? 0);
   if (readyAfter > now) issues.push(`cooldown:${readyAfter - now}ms`);
-  const pendingOrderbookRemovals = account.disputePrepare?.pendingOrderbookRemovalIds?.length ?? 0;
+  // Once no chain can pay an order its book owner forgets it, so that answer may never come.
+  const pendingOrderbookRemovals = (account.disputePrepare?.pendingOrderbookRemovalIds ?? []).filter(orderId => {
+    const route = state.crossJurisdictionSwaps?.get(orderId);
+    return !route || now < crossJRouteEnd(route);
+  }).length;
   if (pendingOrderbookRemovals > 0) {
     issues.push(`orderbookRemovals:${pendingOrderbookRemovals}`);
   }

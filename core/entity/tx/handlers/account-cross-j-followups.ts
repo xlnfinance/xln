@@ -33,8 +33,7 @@ import { decodeHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 import { createStructuredLogger, shortId, shortOrder } from '../../../support/logger';
 import { removeCrossJurisdictionBookOrder } from '../../../books/swap/cross-j';
 import { addMessage } from '../../frame-events';
-import { getEntityCollectionValueForWrite, ensureEntityCollectionCandidate } from '../../state/persistent-collection-map';
-import { cancelHook, scheduleHook } from '../../scheduler';
+import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
 import {
   buildCrossJurisdictionBookRemovalOutput,
   buildCrossJurisdictionEntityOutput,
@@ -45,6 +44,11 @@ import {
   applyCrossJurisdictionBookFillToState,
   handleAdmitCrossJurisdictionBookOrderEntityTx,
 } from './cross-j/book-order';
+import {
+  armCrossJurisdictionRoute,
+  armLateCrossJurisdictionOpening,
+  storeCrossJurisdictionRoute,
+} from './cross-j/route-lifetime';
 import type { SwapOfferEvent } from './account';
 
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
@@ -243,16 +247,8 @@ const admitCommittedSourcePullToBook = (
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
-  if (!state.crontabState) throw haltRuntimeFailure("CROSS_J_EXPIRY_CRONTAB_MISSING", `CROSS_J_EXPIRY_CRONTAB_MISSING:${route.orderId}`);
-  const expired = isCrossJurisdictionRouteExpired(route, state.timestamp);
-  scheduleHook(state.crontabState, {
-    id: `cross-j-expiry:${route.orderId}`,
-    type: 'cross_j_orderbook_sweep',
-    triggerAt: expired ? state.timestamp + 1 : Number(route.expiresAt),
-    data: { reason: `cross-j-expiry:${route.orderId}` },
-  });
-  // The user decides when its ACK arrives. A late opening never trades: the sweep cancels it.
-  if (expired) return;
+  // The user decides when its ACK arrives.
+  if (isCrossJurisdictionRouteExpired(route, state.timestamp)) return armLateCrossJurisdictionOpening(state, route);
   const ownerId = routeBookOwnerEntityId(route);
   const admissionTx: Extract<EntityTx, { type: 'admitCrossJurisdictionBookOrder' }> = {
     type: 'admitCrossJurisdictionBookOrder',
@@ -294,19 +290,14 @@ const queueBookAdmissionOnCommittedPull = (
     throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_MISSING', `CROSS_J_COMMITTED_PULL_ROUTE_MISSING:${pullId}`);
   }
   const carried = cloneCrossJurisdictionRoute(carriedRoute);
-  const routes = ensureEntityCollectionCandidate(
-    newState.crossJurisdictionSwaps,
-    cloneCrossJurisdictionRoute,
-  );
-  newState.crossJurisdictionSwaps = routes;
-  const existing = routes.get(carried.orderId);
+  const existing = newState.crossJurisdictionSwaps?.get(carried.orderId);
   if (existing?.routeHash && carried.routeHash && existing.routeHash.toLowerCase() !== carried.routeHash.toLowerCase()) {
     throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', `CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT:${carried.orderId}`);
   }
   const route = existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
   const role = crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (!role) {
-    routes.set(route.orderId, route);
+    storeCrossJurisdictionRoute(newState, route);
     return false;
   }
   if (!committedPullMatchesRoute(accountTx, route, role.leg)) {
@@ -325,7 +316,7 @@ const queueBookAdmissionOnCommittedPull = (
     authorizations.delete(route.orderId);
   }
   transitionCrossJurisdictionRouteStatus(route, 'resting', committedAt);
-  routes.set(route.orderId, route);
+  storeCrossJurisdictionRoute(newState, route);
 
   // The source Hub's committed frame already proves that both proposals and both ACKs were admitted.
   if (role.leg === 'source' && role.localIsHub) {
@@ -371,7 +362,7 @@ const applyCrossPullCloseProgress = (
   writable.sourceCloseProof = cloneCrossJurisdictionCloseProof(proof);
   writable.targetCloseProof = cloneCrossJurisdictionCloseProof(proof);
   const terminal = transitionTargetLegTerminal(writable, state.timestamp, fillRatio);
-  if (state.crontabState) cancelHook(state.crontabState, `cross-j-expiry:${writable.orderId}`);
+  armCrossJurisdictionRoute(state, writable);
   return { writable, terminal };
 };
 

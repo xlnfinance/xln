@@ -1431,6 +1431,7 @@ mod key_tests {
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
             pending_cross_pull_close_ids: BTreeSet::new(),
+            queued_order_ids: Default::default(),
             outstanding_txs: 0,
             pull_preflights: Vec::new(),
             delta_token_ids: Vec::new(),

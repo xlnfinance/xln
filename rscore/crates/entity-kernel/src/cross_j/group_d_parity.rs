@@ -47,6 +47,7 @@ struct StateProjection {
     cross_jurisdiction_swaps: CollectionProjection,
     cross_jurisdiction_authorizations: CollectionProjection,
     cross_jurisdiction_book_admissions: CollectionProjection,
+    cross_jurisdiction_wakes: Vec<(String, u64)>,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +220,7 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        queued_order_ids: Default::default(),
         outstanding_txs: 0,
         staged: Vec::new(),
         pull_preflights: Vec::new(),
@@ -370,6 +372,24 @@ fn assert_state(case_name: &str, actual: &EntityStateSlice, expected: &StateProj
         expected.cross_jurisdiction_book_admissions.root,
         "{case_name} admissions root"
     );
+    assert_eq!(
+        wakes(actual),
+        expected.cross_jurisdiction_wakes,
+        "{case_name} wakes"
+    );
+}
+
+fn wakes(state: &EntityStateSlice) -> Vec<(String, u64)> {
+    let hooks = &state.crontab.as_ref().expect("fixture").hooks;
+    hooks
+        .iter()
+        .filter_map(|(_, hook)| match &hook.kind {
+            crate::ScheduledHookKind::CrossJOrderbookSweep { order_id } => {
+                Some((order_id.clone(), hook.trigger_at))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn assert_events(case: &Case, actual: &[EntityFrameEvent]) {
@@ -816,7 +836,7 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
     let clear = tx(&request.tx);
     let sweep = projected(
         EntityTxKind::OrderbookSweepCrossJurisdiction,
-        CanonicalValue::Object(vec![]),
+        CanonicalValue::Object(vec![("orderId".into(), string(id))]),
     )
     .unwrap();
     let authority = authority(&request.signer_id, &request.authority_jurisdiction);
@@ -844,7 +864,7 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
             )
             .unwrap()
         };
-        let mut expected = vec![
+        let expected = [
             EntityFrameEvent::Status {
                 message: format!("🌉 Cross-j clear {id} removed live book order"),
             },
@@ -854,14 +874,14 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
                 ),
             },
         ];
-        if command.kind == EntityTxKind::OrderbookSweepCrossJurisdiction {
-            expected.push(EntityFrameEvent::Status {
-                message: "🌉 Cross-j orderbook sweep expired=1 closedOffers=0 waiting=0".into(),
-            });
-        }
-        let before = current.clone();
+        let mut before = current.clone();
         let result = apply(&mut current);
         assert_eq!(result.events, expected);
+        if command.kind == EntityTxKind::OrderbookSweepCrossJurisdiction {
+            // The wake only sets the next one.
+            assert_eq!(wakes(&current).len(), 1);
+            before.crontab.clone_from(&current.crontab);
+        }
         assert_eq!(current, before);
         assert!(result.proposal_work.is_empty());
         assert!(result.outputs.is_empty());
@@ -896,7 +916,7 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
         fixture.canonical_source,
         "TypeScript applyEntityTx cross-j Group D semantic transitions"
     );
-    assert_eq!(fixture.cases.len(), 12, "all Group D cases");
+    assert_eq!(fixture.cases.len(), 13, "all Group D cases");
     for case in fixture.cases {
         let transaction = tx(&case.tx);
         if transaction.kind == EntityTxKind::CrossJurisdictionForceSiblingDispute {
@@ -1127,13 +1147,13 @@ fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
         Some(EntityCanonicalCollection::from_entries([(id.clone(), route)]).expect("fixture"));
     let sweep = projected(
         EntityTxKind::OrderbookSweepCrossJurisdiction,
-        CanonicalValue::Object(vec![]),
+        CanonicalValue::Object(vec![("orderId".into(), string(id))]),
     )
     .expect("fixture");
     let authority = authority(&request.signer_id, &request.authority_jurisdiction);
     for command in [tx(&request.tx), sweep] {
         let views = account_views("orderbookSweepCrossJurisdiction", &current, &command);
-        let before = current.clone();
+        let mut before = current.clone();
         let result = apply_cross_jurisdiction_entity_txs(
             &mut current,
             &views,
@@ -1142,6 +1162,7 @@ fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
             &authority,
         )
         .expect("fixture");
+        before.crontab.clone_from(&current.crontab);
         assert_eq!(current, before);
         assert!(result.proposal_work.is_empty());
         let [output] = result.outputs.as_slice() else {

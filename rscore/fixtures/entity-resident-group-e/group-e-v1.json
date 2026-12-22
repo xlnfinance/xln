@@ -2931,7 +2931,7 @@
             "accountsRoot": "0x1fea3b7fa6f26e543e68871b30b0f569669c4d4a8eda1942da72cbaf27b61257",
             "entityEncryptionPublicKey": "0xe25b2aab361202f17ee4d86d7487424e5674580fd66ce56975a90ffa0ee39140",
             "entityId": "0xf407930202cbf3f9ec47a874f33b2c3b0e71ef1b68f2e1c030cdfdd6600738c6",
-            "entityRoot": "0x3348d3d5d9278f90d57aef701ea289c097c6f42426309576fe3cf1b5acdc7a82",
+            "entityRoot": "0x4c6e5250e2ba997157637a6c97d0772e6b7555c4619f0d835c12c25a3309bc22",
             "jurisdiction": {
               "address": "rpc://GroupE",
               "blockTimeMs": 1000,
@@ -2960,7 +2960,7 @@
             "accountsRoot": "0x02600ccc453e41c6719d52fada053ca23dc4a7e6fd5dc191af403b568ce405fc",
             "entityEncryptionPublicKey": "0x64264555c560a35d4175bb40365832d73bfc05dea6dbd5049c8d7c6297987d38",
             "entityId": "0xf47fc2804c72e3b20da254b4c3704a08bc70ba8f53acf1c96d2bcc7b7383f65b",
-            "entityRoot": "0xf63e44de873b82b05eca1eae56886b1c3a003fde2cd8e07ae339e245133594b6",
+            "entityRoot": "0xcb4077b60fb6e3701cb77e87376ef9ad216666368794e7305238de84978c5272",
             "jurisdiction": {
               "address": "rpc://GroupE",
               "blockTimeMs": 1000,

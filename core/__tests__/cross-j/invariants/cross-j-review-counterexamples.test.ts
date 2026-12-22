@@ -898,7 +898,7 @@ test('an expired order in the book of another Entity closes only after the remov
     giveTokenId: 1, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 900n, maxFee: 0n, minNetReceive: 900n,
     priceTicks: 900n, timeInForce: 0, makerIsLeft: true, createdHeight: 0, crossJurisdiction: route });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
-  const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, state, { type: 'orderbookSweepCrossJurisdiction', data: {} });
+  const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, state, { type: 'orderbookSweepCrossJurisdiction', data: { orderId: route.orderId } });
   expect(swept.accountTxs).toEqual([]);
   expect(swept.newState.crossJurisdictionSwaps!.get(route.orderId)!.status).toBe('resting');
   expect(swept.outputs).toMatchObject([{ entityId: entity('03'), entityTxs: [{ type: 'removeCrossJurisdictionBookOrder',

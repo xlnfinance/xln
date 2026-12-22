@@ -8,7 +8,6 @@
 use xln_rscore_engine::AccountTx;
 use xln_rscore_protocol::CanonicalValue;
 
-use crate::scheduler::{ScheduledHook, ScheduledHookKind, cancel_hook, schedule_hook};
 use crate::swapbook::SameJOutputDelta;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind};
 
@@ -16,8 +15,8 @@ use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
     close_binary_hash, collection, committed_fill, executed_amounts, field, fill_ratio_after,
     nested_text, normalized, number, project_fill, projected, required_bigint, route_book_owner,
-    route_hash_matches, route_runtime_expired, route_signer, routed, routed_for_route, set, string,
-    terminal_route, text, unsigned,
+    route_hash_matches, route_lifetime, route_runtime_expired, route_signer, routed,
+    routed_for_route, set, string, terminal_route, text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -132,38 +131,6 @@ fn validate_pull_binding(
     Ok(())
 }
 
-fn schedule_route_expiry(
-    state: &mut EntityStateSlice,
-    route: &CanonicalValue,
-) -> Result<bool, EntityKernelError> {
-    let order_id = required_text(route, "orderId", "cross_pull_lock")?;
-    let expired = route_runtime_expired(route, state.timestamp);
-    let expires_at = if expired {
-        state.timestamp.checked_add(1)
-    } else {
-        unsigned(route, "expiresAt").filter(|value| *value > state.timestamp)
-    }
-    .filter(|at| *at <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
-    .ok_or_else(|| committed_invalid("cross_pull_lock", format!("EXPIRY_INVALID:{order_id}")))?;
-    let crontab = state.crontab.as_mut().ok_or_else(|| {
-        committed_invalid(
-            "cross_pull_lock",
-            format!("EXPIRY_CRONTAB_MISSING:{order_id}"),
-        )
-    })?;
-    schedule_hook(
-        crontab,
-        ScheduledHook {
-            id: format!("cross-j-expiry:{order_id}"),
-            trigger_at: expires_at,
-            kind: ScheduledHookKind::CrossJOrderbookSweep {
-                reason: format!("cross-j-expiry:{order_id}"),
-            },
-        },
-    )?;
-    Ok(expired)
-}
-
 fn committed_pull_lock(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -229,17 +196,16 @@ fn committed_pull_lock(
             "TIMESTAMP",
         )?,
     )?;
-    collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
+    route_lifetime::store(state, route.clone())?;
     if !source_hub_committed {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    let expired = schedule_route_expiry(state, &route)?;
     let committed_event = EntityFrameEvent::Status {
         message: format!("🌉 Cross-j swap {order_id} committed by both Account legs"),
     };
-    // A peer may acknowledge the opening after expiration. The committed
-    // pulls still need a sweep, but must never become tradeable.
-    if expired {
+    // The peer decides when its ACK arrives.
+    if route_runtime_expired(&route, state.timestamp) {
+        route_lifetime::arm_late_opening(state, &route)?;
         return Ok(CrossJurisdictionApplyResult {
             events: vec![committed_event],
             ..Default::default()
@@ -274,16 +240,6 @@ fn committed_pull_lock(
         events: vec![committed_event],
         ..Default::default()
     })
-}
-
-fn cancel_route_expiry(
-    state: &mut EntityStateSlice,
-    order_id: &str,
-) -> Result<(), EntityKernelError> {
-    if let Some(crontab) = state.crontab.as_mut() {
-        cancel_hook(crontab, &format!("cross-j-expiry:{order_id}"))?;
-    }
-    Ok(())
 }
 
 fn close_local_book(
@@ -460,7 +416,7 @@ fn committed_pull_close(
         number(state.timestamp, EntityTxKind::CrossPullClose, "TIMESTAMP")?,
     )?;
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
-    cancel_route_expiry(state, &order_id)?;
+    route_lifetime::arm(state, &route)?;
     if source_hub_committed {
         remove_book(state, &route, terminal)
     } else {

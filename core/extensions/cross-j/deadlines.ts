@@ -25,6 +25,23 @@ export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS 
  */
 export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN / 2) * 1_000;
 
+const DAY_MS = 24 * 60 * 60 * 1_000;
+/** No order lives longer. This bounds how many finished orders an Entity still has to keep. */
+export const CROSS_J_MAX_ORDER_MS = 30 * DAY_MS;
+/** How often a route that something still names is looked at again after its end. */
+export const CROSS_J_ROUTE_RECHECK_MS = DAY_MS;
+
+/** Why no order with this expiry can open at `now`, or null. */
+export const crossJExpiryError = (expiresAt: number | undefined, now: number): string | null => {
+  if (expiresAt === undefined || !Number.isSafeInteger(expiresAt) || expiresAt < 1_000) return 'expiry invalid';
+  if (expiresAt <= now) return 'expired';
+  return expiresAt > now + CROSS_J_MAX_ORDER_MS ? 'expiry is more than 30 days ahead' : null;
+};
+
+/** From this moment, in milliseconds, no chain accepts a claim for the order. */
+export const crossJRouteEnd = (route: CrossJurisdictionSwapRoute): number =>
+  route.targetPull ? (route.targetPull.deadline + 1) * 1_000 : Number(route.expiresAt);
+
 export const parseCrossJDeadlines = (route: Pick<CrossJurisdictionSwapRoute, 'expiresAt'>): { source: UnixS; target: UnixS } => {
   const expiry = route.expiresAt;
   if (typeof expiry !== 'number' || !Number.isSafeInteger(expiry) || expiry < 1000)

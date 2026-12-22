@@ -17,7 +17,7 @@ import {
   getCrossJurisdictionPrivateSeed,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
+import { crossJRouteEnd, parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
 import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
 import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
@@ -137,6 +137,8 @@ const projectState = (value: EntityState) => ({
   crossJurisdictionSwaps: collection(value.crossJurisdictionSwaps),
   crossJurisdictionAuthorizations: collection(value.crossJurisdictionAuthorizations),
   crossJurisdictionBookAdmissions: collection(value.crossJurisdictionBookAdmissions),
+  crossJurisdictionWakes: [...(value.crontabState?.hooks.values() ?? [])].flatMap(hook =>
+    hook.type === 'cross_j_orderbook_sweep' ? [[hook.data.orderId, hook.triggerAt]] : []),
 });
 
 const runCase = async (name: string, initial: EntityState, tx: EntityTx) => {
@@ -358,7 +360,16 @@ export const executeCrossJEntityKindsGroupD = async () => {
   cases.push(await runCase(
     'orderbookSweepCrossJurisdiction',
     sweepState,
-    { type: 'orderbookSweepCrossJurisdiction', data: { reason: 'group-d-expired' } },
+    { type: 'orderbookSweepCrossJurisdiction', data: { orderId: resting.orderId } },
+  ));
+
+  const finished: CrossJurisdictionSwapRoute = { ...filledRoute(), status: 'settled' };
+  const finishedState = state(SOURCE_USER, SOURCE_USER_SIGNER, SOURCE_HUB, finished);
+  finishedState.timestamp = crossJRouteEnd(finished);
+  cases.push(await runCase(
+    'orderbookSweepCrossJurisdictionAfterEnd',
+    finishedState,
+    { type: 'orderbookSweepCrossJurisdiction', data: { orderId: finished.orderId } },
   ));
 
   const salvageRoute = filledRoute();

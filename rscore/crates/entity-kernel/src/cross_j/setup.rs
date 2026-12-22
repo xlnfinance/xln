@@ -227,8 +227,11 @@ fn authorize_intent(
     if text(route, "status") != Some("intent") {
         return refuse("CROSS_J_USER_AUTH_INTENT_INVALID");
     }
-    if route_runtime_expired(route, state.timestamp) {
-        return refuse("CROSS_J_USER_AUTH_EXPIRED");
+    if let Some(error) = route_lifetime::expiry_error(route, state.timestamp) {
+        return Err(rejected(
+            kind,
+            format!("CROSS_J_USER_AUTH_EXPIRY:{order_id}:{error}"),
+        ));
     }
     if let Some(hub) = &source_hub
         && let Some(error) = source_clock_error(account_views, route, hub, kind)?
@@ -296,8 +299,10 @@ fn prepare_intent(
             format!("CROSS_J_RAW_PREPARE_OFFER_INVALID:{refusal}"),
         ));
     }
-    if route_runtime_expired(&route, state.timestamp) {
-        return Ok(status(format!("❌ Cross-j prepare {order_id} expired")));
+    if let Some(error) = route_lifetime::expiry_error(&route, state.timestamp) {
+        return Ok(status(format!(
+            "❌ Cross-j prepare {order_id} blocked: {error}"
+        )));
     }
     if let Some(error) = source_clock_error(account_views, &route, source_user, kind)? {
         return Ok(status(format!(
@@ -308,7 +313,12 @@ fn prepare_intent(
     if let Some(stored) = swaps.get(&order_id) {
         return answer_repeated_intent(stored, &route, &order_id, kind);
     }
-    swaps.insert(order_id.clone(), route)?;
+    if let Some(error) = route_lifetime::waiting_place_error(state, account_views, source_user) {
+        return Ok(status(format!(
+            "❌ Cross-j prepare {order_id} blocked: {error}"
+        )));
+    }
+    route_lifetime::store(state, route)?;
     let mut result = status(format!(
         "🌉 Cross-j swap {order_id} awaiting source-hub proposer commitments"
     ));

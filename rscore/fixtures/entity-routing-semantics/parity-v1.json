@@ -589,7 +589,7 @@
         "outputs": []
       },
       "outboxDigest": "0x52bc6e18a252ef009c4f52a849ffc421fb2e135c6ea675dfe62a7d129cd7df3d",
-      "stateRoot": "0xd24719e513b8d8224bca5ff1f4534c3e540d127e42766b406dcd668bce24bbb2",
+      "stateRoot": "0x4407b504b7e1196d1286438aa5a9494645a87a972b179e5b780aa1d2913b9f2c",
       "txType": "j_event"
     }
   ],

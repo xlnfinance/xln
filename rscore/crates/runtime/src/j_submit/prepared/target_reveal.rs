@@ -149,21 +149,27 @@ pub(crate) fn finalized_target_reveal(
     {
         return Ok(false);
     }
-    let Some(routes) = &state.entity.cross_jurisdiction_swaps else {
-        return Ok(false);
-    };
     let stack = format!("stack:{chain}:{}", depository.to_ascii_lowercase());
-    for (_, route) in routes.keyed_values() {
+    for (_, route) in state
+        .entity
+        .cross_jurisdiction_swaps
+        .iter()
+        .flat_map(|routes| routes.keyed_values())
+    {
         let route =
             crate::tagged_json_from_canonical_value(route).map_err(|e| error(e.to_string()))?;
-        if finalized_route_matches(&route, &stack, attempt, registration) {
-            return Ok(true);
+        if route_matches(&route, &stack, attempt, registration) {
+            return Ok(route
+                .pointer("/targetRegistryRecord/fillRatio")
+                .and_then(Value::as_u64)
+                == Some(u64::from(registration.witness.fill_ratio)));
         }
     }
-    Ok(false)
+    // An Entity forgets an order only when no chain accepts its reveal any more.
+    Ok(true)
 }
 
-fn finalized_route_matches(
+fn route_matches(
     route: &Value,
     stack: &str,
     attempt: &DurableGovernanceAttempt,
@@ -189,10 +195,6 @@ fn finalized_route_matches(
             .pointer("/targetPull/partialRoot")
             .and_then(Value::as_str)
             == Some(hex(&registration.partial_root).as_str())
-        && route
-            .pointer("/targetRegistryRecord/fillRatio")
-            .and_then(Value::as_u64)
-            == Some(u64::from(registration.witness.fill_ratio))
 }
 
 /// Native poll and startup share this eligibility rule; no new salvage input is needed.

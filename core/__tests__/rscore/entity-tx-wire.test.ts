@@ -95,7 +95,7 @@ const CASES = [
   { type: 'lendingSetTerms', data: { chainId: 31_337, depositoryAddress: ADDRESS, tokenId: 1, termId: '1d', savingsInterestBps: 100, loanInterestBps: 200, loanLateMs: 0, expiresAt: 60_000 } },
   { type: 'mintReserves', data: { tokenId: 1, amount: 5n } },
   { type: 'openAccount', data: { targetEntityId: B, disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 20 }, accountDomain: { chainId: 31_337, depositoryAddress: ADDRESS }, watchSeed: H, creditAmount: 5n, tokenId: 1, rebalancePolicy: { r2cRequestSoftLimit: 1n, hardLimit: 2n, maxAcceptableFee: 0n } } },
-  { type: 'orderbookSweepCrossJurisdiction', data: { reason: 'sweep' } },
+  { type: 'orderbookSweepCrossJurisdiction', data: { orderId: 'order-1' } },
   { type: 'placeSwapOffer', data: { counterpartyEntityId: B, offerId: 'offer-1', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 5n, wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 7n, maxFee: 1n, minNetReceive: 6n, priceTicks: 10n, timeInForce: 0 } },
   { type: 'prepareCrossJurisdictionSwap', data: { route } },
   { type: 'prepareDispute', data: { counterpartyEntityId: B, description: 'prepare', minCooldownMs: 1, crossJurisdictionRouteId: 'route-1', starterInitialArguments: '0x' } },

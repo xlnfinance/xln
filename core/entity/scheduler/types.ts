@@ -64,7 +64,7 @@ type CounterpartyBoardHankoRefreshDeadlineHook = ScheduledHookBase<'counterparty
 }>;
 
 type CrossJurisdictionOrderbookSweepHook = ScheduledHookBase<'cross_j_orderbook_sweep', {
-  reason: string;
+  orderId: string;
 }>;
 
 export type ScheduledHook =

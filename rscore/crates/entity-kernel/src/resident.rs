@@ -3966,7 +3966,7 @@ fn apply_resident_entity_round_core_attempt(
     // expiry transition and let unrelated frames overtake the clear request.
     let mut scheduled_outputs = Vec::new();
     for command in &scheduled_commands {
-        if let SchedulerCommand::CrossJOrderbookSweep { reason } = command {
+        if let SchedulerCommand::CrossJOrderbookSweep { order_id } = command {
             scheduled_outputs.push(crate::LocalEntityOutput {
                 entity_id: state.entity_id.clone(),
                 target_signer_id: Some(request.expected_proposer_signer_id.clone()),
@@ -3974,8 +3974,8 @@ fn apply_resident_entity_round_core_attempt(
                     crate::CanonicalEntityTx::from_frame_projection(
                         crate::EntityTxKind::OrderbookSweepCrossJurisdiction,
                         CanonicalValue::Object(vec![(
-                            "reason".into(),
-                            CanonicalValue::String(reason.clone()),
+                            "orderId".into(),
+                            CanonicalValue::String(order_id.clone()),
                         )]),
                     )
                     .map_err(|error| {

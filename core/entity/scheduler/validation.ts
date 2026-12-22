@@ -138,10 +138,8 @@ const validateHookData = (
     case 'counterparty_board_hanko_refresh_deadline':
       return validateCounterpartyBoardHankoRefreshDeadlineData(data, context);
     case 'cross_j_orderbook_sweep':
-      rejectUnexpectedKeys(data, ['reason'], context);
-      return {
-        reason: validateString(data['reason'], `${context}.reason`),
-      };
+      rejectUnexpectedKeys(data, ['orderId'], context);
+      return { orderId: validateString(data['orderId'], `${context}.orderId`) };
   }
 };
 

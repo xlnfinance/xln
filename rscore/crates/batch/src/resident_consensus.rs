@@ -211,6 +211,8 @@ pub struct ResidentAccountFinancialView {
     pub pulls: BTreeMap<String, CanonicalValue>,
     pub swap_offers: BTreeMap<String, SwapOfferSnapshot>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
+    /// Requested offer ids that queued or proposed work still names.
+    pub queued_order_ids: BTreeSet<String>,
     /// Every requested lock with its verdict.
     pub pull_preflights: Vec<(CanonicalValue, Result<PullLockPreflight, String>)>,
     pub delta_token_ids: Vec<TokenId>,
@@ -679,6 +681,15 @@ fn financial_view(
         .collect();
     let left = state.identity().left().as_hex();
     let right = state.identity().right().as_hex();
+    let queued_order_ids = account
+        .pending()
+        .into_iter()
+        .flat_map(|pending| &pending.frame.txs)
+        .chain(account.mempool())
+        .filter_map(AccountTx::cross_j_order_id)
+        .filter(|order_id| swap_offer_ids.iter().any(|requested| requested == order_id))
+        .map(str::to_string)
+        .collect();
     let swap_offers = swap_offer_ids
         .into_iter()
         .filter_map(|offer_id| {
@@ -859,6 +870,7 @@ fn financial_view(
         pulls,
         swap_offers,
         pending_cross_pull_close_ids,
+        queued_order_ids,
         pull_preflights: pull_locks
             .into_iter()
             .map(|lock| {

@@ -125,10 +125,28 @@ fn note_sent_batch(
     }
 }
 
+/// Once no chain can pay an order its book owner forgets it, so that answer may never come.
+fn removal_is_awaited(
+    state: &EntityStateSlice,
+    order_id: &CanonicalValue,
+) -> Result<bool, EntityKernelError> {
+    let CanonicalValue::String(order_id) = order_id else {
+        return Err(invalid("prepareDispute", "PENDING_REMOVALS"));
+    };
+    let route = state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .and_then(|routes| routes.get(order_id));
+    match route {
+        Some(route) => Ok(state.timestamp < crate::cross_j::route_end(route)?),
+        None => Ok(true),
+    }
+}
+
 /// Why this Account's dispute evidence may still change.
 fn readiness_issues(
+    state: &EntityStateSlice,
     preparation: Option<&CanonicalValue>,
-    now: u64,
 ) -> Result<Vec<String>, EntityKernelError> {
     let Some(preparation) = preparation else {
         return Ok(Vec::new());
@@ -136,13 +154,19 @@ fn readiness_issues(
     let fields = object(preparation, "prepareDispute", "DISPUTE_PREPARE")?;
     let ready_after = fields.u64_field("readyAfter").unwrap_or(0);
     let pending = match fields.field("pendingOrderbookRemovalIds") {
-        Some(CanonicalValue::Array(rows)) => rows.len(),
+        Some(CanonicalValue::Array(rows)) => rows
+            .iter()
+            .map(|row| removal_is_awaited(state, row))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|awaited| *awaited)
+            .count(),
         None => 0,
         Some(_) => return Err(invalid("prepareDispute", "PENDING_REMOVALS")),
     };
     let mut issues = Vec::new();
-    if ready_after > now {
-        issues.push(format!("cooldown:{}ms", ready_after - now));
+    if ready_after > state.timestamp {
+        issues.push(format!("cooldown:{}ms", ready_after - state.timestamp));
     }
     if pending > 0 {
         issues.push(format!("orderbookRemovals:{pending}"));
@@ -334,7 +358,7 @@ pub(crate) fn draft_prepared_dispute_start(
     let preparation = dispute.dispute_prepare.as_ref();
     if dispute.status != "dispute_preparing"
         || preparation.is_none()
-        || !readiness_issues(preparation, state.timestamp)?.is_empty()
+        || !readiness_issues(state, preparation)?.is_empty()
     {
         return Ok(());
     }
@@ -372,7 +396,7 @@ fn admit_start<'a>(
             "❌ Account with {last4} must enter dispute preparation before disputeStart"
         )));
     }
-    let issues = readiness_issues(dispute.dispute_prepare.as_ref(), state.timestamp)?;
+    let issues = readiness_issues(state, dispute.dispute_prepare.as_ref())?;
     if !issues.is_empty() {
         return Ok(Err(format!(
             "⏳ disputeStart blocked until evidence is stable for {last4}: {}",
@@ -734,7 +758,7 @@ pub(super) fn apply_prepare(
         return Ok(());
     }
     if dispute.status == "dispute_preparing" {
-        let issues = readiness_issues(dispute.dispute_prepare.as_ref(), state.timestamp)?;
+        let issues = readiness_issues(state, dispute.dispute_prepare.as_ref())?;
         if !issues.is_empty() {
             status(
                 events,
@@ -818,7 +842,7 @@ pub(super) fn apply_prepare(
             active_dispute: None,
         },
     ));
-    let issues = readiness_issues(prepared.dispute_prepare.as_ref(), state.timestamp)?;
+    let issues = readiness_issues(state, prepared.dispute_prepare.as_ref())?;
     if !issues.is_empty() {
         status(
             events,

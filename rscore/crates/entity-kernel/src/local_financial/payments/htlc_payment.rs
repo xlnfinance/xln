@@ -331,6 +331,7 @@ mod tests {
                 pulls: BTreeMap::new(),
                 swap_offers: BTreeMap::new(),
                 pending_cross_pull_close_ids: Default::default(),
+                queued_order_ids: Default::default(),
                 outstanding_txs: 0,
                 staged: Vec::new(),
                 pull_preflights: Vec::new(),

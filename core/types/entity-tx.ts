@@ -383,7 +383,7 @@ type EntityTxPayload =
   | {
       type: 'orderbookSweepCrossJurisdiction';
       data: {
-        reason?: string;
+        orderId: string;
       };
     }
   | {

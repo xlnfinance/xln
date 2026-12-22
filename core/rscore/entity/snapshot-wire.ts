@@ -212,7 +212,7 @@ const hookKindWire = (hook: ScheduledHook): RscoreWireValue[] => {
     case 'counterparty_board_hanko_refresh_deadline': return [
       7, hook.data.accountId, hook.data.boardEpoch,
     ];
-    case 'cross_j_orderbook_sweep': return [8, hook.data.reason];
+    case 'cross_j_orderbook_sweep': return [8, hook.data.orderId];
   }
 };
 
