@@ -849,6 +849,12 @@ pub(super) fn frame_entity_context_refs(
 ) -> Result<Vec<(String, EntityContextPayloadDigest)>, EntityContextPayloadError> {
     let frame = crate::decode_storage_payload(frame_bytes)
         .map_err(|error| EntityContextPayloadError::RowCodec(error.to_string()))?;
+    decoded_frame_entity_context_refs(&frame)
+}
+
+pub(crate) fn decoded_frame_entity_context_refs(
+    frame: &Value,
+) -> Result<Vec<(String, EntityContextPayloadDigest)>, EntityContextPayloadError> {
     let object = frame
         .as_object()
         .ok_or(EntityContextPayloadError::FrameRefs)?;

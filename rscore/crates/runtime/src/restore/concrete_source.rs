@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::json_read::{InvalidJson, object};
-use serde_json::{Map, Value};
+use crate::json_read::InvalidJson;
+use serde_json::Value;
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
-use crate::storage::native::{ValidatedRuntimeFrame, decode_and_validate_runtime_frame};
+use crate::storage::native::{
+    EntityContextPayloadError, ValidatedRuntimeFrame, decode_and_validate_runtime_frame,
+    decoded_frame_entity_context_refs,
+};
 use crate::{RuntimeMachineGraphError, rebuild_runtime_machine_graph};
 
 /// A materialized checkpoint has two independent row families. Runtime-machine
@@ -64,6 +67,8 @@ pub enum ConcreteRestoreSourceError {
     Graph(#[from] RuntimeMachineGraphError),
     #[error("RRS_RESTORE_SOURCE_FRAME:{0}")]
     Frame(String),
+    #[error(transparent)]
+    ContextRefs(#[from] EntityContextPayloadError),
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteRestoreSourceError {
@@ -83,7 +88,9 @@ impl VerifiedWalFrame {
                 validated.height,
             )));
         }
-        let context_refs = context_refs(object(&frame, "frame")?)?;
+        let context_refs = decoded_frame_entity_context_refs(&frame)?
+            .into_iter()
+            .collect();
         Ok(Self {
             height,
             frame_bytes,
@@ -169,46 +176,6 @@ impl ConcreteWalSource {
     pub fn outputs(&self) -> &[Vec<u8>] {
         &self.outputs
     }
-}
-
-fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteRestoreSourceError> {
-    value
-        .as_str()
-        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
-pub(crate) fn context_refs(
-    frame: &Map<String, Value>,
-) -> Result<BTreeMap<String, [u8; 32]>, ConcreteRestoreSourceError> {
-    let Some(value) = frame.get("entityContextRefs") else {
-        return Ok(BTreeMap::new());
-    };
-    let value = object(value, "entityContextRefs")?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("Map") {
-        return Err(invalid("CONTEXT_REFS_MAP"));
-    }
-    let rows = value
-        .get("value")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("CONTEXT_REFS_ROWS"))?;
-    let mut output = BTreeMap::new();
-    for (index, row) in rows.iter().enumerate() {
-        let row = row
-            .as_array()
-            .filter(|row| row.len() == 2)
-            .ok_or_else(|| invalid(format!("CONTEXT_REF_ROW:{index}")))?;
-        let replica = row[0]
-            .as_str()
-            .filter(|value| !value.is_empty() && *value == value.to_lowercase())
-            .ok_or_else(|| invalid(format!("CONTEXT_REF_REPLICA:{index}")))?
-            .to_owned();
-        let commitment = digest(&row[1], "entityContextRefs.digest")?;
-        if output.insert(replica.clone(), commitment).is_some() {
-            return Err(invalid(format!("CONTEXT_REF_DUPLICATE:{replica}")));
-        }
-    }
-    Ok(output)
 }
 
 /// The restored Runtime envelope of a checkpoint next to its frame, read in one pass.
