@@ -1019,8 +1019,8 @@ pub struct ResidentAccountDisputeView {
     pub swap_offers: Vec<SwapOfferSnapshot>,
     /// Exact `(give, want)` the ClauseEvaluator may execute per offer.
     pub pending_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
-    /// Post-`pendingFrame` candidate state used when a dispute selects or may
-    /// counter with our unACKed proposal (H1 starterCounterArguments + H2 swap exit).
+    /// The Account as our unanswered proposal leaves it: the state of the proof the peer may
+    /// start or answer a dispute with.
     pub post_pending: Option<PostPendingDisputeView>,
 }
 
@@ -1986,7 +1986,7 @@ impl ResidentConsensusEngine {
                     .into_iter()
                     .map(|(height, hash)| {
                         let pending = account
-                            .pending()
+                            .open_proposal()
                             .map(|pending| (&pending.frame, pending.state_hash, false));
                         let current = account
                             .current()
@@ -2345,7 +2345,9 @@ impl ResidentConsensusEngine {
         self.forest.read_selected(root, requests, |_, account, ()| {
             Ok(ProposalHead {
                 current_height: account.current_height(),
-                pending: account.pending().map(|p| (p.frame.height, p.state_hash)),
+                pending: account
+                    .open_proposal()
+                    .map(|p| (p.frame.height, p.state_hash)),
             })
         })
     }
@@ -2361,7 +2363,7 @@ impl ResidentConsensusEngine {
             .forest
             .read_selected(root, vec![(id, ())], |_, account, ()| {
                 Ok(account
-                    .pending()
+                    .open_proposal()
                     .and_then(|_| retained_recovery_input(account)))
             })?;
         Ok(rows.into_iter().next().and_then(|(_, input)| input))

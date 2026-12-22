@@ -9,11 +9,11 @@ use ethabi::{ParamType, Token, ethereum_types::U256};
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
 use std::collections::BTreeMap;
-use xln_rscore_batch::ResidentAccountDisputeView;
+use xln_rscore_batch::{PostPendingDisputeView, ResidentAccountDisputeView};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 /// `J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes`.
-const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
+pub(super) const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_CLAUSE_SECRETS: usize = 64;
 
 type Secret = [u8; 32];
@@ -227,6 +227,29 @@ pub(super) fn own_arguments(
         &dispute.swap_offers,
         &dispute.pending_swap_fills,
         &dispute.payment_hashlocks,
+        proof,
+        counterparty,
+    )
+}
+
+/// The same for the ProofBody that our unanswered proposal signs. Only fills queued behind the
+/// proposal count: the ones inside it are already in that body.
+pub(super) fn arguments_after_own_proposal(
+    state: &EntityStateSlice,
+    owner_is_left: bool,
+    next: &PostPendingDisputeView,
+    counterparty: &str,
+) -> Result<Vec<u8>, EntityKernelError> {
+    let proof = next
+        .proof_body
+        .as_ref()
+        .map_err(|error| invalid(error.to_string()))?;
+    build_own_arguments(
+        state,
+        owner_is_left,
+        &next.swap_offers,
+        &next.mempool_swap_fills,
+        &next.payment_hashlocks,
         proof,
         counterparty,
     )

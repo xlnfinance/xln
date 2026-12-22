@@ -475,15 +475,16 @@ impl AccountConsensus {
             .set_rejected_frame_evidence(reason, frame_hash, frame_hanko)
     }
 
-    fn freeze_for_dispute(&mut self, retain_optional_evidence: bool) -> Result<(), StateError> {
-        let retain_deferred_claims = matches!(
-            self.replica.envelope().field("status"),
-            Some(CanonicalValue::String(status)) if status == "dispute_preparing"
-        );
-        let retain = |tx: &AccountTx| {
-            (retain_deferred_claims && matches!(tx, AccountTx::JEventClaim(_)))
-                || (retain_optional_evidence && is_dispute_evidence_tx(tx))
-        };
+    /// Our unanswered proposal stays through the preparation. The peer may hold our signature for
+    /// it and answer the start with it, so the start still has to bind our arguments to that proof.
+    fn freeze_for_dispute_preparation(&mut self) {
+        self.mempool
+            .retain(|tx| matches!(tx, AccountTx::JEventClaim(_)) || is_dispute_evidence_tx(tx));
+    }
+
+    /// On-chain finality owns the economics from here, so the proposal and every J claim are gone.
+    fn freeze_disputed(&mut self, retain_optional_evidence: bool) -> Result<(), StateError> {
+        let retain = |tx: &AccountTx| retain_optional_evidence && is_dispute_evidence_tx(tx);
         let pending = self
             .pending
             .as_ref()
@@ -512,9 +513,7 @@ impl AccountConsensus {
         let j_nonce = self.replica.state().j_nonce().max(finality.j_nonce);
         self.replica.state_mut().set_j_nonce(j_nonce);
         self.set_entity_dispute_lifecycle("disputed", None, Some(finality.active_dispute))?;
-        // On-chain DisputeStarted keeps optional transformer evidence, but J
-        // claims are no longer deferred once the status is terminal.
-        self.freeze_for_dispute(true)
+        self.freeze_disputed(true)
     }
 
     pub fn apply_entity_dispute_finality(
@@ -546,7 +545,7 @@ impl AccountConsensus {
         self.counterparty_dispute_hash = None;
         self.counterparty_dispute_hanko_digest = None;
         self.set_entity_dispute_lifecycle("disputed", None, None)?;
-        self.freeze_for_dispute(false)?;
+        self.freeze_disputed(false)?;
         Ok(AccountDisputeFinalityResult {
             had_active_dispute,
             had_settlement_workspace,
@@ -609,6 +608,14 @@ impl AccountConsensus {
 
     pub const fn pending(&self) -> Option<&PendingFrame> {
         self.pending.as_ref()
+    }
+
+    /// Our proposal that the peer can still answer. A frozen Account keeps its last proposal only
+    /// as evidence: it is never sent again, and nobody waits for its ACK.
+    pub fn open_proposal(&self) -> Option<&PendingFrame> {
+        self.pending
+            .as_ref()
+            .filter(|_| self.accepts_external_input())
     }
 
     /// Move the already-verified proposal into the ACK commit. Callers must
@@ -1205,12 +1212,12 @@ impl AccountConsensus {
             return Ok(());
         }
         match status {
-            // prepareDispute installs the preparation shell before it freezes,
-            // so deferred J claims and optional transformer evidence survive.
-            "dispute_preparing" => self.freeze_for_dispute(true),
-            // A zero-cooldown prepare can proceed directly to local start. TS
-            // freezes that terminal transition with no retained queue rows.
-            "disputed" => self.freeze_for_dispute(false),
+            "dispute_preparing" => {
+                self.freeze_for_dispute_preparation();
+                Ok(())
+            }
+            // The start has already bound every argument it needs.
+            "disputed" => self.freeze_disputed(false),
             "active" => Ok(()),
             _ => unreachable!("validated dispute lifecycle status"),
         }
@@ -1814,6 +1821,10 @@ fn replay_pending(
     )
     .with_settlement(settlement);
     let proposer = replica.owner_side();
+    // We signed the proposal while the Account was active. A dispute preparation came later and
+    // closes only new work.
+    let mut active = replica.clone();
+    active.forget_envelope_field("status");
     let WindowExecution {
         mut candidate,
         applied,
@@ -1821,7 +1832,7 @@ fn replay_pending(
         consensus_effects,
         ..
     } = execute_window(
-        replica,
+        &active,
         proposer,
         pending.frame.txs.clone(),
         &[],

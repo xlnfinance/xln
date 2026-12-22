@@ -11,6 +11,7 @@ import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { planCrossJurisdictionTargetRecovery } from '../../../entity/tx/j-events-htlc';
 import { handlePrepareDispute } from '../../../entity/tx/handlers/dispute/index';
+import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import {
   addReplica,
   addr,
@@ -230,7 +231,7 @@ describe('cross-jurisdiction target dispute route selection', () => {
     );
   });
 
-  test('atomic empty target recovery returns active and restores the pending J claim', async () => {
+  test('atomic empty target recovery returns active and still waits for the answer to its frame', async () => {
     const fixture = makeTargetDisputeRouteSelectionFixture('cross-target-dispute-empty-recovery');
     const route = fixture.buildRoute('empty-recovery');
     fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
@@ -269,6 +270,8 @@ describe('cross-jurisdiction target dispute route selection', () => {
       proposal: { frame: structuredClone(account.pendingFrame) },
     };
 
+    const waiting = structuredClone(account.pendingAccountInput);
+
     const result = await handlePrepareDispute(
       fixture.state,
       {
@@ -284,8 +287,9 @@ describe('cross-jurisdiction target dispute route selection', () => {
 
     expect(returned.status).toBe('active');
     expect(returned.disputePrepare).toBeUndefined();
-    expect(returned.pendingFrame).toBeUndefined();
-    expect(returned.mempool.map(tx => tx.type)).toEqual(['j_event_claim']);
+    expect(openAccountProposal(returned)).toEqual(waiting);
+    expect(returned.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['j_event_claim']);
+    expect(returned.mempool).toEqual([]);
   });
 
   test('ignores a route bound to another target hub', () => {

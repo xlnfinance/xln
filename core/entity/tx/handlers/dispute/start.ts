@@ -34,9 +34,9 @@ import {
 
 type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
 
-const applyStartEvidenceBoundary = <T>(operation: () => T): T => {
+const applyStartEvidenceBoundary = async <T>(operation: () => T | Promise<T>): Promise<T> => {
   try {
-    return operation();
+    return await operation();
   } catch (error) {
     if (error instanceof FailureDispositionError) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -184,7 +184,7 @@ export const handleDisputeStart = async (
   const account = admitDisputeStart(newState, counterpartyId);
   if (!account) return { newState, outputs };
   applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, { type: 'adoptPostSettlementProof' });
-  const proof = applyStartEvidenceBoundary(
+  const proof = await applyStartEvidenceBoundary(
     () => loadStartProof(entityState, newState, account, counterpartyId, env.state),
   );
   if (!proof) return { newState, outputs };
@@ -195,15 +195,15 @@ export const handleDisputeStart = async (
       requireAccountClauseEvaluatorAddress(env.state, account.state),
     );
   }
-  const nonce = applyStartEvidenceBoundary(
+  const nonce = await applyStartEvidenceBoundary(
     () => resolveStartNonce(newState, account, counterpartyId, proof.proofBodyHash),
   );
   if (!nonce) return { newState, outputs };
-  const argumentsPair = applyStartEvidenceBoundary(() => buildStarterArguments(
+  const argumentsPair = await applyStartEvidenceBoundary(() => buildStarterArguments(
       newState,
       account,
       counterpartyId,
-      proof.proofBodyHash,
+      { ...proof, ...nonce },
       entityTx.data.starterInitialArguments,
       env,
     ),

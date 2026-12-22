@@ -5,7 +5,8 @@ import { applyAccountInput } from '../../../account/consensus/index';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { prependUniqueMempoolTxs } from '../../../account/consensus/helpers';
 import {
-  freezeAccountForDispute,
+  freezeAccountForDisputePreparation,
+  freezeDisputedAccount,
   isDisputeStartedByLeft,
 } from '../../../account/consensus/dispute/policy';
 import { LIMITS } from '../../../config/constants';
@@ -121,14 +122,14 @@ describe('account mempool multiplicity', () => {
       structuredClone(PAYMENT),
     ];
 
-    freezeAccountForDispute(account, true);
+    freezeDisputedAccount(account, true);
 
     expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool.map(tx => tx.type)).toEqual(['swap_resolve', 'cross_pull_close']);
     expect(account.mempool[0]).toEqual(fill);
   });
 
-  test('defers a pending J claim through preparation and drops it after permanent close', () => {
+  test('keeps the unanswered proposal through preparation and drops it after permanent close', () => {
     const claim: AccountTx = {
       type: 'j_event_claim',
       data: {
@@ -140,14 +141,18 @@ describe('account mempool multiplicity', () => {
     const account = accountWithPending(claim);
     account.status = 'dispute_preparing';
 
-    freezeAccountForDispute(account, false);
+    account.mempool = [structuredClone(PAYMENT), structuredClone(claim)];
+    const proposed = structuredClone(account.pendingFrame);
 
-    expect(account.pendingFrame).toBeUndefined();
+    freezeAccountForDisputePreparation(account);
+
+    expect(account.pendingFrame).toEqual(proposed);
     expect(account.mempool).toEqual([claim]);
 
     account.status = 'disputed';
-    freezeAccountForDispute(account, false);
+    freezeDisputedAccount(account, false);
 
+    expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool).toEqual([]);
   });
 

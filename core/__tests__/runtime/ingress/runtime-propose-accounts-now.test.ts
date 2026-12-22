@@ -176,6 +176,14 @@ describe('runtime proposeAccountsNow', () => {
     const clean = fixture('propose-accounts-now-clean');
     withPendingAccount(clean.state, PEER, false);
     expect(createProposeAccountsNowInputs(clean.env, PEER_RUNTIME)).toEqual([]);
+
+    // A frozen Account keeps its proposal only as evidence for the dispute start.
+    const frozen = fixture('propose-accounts-now-frozen');
+    if (!(frozen.state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_PERSISTENT');
+    frozen.state.accounts = frozen.state.accounts.updated(PEER, {
+      ...frozen.state.accounts.get(PEER)!, status: 'dispute_preparing',
+    });
+    expect(createProposeAccountsNowInputs(frozen.env, PEER_RUNTIME)).toEqual([]);
   });
 
   test('creates a recovery marker when pendingAccountInput is absent but current lastOutboundAckFrame exists (#930)', () => {

@@ -39,7 +39,7 @@ const COUNTERPARTY = entity('22');
 const SIGNER = `0x${'44'.repeat(20)}`;
 const JURISDICTION = makeJurisdiction('worker-freeze-evidence', 31_337, '55', '66');
 
-/** Dropped by `freezeAccountForDispute` under either retention policy. */
+/** Dropped by the freeze of either status. */
 const QUEUED_AFTER_FREEZE: AccountTx = {
   type: 'set_credit_limit',
   data: { tokenId: 1, amount: 5n },

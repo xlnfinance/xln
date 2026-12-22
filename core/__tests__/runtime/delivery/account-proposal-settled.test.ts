@@ -98,6 +98,27 @@ describe('account proposal outbox settlement', () => {
     expect(pruneSettledOutputs(env, [output])).toEqual([]);
   });
 
+  test('drops the proposal of an Account that froze for a dispute', () => {
+    const live = makeAccount(FROM, TO);
+    live.currentHeight = 11;
+    live.currentFrame = accountFrame(11, `0x${'11'.repeat(32)}`);
+    const frame = accountFrame(12, `0x${'12'.repeat(32)}`);
+    const input = {
+      kind: 'ack_frame' as const,
+      fromEntityId: FROM,
+      toEntityId: TO,
+      domain: { ...live.state.domain },
+      disputeConfig: { ...live.state.disputeConfig },
+      proposal: { frame, frameHanko: `0x${'bb'.repeat(65)}` },
+    };
+    live.pendingFrame = frame;
+    live.pendingAccountInput = input;
+    const output = routedAccountInput(live, input);
+
+    expect(pruneSettledOutputs(withAccount(live), [output])).toEqual([output]);
+    expect(pruneSettledOutputs(withAccount({ ...live, status: 'dispute_preparing' }), [output])).toEqual([]);
+  });
+
   test('fails loudly instead of pruning a proposal whose source Account vanished', () => {
     const live = makeAccount(FROM, TO);
     const proposal = accountFrame(12, `0x${'12'.repeat(32)}`);

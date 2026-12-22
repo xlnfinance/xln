@@ -14,6 +14,7 @@ import {
   assertProposeAccountsNowMatchesState,
   type ProposeAccountsNowTx,
 } from '../../../consensus/account/propose-accounts-now-validation';
+import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { cloneIsolatedAccountInput } from '../../../../protocol/state/account-input-clone';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import type { EntityAccountInputWork } from '../../../consensus/account/canonical-worklist';
@@ -28,7 +29,8 @@ type ProposeAccountsNowResult = Readonly<{
 
 const retainedAccountRecoveryInput = (account?: AccountReplica): AccountInput | undefined => {
   if (!account) return undefined;
-  if (account.pendingAccountInput) return account.pendingAccountInput;
+  const proposal = openAccountProposal(account);
+  if (proposal) return proposal;
   const lastAck = account.lastOutboundAckFrame;
   if (lastAck && account.currentHeight > 0 && Number(lastAck.height) === Number(account.currentHeight)) {
     return lastAck.response;

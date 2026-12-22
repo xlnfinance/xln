@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use ethabi::ethereum_types::U256;
+use sha3::{Digest, Keccak256};
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, encode_hex_prefixed as hex};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -12,7 +13,9 @@ use crate::j_batch::{
 use crate::swapbook::SameJOutputDelta;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
 
-use super::dispute_arguments::{own_arguments, sanitized};
+use super::dispute_arguments::{
+    MAX_ARGUMENT_BYTES, arguments_after_own_proposal, own_arguments, sanitized,
+};
 use super::types::{
     AccountEnvelopeMutation, DisputeStartEntityTx, LocalAccountFinancialView,
     PrepareDisputeEntityTx,
@@ -214,10 +217,14 @@ fn committed_body(
     dispute: &ResidentAccountDisputeView,
     kind: &'static str,
 ) -> Result<(ProofBody, [u8; 32]), EntityKernelError> {
-    let body = dispute
-        .proof_body
-        .clone()
-        .map_err(|error| invalid(kind, error))?;
+    hashed_body(&dispute.proof_body, kind)
+}
+
+fn hashed_body(
+    body: &Result<xln_rscore_engine::DisputeProofBody, String>,
+    kind: &'static str,
+) -> Result<(ProofBody, [u8; 32]), EntityKernelError> {
+    let body = body.clone().map_err(|error| invalid(kind, error))?;
     let body = proof_body_from_engine(body).map_err(|error| invalid(kind, error.to_string()))?;
     let hash = proof_body_hash(&body).map_err(|error| invalid(kind, error.to_string()))?;
     Ok((body, hash))
@@ -425,6 +432,59 @@ fn start_hanko_is_valid(
     .is_ok())
 }
 
+/// Our arguments for the strongest proof we signed above the peer's, and the commitment that names
+/// that proof: our refusal of its frame, or our unanswered proposal. The peer may answer our start
+/// with it, and without the commitment the chain takes no arguments of ours. The chain takes one
+/// commitment, so of two such proofs only the stronger is covered. TS `buildCounterEvidence`.
+fn counter_evidence(
+    state: &EntityStateSlice,
+    dispute: &ResidentAccountDisputeView,
+    counterparty: &str,
+    initial_rank: (u64, bool),
+    initial_hash: &[u8; 32],
+    initial_arguments: &[u8],
+) -> Result<(Vec<u8>, [u8; 32]), EntityKernelError> {
+    const KIND: &str = "disputeStart";
+    const NONE: (Vec<u8>, [u8; 32]) = (Vec::new(), ZERO_WORD);
+    let proposal = dispute.pending_dispute.as_ref().map(|draft| (draft, true));
+    let refusal = dispute.local_dispute.as_ref().map(|draft| (draft, false));
+    // `max_by_key` keeps the last of two equal proofs, and TS keeps the proposal.
+    let Some((draft, proposed)) = [refusal, proposal]
+        .into_iter()
+        .flatten()
+        .filter(|(draft, _)| (draft.nonce, draft.proposer_is_left) > initial_rank)
+        .max_by_key(|(draft, _)| (draft.nonce, draft.proposer_is_left))
+    else {
+        return Ok(NONE);
+    };
+    let arguments = if proposed {
+        let Some(next) = dispute.post_pending.as_ref() else {
+            return Ok(NONE);
+        };
+        // Chain finality may have moved this Account after we signed. The start still goes out.
+        if hashed_body(&next.proof_body, KIND)?.1 != draft.proof_body_hash {
+            return Ok(NONE);
+        }
+        arguments_after_own_proposal(state, dispute.owner_is_left, next, counterparty)?
+    } else if draft.proof_body_hash == *initial_hash {
+        // A refusal signs the committed state again, so the initial arguments fit it.
+        initial_arguments.to_vec()
+    } else {
+        return Ok(NONE);
+    };
+    // Optional evidence must never stop a dispute: what does not fit beside the initial arguments
+    // is left out (TS `sanitizeOptionalDisputeStarterArgumentPair`).
+    if arguments.is_empty() || initial_arguments.len() + arguments.len() > MAX_ARGUMENT_BYTES {
+        return Ok(NONE);
+    }
+    let commitment = Keccak256::digest(ethabi::encode(&[
+        ethabi::Token::Uint(draft.nonce.into()),
+        ethabi::Token::Bool(draft.proposer_is_left),
+        ethabi::Token::FixedBytes(draft.proof_body_hash.to_vec()),
+    ]));
+    Ok((arguments, commitment.into()))
+}
+
 /// TS `handleDisputeStart`. The preparation paths call it with the view that
 /// their own change of the Account gives.
 pub(super) fn start(
@@ -508,10 +568,14 @@ pub(super) fn start(
         Some(value) => sanitized(bytes(value, KIND, "STARTER_ARGUMENTS").unwrap_or_default()),
         None => own_arguments(state, dispute, counterparty)?,
     };
-    // disputeStart signs only committed Account state; never bind an unACKed
-    // pendingFrame candidate (would diverge from TS start-evidence.ts and break
-    // RJEA purity).
-    let (starter_counter_arguments, starter_counter_proof_commitment) = (Vec::new(), ZERO_WORD);
+    let (starter_counter_arguments, starter_counter_proof_commitment) = counter_evidence(
+        state,
+        dispute,
+        counterparty,
+        (stored.nonce, stored.proposer_is_left),
+        &body_hash,
+        &starter_initial_arguments,
+    )?;
     let proof = InitialDisputeProof {
         counterentity: entity_word(counterparty, KIND)?,
         nonce: U256::from(stored.nonce),

@@ -23,6 +23,7 @@ import {
   stageExternalEntityInput,
   type StagedEntityInput,
 } from './entity-input-staging.ts';
+import { openAccountProposal } from '../../account/consensus/dispute/policy';
 import { isolatedTargetPull, isTargetRepayment } from '../../account/consensus/dispute/deadline-policy';
 import { collectRuntimeEntityContext, describeEntityInputCommitShape } from './entity-context-collection';
 import { safeStringify } from '../../protocol/serialization';
@@ -102,8 +103,9 @@ const stagedAtomicLegCommitted = (staged: StagedEntityInput): boolean => {
 /** Our own frame holds the height of this leg. Both sides proposed at once: no fault, the peer sends the pair again. */
 const stagedAtomicLegContested = ({ input, result }: StagedEntityInput): boolean => {
   const expected = expectedAtomicAccountFrame(input);
-  return expected !== null
-    && result.nextReplica.state.accounts.get(expected.counterpartyEntityId)?.pendingFrame?.height === expected.height;
+  if (!expected) return false;
+  const account = result.nextReplica.state.accounts.get(expected.counterpartyEntityId);
+  return account !== undefined && openAccountProposal(account)?.proposal.frame.height === expected.height;
 };
 
 /**

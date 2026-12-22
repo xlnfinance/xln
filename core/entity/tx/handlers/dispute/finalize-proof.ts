@@ -14,6 +14,7 @@ import {
   createDisputeProofHashWithNonce,
   hashProofBodyStruct,
 } from '../../../../protocol/dispute/proof-builder';
+import { counterProofCommitment } from '../../../../protocol/dispute/dispute-hash';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 import {
   buildDisputeArgumentsForCurrentState,
@@ -234,10 +235,7 @@ export const buildFinalProofPayload = (
       );
   reportOptionalArgumentWarnings(env, counterpartyId, builtArguments.warnings);
   const selectedCounterCommitment = selection.shouldUseCounterProof
-    ? ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
-        ['uint256', 'bool', 'bytes32'],
-        [selection.finalNonce, selection.proposerIsLeft, selection.finalProofbodyHash],
-      ))
+    ? counterProofCommitment(selection.finalNonce, selection.proposerIsLeft, selection.finalProofbodyHash)
     : ethers.ZeroHash;
   // Contract parity: the starter precommits positional evidence for one exact
   // newer branch. Another valid newer bilateral proof still wins, but receives

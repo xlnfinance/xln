@@ -673,7 +673,9 @@ describe('audit fail-fast regressions', () => {
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('htlcAwaitingSecret'))).toBe(false);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
-    expect(nextAccount.pendingFrame).toBeUndefined();
+    // Still preparing: the peer may hold our signature for this frame, so the later start needs it.
+    expect(nextAccount.status).toBe('dispute_preparing');
+    expect(nextAccount.pendingFrame?.height).toBe(1);
     expect(nextAccount.mempool).toEqual([]);
   });
 

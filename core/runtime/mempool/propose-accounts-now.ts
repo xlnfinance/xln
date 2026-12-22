@@ -18,6 +18,7 @@ import {
 } from '../../entity/consensus/account/propose-accounts-now-validation';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import { pendingCrossJSiblingLeg } from '../../entity/transition/cross-j-proposer-materialization';
+import { openAccountProposal } from '../../account/consensus/dispute/policy';
 import { accountInputProposal } from '../../account/consensus/flush';
 import { compareStableText } from '../../protocol/serialization';
 import { createStructuredLogger, shortId } from '../../support/logger';
@@ -98,7 +99,7 @@ export const createProposeAccountsNowInputs = (
       .filter(([accountId, account]) => {
         const id = accountId.trim().toLowerCase();
         if (!peerEntityIds.has(id) || covered?.has(id)) return false;
-        if (account.pendingAccountInput !== undefined) return true;
+        if (openAccountProposal(account)) return true;
         const lastAck = account.lastOutboundAckFrame;
         return Boolean(
           lastAck &&

@@ -1009,38 +1009,116 @@ fn a_payment_that_may_still_be_revealed_holds_the_dispute_open() {
     }
 }
 
+/// `Court._counterProofCommitment`.
+fn commitment(nonce: u64, proposer_is_left: bool, body_hash: [u8; 32]) -> [u8; 32] {
+    Keccak256::digest(ethabi::encode(&[
+        Token::Uint(nonce.into()),
+        Token::Bool(proposer_is_left),
+        Token::FixedBytes(body_hash.to_vec()),
+    ]))
+    .into()
+}
+
+/// The same bytes as `counterProofCommitment` in `dispute-starter-queued-fill.test.ts`.
 #[test]
-fn start_ignores_uncommitted_pending_frame_and_matches_ts_purity() {
-    let mut plain = Case::new(1_000)
-        .with_known_payment()
-        .peer_signed(1, false)
-        .preparing(ready());
-    let mut with_pending = Case::new(1_000)
-        .with_known_payment()
-        .peer_signed(1, false)
-        .preparing(ready());
-    with_pending.view.pending_dispute = Some(xln_rscore_engine::DisputeDraft {
+fn the_commitment_names_the_newer_proof_with_the_bytes_that_typescript_uses() {
+    assert_eq!(
+        hex(&commitment(8, true, [0x5a; 32])),
+        "0x195bf090dfde5fc204584c1e7aa364c2df8a6c300fa58913ae4b8a3e7bca1cfd"
+    );
+}
+
+/// The peer may answer our start with a proof that only we signed: our unanswered proposal, or our
+/// refusal of its frame. The start names the strongest one and brings our arguments for it.
+#[test]
+fn start_binds_our_arguments_to_our_strongest_newer_proof() {
+    let start = |proposal: Option<(u64, bool)>, refusal: Option<(u64, bool)>, rebuilt: bool| {
+        let mut case = Case::new(1_000)
+            .with_known_payment()
+            .peer_signed(7, false)
+            .preparing(ready());
+        let signed = |(nonce, proposer_is_left), proof_body_hash| xln_rscore_engine::DisputeDraft {
+            hanko: None,
+            hash: [0x88; 32],
+            nonce,
+            proposer_is_left,
+            proof_body_hash,
+        };
+        let mut next = case.view.proof_body.clone();
+        next.as_mut().unwrap().offdeltas = vec![1.into()];
+        let next_hash = hashed_body(&next, "test").expect("next body").1;
+        let committed = case.body_hash();
+        case.view.local_dispute = refusal.map(|rank| signed(rank, committed));
+        case.view.pending_dispute = proposal.map(|rank| signed(rank, next_hash));
+        case.view.post_pending = proposal.map(|_| xln_rscore_batch::PostPendingDisputeView {
+            proof_body: if rebuilt {
+                next
+            } else {
+                case.view.proof_body.clone()
+            },
+            payment_hashlocks: case.view.payment_hashlocks.clone(),
+            swap_offers: Vec::new(),
+            mempool_swap_fills: BTreeMap::new(),
+        });
+        case.start().expect("start");
+        let proof = case.batch().dispute_starts.remove(0);
+        assert!(!proof.starter_initial_arguments.is_empty());
+        let bound = proof.starter_counter_proof_commitment;
+        let expected = if bound == ZERO_WORD {
+            Vec::new()
+        } else {
+            proof.starter_initial_arguments
+        };
+        assert_eq!(proof.starter_counter_arguments, expected);
+        (bound, committed, next_hash)
+    };
+    let (bound, _, next) = start(Some((8, true)), None, true);
+    assert_eq!(bound, commitment(8, true, next));
+    let (bound, committed, _) = start(None, Some((9, true)), true);
+    assert_eq!(bound, commitment(9, true, committed));
+    // Both exist after we refused a frame of the peer while ours was unanswered.
+    let (bound, committed, _) = start(Some((8, true)), Some((9, true)), true);
+    assert_eq!(bound, commitment(9, true, committed));
+    // Our own proof slot may already repeat the proposal. The arguments still follow the proposal.
+    let (bound, _, next) = start(Some((8, true)), Some((8, true)), true);
+    assert_eq!(bound, commitment(8, true, next));
+    // At one nonce the left proposer wins, as in the court.
+    let (bound, _, next) = start(Some((7, true)), None, true);
+    assert_eq!(bound, commitment(7, true, next));
+    // Neither outranks the peer's proof, or the proposal cannot be rebuilt.
+    assert_eq!(start(Some((7, false)), Some((6, true)), true).0, ZERO_WORD);
+    assert_eq!(start(Some((8, true)), None, false).0, ZERO_WORD);
+}
+
+/// Both argument sets share one contract limit. The initial ones stay.
+#[test]
+fn counter_arguments_that_do_not_fit_are_left_out() {
+    let mut case = Case::new(1_000).with_known_payment().peer_signed(7, false);
+    case.view.local_dispute = Some(xln_rscore_engine::DisputeDraft {
         hanko: None,
         hash: [0x88; 32],
-        nonce: 2,
+        nonce: 8,
         proposer_is_left: true,
-        proof_body_hash: [0x99; 32],
+        proof_body_hash: case.body_hash(),
     });
-    with_pending.view.post_pending = Some(xln_rscore_batch::PostPendingDisputeView {
-        proof_body: with_pending.view.proof_body.clone(),
-        payment_hashlocks: vec![hex(&[0xaa; 32])],
-        swap_offers: Vec::new(),
-        mempool_swap_fills: BTreeMap::new(),
-    });
-    plain.start().expect("plain start");
-    with_pending.start().expect("start with pending frame");
-    let a = &plain.batch().dispute_starts[0];
-    let b = &with_pending.batch().dispute_starts[0];
-    assert!(a.starter_counter_arguments.is_empty());
-    assert_eq!(a.starter_counter_proof_commitment, ZERO_WORD);
-    assert_eq!(b.starter_counter_arguments, a.starter_counter_arguments);
+    let hash = case.body_hash();
+    let evidence = |bytes: usize| {
+        counter_evidence(
+            &case.state,
+            &case.view,
+            PEER,
+            (7, false),
+            &hash,
+            &vec![1; bytes],
+        )
+        .expect("counter evidence")
+    };
     assert_eq!(
-        b.starter_counter_proof_commitment,
-        a.starter_counter_proof_commitment
+        evidence(MAX_ARGUMENT_BYTES / 2).1,
+        commitment(8, true, hash)
+    );
+    assert_eq!(
+        evidence(MAX_ARGUMENT_BYTES / 2 + 1),
+        (Vec::new(), ZERO_WORD)
     );
 }

@@ -14,6 +14,16 @@ export const disputeArgumentCommitment = (
   [value, startedByLeft, disputeStartTimestamp],
 ));
 
+/** `Court._counterProofCommitment`: the one newer proof that the starter's counter arguments fit. */
+export const counterProofCommitment = (
+  nonce: number,
+  proposerIsLeft: boolean,
+  proofBodyHash: string,
+): string => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
+  ['uint256', 'bool', 'bytes32'],
+  [nonce, proposerIsLeft, proofBodyHash],
+));
+
 export const encodeDisputeHash = (
   initialNonce: number,
   startedByLeft: boolean,

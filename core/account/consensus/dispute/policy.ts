@@ -37,36 +37,46 @@ export const acceptsExternalAccountInput = (
   account: Pick<AccountReplica, 'status'>,
 ): boolean => (account.status ?? 'active') === 'active';
 
-export const freezeAccountForDispute = (
+/**
+ * Our proposal that the peer can still answer. A frozen Account keeps its last proposal only as
+ * evidence: it is never sent again, and nobody waits for its ACK.
+ */
+export const openAccountProposal = (
+  account: Pick<AccountReplica, 'status' | 'pendingAccountInput'>,
+): AccountReplica['pendingAccountInput'] =>
+  acceptsExternalAccountInput(account) ? account.pendingAccountInput : undefined;
+
+/**
+ * Our unanswered proposal stays through the preparation. The peer may hold our signature for it and
+ * answer the start with it, so the start still has to bind our arguments to that exact proof.
+ */
+export const freezeAccountForDisputePreparation = (account: AccountReplica): void => {
+  account.mempool = account.mempool.filter(tx => isAccountControlTx(tx.type) || isDisputeEvidenceAccountTx(tx));
+  disputePolicyLog.info('prepare', {
+    leftEntity: account.state.leftEntity,
+    rightEntity: account.state.rightEntity,
+    pendingHeight: account.pendingFrame?.height ?? null,
+    retainedMempool: account.mempool.map(tx => tx.type),
+  });
+};
+
+/** On-chain finality owns the economics from here, so the proposal and every J claim are gone. */
+export const freezeDisputedAccount = (
   account: AccountReplica,
   retainOptionalEvidence: boolean,
 ): void => {
-  const retainDeferredClaims = account.status === 'dispute_preparing';
-  const pendingRetained = (account.pendingFrame?.accountTxs ?? []).filter((tx) => (
-    (retainDeferredClaims && isAccountControlTx(tx.type)) ||
-    (retainOptionalEvidence && isDisputeEvidenceAccountTx(tx))
-  ));
-  account.mempool = (account.mempool || []).filter((tx) => (
-    (retainDeferredClaims && isAccountControlTx(tx.type)) ||
-    (retainOptionalEvidence && isDisputeEvidenceAccountTx(tx))
-  ));
+  const retained = (txs: readonly AccountTx[] | undefined): AccountTx[] =>
+    retainOptionalEvidence ? (txs ?? []).filter(isDisputeEvidenceAccountTx) : [];
+  account.mempool = retained(account.mempool);
   // A locally proposed frame is not mutually signed state, but a unilateral
-  // resolve inside it is still valid transformer evidence. A J claim is also
-  // restored only while preparation can return to active; after the Account is
-  // permanently disputed, on-chain finality owns the economics and retaining
-  // an unprocessable claim would prevent Runtime quiescence.
-  prependUniqueMempoolTxs(account, pendingRetained);
+  // resolve inside it is still valid transformer evidence.
+  prependUniqueMempoolTxs(account, retained(account.pendingFrame?.accountTxs));
   disputePolicyLog.info('freeze', {
     leftEntity: account.state.leftEntity,
     rightEntity: account.state.rightEntity,
-    status: account.status,
     retainOptionalEvidence,
-    retainDeferredClaims,
-    restoredPendingEvidence: pendingRetained.map(tx => tx.type),
     retainedMempool: account.mempool.map(tx => tx.type),
   });
-  // The candidate is not mutually committed state. Dispute always starts from
-  // the last signed ProofBody; late proposal/ACK traffic is rejected at ingress.
   delete account.pendingFrame;
   delete account.pendingAccountInput;
   account.rollbackCount = 0;

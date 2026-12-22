@@ -3,7 +3,7 @@ import {
   applyAccountDisputeStarted,
   type AccountDisputeFinalityResult,
 } from '../settlement/j-finality';
-import { freezeAccountForDispute } from '../consensus/dispute/policy';
+import { freezeAccountForDisputePreparation, freezeDisputedAccount } from '../consensus/dispute/policy';
 import { adoptPostSettlementProof } from '../tx/handlers/j-events/finality';
 import { requirePersistentAccountStateMap } from '../state/persistent-state-map';
 import type {
@@ -131,8 +131,8 @@ export const applyAccountEnvelopeUpdate = (
     if (update.activeDispute === undefined) delete account.activeDispute;
     else account.activeDispute = cloneActiveDispute(update.activeDispute);
     if (previousStatus !== update.status) {
-      if (update.status === 'dispute_preparing') freezeAccountForDispute(account, true);
-      else if (update.status === 'disputed') freezeAccountForDispute(account, false);
+      if (update.status === 'dispute_preparing') freezeAccountForDisputePreparation(account);
+      else if (update.status === 'disputed') freezeDisputedAccount(account, false);
     }
     return undefined;
   }

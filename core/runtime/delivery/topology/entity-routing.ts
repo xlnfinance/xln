@@ -16,6 +16,7 @@ import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../entity/command';
 import { senderAccountForOutput } from '../identity';
 import { validateDeliverableEntityInput } from './routing-validation';
+import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
 import { getTokenDecimalsOrNull } from '../../../account/utils';
@@ -633,8 +634,9 @@ const buildCrossJAckFrameCandidate = (
     frame !== undefined &&
     frame.height === ack.height &&
     String(frame.stateHash || '').toLowerCase() === String(ack.frameHash || '').toLowerCase();
-  const frame = direction === 'inbound' && frameMatchesAck(account.pendingFrame)
-    ? account.pendingFrame
+  const proposed = direction === 'inbound' ? openAccountProposal(account)?.proposal.frame : undefined;
+  const frame = frameMatchesAck(proposed)
+    ? proposed
     : frameMatchesAck(account.currentFrame)
       ? account.currentFrame
       : null;

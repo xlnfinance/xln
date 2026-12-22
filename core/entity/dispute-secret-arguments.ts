@@ -149,6 +149,26 @@ export const capturePreFreezeSwapFills = (
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
 };
 
+/** The Account as our unanswered proposal leaves it: the state of the proof that proposal carries. */
+export const accountAfterOwnProposal = async (account: AccountReplica): Promise<AccountReplica | undefined> => {
+  const pendingFrame = account.pendingFrame;
+  const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
+  if (!pendingFrame || !pendingDispute || pendingFrame.jHeight === undefined) return undefined;
+  const candidate = forkAccountReplicaShell(account);
+  delete candidate.pendingFrame;
+  delete candidate.pendingAccountInput;
+  // We signed the proposal while the Account was active. The freeze came later and closes only new work.
+  candidate.status = 'active';
+  candidate.mempool = [...account.mempool];
+  for (const tx of pendingFrame.accountTxs) {
+    const applied = await applyAccountTxToMutableReplica(
+      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false,
+    );
+    if (!applied.ok) return undefined;
+  }
+  return candidate;
+};
+
 /**
  * When the counterparty started a dispute with our own unACKed `pendingFrame`,
  * evaluate queued `account.mempool` `swap_resolve` fills against the post-pending
@@ -162,28 +182,8 @@ export const captureDisputeStartedPreFreezeSwapFills = async (
   if (!ownPendingSelected) {
     return capturePreFreezeSwapFills(account, callerIsLeft, false);
   }
-  const pendingFrame = account.pendingFrame;
-  const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
-  if (!pendingFrame || !pendingDispute || pendingFrame.jHeight === undefined) {
-    return [];
-  }
-  const candidate = forkAccountReplicaShell(account);
-  delete candidate.pendingFrame;
-  delete candidate.pendingAccountInput;
-  candidate.mempool = [...(account.mempool ?? [])];
-  for (const tx of pendingFrame.accountTxs) {
-    const applied = await applyAccountTxToMutableReplica(
-      candidate,
-      tx,
-      pendingDispute.proposerIsLeft,
-      pendingFrame.timestamp,
-      pendingFrame.jHeight,
-      false,
-    );
-    if (!applied.ok) {
-      return [];
-    }
-  }
+  const candidate = await accountAfterOwnProposal(account);
+  if (!candidate) return [];
   return capturePreFreezeSwapFills(candidate, callerIsLeft, false);
 };
 

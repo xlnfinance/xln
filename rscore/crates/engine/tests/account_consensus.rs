@@ -1442,7 +1442,9 @@ fn dispute_preparation_discards_pending_and_retains_only_canonical_deferred_work
         )
         .expect("prepare dispute");
 
-    assert!(left.account.pending().is_none());
+    // The peer may answer our start with this proposal, so it stays as evidence only.
+    assert!(left.account.pending().is_some());
+    assert!(left.account.open_proposal().is_none());
     assert!(!left.account.accepts_external_input());
     assert_eq!(
         left.account

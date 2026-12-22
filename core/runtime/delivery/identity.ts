@@ -6,6 +6,7 @@ import { txFingerprint } from '../../protocol/state/tx-multiset';
 import { safeStringify } from '../../protocol/serialization';
 import { hashEntityLeaderVoteBody } from '../../entity/consensus/leader';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
+import { openAccountProposal } from '../../account/consensus/dispute/policy';
 import { accountInputAck, accountInputProposal } from '../../account/consensus/flush';
 
 export const carriesEntityCommitNotification = (output: RoutedEntityInput): boolean =>
@@ -145,7 +146,7 @@ export const accountProposalSettledBySender = (env: RuntimeReplica, output: Rout
       );
     }
     if (accountInputAck(accountInput)) return account.currentHeight >= proposal.frame.height;
-    const pending = account.pendingFrame;
+    const pending = openAccountProposal(account)?.proposal.frame;
     return !(
       pending?.height === proposal.frame.height &&
       pending.stateHash.toLowerCase() === proposal.frame.stateHash.toLowerCase()

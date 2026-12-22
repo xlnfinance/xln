@@ -1354,7 +1354,7 @@ fn prepared_account_ignores_a_signed_peer_frame_before_replay_or_commit() {
         })
         .expect("freeze payer account");
     let frozen_account = &frozen.post_accounts[0];
-    assert!(frozen_account.consensus.pending.is_none());
+    assert!(frozen_account.consensus.pending.is_some());
     assert!(frozen_account.consensus.current.is_none());
     let frozen_root = frozen.accounts_root;
 

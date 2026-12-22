@@ -702,7 +702,7 @@ describe('Audit 66-item closing regressions', () => {
     expect(env.runtimeMempool?.runtimeTxs).toHaveLength(0);
   });
 
-  test('RC3 disputeStart starter arguments ignore uncommitted pendingFrame state', () => {
+  test('disputeStart binds no counter arguments to a proposal it cannot rebuild', async () => {
     const left = entityHex(0x11);
     const right = entityHex(0x22);
     const signerId = addrHex(0x01);
@@ -740,8 +740,9 @@ describe('Audit 66-item closing regressions', () => {
       lastBlockNumber: 1,
     } as never);
     const realProofBodyHash = buildAccountProofBodyFromJurisdictions(env.state, baseAccount).proofBodyHash;
-    const cleanArgs = buildStarterArguments(state, baseAccount, right, realProofBodyHash, undefined, env);
-    const pendingArgs = buildStarterArguments(state, withPending, right, realProofBodyHash, undefined, env);
+    const initial = { signedNonce: 8, proposerIsLeft: false, proofBodyHash: realProofBodyHash };
+    const cleanArgs = await buildStarterArguments(state, baseAccount, right, initial, undefined, env);
+    const pendingArgs = await buildStarterArguments(state, withPending, right, initial, undefined, env);
     expect(pendingArgs).toEqual(cleanArgs);
     expect(pendingArgs.starterCounterArguments).toBe('0x');
     expect(pendingArgs.starterCounterProofCommitment).toBe(ethers.ZeroHash);

@@ -486,7 +486,7 @@ pub(crate) fn outbound_ack_input(account: &AccountConsensus) -> Option<AccountIn
 /// rebuilt here, on the worker that owns the Account, and never from a stale
 /// Entity-side mirror. Nothing is mutated: a resend is a pure read.
 pub(crate) fn retained_recovery_input(account: &AccountConsensus) -> Option<AccountInput> {
-    let pending = account.pending().map(|pending| {
+    let pending = account.open_proposal().map(|pending| {
         outgoing_account_input(
             account,
             pending.frame.clone(),

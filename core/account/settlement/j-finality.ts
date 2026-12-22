@@ -1,7 +1,7 @@
 import type { AccountFinality, AccountReplica } from '../../types/account';
 import { rotatePostDisputeWatchSeed } from '../../protocol/identity/account-watch-seed';
 import {
-  freezeAccountForDispute,
+  freezeDisputedAccount,
   isDisputeStartedByLeft,
 } from '../consensus/dispute/policy';
 import { clearFinalizedSettlementWorkspace } from '../tx/handlers/settlement/transition';
@@ -76,7 +76,7 @@ export const applyAccountDisputeStarted = (
     account.state.rightEntity,
   );
   account.status = 'disputed';
-  freezeAccountForDispute(account, true);
+  freezeDisputedAccount(account, true);
   const preparedRecovery = account.disputePrepare?.crossJurisdictionRecovery;
   account.activeDispute = {
     startedByLeft,
@@ -197,7 +197,7 @@ export const applyAccountDisputeFinality = (
     account.proofHeader.nextProofNonce = finalizedJNonce + 1;
   }
   account.status = 'disputed';
-  freezeAccountForDispute(account, false);
+  freezeDisputedAccount(account, false);
   // A counterparty dispute proof is one atomic authority tuple. Keeping its
   // hash or proposer role after finality while deleting the signed body fields
   // creates a partial proof that every later proof view must reject. On-chain
