@@ -4,10 +4,7 @@ import { parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/ju
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import type { EntityReplica } from '../../../entity/types';
 
-/**
- * An order has no owner who could renew or withdraw it, so a tower keeps none for longer: the longest order, its two
- * days on Source, and a day for the difference of two clocks.
- */
+/** The longest order, its two days on Source and a day of clock skew: nobody can renew or withdraw it, so no longer. */
 export const MAX_REVEAL_PORT_SECONDS = 33 * 86_400;
 
 export const bytes32 = (value: unknown, code: string): string => {
