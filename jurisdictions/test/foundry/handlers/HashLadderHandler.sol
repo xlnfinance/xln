@@ -45,6 +45,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     bytes32 ladder; // keccak(fullHash, partialRoot)
     uint256 deadline;
     uint16 ratio; // highest ratio accepted no later than the deadline
+    uint256 raisedInBlock; // the block that accepted it
   }
   Slot[] public slots;
   mapping(bytes32 => uint256) internal slotIndex; // keccak(ladder, deadline) -> index+1
@@ -323,12 +324,13 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
     bytes32 key = keccak256(abi.encode(ladder, deadline));
     if (slotIndex[key] == 0) {
-      slots.push(Slot({ ladder: ladder, deadline: deadline, ratio: 0 }));
+      slots.push(Slot({ ladder: ladder, deadline: deadline, ratio: 0, raisedInBlock: 0 }));
       slotIndex[key] = slots.length;
     }
     Slot storage slot = slots[slotIndex[key] - 1];
     if (ratio > slot.ratio) {
       slot.ratio = ratio;
+      slot.raisedInBlock = vm.getBlockNumber();
       raisedSlots++;
     } else {
       keptSlots++;
@@ -379,10 +381,11 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Every tracked slot holds exactly the highest timely ratio.
+  /// @dev Every tracked slot holds exactly the highest timely ratio and names the block of its event.
   function checkSlots() external view returns (uint256 violations) {
     for (uint256 i = 0; i < slots.length; i++) {
       if (dep.hashLadderReveals(slots[i].ladder, slots[i].deadline) != slots[i].ratio) violations++;
+      if (dep.hashLadderRevealBlock(slots[i].ladder, slots[i].deadline) != slots[i].raisedInBlock) violations++;
     }
   }
 }

@@ -40,7 +40,7 @@ impl JsonRpc for RegistryRpc {
             }
         }
         Ok(rpc_result(
-            &self.chain,
+            &mut self.chain.clone(),
             &json!({"method":method,"params":params}),
         ))
     }

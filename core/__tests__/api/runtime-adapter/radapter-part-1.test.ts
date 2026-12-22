@@ -2824,13 +2824,7 @@ const makeCrossOrderReadFixture = () => {
 test('cross-order reads the exact old order, omitting secrets and detaching committed status', async () => {
   const { replica, route, read } = makeCrossOrderReadFixture();
   for (let i = 0; i < 25; i++) replica.state.crossJurisdictionSwaps!.set(`new-${i}`, { ...route, orderId: `new-${i}` });
-  const reveal = {
-    fillRatio: 32768,
-    fullSecret: 'private-test-preimage',
-    reveals: ['a', 'b', 'c', 'd'] as [string, string, string, string],
-  };
-  route.sourceReveal = reveal;
-  route.targetReveal = reveal;
+  route.sourceReveal = { fillRatio: 32768, fullSecret: 'private-test-preimage', reveals: ['a', 'b', 'c', 'd'] };
   const result = await read();
   expect(result).toEqual({
     runtimeId: hubRuntimeId,

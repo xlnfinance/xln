@@ -5,14 +5,9 @@ import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, Wallet } from 'ethers';
 
 import { crossJDeadlines } from '../../../../extensions/cross-j/deadlines';
+import { revealPortDeadline, type RevealPortOrder } from '../../../../extensions/cross-j/reveal-port';
 import type { TowerAppointmentV1 } from '../../../../node/storage/recovery/bundle/types';
-import {
-  MAX_REVEAL_PORT_SECONDS,
-  revealPortDeadline,
-  revealPortOrderFor,
-  revealPortOrdersOf,
-  type RevealPortOrder,
-} from '../../../../node/watchtower/reveal-port';
+import { MAX_REVEAL_PORT_SECONDS, revealPortOrdersOf } from '../../../../node/watchtower/reveal-port';
 import { createWatchtowerStore, type WatchtowerStore } from '../../../../node/watchtower/store';
 import { toUnixMs } from '../../../../protocol/units';
 import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -118,34 +113,31 @@ describe('the order a wallet sends for its swap', () => {
     };
   };
 
+  const holding = (entityId: string, swap: CrossJurisdictionSwapRoute) => {
+    const state = makeState(entityId, addr('01'), makeJurisdiction('Base', 8453, '21', '22'));
+    state.crossJurisdictionSwaps!.set(swap.orderId, swap);
+    return { entityId, state };
+  };
+
   test('names the ladder, both stacks and one deadline, and nothing about the user or the amount', () => {
     const swap = route();
-    const sent = revealPortOrderFor(swap, user.toUpperCase().replace('0X', '0x'))!;
-    expect(sent).toEqual({
+    const spelledInCapitals = user.toUpperCase().replace('0X', '0x');
+    const orders = revealPortOrdersOf([holding(entity('5b'), swap), holding(spelledInCapitals, swap), holding(user, swap)]);
+    expect([...orders]).toEqual([[swap.orderId, {
       fullHash: `0x${'ab'.repeat(32)}`, partialRoot: `0x${'22'.repeat(32)}`,
       sourceDeadline: swap.sourcePull!.deadline, source: ethereum, target: base,
-    });
-    expect(revealPortDeadline(sent)).toBe(swap.targetPull!.deadline);
+    }]]);
+    expect(revealPortDeadline(orders.get(swap.orderId)!)).toBe(swap.targetPull!.deadline);
   });
 
   test('exists only for the user of an open swap that a tower can still look up', () => {
+    const covered = (entityId: string, swap: CrossJurisdictionSwapRoute) => revealPortOrdersOf([holding(entityId, swap)]).size;
     const { targetPull: _unsigned, ...proposed } = route();
-    expect(revealPortOrderFor(proposed, user)).toBeNull();
-    expect(revealPortOrderFor(route(), entity('5b'))).toBeNull();
-    expect(revealPortOrderFor(route(), entity('5e'))).toBeNull();
-    expect(revealPortOrderFor({ ...route(), status: 'settled' }, user)).toBeNull();
-    expect(revealPortOrderFor(route(MAX_REVEAL_PORT_SECONDS), user)).toBeNull();
-  });
-
-  test('is collected once for each live swap, from the Entity the swap pays', () => {
-    const swap = route();
-    const holding = (entityId: string, status = swap.status) => {
-      const state = makeState(entityId, addr('01'), makeJurisdiction('Base', 8453, '21', '22'));
-      state.crossJurisdictionSwaps!.set(swap.orderId, { ...swap, status });
-      return { entityId, state };
-    };
-    expect([...revealPortOrdersOf([holding(entity('5b')), holding(user), holding(user)])])
-      .toEqual([[swap.orderId, revealPortOrderFor(swap, user)!]]);
-    expect(revealPortOrdersOf([holding(user, 'settled')]).size).toBe(0);
+    expect(covered(user, route())).toBe(1);
+    expect(covered(user, proposed)).toBe(0);
+    expect(covered(entity('5b'), route())).toBe(0);
+    expect(covered(entity('5e'), route())).toBe(0);
+    expect(covered(user, { ...route(), status: 'settled' })).toBe(0);
+    expect(covered(user, route(MAX_REVEAL_PORT_SECONDS))).toBe(0);
   });
 });

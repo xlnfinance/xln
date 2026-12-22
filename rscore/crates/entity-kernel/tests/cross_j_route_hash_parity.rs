@@ -570,7 +570,6 @@ fn an_intent_states_opening_terms_only() {
         ("sourceRegistryFillRatio", one()),
         ("targetRegistryFillRatio", one()),
         ("sourceReveal", reveal()),
-        ("targetReveal", reveal()),
         ("settledAt", one()),
     ] {
         let mut supplied = canonical.clone();

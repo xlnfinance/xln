@@ -297,6 +297,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "harnessAddDebt"
       | "harnessAddWideDebt"
       | "harnessForgiveDebt"
+      | "hashLadderRevealBlock"
       | "hashLadderReveals"
       | "inActiveDebts"
       | "isGovShareToken"
@@ -425,6 +426,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   encodeFunctionData(
     functionFragment: "harnessForgiveDebt",
     values: [BytesLike, BytesLike, BigNumberish, BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hashLadderRevealBlock",
+    values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "hashLadderReveals",
@@ -561,6 +566,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "harnessForgiveDebt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hashLadderRevealBlock",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1295,8 +1304,14 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
 
+  hashLadderRevealBlock: TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
   hashLadderReveals: TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, deadline: BigNumberish],
     [bigint],
     "view"
   >;
@@ -1591,9 +1606,16 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "hashLadderRevealBlock"
+  ): TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
+  getFunction(
     nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, deadline: BigNumberish],
     [bigint],
     "view"
   >;

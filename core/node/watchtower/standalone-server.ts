@@ -326,7 +326,7 @@ const handlePublicTowerRoute = async (
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
     return withCors(await handleTowerRevealPort(request, store, order => {
       if (enableLastResortAgent !== true) throw new Error('TOWER_REVEAL_PORT_NOT_SERVED');
-      return assertRevealPortServed(order, allowedRpcUrls);
+      return assertRevealPortServed(order, store.signerAddress, allowedRpcUrls);
     }));
   }
   if (pathname === '/api/tower/restore' && request.method === 'POST') {

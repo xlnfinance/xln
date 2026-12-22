@@ -12,7 +12,7 @@ import {
 } from './actions';
 import { listDueRevealPorts, putRevealPort, recordRevealPortTx } from './reveal-ports';
 import type { StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
-import type { RevealPortOrder } from '../reveal-port';
+import type { RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 
 export type { StoredRevealPort } from './reveal-ports';
 export type {

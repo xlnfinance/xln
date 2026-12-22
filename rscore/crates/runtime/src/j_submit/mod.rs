@@ -23,9 +23,8 @@ mod prepared_lifecycle;
 #[path = "prepared/prepared_wire.rs"]
 pub(crate) mod prepared_wire;
 pub(crate) mod provider_lifecycle;
+pub(crate) mod reveal_carrier;
 mod submission;
-#[path = "prepared/target_reveal.rs"]
-pub(crate) mod target_reveal;
 mod transaction;
 mod tron;
 
@@ -45,7 +44,7 @@ pub(crate) use financial_replacement::decode_replacement;
 pub use financial_replacement::{JPreparedReplacement, apply_j_prepared_replacement};
 pub(crate) use governance_lifecycle::decode_governance_result;
 pub use governance_lifecycle::{
-    DurableGovernanceAttempt, GovernanceResultData, GovernanceResultOutcome, PublicationPayload,
+    DurableGovernanceAttempt, GovernanceResultData, GovernanceResultOutcome,
     apply_governance_result, decode_pending_governance_attempts, encode_governance_result,
     prepare_governance_attempt, register_governance_attempt,
 };

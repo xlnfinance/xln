@@ -140,7 +140,6 @@ export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
   'sourceRegistryFillRatio',
   'targetRegistryFillRatio',
   'sourceReveal',
-  'targetReveal',
   'sourceClaimed',
   'targetClaimed',
   'status',

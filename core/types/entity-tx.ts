@@ -357,17 +357,6 @@ type EntityTxPayload =
         route?: CrossJurisdictionSwapRoute;
       };
     }
-	  | {
-	      type: 'crossJurisdictionSalvage';
-	      data: {
-	        routeId: string;
-        binary: string;
-        fillRatio: number;
-        sourceEntityId: string;
-        sourceCounterpartyEntityId: string;
-	        observedAt?: number;
-	      };
-	    }
   | {
       /**
        * Sibling fanout: any dispute observed on one cross-j leg instructs the

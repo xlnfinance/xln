@@ -4,6 +4,7 @@ import { createStructuredLogger } from '../../support/logger.ts';
 import type { RuntimeReplica } from '../types.ts';
 import type { JReplica } from '../../types/jurisdiction-runtime.ts';
 import { getLiveJAdapter, getLiveJAdapterEntries } from '../j-submit/live-jadapters.ts';
+import { startRevealCarrier, stopRevealCarrier } from '../registration/reveal-carrier.ts';
 
 const watcherLog = createStructuredLogger('runtime.jadapter-watcher');
 
@@ -56,9 +57,11 @@ export const startJurisdictionWatchers = (env: RuntimeReplica): void => {
     adapter.startWatching(env);
     watcherLog.debug('started', { jurisdictionName: name, watcherKey });
   }
+  startRevealCarrier(env);
 };
 
 export const stopJurisdictionWatchers = (env: RuntimeReplica): void => {
+  stopRevealCarrier(env);
   if (!env.state.jReplicas?.size) return;
   for (const [name] of env.state.jReplicas) {
     const adapter = getLiveJAdapter(env, name);
@@ -91,6 +94,7 @@ const stopAdapterAndWait = (adapter: JAdapter, names: string[]): Promise<void> =
 };
 
 export const stopJurisdictionWatchersAndWait = async (env: RuntimeReplica): Promise<void> => {
+  stopRevealCarrier(env);
   if (!env.state.jReplicas?.size) return;
   const adapters = new Map<JAdapter, string[]>();
   for (const { name, adapter } of getLiveJAdapterEntries(env)) {

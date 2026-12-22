@@ -65,7 +65,7 @@ Required E2E coverage:
 
 - Cross-j swaps are placed through the same `SwapPanel` as same-account swaps.
 - The route selector exposes same-account and cross-j targets in one builder.
-- Full fill, partial fill, clear/cancel, salvage/dispute path, and closed order
+- Full fill, partial fill, clear/cancel, dispute path, and closed order
   history are asserted.
 - Cross-j actions use `requestCrossJurisdictionSwap`,
   `requestCrossJurisdictionClear`, and hashledger pull settlement, not legacy

@@ -389,7 +389,7 @@ export interface EntityState {
   swapTradingPairs?: EntitySwapPair[];
 
   // Cross-jurisdiction swap routes are duplicated into sibling entities so
-  // target-side dispute salvage does not depend on relay/profile gossip.
+  // target-side recovery does not depend on relay/profile gossip.
   crossJurisdictionSwaps?: Map<string, CrossJurisdictionSwapRoute>;
   // Exact one-shot user authorization. Both user sibling Entities record the
   // same immutable intent before either prepared Account leg is admissible.

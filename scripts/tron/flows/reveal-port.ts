@@ -1,15 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
+import { getBytes, Wallet } from 'ethers';
 
+import {
+  planRevealPort, revealPortDeadline, revealRegistryOf, type RevealPortOrder,
+} from '../../../core/extensions/cross-j/reveal-port';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../core/jurisdiction/adapter';
 import { getJurisdictionStackId } from '../../../core/jurisdiction/machine/jurisdiction-stack';
 import { offerRevealPorts } from '../../../core/node/watchtower/client';
-import { revealPortDeadline, type RevealPortOrder } from '../../../core/node/watchtower/reveal-port';
 import { startStandaloneWatchtowerServer } from '../../../core/node/watchtower/standalone-server';
 import { buildHashLadderProof, revealHashLadder } from '../../../core/protocol/htlc/hash-ladder';
 import { ladderHashForPull, revealWitness } from '../../../core/protocol/htlc/registry-slot';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { createEmptyEnv } from '../../../core/runtime';
 import { deriveDrillParties } from './watchtower-appointment';
 import { loadVerifiedStand, STAND_KEY } from './watchtower-stand-guard';
 
@@ -26,7 +28,7 @@ const native = await loadVerifiedStand(data);
 const { ethereum } = (await Bun.file(configurationPath).json()).jurisdictions;
 assert.equal(ethereum.rpc, ETHEREUM_RPC);
 assert.equal(ethereum.chainId, 31_337);
-const { towerKey, towerAddress, watched } = deriveDrillParties();
+const { towerKey, towerAddress } = deriveDrillParties();
 process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS'] = String(native.chainId);
 process.env['XLN_WATCHTOWER_TRON_FULL_HOST'] = native.fullHost;
 process.env['XLN_WATCHTOWER_TRON_SOLIDITY_HOST'] = native.solidityHost;
@@ -44,7 +46,7 @@ const startTower = () => startStandaloneWatchtowerServer({
   towerPrivateKey: towerKey, enableLastResortAgent: true, sweepIntervalMs: 1_000, allowedRpcUrls: [native.rpc, ETHEREUM_RPC],
 });
 
-const openChain = async (config: Parameters<typeof createJAdapter>[0]) => {
+const openChain = async (config: Parameters<typeof createJAdapter>[0], payerKey: string) => {
   const adapter = await createJAdapter(config);
   const provider = createXlnJsonRpcProvider(config.rpcUrl!, adapter.chainId);
   const readBlock = (block: string): Promise<{ number: string; transactions: { from: string; hash: string }[] }> =>
@@ -57,7 +59,7 @@ const openChain = async (config: Parameters<typeof createJAdapter>[0]) => {
     return blocks.flatMap(block => block.transactions).filter(({ from }) => from.toLowerCase() === towerAddress).map(({ hash }) => hash);
   };
   const stackId = getJurisdictionStackId({ chainId: adapter.chainId, depositoryAddress: adapter.addresses.depository });
-  return { adapter, provider, stackId, towerTransactions, close: async () => { provider.destroy(); await adapter.close(); } };
+  return { adapter, provider, stackId, payerKey: getBytes(payerKey), towerTransactions, close: async () => { provider.destroy(); await adapter.close(); } };
 };
 type Chain = Awaited<ReturnType<typeof openChain>>;
 
@@ -70,14 +72,14 @@ const openSwap = (source: Chain, target: Chain, fillRatio: number) => {
   const { fullHash, partialRoot, sourceDeadline } = order;
   return {
     order, target, fillRatio,
-    /** The production write path of a Runtime, which is how a hub reveals and how a present user carries a reveal. */
-    revealOnSource: async (): Promise<void> => {
-      const witness = revealWitness(revealHashLadder(ladder, fillRatio));
-      const registration = { fullHash, partialRoot, deadline: sourceDeadline, witness };
-      const result = await source.adapter.submitTx({
-        type: 'hashLadderReveal', entityId: watched.entityId, data: { registration, signerId: '' }, timestamp: Date.now(),
-      }, { env: createEmptyEnv('native-reveal-port') });
-      assert.equal(result.success, true, `NATIVE_REVEAL_PORT_SOURCE_FAILED:${result.error}`);
+    /** Written with the call that a Runtime makes on the Target chain while its user is online. */
+    revealOnSource: () => source.adapter.registerHashLadderReveal(source.payerKey, {
+      fullHash, partialRoot, deadline: sourceDeadline, witness: revealWitness(revealHashLadder(ladder, fillRatio)),
+    }),
+    /** What such a Runtime would carry now, read through its own adapters. */
+    plannedByRuntime: async (): Promise<number | undefined> => {
+      const open = async (stackId: string) => revealRegistryOf((stackId === order.source ? source : target).adapter);
+      return (await planRevealPort(order, open, Math.floor(Date.now() / 1_000)))?.witness.fillRatio;
     },
     targetRatio: async (): Promise<number> => Number(
       await target.adapter.depository.hashLadderReveals(ladderHashForPull(order), revealPortDeadline(order)),
@@ -89,15 +91,18 @@ const tron = await openChain({
   mode: 'tron', chainId: native.chainId, rpcUrl: native.rpc, tronFullHost: native.fullHost, tronSolidityHost: native.solidityHost,
   privateKey: STAND_KEY,
   fromReplica: { contracts: native.contracts, entityRegistryDeploymentBlock: native.entityRegistryDeploymentBlock },
-});
+}, `0x${STAND_KEY}`);
+const evmPayer = Wallet.createRandom();
 const evm = await openChain({
   mode: 'rpc', chainId: ethereum.chainId, rpcUrl: ETHEREUM_RPC,
   fromReplica: { contracts: ethereum.contracts, entityRegistryDeploymentBlock: ethereum.entityRegistryDeploymentBlock },
-});
+}, evmPayer.privateKey);
 let tower = startTower();
 try {
   assert(await tron.provider.getBalance(towerAddress) > 0n, 'NATIVE_REVEAL_PORT_NEEDS_WATCHTOWER_PHASE');
-  await evm.provider.send('anvil_setBalance', [towerAddress, `0x${(10n ** 18n).toString(16)}`]);
+  for (const address of [towerAddress, evmPayer.address]) {
+    await evm.provider.send('anvil_setBalance', [address, `0x${(10n ** 18n).toString(16)}`]);
+  }
   // A full fill travels as one secret and a partial one as four, so the two directions cover both.
   const swaps = [openSwap(tron, evm, 0xffff), openSwap(evm, tron, 0x8421)];
   const orders = new Map(swaps.map(({ order }) => [order.source, order]));
@@ -105,6 +110,7 @@ try {
   await Promise.all(swaps.map(swap => swap.revealOnSource()));
   assert.deepEqual(await Promise.all(swaps.map(swap => swap.targetRatio())), [0, 0]);
   await tower.close();
+  assert.deepEqual(await Promise.all(swaps.map(swap => swap.plannedByRuntime())), swaps.map(swap => swap.fillRatio));
   tower = startTower();
   await Promise.all(swaps.map(({ order, targetRatio, fillRatio }) =>
     waitFor(`ported:${order.target}`, 120_000, async () => await targetRatio() === fillRatio)));

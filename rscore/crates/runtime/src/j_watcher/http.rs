@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::types::{JWatcherError, JsonRpc};
@@ -26,6 +28,13 @@ impl HttpJsonRpc {
             agent: ureq::Agent::new_with_defaults(),
         })
     }
+    /// Without one, a node that accepts a request and never answers holds its caller forever.
+    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
+        let config = ureq::Agent::config_builder().timeout_global(Some(timeout));
+        self.agent = config.build().into();
+        self
+    }
+
     pub(crate) fn for_committed_j(
         endpoint: &str,
         row: &serde_json::Map<String, Value>,

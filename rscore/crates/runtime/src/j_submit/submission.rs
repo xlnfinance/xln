@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
 use serde_json::{Value, json};
@@ -644,36 +646,28 @@ impl<'a> JSubmitter<'a> {
         )
     }
 
-    /// Permissionless: the witness is its own authority. The publication stays pending until the
-    /// slot is final and anyone may fill the slot, so a filled one is not paid for again.
-    pub fn submit_target_reveal(
+    /// Permissionless: the witness is its own authority. It takes the next nonce of the payer, and
+    /// if that one belongs to a signed batch, the batch goes first. Behind a missing nonce no node
+    /// counts the reveal, and the next batch would sign the same one.
+    pub(crate) fn submit_target_reveal(
         &self,
         registration: &HashLadderRegistration,
-        signer_key: &Word,
-    ) -> Result<JSubmitOutcome, JSubmitError> {
-        let (ladder_hash, deadline) = registration.slot();
-        let mut slot_call = Keccak256::digest(b"hashLadderReveals(bytes32,uint256)")[..4].to_vec();
-        slot_call.extend_from_slice(&ethabi::encode(&[
-            ethabi::Token::FixedBytes(ladder_hash.to_vec()),
-            ethabi::Token::Uint(U256::from(deadline)),
-        ]));
-        let written = quantity(
-            &self.call(
-                "eth_call",
-                json!([{"to":hex(&self.config.depository_address),"data":hex(&slot_call)},"latest"]),
-            )?,
-            "target-reveal-slot",
-        )?;
-        if written >= U256::from(registration.witness.fill_ratio) {
-            return Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence);
-        }
-        self.submit_calldata(
+        signed_nonces: &BTreeSet<u64>,
+    ) -> Result<Word, JSubmitError> {
+        let raw = self.prepare_calldata(
             self.config.depository_address,
             register_hash_ladder_reveal_calldata(registration),
-            signer_key,
+            &self.config.operator_private_key,
             None,
-            &[],
-        )
+            None,
+        )?;
+        let native = self.rpc.tron_rpc_attested();
+        let wire = super::prepared_wire::decode_prepared_transaction(&raw, native)?;
+        if signed_nonces.contains(&wire.nonce) {
+            return Err(JSubmitError::Rpc("REVEAL_WAITS_FOR_SIGNED_BATCH".into()));
+        }
+        self.broadcast_prepared(&raw, &[])?;
+        Ok(wire.hash)
     }
 
     pub fn submit_control_board_proposal(

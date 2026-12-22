@@ -432,7 +432,6 @@ describe('proof-builder dispute hash', () => {
     expect(pulls.map(({ amount, deadline }) => [BigInt(amount), Number(deadline)]).sort((left, right) => Number(left[1]) - Number(right[1])))
       .toEqual([[11n, 120], [-13n, 3_720]]);
     expect(new Set(pulls.map(({ fullHash, partialRoot }) => `${fullHash}${partialRoot}`)).size).toBe(1);
-    expect(pulls.every(pull => !('targetRole' in pull))).toBe(true);
     expect(proof.proofBodyStruct.leftResponseSeconds).toBe(3_600);
     expect(proof.proofBodyStruct.rightResponseSeconds).toBe(86_400);
   });

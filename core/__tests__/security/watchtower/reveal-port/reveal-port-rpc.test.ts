@@ -1,23 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Wallet, type JsonRpcProvider } from 'ethers';
+import { Wallet } from 'ethers';
 
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { CROSS_J_LEG_MARGIN } from '../../../../extensions/cross-j/deadlines';
-import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
-import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-stack';
+import { revealPortDeadline, type RevealPortOrder } from '../../../../extensions/cross-j/reveal-port';
+import { DISPUTE_GAS_CEILING } from '../../../../jurisdiction/adapter/chain-ids';
 import { runWatchtowerSweep } from '../../../../node/watchtower/action';
 import { offerRevealPorts } from '../../../../node/watchtower/client';
-import {
-  MAX_REVEAL_PORT_SECONDS,
-  revealPortDeadline,
-  revealPortOrderKey,
-  type RevealPortOrder,
-} from '../../../../node/watchtower/reveal-port';
+import { MAX_REVEAL_PORT_SECONDS } from '../../../../node/watchtower/reveal-port';
 import {
   startStandaloneWatchtowerServer,
   type StandaloneWatchtowerOptions,
@@ -25,59 +18,25 @@ import {
 } from '../../../../node/watchtower/standalone-server';
 import { encodeSignedAmount } from '../../../../protocol/crypto/abi-money';
 import { buildHashLadderProof, revealHashLadder } from '../../../../protocol/htlc/hash-ladder';
-import { ladderHashForPull, revealWitness } from '../../../../protocol/htlc/registry-slot';
+import { ladderHashForPull } from '../../../../protocol/htlc/registry-slot';
 import { safeStringify } from '../../../../protocol/serialization';
 import { startShortfallDispute, type DisputeParty } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
+import {
+  chainTime, closeRevealChain, freePort, fund, paidRatio, registerReveal, startRevealChain, until, type RevealChain,
+} from '../../../fixtures/jurisdiction/reveal-chains';
 
 /** Real contracts on two real chains. The tower knows a ladder, two stacks and a deadline, and holds nobody's key. */
-type Chain = { process: ChildProcess; provider: JsonRpcProvider; adapter: JAdapter; rpcUrl: string; stackId: string };
-
 const root = mkdtempSync(join(tmpdir(), 'xln-reveal-port-'));
 const recordPath = join(root, 'jurisdictions.json');
 const previousRecordPath = process.env['XLN_JURISDICTIONS_PATH'];
 const towerKey = Wallet.createRandom().privateKey;
 const towerAddress = new Wallet(towerKey).address;
 const towers: StandaloneWatchtowerServer[] = [];
-let source: Chain;
-let target: Chain;
+let source: RevealChain;
+let target: RevealChain;
 let towerCount = 0;
 
-const freePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    server.close(error => {
-      if (error || !address || typeof address === 'string') reject(error ?? new Error('FREE_PORT_UNAVAILABLE'));
-      else resolve(address.port);
-    });
-  });
-});
-
-const until = async (label: string, done: () => Promise<boolean>, timeoutMs = 15_000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-  while (!await done().catch(() => false)) {
-    if (Date.now() > deadline) throw new Error(`TIMEOUT:${label}`);
-    await Bun.sleep(100);
-  }
-};
-
-const startChain = async (chainId: number): Promise<Chain> => {
-  const port = await freePort();
-  const rpcUrl = `http://127.0.0.1:${port}`;
-  const child = spawn('anvil', [
-    '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId), '--block-gas-limit', '60000000',
-  ], { stdio: 'ignore', env: { ...process.env, TMPDIR: root } });
-  const provider = createXlnJsonRpcProvider(rpcUrl, chainId);
-  await until(`chain ${chainId}`, async () => Number(await provider.send('eth_chainId', [])) === chainId);
-  const adapter = await createJAdapter({ mode: 'rpc', chainId, rpcUrl });
-  await adapter.deployStack();
-  await provider.send('anvil_setBalance', [towerAddress, `0x${(10n ** 18n).toString(16)}`]);
-  const stackId = getJurisdictionStackId({ chainId, depositoryAddress: adapter.addresses.depository });
-  return { process: child, provider, adapter, rpcUrl, stackId };
-};
-
-const writeRecord = (chains: Chain[]): void => writeFileSync(recordPath, safeStringify({
+const writeRecord = (chains: RevealChain[]): void => writeFileSync(recordPath, safeStringify({
   version: '1',
   lastUpdated: '2026-12-22T00:00:00.000Z',
   jurisdictions: Object.fromEntries(chains.map(({ adapter, rpcUrl }) => [`chain-${adapter.chainId}`, {
@@ -112,49 +71,46 @@ const accept = async (tower: StandaloneWatchtowerServer, order: unknown): Promis
 const sweepAt = (tower: StandaloneWatchtowerServer, seconds: number, allowedRpcUrls = [source.rpcUrl, target.rpcUrl]) =>
   runWatchtowerSweep(tower.store, { towerPrivateKey: towerKey, allowedRpcUrls, now: () => seconds * 1_000 });
 
-const chainTime = async (): Promise<number> => Math.max(
-  Math.floor(Date.now() / 1_000),
-  ...await Promise.all([source, target].map(async ({ provider }) => (await provider.getBlock('latest'))!.timestamp)),
-);
-
 const makeSwap = async (seed: string) => {
   const ladder = buildHashLadderProof(`reveal-port:${seed}`);
   const order: RevealPortOrder = {
     fullHash: ladder.fullHash, partialRoot: ladder.partialRoot,
-    sourceDeadline: await chainTime() + 600, source: source.stackId, target: target.stackId,
+    sourceDeadline: await chainTime(source, target) + 600, source: source.stackId, target: target.stackId,
   };
-  /** Whoever calls this is nobody special: the registry asks no signature on either chain. */
-  const reveal = async (chain: Chain, fillRatio: number): Promise<void> => {
-    const deadline = chain === source ? order.sourceDeadline : revealPortDeadline(order);
-    const witness = revealWitness(revealHashLadder(ladder, fillRatio));
-    const { fullHash, partialRoot } = order;
-    await (await chain.adapter.depository.registerHashLadderReveal({ fullHash, partialRoot, deadline, witness })).wait();
+  return {
+    order,
+    reveal: (chain: RevealChain, fillRatio: number) => registerReveal(chain, order, revealHashLadder(ladder, fillRatio)),
+    paidRatio: () => paidRatio(target, order),
   };
-  const paidRatio = async (): Promise<number> => Number(
-    await target.adapter.depository.hashLadderReveals(ladderHashForPull(order), revealPortDeadline(order)),
-  );
-  return { order, reveal, paidRatio };
+};
+
+/** Another node of the same chain, which does something before it answers. */
+const nodeOf = ({ rpcUrl }: RevealChain, beforeAnswer: (request: string) => Promise<unknown>) => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => {
+    const body = await request.text();
+    await beforeAnswer(body);
+    return fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  } });
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 };
 
 const towerTransactions = (): Promise<number> => target.provider.getTransactionCount(towerAddress, 'pending');
 
 beforeAll(async () => {
-  [source, target] = await Promise.all([startChain(31_337), startChain(31_338)]);
+  [source, target] = await Promise.all([startRevealChain(31_337, root), startRevealChain(31_338, root)]);
   process.env['XLN_JURISDICTIONS_PATH'] = recordPath;
 }, 60_000);
 
-beforeEach(() => writeRecord([source, target]));
+beforeEach(async () => {
+  writeRecord([source, target]);
+  await fund(target, towerAddress);
+});
 
 afterAll(async () => {
   if (previousRecordPath === undefined) delete process.env['XLN_JURISDICTIONS_PATH'];
   else process.env['XLN_JURISDICTIONS_PATH'] = previousRecordPath;
   await Promise.all(towers.map(tower => tower.close()));
-  for (const chain of [source, target]) {
-    if (!chain) continue;
-    await chain.adapter.close();
-    chain.provider.destroy();
-    chain.process.kill('SIGKILL');
-  }
+  for (const chain of [source, target]) if (chain) await closeRevealChain(chain);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -202,8 +158,9 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
   test('a lower reveal of a stranger on the second chain does not lower the payout', async () => {
     const { order, reveal, paidRatio } = await makeSwap('stranger');
     const tower = startTower();
-    await accept(tower, order);
+    // The Source reveal is older than the order, so no event after it would tell the tower.
     await reveal(source, 0x8000);
+    await accept(tower, order);
     await reveal(target, 0x0001);
     expect(await sweepAt(tower, order.sourceDeadline + 1)).toMatchObject({ submitted: 1, errors: 0 });
     expect(await paidRatio()).toBe(0x8000);
@@ -242,6 +199,28 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     expect(await paidRatio()).toBe(0x4321);
   });
 
+  test('a block that comes while the tower looks at its transaction does not make it pay again', async () => {
+    const { order, reveal, paidRatio } = await makeSwap('late block');
+    const node = nodeOf(target, async request =>
+      request.includes('eth_getTransactionByHash') && target.provider.send('evm_mine', []));
+    const urls = [source.rpcUrl, node.url];
+    const tower = startTower({ allowedRpcUrls: urls });
+    await accept(tower, order);
+    await reveal(source, 0x4321);
+    const before = await towerTransactions();
+    await target.provider.send('evm_setAutomine', [false]);
+    try {
+      expect(await sweepAt(tower, order.sourceDeadline + 1, urls)).toMatchObject({ submitted: 1, errors: 0 });
+      expect(await paidRatio()).toBe(0);
+      expect(await sweepAt(tower, order.sourceDeadline + 30, urls)).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+    } finally {
+      await target.provider.send('evm_setAutomine', [true]);
+      await node.stop();
+    }
+    expect(await paidRatio()).toBe(0x4321);
+    expect(await towerTransactions()).toBe(before + 1);
+  });
+
   test('an endpoint that is dead or serves another chain does not stop it', async () => {
     const { order, reveal, paidRatio } = await makeSwap('endpoints');
     const urls = [`http://127.0.0.1:${await freePort()}`, target.rpcUrl, source.rpcUrl];
@@ -264,11 +243,60 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     expect(await towerTransactions()).toBe(before);
   });
 
+  test('orders cost their sender nothing, so they never spend the gas kept for a dispute', async () => {
+    const swaps = [await makeSwap('first free order'), await makeSwap('second free order')] as const;
+    const tower = startTower();
+    for (const { order, reveal } of swaps) {
+      expect(await accept(tower, order)).toMatchObject({ ok: true });
+      await reveal(source, 0x8000);
+    }
+    const lastDeadline = swaps[1].order.sourceDeadline;
+    const before = await towerTransactions();
+    const gasPrice = BigInt(await target.provider.send('eth_gasPrice', []));
+    // Enough for one largest dispute and for one reveal above it.
+    await fund(target, towerAddress, gasPrice * (DISPUTE_GAS_CEILING + 300_000n));
+    expect(await sweepAt(tower, lastDeadline + 1)).toEqual({ scanned: 2, submitted: 1, skipped: 0, errors: 1 });
+    await fund(target, towerAddress, gasPrice * DISPUTE_GAS_CEILING / 2n);
+    expect(await sweepAt(tower, lastDeadline + 30)).toEqual({ scanned: 2, submitted: 0, skipped: 1, errors: 1 });
+    expect(await towerTransactions()).toBe(before + 1);
+    // Meanwhile nobody is told that this tower covers a new swap.
+    const { order: refused } = await makeSwap('late free order');
+    expect((await accept(tower, refused))['error']).toBe('WATCHTOWER_GAS_KEPT_FOR_DISPUTES:31338');
+    await fund(target, towerAddress);
+    expect(await sweepAt(tower, lastDeadline + 60)).toEqual({ scanned: 2, submitted: 1, skipped: 1, errors: 0 });
+    expect(await Promise.all(swaps.map(swap => swap.paidRatio()))).toEqual([0x8000, 0x8000]);
+  });
+
+  test('an order that is slow to read does not hold up the others', async () => {
+    const [slow, quick] = [await makeSwap('slow'), await makeSwap('quick')];
+    let answer = (): void => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    const slowRead = ladderHashForPull(slow.order).slice(2);
+    const node = nodeOf(source, async request => request.includes(slowRead) && answered);
+    try {
+      const urls = [node.url, target.rpcUrl];
+      const tower = startTower({ allowedRpcUrls: urls });
+      for (const { order, reveal } of [slow, quick]) {
+        await accept(tower, order);
+        await reveal(source, 0x8000);
+      }
+      const sweep = sweepAt(tower, quick.order.sourceDeadline + 1, urls);
+      await until('quick order', async () => await quick.paidRatio() === 0x8000, 5_000);
+      expect(await slow.paidRatio()).toBe(0);
+      answer();
+      expect(await sweep).toEqual({ scanned: 2, submitted: 2, skipped: 0, errors: 0 });
+      expect(await slow.paidRatio()).toBe(0x8000);
+    } finally {
+      answer();
+      await node.stop();
+    }
+  });
+
   test('an order is refused when this tower could not carry it out', async () => {
     const { order } = await makeSwap('refused');
     const tower = startTower();
     const refusal = async (changed: Record<string, unknown>, by = tower) => (await accept(by, { ...order, ...changed }))['error'];
-    const now = await chainTime();
+    const now = await chainTime(source, target);
     expect(await refusal({ target: `stack:31338:0x${'ab'.repeat(20)}` })).toStartWith('WATCHTOWER_STACK_NOT_SERVED');
     expect(await refusal({ target: order.source })).toBe('TOWER_REVEAL_PORT_TWO_STACKS_REQUIRED');
     expect(await refusal({ target: 'https://example.com' })).toBe('TOWER_REVEAL_PORT_STACK_INVALID');
@@ -288,7 +316,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
       .sort((a, b) => a.entityId < b.entityId ? -1 : 1) as [DisputeParty, DisputeParty];
     // The user (LEFT) signed one Pull on each chain and left: 1000 to the hub on Source, 1000 back on Target.
     // The hub is honest: it disputes both Accounts and later closes both.
-    const dispute = async (chain: Chain, payer: DisputeParty, amount: bigint, deadline: number) => {
+    const dispute = async (chain: RevealChain, payer: DisputeParty, amount: bigint, deadline: number) => {
       const { depository, clauseEvaluator, addresses } = chain.adapter;
       await chain.adapter.debugFundReserves(payer.entityId, 1, 1_000n);
       const { fullHash, partialRoot } = order;

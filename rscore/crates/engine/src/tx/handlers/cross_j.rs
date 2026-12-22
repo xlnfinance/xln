@@ -400,7 +400,6 @@ fn validate_pull_route(
         "sourceRegistryFillRatio",
         "targetRegistryFillRatio",
         "sourceReveal",
-        "targetReveal",
         "settledAt",
     ] {
         if get(route, key).is_some() {

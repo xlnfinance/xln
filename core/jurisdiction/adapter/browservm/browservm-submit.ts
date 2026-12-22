@@ -201,11 +201,6 @@ export const createBrowserVmSubmitTx =
         return makeJAdapterFailureResult(error);
       }
     }
-    if (jTx.type === 'hashLadderReveal') {
-      try {
-        return { success: true, ...await context.browserVM.submitTargetReveal(jTx.data.registration) };
-      } catch (error) { return makeJAdapterFailureResult(error); }
-    }
     if (jTx.type === 'batch') return submitBatch(context, jTx, options);
     const unhandled: never = jTx;
     return {

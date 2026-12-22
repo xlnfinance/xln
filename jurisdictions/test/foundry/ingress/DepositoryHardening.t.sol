@@ -41,12 +41,18 @@ contract DepositoryHardeningTest is XlnFixture {
     dep.registerHashLadderReveal(reg);
     assertEq(dep.hashLadderReveals(ladderHash, deadline), type(uint16).max);
 
+    // The slot names the block of that log, so a carrier finds the witness with one request.
+    uint256 provedInBlock = vm.getBlockNumber();
+    assertEq(dep.hashLadderRevealBlock(ladderHash, deadline), provedInBlock);
+
     // A second carrier that lost the race succeeds without a duplicate log.
+    vm.roll(provedInBlock + 7);
     vm.warp(deadline);
     vm.recordLogs();
     vm.prank(signer[3]);
     dep.registerHashLadderReveal(reg);
     assertEq(vm.getRecordedLogs().length, 0, "duplicate reveal must not re-emit");
+    assertEq(dep.hashLadderRevealBlock(ladderHash, deadline), provedInBlock);
 
     // Late evidence fails loudly, even when the slot already holds the ratio.
     vm.warp(deadline + 1);

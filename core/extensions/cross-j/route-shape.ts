@@ -22,7 +22,7 @@ const OPTIONAL = [
   'executionSourceAmount', 'executionTargetAmount',
   'pendingClearRequestedAt', 'domain',
   'timePolicy', 'clearingPolicy', 'riskMode', 'claimedRatio',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal', 'targetReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
   'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
 ] as const;
 
@@ -48,7 +48,7 @@ const PROGRESS = [
   'filledSourceAmount', 'filledTargetAmount', 'executionSourceAmount', 'executionTargetAmount',
   'claimedRatio', 'sourceClaimed', 'targetClaimed', 'sourceCloseProof', 'targetCloseProof',
   'pendingClearRequestedAt', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
-  'sourceReveal', 'targetReveal', 'settledAt',
+  'sourceReveal', 'settledAt',
 ] as const;
 
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
@@ -177,7 +177,6 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['domain'] !== undefined) validateDomain(route['domain'], `${code}_DOMAIN`);
   if (route['timePolicy'] !== undefined) validateTimePolicy(route['timePolicy'], `${code}_TIME`);
   if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
-  if (route['targetReveal'] !== undefined) validateRevealWitness(route['targetReveal'], `${code}_TARGET_REVEAL`);
   const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
   if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [

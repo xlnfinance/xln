@@ -53,7 +53,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Sprites-like public evidence: ladder hash => reveal deadline => highest
   // proven fill ratio. Account and dispute semantics are intentionally absent:
   // the signed ClauseEvaluator.Pull owns them.
-  mapping (bytes32 => mapping (uint256 => uint16)) public hashLadderReveals;
+  mapping (bytes32 => mapping (uint256 => HashLadderSlot)) private _hashLadderSlots;
 
   mapping (bytes32 => mapping (uint => Debt[])) public _debts;
   // the current debt index to pay
@@ -159,7 +159,17 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   /// an offline beneficiary keeps its fill. Late evidence reverts instead of
   /// spending gas on a silent no-op.
   function registerHashLadderReveal(HashLadderRegistration calldata registration) external nonReentrant {
-    if (!HashLadderRegistry.registerReveal(hashLadderReveals, registration)) revert E12();
+    if (!HashLadderRegistry.registerReveal(_hashLadderSlots, registration)) revert E12();
+  }
+
+  /// @return Highest fill ratio proven for this ladder no later than `deadline`, or 0. A Pull is paid by it.
+  function hashLadderReveals(bytes32 ladderHash, uint256 deadline) external view returns (uint16) {
+    return _hashLadderSlots[ladderHash][deadline].fillRatio;
+  }
+
+  /// @return Block with the HashLadderRevealRegistered event that proved this ratio, or 0.
+  function hashLadderRevealBlock(bytes32 ladderHash, uint256 deadline) external view returns (uint48) {
+    return _hashLadderSlots[ladderHash][deadline].raisedInBlock;
   }
 
   /// @notice Permissionless HTLC secret reveal without a processBatch nonce dependency.
@@ -507,7 +517,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // mined after its deadline is skipped: it can no longer change a payout, and
     // reverting would block every other operation of this batch on each retry.
     for (uint i = 0; i < batch.hashLadderRegistrations.length; i++) {
-      HashLadderRegistry.registerReveal(hashLadderReveals, batch.hashLadderRegistrations[i]);
+      HashLadderRegistry.registerReveal(_hashLadderSlots, batch.hashLadderRegistrations[i]);
     }
 
     // Dispute finalizations stay in Depository (too many storage refs for Court)

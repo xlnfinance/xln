@@ -1,11 +1,10 @@
 //! The reveal registry takes a write from anyone. These are the ways a stranger, the Hub or the user
 //! could try to turn that into a smaller payout, a stopped Runtime or somebody else's gas bill.
-//! TS: `hash-ladder-open-registry`, `hash-ladder-reveal-queue` and the stepped Hub of
-//! `cross-jurisdiction-swap-part-3b`.
+//! TS: `hash-ladder-open-registry` and `hash-ladder-reveal-queue`.
 use super::*;
 
 const SEED: &str = "runtime-seed";
-const KIND: EntityTxKind = EntityTxKind::CrossJurisdictionSalvage;
+const KIND: EntityTxKind = EntityTxKind::DisputeStart;
 const SOURCE_STACK: &str = "stack:1:0x1111111111111111111111111111111111111111";
 const TARGET_STACK: &str = "stack:2:0x2222222222222222222222222222222222222222";
 const SOURCE_HUB: &str = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
@@ -71,36 +70,18 @@ fn observe(
     stack: &str,
     pull: &CanonicalValue,
     fill_ratio: u16,
-) -> HashLadderRevealApplyResult {
-    let HashLadderWitness {
-        full_secret,
-        reveals,
-        ..
-    } = witness(fill_ratio);
+) -> Vec<(String, String)> {
+    let registration = pull_registration(pull, witness(fill_ratio), KIND).unwrap();
+    let (ladder_hash, deadline) = registration.slot();
     let event = HashLadderRevealRegisteredEvent {
         metadata: Default::default(),
-        ladder_hash: pull_ladder_hash(pull).unwrap(),
-        deadline: unsigned(pull, "deadline").unwrap(),
+        ladder_hash,
+        deadline,
         fill_ratio,
-        full_secret,
-        reveals,
+        full_secret: registration.witness.full_secret,
+        reveals: registration.witness.reveals,
     };
     apply_hash_ladder_reveal_registered(state, &event, stack).unwrap()
-}
-
-fn ported(applied: &HashLadderRevealApplyResult) -> Vec<u64> {
-    let mut ratios = Vec::new();
-    for output in &applied.outputs {
-        assert_eq!(output.entity_id, TARGET_USER);
-        for tx in &output.entity_txs {
-            let LocalEntityOutputTx::Projected(tx) = tx else {
-                panic!("a port is a projected Entity transaction");
-            };
-            assert_eq!(tx.kind, KIND);
-            ratios.push(unsigned(tx.frame_data().unwrap(), "fillRatio").unwrap());
-        }
-    }
-    ratios
 }
 
 #[test]
@@ -120,14 +101,11 @@ fn reveals_from_strangers_in_any_order_leave_the_highest_ratio_and_stop_nothing(
             for ratio in ratios {
                 let raised = ratio > highest;
                 highest = highest.max(ratio);
-                let applied = observe(&mut state, stack, pull, ratio);
+                let raised_target_pulls = observe(&mut state, stack, pull, ratio);
                 assert_eq!(stored(&state), &with(&route, &known, count(highest)));
-                // Only the source user hands a reveal on, and only one that pays more than the last.
-                let port = entity_id == SOURCE_USER && raised;
-                assert_eq!(ported(&applied), vec![u64::from(ratio); usize::from(port)]);
                 // Only a raised Target slot can answer a dispute that waits for it.
                 assert_eq!(
-                    applied.raised_target_pulls.len(),
+                    raised_target_pulls.len(),
                     usize::from(leg == "target" && raised)
                 );
             }
@@ -154,8 +132,7 @@ fn a_reveal_in_another_slot_of_the_same_ladder_changes_neither_leg() {
                 string(&format!("0x{}", "ab".repeat(32))),
             ),
         ] {
-            let applied = observe(&mut state, stack, &pull, 65_535);
-            assert!(applied.outputs.is_empty() && applied.raised_target_pulls.is_empty());
+            assert!(observe(&mut state, stack, &pull, 65_535).is_empty());
             assert_eq!(stored(&state), &route);
         }
         // Its own slot on the sibling's chain is not its slot either.
@@ -169,19 +146,137 @@ fn a_reveal_in_another_slot_of_the_same_ladder_changes_neither_leg() {
     }
 }
 
+/// The Entity root tells an absent collection from an empty one.
 #[test]
-fn a_finished_route_records_a_late_reveal_and_does_nothing_else() {
+fn a_reveal_that_no_route_waits_for_changes_nothing() {
+    let route = resting();
+    for (entity_id, leg, stack) in PARTIES {
+        let mut state = EntityStateSlice::empty(entity_id, 1_000);
+        let before = state.clone();
+        let pull = field(&route, &format!("{leg}Pull")).unwrap();
+        assert!(observe(&mut state, stack, pull, 65_535).is_empty());
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
+fn a_finished_route_still_records_a_late_reveal() {
     for status in ["settled", "cancelled", "expired"] {
         let route = with(&resting(), "status", string(status));
         let mut state = party(SOURCE_USER, &route);
         let pull = field(&route, "sourcePull").unwrap();
-        let applied = observe(&mut state, SOURCE_STACK, pull, 65_535);
-        assert!(applied.outputs.is_empty());
+        observe(&mut state, SOURCE_STACK, pull, 65_535);
         assert_eq!(
             stored(&state),
             &with(&route, "sourceRegistryFillRatio", count(65_535_u64))
         );
     }
+}
+
+#[test]
+fn a_raise_is_worth_a_transaction_if_it_is_large_or_the_last_one() {
+    for (disclosed, carried, before_close, after_close) in [
+        (0, 0, false, false),
+        (1, 0, true, true),
+        (2, 1, true, true),
+        (3, 2, false, true),
+        (0x1fff, 0x1000, false, true),
+        (0x2000, 0x1000, true, true),
+        (0x8fff, 0x8000, false, true),
+        (0x9000, 0x8000, true, true),
+        (5, 9, false, false),
+    ] {
+        let worth = |is_closed| is_reveal_worth_carrying(disclosed, carried, is_closed);
+        assert_eq!([worth(false), worth(true)], [before_close, after_close]);
+    }
+    // A hub that raises its slot as slowly as it can.
+    let mut steps = vec![0];
+    for disclosed in 1..=0xffff {
+        if is_reveal_worth_carrying(disclosed, steps[steps.len() - 1], false) {
+            steps.push(disclosed);
+        }
+    }
+    assert_eq!(steps.len() - 1, 27);
+}
+
+#[test]
+fn a_port_is_due_while_target_lacks_much_and_once_the_source_slot_is_closed() {
+    let route = resting();
+    let source = |ratio: u64| {
+        party(
+            SOURCE_USER,
+            &with(&route, "sourceRegistryFillRatio", count(ratio)),
+        )
+    };
+    let target = |ratio: u64| with(&route, "targetRegistryFillRatio", count(ratio));
+    let due = |entities: &[EntityStateSlice], now| {
+        due_reveal_ports(entities.iter(), now).unwrap().len() == 1
+    };
+    let (source_due, target_due) = (deadline(&route, "source"), deadline(&route, "target"));
+    for (now, disclosed, carried, is_due) in [
+        (source_due, 0, 0, false),
+        (source_due, 1, 0, true),
+        (source_due, 1, 1, false),
+        (source_due, 0x8421, 1, true),
+        (source_due + 1, 0, 0, true),
+        (source_due + 1, 1, 1, true),
+        (target_due, 1, 1, true),
+        (target_due + 1, 1, 0, false),
+    ] {
+        let paid = target(carried);
+        assert_eq!(
+            due(&[source(disclosed), party(TARGET_USER, &paid)], now),
+            is_due
+        );
+        for status in ["settled", "cancelled", "expired"] {
+            let over = party(TARGET_USER, &with(&paid, "status", string(status)));
+            assert!(!due(&[source(disclosed), over], now));
+        }
+    }
+    // Two copies of the Source route can be at different events. The highest one counts.
+    let user = party(TARGET_USER, &target(1));
+    assert!(due(&[source(0x8421), source(1), user], source_due));
+}
+
+#[test]
+fn only_the_target_user_needs_a_port_and_one_slot_is_one_order() {
+    let route = resting();
+    let now = deadline(&route, "target");
+    let due = |state: &EntityStateSlice| due_reveal_ports(std::iter::once(state), now).unwrap();
+    let mut state = party(TARGET_USER, &route);
+    collection(&mut state.cross_jurisdiction_swaps)
+        .insert("order-2".into(), with(&route, "orderId", string("order-2")))
+        .unwrap();
+    let ports = due(&state);
+    let order = ports.first().unwrap();
+    assert_eq!(ports.len(), 1);
+    for (stack, name, slot) in [
+        (
+            SOURCE_STACK,
+            "source",
+            (order.ladder_hash(), order.source_deadline),
+        ),
+        (
+            TARGET_STACK,
+            "target",
+            (order.ladder_hash(), order.target_deadline()),
+        ),
+    ] {
+        assert_eq!(
+            route_registry_slot(&route, name, stack).unwrap(),
+            Some(slot)
+        );
+    }
+    assert_eq!(
+        [&order.source[..], &order.target[..]],
+        [SOURCE_STACK, TARGET_STACK]
+    );
+    for entity_id in [SOURCE_USER, SOURCE_HUB, TARGET_HUB] {
+        assert!(due(&party(entity_id, &route)).is_empty());
+    }
+    let mut unagreed = route.clone();
+    remove(&mut unagreed, "sourcePull").unwrap();
+    assert!(due(&party(TARGET_USER, &unagreed)).is_empty());
 }
 
 /// A copy that claims a paid slot would make this Entity skip its own reveal and lose the leg.
@@ -195,10 +290,6 @@ fn no_peer_can_hand_this_entity_registry_evidence() {
         (
             "sourceReveal",
             witness_value(&witness(0x1000), KIND).unwrap(),
-        ),
-        (
-            "targetReveal",
-            witness_value(&witness(65_535), KIND).unwrap(),
         ),
     ] {
         set(&mut claimed, name, value).unwrap();
@@ -343,123 +434,4 @@ fn an_unusable_ratio_is_a_caller_bug_and_stays_loud() {
     for ratio in [0, 65_536] {
         assert!(reveal_witness(&binary(1), ratio, KIND).is_err());
     }
-}
-
-fn target_authority() -> EntityFrameAuthority {
-    let mut authority = authority(
-        "target-user-signer",
-        2,
-        "0x2222222222222222222222222222222222222222",
-    );
-    let jurisdiction = authority.config.jurisdiction.as_mut().unwrap();
-    set(jurisdiction, "name", string("Target")).unwrap();
-    authority
-}
-
-/// The publications one ported reveal makes at `at_ms`: the registration and its send time.
-fn port(
-    state: &mut EntityStateSlice,
-    fill_ratio: u16,
-    at_ms: u64,
-) -> Vec<(HashLadderRegistration, u64)> {
-    state.timestamp = at_ms;
-    let data = obj(vec![
-        ("routeId", string("order-1")),
-        ("binary", string(&binary(fill_ratio))),
-        ("fillRatio", count(fill_ratio)),
-    ]);
-    let command = projected(KIND, data).unwrap();
-    let result = apply_salvage(state, &BTreeMap::new(), &command, &target_authority()).unwrap();
-    assert!(result.outputs.is_empty() && result.events.is_empty());
-    let sent = result.j_outputs.into_iter().map(|output| match output {
-        crate::EntityJOutput::TargetReveal {
-            registration,
-            timestamp,
-            ..
-        } => (registration, timestamp),
-        other => panic!("{other:?}"),
-    });
-    sent.collect()
-}
-
-#[test]
-fn a_hub_that_raises_its_reveal_step_by_step_costs_the_user_two_transactions() {
-    let route = resting();
-    let mut state = party(TARGET_USER, &route);
-    let source_due = deadline(&route, "source");
-    let first = port(&mut state, 0x1000, (source_due - 100) * 1_000).remove(0);
-    assert_eq!(first.1, (source_due - 100) * 1_000);
-    assert_eq!(
-        Some(first.0.slot()),
-        route_registry_slot(&route, "target", TARGET_STACK).unwrap()
-    );
-    // Every raise waits for the first second after the Source slot closes: no larger one can appear
-    // after it.
-    let second = port(&mut state, 0x2000, (source_due - 50) * 1_000).remove(0);
-    let third = port(&mut state, 0x3000, source_due * 1_000).remove(0);
-    for raise in [&second, &third] {
-        assert_eq!(raise.1, (source_due + 1) * 1_000);
-    }
-    assert!(port(&mut state, 0x2000, source_due * 1_000).is_empty());
-    assert_eq!(
-        stored(&state),
-        &with(
-            &route,
-            "targetReveal",
-            witness_value(&witness(0x3000), KIND).unwrap()
-        )
-    );
-
-    let committed = stored(&state).clone();
-    let mut live = |registry: Option<u16>, status: &str| {
-        let mut observed = with(&committed, "status", string(status));
-        if let Some(ratio) = registry {
-            set(&mut observed, "targetRegistryFillRatio", count(ratio)).unwrap();
-        }
-        store(&mut state, observed);
-        [&first, &second, &third].map(|(registration, timestamp)| {
-            let authority = target_authority();
-            let scheduled = *timestamp > source_due * 1_000;
-            !is_target_reveal_settled(&state, Some(&authority), registration, scheduled).unwrap()
-        })
-    };
-    // The first is out already and may still need a resend. The second never leaves: the third
-    // carries more.
-    assert_eq!(live(None, "resting"), [true, false, true]);
-    // Someone else, a watchtower or a stranger, wrote the highest ratio: nothing is left to pay for.
-    assert_eq!(live(Some(0x3000), "resting"), [false, false, false]);
-    // A smaller one of theirs saves nothing: the user still owes the chain the highest.
-    assert_eq!(live(Some(0x2000), "resting"), [false, false, true]);
-    assert_eq!(live(None, "settled"), [false, false, false]);
-}
-
-#[test]
-fn a_port_with_nothing_to_raise_publishes_nothing() {
-    let paid = with(&resting(), "targetRegistryFillRatio", count(0x2000_u64));
-    let settled = with(&resting(), "status", string("settled"));
-    for route in [&paid, &settled] {
-        let mut state = party(TARGET_USER, route);
-        assert!(port(&mut state, 0x2000, 1_000).is_empty());
-        assert_eq!(stored(&state), route);
-    }
-    // More than somebody else wrote goes out at once.
-    let sent = port(&mut party(TARGET_USER, &paid), 0x3000, 1_000).remove(0);
-    assert_eq!((sent.0.witness, sent.1), (witness(0x3000), 1_000));
-}
-
-#[test]
-fn a_target_reveal_is_published_through_the_whole_deadline_second_and_not_after() {
-    let route = resting();
-    let due = deadline(&route, "target");
-    let mut timely = party(TARGET_USER, &route);
-    assert_eq!(
-        port(&mut timely, 0x1000, due * 1_000 + 999),
-        [(
-            pull_registration(field(&route, "targetPull").unwrap(), witness(0x1000), KIND).unwrap(),
-            due * 1_000 + 999
-        )]
-    );
-    let mut late = party(TARGET_USER, &route);
-    assert!(port(&mut late, 0x1000, (due + 1) * 1_000).is_empty());
-    assert_eq!(stored(&late), &route);
 }

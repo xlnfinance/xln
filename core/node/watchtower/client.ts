@@ -5,7 +5,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { buildWatchtowerReceiptMessage } from '../storage/recovery/bundle/crypto';
 import type { TowerAppointmentV1, TowerReceiptV1 } from '../storage/recovery/bundle/types';
 import { buildTowerRequestUrl, withTowerDeadline } from '../storage/recovery/discovery/tower-http';
-import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from './reveal-port';
+import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '../../extensions/cross-j/reveal-port';
 
 /** Verify an exact backup or last-resort receipt against the tower signer supplied by the caller. */
 export function verifyTowerReceipt(

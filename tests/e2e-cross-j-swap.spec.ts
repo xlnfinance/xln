@@ -1773,8 +1773,8 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         expect(await sourceAskSize(aliceDisputeOrderId, aliceDisputeRoute.venueId)).toBeGreaterThan(0n);
         await waitForCrossRouteStatus(bobPage, bobRpc2, targetHubId, bobDisputeOrderId, ['settled'], 'Bob dispute');
 
-        // Bob can disappear after submitting the counter-order. Dispute salvage is driven by
-        // Alice/source+target sibling state and must not require the counterparty browser.
+        // Bob can disappear after submitting the counter-order. Recovery is driven by Alice's own
+        // Source and Target state and must not require the counterparty browser.
         await bobContext.close();
         bobContext = null;
 
@@ -1788,15 +1788,8 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           ),
         );
 
-        // Salvage from dispute evidence is no longer observable from a synthetic
-        // DisputeStarted: the hardened flow (8c2f98ba4) only extracts pull
-        // results from FINALIZED dispute arguments matched against the entity's
-        // own signed argument snapshot, so injected starter args are rejected
-        // by design. That contract is covered deterministically by
-        // queueCrossJurisdictionSalvageFromFinalizedArguments unit tests
-        // (audit-failfast-regressions part 1-3). This spec keeps the real
-        // browser coverage: a disputed-fill route stays recoverable with the
-        // counterparty browser gone (steps above).
+        // A disputed-fill route stays recoverable with the counterparty browser gone. How a reveal
+        // reaches the second chain is proven on real chains in cross-jurisdiction-reveal-carrier.test.ts.
       } finally {
         await Promise.all([
           aliceContext ? aliceContext.close().catch(() => {}) : Promise.resolve(),

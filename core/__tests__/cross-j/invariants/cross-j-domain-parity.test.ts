@@ -189,7 +189,7 @@ test('an intent states opening terms only', () => {
     filledTargetAmount: 1n, executionSourceAmount: 1n, executionTargetAmount: 1n, claimedRatio: 1,
     sourceClaimed: 1n, targetClaimed: 1n, sourceCloseProof: closeProof, targetCloseProof: closeProof,
     pendingClearRequestedAt: 1, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
-    sourceReveal: reveal, targetReveal: reveal, settledAt: 1,
+    sourceReveal: reveal, settledAt: 1,
   };
   for (const [field, value] of Object.entries(progress)) {
     const supplied = { ...complete(), [field]: value };

@@ -53,7 +53,8 @@ pub struct JWatcherConfig {
     pub erc20_tokens: BTreeMap<[u8; 20], u64>,
     pub external_wallets: Vec<WatchedExternalWallet>,
     /// Anyone may write a reveal and the event names nobody. The committed routes
-    /// decide who reads it, so a stranger's slot reaches no Entity.
+    /// decide who reads it, so a stranger's slot reaches no Entity. Routes open and
+    /// close while the watcher runs: every poll takes them from the Entity again.
     pub registry_slots: BTreeSet<RegistrySlot>,
     pub confirmation_depth: u64,
     pub max_blocks_per_poll: u64,

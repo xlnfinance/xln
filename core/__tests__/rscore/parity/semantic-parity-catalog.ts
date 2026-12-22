@@ -165,7 +165,6 @@ export const ENTITY_TX_SEMANTIC_CATALOG = [
   coveredEntity('crossJurisdictionBookOrderRemoved', 'core/entity/tx/handlers/cross-j/book-order.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossJurisdictionFillNotice', 'core/entity/tx/handlers/cross-j/fill.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossJurisdictionForceSiblingDispute', 'core/entity/tx/handlers/cross-j/force-sibling-dispute.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
-  coveredEntity('crossJurisdictionSalvage', 'core/entity/tx/handlers/cross-j/salvage.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('crossPullClose', 'core/entity/tx/handlers/payments/pull.ts', CROSS_J_ENTITY_KINDS_EVIDENCE),
   coveredEntity('directPayment', 'core/entity/tx/handlers/payments/direct-payment.ts', MIXED_REPLAY_EVIDENCE),
   coveredEntity('disputeFinalize', 'core/entity/tx/handlers/dispute/index.ts', MIXED_REPLAY_EVIDENCE),

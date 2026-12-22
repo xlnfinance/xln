@@ -299,29 +299,6 @@ pub fn prepare_certified_entity_j_intents(
     install_profile_witnesses(replica_metadata, witnesses, state.height, state.timestamp)?;
     for output in outputs {
         match output {
-            EntityJOutput::TargetReveal {
-                jurisdiction_name,
-                entity_id,
-                registration,
-                signer_id,
-                timestamp,
-            } => {
-                if hex(&entity_id) != state.entity_id.to_ascii_lowercase()
-                    || signer_id != local_signer_id
-                {
-                    return Err(error("TARGET_REVEAL_ENTITY_MISMATCH"));
-                }
-                prepared.governance.push(
-                    super::target_reveal::prepare_target_reveal(
-                        jurisdiction_name,
-                        entity_id,
-                        registration,
-                        signer_id,
-                        timestamp,
-                    )
-                    .map_err(|e| error(e.to_string()))?,
-                );
-            }
             EntityJOutput::BatchIntent {
                 jurisdiction_name,
                 batch_hash,

@@ -32,8 +32,6 @@ import type { CrossJurisdictionPullLeg } from '../../types/cross-jurisdiction';
 export const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 export const entity = (byte: string): string => `0x${byte.repeat(32)}`;
 export const secret = (byte: string): string => `0x${byte.repeat(32)}`;
-export const partialBinary = (ratio: number): string =>
-  `0x${ratio.toString(16).padStart(4, '0')}${[secret('a1'), secret('a2'), secret('a3'), secret('a4')].map(node => node.slice(2)).join('')}`;
 
 /** What the registry emits when anyone, hub, user or stranger, writes this reveal for this Pull. */
 export const registryRevealEvent = (

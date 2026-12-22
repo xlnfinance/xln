@@ -65,15 +65,15 @@ fn label(work: &EntityPendingWork) -> String {
 
 fn mixed_commit_phase_work() -> VecDeque<EntityPendingWork> {
     VecDeque::from([
-        command("author-a", 0, EntityTxKind::CrossJurisdictionSalvage),
+        command("author-a", 0, EntityTxKind::RequestCrossJurisdictionClear),
         EntityPendingWork::Projected(projected(EntityTxKind::CrossJurisdictionFillNotice)),
         command(
             "author-a",
             1,
             EntityTxKind::MaterializeCrossJurisdictionSwap,
         ),
-        command("author-b", 0, EntityTxKind::CrossJurisdictionSalvage),
-        command("author-a", 2, EntityTxKind::CrossJurisdictionSalvage),
+        command("author-b", 0, EntityTxKind::RequestCrossJurisdictionClear),
+        command("author-a", 2, EntityTxKind::RequestCrossJurisdictionClear),
         EntityPendingWork::Projected(projected(EntityTxKind::ScheduledWake)),
     ])
 }
@@ -137,7 +137,7 @@ fn a_flush_that_refuses_everything_drops_only_its_last_refusal() {
 fn registration_without_account_transition_does_not_trigger_deferral() {
     let work = VecDeque::from([
         command("author-a", 0, EntityTxKind::RegisterCrossJurisdictionSwap),
-        command("author-a", 1, EntityTxKind::CrossJurisdictionSalvage),
+        command("author-a", 1, EntityTxKind::RequestCrossJurisdictionClear),
     ]);
     let admission = materialization_admission(&work).expect("admission");
     assert!(admission.commit_phase);
@@ -166,7 +166,7 @@ fn bare_setup_defers_only_itself_and_nested_account_input_triggers_selection() {
         nested_account,
         proposer_materialized(EntityTxKind::MaterializeCrossJurisdictionClear),
         EntityPendingWork::Projected(projected(EntityTxKind::ScheduledWake)),
-        local_batch(EntityTxKind::CrossJurisdictionSalvage),
+        local_batch(EntityTxKind::RequestCrossJurisdictionClear),
     ]);
     let admission = materialization_admission(&work).expect("admission");
     assert!(admission.requires_commit_phase_selection());
@@ -178,7 +178,7 @@ fn bare_setup_defers_only_itself_and_nested_account_input_triggers_selection() {
         [
             "proposer:runtimeOutput",
             "scheduledWake",
-            "local:crossJurisdictionSalvage",
+            "local:requestCrossJurisdictionClear",
         ]
     );
 }

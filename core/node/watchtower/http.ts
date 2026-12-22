@@ -23,7 +23,8 @@ import { validateBoardExpiryStartRecordFields } from './store/decode';
 import type { StoredBoardExpiryStartRecord } from './store/types';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
-import { decodeRevealPortOrder, type RevealPortOrder } from './reveal-port';
+import type { RevealPortOrder } from '../../extensions/cross-j/reveal-port';
+import { decodeRevealPortOrder } from './reveal-port';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
 import {
   PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,

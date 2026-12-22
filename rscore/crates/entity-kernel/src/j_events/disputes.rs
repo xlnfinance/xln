@@ -1219,21 +1219,10 @@ pub(super) fn apply_hash_ladder_reveal_registered(
     event: &HashLadderRevealRegisteredEvent,
 ) -> Result<(), EntityKernelError> {
     let stack = crate::cross_j::own_stack(authority);
-    let applied = crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack)?;
-    for (account_id, pull_id) in &applied.raised_target_pulls {
+    let raised = crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack)?;
+    for (account_id, pull_id) in &raised {
         record_target_recovery_result(context, account_id, pull_id, event.fill_ratio)?;
     }
-    if !applied.outputs.is_empty() {
-        push_status(
-            &mut context.events,
-            format!(
-                "🌉 Cross-j reveal observed: porting ratio {} to {} target lane(s)",
-                event.fill_ratio,
-                applied.outputs.len()
-            ),
-        );
-    }
-    context.outputs.extend(applied.outputs);
     Ok(())
 }
 

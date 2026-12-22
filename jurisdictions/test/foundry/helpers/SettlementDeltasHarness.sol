@@ -19,7 +19,7 @@ import "../../../solidity/mocks/TransformerLivenessHarness.sol";
 /// without modeling secp256k1.
 contract SettlementDeltasHarness {
   mapping(bytes => mapping(uint256 => AccountCollateral)) public collaterals;
-  mapping(bytes32 => mapping(uint256 => uint16)) public ladderRecords;
+  mapping(bytes32 => mapping(uint256 => HashLadderSlot)) internal ladderSlots;
 
   TransformerLivenessHarness public immutable transformer;
 
@@ -155,6 +155,10 @@ contract SettlementDeltasHarness {
     return keccak256(abi.encodePacked(HashLadder.hashFullSecret(fullSecret), LADDER_PARTIAL_ROOT));
   }
 
+  function ladderRatio(bytes32 ladder, uint256 deadline) external view returns (uint256) {
+    return ladderSlots[ladder][deadline].fillRatio;
+  }
+
   /// @dev Registers a full-fill reveal through the production library.
   function registerFull(bytes32 fullSecret, uint256 deadline) external returns (bool timely) {
     HashLadderRegistration memory reg;
@@ -163,7 +167,7 @@ contract SettlementDeltasHarness {
     reg.deadline = deadline;
     reg.witness.fillRatio = type(uint16).max; // FULL_FILL_RATIO fast path
     reg.witness.fullSecret = fullSecret;
-    return HashLadderRegistry.registerReveal(ladderRecords, reg);
+    return HashLadderRegistry.registerReveal(ladderSlots, reg);
   }
 
   // ═══════════════ C4-hardening wave-2 extensions (fault modes, argument

@@ -6,7 +6,7 @@ import { queueSourceReveal } from '../../../entity/tx/j-events-htlc';
 import { getPullLockAdmissionError } from '../../../account/tx/handlers/settlement/pull';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
-import type { EntityInput, EntityState } from '../../../entity/types';
+import type { EntityState } from '../../../entity/types';
 import {
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
@@ -76,8 +76,6 @@ const party = (role: keyof typeof PARTIES) => {
 };
 
 const stored = (state: EntityState, { orderId }: CrossJurisdictionSwapRoute) => state.crossJurisdictionSwaps!.get(orderId)!;
-const portsOf = (outputs: readonly EntityInput[] = []) =>
-  outputs.flatMap(output => output.entityTxs ?? []).filter(tx => tx.type === 'crossJurisdictionSalvage');
 
 const ORDERS: readonly (readonly number[])[] = [
   [1, 0x0fff, 0x1000, 65_535], [65_535, 0x1000, 0x0fff, 1], [0x1000, 1, 65_535, 0x0fff], [0x0fff, 0x0fff, 0x1000, 0x1000],
@@ -92,14 +90,12 @@ for (const role of ['sourceUser', 'sourceHub', 'targetHub', 'targetUser'] as con
       let current = state;
       let highest = 0;
       for (const ratio of ratios) {
-        const raised = ratio > highest;
         highest = Math.max(highest, ratio);
         const result = await observe(current, pull, ratio);
         current = result.newState;
         expect(stored(current, route)[`${leg}RegistryFillRatio`]).toBe(highest);
-        // Only the source user hands a reveal on, and only one that pays more than the last.
-        expect(portsOf(result.outputs).map(tx => (tx.data as { fillRatio: number }).fillRatio))
-          .toEqual(role === 'sourceUser' && raised ? [ratio] : []);
+        // However many of them arrive, they make this Entity no work: carrying a reveal on is not a transition.
+        expect(result.outputs).toEqual([]);
         expect(result.accountTxs ?? []).toEqual([]);
       }
       const { [`${leg}RegistryFillRatio`]: _recorded, ...untouched } = stored(current, route);
@@ -142,7 +138,6 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
     sourceRegistryFillRatio: 65_535,
     targetRegistryFillRatio: 65_535,
     sourceReveal: revealWitness(reveal(0x1000)),
-    targetReveal: revealWitness(reveal(65_535)),
   }) satisfies Partial<CrossJurisdictionSwapRoute>;
 
   for (const role of ['sourceHub', 'targetHub', 'sourceUser', 'targetUser'] as const) {
@@ -175,14 +170,16 @@ test('no peer can hand this Entity registry evidence: it would skip its own reve
 });
 
 test('a finished route records a late reveal and does nothing else', async () => {
-  for (const status of ['settled', 'cancelled', 'expired'] as const) {
-    const { state, route, observe } = party('sourceUser');
-    state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
-    const before = computeEntityConsensusSectionDigestsCold(state);
-    const { newState, outputs } = await observe(state, route.sourcePull!, 65_535);
-    expect(outputs).toEqual([]);
-    expect(stored(newState, route)).toEqual({ ...route, status, sourceRegistryFillRatio: 65_535 });
-    // The frame that failed or was replayed starts from the same bytes.
-    expect(computeEntityConsensusSectionDigestsCold(state)).toEqual(before);
+  for (const leg of ['source', 'target'] as const) {
+    for (const status of ['settled', 'cancelled', 'expired'] as const) {
+      const { state, route, observe } = party(`${leg}User`);
+      state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
+      const before = computeEntityConsensusSectionDigestsCold(state);
+      const { newState, outputs } = await observe(state, route[`${leg}Pull`]!, 65_535);
+      expect(outputs).toEqual([]);
+      expect(stored(newState, route)).toEqual({ ...route, status, [`${leg}RegistryFillRatio`]: 65_535 });
+      // The frame that failed or was replayed starts from the same bytes.
+      expect(computeEntityConsensusSectionDigestsCold(state)).toEqual(before);
+    }
   }
 });

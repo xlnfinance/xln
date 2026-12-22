@@ -11,10 +11,8 @@ import { safeStringify } from '../../../core/protocol/serialization';
 import { encodeBinaryPayload } from '../../../core/protocol/serialization/binary-codec';
 import {
   buildCrossJurisdictionPullBinding,
-  buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   cloneCrossJurisdictionRoute,
-  getCrossJurisdictionPrivateSeed,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
 import { parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
@@ -163,8 +161,6 @@ const runCase = async (name: string, initial: EntityState, tx: EntityTx) => {
   };
   const outbox = {
     hashesToSign: result.hashesToSign ?? [],
-    targetReveals: (result.jOutputs ?? []).flatMap(input => input.jTxs.flatMap(tx =>
-      tx.type === 'hashLadderReveal' ? [{ jurisdictionName: input.jurisdictionName, ...tx }] : [])),
     outputs: result.outputs.map(output => ({
       entityId: output.entityId,
       signerId: output.signerId,
@@ -371,26 +367,6 @@ export const executeCrossJEntityKindsGroupD = async () => {
     'orderbookSweepCrossJurisdiction',
     sweepState,
     { type: 'orderbookSweepCrossJurisdiction', data: { reason: 'group-d-expired' } },
-  ));
-
-  const salvageRoute = filledRoute();
-  const salvageState = state(TARGET_USER, TARGET_USER_SIGNER, TARGET_HUB, salvageRoute);
-  const salvageBinary = buildCrossJurisdictionPullReveal(
-    salvageRoute,
-    32_768,
-    getCrossJurisdictionPrivateSeed(env, salvageRoute),
-  ).binary;
-  cases.push(await runCase(
-    'crossJurisdictionSalvage',
-    salvageState,
-    { type: 'crossJurisdictionSalvage', data: {
-      routeId: salvageRoute.orderId,
-      binary: salvageBinary,
-      fillRatio: 32_768,
-      sourceEntityId: SOURCE_USER,
-      sourceCounterpartyEntityId: SOURCE_HUB,
-      observedAt: NOW,
-    } },
   ));
 
   const forceRoute = preparedRoute();

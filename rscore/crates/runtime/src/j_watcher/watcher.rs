@@ -581,18 +581,14 @@ fn collect_single_event(
             if !config.registry_slots.contains(&(ladder_hash, deadline)) {
                 return Ok(());
             }
-            let fill_ratio = u16::try_from(safe_uint(&words.data[0], "fillRatio")?)
-                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?;
-            if fill_ratio == 0 {
-                return Err(JWatcherError::EventAbi("hashLadderDomain"));
-            }
+            let witness = words.hash_ladder_witness()?;
             JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
                 metadata,
                 ladder_hash,
                 deadline,
-                fill_ratio,
-                full_secret: words.data[1],
-                reveals: [words.data[2], words.data[3], words.data[4], words.data[5]],
+                fill_ratio: witness.fill_ratio,
+                full_secret: witness.full_secret,
+                reveals: witness.reveals,
             })
         }
         ContractEventKind::DebtCreated => {

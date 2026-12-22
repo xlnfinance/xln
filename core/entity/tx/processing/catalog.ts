@@ -15,7 +15,6 @@ export const ENTITY_TX_TYPES = [
   'boardHandover', 'chat', 'chatMessage',
   'crossJurisdictionBookOrderRemoved', 'crossJurisdictionFillNotice',
   'crossJurisdictionForceSiblingDispute',
-  'crossJurisdictionSalvage',
   'crossPullClose', 'directPayment', 'disputeFinalize', 'disputeStart', 'e2r',
   'entityCommand', 'entityRegistryActivateBoard', 'entityRegistryCancelAction',
   'entityRegistryProposeControlBoard', 'entityRegistryReleaseControlShares',

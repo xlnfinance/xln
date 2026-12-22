@@ -85,7 +85,6 @@ struct EffectsProjection {
 #[serde(rename_all = "camelCase")]
 struct OutboxProjection {
     hashes_to_sign: Vec<Value>,
-    target_reveals: Vec<Value>,
     outputs: Vec<Value>,
     account_txs: Vec<AccountTxProjection>,
 }
@@ -391,22 +390,6 @@ fn assert_outbox(case: &Case, actual: &CrossJurisdictionApplyResult) {
         "{} signs nothing",
         case.name
     );
-    let reveals = actual.j_outputs.iter().map(|output| {
-        let crate::EntityJOutput::TargetReveal { jurisdiction_name, entity_id, registration: r, signer_id, timestamp } = output
-            else { panic!("unexpected J output") };
-        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
-        serde_json::json!({"jurisdictionName":jurisdiction_name,"type":"hashLadderReveal","entityId":hex(entity_id),
-            "timestamp":timestamp,"data":{"signerId":signer_id,"registration":{
-                "fullHash":hex(&r.full_hash),"partialRoot":hex(&r.partial_root),"deadline":r.deadline,
-                "witness":{"fillRatio":r.witness.fill_ratio,"fullSecret":hex(&r.witness.full_secret),
-                "reveals":r.witness.reveals.iter().map(|v| hex(v)).collect::<Vec<_>>()}}}})
-    }).collect::<Vec<_>>();
-    assert_eq!(
-        reveals, case.outbox.target_reveals,
-        "{} standalone J output",
-        case.name
-    );
-
     assert_eq!(
         actual.outputs.len(),
         case.outbox.outputs.len(),
@@ -607,7 +590,6 @@ fn clear_without_a_source_account_matches_the_typescript_status_only() {
             assert_eq!(state, before);
             assert!(result.outputs.is_empty());
             assert!(result.proposal_work.is_empty());
-            assert!(result.j_outputs.is_empty());
             assert!(result.orderbook_deltas.is_empty());
             assert!(result.account_envelope_mutations.is_empty());
         }
@@ -741,7 +723,6 @@ fn a_filled_clear_and_its_proposer_stop_at_the_same_source_claim_tick() {
             assert_eq!(current, before);
             assert!(result.outputs.is_empty());
             assert!(result.proposal_work.is_empty());
-            assert!(result.j_outputs.is_empty());
         }
     }
 }
@@ -860,7 +841,6 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
         assert_eq!(current, before);
         assert!(result.proposal_work.is_empty());
         assert!(result.outputs.is_empty());
-        assert!(result.j_outputs.is_empty());
         assert_eq!(
             result.orderbook_deltas,
             [SameJOutputDelta::Remove {
@@ -890,7 +870,7 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
         fixture.canonical_source,
         "TypeScript applyEntityTx cross-j Group D semantic transitions"
     );
-    assert_eq!(fixture.cases.len(), 12, "all Group D cases");
+    assert_eq!(fixture.cases.len(), 11, "all Group D cases");
     for case in fixture.cases {
         let transaction = tx(&case.tx);
         if transaction.kind == EntityTxKind::CrossJurisdictionForceSiblingDispute {

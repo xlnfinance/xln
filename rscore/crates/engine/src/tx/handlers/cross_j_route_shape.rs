@@ -51,7 +51,6 @@ const OPTIONAL: &[&str] = &[
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
-    "targetReveal",
     "sourceClaimed",
     "targetClaimed",
     "expiresAt",
@@ -92,7 +91,6 @@ const PROGRESS: &[&str] = &[
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceReveal",
-    "targetReveal",
     "settledAt",
 ];
 const INTEGERS: &[&str] = &[
@@ -171,7 +169,6 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
         ("domain", "DOMAIN", domain),
         ("timePolicy", "TIME", time_policy),
         ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
-        ("targetReveal", "TARGET_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {
         if let Some(value) = get(fields, key) {

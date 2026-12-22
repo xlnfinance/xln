@@ -4,7 +4,6 @@ import { PersistentEntityAccountMap } from '../../../entity/state/persistent-acc
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
-import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { rmSync } from 'node:fs';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -64,9 +63,7 @@ import { getCrossJurisdictionBookAdmissionError } from '../../../extensions/cros
 
 import {
   buildCrossJurisdictionPullBinding,
-  buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
-  deriveCrossJurisdictionPrivateSeed,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
 
@@ -92,7 +89,6 @@ import { applyJEvent } from '../../../entity/tx/j-events';
 import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
 
 
-import { queueCrossJurisdictionRevealPorts } from '../../../entity/tx/j-events-htlc';
 
 import {
   canonicalDisputeFinalizationEvidenceHash,
@@ -523,23 +519,6 @@ describe('audit fail-fast regressions', () => {
         data: { route: {} },
       } as any],
     })).toThrow('RUNTIME_CROSS_J_EXTERNAL_INGRESS_FORBIDDEN');
-
-    for (const entityId of [`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`]) {
-      expect(() => assertExternalEntityInputAllowed({
-        entityId,
-        signerId: `0x${'01'.repeat(20)}`,
-        entityTxs: [{
-          type: 'crossJurisdictionSalvage',
-          data: {
-            routeId: 'raw-local-salvage',
-            binary: '0x01',
-            fillRatio: 1,
-            sourceEntityId: `0x${'11'.repeat(32)}`,
-            sourceCounterpartyEntityId: `0x${'33'.repeat(32)}`,
-          },
-        }],
-      })).toThrow('RUNTIME_CROSS_J_EXTERNAL_INGRESS_FORBIDDEN');
-    }
 
     expect(() => assertExternalEntityInputAllowed({
       from: remoteRuntime,
@@ -1246,132 +1225,6 @@ describe('audit fail-fast regressions', () => {
         ],
       }),
     ).not.toThrow();
-  });
-
-  test('cross-j salvage routes tx-bearing output to route target signer over stale gossip signer', () => {
-    const env = createEmptyEnv('cross-j-salvage-route-signer');
-    env.scenarioMode = true;
-    env.quietRuntimeLogs = true;
-    env.state.timestamp = 10_000;
-    const sourceUser = `0x${'a1'.repeat(32)}`;
-    const sourceHub = `0x${'a2'.repeat(32)}`;
-    const targetHub = `0x${'a3'.repeat(32)}`;
-    const targetUser = `0x${'a4'.repeat(32)}`;
-    const sourceSigner = `0x${'b1'.repeat(20)}`;
-    const sourceHubSigner = `0x${'b2'.repeat(20)}`;
-    const targetHubSigner = `0x${'b3'.repeat(20)}`;
-    const targetSigner = `0x${'b4'.repeat(20)}`;
-    const staleGossipSigner = `0x${'b5'.repeat(20)}`;
-    const sourceState = makeEntityState(sourceUser);
-    sourceState.config = makeSingleSignerConfigFor(sourceSigner);
-    sourceState.crossJurisdictionSwaps = new Map();
-    attachSigningReplica(env, targetUser, targetSigner);
-    (env as RuntimeReplica & { gossip?: { getProfiles: () => unknown[] } }).gossip = {
-      getProfiles: () => [
-        {
-          entityId: targetUser,
-          metadata: { board: { validators: [{ signerId: staleGossipSigner }] } },
-        },
-      ],
-    };
-
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: 'salvage-route-signer',
-        sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        sourceSignerId: sourceSigner,
-        sourceHubSignerId: sourceHubSigner,
-        targetHubSignerId: targetHubSigner,
-        targetSignerId: targetSigner,
-        source: {
-          jurisdiction: `stack:1:0x${'c1'.repeat(20)}`,
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: `stack:2:0x${'c2'.repeat(20)}`,
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 2,
-          amount: 200n,
-        },
-        status: 'resting',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      {
-        runtimeSeed: 'cross-j-salvage-route-signer',
-        now: env.state.timestamp,
-      },
-    );
-    route.fillSeq = 1;
-    route.cumulativeFillRatio = 0x1234;
-    route.claimedRatio = 0x1234;
-    route.fillNumerator = 0x1234n;
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * 0x1234n) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * 0x1234n) / 65_535n;
-    route.sourceClaimed = route.filledSourceAmount;
-    route.targetClaimed = route.filledTargetAmount;
-    route.status = 'partially_filled';
-    sourceState.crossJurisdictionSwaps.set(route.orderId, route);
-
-    const reveal = buildCrossJurisdictionPullReveal(
-      route,
-      0x1234,
-      deriveCrossJurisdictionPrivateSeed('cross-j-salvage-route-signer', route),
-    );
-    const binary = reveal.binary;
-    const outputs: EntityInput[] = [];
-
-    // The registry event is the only trigger: the source-user lane emits one
-    // port instruction to the target lane named by the route, never to a stale
-    // gossip-hinted signer.
-    expect(
-      queueCrossJurisdictionRevealPorts(
-        sourceState,
-        outputs,
-        [route],
-        revealWitness(reveal),
-        123,
-      ),
-    ).toBe(1);
-
-    const salvageOutput = outputs.find(output => output.entityTxs?.some(tx => tx.type === 'crossJurisdictionSalvage'));
-    expect(salvageOutput?.entityId).toBe(targetUser);
-    expect(salvageOutput?.signerId).toBe(targetSigner);
-    expect(salvageOutput?.signerId).not.toBe(staleGossipSigner);
-    expect(
-      (salvageOutput?.entityTxs?.[0]?.data as { binary?: string }).binary,
-    ).toBe(binary);
-
-    const observerWarnings: string[] = [];
-    const unregisterSink = registerStructuredLogSink(event => {
-      if (event.level === 'warn') observerWarnings.push(event.message);
-    });
-    try {
-      const peerObserver = makeEntityState(sourceHub);
-      const peerOutputs: EntityInput[] = [];
-      expect(
-        queueCrossJurisdictionRevealPorts(
-          peerObserver,
-          peerOutputs,
-          [route],
-          revealWitness(reveal),
-          123,
-        ),
-      ).toBe(0);
-      expect(peerOutputs).toEqual([]);
-    } finally {
-      unregisterSink();
-    }
-    expect(observerWarnings).toEqual([]);
   });
 
   test('an ambiguous local target signer is one typed reject: recorded in both policy modes, surfaced under fail-fast, dropped without halting in production, never mutating either replica', async () => {

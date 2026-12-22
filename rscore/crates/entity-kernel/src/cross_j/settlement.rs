@@ -115,7 +115,6 @@ pub(crate) fn terminalize_finalized_routes(
             }
         };
         remove(&mut route, "sourceReveal")?;
-        remove(&mut route, "targetReveal")?;
         let terminal = if raw_intent {
             "cancelled"
         } else if ratio > 0 {

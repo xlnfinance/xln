@@ -795,7 +795,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
   if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
   if (route.sourceReveal) clone.sourceReveal = cloneCrossJurisdictionRevealWitness(route.sourceReveal);
-  if (route.targetReveal) clone.targetReveal = cloneCrossJurisdictionRevealWitness(route.targetReveal);
   if (sourceClaimed !== undefined) clone.sourceClaimed = sourceClaimed;
   if (targetClaimed !== undefined) clone.targetClaimed = targetClaimed;
   if (expiresAt !== undefined) clone.expiresAt = expiresAt;

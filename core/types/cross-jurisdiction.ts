@@ -148,8 +148,6 @@ export interface CrossJurisdictionSwapRoute {
   targetRegistryFillRatio?: number;
   /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
   sourceReveal?: CrossJurisdictionRevealWitness;
-  /** The highest witness the Target user sent or scheduled. The WAL outbox owns its publication and retries. */
-  targetReveal?: CrossJurisdictionRevealWitness;
   sourceClaimed?: bigint;
   targetClaimed?: bigint;
   status: CrossJurisdictionSwapStatus;

@@ -54,7 +54,6 @@ const CASES = [
   { type: 'crossJurisdictionBookOrderRemoved', data: { orderId: 'order-1', sourceEntityId: A, sourceAccountId: B, route, removedAt: 100, reason: 'done' } },
   { type: 'crossJurisdictionFillNotice', data: { orderId: 'order-1', routeHash: H, fillSeq: 1, cumulativeFillRatio: 65_535, cumulativeExecutionSourceAmount: 5n, cumulativeExecutionTargetAmount: 7n, cancelRemainder: false } },
   { type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B, observedAt: 100 } },
-  { type: 'crossJurisdictionSalvage', data: { routeId: 'route-1', binary: '0x01', fillRatio: 1, sourceEntityId: A, sourceCounterpartyEntityId: B, observedAt: 100 } },
   { type: 'crossPullClose', data: { counterpartyEntityId: B, pullId: 'pull-1', binary: '0x01', proof, route, description: 'close' } },
   { type: 'directPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], description: 'pay', deliveryMode: 'direct' } },
   { type: 'disputeFinalize', data: { counterpartyEntityId: B, description: 'finalize' } },
@@ -115,7 +114,7 @@ const CASES = [
   { type: 'materializeCrossJurisdictionClear', data: { proposerSignerId: 'owner', orderId: 'order-1', binary: '0x01', proof } },
   { type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: 'owner', route } },
   { type: 'resolveHtlcLock', data: { counterpartyEntityId: B, lockId: 'lock-1', secret: H, crossJurisdictionRouteId: 'route-1', description: 'resolve' } },
-  { type: 'runtimeOutput', data: { protocol: 'cross-j', sourceEntityId: A, sourceSignerId: 'owner', targetEntityId: B, entityTxs: [{ type: 'crossJurisdictionSalvage', data: { routeId: 'route-1', binary: '0x01', fillRatio: 1, sourceEntityId: A, sourceCounterpartyEntityId: B } }] } },
+  { type: 'runtimeOutput', data: { protocol: 'cross-j', sourceEntityId: A, sourceSignerId: 'owner', targetEntityId: B, entityTxs: [{ type: 'crossJurisdictionForceSiblingDispute', data: { routeId: 'route-1', observedCounterpartyEntityId: B } }] } },
   { type: 'scheduledWake', data: { version: 1, proposerSignerId: 'owner', dueAt: 100, jobs: [{ kind: 'hook', id: 'hook-1', dueAt: 100 }] } },
   { type: 'setAccountCreditPolicy', data: { counterpartyEntityId: B, usdCreditLimitMinor: 50_000_000_000n, tokenHardLimits: { 1: 10_000_000_000n }, maxQuoteAgeMs: 300_000, maxRebalanceFeeBps: 50 } },
   { type: 'setHubConfig', data: { hubName: 'hub', matchingStrategy: 'amount', policyVersion: 1, routingFeePPM: 1, baseFee: 0n, swapTakerFeeBps: 1, disputeAutoFinalizeMode: 'auto', minCollateralThreshold: 1n, c2rWithdrawSoftLimit: 2n, rebalanceBaseFee: 1n, rebalanceLiquidityFeeBps: 2n, rebalanceGasFee: 3n, rebalanceTimeoutMs: 100 } },
@@ -141,10 +140,10 @@ if (Bun.env['RSCORE_GENERATE_ENTITY_TX_WIRE'] === '1') {
     await Bun.write(VECTORS, `${safeStringify(rows, 2)}\n`);
   });
 } else describe('EntityTx wire', () => {
-  test('production TypeScript admission covers exactly the canonical 68-kind catalog', () => {
+  test('production TypeScript admission covers exactly the canonical 67-kind catalog', () => {
     expect(validatedCases().map(tx => tx.type)).toEqual([...ENTITY_TX_TYPES]);
     expect(vectors().map(row => row.name)).toEqual([...ENTITY_TX_TYPES]);
-    expect(new Set(ENTITY_TX_TYPES).size).toBe(68);
+    expect(new Set(ENTITY_TX_TYPES).size).toBe(67);
   });
   test('TypeScript writes the reviewed shared bytes', () => {
     const recorded = new Map(vectors().map(row => [row.name, row.bytes]));

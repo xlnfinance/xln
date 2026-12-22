@@ -1,17 +1,13 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import { ethers } from 'ethers';
-import type {
-  CrossJurisdictionRevealWitness,
-  CrossJurisdictionSwapRoute,
-} from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type {
   AccountReplica,
   CrossJurisdictionDisputeRecovery,
 } from '../../../types/account';
 import type { EntityInput, EntityState } from '../../types';
 import { addMessage } from '../../frame-events';
-import { encodeHashLadderPartialBinary } from '../../../protocol/htlc/hash-ladder';
 import {
   buildCrossJurisdictionPullReveal,
   CROSS_J_MAX_FILL_RATIO,
@@ -221,63 +217,6 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   }
   return claims;
 };
-
-/**
- * Registry-event driven cross-j recovery. The hub cannot claim the source pull
- * on-chain without making the reveal publicly portable, so the source user hands
- * the same material to the target user, who registers it for the Target leg.
- * `routes` are the ones whose Source slot this event raised: a repeated or
- * smaller reveal emits nothing.
- */
-export function queueCrossJurisdictionRevealPorts(
-  state: EntityState,
-  outputs: EntityInput[],
-  routes: readonly CrossJurisdictionSwapRoute[],
-  witness: CrossJurisdictionRevealWitness,
-  blockNumber: number,
-): number {
-  const self = String(state.entityId || '').toLowerCase();
-  const { fillRatio } = witness;
-  const binary = fillRatio === CROSS_J_MAX_FILL_RATIO
-    ? witness.fullSecret.toLowerCase()
-    : encodeHashLadderPartialBinary(fillRatio, witness.reveals).toLowerCase();
-  const batches = new Map<string, {
-    entityId: string;
-    signerId: string;
-    txs: NonNullable<EntityInput['entityTxs']>;
-  }>();
-  for (const route of routes) {
-    if (route.source.entityId.toLowerCase() !== self || isCrossJurisdictionTerminalStatus(route.status)) continue;
-    const entityId = String(route.target.counterpartyEntityId || '').toLowerCase();
-    const signerId = String(route.targetSignerId || '').toLowerCase();
-    if (!entityId || !signerId) {
-      throw haltRuntimeFailure("CROSS_J_REVEAL_PORT_LANE_MISSING", `CROSS_J_REVEAL_PORT_LANE_MISSING:${route.orderId}`);
-    }
-    const key = `${entityId}\0${signerId}`;
-    const batch = batches.get(key) ?? { entityId, signerId, txs: [] };
-    batch.txs.push({
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio,
-        sourceEntityId: route.source.entityId,
-        sourceCounterpartyEntityId: route.source.counterpartyEntityId,
-        observedAt: blockNumber,
-      },
-    });
-    batches.set(key, batch);
-  }
-  for (const batch of [...batches.values()].sort((left, right) =>
-    compareStableText(`${left.entityId}\0${left.signerId}`, `${right.entityId}\0${right.signerId}`),
-  )) {
-    outputs.push(buildCrossJurisdictionEntityOutput(batch.entityId, batch.signerId, batch.txs));
-  }
-  if (batches.size > 0) {
-    addMessage(state, `🌉 Cross-j reveal observed: porting ratio ${fillRatio} to ${batches.size} target lane(s)`);
-  }
-  return batches.size;
-}
 
 type TargetRecoveryRoute = CrossJurisdictionSwapRoute & {
   targetPull: NonNullable<CrossJurisdictionSwapRoute['targetPull']>;

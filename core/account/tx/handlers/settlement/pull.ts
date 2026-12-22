@@ -145,7 +145,6 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
     route.sourceRegistryFillRatio !== undefined ||
     route.targetRegistryFillRatio !== undefined ||
     route.sourceReveal !== undefined ||
-    route.targetReveal !== undefined ||
     route.settledAt !== undefined
   ) {
     return 'Cross-j pull opening must be a zero-progress resting route';

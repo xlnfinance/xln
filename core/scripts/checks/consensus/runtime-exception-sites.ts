@@ -86,7 +86,7 @@ const reviews: readonly Review[] = [
   ['decode/runtime-tx.ts', 'drop/fatal', 'registration/invariants/entity-registry-action-flow', '1/e59b541e99bb84ba',
     site => site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['{decode/*,mempool/input-validation,j-submit/jurisdiction-import-request}.ts', 'drop/fatal',
-    'runtime/ingress/runtime-input-schema', '86/393b9eaf6b5a48ee',
+    'runtime/ingress/runtime-input-schema', '83/9c6f71aaf82a2550',
     site => !site.path.endsWith('/prepared-j-wire.ts') && !site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['decode/prepared-j-wire.ts', 'drop/fatal', preparedTests, '6/adb737cdd8e2332b'],
   ['delivery/topology/routing-validation.ts', 'drop/fatal', 'runtime/ingress/runtime-input-schema', '5/0a38c3f9d6281bda',
@@ -152,6 +152,8 @@ const reviews: readonly Review[] = [
   ['registration/entity-creation/{crypto,index,mnemonic-seed}.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
   // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
   ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '18/d8a3df80e1f24f90'],
+  // The order waits for its next attempt, and nothing else notices the failure.
+  ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '1/2ce4179c737e3cc3'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',
     'registration/numbered/numbered-registration-intent', '27/b006ed007209b38b'],
   ['registration/numbered/numbered-registration-replacement.ts', 'fatal',

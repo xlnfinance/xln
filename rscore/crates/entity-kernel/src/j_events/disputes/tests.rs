@@ -5,11 +5,11 @@ use xln_rscore_engine::{
 };
 
 use super::*;
+use crate::LocalEntityOutput;
 use crate::local_financial::dispute_fixtures::{
     TRANSFORMER, clause, draft, known_payment, messages, signed_amount,
 };
 use crate::local_financial::test_fixtures::dispute_view as base_view;
-use crate::{EntityTxKind, LocalEntityOutput, LocalEntityOutputTx};
 
 pub(in crate::j_events) fn entity(byte: u8) -> EntityId {
     EntityId::parse(&prefixed_hex(&[byte; 32])).expect("entity")
@@ -357,29 +357,6 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
         let ratio = stored_route(&range, "route-1").u64_field("targetRegistryFillRatio");
         assert_eq!(ratio, Some(65_535));
     }
-}
-
-#[test]
-fn source_user_ports_one_verified_salvage_to_target_lane() {
-    let mut range = Range::new(1_000);
-    let source = [&entity(0x11), &entity(0x22)];
-    let target = [&entity(0x33), &entity(0x44)];
-    store_routes(&mut range, [ladder_route("route-1", source, target, 100)]);
-    observe_reveal(&mut range, SOURCE_CHAIN, 100, u16::MAX);
-    assert!(matches!(
-        range.outputs.as_slice(),
-        [LocalEntityOutput { entity_id, entity_txs, .. }]
-            if entity_id == &entity(0x44).as_hex()
-                && matches!(entity_txs.as_slice(), [LocalEntityOutputTx::Projected(tx)]
-                    if tx.kind == EntityTxKind::CrossJurisdictionSalvage)
-    ));
-    assert_eq!(
-        range.messages(),
-        ["🌉 Cross-j reveal observed: porting ratio 65535 to 1 target lane(s)"]
-    );
-    // The same reveal paid for again by anyone is no news.
-    observe_reveal(&mut range, SOURCE_CHAIN, 100, u16::MAX);
-    assert!(range.outputs.is_empty() && range.events.is_empty());
 }
 
 /// TS `external finality removes only the Source reveals of that Account and preserves the others`.

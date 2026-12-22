@@ -194,12 +194,12 @@ assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispu
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerStartDispute', 'external nonReentrant');
 // Anyone may write a hash-ladder reveal, so the registry itself must keep a slot
 // from falling and from changing after its deadline.
-assertIncludes(depository, 'mapping (bytes32 => mapping (uint256 => uint16)) public hashLadderReveals;', depositoryPath);
+assertIncludes(depository, 'mapping (bytes32 => mapping (uint256 => HashLadderSlot)) private _hashLadderSlots;', depositoryPath);
 const reveal = getFunctionBody(hashLadderRegistry, 'registerReveal', hashLadderRegistryPath);
 for (const rule of [
   'if (block.timestamp > registration.deadline) return false;',
-  'if (witness.fillRatio > records[ladderHash][registration.deadline]) {',
-  'records[ladderHash][registration.deadline] = witness.fillRatio;',
+  'if (witness.fillRatio > slots[ladderHash][registration.deadline].fillRatio) {',
+  'slots[ladderHash][registration.deadline] = HashLadderSlot(witness.fillRatio, uint48(block.number));',
 ]) assertOccurrenceCount(reveal, rule, 1, `${hashLadderRegistryPath}:registerReveal`);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');

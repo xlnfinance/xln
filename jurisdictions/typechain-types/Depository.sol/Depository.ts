@@ -294,6 +294,7 @@ export interface DepositoryInterface extends Interface {
       | "entityNonces"
       | "entityRegistry"
       | "getTokensLength"
+      | "hashLadderRevealBlock"
       | "hashLadderReveals"
       | "inActiveDebts"
       | "isGovShareToken"
@@ -410,6 +411,10 @@ export interface DepositoryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "getTokensLength",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hashLadderRevealBlock",
+    values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "hashLadderReveals",
@@ -534,6 +539,10 @@ export interface DepositoryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "getTokensLength",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hashLadderRevealBlock",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1234,8 +1243,14 @@ export interface Depository extends BaseContract {
 
   getTokensLength: TypedContractMethod<[], [bigint], "view">;
 
+  hashLadderRevealBlock: TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
   hashLadderReveals: TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, deadline: BigNumberish],
     [bigint],
     "view"
   >;
@@ -1493,9 +1508,16 @@ export interface Depository extends BaseContract {
     nameOrSignature: "getTokensLength"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
+    nameOrSignature: "hashLadderRevealBlock"
+  ): TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
+  getFunction(
     nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, deadline: BigNumberish],
     [bigint],
     "view"
   >;

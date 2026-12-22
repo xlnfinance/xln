@@ -54,7 +54,7 @@ sequenceDiagram
   Note over TJ: slot(ladderHash, D_target) = max(slot, ρ)
 ```
 
-`HashLadderRegistry.sol` keeps one `uint16` in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`:
+`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word holds the ratio, which pays, and the block that raised it, which only helps carriers:
 
 $$\text{hashLadderReveals}[\text{ladderHash}][D] = \max\{\rho : \text{a valid witness for } \rho \text{ was mined at } t \le D\}$$
 
@@ -66,11 +66,15 @@ A witness opens the hub's own commitment, so it is the only authority a writer n
 
 `fillRatio == 0` reverts `E1`. An invalid witness reverts `E9`.
 
-The Source Hub publishes with its dispute start inside `processBatch`. Everyone else uses `registerHashLadderReveal`, which has no nonce and never waits for an Entity batch. Three carriers bring the reveal to Target:
+The Source Hub publishes with its dispute start inside `processBatch`. Everyone else uses `registerHashLadderReveal`, which takes no Entity nonce and no place in an Entity batch. Three carriers bring the reveal to Target:
 
-- **The user's Runtime** sends the first final Source reveal at once and any higher one after $D_{\text{source}}$, when the Source slot can no longer change (`core/entity/tx/handlers/cross-j/salvage.ts`).
+- **The user's Runtime** sends the Source reveal at once when it sees it, and once more after $D_{\text{source}}$ if the slot rose since (`core/runtime/registration/reveal-carrier.ts`). The user's own signer pays for the Target transaction, which goes after everything that signer has already signed or sent.
 - **A watchtower** sends the highest one after $D_{\text{source}}$ for an offline user, with no key or signature of theirs ([recovery-watchtower-protocol.md §5](recovery-watchtower-protocol.md#5-reveal-ports-for-cross-network-swaps)).
 - **Anyone else** who has the witness.
+
+Runtime and watchtower decide in the same way, and only from the two slots (`core/extensions/cross-j/reveal-port`). They compare `hashLadderReveals` of both legs, ask Source for `hashLadderRevealBlock`, take the witness from the event in that one block and send it. This needs a chain whose `block.number` is the block that carries its logs. Every v1 chain is one; Arbitrum is not. They keep no queue: after a restart, a lost transaction or a chain reorganization the slots still say what is left to do. For the same reason a hub cannot hide a reveal by publishing it before the swap opens.
+
+Before $D_{\text{source}}$ a raise is carried only when it doubles the Target ratio or adds a sixteenth of the order (`isRevealWorthCarrying`). A hub that raises its slot step by step therefore costs the user fewer than 30 transactions, and a low reveal that the hub carries to Target first does not hold back the real one.
 
 A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them.
 

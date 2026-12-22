@@ -35,7 +35,6 @@ export const withoutRegistryEvidence = (route: CrossJurisdictionSwapRoute): Cros
   delete terms.sourceRegistryFillRatio;
   delete terms.targetRegistryFillRatio;
   delete terms.sourceReveal;
-  delete terms.targetReveal;
   return terms;
 };
 

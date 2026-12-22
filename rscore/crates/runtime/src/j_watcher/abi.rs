@@ -1,5 +1,6 @@
 use num_bigint::{BigInt, BigUint, Sign};
 use xln_rscore_engine::{AccountSettledEvent, EntityId, JEventMetadata, TokenId};
+use xln_rscore_entity_kernel::j_batch::HashLadderWitness;
 pub(crate) use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use super::receipt::fixed_hex;
@@ -230,6 +231,27 @@ pub(crate) fn decode_static_words(
         .map(|word| word.try_into().map_err(|_| JWatcherError::EventAbi("word")))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(StaticEventWords { topics, data })
+}
+
+impl StaticEventWords {
+    /// The data of `HashLadderRevealRegistered`.
+    pub(crate) fn hash_ladder_witness(&self) -> Result<HashLadderWitness, JWatcherError> {
+        let [fill_ratio, full_secret, reveals @ ..] = self.data.as_slice() else {
+            return Err(JWatcherError::EventAbi("hashLadderDomain"));
+        };
+        let witness = HashLadderWitness {
+            fill_ratio: u16::try_from(safe_uint(fill_ratio, "fillRatio")?)
+                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?,
+            full_secret: *full_secret,
+            reveals: reveals
+                .try_into()
+                .map_err(|_| JWatcherError::EventAbi("hashLadderDomain"))?,
+        };
+        if witness.fill_ratio == 0 {
+            return Err(JWatcherError::EventAbi("hashLadderDomain"));
+        }
+        Ok(witness)
+    }
 }
 
 pub(crate) fn uint(word: &[u8; 32]) -> BigUint {

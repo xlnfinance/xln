@@ -170,11 +170,11 @@ contract HalmosLemmas is Test {
     bool timely = harness.registerFull(fullSecret, deadline);
     assertEq(timely, block.timestamp <= deadline, "reveal slot: timeliness");
     assertEq(
-      uint256(harness.ladderRecords(ladder, deadline)),
+      harness.ladderRatio(ladder, deadline),
       timely ? type(uint16).max : 0,
       "reveal slot: written iff timely"
     );
-    assertEq(uint256(harness.ladderRecords(ladder, otherDeadline)), 0, "reveal leaked into another deadline");
+    assertEq(harness.ladderRatio(ladder, otherDeadline), 0, "reveal leaked into another deadline");
   }
 
   function test_revealSlotIsolation_halmos(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) external {

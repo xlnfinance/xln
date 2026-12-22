@@ -155,7 +155,7 @@ describe('processBatch gas limit', () => {
     // Count the batch paths independently of the one hash-ladder call.
     expect(writeMethods.match(/txMethod\.estimateGas\(\.\.\.args\)|processBatch\.estimateGas\(/g)).toHaveLength(2);
     expect(submission.match(/processBatch\.estimateGas\(/g)).toHaveLength(1);
-    expect(submission.match(/registerHashLadderReveal\.estimateGas\(/g)).toHaveLength(1);
+    expect(writeMethods.match(/registerHashLadderReveal\.estimateGas\(/g)).toHaveLength(1);
     expect(`${writeMethods}${submission}`.match(/\.estimateGas\(\.\.\.args\)|processBatch\.estimateGas\(/g)).toHaveLength(3);
   });
 });

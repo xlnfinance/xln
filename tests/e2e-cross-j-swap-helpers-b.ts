@@ -1226,7 +1226,7 @@ export async function waitForCrossRouteMaterialized(
         {
           timeout: 45_000,
           intervals: [250, 500, 1000],
-          message: `${label} route ${orderId.slice(0, 10)} must materialize before dispute salvage`,
+          message: `${label} route ${orderId.slice(0, 10)} must materialize before the dispute`,
         },
       )
       .toMatchObject({ present: true, targetPull: true });

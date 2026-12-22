@@ -11,13 +11,14 @@ pub(crate) use settlement::terminalize_finalized_routes;
 #[cfg(test)]
 mod group_d_parity;
 mod opening_proposal;
-mod salvage_binary;
+mod reveal_port;
 
 pub(crate) use committed::apply_committed_account_tx_followup;
 pub use opening_proposal::{
     CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
+pub use reveal_port::{RevealPortOrder, due_reveal_ports, is_reveal_worth_carrying};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,20 +45,11 @@ use crate::swapbook::SameJOutputDelta;
 
 #[derive(Clone, Debug, Default)]
 pub struct CrossJurisdictionApplyResult {
-    pub j_outputs: Vec<crate::EntityJOutput>,
     pub outputs: Vec<LocalEntityOutput>,
     pub proposal_work: Vec<AccountProposalWork>,
     pub(crate) events: Vec<EntityFrameEvent>,
     pub(crate) orderbook_deltas: Vec<SameJOutputDelta>,
     pub(crate) account_envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct HashLadderRevealApplyResult {
-    /// One reveal port per Target lane.
-    pub outputs: Vec<LocalEntityOutput>,
-    /// The (Account, Pull) of every Target leg this reveal raised.
-    pub raised_target_pulls: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -315,7 +307,6 @@ fn without_registry_evidence(
         "sourceRegistryFillRatio",
         "targetRegistryFillRatio",
         "sourceReveal",
-        "targetReveal",
     ] {
         remove(&mut route, name)?;
     }
@@ -371,7 +362,8 @@ fn canonical_hex32(value: &str, field: &'static str) -> Result<[u8; 32], EntityK
         .map_err(|_| cross_j_event_invalid(format!("{field}:BYTES32")))
 }
 
-fn pull_ladder_hash(pull: &CanonicalValue) -> Result<[u8; 32], EntityKernelError> {
+/// The full hash and the partial root of a Pull's ladder.
+fn pull_ladder(pull: &CanonicalValue) -> Result<([u8; 32], [u8; 32]), EntityKernelError> {
     let full_hash = canonical_hex32(
         text(pull, "fullHash")
             .ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_FULL_HASH_MISSING"))?,
@@ -382,7 +374,11 @@ fn pull_ladder_hash(pull: &CanonicalValue) -> Result<[u8; 32], EntityKernelError
             .ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_PARTIAL_ROOT_MISSING"))?,
         "CROSS_J_PULL_PARTIAL_ROOT",
     )?;
-    Ok(crate::j_batch::ladder_hash(&full_hash, &partial_root))
+    Ok((full_hash, partial_root))
+}
+
+fn pull_deadline(pull: &CanonicalValue) -> Result<u64, EntityKernelError> {
+    unsigned(pull, "deadline").ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_DEADLINE_MISSING"))
 }
 
 /// TS `getJurisdictionStackId`. Empty without a jurisdiction: no leg is on it.
@@ -413,9 +409,9 @@ fn route_registry_slot(
     let Some(pull) = field(route, &format!("{leg}Pull")) else {
         return Ok(None);
     };
-    let deadline = unsigned(pull, "deadline")
-        .ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_DEADLINE_MISSING"))?;
-    Ok(Some((pull_ladder_hash(pull)?, deadline)))
+    let (full_hash, partial_root) = pull_ladder(pull)?;
+    let ladder_hash = crate::j_batch::ladder_hash(&full_hash, &partial_root);
+    Ok(Some((ladder_hash, pull_deadline(pull)?)))
 }
 
 fn stored_routes(state: &EntityStateSlice) -> impl Iterator<Item = &CanonicalValue> {
@@ -424,6 +420,19 @@ fn stored_routes(state: &EntityStateSlice) -> impl Iterator<Item = &CanonicalVal
         .iter()
         .flat_map(EntityCanonicalCollection::keyed_values)
         .map(|(_, route)| route)
+}
+
+/// The stored routes where this Entity is that party of that leg.
+fn routes_as<'state>(
+    state: &'state EntityStateSlice,
+    leg: &'static str,
+    party: &'static str,
+) -> impl Iterator<Item = &'state CanonicalValue> {
+    let entity = normalized(&state.entity_id);
+    stored_routes(state).filter(move |route| {
+        nested_text(route, leg, party)
+            .is_some_and(|id| trim_ecmascript(id).eq_ignore_ascii_case(&entity))
+    })
 }
 
 /// Every registry slot on this Entity's chain that pays a stored route: the only reveals it reads.
@@ -441,42 +450,17 @@ pub fn watched_registry_slots(
     Ok(slots)
 }
 
-/// A Target publication has nothing left to do when its route is over or the finalized slot already
-/// pays its ratio, whoever wrote it. One that is still scheduled also gives way to a higher one
-/// scheduled after it.
-pub fn is_target_reveal_settled(
-    state: &EntityStateSlice,
-    authority: Option<&EntityFrameAuthority>,
-    registration: &HashLadderRegistration,
-    scheduled: bool,
-) -> Result<bool, EntityKernelError> {
-    let stack = own_stack(authority);
-    let slot = Some(registration.slot());
-    for route in stored_routes(state) {
-        if route_registry_slot(route, "target", &stack)? != slot {
-            continue;
-        }
-        let ratio = u64::from(registration.witness.fill_ratio);
-        let registered = unsigned(route, "targetRegistryFillRatio").unwrap_or(0);
-        let latest = field(route, "targetReveal")
-            .and_then(|witness| unsigned(witness, "fillRatio"))
-            .unwrap_or(0);
-        return Ok(terminal_route(route) || registered >= ratio || (scheduled && latest > ratio));
-    }
-    Ok(false)
-}
-
 /// The routes whose Source leg pays this Hub from one Account.
 fn source_hub_routes<'state>(
     state: &'state EntityStateSlice,
     counterparty: &str,
 ) -> impl Iterator<Item = &'state CanonicalValue> {
-    let hub = normalized(&state.entity_id);
     let user = normalized(counterparty);
-    stored_routes(state).filter(move |route| {
-        let party = |name| nested_text(route, "source", name).map(normalized);
-        party("counterpartyEntityId").as_ref() == Some(&hub)
-            && party("entityId").as_ref() == Some(&user)
+    routes_as(state, "source", "counterpartyEntityId").filter(move |route| {
+        nested_text(route, "source", "entityId")
+            .map(normalized)
+            .as_ref()
+            == Some(&user)
     })
 }
 
@@ -489,18 +473,6 @@ pub(crate) fn source_registry_slots(
     source_hub_routes(state, counterparty)
         .filter_map(|route| route_registry_slot(route, "source", stack).transpose())
         .collect()
-}
-
-fn hash_ladder_binary(event: &HashLadderRevealRegisteredEvent) -> String {
-    if event.fill_ratio == u16::MAX {
-        return format!("0x{}", hex(&event.full_secret));
-    }
-    let mut bytes = Vec::with_capacity(130);
-    bytes.extend_from_slice(&event.fill_ratio.to_be_bytes());
-    for reveal in event.reveals {
-        bytes.extend_from_slice(&reveal);
-    }
-    format!("0x{}", hex(&bytes))
 }
 
 fn terminal_route(route: &CanonicalValue) -> bool {
@@ -880,21 +852,6 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                     .and_then(|pull| text(pull, "pullId"))
                     .map(str::to_string);
                 add(account, pull_id, Some(order_id.into()), true);
-            }
-            EntityTxKind::CrossJurisdictionSalvage => {
-                let Some(route) = text(data, "routeId")
-                    .and_then(|route_id| state.cross_jurisdiction_swaps.as_ref()?.get(route_id))
-                else {
-                    continue;
-                };
-                let local = normalized(&state.entity_id);
-                if nested_text(route, "target", "counterpartyEntityId")
-                    .is_some_and(|value| normalized(value) == local)
-                    && let Some(target_hub) =
-                        nested_text(route, "target", "entityId").map(normalized)
-                {
-                    add(target_hub, None, None, true);
-                }
             }
             EntityTxKind::OrderbookSweepCrossJurisdiction => {
                 let local = normalized(&state.entity_id);
@@ -1531,51 +1488,44 @@ pub(crate) fn queue_sibling_dispute_fanout(
 /// A reveal reached this chain's registry. Anyone may write one, so this event only ever raises
 /// what a route already knows. A repeated or smaller ratio changes nothing, and no writer can stop
 /// this Runtime. Every party of the leg keeps the highest ratio: `ClauseEvaluator` pays exactly
-/// that. A closed route keeps it too, so the Runtime can retire a pending publication.
+/// that. Carrying a Source reveal to the Target registry is not a transition: the reveal carrier
+/// reads both slots itself. Returns the (Account, Pull) of every Target leg this reveal raised.
 pub(crate) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
     stack: &str,
-) -> Result<HashLadderRevealApplyResult, EntityKernelError> {
-    let slot = (event.ladder_hash, event.deadline);
+) -> Result<Vec<(String, String)>, EntityKernelError> {
+    let slot = Some((event.ladder_hash, event.deadline));
     let fill_ratio = u64::from(event.fill_ratio);
-    let mut raised_at_source = Vec::new();
-    let mut raised_at_target = Vec::new();
+    let mut raised = Vec::new();
     for route in stored_routes(state) {
-        for (leg, known, raised) in [
-            ("source", "sourceRegistryFillRatio", &mut raised_at_source),
-            ("target", "targetRegistryFillRatio", &mut raised_at_target),
+        for (leg, known) in [
+            ("source", "sourceRegistryFillRatio"),
+            ("target", "targetRegistryFillRatio"),
         ] {
-            if route_registry_slot(route, leg, stack)? == Some(slot)
+            if route_registry_slot(route, leg, stack)? == slot
                 && unsigned(route, known).unwrap_or(0) < fill_ratio
             {
+                let ratio = canonical_event_number(fill_ratio, "CROSS_J_REGISTRY_FILL_RATIO")?;
                 let mut route = route.clone();
-                set(
-                    &mut route,
-                    known,
-                    canonical_event_number(fill_ratio, "CROSS_J_REGISTRY_FILL_RATIO")?,
-                )?;
-                raised.push(route);
+                set(&mut route, known, ratio)?;
+                raised.push((leg, route));
             }
         }
     }
-    let routes = collection(&mut state.cross_jurisdiction_swaps);
-    for route in raised_at_source.iter().chain(&raised_at_target) {
-        let order_id = text(route, "orderId")
-            .ok_or_else(|| cross_j_event_invalid("CROSS_J_ROUTE_ORDER_ID_MISSING"))?;
-        routes.insert(order_id.to_string(), route.clone())?;
+    let mut raised_target_pulls = Vec::new();
+    for (leg, route) in raised {
+        if leg == "target" {
+            let account_id = nested_text(&route, "target", "entityId").map(normalized);
+            let pull_id = nested_text(&route, "targetPull", "pullId").map(str::to_string);
+            raised_target_pulls.extend(account_id.zip(pull_id));
+        }
+        let order_id = text(&route, "orderId")
+            .ok_or_else(|| cross_j_event_invalid("CROSS_J_ROUTE_ORDER_ID_MISSING"))?
+            .to_string();
+        collection(&mut state.cross_jurisdiction_swaps).insert(order_id, route)?;
     }
-    Ok(HashLadderRevealApplyResult {
-        outputs: reveal_ports(&state.entity_id, &raised_at_source, event)?,
-        raised_target_pulls: raised_at_target
-            .iter()
-            .filter_map(|route| {
-                let account_id = nested_text(route, "target", "entityId").map(normalized)?;
-                let pull_id = nested_text(route, "targetPull", "pullId")?;
-                Some((account_id, pull_id.to_string()))
-            })
-            .collect(),
-    })
+    Ok(raised_target_pulls)
 }
 
 /// The Accounts whose Target leg this reveal pays: an open dispute there may wait for it.
@@ -1592,76 +1542,6 @@ pub(crate) fn target_accounts(
         }
     }
     Ok(accounts)
-}
-
-fn port_text<'route>(
-    route: &CanonicalValue,
-    value: Option<&'route str>,
-) -> Result<&'route str, EntityKernelError> {
-    value.filter(|value| !value.is_empty()).ok_or_else(|| {
-        let order_id = text(route, "orderId").unwrap_or_default();
-        cross_j_event_invalid(format!("CROSS_J_REVEAL_PORT_LANE_MISSING:{order_id}"))
-    })
-}
-
-/// The Hub cannot claim the Source Pull on chain without making the reveal public, so the Source
-/// user hands the same material to the Target user, who publishes it for the Target leg.
-fn reveal_ports(
-    entity_id: &str,
-    raised_at_source: &[CanonicalValue],
-    event: &HashLadderRevealRegisteredEvent,
-) -> Result<Vec<LocalEntityOutput>, EntityKernelError> {
-    let source_user = normalized(entity_id);
-    let binary = hash_ladder_binary(event);
-    let fill_ratio =
-        canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_PORT_FILL_RATIO")?;
-    let observed_at = canonical_event_number(
-        event.metadata.block_number.unwrap_or_default(),
-        "CROSS_J_PORT_OBSERVED_AT",
-    )?;
-    let mut lanes = BTreeMap::<(String, String), Vec<CanonicalEntityTx>>::new();
-    for route in raised_at_source {
-        if terminal_route(route)
-            || nested_text(route, "source", "entityId").map(normalized) != Some(source_user.clone())
-        {
-            continue;
-        }
-        let lane = (
-            normalized(port_text(
-                route,
-                nested_text(route, "target", "counterpartyEntityId"),
-            )?),
-            normalized(port_text(route, text(route, "targetSignerId"))?),
-        );
-        let data = CanonicalValue::Object(vec![
-            (
-                "routeId".into(),
-                string(port_text(route, text(route, "orderId"))?),
-            ),
-            ("binary".into(), string(&binary)),
-            ("fillRatio".into(), fill_ratio.clone()),
-            (
-                "sourceEntityId".into(),
-                string(port_text(route, nested_text(route, "source", "entityId"))?),
-            ),
-            (
-                "sourceCounterpartyEntityId".into(),
-                string(port_text(
-                    route,
-                    nested_text(route, "source", "counterpartyEntityId"),
-                )?),
-            ),
-            ("observedAt".into(), observed_at.clone()),
-        ]);
-        lanes
-            .entry(lane)
-            .or_default()
-            .push(projected(EntityTxKind::CrossJurisdictionSalvage, data)?);
-    }
-    Ok(lanes
-        .into_iter()
-        .map(|((entity_id, signer_id), txs)| routed(&entity_id, Some(signer_id), txs))
-        .collect())
 }
 
 fn runtime_invalid(detail: impl Into<String>) -> EntityKernelError {
@@ -1990,8 +1870,7 @@ fn semantic_order_id(tx: &CanonicalEntityTx) -> Option<&str> {
         | EntityTxKind::CrossJurisdictionBookOrderRemoved
         | EntityTxKind::RequestCrossJurisdictionClear
         | EntityTxKind::MaterializeCrossJurisdictionClear => text(data, "orderId"),
-        EntityTxKind::CrossJurisdictionSalvage
-        | EntityTxKind::CrossJurisdictionForceSiblingDispute => text(data, "routeId"),
+        EntityTxKind::CrossJurisdictionForceSiblingDispute => text(data, "routeId"),
         EntityTxKind::ResolveHtlcLock | EntityTxKind::DisputeStart => {
             text(data, "crossJurisdictionRouteId")
         }
@@ -2189,22 +2068,6 @@ fn authorize_semantic_role(
                 )));
             }
             Ok(())
-        }
-        EntityTxKind::CrossJurisdictionSalvage => {
-            let claimed_source = required_text(data, "sourceEntityId", tx)?;
-            let claimed_hub = required_text(data, "sourceCounterpartyEntityId", tx)?;
-            if claimed_source != source_user || claimed_hub != source_hub {
-                return Err(runtime_invalid("RUNTIME_OUTPUT_SALVAGE_ROUTE_MISMATCH"));
-            }
-            if target == target_user {
-                assert_source(tx.kind, source, [source_user])
-            } else if target == source_user {
-                assert_source(tx.kind, source, [target_user])
-            } else {
-                Err(runtime_invalid(format!(
-                    "RUNTIME_OUTPUT_SALVAGE_TARGET_INVALID:{target}"
-                )))
-            }
         }
         EntityTxKind::ResolveHtlcLock => {
             let counterparty = required_text(data, "counterpartyEntityId", tx)?;
@@ -2634,7 +2497,7 @@ fn apply_book_fill_to_state(
     set(&mut admission, "updatedAt", now)?;
     // The source Hub owns its route mirror and applies the same progress right
     // after this (locally or from the fill notice); only a remote book owner
-    // keeps its mirror coherent here for salvage/UI.
+    // keeps its mirror coherent here for disputes and UI.
     let source_hub = nested_text(&route, "source", "counterpartyEntityId")
         .map(normalized)
         .ok_or_else(|| invalid(kind, "SOURCE_HUB_MISSING"))?;
@@ -3464,7 +3327,6 @@ fn apply_admit(
         .filter(|reason| !reason.is_empty());
     let suffix = reason.map_or_else(String::new, |reason| format!(": {reason}"));
     Ok(CrossJurisdictionApplyResult {
-        j_outputs: Vec::new(),
         outputs: Vec::new(),
         proposal_work: Vec::new(),
         events: vec![EntityFrameEvent::Status {
@@ -3589,7 +3451,6 @@ fn apply_remove_book_order(
             .insert(admission_key, admission)?;
     }
     Ok(CrossJurisdictionApplyResult {
-        j_outputs: Vec::new(),
         outputs,
         proposal_work: Vec::new(),
         events: vec![EntityFrameEvent::Status {
@@ -4543,186 +4404,6 @@ pub(crate) fn queue_source_hub_claim_registrations(
     Ok(claims)
 }
 
-/// Target-side reveal port. The Hub cannot claim the Source leg on chain without publishing a
-/// portable proof there, and this handler publishes the same proof for the Target leg. The
-/// registry takes it from anyone, so this Entity signs nothing: a wallet, a watchtower and this
-/// Runtime may all send it, and the highest ratio wins.
-///
-/// The first witness goes out at once. A Hub that discloses higher ones step by step cannot make
-/// this Entity pay for each step: a raise waits until the Source slot is closed, and only the
-/// highest one is sent.
-fn apply_salvage(
-    state: &mut EntityStateSlice,
-    _account_views: &std::collections::BTreeMap<
-        String,
-        crate::local_financial::LocalAccountFinancialView,
-    >,
-    tx: &CanonicalEntityTx,
-    authority: &EntityFrameAuthority,
-) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let data = tx
-        .frame_data()
-        .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
-    let route_id = text(data, "routeId")
-        .ok_or_else(|| invalid(tx.kind, "ROUTE_ID_MISSING"))?
-        .to_string();
-    let binary = text(data, "binary").ok_or_else(|| invalid(tx.kind, "BINARY_MISSING"))?;
-    let Some(CanonicalValue::Number(claim)) = field(data, "fillRatio") else {
-        return Err(invalid(tx.kind, "FILL_RATIO_INVALID"));
-    };
-    let numeric_claim = claim
-        .as_str()
-        .parse::<f64>()
-        .map_err(|_| invalid(tx.kind, "FILL_RATIO_INVALID"))?;
-    let claimed_ratio = numeric_claim.floor();
-    // Floor the untrusted numeric claim like TS before comparing it to the
-    // verified uint16; negative and fractional claims must not fail unsigned
-    // decoding. Nonpositive claims are ignored before route lookup;
-    // oversized claims reach binary verification and the
-    // mismatch status. Neither may mask owned-route corruption after lookup.
-    if binary.is_empty() || claimed_ratio <= 0.0 {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j reveal port ignored for {route_id}: invalid result"),
-            }],
-            ..Default::default()
-        });
-    }
-    let local = normalized(&state.entity_id);
-    let Some(mut route) = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(&route_id))
-        .filter(|route| {
-            nested_text(route, "target", "counterpartyEntityId")
-                .is_some_and(|target_user| normalized(target_user) == local)
-        })
-        .cloned()
-    else {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j reveal port {route_id} skipped: route not owned here"),
-            }],
-            ..Default::default()
-        });
-    };
-    let (Some(source_pull), Some(target_pull)) =
-        (field(&route, "sourcePull"), field(&route, "targetPull"))
-    else {
-        // A route this Entity owns without its Pull commitments is mirror
-        // corruption; porting against it would register garbage. Stay loud.
-        return Err(invalid(
-            tx.kind,
-            format!(
-                "CROSS_J_REVEAL_PORT_PULLS_MISSING:{route_id}:{}",
-                state.entity_id
-            ),
-        ));
-    };
-    let pull_deadline = |pull: &CanonicalValue| {
-        unsigned(pull, "deadline").ok_or_else(|| invalid(tx.kind, "PULL_DEADLINE_MISSING"))
-    };
-    // Reliable delivery may outlive the route it was created for, and the registry refuses a
-    // reveal after the deadline.
-    if terminal_route(&route) || state.timestamp / 1_000 > pull_deadline(target_pull)? {
-        return Ok(CrossJurisdictionApplyResult::default());
-    }
-    if binary == "0x" {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j reveal port ignored for {route_id}: empty result"),
-            }],
-            ..Default::default()
-        });
-    }
-    let binary = binary.to_lowercase();
-    let full_hash = text(target_pull, "fullHash")
-        .ok_or_else(|| invalid(tx.kind, "TARGET_PULL_FULL_HASH_MISSING"))?;
-    let partial_root = text(target_pull, "partialRoot")
-        .ok_or_else(|| invalid(tx.kind, "TARGET_PULL_PARTIAL_ROOT_MISSING"))?;
-    // Ported peer evidence is not committed authority. Invalid binary/ratio
-    // must leave the route intact, exactly like the TS salvage handler.
-    let (binary, verified) = match salvage_binary::normalize(&binary).and_then(|binary| {
-        xln_rscore_engine::verify_hash_ladder_binary(full_hash, partial_root, &binary)
-            .map(|ratio| (binary, ratio))
-    }) {
-        Ok(verified) => verified,
-        Err(detail) => {
-            return Ok(CrossJurisdictionApplyResult {
-                events: vec![EntityFrameEvent::Status {
-                    message: format!(
-                        "❌ Cross-j reveal port {route_id} invalid pull binary: {detail}"
-                    ),
-                }],
-                ..Default::default()
-            });
-        }
-    };
-    if verified == 0 {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j reveal port ignored for {route_id}: zero fill"),
-            }],
-            ..Default::default()
-        });
-    }
-    // Verification returns a uint16 ratio in a u64 container, exactly
-    // representable as a JS Number; the claim never enters committed state.
-    if verified as f64 != claimed_ratio {
-        // Integral claims already carry JS's exact rendering (including 1e+21).
-        // A positive fractional Number is below 2^52, so its floor is decimal.
-        let claimed_text = if claimed_ratio == numeric_claim {
-            claim.as_str().to_string()
-        } else {
-            claimed_ratio.to_string()
-        };
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!(
-                    "❌ Cross-j reveal port {route_id} fill mismatch: claimed {claimed_text}, verified {verified}"
-                ),
-            }],
-            ..Default::default()
-        });
-    }
-    let published = field(&route, "targetReveal").and_then(|reveal| unsigned(reveal, "fillRatio"));
-    let on_chain = unsigned(&route, "targetRegistryFillRatio");
-    if verified <= published.max(on_chain).unwrap_or(0) {
-        return Ok(CrossJurisdictionApplyResult::default());
-    }
-    let witness = reveal_witness(&binary, verified, tx.kind)?;
-    let registration = pull_registration(target_pull, witness, tx.kind)?;
-    let timestamp = if published.is_none() {
-        state.timestamp
-    } else {
-        state
-            .timestamp
-            .max((pull_deadline(source_pull)? + 1) * 1_000)
-    };
-    let jurisdiction_name = authority
-        .config
-        .jurisdiction
-        .as_ref()
-        .and_then(|jurisdiction| text(jurisdiction, "name"))
-        .ok_or_else(|| invalid(tx.kind, "CROSS_J_REVEAL_PORT_DOMAIN_MISSING"))?;
-    set(
-        &mut route,
-        "targetReveal",
-        witness_value(&registration.witness, tx.kind)?,
-    )?;
-    collection(&mut state.cross_jurisdiction_swaps).insert(route_id, route)?;
-    Ok(CrossJurisdictionApplyResult {
-        j_outputs: vec![crate::EntityJOutput::TargetReveal {
-            jurisdiction_name: jurisdiction_name.into(),
-            entity_id: word(&local, tx.kind, "BENEFICIARY")?,
-            registration,
-            signer_id: authority.leader_state.active_validator_id.clone(),
-            timestamp,
-        }],
-        ..Default::default()
-    })
-}
-
 fn queue_target_close(
     route: &CanonicalValue,
     binary: &str,
@@ -5051,7 +4732,6 @@ fn extend_cross_jurisdiction_result(
     target: &mut CrossJurisdictionApplyResult,
     next: CrossJurisdictionApplyResult,
 ) {
-    target.j_outputs.extend(next.j_outputs);
     target.outputs.extend(next.outputs);
     target.proposal_work.extend(next.proposal_work);
     target.events.extend(next.events);
@@ -5621,9 +5301,6 @@ pub fn apply_cross_jurisdiction_entity_txs(
                 apply_register(state, account_views, tx)?
             }
             EntityTxKind::CrossPullClose => apply_cross_pull_close(state, tx)?,
-            EntityTxKind::CrossJurisdictionSalvage => {
-                apply_salvage(state, account_views, tx, authority)?
-            }
             EntityTxKind::RequestCrossJurisdictionClear => {
                 apply_clear_request(state, account_views, tx)?
             }
@@ -5650,79 +5327,6 @@ mod tests {
     mod review_counterexamples;
     mod sub_step;
     use super::*;
-
-    #[test]
-    fn target_port_bypasses_pending_batch_at_1149() {
-        let kind = EntityTxKind::CrossJurisdictionSalvage;
-        let user = format!("0x{}", "44".repeat(32));
-        let hub = format!("0x{}", "33".repeat(32));
-        let mut raw = route("resting", false);
-        let mut target = field(&raw, "target").unwrap().clone();
-        set(&mut target, "entityId", string(&hub)).unwrap();
-        set(&mut target, "counterpartyEntityId", string(&user)).unwrap();
-        set(&mut raw, "target", target).unwrap();
-        set(
-            &mut raw,
-            "expiresAt",
-            number(1_000_000, kind, "EXPIRY").unwrap(),
-        )
-        .unwrap();
-        let prepared = prepared_route(&raw, "pending-batch", 1000).unwrap();
-        let proof = hash_ladder_proof("pending-batch", text(&prepared, "routeHash").unwrap());
-        let binary = reveal_binary(&proof, 65535);
-        let mut state = EntityStateSlice::empty(user, 1_149_000);
-        collection(&mut state.cross_jurisdiction_swaps)
-            .insert("order-1".into(), prepared)
-            .unwrap();
-        let batch = crate::j_batch::JBatch::default();
-        state.j_batch_state = Some(crate::JBatchState {
-            sent_batch: Some(crate::j_batch::SentJBatch {
-                batch,
-                batch_hash: [1; 32],
-                encoded_batch: Vec::new(),
-                entity_nonce: 1,
-                first_submitted_at: 1_148_000,
-                last_submitted_at: 1_148_000,
-                submit_attempts: 1,
-                fee_overrides: None,
-                transaction_hash: None,
-                last_failure: None,
-                terminal_failure: None,
-            }),
-            ..Default::default()
-        });
-        let before = state.j_batch_state.clone();
-        let tx = CanonicalEntityTx::from_frame_projection(
-            kind,
-            obj(vec![
-                ("routeId", string("order-1")),
-                ("binary", string(&binary)),
-                ("fillRatio", number(65535, kind, "RATIO").unwrap()),
-            ]),
-        )
-        .unwrap();
-        let mut authority = authority(
-            "target-signer",
-            2,
-            "0x2222222222222222222222222222222222222222",
-        );
-        set(
-            authority.config.jurisdiction.as_mut().unwrap(),
-            "name",
-            string("Target"),
-        )
-        .unwrap();
-        authority
-            .config
-            .validators
-            .insert(0, "previous-signer".into());
-        let result = apply_salvage(&mut state, &BTreeMap::new(), &tx, &authority).unwrap();
-        assert!(
-            matches!(&result.j_outputs[..], [crate::EntityJOutput::TargetReveal { signer_id, .. }] if signer_id == "target-signer")
-        );
-        assert_eq!(state.j_batch_state, before);
-        assert!(result.outputs.is_empty());
-    }
 
     #[test]
     fn absolute_deadline_admission_rejects_missing_and_reversed_authority() {

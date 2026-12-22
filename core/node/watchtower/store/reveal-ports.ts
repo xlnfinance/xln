@@ -1,7 +1,8 @@
 import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
-import { decodeRevealPortOrder, MAX_REVEAL_PORT_SECONDS, revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '../reveal-port';
+import { decodeRevealPortOrder, MAX_REVEAL_PORT_SECONDS } from '../reveal-port';
 import { ensureWatchtowerStoreOpen, putWithinWatchtowerQuota, REVEAL_PORT_PREFIX, runSerializedAppointmentWrite } from './db';
 import { decodeWatchtowerStoredValue } from './decode';
 import type { WatchtowerStoreContext } from './types';

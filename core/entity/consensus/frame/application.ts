@@ -270,13 +270,6 @@ const applyNestedEntityTx = async (
 
 const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: EntityTx): void => {
   if (isEntityCommandForbiddenTx(tx)) return;
-  // Salvage is derived from certified source-dispute evidence and mirrored by
-  // Runtime inside one WAL candidate. A signed user/board command is not an
-  // equivalent lane: it could update one sibling or start a target dispute
-  // without the source J event that authorizes the pull reveal.
-  if (tx.type === 'crossJurisdictionSalvage' && !context.authorizedRuntimeOutput) {
-    throw haltRuntimeFailure('CROSS_J_SALVAGE_RUNTIME_OUTPUT_REQUIRED', 'CROSS_J_SALVAGE_RUNTIME_OUTPUT_REQUIRED');
-  }
   if (context.authorizedCommand && !isIndividualEntityCommandTx(tx)) {
     throw new Error(`ENTITY_COMMAND_COLLECTIVE_ACTION_REQUIRES_PROPOSAL:${tx.type}`);
   }
@@ -1398,9 +1391,7 @@ const getEntityFrameInfraBindingError = (
 const getTopLevelEntityTxError = (entityTxs: readonly EntityTx[]): string | null => {
   const stray = entityTxs.find(tx => !isEntityCommandForbiddenTx(tx));
   if (!stray) return null;
-  return stray.type === 'crossJurisdictionSalvage'
-    ? 'CROSS_J_SALVAGE_RUNTIME_OUTPUT_REQUIRED'
-    : `ENTITY_COMMAND_REQUIRED:${stray.type}`;
+  return `ENTITY_COMMAND_REQUIRED:${stray.type}`;
 };
 
 /**

@@ -1,4 +1,3 @@
-import { ladderHashForPull } from '../../../../protocol/htlc/registry-slot';
 import { prepareDurableTransaction } from './prepared/durable-transaction';
 import { compactHankoForChain } from '../../../../hanko/short';
 import { ethers, type Signer } from 'ethers';
@@ -549,26 +548,6 @@ export const createRpcSubmitTx = (
       jTx,
       options.signerPrivateKey,
     );
-  }
-  if (jTx.type === 'hashLadderReveal') {
-    if (context.watchOnly && !options.signerPrivateKey) return { success: false, error: 'TARGET_REVEAL_WATCH_ONLY' };
-    try {
-      const { registration } = jTx.data;
-      // It stays pending until the slot is final, and anyone may have filled the slot: pay for it once.
-      const written = await context.stack.depository.hashLadderReveals(
-        ladderHashForPull(registration), registration.deadline);
-      if (Number(written) >= registration.witness.fillRatio) return { success: true };
-      const signer = options.signerPrivateKey
-        ? await context.chainIo.signerForPrivateKey(ethers.hexlify(options.signerPrivateKey)) : context.signer;
-      const contract = context.stack.depository.connect(signer);
-      const gasLimit = await context.chainIo.estimateGas(() =>
-        contract.registerHashLadderReveal.estimateGas(registration));
-      const receipt = await context.sequencer.runFor(signer, () =>
-        context.sequencer.send(signer, 'target-reveal', (nonce, fees) =>
-          contract.registerHashLadderReveal(registration, { gasLimit, nonce, ...fees })));
-      const events = parseReceiptLogsToJEvents(receipt, eventCarriers(context.stack.depository, context.stack.entityRegistry));
-      return { success: true, txHash: receipt.hash, blockNumber: receipt.blockNumber, events };
-    } catch (error) { return makeJAdapterFailureResult(error); }
   }
   if (jTx.type === 'batch') return submitBatch(context, jTx, options);
   if (jTx.type === 'mint') {

@@ -383,12 +383,14 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const target = await openPullDispute({ label: 'offline-user', fillRatio: 65535,
       pullAmount: 1000n, deployment: targetStack, deadline: targetDeadline });
     await time.setNextBlockTimestamp(sourceDeadline);
-    const claim = await publishInBatch(source, source.right, revealOf(source));
+    await publishInBatch(source, source.right, revealOf(source));
+    await networkHelpers.mine(5);
 
-    // The carrier needs only the public Source event and the Target deadline.
+    // The carrier needs only public data: the Source slot, the one block it names and the Target deadline.
+    const slot = [ladderHashOf(source.pullProof), sourceDeadline] as const;
+    const raisedIn = Number(await source.depository.hashLadderRevealBlock(...slot));
     const logs = await source.depository.queryFilter(
-      source.depository.filters.HashLadderRevealRegistered(ladderHashOf(source.pullProof), sourceDeadline),
-      claim.blockNumber!,
+      source.depository.filters.HashLadderRevealRegistered(...slot), raisedIn, raisedIn,
     );
     expect(logs).to.have.length(1);
     const { fillRatio, fullSecret, reveals } = logs[0]!.args;

@@ -159,7 +159,6 @@ describe('hash-ladder / dispute batch ordering', () => {
       updatedAt: 1,
       sourceRegistryFillRatio: 0x1000,
       sourceReveal: registration().witness,
-      targetReveal: registration().witness,
     } as CrossJurisdictionSwapRoute;
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     state.jBatchState = initJBatch();
@@ -168,7 +167,6 @@ describe('hash-ladder / dispute batch ordering', () => {
     terminalizeCrossJurisdictionRoutesOnFinality(candidate, [{ route, settledRatio: 0 }]);
     const terminal = candidate.crossJurisdictionSwaps!.get(route.orderId)!;
     expect(terminal.sourceReveal).toBeUndefined();
-    expect(terminal.targetReveal).toBeUndefined();
     expect(terminal.sourceRegistryFillRatio).toBe(0x1000);
     expect(terminal.status).toBe('cancelled');
     expect(route.status).toBe('resting');

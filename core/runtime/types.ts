@@ -35,6 +35,7 @@ import type { GossipLayer } from './envelope/gossip/layer';
 import type { EntityInfraContext, FailedEntityProposal } from '../types/entity/infra-context';
 import type { Profile } from '../entity/profile';
 import type { RuntimeP2PConfig } from './envelope/p2p-types';
+import type { RevealCarrier } from './registration/reveal-carrier';
 import type { BookState } from '../books/swap/core';
 
 import type {
@@ -745,6 +746,8 @@ interface RuntimeInfrastructure {
     count: number;
     entries: Array<{ count: number; enqueue: (options: { localContinuation: true }) => void }>;
   };
+  /** Process-local: it derives its work from the committed routes and the two registries. */
+  revealCarrier?: RevealCarrier;
   /** Process-local preparation tasks; recovery derives work from the committed outbox. */
   jPreparationTasks?: Map<string, Promise<void>>;
   /** Durable import intents awaiting a local, replayable completeImportJ result. */

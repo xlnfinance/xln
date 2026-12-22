@@ -1,7 +1,5 @@
 import { keccak256, toUtf8Bytes } from 'ethers';
 
-import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
-import { isTargetRevealRetired } from './target-reveal-finality';
 import { ENTITY_J_SUBMIT_RETRY_MS } from '../../entity/consensus/leader';
 import { normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
 import { safeStringify } from '../../protocol/serialization';
@@ -9,21 +7,17 @@ import type { JInput } from '../../jurisdiction/machine/input';
 import type { JAdapterFailure, JTx } from '../../types/jurisdiction-runtime';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 
-export type GovernanceJTx = Extract<JTx, { type: 'entityRegistryProposeControlBoard' | 'hashLadderReveal' }>;
+export type GovernanceJTx = Extract<JTx, { type: 'entityRegistryProposeControlBoard' }>;
 type GovernanceResultTx = Extract<RuntimeTx, { type: 'recordGovernanceJSubmitResult' }>;
 
 const LOCAL_GOVERNANCE_RESULT = Symbol.for('xln.runtime.governance-submit-result.local');
 
 export const isGovernanceJTx = (jTx: JTx): jTx is GovernanceJTx =>
-  jTx.type === 'entityRegistryProposeControlBoard' || jTx.type === 'hashLadderReveal';
+  jTx.type === 'entityRegistryProposeControlBoard';
 
-// Both publications carry immutable payloads in the WAL outbox and
-// require no mutable Entity nonce state for retry/recovery.
-const unsignedGovernancePayload = (jTx: GovernanceJTx) => jTx.type === 'hashLadderReveal' ? ({
-  type: jTx.type, entityId: jTx.entityId,
-  data: { registration: jTx.data.registration, signerId: jTx.data.signerId },
-  timestamp: jTx.timestamp,
-}) : ({
+// The publication carries an immutable payload in the WAL outbox and
+// requires no mutable Entity nonce state for retry/recovery.
+const unsignedGovernancePayload = (jTx: GovernanceJTx) => ({
   type: jTx.type,
   entityId: jTx.entityId,
   data: {
@@ -80,7 +74,7 @@ const attemptIdentity = (jurisdictionName: string, jTx: GovernanceJTx) => {
     jurisdictionName,
     entityId: jTx.entityId,
     signerId,
-    proposalHash: jTx.type === 'hashLadderReveal' ? ladderHashForPull(jTx.data.registration) : jTx.data.proposalHash,
+    proposalHash: jTx.data.proposalHash,
     payloadHash: governancePayloadHash(jTx),
   };
 };
@@ -208,11 +202,7 @@ export const applyGovernanceSubmitResultRuntimeTx = (
     tx.data.attemptNumber !== attempt.attemptNumber ||
     tx.data.attemptedAt !== attempt.attemptedAt
   ) throw new Error(`GOVERNANCE_SUBMIT_RESULT_IDENTITY_MISMATCH:${tx.data.attemptId}`);
-  // RPC inclusion (or failure) is not registry finality. In particular, a
-  // one-confirmation receipt may be orphaned after this result commits.
-  const reveal = pending.jTx.type === 'hashLadderReveal';
-  if (reveal ? isTargetRevealRetired(env, pending.input.jurisdictionName, pending.jTx)
-    : tx.data.outcome !== 'transientFailure') {
+  if (tx.data.outcome !== 'transientFailure') {
     removePending(env, tx.data.attemptId);
     return;
   }
@@ -223,7 +213,7 @@ export const applyGovernanceSubmitResultRuntimeTx = (
     attemptId: buildGovernanceAttemptId({ ...identity, attemptNumber: nextAttemptNumber }),
     attemptNumber: nextAttemptNumber,
     attemptedAt: nextAttemptedAt,
-    eligibleAt: nextAttemptedAt + (reveal ? 1_000 : ENTITY_J_SUBMIT_RETRY_MS),
+    eligibleAt: nextAttemptedAt + ENTITY_J_SUBMIT_RETRY_MS,
   };
 };
 

@@ -161,7 +161,7 @@ const CORE_FILES = {
     'entity/tx/handlers/htlc/payment.ts',    // HTLC payment routing
     'entity/tx/handlers/payments/settle.ts', // Settlement workspace creation, approval, and execution
     'entity/tx/handlers/j-batch/mint-reserves.ts',   // Reserve minting (J-events)
-    'entity/tx/handlers/dispute/index.ts',         // Dispute/salvage gateway and evidence handling
+    'entity/tx/handlers/dispute/index.ts',         // Dispute gateway and evidence handling
 
     // Swaps, orderbooks, and cross-jurisdiction markets (critical for current product)
     'runtime/swap-cmd/swap-pairs.ts',         // Canonical same-chain swap pair orientation and policies
@@ -179,7 +179,8 @@ const CORE_FILES = {
     'entity/tx/handlers/cross-j/setup.ts',   // Cross-j setup/admission path
     'entity/tx/handlers/cross-j/book-order.ts', // Remote book-order admission
     'entity/tx/handlers/cross-j/fill.ts',    // Cross-j fill notice routing
-    'entity/tx/handlers/cross-j/salvage.ts', // Cross-j salvage path
+    'extensions/cross-j/reveal-port/index.ts', // What is left to carry to the Target registry
+    'runtime/registration/reveal-carrier.ts', // Carries reveals for the users of this Runtime
     'entity/tx/handlers/cross-j/clear.ts',   // Cross-j route cleanup
     'entity/tx/handlers/cross-j/sweep.ts',   // Cross-j terminal sweep
     'entity/tx/handlers/account/orderbook/offers.ts', // Book order projection from swap offers
@@ -296,7 +297,7 @@ const COMPLETE_CORE_FILES = {
 
 // Focused cross-jurisdiction swap pack:
 // - every local Solidity contract, including HashLadder and test harnesses
-// - runtime cross-j setup/admission/fill/clear/sweep/salvage/dispute path
+// - runtime cross-j setup/admission/fill/clear/sweep/reveal-carrier/dispute path
 // - orderbook/MM/relay surface needed to make cross books executable
 // - swap UI and behavior tests that prove the user-visible cross flow
 const CROSS_FILES = {
@@ -380,7 +381,8 @@ const CROSS_FILES = {
     'entity/tx/handlers/cross-j/setup.ts',
     'entity/tx/handlers/cross-j/book-order.ts',
     'entity/tx/handlers/cross-j/fill.ts',
-    'entity/tx/handlers/cross-j/salvage.ts',
+    'extensions/cross-j/reveal-port/index.ts',
+    'runtime/registration/reveal-carrier.ts',
     'entity/tx/handlers/cross-j/clear.ts',
     'entity/tx/handlers/cross-j/sweep.ts',
     'entity/tx/handlers/dispute/index.ts',
@@ -895,7 +897,7 @@ swaps executable and disputable.
 - Contracts: full \`jurisdictions/solidity\` local source set, including
   interfaces, mock tokens, \`HashLadder.sol\`, and the HashLadder harness.
 - Runtime: cross-j route hashing, admission, remote book ownership, fill ACKs,
-  hashladder reveal/verification, clear/sweep/salvage, and dispute evidence.
+  hashladder reveal/verification/carrying, clear/sweep, and dispute evidence.
 - Market surface: orderbook core/cross-j book state, relay subscriptions,
   market-maker book publishing, and health checks.
 - UI/tests: swap builder cross-route selection, cross orderbook rendering,
@@ -909,7 +911,7 @@ swaps executable and disputable.
    \`extensions/cross-j/orderbook.ts\`, \`entity/consensus/index.ts\`.
 3. Execution path: \`entity/tx/handlers/cross-j-*.ts\`,
    \`account/tx/handlers/swap/resolve/index.ts\`, then orderbook matching.
-4. Backstop: \`cross-j-salvage.ts\`, \`protocol/dispute/arguments.ts\`,
+4. Backstop: \`reveal-carrier.ts\`, \`protocol/dispute/arguments.ts\`,
    \`entity/tx/handlers/dispute/index.ts\`, watchtower action, and dispute docs.
 5. Product proof: \`SwapPanel.svelte\`, \`OrderbookPanel.svelte\`, and
    \`tests/e2e-cross-j-swap.spec.ts\`.
@@ -924,7 +926,7 @@ requestCrossJurisdictionSwap
   -> book owner applies the uint16 fill ratio; crossJurisdictionFillNotice carries it to the source hub
   -> paired cross_pull_close claims the hashladder-backed ratio on both legs
   -> clear/sweep closes terminal book and route state
-  -> salvage/dispute path handles non-cooperative completion
+  -> reveal carrier and dispute path handle non-cooperative completion
 \`\`\`
 
 Expected market failures such as no book, no liquidity, or expired quote should
@@ -946,7 +948,7 @@ ${overviewFileRows('Behavior Tests', fileGroups.tests, fileSizes, '', '')}
 
 Suggested LLM prompt: "Audit the cross-jurisdiction swap lifecycle end to end.
 Verify route-hash binding, hashladder fill-ratio proofs, canonical book owner
-rules, fill ACK routing, salvage/dispute finality, and UI/orderbook behavior.
+rules, fill ACK routing, reveal/dispute finality, and UI/orderbook behavior.
 Separate expected market failures from protocol correctness failures."
 
 `;
@@ -1255,8 +1257,8 @@ requestCrossJurisdictionSwap
   -> book owner matching
   -> crossJurisdictionFillNotice (hub-internal ratio, non-authoritative)
   -> paired cross_pull_close on both sides
-  -> clear/sweep/salvage if something breaks
-  -> dispute path if salvage cannot finish off-chain
+  -> clear/sweep if something breaks
+  -> dispute path if it cannot finish off-chain, with reveals carried to the second chain
 \`\`\`
 
 Read these together:
@@ -1322,9 +1324,9 @@ The security argument depends on the on-chain exit actually working:
 - \`core/entity/tx/handlers/dispute/index.ts\` gates dispute starts
 - \`docs/security/dispute-two-arguments-spec.md\` explains the evidence model
 
-If cross-j salvage cannot lead to a valid dispute path, the backstop is broken.
+If a disclosed reveal cannot reach the second chain in time, the backstop is broken.
 Do not accept “on-chain dispute fixes worst case” unless the exact
-salvage -> evidence -> dispute -> finalization path is tested.
+reveal -> carrying -> dispute -> finalization path is tested.
 
 ## Token Budget Guide (~${Math.round(totalTokens / 1000)}k tokens total)
 
@@ -1384,7 +1386,7 @@ xln/
       extensions/cross-j/market.ts ${fileSizes['core/extensions/cross-j/market.ts'] || '?'} lines - Cross-j market derivation
       extensions/cross-j/orderbook.ts ${fileSizes['core/extensions/cross-j/orderbook.ts'] || '?'} lines - Cross-j book owner rules
       orderbook/cross-j/orderbook.ts ${fileSizes['core/books/swap/cross-j/orderbook.ts'] || '?'} lines - Cross-j admissions
-      entity/tx/handlers/cross-j-*.ts - Cross-j setup/book/fill/salvage/clear/sweep
+      entity/tx/handlers/cross-j-*.ts - Cross-j setup/book/fill/clear/sweep
       entity/tx/handlers/account/orderbook-matching-*.ts - Same/cross matching
       account/tx/handlers/swap-*.ts - Account-level offer/resolve/cancel
       relay/market-subscriptions.ts ${fileSizes['core/node/network/relay/market/subscriptions.ts'] || '?'} lines - Book streaming

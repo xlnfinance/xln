@@ -4,6 +4,13 @@ pragma solidity ^0.8.24;
 import "./Types.sol";
 import "./HashLadder.sol";
 
+/// @dev One storage word. The block tells a carrier where the event with the witness is, so that it asks for one block
+///      and never searches the history of the chain. No payout reads it.
+struct HashLadderSlot {
+  uint16 fillRatio;
+  uint48 raisedInBlock;
+}
+
 /// @notice Highest fill ratio proven for each (hash ladder, reveal deadline).
 /// @dev Linked library calls execute by DELEGATECALL, so writes and events stay
 ///      in the owning Depository. A witness opens the hub's own commitment, so
@@ -27,7 +34,7 @@ library HashLadderRegistry {
 
   /// @return timely False when the deadline has passed and nothing was written.
   function registerReveal(
-    mapping(bytes32 => mapping(uint256 => uint16)) storage records,
+    mapping(bytes32 => mapping(uint256 => HashLadderSlot)) storage slots,
     HashLadderRegistration memory registration
   ) external returns (bool timely) {
     HashLadderWitness memory witness = registration.witness;
@@ -40,8 +47,8 @@ library HashLadderRegistry {
     if (block.timestamp > registration.deadline) return false;
 
     bytes32 ladderHash = keccak256(abi.encodePacked(registration.fullHash, registration.partialRoot));
-    if (witness.fillRatio > records[ladderHash][registration.deadline]) {
-      records[ladderHash][registration.deadline] = witness.fillRatio;
+    if (witness.fillRatio > slots[ladderHash][registration.deadline].fillRatio) {
+      slots[ladderHash][registration.deadline] = HashLadderSlot(witness.fillRatio, uint48(block.number));
       emit HashLadderRevealRegistered(
         ladderHash,
         registration.deadline,

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha3::{Digest, Keccak256};
 use xln_rscore_abi::{AbiValue, BodyTuple, encode_value};
 use xln_rscore_engine::{AccountTx, EntityId, JurisdictionEvent};
 
@@ -19,6 +20,7 @@ mod deployment_import;
 mod dispute;
 mod dispute_recovery;
 mod hash_ladder;
+mod reveal_chain;
 mod token_registrations;
 mod wallet;
 
@@ -155,6 +157,7 @@ struct WireVector {
 pub(crate) struct FakeRpcServer {
     pub(crate) endpoint: String,
     state: Arc<Mutex<FakeChain>>,
+    is_silent: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -168,6 +171,7 @@ struct FakeChain {
     receipts: BTreeMap<String, Value>,
     token_registry: Vec<Value>,
     rpc_overrides: BTreeMap<String, Value>,
+    reveals: reveal_chain::RevealChain,
 }
 
 impl FakeRpcServer {
@@ -186,6 +190,7 @@ impl FakeRpcServer {
             receipts: BTreeMap::new(),
             token_registry: vec![token_count_abi(0.into())],
             rpc_overrides: BTreeMap::new(),
+            reveals: Default::default(),
         })
     }
 
@@ -220,6 +225,11 @@ impl FakeRpcServer {
         });
     }
 
+    /// A silent chain takes connections and does not answer until it speaks again.
+    pub(crate) fn silence(&self, is_silent: bool) {
+        self.is_silent.store(is_silent, Ordering::Release);
+    }
+
     fn start(chain: FakeChain) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake rpc");
         listener
@@ -227,20 +237,24 @@ impl FakeRpcServer {
             .expect("nonblocking fake rpc");
         let address = listener.local_addr().expect("fake rpc address");
         let state = Arc::new(Mutex::new(chain));
+        let is_silent = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
+        let worker_silence = Arc::clone(&is_silent);
         let worker_stop = Arc::clone(&stop);
-        let worker = thread::spawn(move || serve(listener, worker_state, worker_stop));
+        let worker =
+            thread::spawn(move || serve(listener, worker_state, worker_silence, worker_stop));
         Self {
             endpoint: format!("http://{address}"),
             state,
+            is_silent,
             stop,
             thread: Some(worker),
         }
     }
 
-    fn mutate(&self, update: impl FnOnce(&mut FakeChain)) {
-        update(&mut self.state.lock().expect("fake chain lock"));
+    fn mutate<T>(&self, update: impl FnOnce(&mut FakeChain) -> T) -> T {
+        update(&mut self.state.lock().expect("fake chain lock"))
     }
 }
 
@@ -254,8 +268,17 @@ impl Drop for FakeRpcServer {
     }
 }
 
-fn serve(listener: TcpListener, state: Arc<Mutex<FakeChain>>, stop: Arc<AtomicBool>) {
+fn serve(
+    listener: TcpListener,
+    state: Arc<Mutex<FakeChain>>,
+    is_silent: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
     while !stop.load(Ordering::Acquire) {
+        if is_silent.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+            continue;
+        }
         match listener.accept() {
             Ok((stream, _)) => {
                 let _ = handle_connection(stream, &state);
@@ -275,7 +298,7 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<Mutex<FakeChain>>) -> st
         return Ok(());
     };
     let payload: Value = serde_json::from_slice(&request).expect("fake rpc request json");
-    let result = rpc_result(&state.lock().expect("fake chain lock"), &payload);
+    let result = rpc_result(&mut state.lock().expect("fake chain lock"), &payload);
     let response = if let Some(error) = result.get("error") {
         json!({"jsonrpc":"2.0","id":1,"error":error})
     } else {
@@ -333,13 +356,48 @@ fn read_http_body(stream: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes[header_end..header_end + length].to_vec()))
 }
 
-fn rpc_result(chain: &FakeChain, request: &Value) -> Value {
-    if let Some(result) = chain.rpc_overrides.get(request["method"].as_str().unwrap()) {
+/// The next block holds one transaction with these Depository logs.
+fn mine(chain: &mut FakeChain, transaction: [u8; 32], logs: &[(Vec<String>, Vec<u8>)]) {
+    let parent = chain.blocks[&chain.head]["hash"].clone();
+    chain.head += 1;
+    let hash = token_entry_value(&Keccak256::digest(chain.head.to_be_bytes()));
+    let number = json!(format!("0x{:x}", chain.head));
+    let transaction = token_entry_value(&transaction);
+    let place = json!({"blockNumber":number, "blockHash":hash,
+        "transactionHash":transaction, "transactionIndex":"0x0"});
+    let logs = logs.iter().enumerate().map(|(index, (topics, data))| {
+        let mut log = place.clone();
+        let fields = json!({"address":chain.depository, "topics":topics,
+            "logIndex":format!("0x{index:x}"), "data":token_entry_value(data)});
+        merge(&mut log, fields);
+        log
+    });
+    let mut receipt = place.clone();
+    merge(
+        &mut receipt,
+        json!({"type":"0x2", "status":"0x1", "cumulativeGasUsed":"0x1",
+            "logsBloom":hex_repeat(0, 256), "logs":logs.collect::<Vec<_>>()}),
+    );
+    let encoded = serde_json::from_value(receipt.clone()).expect("mined receipt");
+    let encoded = receipt::encode_receipt(&encoded).expect("receipt wire");
+    let root = triehash::ordered_trie_root::<keccak_hasher::KeccakHasher, _>([encoded]);
+    let block = json!({"number":number, "hash":hash, "parentHash":parent,
+        "receiptsRoot":token_entry_value(root.as_ref()), "transactions":[transaction]});
+    chain.blocks.insert(chain.head, block);
+    let transaction = transaction.as_str().expect("transaction hash").to_string();
+    chain.receipts.insert(transaction, receipt);
+}
+
+fn rpc_result(chain: &mut FakeChain, request: &Value) -> Value {
+    let method = request["method"].as_str().expect("rpc method");
+    if let Some(result) = chain.rpc_overrides.get(method) {
         return result.clone();
     }
-    match request["method"].as_str().expect("rpc method") {
+    if let Some(result) = reveal_chain::answer(chain, method, &request["params"]) {
+        return result;
+    }
+    match method {
         "eth_sendRawTransaction" => {
-            use sha3::{Digest, Keccak256};
             let raw = hex::decode(
                 request["params"][0]
                     .as_str()
@@ -424,6 +482,7 @@ fn fixture_chain() -> FakeChain {
         "logs":[first_log,settled_log],
     });
     FakeChain {
+        reveals: Default::default(),
         rpc_overrides: BTreeMap::new(),
         depository: hex_repeat(0x11, 20),
         chain_id: 31_337,

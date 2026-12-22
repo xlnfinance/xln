@@ -50,7 +50,6 @@ import {
   applyKnownHtlcSecret,
   decodeDisputeStarterInitialSecrets,
   planCrossJurisdictionTargetRecovery,
-  queueCrossJurisdictionRevealPorts,
   queueCrossJurisdictionSiblingDisputeFanout,
   queueSourceHubClaimRegistrationsForAccount,
   refreshCrossJurisdictionTargetRecovery,
@@ -1616,7 +1615,6 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
     // publishable, but this route has no future financial consumer after
     // finality, so retaining deferred work would be useless state and gas.
     delete writable.sourceReveal;
-    delete writable.targetReveal;
     if (writable.status === 'intent' && !writable.sourcePull && !writable.targetPull) {
       transitionCrossJurisdictionRouteStatus(
         writable,
@@ -1660,22 +1658,19 @@ const recordTargetRecoveryResult = (
 /**
  * A reveal reached this chain's registry. Anyone may write one, so this event only ever raises what a route already
  * knows. A repeated or smaller ratio changes nothing, and no writer can stop this Runtime.
- *  1. Every party of the leg keeps the slot's highest ratio: ClauseEvaluator pays exactly that.
- *  2. The source user hands a raised Source reveal to the target user, who publishes it for the Target leg.
- *  3. A Target dispute that waits for this evidence receives it.
+ *
+ * Every party of the leg keeps the slot's highest ratio, because ClauseEvaluator pays exactly that, and a Target
+ * dispute that waits for this evidence receives it. Carrying a Source reveal to the Target registry is not a
+ * transition: the reveal carrier reads both slots itself.
  */
 const applyHashLadderRevealRegisteredJEvent = (
   context: FinalizedJEventContext,
   data: Extract<JurisdictionEvent, { type: 'HashLadderRevealRegistered' }>['data'],
 ): void => {
-  const { newState, outputs, blockNumber } = context;
+  const { newState } = context;
   const routes = newState.crossJurisdictionSwaps;
   const stackId = getJurisdictionStackId(newState.config.jurisdiction);
-  const raisedAtSource: CrossJurisdictionSwapRoute[] = [];
   for (const found of routes?.values?.() ?? []) {
-    // A bilateral close may settle before this finalized event arrives. Keep
-    // its authenticated slot evidence so Runtime can retire the pending
-    // publication; the ports below still exclude terminal financial work.
     const leg = routeLegOfRegistrySlot(found, stackId, data);
     const field = leg === 'source' ? 'sourceRegistryFillRatio' : 'targetRegistryFillRatio';
     if (!routes || !leg || (found[field] ?? 0) >= data.fillRatio) continue;
@@ -1687,10 +1682,8 @@ const applyHashLadderRevealRegisteredJEvent = (
       );
     }
     route[field] = data.fillRatio;
-    if (leg === 'source') raisedAtSource.push(route);
-    else recordTargetRecoveryResult(context, route, data.fillRatio);
+    if (leg === 'target') recordTargetRecoveryResult(context, route, data.fillRatio);
   }
-  queueCrossJurisdictionRevealPorts(newState, outputs, raisedAtSource, data, Number(blockNumber || 0));
 };
 
 /**

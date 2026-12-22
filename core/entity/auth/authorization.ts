@@ -469,33 +469,6 @@ const assertRuntimeCrossJRecoveryAuthority = (
       }
       return true;
     }
-    case 'crossJurisdictionSalvage': {
-      const route = requireSemanticRoute(currentState, tx.data.routeId);
-      if (normalizeEntityRef(tx.data.sourceEntityId) !== normalizeEntityRef(route.source.entityId)) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_SALVAGE_SOURCE_ENTITY_MISMATCH:${tx.data.sourceEntityId}:${route.source.entityId}`,
-        );
-      }
-      if (
-        normalizeEntityRef(tx.data.sourceCounterpartyEntityId) !== normalizeEntityRef(route.source.counterpartyEntityId)
-      ) {
-        throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_SALVAGE_SOURCE_COUNTERPARTY_MISMATCH:` +
-            `${tx.data.sourceCounterpartyEntityId}:${route.source.counterpartyEntityId}`,
-        );
-      }
-      const normalizedTarget = normalizeEntityRef(target);
-      if (normalizedTarget === normalizeEntityRef(route.target.counterpartyEntityId)) {
-        assertSemanticSource(tx.type, source, [route.source.entityId]);
-        assertSemanticTarget(tx.type, target, route.target.counterpartyEntityId);
-      } else if (normalizedTarget === normalizeEntityRef(route.source.entityId)) {
-        assertSemanticSource(tx.type, source, [route.target.counterpartyEntityId]);
-        assertSemanticTarget(tx.type, target, route.source.entityId);
-      } else {
-        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SALVAGE_TARGET_INVALID:${target}`);
-      }
-      return true;
-    }
     case 'resolveHtlcLock': {
       const routeId = String(tx.data.crossJurisdictionRouteId ?? '');
       if (!routeId) throw new RuntimeOutputAuthorityError('RUNTIME_OUTPUT_CROSS_J_HTLC_ROUTE_REQUIRED');
@@ -617,7 +590,6 @@ const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {
     case 'removeCrossJurisdictionBookOrder':
     case 'requestCrossJurisdictionClear':
       return tx.data.orderId;
-    case 'crossJurisdictionSalvage':
     case 'crossJurisdictionForceSiblingDispute':
       return tx.data.routeId;
     case 'resolveHtlcLock':
