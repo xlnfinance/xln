@@ -21,8 +21,8 @@ use crate::{
     RuntimeReplica, RuntimeState, StoredRscoreCheckpoint, apply_runtime,
 };
 
-use super::decode_checkpoint::EntityRoots;
 use super::{AccountWireRestoreError, decode_account_rows};
+use crate::storage::native::CertifiedState;
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -71,13 +71,9 @@ pub struct DecodedRuntimeWalFrame {
     /// Canonical Runtime hashes may re-commit an unchanged Entity on a
     /// Runtime-only frame. Retain the Entity id with the root instead of
     /// inferring its owner from a newly emitted Entity output.
-    pub expected_entity_roots: Option<EntityRoots>,
+    pub certified: Option<CertifiedState>,
     pub expected_previous_frame_hash: [u8; 32],
     pub expected_frame_hash: [u8; 32],
-    /// The frame's committed canonical Runtime state hash, when the frame
-    /// carries one. Exposed from the one validation pass the decode already
-    /// runs so callers never re-parse the frame to read it.
-    pub canonical_state_hash: Option<[u8; 32]>,
 }
 
 pub struct RestoredRuntime {
@@ -323,7 +319,7 @@ pub fn replay_decoded_runtime_wal_observed(
                 actual: applied.replica.state.height,
             });
         }
-        for (entity_id, root) in frame.expected_entity_roots.into_iter().flatten() {
+        for (entity_id, root) in frame.certified.into_iter().flat_map(|state| state.entities) {
             let matching = applied
                 .replica
                 .e_replicas

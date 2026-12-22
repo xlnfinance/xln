@@ -10,7 +10,6 @@ use xln_rscore_engine::{BoardDelays, SwapMarketPolicy};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex_bytes;
 
 use crate::json_read::{InvalidJson, exact_fields, object};
-use crate::storage::native::canonical_entity_roots;
 use crate::{RuntimeDurableEnvelope, RuntimeDurableEnvelopeError, RuntimeLimits};
 
 use super::concrete_source::{VerifiedCheckpoint, verify_checkpoint_source};
@@ -87,7 +86,6 @@ fn invalid(detail: impl Into<String>) -> ConcreteCheckpointDecodeError {
 
 #[path = "native/checkpoint_owners.rs"]
 mod checkpoint_owners;
-pub(super) use checkpoint_owners::EntityRoots;
 use checkpoint_owners::{partition_state_rows, signer_keyring};
 
 fn tagged_bigint(value: &Value, path: &str) -> Result<BigInt, ConcreteCheckpointDecodeError> {
@@ -255,18 +253,13 @@ fn decode_checkpoint(
 ) -> Result<DecodedRuntimeCheckpoint, ConcreteCheckpointDecodeError> {
     let VerifiedCheckpoint {
         machine,
-        frame,
         validated: validated_frame,
     } = verify_checkpoint_source(&source)?;
-    let frame = object(&frame, "frame")?;
     let durable_envelope = RuntimeDurableEnvelope::decode(&machine, validated_frame.frame_hash)?;
-    let roots = canonical_entity_roots(
-        frame
-            .get("canonicalEntityHashes")
-            .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?,
-    )
-    .map_err(|error| invalid(error.to_string()))?;
-    let owner_rows = partition_state_rows(source.state_rows, &roots)?;
+    let certified = validated_frame
+        .certified
+        .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?;
+    let owner_rows = partition_state_rows(source.state_rows, &certified.entities)?;
     let keyring = signer_keyring(&configuration, &durable_envelope)?;
     let entities = owner_rows
         .iter()
@@ -274,7 +267,7 @@ fn decode_checkpoint(
             decode_entity_checkpoint(
                 rows,
                 *owner,
-                roots[owner],
+                certified.entities[owner],
                 &configuration,
                 binding,
                 &keyring,

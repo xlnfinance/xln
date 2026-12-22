@@ -8,7 +8,6 @@ import { buildRuntimeCheckpointHeadPlan } from '../../../entity/consensus/certif
 import { buildReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../hashes';
 import {
-  computeStorageFrameHash,
   computeStoragePostStateHash,
   type RuntimeFrame,
 } from '..';
@@ -32,22 +31,14 @@ export type RuntimeChainVerification = PersistedFrameVerification & {
   restoredHeight: number;
 };
 
-/**
- * Bind each frame record replay/verify reads to its own hash and to its parent.
- */
+/** Bind each frame record that replay or verify reads to its parent. */
 export const assertFrameRecordLinked = (frame: RuntimeFrame, parentHash: string | null): string => {
-  const actualHash = computeStorageFrameHash(frame);
-  if (frame.frameHash !== actualHash) {
-    throw new Error(
-      `STORAGE_RESTORE_FRAME_HASH_MISMATCH:height=${frame.height}:expected=${actualHash}:actual=${frame.frameHash ?? 'none'}`,
-    );
-  }
   if (parentHash !== null && frame.prevFrameHash !== parentHash) {
     throw new Error(
       `STORAGE_RESTORE_FRAME_CHAIN_BROKEN:height=${frame.height}:expectedPrev=${parentHash}:actualPrev=${frame.prevFrameHash ?? 'none'}`,
     );
   }
-  return actualHash;
+  return frame.frameHash;
 };
 
 /** Rebuild every value that a frame's post-state hash commits from the replayed Runtime. */

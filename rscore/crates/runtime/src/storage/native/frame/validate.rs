@@ -7,12 +7,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
 
-use crate::decode_storage_payload;
 use crate::restore::decode_failed_entity_proposal;
+use crate::{
+    CanonicalRuntimeEntityHash, compute_canonical_runtime_state_hash, decode_storage_payload,
+};
 
 use super::super::entity_context::decoded_frame_entity_context_refs;
 use super::types::{
-    Digest, RuntimeFrameCodecError, RuntimeMachineGraphRoot, ValidatedRuntimeFrame,
+    CertifiedState, Digest, RuntimeFrameCodecError, RuntimeMachineGraphRoot, ValidatedRuntimeFrame,
 };
 use super::value::{encode, encode_frame_record};
 use super::{FRAME_DOMAIN, MAX_SAFE_INTEGER};
@@ -143,26 +145,19 @@ pub(super) fn validate_runtime_input(input: &Value) -> Result<(), RuntimeFrameCo
     Ok(())
 }
 
-fn validate_canonical_roots(frame: &Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
-    let fields = ["canonicalStateHash", "canonicalEntityHashes"];
-    let present = fields.map(|field| frame.contains_key(field));
-    if present.iter().any(|value| *value) && present.iter().any(|value| !*value) {
+fn validate_checkpoint_fields(
+    frame: &Map<String, Value>,
+    materialized: bool,
+) -> Result<(), RuntimeFrameCodecError> {
+    let state = frame.contains_key("canonicalStateHash");
+    if state != frame.contains_key("canonicalEntityHashes") || materialized && !state {
         return Err(RuntimeFrameCodecError::MaterializedRootsRequired);
     }
-    if frame.get("materializedState").and_then(Value::as_bool) == Some(true) && !present[0] {
-        return Err(RuntimeFrameCodecError::MaterializedRootsRequired);
+    match (materialized, frame.contains_key("runtimeMachineRoot")) {
+        (true, false) => Err(RuntimeFrameCodecError::MachineRootRequired),
+        (false, true) => Err(RuntimeFrameCodecError::MachineRootMaterializedOnly),
+        _ => Ok(()),
     }
-    let materialized = frame.get("materializedState").and_then(Value::as_bool) == Some(true);
-    if materialized && !frame.contains_key("runtimeMachineRoot") {
-        return Err(RuntimeFrameCodecError::MachineRootRequired);
-    }
-    if !materialized && frame.contains_key("runtimeMachineRoot") {
-        return Err(RuntimeFrameCodecError::MachineRootMaterializedOnly);
-    }
-    if let Some(value) = frame.get("canonicalStateHash") {
-        digest(value, "canonicalStateHash")?;
-    }
-    Ok(())
 }
 
 fn runtime_machine_root(
@@ -181,29 +176,80 @@ fn runtime_machine_root(
     }))
 }
 
-/// The certified Entity roots one frame names: exact rows, one per Entity.
-pub(crate) fn canonical_entity_roots(
+fn certified_entities(
     value: &Value,
-) -> Result<BTreeMap<Digest, Digest>, RuntimeFrameCodecError> {
-    let rows = value
-        .as_array()
-        .ok_or(RuntimeFrameCodecError::Field("canonicalEntityHashes"))?;
-    let mut roots = BTreeMap::new();
-    for row in rows {
+) -> Result<Vec<CanonicalRuntimeEntityHash>, RuntimeFrameCodecError> {
+    let invalid = RuntimeFrameCodecError::Field("canonicalEntityHashes");
+    let mut entities = Vec::new();
+    for row in value.as_array().ok_or(invalid)? {
         let row = object(row, "canonicalEntityHashes")?;
         if row.len() != 3 {
             return Err(RuntimeFrameCodecError::Field("canonicalEntityHashes"));
         }
-        unsigned(row, "cellCount")?;
-        let entity_id = digest(field(row, "entityId")?, "canonicalEntityHashes.entityId")?;
-        let hash = digest(field(row, "hash")?, "canonicalEntityHashes.hash")?;
-        if roots.insert(entity_id, hash).is_some() {
+        entities.push(CanonicalRuntimeEntityHash {
+            entity_id: digest(field(row, "entityId")?, "canonicalEntityHashes.entityId")?,
+            hash: digest(field(row, "hash")?, "canonicalEntityHashes.hash")?,
+            cell_count: unsigned(row, "cellCount")?,
+        });
+    }
+    Ok(entities)
+}
+
+/// The state root is a function of the rows, so nobody passes one next to them.
+pub(super) fn certify(
+    height: u64,
+    timestamp: u64,
+    rows: &[CanonicalRuntimeEntityHash],
+) -> Result<CertifiedState, RuntimeFrameCodecError> {
+    let mut entities = BTreeMap::new();
+    for row in rows {
+        if entities.insert(row.entity_id, row.hash).is_some() {
             return Err(RuntimeFrameCodecError::DuplicateEntity(
-                encode_hex_prefixed(&entity_id),
+                encode_hex_prefixed(&row.entity_id),
             ));
         }
     }
-    Ok(roots)
+    let root = compute_canonical_runtime_state_hash(height, timestamp, rows)?;
+    Ok(CertifiedState { root, entities })
+}
+
+fn certified_state(
+    frame: &Map<String, Value>,
+    height: u64,
+    timestamp: u64,
+) -> Result<Option<CertifiedState>, RuntimeFrameCodecError> {
+    let Some(rows) = frame.get("canonicalEntityHashes") else {
+        return Ok(None);
+    };
+    let certified = certify(height, timestamp, &certified_entities(rows)?)?;
+    if digest_field(frame, "canonicalStateHash")? != certified.root {
+        return Err(RuntimeFrameCodecError::StateRoot);
+    }
+    Ok(Some(certified))
+}
+
+fn validate_touched(frame: &Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
+    let named = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty())
+    };
+    let account = |row: &Value| {
+        row.as_object().is_some_and(|row| row.len() == 2)
+            && named(row.get("entityId"))
+            && named(row.get("counterpartyId"))
+    };
+    for name in ["touchedEntities", "touchedAccounts", "touchedBookEntities"] {
+        let rows = (field(frame, name)?.as_array()).ok_or(RuntimeFrameCodecError::Field(name))?;
+        let valid = rows.iter().all(|row| match name {
+            "touchedAccounts" => account(row),
+            _ => named(Some(row)),
+        });
+        if !valid {
+            return Err(RuntimeFrameCodecError::Field(name));
+        }
+    }
+    Ok(())
 }
 
 fn sort_entity_hashes(frame: &mut Map<String, Value>) {
@@ -277,16 +323,10 @@ pub(crate) fn decode_and_validate_runtime_frame(
         .as_bool()
         .ok_or(RuntimeFrameCodecError::Field("materializedState"))?;
     validate_runtime_input(field(frame, "runtimeInput")?)?;
-    validate_canonical_roots(frame)?;
-    let canonical_state_hash = frame
-        .get("canonicalStateHash")
-        .map(|value| digest(value, "canonicalStateHash"))
-        .transpose()?;
+    validate_checkpoint_fields(frame, materialized_state)?;
+    validate_touched(frame)?;
+    let certified = certified_state(frame, height, timestamp)?;
     let runtime_machine_root = runtime_machine_root(frame)?;
-    let canonical_entity_count = match frame.get("canonicalEntityHashes") {
-        Some(rows) => canonical_entity_roots(rows)?.len(),
-        None => 0,
-    };
     let entity_context_refs = decoded_frame_entity_context_refs(&value)?;
     let output_count = usize::try_from(unsigned(frame, "runtimeOutputCount")?)
         .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputCount"))?;
@@ -308,9 +348,8 @@ pub(crate) fn decode_and_validate_runtime_frame(
             materialized_state,
             output_count,
             output_digest,
-            canonical_state_hash,
+            certified,
             runtime_machine_root,
-            canonical_entity_count,
             entity_context_refs,
         },
     ))

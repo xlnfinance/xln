@@ -285,7 +285,7 @@ export const decodeEntityContextPayloadRefs = (
   value: unknown,
   code: string,
 ): Map<string, EntityContextPayloadHash> => {
-  if (!(value instanceof Map) || value.size > 10_000) throw new Error(code);
+  if (!(value instanceof Map)) throw new Error(code);
   const refs = new Map<string, EntityContextPayloadHash>();
   for (const [replicaId, rawHash] of value) {
     if (typeof replicaId !== 'string') throw new Error(`${code}:ENTRY`);

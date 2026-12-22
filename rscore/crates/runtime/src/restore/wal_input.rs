@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
 use crate::json_read::{InvalidJson, object};
-use crate::storage::native::{canonical_entity_roots, parse_applied_replica_id};
+use crate::storage::native::parse_applied_replica_id;
 use crate::{
     FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
     RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
@@ -67,15 +67,20 @@ pub(crate) fn decode_failed_entity_proposal(
         path,
     )?;
     let integer = |name: &str| safe_unsigned(&entry[name], &format!("{path}.{name}"));
+    let (height, tx_count) = (integer("height")?, integer("txCount")?);
+    let rejected_index = integer("rejectedIndex")?;
+    if height == 0 || rejected_index >= tx_count {
+        return Err(invalid(format!("RANGE:{path}")));
+    }
     Ok(FailedEntityProposal {
         entity_id: digest(&entry["entityId"], &format!("{path}.entityId"))?,
         signer_id: entry["signerId"]
             .as_str()
             .ok_or_else(|| invalid(format!("STRING:{path}.signerId")))?
             .to_owned(),
-        height: integer("height")?,
-        tx_count: integer("txCount")?,
-        rejected_index: integer("rejectedIndex")?,
+        height,
+        tx_count,
+        rejected_index,
     })
 }
 
@@ -464,14 +469,9 @@ pub fn decode_concrete_runtime_wal_frame(
                 failed_entity_proposals,
             },
         },
-        expected_entity_roots: object(frame, "frame")?
-            .get("canonicalEntityHashes")
-            .map(canonical_entity_roots)
-            .transpose()
-            .map_err(|error| invalid(error.to_string()))?,
+        certified: validated.certified.clone(),
         expected_previous_frame_hash: validated.prev_frame_hash,
         expected_frame_hash: validated.frame_hash,
-        canonical_state_hash: validated.canonical_state_hash,
     })
 }
 

@@ -4,6 +4,7 @@ use super::NativeStorageError;
 
 pub(super) const KEY_FRAME: u8 = 0x10;
 pub(super) const KEY_RUNTIME_MACHINE_LEAF: u8 = 0x16;
+pub(super) const KEY_LIVE_ENTITY: u8 = 0x21;
 pub(super) const KEY_HEAD: &[u8] = &[0x20];
 pub(super) const KEY_NATIVE_CHECKPOINT: &[u8] = &[0x39];
 
@@ -11,7 +12,7 @@ pub(super) const PATH_KEY_TAGS: &[u8] = &[
     0x17, // Rust Account checkpoint meta: owner.
     0x18, // Rust Account scalar replica row: owner + Account.
     0x19, // Rust Account Patricia: owner + Account + namespace + path.
-    0x21, // live Entity.
+    KEY_LIVE_ENTITY,
     0x22, // live Account.
     0x23, // live book.
     0x24, // live Account field.
@@ -58,7 +59,7 @@ pub(crate) fn valid_path_key(key: &[u8]) -> bool {
         return false;
     }
     match *tag {
-        0x17 | 0x21 => key.len() == 33,
+        0x17 | KEY_LIVE_ENTITY => key.len() == 33,
         0x18 | 0x22 => key.len() == 65,
         0x19 if key.len() >= 68 => {
             let namespace = key[65];

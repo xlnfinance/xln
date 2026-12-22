@@ -131,7 +131,7 @@ const restoreAfterPayments = async (
     if (!frame) throw new Error('RESTORE_CADENCE_TIP_FRAME_MISSING');
     await wal.put(keyFrame(live.height), encodeBuffer({ ...frame, frameHash: `0x${'00'.repeat(32)}` }));
     await closeRuntimeDb(env);
-    await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow('STORAGE_RESTORE_FRAME_HASH_MISMATCH');
+    await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow('STORAGE_FRAME_INVALID_HASH');
     return { runtimeId, seed, height: live.height, meta: null as unknown as ReplayMeta };
   }
   const restored = await loadEnvFromDB(runtimeId, seed);

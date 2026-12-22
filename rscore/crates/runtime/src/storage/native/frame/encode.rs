@@ -7,10 +7,10 @@ use super::super::codec::output_digest;
 use super::super::{CheckpointGraph, EntityContextPayloadRows, RuntimeFrameCommit};
 use super::rows::{canonical_entity_hashes, context_refs, sorted_strings, touched_accounts};
 use super::types::{
-    CanonicalRuntimeFrameDraft, Digest, EncodedRuntimeFrame, RuntimeFrameCodecError,
-    ValidatedRuntimeFrame,
+    CanonicalRuntimeFrameDraft, CertifiedState, Digest, EncodedRuntimeFrame,
+    RuntimeFrameCodecError, ValidatedRuntimeFrame,
 };
-use super::validate::validate_runtime_input;
+use super::validate::{certify, validate_runtime_input};
 use super::value::{number, object, parse_hash, text};
 use super::{FRAME_DOMAIN, MAX_SAFE_INTEGER};
 
@@ -54,7 +54,7 @@ fn validate_draft(draft: &CanonicalRuntimeFrameDraft) -> Result<(), RuntimeFrame
         });
     }
     validate_runtime_input(&draft.runtime_input)?;
-    if draft.materialized_state && draft.canonical_state.is_none() {
+    if draft.materialized_state && draft.certified_entities.is_none() {
         return Err(RuntimeFrameCodecError::MaterializedRootsRequired);
     }
     if draft.materialized_state && draft.runtime_machine_root.is_none() {
@@ -122,17 +122,22 @@ fn add_optional_fields(
     fields: &mut Map<String, Value>,
     draft: &CanonicalRuntimeFrameDraft,
     entity_contexts: &EntityContextPayloadRows,
-) -> Result<(), RuntimeFrameCodecError> {
-    if let Some(state) = &draft.canonical_state {
-        fields.insert(
-            "canonicalStateHash".into(),
-            text(encode_hex_prefixed(&state.state_hash)),
-        );
-        fields.insert(
-            "canonicalEntityHashes".into(),
-            canonical_entity_hashes(&state.entity_hashes)?,
-        );
-    }
+) -> Result<Option<CertifiedState>, RuntimeFrameCodecError> {
+    let certified = match &draft.certified_entities {
+        Some(rows) => {
+            let certified = certify(draft.height, draft.timestamp, rows)?;
+            fields.insert(
+                "canonicalStateHash".into(),
+                text(encode_hex_prefixed(&certified.root)),
+            );
+            fields.insert(
+                "canonicalEntityHashes".into(),
+                canonical_entity_hashes(rows)?,
+            );
+            Some(certified)
+        }
+        None => None,
+    };
     if let Some(value) = context_refs(entity_contexts.frame_refs())? {
         fields.insert("entityContextRefs".into(), value);
     }
@@ -148,7 +153,7 @@ fn add_optional_fields(
             ]),
         );
     }
-    Ok(())
+    Ok(certified)
 }
 
 pub fn build_runtime_frame_commit(
@@ -167,21 +172,21 @@ pub fn build_runtime_frame_commit(
         return Err(RuntimeFrameCodecError::Field("runtimeOutputCount"));
     }
     let mut optional = Map::new();
-    let digest = if outputs.len() >= 16 {
+    let (certified, digest) = if outputs.len() >= 16 {
         std::thread::scope(|scope| {
             let fields =
                 scope.spawn(|| add_optional_fields(&mut optional, &draft, &entity_contexts));
             let digest = output_digest(&outputs);
-            fields
+            let certified = fields
                 .join()
                 .map_err(|_| RuntimeFrameCodecError::Encoding("optional-fields-panic".into()))??;
-            Ok::<_, RuntimeFrameCodecError>(digest)
+            Ok::<_, RuntimeFrameCodecError>((certified, digest))
         })?
     } else {
-        add_optional_fields(&mut optional, &draft, &entity_contexts)?;
-        output_digest(&outputs)
-    }
-    .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputsDigest"))?;
+        let certified = add_optional_fields(&mut optional, &draft, &entity_contexts)?;
+        (certified, output_digest(&outputs))
+    };
+    let digest = digest.map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputsDigest"))?;
     let output_count =
         u64::try_from(outputs.len()).map_err(|_| RuntimeFrameCodecError::UnsafeNumber {
             field: "runtimeOutputCount",
@@ -201,15 +206,8 @@ pub fn build_runtime_frame_commit(
         materialized_state: draft.materialized_state,
         output_count: outputs.len(),
         output_digest: digest,
-        canonical_state_hash: draft
-            .canonical_state
-            .as_ref()
-            .map(|canonical| canonical.state_hash),
+        certified,
         runtime_machine_root: draft.runtime_machine_root.clone(),
-        canonical_entity_count: draft
-            .canonical_state
-            .as_ref()
-            .map_or(0, |canonical| canonical.entity_hashes.len()),
         entity_context_refs: entity_contexts.frame_refs().to_vec(),
     };
     Ok(EncodedRuntimeFrame {

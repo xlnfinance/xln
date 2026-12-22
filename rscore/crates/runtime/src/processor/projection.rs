@@ -9,14 +9,12 @@ use xln_rscore_entity_kernel::{LocalEntityOutput, LocalEntityOutputTx};
 use xln_rscore_protocol::hex_util::decode_canonical_hex_bytes;
 
 use crate::storage::native::{
-    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, CheckpointGraph, EncodedRuntimeFrame,
-    PathNodeChange, RuntimeFrameEntityHash, RuntimeMachineGraphRoot, RuntimeMachineLeafRow,
-    TouchedAccount, build_runtime_frame_commit,
+    CanonicalRuntimeFrameDraft, CheckpointGraph, EncodedRuntimeFrame, PathNodeChange,
+    RuntimeMachineGraphRoot, RuntimeMachineLeafRow, TouchedAccount, build_runtime_frame_commit,
 };
 use crate::{
     CanonicalRuntimeEntityHash, FailedEntityProposal, RuntimeApplyResult, RuntimeCommitmentError,
-    RuntimeComponentDigest, RuntimeEntityKey, TaggedJsonError,
-    compute_canonical_runtime_state_hash, compute_runtime_component_digest,
+    RuntimeComponentDigest, RuntimeEntityKey, TaggedJsonError, compute_runtime_component_digest,
 };
 
 use super::checkpoint_projection::{AccountCheckpointProjectionError, prepare_account_checkpoint};
@@ -844,23 +842,17 @@ pub(crate) fn project_durable_frame(
     let materialized_state = checkpoint_changes.is_some();
     let canonical_due = materialized_state
         || (canonical_period > 0 && (height == 1 || height.is_multiple_of(canonical_period)));
-    let canonical_state = if canonical_due {
-        Some(canonical_state(&result.replica)?)
-    } else {
-        None
-    };
+    let certified_entities = canonical_due
+        .then(|| certified_entities(&result.replica))
+        .transpose()?;
     let (runtime_machine_root, frame_graph) = if materialized_state {
         let machine = runtime_machine(&result)?;
         let graph = prepare_runtime_machine_graph(&machine)?;
-        let canonical = canonical_state.as_ref().ok_or(
-            RuntimeFrameProjectionError::CheckpointGraphUnavailable(height),
-        )?;
         let root = RuntimeMachineGraphRoot {
             root_hash: graph.root_hash,
             leaf_count: graph.leaf_count,
         };
         let checkpoint = CheckpointGraph {
-            state_root: canonical.state_hash,
             full: false,
             // This vector has a single owner after projection. Moving it
             // avoids cloning every changed Account/Entity path at each
@@ -886,7 +878,7 @@ pub(crate) fn project_durable_frame(
         replica_meta_digest,
         runtime_component_digests: component_digests,
         materialized_state,
-        canonical_state,
+        certified_entities,
         runtime_input,
         runtime_machine_root,
         // The canonical TS Runtime frame does not commit an implementation-
@@ -980,7 +972,7 @@ pub(crate) fn project_durable_frame(
         height: result.replica.state.height,
         runtime_frame_hash: encoded.frame_hash,
         replica_meta_digest,
-        canonical_state_hash: encoded.validated.canonical_state_hash,
+        canonical_state_hash: encoded.validated.certified.as_ref().map(|state| state.root),
         post_state_hash: encoded.post_state_hash,
         entities: entity_commitments,
         entity_event_count,
@@ -1422,11 +1414,10 @@ fn assert_certified_result(
     Ok(())
 }
 
-pub(super) fn canonical_state(
+pub(super) fn certified_entities(
     replica: &crate::RuntimeReplica,
-) -> Result<CanonicalStateCommitment, RuntimeFrameProjectionError> {
-    let mut entity_hashes = Vec::with_capacity(replica.state.e_replicas.len());
-    let mut stored_entity_hashes = Vec::with_capacity(replica.state.e_replicas.len());
+) -> Result<Vec<CanonicalRuntimeEntityHash>, RuntimeFrameProjectionError> {
+    let mut entities = Vec::with_capacity(replica.state.e_replicas.len());
     for (entity_id, state) in &replica.state.e_replicas {
         let live = replica
             .e_replicas
@@ -1461,27 +1452,13 @@ pub(super) fn canonical_state(
             }
             (1.., None) => return Err(RuntimeFrameProjectionError::CertifiedFrameMissing),
         };
-        let entity_id = state.entity.entity_id.to_ascii_lowercase();
-        entity_hashes.push(CanonicalRuntimeEntityHash {
-            entity_id: entity_id.clone(),
-            hash: state_root.clone(),
-            cell_count: 1,
-        });
-        stored_entity_hashes.push(RuntimeFrameEntityHash {
-            entity_id: parse_digest(&entity_id)?,
+        entities.push(CanonicalRuntimeEntityHash {
+            entity_id: parse_digest(&state.entity.entity_id.to_ascii_lowercase())?,
             hash: parse_digest(&state_root)?,
             cell_count: 1,
         });
     }
-    let state_hash = compute_canonical_runtime_state_hash(
-        replica.state.height,
-        replica.state.timestamp,
-        &entity_hashes,
-    )?;
-    Ok(CanonicalStateCommitment {
-        state_hash: parse_digest(&state_hash)?,
-        entity_hashes: stored_entity_hashes,
-    })
+    Ok(entities)
 }
 
 fn merge_checkpoint_changes(
@@ -1855,7 +1832,12 @@ mod settlement_rejection_tests {
                 continue;
             }
             // The journal stores this hash with a checkpoint only.
-            let state = super::canonical_state(&applied.replica).expect("canonical state");
+            let state = crate::compute_canonical_runtime_state_hash(
+                applied.replica.state.height,
+                applied.replica.state.timestamp,
+                &super::certified_entities(&applied.replica).expect("certified Entities"),
+            )
+            .expect("canonical state");
             let actual = projected(applied, &routes, exact_replay);
             let frames = expected["entityFrames"].as_array().unwrap();
             assert_eq!(
@@ -1872,7 +1854,7 @@ mod settlement_rejection_tests {
                 "{name}: Entity frames"
             );
             assert_eq!(
-                hash(&state.state_hash),
+                hash(&state),
                 expected["canonicalRuntimeStateHash"],
                 "{name}: state"
             );

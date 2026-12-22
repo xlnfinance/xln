@@ -1,6 +1,6 @@
 import { assertTypeScriptStorageNamespaces } from './integrity/native-authority';
-import { computeCanonicalEntityStateHash, computeCanonicalRuntimeStateHash } from '../canonical-hash';
-import { computeStorageFrameHash } from '../hashes';
+import { computeCanonicalEntityStateHash } from '../canonical-hash';
+import { computeCanonicalRuntimeStateHash } from '../hashes';
 import { computeStorageReplicaMetaDigest } from '../replica/replica-meta-digest';
 import { readSnapshotDocs } from '../database/lifecycle';
 import {
@@ -175,7 +175,7 @@ export const verifyStorageTailIntegrity = async (
         throw new Error(`STORAGE_VERIFY_PREV_FRAME_MISSING: height=${startHeight - 1}`);
       }
     } else {
-      previousHash = previous.frameHash ?? computeStorageFrameHash(previous);
+      previousHash = previous.frameHash;
     }
   }
 
@@ -195,28 +195,7 @@ export const verifyStorageTailIntegrity = async (
     // Always verify outbox rows and Entity-context payloads for every frame in
     // the tail, even on non-materialized frames that omit canonicalStateHash.
     await readStorageFramePayloads(db, record, { includeRuntimeMachine: false });
-    if (record.canonicalStateHash || Array.isArray(record.canonicalEntityHashes)) {
-      if (!Array.isArray(record.canonicalEntityHashes) || !record.canonicalStateHash) {
-        throw new Error(`STORAGE_VERIFY_CANONICAL_HASH_MISSING: height=${height}`);
-      }
-      const expectedCanonicalHash = computeCanonicalRuntimeStateHash(
-        record.height,
-        record.timestamp,
-        record.canonicalEntityHashes,
-      );
-      if (record.canonicalStateHash !== expectedCanonicalHash) {
-        throw new Error(
-          `STORAGE_VERIFY_CANONICAL_HASH_MISMATCH: height=${height} expected=${expectedCanonicalHash} actual=${record.canonicalStateHash}`,
-        );
-      }
-    }
-    const actualFrameHash = computeStorageFrameHash(record);
-    if (record.frameHash !== actualFrameHash) {
-      throw new Error(
-        `STORAGE_VERIFY_FRAME_HASH_MISMATCH: height=${height} expected=${actualFrameHash} actual=${record.frameHash ?? 'none'}`,
-      );
-    }
-    previousHash = actualFrameHash;
+    previousHash = record.frameHash;
     latestRecord = record;
     checkedFrames += 1;
   }

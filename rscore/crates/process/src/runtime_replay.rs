@@ -32,10 +32,9 @@ use xln_rscore_runtime::storage::native::{
     NativeRuntimeStore, NativeStorageConfig, validate_runtime_frame,
 };
 use xln_rscore_runtime::{
-    CanonicalRuntimeEntityHash, DurableRuntimeProcessor, RuntimeDurableCommitments,
-    RuntimeDurableEntityCommitment, RuntimeEntityReplica, RuntimeEntityState, RuntimeReplica,
-    RuntimeSignerLabel, RuntimeWalReader, canonical_swap_market_policy,
-    compute_canonical_runtime_state_hash, decode_storage_payload,
+    DurableRuntimeProcessor, RuntimeDurableCommitments, RuntimeDurableEntityCommitment,
+    RuntimeEntityReplica, RuntimeEntityState, RuntimeReplica, RuntimeSignerLabel, RuntimeWalReader,
+    canonical_swap_market_policy, decode_storage_payload,
 };
 
 use crate::PAYMENT_PROFILE_BINDING;
@@ -440,80 +439,6 @@ fn add(value: &mut u64, amount: u64, field: &'static str) -> Result<(), String> 
     Ok(())
 }
 
-fn checkpoint_entity_hash(
-    value: &Value,
-    index: usize,
-) -> Result<CanonicalRuntimeEntityHash, String> {
-    let row = object(
-        value,
-        &format!("checkpointFrame.canonicalEntityHashes[{index}]"),
-    )?;
-    let entity_id = row
-        .get("entityId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_ENTITY_ID".to_string())?
-        .to_ascii_lowercase();
-    let hash = row
-        .get("hash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_ENTITY_ROOT".to_string())?
-        .to_ascii_lowercase();
-    let cell_count = row
-        .get("cellCount")
-        .and_then(Value::as_u64)
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_ENTITY_CELL_COUNT".to_string())?;
-    Ok(CanonicalRuntimeEntityHash {
-        entity_id,
-        hash,
-        cell_count,
-    })
-}
-
-fn checkpoint_entity_hashes(frame: &Value) -> Result<Vec<CanonicalRuntimeEntityHash>, String> {
-    let rows = field(frame, "canonicalEntityHashes", "checkpointFrame")?
-        .as_array()
-        .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_ENTITY_HASHES".to_string())?;
-    let mut seen = std::collections::BTreeSet::new();
-    rows.iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let entry = checkpoint_entity_hash(row, index)?;
-            if !seen.insert(entry.entity_id.clone()) {
-                return Err(format!(
-                    "RUNTIME_REPLAY_CHECKPOINT_DUPLICATE_ENTITY_ID:{}",
-                    entry.entity_id
-                ));
-            }
-            Ok(entry)
-        })
-        .collect()
-}
-
-fn assert_checkpoint_runtime_root(source: &ConcreteCheckpointSource) -> Result<(), String> {
-    let checkpoint = verify_checkpoint_source(source)
-        .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_GRAPH:{error}"))?;
-    let expected = checkpoint
-        .validated
-        .canonical_state_hash
-        .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT_MISSING".to_string())?;
-    let entity_hashes = checkpoint_entity_hashes(&checkpoint.frame)?;
-    let actual = compute_canonical_runtime_state_hash(
-        source.height,
-        checkpoint.validated.timestamp,
-        &entity_hashes,
-    )
-    .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT:{error}"))?;
-    let expected = encode_hex_prefixed(&expected);
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT_MISMATCH:expected={expected}:actual={actual}"
-        ))
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn replay_runtime_wal(
     reader: &mut RuntimeWalReader,
@@ -548,7 +473,6 @@ pub fn replay_runtime_wal(
     let source_frame_hash = validate_runtime_frame(&checkpoint_source.frame_bytes)
         .map_err(|error| format!("RUNTIME_REPLAY_SOURCE_CHECKPOINT:{error}"))?
         .frame_hash;
-    assert_checkpoint_runtime_root(&checkpoint_source)?;
     let mut replay_limits = xln_rscore_runtime::RuntimeLimits::hlt();
     // Complete parity evidence requires a canonical Runtime root on every
     // recorded frame. Replay must project at that same cadence; the operator
@@ -735,8 +659,8 @@ pub fn replay_runtime_wal(
             }
             expectations.assert_timestamp(height, decoded.input.frame.timestamp)?;
             let expected_root = expectations.expected_canonical_state_hash(height)?;
-            let source_root = decoded
-                .canonical_state_hash
+            let source_root = (decoded.certified.as_ref())
+                .map(|state| state.root)
                 .ok_or_else(|| format!("RUNTIME_REPLAY_RUNTIME_ROOT_MISSING:{height}"))?;
             if source_root != expected_root {
                 return Err(format!(

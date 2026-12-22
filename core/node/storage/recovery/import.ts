@@ -4,7 +4,8 @@ import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-e
 import type { RuntimeReplica } from '../../../runtime/types';
 import { clearDatabase } from '../database/clear-database';
 import { resolveStorageRuntimeConfig } from '../database/config';
-import { computeCanonicalEntityHash, computeCanonicalRuntimeStateHash } from '../canonical-hash';
+import { computeCanonicalEntityHash } from '../canonical-hash';
+import { computeCanonicalRuntimeStateHash } from '../hashes';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,

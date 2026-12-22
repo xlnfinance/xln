@@ -3,7 +3,6 @@
  * Key projections: durable Runtime and Entity state without volatile infrastructure.
  * Human-audit importance: 98/100 — equality here is the recovery identity contract.
  */
-import { ethers } from 'ethers';
 import { computeCanonicalEntityConsensusStateHash } from '../../entity/consensus/state-root';
 import { compareStableText } from '../../protocol/serialization';
 import type { EntityReplica, EntityState } from '../../entity/types';
@@ -11,15 +10,13 @@ import type { RuntimeReplica } from '../../runtime/types';
 import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import { Buffer } from '../../support/platform-crypto';
+import { computeCanonicalRuntimeStateHash } from './hashes';
 import type { StorageFrameEntityHash, StorageReplicaLookup } from './types';
 
 const VOLATILE_FIELDS = new Set([
   'ethersProvider',
   'provider',
 ]);
-
-const hashCanonical = (value: unknown): string =>
-  ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify(value)));
 
 // Values are already canonicalized before sorting, so JSON.stringify is used
 // only as a stable byte comparator for tagged/sorted structures.
@@ -123,24 +120,6 @@ const computeCanonicalEntityHashes = (replicas: StorageReplicaLookup): StorageFr
 
 export const computeCanonicalEntityHashesFromEnv = (env: RuntimeReplica): StorageFrameEntityHash[] =>
   computeCanonicalEntityHashes(buildCertifiedEntityHeadPlan(env).lookup);
-
-export const computeCanonicalRuntimeStateHash = (
-  height: number,
-  timestamp: number,
-  entityHashes: StorageFrameEntityHash[],
-): string =>
-  hashCanonical({
-    kind: 'xln.storage.canonicalRuntimeHash.v2',
-    height,
-    timestamp,
-    entities: entityHashes
-      .map((entry) => ({
-        entityId: normalizeEntityRef(entry.entityId),
-        hash: entry.hash,
-        cellCount: entry.cellCount,
-      }))
-      .sort((left, right) => compareStableText(left.entityId, right.entityId)),
-  });
 
 /** Frame coordinates plus bounded Entity roots form the canonical cadence hash. */
 export const computeCanonicalStateHashes = (

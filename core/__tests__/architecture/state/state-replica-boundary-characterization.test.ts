@@ -243,7 +243,7 @@ describe('State and Replica boundary characterization', () => {
     // A node-local admission cap is durable (storage/wal/snapshot.ts
     // DURABLE_RUNTIME_STATE_KEYS) and is restored byte-for-byte, but it is not
     // consensus state: the canonical hash is height + timestamp + Entity
-    // consensus roots (storage/canonical-hash.ts computeCanonicalRuntimeStateHash).
+    // consensus roots (storage/hashes.ts computeCanonicalRuntimeStateHash).
     // Two Runtimes that admit different numbers of inputs per frame must still
     // compare equal on the identical committed frame.
     env.infrastructure!.maxEntityInputsPerFrame = 17;

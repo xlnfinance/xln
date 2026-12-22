@@ -235,7 +235,7 @@ const publishNewWalBase = async (
   const touchedBookEntities = Array.from(new Set(options.docs
     .filter((doc): doc is Extract<StorageDoc, { family: 'book' }> => doc.family === 'book')
     .map(doc => doc.entityId))).sort();
-  const frameBase = canonicalizeBinaryPayload<RuntimeFrame>({
+  const frameBase = canonicalizeBinaryPayload<Omit<RuntimeFrame, 'frameHash'>>({
     height: options.height,
     timestamp: options.timestamp,
     prevFrameHash: ZERO_FRAME_HASH,

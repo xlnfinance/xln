@@ -1,4 +1,5 @@
 import { decodeRuntimeInput } from '../../../runtime/decode';
+import { computeCanonicalRuntimeStateHash, computeStorageFrameHash } from '../hashes';
 import { assertStorageSchemaVersion } from '../keys';
 import type {
   StorageFrameEntityHash,
@@ -72,6 +73,7 @@ const validateFrameEntityHashes = (value: unknown, code: string): StorageFrameEn
   });
 };
 
+/** The one door of a stored frame: every reader gets a record that matches its own hashes. */
 export const validateStorageFrameRecordValue = (value: unknown): RuntimeFrame => {
   const code = 'STORAGE_FRAME_INVALID';
   const frame = requireBoundaryRecord(value, code);
@@ -127,7 +129,14 @@ export const validateStorageFrameRecordValue = (value: unknown): RuntimeFrame =>
   validateTouchedAccounts(frame['touchedAccounts'], `${code}_TOUCHED_ACCOUNTS`);
   requireStringArray(frame['touchedBookEntities'], `${code}_TOUCHED_BOOK_ENTITIES`);
   validateOptionalFrameFields(frame, code);
-  return frame as RuntimeFrame;
+  const record = frame as RuntimeFrame;
+  if (record.canonicalEntityHashes && record.canonicalStateHash !== computeCanonicalRuntimeStateHash(
+    record.height, record.timestamp, record.canonicalEntityHashes,
+  )) throw new Error(`${code}_STATE_ROOT:height=${record.height}`);
+  if (record.frameHash !== computeStorageFrameHash(record)) {
+    throw new Error(`${code}_HASH:height=${record.height}`);
+  }
+  return record;
 };
 
 const validateTouchedAccounts = (value: unknown, code: string): void => {

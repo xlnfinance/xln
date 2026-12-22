@@ -121,9 +121,7 @@ describe('disposable Runtime activity view', () => {
       if (!frame) throw new Error('Recovery regression frame missing');
       await walDb.put(keyFrame(3), encodeBuffer({ ...frame, timestamp: frame.timestamp + 1 }));
       await closeRuntimeDb(env);
-      // Opening the device's own WAL does not re-hash it; the restore binds the
-      // loaded state to the damaged frame's canonical roots and fails closed.
-      await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow('CANONICAL_HASH_MISMATCH');
+      await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow('STORAGE_FRAME_INVALID_');
     } finally {
       await closeRuntimeDb(env);
       await closeInfraDb(env);

@@ -35,12 +35,12 @@ pub use entity_context::{
 pub(crate) use entity_context::{
     entity_context_height_prefix, parse_applied_replica_id, parse_entity_context_payload_key,
 };
+pub(crate) use frame::decode_and_validate_runtime_frame;
 pub use frame::{
-    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, EncodedRuntimeFrame,
-    RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot, TouchedAccount,
-    ValidatedRuntimeFrame, build_runtime_frame_commit, validate_runtime_frame,
+    CanonicalRuntimeFrameDraft, CertifiedState, EncodedRuntimeFrame, RuntimeFrameCodecError,
+    RuntimeMachineGraphRoot, TouchedAccount, ValidatedRuntimeFrame, build_runtime_frame_commit,
+    validate_runtime_frame,
 };
-pub(crate) use frame::{canonical_entity_roots, decode_and_validate_runtime_frame};
 #[cfg(test)]
 pub(crate) use frame::{reset_runtime_frame_validation_count, runtime_frame_validation_count};
 pub use keys::PathNodeKey;

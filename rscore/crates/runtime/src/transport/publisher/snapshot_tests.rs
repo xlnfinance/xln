@@ -164,7 +164,7 @@ fn append(store: &mut NativeRuntimeStore, previous: [u8; 32], rows: &[Value]) ->
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: false,
-            canonical_state: None,
+            certified_entities: None,
             runtime_input: json!({"runtimeTxs":[], "entityInputs":[]}),
             runtime_machine_root: None,
             touched_entities: vec![],

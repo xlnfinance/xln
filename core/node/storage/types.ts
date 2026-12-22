@@ -144,7 +144,7 @@ export type RuntimeFrame = {
   height: number;
   timestamp: number;
   prevFrameHash?: string;
-  frameHash?: string;
+  frameHash: string;
   /** Commits the exact validator-local recovery metadata published with this frame. */
   replicaMetaDigest: string;
   /** Required per-frame replay commitment over durable Runtime component digests. */

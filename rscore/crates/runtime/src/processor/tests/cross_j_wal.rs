@@ -1,7 +1,7 @@
 //! Restart each participant from its own native store after each refusal.
 //! The peer relay transfers every emitted account input between steps.
 use super::super::projection::{
-    DurableProjection, ProjectedRuntimeFrame, ProjectionMode, canonical_state,
+    DurableProjection, ProjectedRuntimeFrame, ProjectionMode, certified_entities,
     project_durable_frame,
 };
 use super::*;
@@ -140,7 +140,7 @@ fn journal<'a>(
         }
         // An untouched genesis entity still has unprojected sections in memory.
         // Compare the actual checkpoint commitment, plus each Account forest.
-        let expected = canonical_state(&live.replica).unwrap();
+        let expected = certified_entities(&live.replica).unwrap();
         let accounts = live
             .replica
             .state
@@ -151,7 +151,7 @@ fn journal<'a>(
         drop(live.replica);
         drop(store);
         let restored = restart(directory, fixture, role, &routes, height, &inputs);
-        assert_eq!(canonical_state(&restored).unwrap(), expected);
+        assert_eq!(certified_entities(&restored).unwrap(), expected);
         for (key, root) in accounts {
             assert_eq!(restored.state.e_replicas[&key].accounts_root, root);
         }

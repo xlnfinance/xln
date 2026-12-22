@@ -7,7 +7,9 @@ use serde_json::Value;
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
-use crate::storage::native::{ValidatedRuntimeFrame, decode_and_validate_runtime_frame};
+use crate::storage::native::{
+    ValidatedRuntimeFrame, decode_and_validate_runtime_frame, validate_runtime_frame,
+};
 use crate::{RuntimeMachineGraphError, rebuild_runtime_machine_graph};
 
 /// A materialized checkpoint has two independent row families. Runtime-machine
@@ -165,11 +167,10 @@ impl ConcreteWalSource {
     }
 }
 
-/// The restored Runtime envelope of a checkpoint next to its frame, read in one pass.
+/// The restored Runtime envelope of a checkpoint next to its validated frame.
 #[derive(Debug)]
 pub struct VerifiedCheckpoint {
     pub machine: Value,
-    pub frame: Value,
     pub validated: ValidatedRuntimeFrame,
 }
 
@@ -182,7 +183,7 @@ pub fn verify_checkpoint_source(
     if source.height == 0 || source.leaf_count == 0 {
         return Err(invalid("CHECKPOINT_HEIGHT_OR_LEAVES"));
     }
-    let (frame, validated) = decode_and_validate_runtime_frame(&source.frame_bytes)
+    let validated = validate_runtime_frame(&source.frame_bytes)
         .map_err(|error| ConcreteRestoreSourceError::Frame(error.to_string()))?;
     if validated.height != source.height {
         return Err(invalid(format!(
@@ -201,7 +202,9 @@ pub fn verify_checkpoint_source(
     // The first committed Runtime frame may import only a jurisdiction. It
     // has no Entity/Account rows; only an explicitly empty certified owner set
     // permits that shape. Missing state for any owner remains a hard error.
-    if source.state_rows.is_empty() && validated.canonical_entity_count > 0 {
+    if source.state_rows.is_empty()
+        && (validated.certified.as_ref()).is_some_and(|state| !state.entities.is_empty())
+    {
         return Err(invalid("CHECKPOINT_STATE_ROWS_EMPTY"));
     }
     let machine = rebuild_runtime_machine_graph(
@@ -209,11 +212,7 @@ pub fn verify_checkpoint_source(
         &hex(&source.root_hash),
         source.leaf_count,
     )?;
-    Ok(VerifiedCheckpoint {
-        machine,
-        frame,
-        validated,
-    })
+    Ok(VerifiedCheckpoint { machine, validated })
 }
 
 #[cfg(test)]
@@ -277,17 +276,14 @@ mod tests {
                 replica_meta_digest: [1; 32],
                 runtime_component_digests: vec![],
                 materialized_state: true,
-                canonical_state: Some(crate::storage::native::CanonicalStateCommitment {
-                    state_hash: [2; 32],
-                    entity_hashes: if include_entity {
-                        vec![crate::storage::native::RuntimeFrameEntityHash {
-                            entity_id: [0x11; 32],
-                            hash: [3; 32],
-                            cell_count: 1,
-                        }]
-                    } else {
-                        vec![]
-                    },
+                certified_entities: Some(if include_entity {
+                    vec![crate::CanonicalRuntimeEntityHash {
+                        entity_id: [0x11; 32],
+                        hash: [3; 32],
+                        cell_count: 1,
+                    }]
+                } else {
+                    vec![]
                 }),
                 runtime_input: serde_json::json!({"runtimeTxs": [], "entityInputs": []}),
                 runtime_machine_root: Some(crate::storage::native::RuntimeMachineGraphRoot {
@@ -301,7 +297,6 @@ mod tests {
             crate::storage::native::EntityContextPayloadRows::empty(),
             vec![],
             Some(crate::storage::native::CheckpointGraph {
-                state_root: [2; 32],
                 full: false,
                 node_changes: Vec::new(),
                 runtime_machine_leaves,

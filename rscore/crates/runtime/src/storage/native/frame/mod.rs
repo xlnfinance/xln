@@ -8,12 +8,11 @@ mod value;
 
 pub use encode::build_runtime_frame_commit;
 pub use types::{
-    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, EncodedRuntimeFrame,
-    RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot, TouchedAccount,
-    ValidatedRuntimeFrame,
+    CanonicalRuntimeFrameDraft, CertifiedState, EncodedRuntimeFrame, RuntimeFrameCodecError,
+    RuntimeMachineGraphRoot, TouchedAccount, ValidatedRuntimeFrame,
 };
+pub(crate) use validate::decode_and_validate_runtime_frame;
 pub use validate::validate_runtime_frame;
-pub(crate) use validate::{canonical_entity_roots, decode_and_validate_runtime_frame};
 #[cfg(test)]
 pub(crate) use validate::{reset_runtime_frame_validation_count, runtime_frame_validation_count};
 

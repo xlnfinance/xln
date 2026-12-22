@@ -449,15 +449,18 @@ pub(crate) fn runtime_from_initial(
     let entity_hashes = entities
         .iter()
         .map(|entity| CanonicalRuntimeEntityHash {
-            entity_id: text(entity, "entityId").to_string(),
-            hash: text(entity, "entityRoot").to_string(),
+            entity_id: hex(text(entity, "entityId")),
+            hash: hex(text(entity, "entityRoot")),
             cell_count: 1,
         })
         .collect::<Vec<_>>();
     assert_eq!(
         compute_canonical_runtime_state_hash(0, timestamp, &entity_hashes)
             .expect("initial Runtime state hash"),
-        text(&setup["initial"][runtime_name], "canonicalRuntimeStateHash"),
+        hex::<32>(text(
+            &setup["initial"][runtime_name],
+            "canonicalRuntimeStateHash"
+        )),
         "initial Runtime state hash",
     );
     Ok(runtime)
@@ -860,8 +863,8 @@ fn assert_final_roots(result: &mut RuntimeApplyResult, expected: &Value) {
         );
         assert_eq!(head.frame.state_root, text(expected_root, "root"));
         entity_hashes.push(CanonicalRuntimeEntityHash {
-            entity_id: text(expected_root, "entityId").to_string(),
-            hash: head.frame.state_root.clone(),
+            entity_id: entity_id_bytes,
+            hash: hex(&head.frame.state_root),
             cell_count: 1,
         });
     }
@@ -872,7 +875,7 @@ fn assert_final_roots(result: &mut RuntimeApplyResult, expected: &Value) {
             &entity_hashes,
         )
         .expect("Runtime state hash"),
-        text(expected, "canonicalRuntimeStateHash"),
+        hex::<32>(text(expected, "canonicalRuntimeStateHash")),
     );
     for account in expected["accounts"].as_array().expect("Account states") {
         let entity_id_bytes = hex::<32>(text(account, "entityId"));

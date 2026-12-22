@@ -5,13 +5,16 @@
  * Key functions: canonical Runtime, Entity, WAL, and outbox commitment hashes.
  * Human-audit importance: 100/100 — these hashes identify crash replay state.
  */
+import { ethers } from 'ethers';
+
 import { toEntityId } from '../../protocol/identity';
 
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { compareStableText } from '../../protocol/serialization';
+import { normalizeEntityRef } from '../../support/boundary-guards';
 import { encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { STORAGE_FRAME_FORMAT } from './keys';
-import type { RuntimeFrame } from './types';
+import type { RuntimeFrame, StorageFrameEntityHash } from './types';
 
 const hashStable = (
   value: unknown,
@@ -19,15 +22,17 @@ const hashStable = (
 ): string =>
   computeIntegrityDigest(encodeBinaryPayload(value, options));
 
+const hashCanonical = (value: unknown): string =>
+  ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify(value)));
+
 /** Hash the compact WAL frame; flat payload rows remain outside the frame.
  * Stored row bytes are `{ ...frameBase, frameHash }` and are NOT this digest
  * domain. Hashing the packed row would change WAL identity. Nested applied /
  * pending inputs are canonicalized once before this spread so the second pack
  * does not re-walk those trees.
  */
-export const computeStorageFrameHash = (record: RuntimeFrame): string => {
-  const stableRecord = { ...record };
-  delete stableRecord.frameHash;
+export const computeStorageFrameHash = (record: Omit<RuntimeFrame, 'frameHash'> & { frameHash?: string }): string => {
+  const { frameHash: _, ...stableRecord } = record;
   return hashStable({
     kind: STORAGE_FRAME_FORMAT.domain,
     ...stableRecord,
@@ -40,6 +45,25 @@ export const computeStorageFrameHash = (record: RuntimeFrame): string => {
       .sort((left, right) => compareStableText(left.entityId, right.entityId)),
   }, { omitSymbolKeys: true });
 };
+
+/** The Runtime root of one frame: its coordinates and the certified Entity roots. */
+export const computeCanonicalRuntimeStateHash = (
+  height: number,
+  timestamp: number,
+  entityHashes: readonly StorageFrameEntityHash[],
+): string =>
+  hashCanonical({
+    kind: 'xln.storage.canonicalRuntimeHash.v2',
+    height,
+    timestamp,
+    entities: entityHashes
+      .map(entry => ({
+        entityId: normalizeEntityRef(entry.entityId),
+        hash: entry.hash,
+        cellCount: entry.cellCount,
+      }))
+      .sort((left, right) => compareStableText(left.entityId, right.entityId)),
+  });
 
 /** Per-frame replay oracle over dirty component hashes and immutable outputs. */
 export const computeStoragePostStateHash = (input: {

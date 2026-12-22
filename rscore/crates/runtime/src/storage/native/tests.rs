@@ -8,6 +8,7 @@ use xln_rscore_protocol::{CanonicalValue, PersistentRadixMap};
 
 use super::keys::runtime_machine_leaf_key;
 use super::*;
+use crate::{CanonicalRuntimeEntityHash, compute_canonical_runtime_state_hash};
 
 static TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -63,13 +64,39 @@ fn frame(
         .commit
 }
 
+/// Certify every Entity that this checkpoint writes, and give it a manifest.
+fn certify_owners(checkpoint: &mut CheckpointGraph) -> Vec<CanonicalRuntimeEntityHash> {
+    let owners: BTreeSet<[u8; 32]> = (checkpoint.node_changes.iter())
+        .filter(|change| change.value.is_some())
+        .map(|change| change.key.as_bytes()[1..33].try_into().unwrap())
+        .collect();
+    (owners.into_iter())
+        .map(|entity_id| {
+            let key = PathNodeKey::new([&[0x21], entity_id.as_slice()].concat()).unwrap();
+            if !checkpoint
+                .node_changes
+                .iter()
+                .any(|change| change.key == key)
+            {
+                let value = Some(output("manifest"));
+                checkpoint.node_changes.push(PathNodeChange { key, value });
+            }
+            CanonicalRuntimeEntityHash {
+                entity_id,
+                hash: [0x22; 32],
+                cell_count: 1,
+            }
+        })
+        .collect()
+}
+
 fn encoded_frame(
     height: u64,
     outputs: Vec<Vec<u8>>,
     mut checkpoint: Option<CheckpointGraph>,
 ) -> Result<EncodedRuntimeFrame, RuntimeFrameCodecError> {
     let materialized = checkpoint.is_some();
-    let (canonical_state, runtime_machine_root) =
+    let (certified_entities, runtime_machine_root) =
         checkpoint.as_mut().map_or((None, None), |checkpoint| {
             if checkpoint.runtime_machine_leaves.is_empty() {
                 checkpoint.runtime_machine_leaves = runtime_machine_fixture().1;
@@ -87,10 +114,7 @@ fn encoded_frame(
                     .expect("machine graph");
             }
             (
-                Some(CanonicalStateCommitment {
-                    state_hash: checkpoint.state_root,
-                    entity_hashes: Vec::new(),
-                }),
+                Some(certify_owners(checkpoint)),
                 Some(RuntimeMachineGraphRoot {
                     root_hash: graph.root_hash(),
                     leaf_count: checkpoint.runtime_machine_leaves.len() as u64,
@@ -105,7 +129,7 @@ fn encoded_frame(
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: materialized,
-            canonical_state,
+            certified_entities,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root,
             touched_entities: vec![],
@@ -201,7 +225,7 @@ fn runtime_machine_leaf(path: Value, value: Value) -> RuntimeMachineLeafRow {
     }
 }
 
-fn canonical_only_frame(height: u64, state_root: [u8; 32]) -> RuntimeFrameCommit {
+fn canonical_only_frame(height: u64) -> RuntimeFrameCommit {
     build_runtime_frame_commit(
         CanonicalRuntimeFrameDraft {
             height,
@@ -210,10 +234,7 @@ fn canonical_only_frame(height: u64, state_root: [u8; 32]) -> RuntimeFrameCommit
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: false,
-            canonical_state: Some(CanonicalStateCommitment {
-                state_hash: state_root,
-                entity_hashes: Vec::new(),
-            }),
+            certified_entities: Some(vec![]),
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
             touched_entities: vec![],
@@ -303,7 +324,7 @@ fn frame_with_contexts(height: u64, contexts: EntityContextPayloadRows) -> Runti
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: false,
-            canonical_state: None,
+            certified_entities: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
             touched_entities: vec![],
@@ -500,8 +521,7 @@ fn stable_runtime_machine_paths_overwrite_and_prune_only_obsolete_rows() {
     );
     let first_leaves = vec![root.clone(), shared_old.clone(), old_only.clone()];
     let latest_leaves = vec![root, shared_new.clone(), new_only.clone()];
-    let materialized = |state_root, runtime_machine_leaves| CheckpointGraph {
-        state_root,
+    let materialized = |runtime_machine_leaves| CheckpointGraph {
         full: false,
         node_changes: Vec::new(),
         runtime_machine_leaves,
@@ -511,7 +531,7 @@ fn stable_runtime_machine_paths_overwrite_and_prune_only_obsolete_rows() {
     let new_only_key = runtime_machine_leaf_key(&new_only.path_bytes).expect("new-only key");
     let adjacent_key = [vec![0x17], vec![0x77; 32]].concat();
     let adjacent_value = output("adjacent-path-namespace");
-    let canonical = canonical_only_frame(2, [0x22; 32]);
+    let canonical = canonical_only_frame(2);
     let canonical_bytes = canonical.frame_bytes.clone();
     {
         let mut store = NativeRuntimeStore::open(
@@ -523,11 +543,7 @@ fn stable_runtime_machine_paths_overwrite_and_prune_only_obsolete_rows() {
         )
         .expect("open");
         store
-            .append_frame(frame(
-                1,
-                vec![],
-                Some(materialized([0x11; 32], first_leaves)),
-            ))
+            .append_frame(frame(1, vec![], Some(materialized(first_leaves))))
             .expect("first materialized checkpoint");
         assert_eq!(
             store.database.get(&shared_key).map(|value| value.to_vec()),
@@ -561,11 +577,7 @@ fn stable_runtime_machine_paths_overwrite_and_prune_only_obsolete_rows() {
         )
         .expect("reopen before replacement");
         store
-            .append_frame(frame(
-                3,
-                vec![],
-                Some(materialized([0x33; 32], latest_leaves.clone())),
-            ))
+            .append_frame(frame(3, vec![], Some(materialized(latest_leaves.clone()))))
             .expect("latest materialized checkpoint");
         assert_eq!(
             store.database.get(&shared_key).map(|value| value.to_vec()),
@@ -593,7 +605,6 @@ fn stable_runtime_machine_paths_overwrite_and_prune_only_obsolete_rows() {
     let recovered = reopened.recover().expect("recover");
     let checkpoint = recovered.checkpoint.expect("latest checkpoint");
     assert_eq!(checkpoint.height, 3);
-    assert_eq!(checkpoint.state_root, [0x33; 32]);
     assert_eq!(
         checkpoint
             .runtime_machine_leaves
@@ -633,8 +644,7 @@ fn large_runtime_machine_leaves_chunk_and_a_replacement_prunes_every_stale_chunk
         checkpoint_period_frames: 1,
         ..NativeStorageConfig::default()
     };
-    let materialized = |state_root, runtime_machine_leaves| CheckpointGraph {
-        state_root,
+    let materialized = |runtime_machine_leaves| CheckpointGraph {
         full: false,
         node_changes: Vec::new(),
         runtime_machine_leaves,
@@ -645,11 +655,7 @@ fn large_runtime_machine_leaves_chunk_and_a_replacement_prunes_every_stale_chunk
     {
         let mut store = NativeRuntimeStore::open(&path, config.clone()).expect("open");
         store
-            .append_frame(frame(
-                1,
-                vec![],
-                Some(materialized([0x11; 32], first.clone())),
-            ))
+            .append_frame(frame(1, vec![], Some(materialized(first.clone()))))
             .expect("checkpoint with chunked machine leaves");
         for (key, value) in &stale {
             assert!(value.len() < super::bounded::MAX_PHYSICAL_VALUE_BYTES);
@@ -679,11 +685,7 @@ fn large_runtime_machine_leaves_chunk_and_a_replacement_prunes_every_stale_chunk
     );
     let latest = vec![root, shrunk.clone()];
     store
-        .append_frame(frame(
-            2,
-            vec![],
-            Some(materialized([0x22; 32], latest.clone())),
-        ))
+        .append_frame(frame(2, vec![], Some(materialized(latest.clone()))))
         .expect("replacement checkpoint");
     let shrunk_key = runtime_machine_leaf_key(&shrunk.path_bytes).expect("key");
     for (key, _) in &stale {
@@ -907,7 +909,7 @@ fn runtime_frame_bytes_and_hash_match_the_typescript_canonical_golden() {
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: false,
-            canonical_state: None,
+            certified_entities: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
             touched_entities: vec![],
@@ -938,7 +940,6 @@ fn materialized_frame_has_one_state_hash_and_rejects_the_retired_duplicate() {
         1,
         vec![],
         Some(CheckpointGraph {
-            state_root: [0x55; 32],
             full: true,
             node_changes: vec![],
             runtime_machine_leaves: vec![],
@@ -979,7 +980,7 @@ fn materialized_frame_has_one_state_hash_and_rejects_the_retired_duplicate() {
 
 #[test]
 fn a_misaligned_non_ascii_digest_is_rejected_without_a_panic() {
-    let commit = canonical_only_frame(2, [0x44; 32]);
+    let commit = canonical_only_frame(2);
     let mut frame = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
     // 64 bytes whose two-byte characters straddle every even offset.
     frame.as_object_mut().expect("frame object").insert(
@@ -996,14 +997,15 @@ fn a_misaligned_non_ascii_digest_is_rejected_without_a_panic() {
 
 #[test]
 fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
-    let commit = canonical_only_frame(2, [0x44; 32]);
+    let commit = canonical_only_frame(2);
     let frame = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
     let refused = |frame: &Value| {
         let bytes = crate::transport::msgpack::encode_framed_runtime_frame(frame).expect("encode");
         validate_runtime_frame(&bytes).expect_err("a second spelling must be refused")
     };
+    let root = frame["canonicalStateHash"].as_str().unwrap();
     let mut upper = frame.clone();
-    upper["canonicalStateHash"] = json!(format!("0x{}", "AB".repeat(32)));
+    upper["canonicalStateHash"] = json!(format!("0x{}", root[2..].to_uppercase()));
     assert!(matches!(
         refused(&upper),
         RuntimeFrameCodecError::Field("canonicalStateHash")
@@ -1022,6 +1024,31 @@ fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
             json!([{ "entityId": entity_id, "hash": hash, "cellCount": 1 }]);
         assert!(matches!(refused(&upper), RuntimeFrameCodecError::Field(name) if name == field));
     }
+    // The state root covers every field of every row.
+    let mut other = frame.clone();
+    other["canonicalEntityHashes"] = json!([{ "entityId": low, "hash": low, "cellCount": 1 }]);
+    let certified = CanonicalRuntimeEntityHash {
+        entity_id: [0xab; 32],
+        hash: [0xab; 32],
+        cell_count: 2,
+    };
+    let root = compute_canonical_runtime_state_hash(2, 2, &[certified]).unwrap();
+    other["canonicalStateHash"] = json!(format!("0x{}", hex(&root)));
+    assert!(matches!(refused(&other), RuntimeFrameCodecError::StateRoot));
+    for (field, rows) in [
+        ("touchedEntities", json!([""])),
+        ("touchedBookEntities", Value::Null),
+        ("touchedAccounts", Value::Null),
+        ("touchedAccounts", json!([{ "entityId": low }])),
+        (
+            "touchedAccounts",
+            json!([{ "entityId": low, "counterpartyId": 1 }]),
+        ),
+    ] {
+        let mut broken = frame.clone();
+        broken[field] = rows;
+        assert!(matches!(refused(&broken), RuntimeFrameCodecError::Field(name) if name == field));
+    }
     // What restore refuses is refused before it is stored.
     let row = json!({ "entityId": low, "hash": low, "cellCount": 1 });
     let short = json!({ "entityId": low, "hash": low });
@@ -1037,7 +1064,7 @@ fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
 
 #[test]
 fn canonical_only_frame_has_no_checkpoint_graph_or_runtime_machine_root() {
-    let commit = canonical_only_frame(2, [0x44; 32]);
+    let commit = canonical_only_frame(2);
     assert!(commit.checkpoint.is_none());
     let decoded = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
     let fields = decoded.as_object().expect("frame object");
@@ -1045,7 +1072,8 @@ fn canonical_only_frame_has_no_checkpoint_graph_or_runtime_machine_root() {
     assert!(fields.contains_key("canonicalStateHash"));
     assert!(!fields.contains_key("runtimeMachineRoot"));
     let validated = validate_runtime_frame(&commit.frame_bytes).expect("canonical-only frame");
-    assert_eq!(validated.canonical_state_hash, Some([0x44; 32]));
+    let empty = compute_canonical_runtime_state_hash(2, 2, &[]).unwrap();
+    assert_eq!(validated.certified.map(|state| state.root), Some(empty));
     assert_eq!(validated.runtime_machine_root, None);
 
     let mut invalid = decoded;
@@ -1070,10 +1098,7 @@ fn encoder_rejects_checkpoint_graph_fields_on_nonmaterialized_frames() {
         replica_meta_digest: [0x11; 32],
         runtime_component_digests: vec![],
         materialized_state: false,
-        canonical_state: Some(CanonicalStateCommitment {
-            state_hash: [0x44; 32],
-            entity_hashes: Vec::new(),
-        }),
+        certified_entities: Some(vec![]),
         runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
         runtime_machine_root: Some(RuntimeMachineGraphRoot {
             root_hash: [0x55; 32],
@@ -1103,7 +1128,6 @@ fn encoder_rejects_checkpoint_graph_fields_on_nonmaterialized_frames() {
             EntityContextPayloadRows::empty(),
             vec![],
             Some(CheckpointGraph {
-                state_root: [0x44; 32],
                 full: false,
                 node_changes: Vec::new(),
                 runtime_machine_leaves: runtime_machine_fixture().1,
@@ -1148,16 +1172,14 @@ fn native_store_rejects_a_checkpoint_graph_on_a_canonical_only_frame() {
             1,
             vec![],
             Some(CheckpointGraph {
-                state_root: [0x11; 32],
                 full: false,
                 node_changes: Vec::new(),
                 runtime_machine_leaves: runtime_machine_fixture().1,
             }),
         ))
         .expect("materialized genesis");
-    let mut invalid = canonical_only_frame(2, [0x22; 32]);
+    let mut invalid = canonical_only_frame(2);
     invalid.checkpoint = Some(CheckpointGraph {
-        state_root: [0x22; 32],
         full: false,
         node_changes: Vec::new(),
         runtime_machine_leaves: runtime_machine_fixture().1,
@@ -1236,7 +1258,6 @@ fn recovery_is_latest_path_checkpoint_plus_exact_wal_tail() {
                 1,
                 first_outputs.clone(),
                 Some(CheckpointGraph {
-                    state_root: [0x11; 32],
                     full: true,
                     runtime_machine_leaves: Vec::new(),
                     node_changes: vec![
@@ -1280,7 +1301,6 @@ fn recovery_is_latest_path_checkpoint_plus_exact_wal_tail() {
     let recovered = reopened.recover().expect("recover");
     let checkpoint = recovered.checkpoint.expect("checkpoint");
     assert_eq!(checkpoint.height, 1);
-    assert_eq!(checkpoint.state_root, [0x11; 32]);
     assert_eq!(
         checkpoint.path_nodes.get(account_meta.as_bytes()),
         Some(&output("account-meta"))
@@ -1336,7 +1356,6 @@ fn large_account_rows_use_canonical_chunks_and_overwrite_prunes_them() {
                 1,
                 vec![],
                 Some(CheckpointGraph {
-                    state_root: [1; 32],
                     full: true,
                     node_changes: vec![PathNodeChange {
                         key: key.clone(),
@@ -1366,7 +1385,6 @@ fn large_account_rows_use_canonical_chunks_and_overwrite_prunes_them() {
                 2,
                 vec![],
                 Some(CheckpointGraph {
-                    state_root: [2; 32],
                     full: false,
                     node_changes: vec![PathNodeChange {
                         key: key.clone(),
@@ -1419,7 +1437,6 @@ fn exact_checkpoint_import_installs_one_synced_head_without_fake_frames() {
         100,
         output_rows.clone(),
         Some(CheckpointGraph {
-            state_root: [0x55; 32],
             full: true,
             node_changes: vec![PathNodeChange {
                 key: PathNodeKey::new(owner_key).expect("owner path"),
@@ -1476,7 +1493,6 @@ fn rejected_checkpoint_import_is_atomic_and_a_valid_retry_survives_reopen() {
         100,
         vec![],
         Some(CheckpointGraph {
-            state_root: [0x77; 32],
             full: true,
             node_changes: vec![PathNodeChange {
                 key: PathNodeKey::new(owner_key.clone()).expect("owner path"),
@@ -1680,7 +1696,7 @@ fn storage_wall_decomposition_is_gated_and_does_not_change_wal_rows() {
                 replica_meta_digest: [0x11; 32],
                 runtime_component_digests: vec![],
                 materialized_state: false,
-                canonical_state: None,
+                certified_entities: None,
                 runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
                 runtime_machine_root: None,
                 touched_entities: vec![],
@@ -1829,9 +1845,18 @@ fn a_frame_field_restore_refuses_is_refused_by_the_shared_decoder() {
         error,
         RuntimeFrameCodecError::EntityContext(EntityContextPayloadError::Value(_))
     ));
+    let attempt = |height: u64, tx_count: u64, rejected_index: u64| {
+        json!([{
+            "entityId": format!("0x{}", "11".repeat(32)), "signerId": "s",
+            "height": height, "txCount": tx_count, "rejectedIndex": rejected_index,
+        }])
+    };
     for (name, value) in [
         ("failedEntityProposals", Value::Null),
         ("failedEntityProposals", json!([{ "entityId": "0x11" }])),
+        ("failedEntityProposals", attempt(0, 1, 0)),
+        ("failedEntityProposals", attempt(1, 0, 0)),
+        ("failedEntityProposals", attempt(1, 1, 1)),
         ("jInputs", Value::Null),
         ("timestamp", json!(-1)),
         ("queuedAt", json!("1")),
@@ -1872,9 +1897,9 @@ fn a_context_manifest_belongs_to_the_exact_entity_height_of_its_key() {
     ));
 }
 
-/// Restore answers `CHECKPOINT_STATE_ROWS_EMPTY` for this checkpoint.
+/// Restore answers `STATE_OWNER_SET_OR_MANIFEST_MISSING` for these checkpoints.
 #[test]
-fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
+fn a_checkpoint_keeps_the_manifest_of_every_entity_that_it_certifies() {
     let (_, leaves) = runtime_machine_fixture();
     let checkpoint = |height: u64, full: bool, node_changes: Vec<PathNodeChange>| {
         let graph = PersistentRadixMap::empty()
@@ -1884,6 +1909,11 @@ fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
                 Sha256::digest(&leaves[0].value_bytes).into(),
             )
             .unwrap();
+        let certified = |owner: u8| CanonicalRuntimeEntityHash {
+            entity_id: [owner; 32],
+            hash: [0x22; 32],
+            cell_count: 1,
+        };
         build_runtime_frame_commit(
             CanonicalRuntimeFrameDraft {
                 height,
@@ -1892,14 +1922,7 @@ fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
                 replica_meta_digest: [0x11; 32],
                 runtime_component_digests: vec![],
                 materialized_state: true,
-                canonical_state: Some(CanonicalStateCommitment {
-                    state_hash: [0x44; 32],
-                    entity_hashes: vec![RuntimeFrameEntityHash {
-                        entity_id: [0x11; 32],
-                        hash: [0x22; 32],
-                        cell_count: 1,
-                    }],
-                }),
+                certified_entities: Some(vec![certified(0x11), certified(0x33)]),
                 runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
                 runtime_machine_root: Some(RuntimeMachineGraphRoot {
                     root_hash: graph.root_hash(),
@@ -1912,7 +1935,6 @@ fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
             EntityContextPayloadRows::empty(),
             vec![],
             Some(CheckpointGraph {
-                state_root: [0x44; 32],
                 full,
                 node_changes,
                 runtime_machine_leaves: leaves.clone(),
@@ -1921,30 +1943,38 @@ fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
         .expect("frame")
         .commit
     };
-    let path = temporary_path("entities-without-state-rows");
+    let row = |tag: u8, owner: u8, present: bool| PathNodeChange {
+        key: PathNodeKey::new([vec![tag], vec![owner; 32]].concat()).unwrap(),
+        value: present.then(|| output("row")),
+    };
+    let both = || vec![row(0x21, 0x11, true), row(0x21, 0x33, true)];
+    let path = temporary_path("certified-entity-manifests");
     cleanup(&path);
     let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default()).unwrap();
+    let mut refused = |height, full, node_changes, code| {
+        let error = store.append_frame(checkpoint(height, full, node_changes));
+        assert!(matches!(error, Err(NativeStorageError::Checkpoint(found)) if found == code));
+    };
+    let missing = "certified-entity-without-manifest";
     for full in [true, false] {
+        refused(1, full, vec![], missing);
+        refused(
+            1,
+            full,
+            vec![row(0x21, 0x11, true), row(0x17, 0x33, true)],
+            missing,
+        );
+        let foreign = [both(), vec![row(0x17, 0x44, true)]].concat();
+        refused(1, full, foreign, "state-row-of-uncertified-entity");
+    }
+    store.append_frame(checkpoint(1, true, both())).unwrap();
+    store.append_frame(checkpoint(2, false, vec![])).unwrap();
+    for (full, changes) in [(true, vec![]), (false, vec![row(0x21, 0x33, false)])] {
         assert!(matches!(
-            store.append_frame(checkpoint(1, full, vec![])),
-            Err(NativeStorageError::Checkpoint(
-                "entities-without-state-rows"
-            ))
+            store.append_frame(checkpoint(3, full, changes)),
+            Err(NativeStorageError::Checkpoint(code)) if code == missing
         ));
     }
-    let row = |value: Option<Vec<u8>>| PathNodeChange {
-        key: PathNodeKey::new([vec![0x17], vec![0x11; 32]].concat()).unwrap(),
-        value,
-    };
-    let stored = vec![row(Some(output("account-meta")))];
-    store.append_frame(checkpoint(1, true, stored)).unwrap();
-    store.append_frame(checkpoint(2, false, vec![])).unwrap();
-    assert!(matches!(
-        store.append_frame(checkpoint(3, false, vec![row(None)])),
-        Err(NativeStorageError::Checkpoint(
-            "entities-without-state-rows"
-        ))
-    ));
     drop(store);
     cleanup(&path);
 }

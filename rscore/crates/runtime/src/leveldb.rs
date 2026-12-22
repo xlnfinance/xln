@@ -19,8 +19,8 @@ use crate::restore::{
 use crate::storage::native::{
     CheckpointGraph, EntityContextPayloadRow, EntityContextPayloadRows, NativeStorageError,
     PathNodeChange, PathNodeKey, RuntimeFrameCommit, RuntimeMachineLeafRow, collapse_owner,
-    entity_context_height_prefix, frame_key, parse_entity_context_payload_key,
-    validate_runtime_frame,
+    decode_and_validate_runtime_frame, entity_context_height_prefix, frame_key,
+    parse_entity_context_payload_key, validate_runtime_frame,
 };
 use crate::{StorageMessagePackError, decode_storage_payload};
 
@@ -116,7 +116,17 @@ impl RuntimeWalReader {
     }
 
     pub fn frame(&mut self, height: u64) -> Result<Value, RuntimeLevelDbError> {
-        self.required_bounded(&frame_key(height))
+        let bytes = self.required_bounded_bytes(&frame_key(height))?;
+        let (frame, validated) =
+            decode_and_validate_runtime_frame(&bytes).map_err(NativeStorageError::FrameCodec)?;
+        if validated.height != height {
+            return Err(NativeStorageError::FrameHeight {
+                key: height,
+                frame: validated.height,
+            }
+            .into());
+        }
+        Ok(frame)
     }
 
     pub fn runtime_machine(
@@ -319,9 +329,6 @@ impl RuntimeWalReader {
         let height = source.height;
         let validated =
             validate_runtime_frame(&source.frame_bytes).map_err(NativeStorageError::FrameCodec)?;
-        let state_root = validated
-            .canonical_state_hash
-            .ok_or_else(|| RuntimeLevelDbError::Output("CHECKPOINT_CANONICAL_STATE_ROOT".into()))?;
         let outputs = self.runtime_output_bytes(
             height,
             validated.output_count,
@@ -352,7 +359,6 @@ impl RuntimeWalReader {
             outputs,
             entity_contexts,
             checkpoint: Some(CheckpointGraph {
-                state_root,
                 full: true,
                 node_changes,
                 runtime_machine_leaves,
@@ -731,14 +737,11 @@ mod tests {
                 replica_meta_digest: [1; 32],
                 runtime_component_digests: vec![],
                 materialized_state: true,
-                canonical_state: Some(crate::storage::native::CanonicalStateCommitment {
-                    state_hash: [2; 32],
-                    entity_hashes: vec![crate::storage::native::RuntimeFrameEntityHash {
-                        entity_id: [0x11; 32],
-                        hash: [3; 32],
-                        cell_count: 1,
-                    }],
-                }),
+                certified_entities: Some(vec![crate::CanonicalRuntimeEntityHash {
+                    entity_id: [0x11; 32],
+                    hash: [3; 32],
+                    cell_count: 1,
+                }]),
                 runtime_input: serde_json::json!({"runtimeTxs": [], "entityInputs": []}),
                 runtime_machine_root: Some(crate::storage::native::RuntimeMachineGraphRoot {
                     root_hash: radix.root_hash(),
@@ -751,7 +754,6 @@ mod tests {
             crate::storage::native::EntityContextPayloadRows::empty(),
             vec![],
             Some(crate::storage::native::CheckpointGraph {
-                state_root: [2; 32],
                 full: false,
                 node_changes: Vec::new(),
                 runtime_machine_leaves: machine_leaves
@@ -910,7 +912,7 @@ mod tests {
                 replica_meta_digest: [1; 32],
                 runtime_component_digests: vec![],
                 materialized_state: false,
-                canonical_state: None,
+                certified_entities: None,
                 runtime_input: serde_json::json!({"runtimeTxs":[],"entityInputs":[]}),
                 runtime_machine_root: None,
                 touched_entities: vec![],
@@ -1075,7 +1077,6 @@ mod tests {
         let recovered = store.recover().expect("recover imported source");
         let checkpoint = recovered.checkpoint.expect("checkpoint");
         assert_eq!(checkpoint.height, 100);
-        assert_eq!(checkpoint.state_root, [2; 32]);
         assert_eq!(checkpoint.runtime_machine_leaves.len(), 1);
         drop(store);
         drop(reader);

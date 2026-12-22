@@ -67,7 +67,6 @@ pub struct RuntimeMachineLeafRow {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckpointGraph {
-    pub state_root: [u8; 32],
     /// A full import first deletes every native path row. A cadence checkpoint
     /// normally supplies only net changes since the preceding checkpoint.
     pub full: bool,

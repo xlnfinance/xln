@@ -5,6 +5,7 @@ import {
 } from '../../protocol/boundary-validation';
 import type { RuntimeInput } from '../types';
 import type { FailedEntityProposal } from '../../types/entity/infra-context';
+import { toEntityId } from '../../protocol/identity';
 import { toUnixMs, type UnixMs } from '../../protocol/units';
 import {
   assertWireEntityInput,
@@ -52,12 +53,15 @@ const decodeFailedEntityProposal = (value: unknown, code: string): FailedEntityP
   const entry = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(entry, ['entityId', 'signerId', 'height', 'txCount', 'rejectedIndex'], [], code);
   const { entityId, signerId } = entry;
-  if (typeof entityId !== 'string' || typeof signerId !== 'string') throw new Error(code);
+  if (typeof signerId !== 'string') throw new Error(code);
+  const txCount = requireBoundaryInteger(entry['txCount'], code, 1);
+  const rejectedIndex = requireBoundaryInteger(entry['rejectedIndex'], code);
+  if (rejectedIndex >= txCount) throw new Error(`${code}:REJECTED_INDEX`);
   return {
-    entityId, signerId,
-    height: requireBoundaryInteger(entry['height'], code),
-    txCount: requireBoundaryInteger(entry['txCount'], code),
-    rejectedIndex: requireBoundaryInteger(entry['rejectedIndex'], code),
+    entityId: toEntityId(String(entityId)), signerId,
+    height: requireBoundaryInteger(entry['height'], code, 1),
+    txCount,
+    rejectedIndex,
   };
 };
 

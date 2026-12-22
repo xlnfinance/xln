@@ -1,8 +1,8 @@
 use super::*;
 use crate::processor::tests::{live_socket_output_at, path};
 use crate::storage::native::{
-    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, CheckpointGraph, EncodedRuntimeFrame,
-    EntityContextPayloadRows, NativeStorageConfig, RuntimeMachineGraphRoot, RuntimeMachineLeafRow,
+    CanonicalRuntimeFrameDraft, CheckpointGraph, EncodedRuntimeFrame, EntityContextPayloadRows,
+    NativeStorageConfig, RuntimeMachineGraphRoot, RuntimeMachineLeafRow,
     build_runtime_frame_commit,
 };
 use crate::transport::{
@@ -48,16 +48,12 @@ fn frame_with_outputs(
         crate::processor::machine_snapshot::prepare_runtime_machine_graph(&json!({"height":height}))
             .unwrap()
     });
-    let canonical_state = graph.as_ref().map(|g| CanonicalStateCommitment {
-        state_hash: g.root_hash,
-        entity_hashes: vec![],
-    });
+    let certified_entities = graph.as_ref().map(|_| vec![]);
     let runtime_machine_root = graph.as_ref().map(|g| RuntimeMachineGraphRoot {
         root_hash: g.root_hash,
         leaf_count: g.leaf_count,
     });
     let checkpoint = graph.map(|g| CheckpointGraph {
-        state_root: g.root_hash,
         full: true,
         node_changes: vec![],
         runtime_machine_leaves: g
@@ -77,7 +73,7 @@ fn frame_with_outputs(
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: checkpoint.is_some(),
-            canonical_state,
+            certified_entities,
             runtime_input: json!({"runtimeTxs":[], "entityInputs":[]}),
             runtime_machine_root,
             touched_entities: vec![],

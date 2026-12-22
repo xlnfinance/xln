@@ -86,7 +86,7 @@ const reviews: readonly Review[] = [
   ['decode/runtime-tx.ts', 'drop/fatal', 'registration/invariants/entity-registry-action-flow', '1/e59b541e99bb84ba',
     site => site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['{decode/*,mempool/input-validation,j-submit/jurisdiction-import-request}.ts', 'drop/fatal',
-    'runtime/ingress/runtime-input-schema', '88/a321500cd4de740a',
+    'runtime/ingress/runtime-input-schema', '89/f0e64cbcf60ec92e',
     site => !site.path.endsWith('/prepared-j-wire.ts') && !site.expression.includes('BARRIER_SUBMIT_EVIDENCE')],
   ['decode/prepared-j-wire.ts', 'drop/fatal', preparedTests, '6/adb737cdd8e2332b'],
   ['delivery/topology/routing-validation.ts', 'drop/fatal', 'runtime/ingress/runtime-input-schema', '5/0a38c3f9d6281bda',

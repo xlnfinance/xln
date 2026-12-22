@@ -1,22 +1,16 @@
 use serde_json::Value;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
-use super::types::{Digest, RuntimeFrameCodecError, RuntimeFrameEntityHash, TouchedAccount};
+use crate::CanonicalRuntimeEntityHash;
+
+use super::types::{Digest, RuntimeFrameCodecError, TouchedAccount};
 use super::value::{number, object, text};
 
 pub(super) fn canonical_entity_hashes(
-    rows: &[RuntimeFrameEntityHash],
+    rows: &[CanonicalRuntimeEntityHash],
 ) -> Result<Value, RuntimeFrameCodecError> {
     let mut rows = rows.iter().collect::<Vec<_>>();
     rows.sort_by_key(|row| row.entity_id);
-    if let Some(pair) = rows
-        .windows(2)
-        .find(|pair| pair[0].entity_id == pair[1].entity_id)
-    {
-        return Err(RuntimeFrameCodecError::DuplicateEntity(
-            encode_hex_prefixed(&pair[0].entity_id),
-        ));
-    }
     rows.into_iter()
         .map(|row| {
             Ok(object(vec![

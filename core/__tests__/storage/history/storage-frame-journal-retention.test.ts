@@ -419,7 +419,7 @@ describe('storage frame journal retention', () => {
       expect(tail.frames.map(frame => frame.height)).toEqual([2, 3]);
       const stale = { ...last, timestamp: last.timestamp + 1 };
       await db.put(keyFrame(3), encodeBuffer(stale));
-      await expect(readHltWalFrames(db, checkpoint, 3)).rejects.toThrow('STORAGE_RESTORE_FRAME_HASH_MISMATCH:height=3');
+      await expect(readHltWalFrames(db, checkpoint, 3)).rejects.toThrow('STORAGE_FRAME_INVALID_HASH:height=3');
       const broken = { ...first, prevFrameHash: computeStorageFrameHash(last) };
       await db.put(keyFrame(2), encodeBuffer({ ...broken, frameHash: computeStorageFrameHash(broken) }));
       await expect(readHltWalFrames(db, checkpoint, 3)).rejects.toThrow('STORAGE_RESTORE_FRAME_CHAIN_BROKEN:height=2');

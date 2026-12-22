@@ -857,13 +857,7 @@ const resolveStorageAppendPosition = async (
   if (head.latestHeight > 0 && !previous) {
     throw new Error(`STORAGE_PREV_FRAME_MISSING: height=${head.latestHeight}`);
   }
-  if (!previous) return { prevFrameHash: ZERO_FRAME_HASH };
-  // A new frame links to the bytes of its parent, never to a stored claim.
-  const prevFrameHash = computeStorageFrameHash(previous);
-  if (previous.frameHash !== prevFrameHash) {
-    throw new Error(`STORAGE_PREV_FRAME_HASH_MISMATCH:height=${previous.height}:expected=${prevFrameHash}:actual=${previous.frameHash ?? 'none'}`);
-  }
-  return { prevFrameHash };
+  return { prevFrameHash: previous?.frameHash ?? ZERO_FRAME_HASH };
 };
 
 const collectAuxiliaryTreeOwners = (replicas: StorageReplicaLookup): AuxiliaryTreeOwner[] =>
@@ -1202,7 +1196,7 @@ const buildStorageRuntimeFrame = (
   runtimeOutputs: RuntimeOutputCommitment,
   entityContextRefs: ReadonlyMap<string, EntityContextPayloadHash>,
   runtimeMachineRoot: import('./types').RuntimeMachineGraphRoot | undefined,
-): RuntimeFrame => {
+): Omit<RuntimeFrame, 'frameHash'> => {
   const { appliedRuntimeInput, shouldMaterialize } = prepared;
   return {
     height: options.env.state.height,

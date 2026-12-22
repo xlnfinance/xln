@@ -53,10 +53,7 @@ pub fn load_native_restore_sources(
         .ok_or(NativeRestoreSourceError::CheckpointMissing)?;
     let checkpoint_frame = store.read_durable_frame(checkpoint.height)?;
     let validated = validate_runtime_frame(&checkpoint_frame.frame_bytes)?;
-    let canonical = validated
-        .canonical_state_hash
-        .ok_or(NativeRestoreSourceError::CanonicalRootMismatch)?;
-    if canonical != checkpoint.state_root {
+    if validated.certified.map(|state| state.root) != Some(checkpoint.state_root) {
         return Err(NativeRestoreSourceError::CanonicalRootMismatch);
     }
     let machine = validated

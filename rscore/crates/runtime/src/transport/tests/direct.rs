@@ -187,7 +187,7 @@ fn frame(height: u64, outputs: Vec<Vec<u8>>) -> RuntimeFrameCommit {
             replica_meta_digest: [0x11; 32],
             runtime_component_digests: vec![],
             materialized_state: false,
-            canonical_state: None,
+            certified_entities: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
             touched_entities: vec![],

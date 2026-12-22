@@ -8,7 +8,7 @@ use super::{
     hex_bytes, invalid,
 };
 
-pub(in crate::restore) type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
+type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
 type StateRows = BTreeMap<Vec<u8>, Vec<u8>>;
 
 /// The complete signed owner set is checked before any per-owner reader sees
@@ -97,45 +97,6 @@ pub(super) fn signer_keyring(
 
 #[cfg(test)]
 mod tests {
-    use crate::storage::native::canonical_entity_roots;
-
-    #[test]
-    fn empty_checkpoint_owner_set_is_explicit_and_has_no_rows() {
-        let roots = canonical_entity_roots(&serde_json::json!([])).unwrap();
-        assert!(roots.is_empty());
-        assert!(
-            super::partition_state_rows(std::collections::BTreeMap::new(), &roots)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(canonical_entity_roots(&serde_json::Value::Null).is_err());
-    }
-
-    #[test]
-    fn a_frame_names_every_entity_root_once() {
-        let row = |id: &str, hash: &str| {
-            serde_json::json!({
-                "entityId": format!("0x{}", id.repeat(32)),
-                "hash": format!("0x{}", hash.repeat(32)),
-                "cellCount": 1,
-            })
-        };
-        let mut rows = serde_json::json!([row("11", "aa"), row("22", "bb")]);
-        let roots = canonical_entity_roots(&rows).unwrap();
-        assert_eq!(
-            roots.into_iter().collect::<Vec<_>>(),
-            [([0x11; 32], [0xaa; 32]), ([0x22; 32], [0xbb; 32])]
-        );
-        for (field, code) in [("entityId", "CC"), ("hash", "BB")] {
-            let mut spelled = rows.clone();
-            spelled[1][field] = format!("0x{}", code.repeat(32)).into();
-            assert!(canonical_entity_roots(&spelled).is_err(), "{field}");
-        }
-        rows[1]["entityId"] = rows[0]["entityId"].clone();
-        let error = canonical_entity_roots(&rows).unwrap_err().to_string();
-        assert!(error.contains("DUPLICATE_ENTITY"), "{error}");
-    }
-
     use super::*;
 
     #[test]

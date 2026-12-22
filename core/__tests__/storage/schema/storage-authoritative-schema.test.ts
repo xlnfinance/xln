@@ -14,7 +14,7 @@ import {
 import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { createEmptyEnv } from '../../../runtime';
 import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
-import { computeStorageFrameHash } from '../../../node/storage/hashes';
+import { computeCanonicalRuntimeStateHash, computeStorageFrameHash } from '../../../node/storage/hashes';
 import type { RuntimeFrame } from '../../../node/storage/types';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
 import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
@@ -191,24 +191,41 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
 
   test('names every Entity of a frame by one lower-case id and hash', () => {
     const upper = `0x${'AB'.repeat(32)}`;
-    const read = (entityId: string, entityHash: string, frame: Record<string, unknown> = {}) => () => validateStorageFrameRecordValue({
-      height: 1,
-      timestamp: 1,
-      prevFrameHash: hash,
-      frameHash: hash,
-      replicaMetaDigest: hash,
-      postStateHash: hash,
-      materializedState: false,
-      canonicalStateHash: hash,
-      canonicalEntityHashes: [{ entityId, hash: entityHash, cellCount: 1 }],
-      runtimeInput: { runtimeTxs: [], entityInputs: [] },
-      runtimeOutputCount: 0,
-      runtimeOutputsDigest: hash,
-      touchedEntities: [],
-      touchedAccounts: [],
-      touchedBookEntities: [],
-      ...frame,
-    });
+    const certified = { entityId: hash, hash, cellCount: 1 };
+    const read = (entityId: string, entityHash: string, frame: Record<string, unknown> = {}) => () => {
+      const base = {
+        height: 1,
+        timestamp: 1,
+        prevFrameHash: hash,
+        replicaMetaDigest: hash,
+        postStateHash: hash,
+        materializedState: false,
+        canonicalStateHash: computeCanonicalRuntimeStateHash(1, 1, [certified]),
+        canonicalEntityHashes: [{ ...certified, entityId, hash: entityHash }],
+        runtimeInput: { runtimeTxs: [], entityInputs: [] },
+        runtimeOutputCount: 0,
+        runtimeOutputsDigest: hash,
+        touchedEntities: [],
+        touchedAccounts: [],
+        touchedBookEntities: [],
+        ...frame,
+      } as RuntimeFrame;
+      // An id that has no hash form is refused before the frame hash.
+      const frameHash = entityId === hash ? computeStorageFrameHash(base) : hash;
+      return validateStorageFrameRecordValue({ ...base, frameHash, ...frame });
+    };
+    // One changed field breaks the state root, the frame hash, or both.
+    expect(read(hash, hash, { canonicalEntityHashes: [{ ...certified, cellCount: 2 }] })).toThrow('_STATE_ROOT:height=1');
+    expect(read(hash, hash, { timestamp: 2 })).toThrow('_STATE_ROOT:height=1');
+    expect(read(hash, hash, { frameHash: hash })).toThrow('STORAGE_FRAME_INVALID_HASH:height=1');
+    const failed = { entityId: hash, signerId: 's', height: 1, txCount: 1, rejectedIndex: 0 };
+    const attempt = (row: object) => ({ runtimeInput: {
+      runtimeTxs: [], entityInputs: [], failedEntityProposals: [{ ...failed, ...row }],
+    } });
+    expect(read(hash, hash, attempt({}))).not.toThrow();
+    for (const row of [{ rejectedIndex: 1 }, { height: 0 }, { txCount: 0 }, { entityId: '0x11' }, { entityId: upper }]) {
+      expect(read(hash, hash, attempt(row))).toThrow();
+    }
     expect(read(hash, hash)).not.toThrow();
     expect(read(upper, hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
     expect(read('0x12', hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
@@ -219,6 +236,8 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     const root = (rootHash: string) => ({ materializedState: true, runtimeMachineRoot: { rootHash, leafCount: 1 } });
     expect(read(hash, hash, root(hash))).not.toThrow();
     expect(read(hash, hash, root(upper))).toThrow('_ROOT_HASH');
+    const many = new Map(Array.from({ length: 10_001 }, (_, index) => [`${hash}:0x${'11'.repeat(20)}:${index + 1}`, hash]));
+    expect(read(hash, hash, { entityContextRefs: many })).not.toThrow();
     const refs = (digest: string) => ({ entityContextRefs: new Map([[`${hash}:0x${'11'.repeat(20)}:1`, digest]]) });
     expect(read(hash, hash, refs(hash))).not.toThrow();
     expect(read(hash, hash, refs(upper))).toThrow(':ENTRY');
@@ -464,14 +483,14 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     if (!machineGraph.root) throw new Error('TEST_RUNTIME_MACHINE_ROOT_MISSING');
     const emptyOutbox = prepareRuntimeOutputRows(1, []);
     const emptyOutputs = emptyOutbox.commitment;
-    const frameBase: RuntimeFrame = {
+    const frameBase: Omit<RuntimeFrame, 'frameHash'> = {
       height: 1,
       timestamp: 1,
       prevFrameHash: hash,
       replicaMetaDigest: hash,
       postStateHash: hash,
       materializedState: true,
-      canonicalStateHash: hash,
+      canonicalStateHash: computeCanonicalRuntimeStateHash(1, 1, []),
       canonicalEntityHashes: [],
       runtimeInput: { runtimeTxs: [], entityInputs: [] },
       runtimeMachineRoot: machineGraph.root,
@@ -514,7 +533,7 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     const decoded = await readStorageFrameRecord(reopened, 1);
     expect(decoded).not.toBeNull();
     if (!decoded) throw new Error('STORAGE_FRAME_ROUNDTRIP_MISSING');
-    expect(decoded.canonicalStateHash).toBe(hash);
+    expect(decoded.canonicalStateHash).toBe(frame.canonicalStateHash);
     expect(Object.hasOwn(decoded, 'runtimeStateHash')).toBe(false);
     const payloads = await readStorageFramePayloads(reopened, decoded);
     await reopened.close();

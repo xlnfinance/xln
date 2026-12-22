@@ -32,7 +32,6 @@ pub(super) fn assert_reopened_exact_replay(
             outputs: durable.outputs,
             entity_contexts: durable.entity_contexts,
             checkpoint: Some(CheckpointGraph {
-                state_root: checkpoint.state_root,
                 full: true,
                 node_changes: checkpoint
                     .path_nodes

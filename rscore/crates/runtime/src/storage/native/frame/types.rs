@@ -1,23 +1,19 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::RuntimeComponentDigest;
+use crate::{CanonicalRuntimeEntityHash, RuntimeComponentDigest};
 
 use super::super::{EntityContextPayloadError, RuntimeFrameCommit};
 
 pub type Digest = [u8; 32];
 
+/// The state that one frame certifies: its root and the Entity roots under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuntimeFrameEntityHash {
-    pub entity_id: Digest,
-    pub hash: Digest,
-    pub cell_count: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CanonicalStateCommitment {
-    pub state_hash: Digest,
-    pub entity_hashes: Vec<RuntimeFrameEntityHash>,
+pub struct CertifiedState {
+    pub root: Digest,
+    pub entities: BTreeMap<Digest, Digest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +29,7 @@ pub struct TouchedAccount {
 }
 
 /// Every value needed to create the canonical TS RuntimeFrame. No digest or
-/// count derived from the outbox is accepted from a caller.
+/// count derived from the outbox or the state is accepted from a caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalRuntimeFrameDraft {
     pub height: u64,
@@ -42,7 +38,7 @@ pub struct CanonicalRuntimeFrameDraft {
     pub replica_meta_digest: Digest,
     pub runtime_component_digests: Vec<RuntimeComponentDigest>,
     pub materialized_state: bool,
-    pub canonical_state: Option<CanonicalStateCommitment>,
+    pub certified_entities: Option<Vec<CanonicalRuntimeEntityHash>>,
     pub runtime_input: Value,
     pub runtime_machine_root: Option<RuntimeMachineGraphRoot>,
     pub touched_entities: Vec<String>,
@@ -72,10 +68,8 @@ pub struct ValidatedRuntimeFrame {
     pub materialized_state: bool,
     pub output_count: usize,
     pub output_digest: Digest,
-    pub canonical_state_hash: Option<Digest>,
+    pub certified: Option<CertifiedState>,
     pub runtime_machine_root: Option<RuntimeMachineGraphRoot>,
-    /// Entities whose state a materialized frame certifies.
-    pub canonical_entity_count: usize,
     /// Applied replica to manifest digest, in replica-id order.
     pub entity_context_refs: Vec<(String, Digest)>,
 }
@@ -104,6 +98,8 @@ pub enum RuntimeFrameCodecError {
     Field(&'static str),
     #[error("RRS_RUNTIME_FRAME_FIELDS")]
     Fields,
+    #[error("RRS_RUNTIME_FRAME_STATE_ROOT")]
+    StateRoot,
     #[error("RRS_RUNTIME_FRAME_HASH")]
     FrameHash,
     #[error(

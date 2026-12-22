@@ -15,9 +15,11 @@ use super::bounded::{logical_length, physical_keys_for_length, physical_rows};
 use super::codec::{
     decode_head, encode_checkpoint, encode_head, output_digest, validate_storage_row,
 };
-use super::frame::{EncodedRuntimeFrame, ValidatedRuntimeFrame, validate_runtime_frame};
+use super::frame::{
+    CertifiedState, EncodedRuntimeFrame, ValidatedRuntimeFrame, validate_runtime_frame,
+};
 use super::fsync::{DurableEnv, sync_database_directory};
-use super::keys::{KEY_HEAD, KEY_NATIVE_CHECKPOINT, frame_key};
+use super::keys::{KEY_HEAD, KEY_LIVE_ENTITY, KEY_NATIVE_CHECKPOINT, frame_key};
 use super::keys::{KEY_RUNTIME_MACHINE_LEAF, runtime_machine_leaf_key};
 use super::types::{
     DurableRuntimeFrame, NativeStorageConfig, NativeStorageTimings, PathNodeChange,
@@ -57,7 +59,7 @@ struct PreparedRuntimeFrame {
     timestamp: u64,
     digest: [u8; 32],
     materialized_state: bool,
-    certifies_entities: bool,
+    certified: Option<CertifiedState>,
     next_head: StorageHead,
 }
 
@@ -234,7 +236,7 @@ impl NativeRuntimeStore {
                 frame,
                 digest: envelope.output_digest,
                 materialized_state: true,
-                certifies_entities: envelope.canonical_entity_count > 0,
+                certified: envelope.certified,
                 next_head,
             },
             false,
@@ -312,7 +314,7 @@ impl NativeRuntimeStore {
             frame,
             digest: envelope.output_digest,
             materialized_state: envelope.materialized_state,
-            certifies_entities: envelope.canonical_entity_count > 0,
+            certified: envelope.certified,
             next_head,
         })
     }
@@ -337,12 +339,6 @@ impl NativeRuntimeStore {
         };
         if !frame.materialized_state {
             return Err(NativeStorageError::Checkpoint("non-materialized-graph"));
-        }
-        let canonical_state_hash = frame
-            .canonical_state_hash
-            .ok_or(NativeStorageError::RuntimeMachineRootMissing)?;
-        if canonical_state_hash != checkpoint.state_root {
-            return Err(NativeStorageError::RuntimeMachineRootMismatch);
         }
         let machine_root = frame
             .runtime_machine_root
@@ -369,21 +365,43 @@ impl NativeRuntimeStore {
         Ok(())
     }
 
-    /// Restore refuses a checkpoint that certifies Entities but stores no state.
-    fn leaves_state_rows(&self, checkpoint: Option<&super::types::CheckpointGraph>) -> bool {
-        let Some(checkpoint) = checkpoint else {
-            return false;
+    /// Restore needs the manifest of every certified Entity and refuses the
+    /// rows of any other one. Carried rows passed this check when written.
+    fn validate_state_owners(
+        &self,
+        checkpoint: &super::types::CheckpointGraph,
+        certified: &CertifiedState,
+    ) -> Result<(), NativeStorageError> {
+        let written: BTreeMap<_, _> = (checkpoint.node_changes.iter())
+            .map(|change| (change.key.as_bytes(), change.value.is_some()))
+            .collect();
+        let foreign = |key: &[u8]| {
+            let owner = <[u8; 32]>::try_from(&key[1..33]).expect("path key names its owner");
+            !certified.entities.contains_key(&owner)
         };
-        let changes = &checkpoint.node_changes;
-        if changes.iter().any(|change| change.value.is_some()) {
-            return true;
+        if written
+            .iter()
+            .any(|(key, present)| *present && foreign(key))
+        {
+            return Err(NativeStorageError::Checkpoint(
+                "state-row-of-uncertified-entity",
+            ));
         }
-        let deleted: BTreeSet<_> = changes.iter().map(|change| change.key.as_bytes()).collect();
-        !checkpoint.full
-            && self
-                .checkpoint_path_nodes
-                .as_ref()
-                .is_some_and(|rows| rows.keys().any(|key| !deleted.contains(key.as_slice())))
+        let carried = self
+            .checkpoint_path_nodes
+            .as_ref()
+            .filter(|_| !checkpoint.full);
+        for owner in certified.entities.keys() {
+            let manifest = [&[KEY_LIVE_ENTITY][..], owner].concat();
+            let present = written.get(manifest.as_slice()).copied();
+            if !present.unwrap_or_else(|| carried.is_some_and(|rows| rows.contains_key(&manifest)))
+            {
+                return Err(NativeStorageError::Checkpoint(
+                    "certified-entity-without-manifest",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn persist_frame(
@@ -401,13 +419,9 @@ impl NativeRuntimeStore {
         {
             self.checkpoint_path_nodes = Some(self.path_node_rows()?.into_iter().collect());
         }
-        if prepared.materialized_state
-            && prepared.certifies_entities
-            && !self.leaves_state_rows(prepared.frame.checkpoint.as_ref())
-        {
-            return Err(NativeStorageError::Checkpoint(
-                "entities-without-state-rows",
-            ));
+        let checkpoint = (prepared.frame.checkpoint.as_ref()).zip(prepared.certified.as_ref());
+        if let Some((checkpoint, certified)) = checkpoint {
+            self.validate_state_owners(checkpoint, certified)?;
         }
         let batch_started = profile.then(Instant::now);
         let mut batch = WriteBatch::default();
@@ -430,7 +444,7 @@ impl NativeRuntimeStore {
                 .ok_or(NativeStorageError::ByteCountOverflow)?;
         }
         let next_runtime_machine_keys = if let Some(checkpoint) = &prepared.frame.checkpoint
-            && prepared.materialized_state
+            && let Some(certified) = &prepared.certified
         {
             // Stable Runtime-machine keys carry only the latest materialized
             // checkpoint. Remove exactly paths absent from the new graph and
@@ -447,6 +461,7 @@ impl NativeRuntimeStore {
             put_checkpoint_rows(
                 &mut batch,
                 prepared.frame.height,
+                &certified.root,
                 checkpoint,
                 prior.filter(|_| !checkpoint.full),
             )?;
@@ -705,6 +720,7 @@ fn put_frame_rows(
 fn put_checkpoint_rows(
     batch: &mut WriteBatch,
     height: u64,
+    state_root: &[u8; 32],
     checkpoint: &super::types::CheckpointGraph,
     prior: Option<&BTreeMap<Vec<u8>, Vec<u8>>>,
 ) -> Result<(), NativeStorageError> {
@@ -722,7 +738,7 @@ fn put_checkpoint_rows(
     }
     batch.put(
         KEY_NATIVE_CHECKPOINT,
-        &encode_checkpoint(height, &checkpoint.state_root)?,
+        &encode_checkpoint(height, state_root)?,
     );
     Ok(())
 }

@@ -16,7 +16,8 @@ import {
   readPersistedFrameJournal,
   registerSignerKey,
 } from '../../../runtime';
-import { computeCanonicalRuntimeStateHash, computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { computeCanonicalRuntimeStateHash } from '../../../node/storage/hashes';
 import { replaceRestoredStorageBase } from '../../../node/storage/database/restore-import';
 import { STORAGE_SCHEMA_VERSION } from '../../../node/storage/keys';
 import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
@@ -523,7 +524,7 @@ describe('restored checkpoint conflict policy', () => {
     });
     await replaceRestoredStorageBase(base(1, computeCanonicalRuntimeStateHash(1, 1_000, [])));
     await expect(replaceRestoredStorageBase(base(2, `0x${'99'.repeat(32)}`))).rejects.toThrow(
-      'STORAGE_VERIFY_SNAPSHOT_CANONICAL_HASH_MISMATCH',
+      'STORAGE_FRAME_INVALID_STATE_ROOT:height=2',
     );
     expect(await readStorageHead(db)).toMatchObject({ latestHeight: 1, latestSnapshotHeight: 1 });
     expect(await verifyStorageTailIntegrity(db)).toMatchObject({ latestHeight: 1 });

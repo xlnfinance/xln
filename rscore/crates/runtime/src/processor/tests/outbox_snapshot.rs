@@ -178,7 +178,6 @@ fn imported_checkpoint_republishes_without_prior_wal() {
             entity_contexts: frame.entity_contexts,
             outputs: frame.outputs,
             checkpoint: Some(CheckpointGraph {
-                state_root: checkpoint.state_root,
                 full: true,
                 node_changes,
                 runtime_machine_leaves: checkpoint.runtime_machine_leaves,

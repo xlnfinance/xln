@@ -3,10 +3,10 @@ import { expect, test } from 'bun:test';
 import {
   canonicalizeStorageAuditValue,
   computeCanonicalEntityHash,
-  computeCanonicalRuntimeStateHash,
   computeCanonicalStateHashFromEnv,
 } from '../../../node/storage/canonical-hash';
 import {
+  computeCanonicalRuntimeStateHash,
   computeRuntimePostStateComponentDigests,
   computeStorageFrameHash,
   computeStoragePostStateHash,

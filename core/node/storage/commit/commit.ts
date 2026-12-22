@@ -20,7 +20,6 @@ import type {
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import { verifyPersistedFrameState } from '../recovery/verify';
 import {
-  computeStorageFrameHash,
   readStorageFrameRecord,
   readStorageHead,
   saveRuntimeFrameToStorage,
@@ -98,13 +97,11 @@ export const classifyRuntimeFrameCommitProof = (
   frame: RuntimeFrame,
   expected: StorageAuthoritativeFrameIdentity,
 ): RuntimeFrameCommitStatus => {
-  if (!frame.frameHash || !frame.postStateHash) return 'unknown';
-  const storedHashMatches = computeStorageFrameHash(frame) === frame.frameHash;
   const plannedHashMatches = frame.frameHash === expected.frameHash;
   const inputMatches =
     safeStringify(frame.runtimeInput) === safeStringify(expected.runtimeInput);
   const stateMatches = frame.postStateHash === expected.postStateHash;
-  return storedHashMatches && plannedHashMatches && inputMatches && stateMatches
+  return plannedHashMatches && inputMatches && stateMatches
     ? 'committed'
     : 'conflict';
 };

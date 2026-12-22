@@ -83,10 +83,6 @@ const prepareCommitProof = (
 describe('Runtime WAL storage failure boundary', () => {
   test('requires exact frame, Runtime root, and input', () => {
     const { frame, identity } = prepareCommitProof();
-    expect(classifyRuntimeFrameCommitProof(
-      { ...frame, frameHash: undefined },
-      identity,
-    )).toBe('unknown');
     expect(classifyRuntimeFrameCommitProof(frame, identity)).toBe('committed');
     expect(classifyRuntimeFrameCommitProof(
       { ...frame, postStateHash: `0x${'00'.repeat(32)}` },

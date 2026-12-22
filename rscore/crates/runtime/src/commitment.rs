@@ -32,10 +32,11 @@ pub struct StorageReplicaMetaEntry {
     pub value: Vec<u8>,
 }
 
+/// One certified Entity root named by a Runtime frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalRuntimeEntityHash {
-    pub entity_id: String,
-    pub hash: String,
+    pub entity_id: [u8; 32],
+    pub hash: [u8; 32],
     pub cell_count: u64,
 }
 
@@ -72,10 +73,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn compare_utf16(left: &str, right: &str) -> std::cmp::Ordering {
-    left.encode_utf16().cmp(right.encode_utf16())
-}
-
 /// Exact Rust implementation of `computeCanonicalRuntimeStateHash`.
 ///
 /// The Runtime hash deliberately commits only the bounded Entity roots plus
@@ -86,40 +83,28 @@ pub fn compute_canonical_runtime_state_hash(
     height: u64,
     timestamp: u64,
     entity_hashes: &[CanonicalRuntimeEntityHash],
-) -> Result<String, RuntimeCommitmentError> {
+) -> Result<[u8; 32], RuntimeCommitmentError> {
     number("height", height)?;
     number("timestamp", timestamp)?;
-
-    let mut entities = entity_hashes
-        .iter()
+    let mut entities = entity_hashes.iter().collect::<Vec<_>>();
+    entities.sort_by_key(|entry| entry.entity_id);
+    let rows = entities
+        .into_iter()
         .map(|entry| {
             number("cellCount", entry.cell_count)?;
-            Ok((entry.entity_id.to_lowercase(), entry))
+            Ok(format!(
+                r#"{{"entityId":"{}","hash":"{}","cellCount":{}}}"#,
+                hex(&entry.entity_id),
+                hex(&entry.hash),
+                entry.cell_count,
+            ))
         })
-        .collect::<Result<Vec<_>, RuntimeCommitmentError>>()?;
-    entities.sort_by(|left, right| compare_utf16(&left.0, &right.0));
-
-    let mut preimage =
-        String::from("{\"kind\":\"xln.storage.canonicalRuntimeHash.v2\",\"height\":");
-    preimage.push_str(&height.to_string());
-    preimage.push_str(",\"timestamp\":");
-    preimage.push_str(&timestamp.to_string());
-    preimage.push_str(",\"entities\":[");
-    for (index, (entity_id, entry)) in entities.into_iter().enumerate() {
-        if index > 0 {
-            preimage.push(',');
-        }
-        preimage.push_str("{\"entityId\":");
-        preimage.push_str(&serde_json::to_string(&entity_id)?);
-        preimage.push_str(",\"hash\":");
-        preimage.push_str(&serde_json::to_string(&entry.hash)?);
-        preimage.push_str(",\"cellCount\":");
-        preimage.push_str(&entry.cell_count.to_string());
-        preimage.push('}');
-    }
-    preimage.push(']');
-    preimage.push('}');
-    Ok(hex(&Keccak256::digest(preimage.as_bytes())))
+        .collect::<Result<Vec<_>, RuntimeCommitmentError>>()?
+        .join(",");
+    let preimage = format!(
+        r#"{{"kind":"xln.storage.canonicalRuntimeHash.v2","height":{height},"timestamp":{timestamp},"entities":[{rows}]}}"#
+    );
+    Ok(Keccak256::digest(preimage.as_bytes()).into())
 }
 
 /// Storage hashes include the canonical codec discriminator byte. Consensus
@@ -190,38 +175,46 @@ pub fn compute_storage_replica_meta_digest(
 
 #[cfg(test)]
 mod tests {
+    use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
+
     use super::*;
 
     fn repeated(byte: &str) -> String {
         format!("0x{}", byte.repeat(32))
     }
 
+    /// Recorded TypeScript checkpoints: a cross-chain pair, a TRON Runtime that
+    /// imported only its jurisdiction, and an empty state.
     #[test]
     fn canonical_runtime_state_hash_matches_typescript() {
-        let entities = vec![
-            CanonicalRuntimeEntityHash {
-                entity_id: "0xBB".into(),
-                hash: repeated("22"),
-                cell_count: 3,
-            },
-            CanonicalRuntimeEntityHash {
-                entity_id: "0xAa".into(),
-                hash: repeated("11"),
-                cell_count: 1,
-            },
+        let root = |height, timestamp, entities: &[CanonicalRuntimeEntityHash]| {
+            hex(&compute_canonical_runtime_state_hash(height, timestamp, entities).unwrap())
+        };
+        let entity = |entity_id: &str, hash: &str| CanonicalRuntimeEntityHash {
+            entity_id: decode_canonical_hex_array(entity_id).unwrap(),
+            hash: decode_canonical_hex_array(hash).unwrap(),
+            cell_count: 1,
+        };
+        let pair = [
+            entity(
+                "0xf9f90e03903d6799aa09180adde108405afc545407c13032a9cd06577ea5b6b8",
+                "0xf6cebdf3336dce81ecdca6cf82b7fb9a505cd4e184c8ac3220bae8b77e82b2ec",
+            ),
+            entity(
+                "0xea62f299eab5d7eaa2d863cab432a228e1d119a8ee44d495423d46d496769728",
+                "0xf76c7ae7de7928f1ec4eab6d6f05f9d5f27358725c591e84f34c62f879673218",
+            ),
         ];
+        let expected = "0x8ee0687144f8402e4544f7b40581e748c68cb528af1d10264180ae26777f4304";
+        assert_eq!(root(22, 1_788_569_031_627, &pair), expected);
+        assert_ne!(root(22, 1_788_569_031_627, &pair[..1]), expected);
         assert_eq!(
-            compute_canonical_runtime_state_hash(55, 1_787_579_799_935, &entities)
-                .expect("runtime state hash"),
-            "0x34c1096b3efb7d61333ff42dab7ebaba4a875dd9f840376091185bedb4d9bc69",
+            root(1, 1_791_406_735_110, &[]),
+            "0x41ec607e267c0f496f3be298256d77877f3a05b4b6044912b49455328c48a5e9"
         );
-    }
-
-    #[test]
-    fn canonical_runtime_state_hash_without_entities_matches_typescript() {
         assert_eq!(
-            compute_canonical_runtime_state_hash(1, 2, &[]).expect("runtime state hash"),
-            "0x4965a2bce9f2c9a797102e9728575d6e1fc1dfa669614328455ca43f4a191786",
+            root(1, 2, &[]),
+            "0x4965a2bce9f2c9a797102e9728575d6e1fc1dfa669614328455ca43f4a191786"
         );
     }
 
