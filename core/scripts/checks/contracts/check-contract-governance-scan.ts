@@ -111,6 +111,8 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'computeWatchtowerCounterDisputeHash',
   'enforceDebts',
   'getTokensLength',
+  'hashLadderRevealBlock',
+  'hashLadderReveals',
   'isGovShareToken',
   'mintToReserve',
   'onERC1155Received',
