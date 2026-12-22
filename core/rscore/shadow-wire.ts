@@ -299,9 +299,6 @@ const swapOffersWire = (
     offer.timeInForce ?? null,
     offer.makerIsLeft ? 0 : 1,
     offer.createdHeight,
-    offer.crossJurisdiction === undefined
-      ? null
-      : canonicalValueWire(offer.crossJurisdiction),
   ]);
 
 /**
@@ -584,7 +581,6 @@ export type ShadowOutputRow =
       timeInForce: number | null,
       makerSide: number,
       createdHeight: number,
-      crossJurisdiction: RscoreWireValue | null,
     ]
   | readonly [kind: 'offerRemove', offerId: string]
   | readonly [kind: 'cancelRequest', offerId: string]
@@ -674,7 +670,6 @@ export const accountTxWire = (tx: AccountTx): RscoreWireValue[] => {
         tx.data.minNetReceive.toString(),
         tx.data.timeInForce ?? null,
         optionalAmount(tx.data.priceTicks),
-        tx.data.crossJurisdiction === undefined ? null : canonicalValueWire(tx.data.crossJurisdiction),
       ];
     case 'swap_cancel_request':
       return [7, tx.data.offerId];

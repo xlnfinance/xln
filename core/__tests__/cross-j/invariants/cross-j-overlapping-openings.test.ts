@@ -291,7 +291,7 @@ test.each([
     const source = targetAccount(hub.source, user.source);
     const pending = targetAccount(hub.target, user.target);
     const recipient = targetAccount(user.target, hub.target);
-    expect(source.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
+    expect(source.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock']);
     expect(pending.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock']);
     expect(recipient.currentHeight).toBe(1);
     expect(recipient.currentDisputeProofNonce).toBe(pending.currentDisputeProofNonce! + 1);
@@ -991,10 +991,6 @@ test('a forged uncommitted opening pair at an ancestor height still raises a str
             }
           }
         }
-        if (accountTx.type === 'swap_offer' && accountTx.data.crossJurisdiction) {
-          accountTx.data.crossJurisdiction.orderId = 'forged-never-committed';
-          accountTx.data.crossJurisdiction.routeHash = forgedRouteHash;
-        }
       }
     }
     await resignHubProposal(hub, copy);
@@ -1170,9 +1166,9 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
 });
 
-// Adversarial control isolating swap_offer decimals, routeHash, and two-way pull binding (re-signed with real Hub key).
-test.each(['giveAmount', 'giveTokenDecimals', 'wantTokenDecimals', 'nestedDisputeConfig', 'nestedSourcePullDeadline'] as const)(
-  'a replayed ancestor opening pair with a mutated swap_offer %s still raises a structural mismatch incident',
+// Adversarial control isolating the lock amount, the route terms and the Pull deadline (re-signed with real Hub key).
+test.each(['amount', 'sourceAmount', 'targetAmount', 'disputeConfig', 'sourcePullDeadline'] as const)(
+  'a replayed ancestor opening pair with a mutated source lock %s still raises a structural mismatch incident',
   async field => {
     const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
     await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
@@ -1183,15 +1179,13 @@ test.each(['giveAmount', 'giveTokenDecimals', 'wantTokenDecimals', 'nestedDisput
       for (const tx of copy.entityTxs ?? []) {
         if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
         for (const accountTx of tx.data.proposal.frame.accountTxs) {
-          if (accountTx.type === 'swap_offer') {
-            if (field === 'giveAmount') accountTx.data.giveAmount += 1n;
-            else if (field === 'giveTokenDecimals') accountTx.data.giveTokenDecimals += 1;
-            else if (field === 'wantTokenDecimals') accountTx.data.wantTokenDecimals += 1;
-            else if (field === 'nestedDisputeConfig' && accountTx.data.crossJurisdiction) {
-              accountTx.data.crossJurisdiction.sourceDisputeConfig.leftResponseSeconds += 1;
-            } else if (field === 'nestedSourcePullDeadline' && accountTx.data.crossJurisdiction?.sourcePull) {
-              accountTx.data.crossJurisdiction.sourcePull.deadline += 1;
-            }
+          if (accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction.leg === 'source') {
+            const route = accountTx.data.crossJurisdictionRoute;
+            if (field === 'amount') accountTx.data.amount += 1n;
+            else if (field === 'sourceAmount') route.source.amount += 1n;
+            else if (field === 'targetAmount') route.target.amount += 1n;
+            else if (field === 'disputeConfig') route.sourceDisputeConfig.leftResponseSeconds += 1;
+            else if (route.sourcePull) route.sourcePull.deadline += 1;
             touched = true;
           }
         }

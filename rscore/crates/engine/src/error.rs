@@ -151,23 +151,16 @@ pub enum ValidationRejection {
     SwapOfferLimit {
         maximum: usize,
     },
-    SwapOfferMarketLimit {
-        market: String,
-        maximum: usize,
-    },
-    SwapOfferDecimals,
-    SwapOfferAmount,
     SwapOfferSameToken {
         token_id: u32,
     },
-    SwapOfferTimeInForce,
-    SwapOfferPriceTicks,
+    SwapOfferTimeInForce {
+        value: u8,
+    },
     SwapOfferLotSize {
         lot: num_bigint::BigInt,
     },
-    SwapOfferQuantization {
-        offer_id: String,
-    },
+    SwapOfferQuantization,
     SwapOfferNotFound {
         offer_id: String,
     },
@@ -263,22 +256,16 @@ impl ValidationRejection {
             ),
             Self::SwapOfferExists { offer_id } => format!("Offer {offer_id} already exists"),
             Self::SwapOfferLimit { maximum } => {
-                format!("Too many open swap offers: max {maximum}")
+                format!("Too many open same-j swap offers: max {maximum}")
             }
-            Self::SwapOfferMarketLimit { market, maximum } => {
-                format!("Too many open swap offers for {market}: max {maximum}")
-            }
-            Self::SwapOfferDecimals => "Invalid token decimals".into(),
-            Self::SwapOfferAmount => "Invalid swap amount".into(),
             Self::SwapOfferSameToken { token_id } => format!("Cannot swap same token: {token_id}"),
-            Self::SwapOfferTimeInForce => "Invalid timeInForce".into(),
-            Self::SwapOfferPriceTicks => "Invalid explicit priceTicks".into(),
+            Self::SwapOfferTimeInForce { value } => format!("Invalid timeInForce: {value}"),
             Self::SwapOfferLotSize { lot } => {
                 format!("Order too small for lot size ({lot} base units)")
             }
-            Self::SwapOfferQuantization { offer_id } => format!(
-                "Invalid price ratio or order too small after canonical quantization: {offer_id}"
-            ),
+            Self::SwapOfferQuantization => {
+                "Invalid price ratio or order too small after canonical quantization".into()
+            }
             Self::SwapOfferNotFound { offer_id } => format!("Offer {offer_id} not found"),
             Self::SwapCancelNotMaker => "Only maker can cancel swap offer".into(),
             Self::SwapResolve { code } => (*code).to_owned(),

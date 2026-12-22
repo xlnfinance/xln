@@ -1358,7 +1358,7 @@ describe('audit fail-fast regressions', () => {
         entityId: `0x${'11'.repeat(32)}`,
         counterpartyEntityId: `0x${'22'.repeat(32)}`,
         tokenId: 2,
-        amount: 100n,
+        amount: 100_000_000_000_000n,
       },
       sourcePull: {
         pullId: 'timestamp-parity-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
@@ -1371,8 +1371,8 @@ describe('audit fail-fast regressions', () => {
       targetPull: {
         pullId: 'timestamp-parity-target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 2,
-        amount: 100n,
-        signedAmount: -100n,
+        amount: 100_000_000_000_000n,
+        signedAmount: -100_000_000_000_000n,
         fullHash: `0x${'a1'.repeat(32)}`,
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
@@ -1645,80 +1645,6 @@ describe('audit fail-fast regressions', () => {
     // fail the Entity candidate instead of silently dropping the tx.
     await expect(proposeAccountFrame(createAccountConsensusContext(env), account, env.state.timestamp)).rejects.toThrow(
       /CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=target-pull error=Cross-j close proof mismatch/,
-    );
-    expect(account.mempool).toHaveLength(1);
-  });
-
-  test('proposeAccountFrame throws instead of dropping invalid cross-j swap offer', async () => {
-    const env = createEmptyEnv('cross-swap-offer-propose-failfast');
-    env.state.timestamp = 10_000;
-    env.quietRuntimeLogs = true;
-    const left = `0x${'11'.repeat(32)}`;
-    const right = `0x${'22'.repeat(32)}`;
-    const amount = SWAP_LOT_SCALE;
-    const route = withCanonicalCrossJurisdictionRouteHash({
-      orderId: 'cross-swap-offer-propose-failfast',
-      makerEntityId: left,
-      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      hubEntityId: right,
-      source: {
-        jurisdiction: `stack:1:0x${'c1'.repeat(20)}`,
-        entityId: left,
-        counterpartyEntityId: right,
-        tokenId: 1,
-        amount,
-      },
-      target: {
-        jurisdiction: `stack:2:0x${'c2'.repeat(20)}`,
-        entityId: right,
-        counterpartyEntityId: left,
-        tokenId: 2,
-        amount,
-      },
-      sourcePull: {
-        pullId: 'missing-source-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
-        tokenId: 1,
-        amount: -amount,
-        signedAmount: -amount,
-        fullHash: `0x${'aa'.repeat(32)}`,
-        partialRoot: `0x${'bb'.repeat(32)}`,
-      },
-      targetPull: {
-        pullId: 'target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
-        tokenId: 2,
-        amount,
-        signedAmount: amount,
-        fullHash: `0x${'dd'.repeat(32)}`,
-        partialRoot: `0x${'ee'.repeat(32)}`,
-      },
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-      status: 'resting',
-      createdAt: 1,
-      updatedAt: 1,
-      expiresAt: 60_000,
-    } as CrossJurisdictionSwapRoute);
-    const account = makeProposalAccount(
-      [
-        {
-          type: 'swap_offer',
-          data: {
-            offerId: route.orderId,
-            giveTokenId: 1,
-            ...getStaticSwapTokenDimensions(1, 2),
-            giveAmount: amount,
-            wantTokenId: 2,
-            wantAmount: amount,
-            crossJurisdiction: route,
-          },
-        },
-      ],
-      left,
-      right,
-    );
-
-    await expect(proposeAccountFrame(createAccountConsensusContext(env), account, env.state.timestamp)).rejects.toThrow(
-      /CROSS_J_SWAP_OFFER_PROPOSAL_FAILED/,
     );
     expect(account.mempool).toHaveLength(1);
   });

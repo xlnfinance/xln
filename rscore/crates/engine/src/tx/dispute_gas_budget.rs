@@ -18,12 +18,8 @@ pub(crate) fn projected_charge(
         return Ok(9_007_199_254_740_991);
     }
     let tokens = state.delta_count() + additional_tokens;
-    let swaps = state
-        .swap_offers()
-        .filter(|offer| offer.cross_jurisdiction().is_none())
-        .count();
     let conditions = state.htlc_count()
-        + swaps
+        + state.swap_offer_count()
         + state.pull_count()
         + state.lending_claims()?.len() * 2
         + additional_conditions;
@@ -61,15 +57,8 @@ pub(crate) fn admission_error(before: usize, after: usize, tx: &AccountTx) -> Op
 }
 
 pub(crate) fn opening_deferred(tx: &AccountTx, message: &str) -> bool {
-    let opening = tx.wire_name() == "cross_pull_lock"
-        || matches!(
-            tx,
-            AccountTx::SwapOffer {
-                cross_jurisdiction: Some(_),
-                ..
-            }
-        );
-    opening && message.starts_with("ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:")
+    tx.wire_name() == "cross_pull_lock"
+        && message.starts_with("ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:")
 }
 
 pub(crate) fn budget_error(after: usize) -> Option<String> {

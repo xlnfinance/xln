@@ -25,7 +25,7 @@ import {
   getTestAccountForWrite,
   putTestAccountDelta,
   putTestAccountPull,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
   secret,
 } from '../../helpers/cross-j';
 
@@ -125,7 +125,7 @@ describe('cross-jurisdiction security invariants', () => {
     expect(error).toContain('does not match local jurisdiction');
   });
 
-  test('source clear fails if account offer route hash diverges from entity route', async () => {
+  test('source clear halts if the live source Pull names another route hash than the Entity record', async () => {
     const env = createEmptyEnv('cross-clear-route-mismatch');
     env.state.timestamp = 2_000;
     env.quietRuntimeLogs = true;
@@ -141,23 +141,18 @@ describe('cross-jurisdiction security invariants', () => {
     };
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     const account = getTestAccountForWrite(state, sourceUser);
-    putTestAccountSwapOffer(account, {
-      offerId: route.orderId,
-      giveTokenId: route.source.tokenId,
-      giveAmount: route.source.amount,
-      wantTokenId: route.target.tokenId,
-      wantAmount: route.target.amount,
-      maxFee: 0n,
-      minNetReceive: route.target.amount,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 1,
-      crossJurisdiction: { ...route, routeHash: secret('ff') },
+    putTestCrossPull(account, route);
+    const pull = account.state.pulls?.get(route.sourcePull!.pullId);
+    if (!pull?.crossJurisdiction) throw new Error('test source Pull missing');
+    putTestAccountPull(account, pull.pullId, {
+      ...pull,
+      crossJurisdiction: { ...pull.crossJurisdiction, routeHash: secret('ff') },
     });
 
     await expect(applyEntityTx(env, state, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: route.orderId, cancelRemainder: true },
-    })).rejects.toThrow('CROSS_J_ROUTE_HASH_MISMATCH');
+    })).rejects.toThrow('CROSS_J_LIVE_ORDER_ROUTE_MISSING');
   });
 
   test('peer cross-J route failures are typed rejects at the receiving hub', async () => {

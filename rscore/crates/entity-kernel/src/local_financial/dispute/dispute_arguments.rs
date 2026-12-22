@@ -161,7 +161,7 @@ fn build_own_arguments(
     };
     let mut offers = swap_offers
         .iter()
-        .filter(|offer| offer.cross_jurisdiction.is_none() && offer.maker_is_left != owner_is_left)
+        .filter(|offer| offer.maker_is_left != owner_is_left)
         .collect::<Vec<_>>();
     offers.sort_by(|left, right| left.offer_id.cmp(&right.offer_id));
     let fills = offers
@@ -393,9 +393,7 @@ pub(crate) fn started_exit_swap_arguments(
     };
     let mut candidates = offer_slice
         .iter()
-        .filter(|offer| {
-            offer.cross_jurisdiction.is_none() && offer.maker_is_left != view.owner_is_left
-        })
+        .filter(|offer| offer.maker_is_left != view.owner_is_left)
         .collect::<Vec<_>>();
     candidates.sort_by(|left, right| left.offer_id.cmp(&right.offer_id));
     let mut used = vec![false; candidates.len()];

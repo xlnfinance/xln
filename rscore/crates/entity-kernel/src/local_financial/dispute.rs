@@ -525,7 +525,12 @@ pub(super) fn start(
     const KIND: &str = "disputeStart";
     let counterparty = tx.counterparty_entity_id.as_str();
     if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
-        crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
+        crate::cross_j::validate_cross_jurisdiction_dispute_route(
+            state,
+            counterparty,
+            dispute,
+            route_id,
+        )?;
     }
     note_sent_batch(state, KIND, events);
     let dispute = match admit_start(state, counterparty, dispute)? {
@@ -743,6 +748,15 @@ pub(super) fn apply_prepare(
         );
         return Ok(());
     }
+    // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
+    if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
+        crate::cross_j::validate_cross_jurisdiction_dispute_route(
+            state,
+            counterparty,
+            Some(dispute),
+            route_id,
+        )?;
+    }
     if dispute.status == "dispute_preparing" {
         let issues = readiness_issues(state, dispute.dispute_prepare.as_ref())?;
         if !issues.is_empty() {
@@ -772,10 +786,6 @@ pub(super) fn apply_prepare(
         .checked_add(tx.min_cooldown_ms)
         .filter(|ready_after| *ready_after <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
         .ok_or_else(|| EntityKernelError::rejected(KIND, "PREPARE_DISPUTE_COOLDOWN_INVALID"))?;
-    // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
-    if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
-        crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
-    }
     let pending_removals = remove_resting_orders(
         state,
         counterparty,
@@ -874,29 +884,32 @@ pub(crate) fn remove_resting_orders(
 ) -> Result<Vec<String>, EntityKernelError> {
     let mut local_removed = 0_usize;
     let mut remote = Vec::new();
-    for offer in &dispute.swap_offers {
-        let removal_account = if let Some(route) = offer.cross_jurisdiction.as_ref() {
-            match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
-                DisputeBookRemovalPlan::Local { source_entity_id } => {
-                    // The order never trades again, so nothing keeps its admission open.
-                    crate::cross_j::close_admission(
-                        state,
-                        format!("{source_entity_id}:{}", offer.offer_id),
-                        state.timestamp,
-                        EntityTxKind::RemoveCrossJurisdictionBookOrder,
-                    )?;
-                    source_entity_id
-                }
-                DisputeBookRemovalPlan::Remote { output } => {
-                    remote.push(offer.offer_id.clone());
-                    routed_outputs.push(output);
-                    continue;
-                }
+    let same_chain = dispute
+        .swap_offers
+        .iter()
+        .map(|offer| (counterparty.to_string(), offer.offer_id.clone()));
+    let mut local = same_chain.collect::<Vec<_>>();
+    for (order_id, route_hash) in &dispute.source_orders {
+        let route = crate::cross_j::recorded_route(state, order_id, route_hash)?;
+        match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
+            DisputeBookRemovalPlan::Local { source_entity_id } => {
+                // The order never trades again, so nothing keeps its admission open.
+                crate::cross_j::close_admission(
+                    state,
+                    format!("{source_entity_id}:{order_id}"),
+                    state.timestamp,
+                    EntityTxKind::RemoveCrossJurisdictionBookOrder,
+                )?;
+                local.push((source_entity_id, order_id.clone()));
             }
-        } else {
-            counterparty.to_string()
-        };
-        let order_id = format!("{removal_account}:{}", offer.offer_id);
+            DisputeBookRemovalPlan::Remote { output } => {
+                remote.push(order_id.clone());
+                routed_outputs.push(output);
+            }
+        }
+    }
+    for (account_id, offer_id) in local {
+        let order_id = format!("{account_id}:{offer_id}");
         if state
             .orderbook
             .as_ref()
@@ -905,11 +918,10 @@ pub(crate) fn remove_resting_orders(
             local_removed += 1;
         }
         orderbook_deltas.push(SameJOutputDelta::DisputeRemove {
-            account_id: removal_account,
-            offer_id: offer.offer_id.clone(),
+            account_id,
+            offer_id,
         });
     }
-    remote.sort();
     if local_removed > 0 || !remote.is_empty() {
         status(
             events,

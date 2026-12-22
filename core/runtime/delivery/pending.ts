@@ -40,20 +40,9 @@ const pendingOutboxLog = createStructuredLogger('runtime.outbox');
 export const isCrossJAdmissionSourceProposal = (output: RoutedEntityInput): boolean =>
   getEffectiveEntityInputTxs(output).some(tx => {
     if (tx.type !== 'accountInput') return false;
-    const proposal = accountInputProposal(tx.data);
-    if (!proposal) return false;
-    const sourcePull = proposal.frame.accountTxs.find(
-      accountTx => accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction?.leg === 'source',
-    );
-    const binding = sourcePull?.type === 'cross_pull_lock' ? sourcePull.data.crossJurisdiction : undefined;
-    if (!binding) return false;
-    return proposal.frame.accountTxs.some(
-      accountTx =>
-        accountTx.type === 'swap_offer' &&
-        accountTx.data.crossJurisdiction?.orderId === binding.orderId &&
-        String(accountTx.data.crossJurisdiction.routeHash || '').toLowerCase() ===
-          String(binding.routeHash || '').toLowerCase(),
-    );
+    return accountInputProposal(tx.data)?.frame.accountTxs.some(
+      accountTx => accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction.leg === 'source',
+    ) === true;
   });
 
 const isCrossJAdmissionProposal = (output: RoutedEntityInput): boolean =>

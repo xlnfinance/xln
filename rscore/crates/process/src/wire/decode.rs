@@ -625,16 +625,8 @@ pub(crate) fn decode_swap_offers(value: &AbiValue) -> Result<Vec<SwapOffer>, Pro
 
 /// Bootstrap receives the complete resting offer.
 fn decode_seed_swap_offer(value: &AbiValue) -> Result<SwapOffer, ProcessError> {
-    let row = exact(tuple(value)?, 14, "seedSwapOffer")?;
-    let mut offer = account_abi::offer_fields(row)?;
-    offer.set_cross_jurisdiction(match &row[13] {
-        AbiValue::Nil => None,
-        value => Some(account_abi::canonical_object(
-            value,
-            "seedSwapOfferCrossJurisdiction",
-        )?),
-    });
-    Ok(offer)
+    let row = exact(tuple(value)?, 13, "seedSwapOffer")?;
+    Ok(account_abi::offer_fields(row)?)
 }
 
 /// A seed writes an absent policy as an empty tuple.

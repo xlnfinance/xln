@@ -562,7 +562,7 @@ fn decode_swap_offer(
             "maxFee",
             "minNetReceive",
         ],
-        &["timeInForce", "priceTicks", "crossJurisdiction"],
+        &["timeInForce", "priceTicks"],
         operation_index,
         path,
     )?;
@@ -628,12 +628,6 @@ fn decode_swap_offer(
         )?,
         time_in_force,
         price_ticks: optional_bigint(value, "priceTicks", operation_index, path)?,
-        cross_jurisdiction: value
-            .get("crossJurisdiction")
-            .map(|route| {
-                canonical_object(route, operation_index, &format!("{path}.crossJurisdiction"))
-            })
-            .transpose()?,
     })
 }
 
@@ -2441,7 +2435,7 @@ mod tests {
     }
 
     #[test]
-    fn noncanonical_bigint_is_loud_and_cross_j_offer_decodes() {
+    fn noncanonical_bigint_and_a_route_in_a_swap_offer_are_loud() {
         let payment = json!({
             "type": "direct_payment",
             "data": {
@@ -2470,13 +2464,7 @@ mod tests {
                 "crossJurisdiction": {}
             }
         });
-        assert!(matches!(
-            decode_account_tx_json(&offer, 5),
-            Ok(AccountTx::SwapOffer {
-                cross_jurisdiction: Some(_),
-                ..
-            })
-        ));
+        assert!(decode_account_tx_json(&offer, 5).is_err());
     }
 
     #[test]

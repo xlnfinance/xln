@@ -141,7 +141,6 @@ fn account_needs(view: &LocalAccountFinancialView, route: &CanonicalValue, order
     !view.active
         || pull_open("sourcePull")
         || pull_open("targetPull")
-        || view.swap_offers.contains_key(order_id)
         || view.queued_order_ids.contains(order_id)
         || view
             .staged
@@ -209,7 +208,7 @@ pub(super) fn forget(
     Ok(())
 }
 
-/// Why this user's Account may not leave one more intent waiting for its Pulls, or `None`.
+/// Why this user's Account may not leave one more order waiting for its Pulls, or `None`.
 pub(super) fn waiting_place_error(
     state: &EntityStateSlice,
     account_views: &AccountViews,
@@ -224,7 +223,7 @@ pub(super) fn waiting_place_error(
         .iter()
         .flat_map(|routes| routes.keyed_values())
         .filter(|(_, stored)| {
-            text(stored, "status") == Some("intent")
+            matches!(text(stored, "status"), Some("intent" | "target_prepared"))
                 && nested_text(stored, "source", "entityId")
                     .map(normalized)
                     .as_deref()

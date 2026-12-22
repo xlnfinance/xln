@@ -171,7 +171,9 @@ fn a_hub_keeps_a_bounded_number_of_waiting_intents() {
     };
     for index in 0..18 {
         assert_eq!(refusal(&state, &views), None, "{index}");
-        let mut intent = route("intent", false);
+        // Prepared Pulls that are still on their way keep the place of their intent.
+        let status = ["intent", "target_prepared"][index % 2];
+        let mut intent = route(status, index % 2 == 1);
         set(&mut intent, "orderId", string(&format!("waiting-{index}"))).expect("route");
         super::super::route_lifetime::store(&mut state, intent).expect("store");
     }
@@ -278,4 +280,108 @@ fn no_message_makes_an_entity_keep_a_new_order_for_more_than_30_days() {
     assert_eq!(error(1_000), Some("expiry is more than 30 days ahead"));
     assert_eq!(error(1_001), None);
     assert_eq!(error(END), Some("the order is over"));
+}
+
+fn detail_of<T: std::fmt::Debug>(result: Result<T, EntityKernelError>) -> String {
+    match result.expect_err("refused") {
+        EntityKernelError::RejectedEntityTx { detail, .. } => detail,
+        other => panic!("the Entity must go on: {other}"),
+    }
+}
+
+#[test]
+fn the_longest_order_id_still_gets_its_wake() {
+    let mut intent = route("intent", false);
+    set(&mut intent, "orderId", string(&"a".repeat(256))).expect("route");
+    let mut state = owner(SOURCE_HUB, SOURCE_USER);
+    super::super::route_lifetime::store(&mut state, intent).expect("store");
+    let crontab = state.crontab.as_ref().expect("crontab");
+    let jobs = crate::collect_due_scheduled_wake_jobs(crontab, EXPIRES_AT, None).expect("jobs");
+    let due: Vec<_> = jobs.iter().filter(|job| job.id.len() > 256).collect();
+    assert_eq!(due.len(), 1);
+    let wake = crate::ScheduledWake {
+        version: 1,
+        proposer_signer_id: "hub".into(),
+        due_at: jobs[0].due_at,
+        jobs,
+    };
+    crate::scheduler_runtime::validate_scheduled_wake(&wake, "hub", EXPIRES_AT).expect("wake");
+}
+
+#[test]
+fn a_user_who_opened_an_order_cannot_authorize_it_again() {
+    let kind = EntityTxKind::PrepareCrossJurisdictionSwap;
+    let command = tx(kind, route("intent", false));
+    let mut state = owner(TARGET_USER, TARGET_HUB);
+    super::super::setup::apply_prepare(&mut state, &BTreeMap::new(), &command)
+        .expect("the first permission");
+    for status in ["resting", "cancelled"] {
+        let mut state = owner(TARGET_USER, TARGET_HUB);
+        super::super::route_lifetime::store(&mut state, route(status, true)).expect("store");
+        let before = state.clone();
+        assert_eq!(
+            detail_of(super::super::setup::apply_prepare(
+                &mut state,
+                &BTreeMap::new(),
+                &command
+            )),
+            "CROSS_J_USER_AUTH_ALREADY_OPENED:order-1"
+        );
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
+fn a_clear_that_names_a_wrong_or_repeated_step_costs_only_itself() {
+    let kind = EntityTxKind::MaterializeCrossJurisdictionClear;
+    let command = |binary: &str| {
+        projected(
+            kind,
+            obj(vec![
+                ("orderId", string("order-1")),
+                ("proposerSignerId", string("source-hub-signer")),
+                ("binary", string(binary)),
+                ("proof", obj(vec![])),
+            ]),
+        )
+        .expect("clear")
+    };
+    let views = BTreeMap::from([(SOURCE_USER.to_string(), account_view())]);
+    let mut filled = route("clear_requested", true);
+    let ratio = number(32_768, kind, "RATIO").expect("number");
+    set(&mut filled, "cumulativeFillRatio", ratio).expect("route");
+    for (stored, code, binary) in [
+        (route("clearing", true), "CLEAR_INTENT_MISSING", "0x"),
+        (route("intent", false), "CLEAR_INTENT_MISSING", "0x"),
+        (route("clear_requested", true), "FILL_MISSING", "0x"),
+        (filled.clone(), "BINARY_RATIO_MISMATCH", "0x"),
+        (filled, "BINARY_INVALID", "0xff"),
+    ] {
+        let mut state = owner(SOURCE_HUB, SOURCE_USER);
+        super::super::route_lifetime::store(&mut state, stored).expect("store");
+        let before = state.clone();
+        let detail = detail_of(apply_materialize_clear(
+            &mut state,
+            &views,
+            &command(binary),
+        ));
+        assert!(detail.starts_with(&format!("{code}:order-1")), "{detail}");
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
+fn a_dispute_names_an_order_only_while_the_account_holds_its_pull() {
+    let mut state = owner(SOURCE_HUB, SOURCE_USER);
+    super::super::route_lifetime::store(&mut state, route("target_prepared", true)).expect("store");
+    let mut view = crate::local_financial::test_fixtures::dispute_view();
+    let named = |view: Option<&_>| {
+        validate_cross_jurisdiction_dispute_route(&state, SOURCE_USER, view, "order-1")
+    };
+    let missing = "DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED:order-1";
+    assert_eq!(detail_of(named(None)), missing);
+    view.pull_ids = vec!["target-pull".into()];
+    assert_eq!(detail_of(named(Some(&view))), missing);
+    view.pull_ids = vec!["source-pull".into()];
+    named(Some(&view)).expect("the Pull is in the signed proof");
 }

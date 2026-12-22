@@ -1022,14 +1022,6 @@ const applyOrderbookAccountTxs = async (
   for (const { accountId, tx } of result.accountTxs) {
     const visible = state.accounts.get(accountId);
     if (tx.type === 'swap_resolve') {
-      const offer = visible?.state.swapOffers?.get(tx.data.offerId);
-      if (offer?.crossJurisdiction) {
-        entityLog.warn('crossj.block_plain_swap_resolve', {
-          offer: shortOrder(tx.data.offerId, 8),
-          account: shortId(accountId, 8),
-        });
-        continue;
-      }
       if (
         !visible?.state.swapOffers?.has(tx.data.offerId) &&
         !accountOutputVerifiedOffers.has(swapKey(accountId, tx.data.offerId))
@@ -1600,7 +1592,6 @@ const applyPostEntityTxPhases = async (
   let resumeSamePairIds: readonly string[] = [];
   if (context.allSwapOffersCancelled.length > 0) {
     resumeSamePairIds = applyCommittedSwapCancelsToOrderbook(
-      context.env,
       currentEntityState,
       context.allSwapOffersCancelled,
       context.storageChanges,

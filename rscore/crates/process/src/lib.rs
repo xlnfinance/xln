@@ -143,15 +143,14 @@ pub fn encode_resident_entity_round(
 // without manufacturing an Entity round.
 // 41: both certified authorities carry the second retired board and its own expiry.
 // Entity snapshots include outstanding self-continuation counts.
-// 42: a J claim carries no witness and waits in one Account tree by J height, which
-// replaces the Patricia nodes and accumulators of versions 25, 26, 29 and 30.
-pub const PROCESS_ABI_VERSION: u64 = 42;
+// 43: seed offers contain only same-chain fields. Cross-chain orders use Pulls.
+pub const PROCESS_ABI_VERSION: u64 = 43;
 pub const PROCESS_PROFILE: &str = "payment-v1";
 pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
     xln_rscore_abi::ProtocolBinding {
         protocol_version: 2,
         storage_schema_version: 1,
-        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=42:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=43:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
         // wire=36: Entity snapshots carry the exact bounded command nonce
         // fence, so process restart preserves retry/equivocation semantics.
         // wire=35: Account input rows carry full peer/local board authority;
@@ -224,9 +223,9 @@ pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
         // reject a binary built for the older shapes at Hello, so it moves
         // with every request/reply shape change.
         protocol_fingerprint: [
-            0xc7, 0x74, 0x44, 0x4a, 0x03, 0xdf, 0x37, 0x74, 0x01, 0x12, 0xd0, 0xf2, 0xd3, 0x62,
-            0xf4, 0x9f, 0x9e, 0x12, 0xcb, 0x56, 0x2e, 0xe0, 0x33, 0xdb, 0xdb, 0x67, 0x5f, 0x97,
-            0xb0, 0x7a, 0xb3, 0x4c,
+            0x5f, 0x4a, 0x36, 0xbd, 0x2b, 0x5c, 0x11, 0xd2, 0xf3, 0x40, 0x42, 0xe8, 0xcb, 0xcb,
+            0x9d, 0xc7, 0x7f, 0x96, 0xf7, 0x2c, 0x7b, 0xaf, 0xa0, 0x30, 0x75, 0x51, 0x22, 0xc2,
+            0x5a, 0xd0, 0x88, 0xf3,
         ],
     };
 

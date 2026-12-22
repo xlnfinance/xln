@@ -40,7 +40,7 @@ export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
   swap_offer: [
     'offerId', 'giveTokenId', 'giveTokenDecimals', 'giveAmount',
     'wantTokenId', 'wantTokenDecimals', 'wantAmount', 'maxFee',
-    'minNetReceive', 'priceTicks', 'timeInForce', 'crossJurisdiction',
+    'minNetReceive', 'priceTicks', 'timeInForce',
   ],
   swap_cancel_request: ['offerId'],
   swap_resolve: [

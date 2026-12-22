@@ -31,7 +31,6 @@ import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
 
 
 
-import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
 
 
 
@@ -57,7 +56,16 @@ import { generateProposalId } from '../../../entity/tx/processing/proposals';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
 
-import { getCrossJurisdictionBookAdmissionError } from '../../../extensions/cross-j/orderbook';
+import {
+  buildCrossJurisdictionMarketOffer,
+  crossJurisdictionRouteOffer,
+  getCrossJurisdictionBookAdmissionError,
+} from '../../../extensions/cross-j/orderbook';
+import {
+  crossJurisdictionOrderTermsError,
+  deriveCanonicalCrossJurisdictionBookOwner,
+} from '../../../extensions/cross-j/market';
+import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
 
 import {
   buildCrossJurisdictionPullBinding,
@@ -104,7 +112,7 @@ import {
   resolveObserverCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
 
-import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap';
+import { SWAP_LOT_SCALE } from '../../../books/swap';
 
 import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import {
@@ -1940,7 +1948,13 @@ describe('audit fail-fast regressions', () => {
     expect(swapOffersCreated).toHaveLength(1);
   });
 
-  test('cross-j same-token swap_offer quantizes by jurisdiction market side', async () => {
+  /** The row a committed cross-chain order gets in its book. */
+  const bookedCrossOrder = (route: CrossJurisdictionSwapRoute) => buildCrossJurisdictionMarketOffer(
+    normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
+    route.bookOwnerEntityId ?? deriveCanonicalCrossJurisdictionBookOwner(route),
+  );
+
+  test('a cross-j same-token order is priced by its jurisdiction market side', async () => {
     const sourceUser = `0x${'33'.repeat(32)}`;
     const sourceHub = `0x${'43'.repeat(32)}`;
     const targetHub = `0x${'44'.repeat(32)}`;
@@ -1991,48 +2005,14 @@ describe('audit fail-fast regressions', () => {
       updatedAt: 1_000,
       expiresAt: 60_000,
     } satisfies CrossJurisdictionSwapRoute;
-    const admittedRoute = route;
-    const account = makeProposalAccount([], sourceUser, sourceHub);
-    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
-      [
-        sourcePull.pullId,
-        {
-          ...sourcePull,
-          crossJurisdiction: buildCrossJurisdictionPullBinding(admittedRoute, 'source'),
-        },
-      ],
-    ]);
 
-    const draft = beginAccountStateDraft(account).draft;
-    const result = await handleSwapOffer(
-      draft,
-      {
-        type: 'swap_offer',
-        data: {
-          offerId: route.orderId,
-          giveTokenId: 1,
-          ...getStaticSwapTokenDimensions(1, 1),
-          giveAmount: route.source.amount,
-          wantTokenId: 1,
-          wantAmount: route.target.amount,
-          maxFee: 0n,
-          minNetReceive: route.target.amount,
-          priceTicks: 20_000n,
-          crossJurisdiction: admittedRoute,
-        },
-      },
-      true,
-      1,
-    );
-
-    expect(result.ok).toBe(true);
-    const offer = draft.state.swapOffers.get(route.orderId);
-    expect(offer?.giveAmount).toBe(route.source.amount);
-    expect(offer?.wantAmount).toBe(route.target.amount);
-    expect(offer?.priceTicks).toBe(20_000n);
+    expect(crossJurisdictionOrderTermsError(route)).toBeNull();
+    expect(bookedCrossOrder(route)).toMatchObject({
+      side: 0, baseAmount: route.target.amount, quoteAmount: route.source.amount, priceTicks: 20_000n,
+    });
   });
 
-  test('market maker cross amount fitting round-trips through account swap_offer for both market sides', async () => {
+  test('market maker cross amount fitting round-trips through the book for both market sides', async () => {
     const cases = [
       {
         label: 'source-base',
@@ -2105,55 +2085,11 @@ describe('audit fail-fast regressions', () => {
         status: 'resting' as const,
         updatedAt: 1_001,
       });
-      const account = makeProposalAccount([], sourceMm, sourceHub);
-      account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
-        [
-          route.sourcePull!.pullId,
-          {
-            pullId: route.sourcePull!.pullId,
-            tokenId: route.sourcePull!.tokenId,
-            amount: route.sourcePull!.signedAmount,
-            claimedRatio: 0,
-            deadline: route.sourcePull!.deadline,
-            fullHash: route.sourcePull!.fullHash,
-            partialRoot: route.sourcePull!.partialRoot,
-            crossJurisdiction: buildCrossJurisdictionPullBinding(restingRoute, 'source'),
-            createdHeight: 1,
-            createdTimestamp: 1_000,
-          },
-        ],
-      ]);
-
-      const draft = beginAccountStateDraft(account).draft;
-      const result = await handleSwapOffer(
-        draft,
-        {
-          type: 'swap_offer',
-          data: {
-            offerId: restingRoute.orderId,
-            giveTokenId: restingRoute.source.tokenId,
-            ...getStaticSwapTokenDimensions(
-              restingRoute.source.tokenId,
-              restingRoute.target.tokenId,
-            ),
-            giveAmount: restingRoute.source.amount,
-            wantTokenId: restingRoute.target.tokenId,
-            wantAmount: restingRoute.target.amount,
-            maxFee: 0n,
-            minNetReceive: restingRoute.target.amount,
-            crossJurisdiction: restingRoute,
-          },
-        },
-        true,
-        1,
-      );
-
-      expect(result.ok ? undefined : result.rejection.message).toBeUndefined();
-      expect(result.ok).toBe(true);
-      const offer = draft.state.swapOffers.get(restingRoute.orderId);
-      expect(offer?.giveAmount).toBe(amounts.sourceAmount);
-      expect(offer?.wantAmount).toBe(amounts.targetAmount);
-      expect(offer?.priceTicks).toBe(amounts.priceTicks);
+      expect(crossJurisdictionOrderTermsError(restingRoute)).toBeNull();
+      const booked = bookedCrossOrder(restingRoute);
+      expect(booked?.offer.giveAmount).toBe(amounts.sourceAmount);
+      expect(booked?.offer.wantAmount).toBe(amounts.targetAmount);
+      expect(booked?.priceTicks).toBe(amounts.priceTicks);
     }
   });
 

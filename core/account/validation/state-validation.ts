@@ -40,15 +40,15 @@ const LENDING_INTENTS = new Set([
 
 const validateSwapOffers = (value: unknown, context: string): void => {
   const offers = validateAccountStateCollection(value, context);
-  if (offers.size > LIMITS.MAX_ACCOUNT_SWAP_OFFERS) {
+  if (offers.size > LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
     throw new FinancialDataCorruptionError(`${context} offer limit exceeded`);
   }
   for (const [offerId, value] of offers) {
     const offer = validateObject(value, `${context}.${String(offerId)}`);
     requireExactBoundaryKeys(
       offer,
-      HASHABLE_SWAP_OFFER_FIELDS.filter(field => field !== 'timeInForce' && field !== 'crossJurisdiction'),
-      ['timeInForce', 'crossJurisdiction'],
+      HASHABLE_SWAP_OFFER_FIELDS.filter(field => field !== 'timeInForce'),
+      ['timeInForce'],
       `${context}.fields`,
     );
     if (validateString(offer['offerId'], `${context}.offerId`) !== offerId) {

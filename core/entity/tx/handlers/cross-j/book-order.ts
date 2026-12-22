@@ -1,8 +1,7 @@
 import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 import { assertCrossJurisdictionRouteTokensKnown, canonicalPeerCrossJurisdictionRoute } from './peer-route';
 
-import { normalizeEntityRef , findAccountKey } from '../../account-key';
-import { getTokenInfo } from '../../../../account/utils';
+import { normalizeEntityRef } from '../../account-key';
 import {
   deterministicEntityTimestamp,
 } from '../../../../books/swap/cross-j/orderbook';
@@ -19,7 +18,7 @@ import {
   crossJurisdictionBookAdmissionKey,
   crossJurisdictionBookAdmissionKeyFor,
   crossJurisdictionBookOwnerRef,
-  getCrossJurisdictionRouteRemainingAmounts,
+  crossJurisdictionRouteOffer,
   markCrossJurisdictionBookAdmissionClosed,
   openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
@@ -44,7 +43,6 @@ import {
   isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import type { SwapOfferEvent } from '../account/orderbook/offers';
 import { normalizeSwapOfferForOrderbook } from '../../../../books/swap/swap-execution';
 import type { ApplyEntityTxOptions } from '../../apply';
 import {
@@ -66,68 +64,14 @@ const isSameCommittedBookProgress = (
     && executed.target === data.cumulativeExecutionTargetAmount;
 };
 
-const buildCommittedCrossJurisdictionOfferEvent = (
-  state: EntityState,
-  route: ReturnType<typeof withCanonicalCrossJurisdictionRouteHash>,
-): SwapOfferEvent => {
-  const accountId = findAccountKey(state, route.source.entityId);
-  const account = accountId ? state.accounts.get(accountId) : undefined;
-  const offer = account?.state.swapOffers?.get(route.orderId);
-  const remaining = getCrossJurisdictionRouteRemainingAmounts(route);
-  if (!accountId || !account || !offer?.crossJurisdiction) {
-    // The canonical cross-j book owner may be the target-side hub. In that
-    // case the source offer is committed on the sibling source hub, but this
-    // book owner still has both committed pull receipts and can safely expose
-    // the order to matching.
-    return {
-      offerId: route.orderId,
-      accountId: normalizeEntityRef(route.source.entityId),
-      makerIsLeft: true,
-      fromEntity: normalizeEntityRef(route.source.entityId),
-      toEntity: normalizeEntityRef(route.source.counterpartyEntityId),
-      createdHeight: 0,
-      giveTokenId: Number(route.source.tokenId),
-      giveTokenDecimals: getTokenInfo(Number(route.source.tokenId)).decimals,
-      giveAmount: remaining.sourceRemaining,
-      wantTokenId: Number(route.target.tokenId),
-      wantTokenDecimals: getTokenInfo(Number(route.target.tokenId)).decimals,
-      wantAmount: remaining.targetRemaining,
-      maxFee: 0n,
-      minNetReceive: remaining.targetRemaining,
-      ...(route.priceTicks !== undefined ? { priceTicks: BigInt(route.priceTicks) } : {}),
-      crossJurisdiction: cloneCrossJurisdictionRoute(route),
-    };
-  }
-  return {
-    offerId: route.orderId,
-    accountId,
-    makerIsLeft: offer.makerIsLeft,
-    fromEntity: account.state.leftEntity,
-    toEntity: account.state.rightEntity,
-    createdHeight: offer.createdHeight,
-    giveTokenId: offer.giveTokenId,
-    giveTokenDecimals: offer.giveTokenDecimals,
-    giveAmount: remaining.sourceRemaining,
-    wantTokenId: offer.wantTokenId,
-    wantTokenDecimals: offer.wantTokenDecimals,
-    wantAmount: remaining.targetRemaining,
-    maxFee: 0n,
-    minNetReceive: remaining.targetRemaining,
-    priceTicks: offer.priceTicks,
-    ...(offer.timeInForce !== undefined ? { timeInForce: offer.timeInForce } : {}),
-    crossJurisdiction: cloneCrossJurisdictionRoute(route),
-  };
-};
-
 const updateBookOrderForProgress = (
   state: EntityState,
   route: ReturnType<typeof withCanonicalCrossJurisdictionRouteHash>,
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
   if (route.status === 'partially_filled') {
-    const offer = buildCommittedCrossJurisdictionOfferEvent(state, route);
     const market = buildCrossJurisdictionMarketOffer(
-      normalizeSwapOfferForOrderbook(offer, offer.accountId || route.source.entityId),
+      normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
       state.entityId,
     );
     if (!market) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_MARKET_INVALID", `CROSS_J_BOOK_PROGRESS_MARKET_INVALID: order=${route.orderId}`);
@@ -206,9 +150,8 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   // What this Entity already knows of the order stays: the message can only repeat it.
   if (!stored) storeCrossJurisdictionRoute(newState, cloneCrossJurisdictionRoute(route));
   const admission = openCrossJurisdictionBookAdmission(newState, route, now);
-  const offerEvent = buildCommittedCrossJurisdictionOfferEvent(newState, admission.route);
   addMessage(newState, `🌉 Cross-j book admit ${route.orderId}${entityTx.data.reason ? `: ${entityTx.data.reason}` : ''}`);
-  return { newState, outputs: [], swapOffersCreated: [offerEvent] };
+  return { newState, outputs: [], swapOffersCreated: [crossJurisdictionRouteOffer(admission.route)] };
 };
 
 /**

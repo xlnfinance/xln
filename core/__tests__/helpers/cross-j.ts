@@ -16,6 +16,8 @@ import type { ConsensusConfig, EntityReplica, EntityState, JurisdictionConfig } 
 import type { RuntimeReplica } from '../../runtime/types';
 import type { DisputeFinalizationEvidence, JurisdictionEvent } from '../../types/jurisdiction-events';
 import { createDefaultDelta } from '../../account/state/delta';
+import type { CrossJurisdictionPullLeg, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import { buildCrossJurisdictionPullBinding } from '../../extensions/cross-j';
 import { hexlify } from 'ethers';
 import { computeEntityAccountValueHash } from '../../entity/consensus/state-root';
 import {
@@ -27,7 +29,6 @@ import { PersistentEntityCollectionMap } from '../../entity/state/persistent-col
 import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { initCrontab } from '../../entity/scheduler';
 import { ladderHashForPull, revealWitness } from '../../protocol/htlc/registry-slot';
-import type { CrossJurisdictionPullLeg } from '../../types/cross-jurisdiction';
 
 export const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 export const entity = (byte: string): string => `0x${byte.repeat(32)}`;
@@ -184,6 +185,28 @@ export const putTestAccountPull = (
   const pulls = account.state.pulls ?? PersistentAccountStateMap.empty<string, PullCommitment>('pulls');
   if (!(pulls instanceof PersistentAccountStateMap)) throw new Error('TEST_ACCOUNT_PULLS_NOT_PERSISTENT');
   account.state.pulls = pulls.updated(pullId, pull);
+};
+
+/** Commit one leg of a prepared cross-chain order: its live Pull is all an Account keeps of the order. */
+export const putTestCrossPull = (
+  account: AccountReplica,
+  route: CrossJurisdictionSwapRoute,
+  leg: 'source' | 'target' = 'source',
+): void => {
+  const pull = leg === 'source' ? route.sourcePull : route.targetPull;
+  if (!pull) throw new Error(`TEST_CROSS_PULL_MISSING:${leg}:${route.orderId}`);
+  putTestAccountPull(account, pull.pullId, {
+    pullId: pull.pullId,
+    tokenId: pull.tokenId,
+    amount: pull.signedAmount,
+    claimedRatio: 0,
+    fullHash: pull.fullHash,
+    partialRoot: pull.partialRoot,
+    deadline: pull.deadline,
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
+    createdHeight: 0,
+    createdTimestamp: route.createdAt,
+  });
 };
 
 export const putTestAccountSwapOffer = (account: AccountReplica, offer: SwapOffer): void => {

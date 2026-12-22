@@ -196,29 +196,24 @@ const buildProofPayments = (account: Pick<AccountReplica, 'state'>, deltaIndex: 
   });
 
 const buildProofSwaps = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimeSwap[] =>
-  sortTransformerEntries(account.state.swapOffers.entries()).flatMap(([offerId, offer]) => {
-    if (offer.crossJurisdiction) return [];
-    return [
-      {
-        flags:
-          (offer.makerIsLeft ? 1 : 0) |
-          (offer.timeInForce === 2 ? 2 : 0) |
-          (deriveSide(offer.giveTokenId, offer.wantTokenId) === 1 ? 4 : 0),
-        addDeltaIndex: requireProofDeltaIndex(
-          deltaIndex,
-          offer.giveTokenId,
-          `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
-        ),
-        addAmount: offer.giveAmount,
-        subDeltaIndex: requireProofDeltaIndex(
-          deltaIndex,
-          offer.wantTokenId,
-          `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
-        ),
-        subAmount: offer.wantAmount,
-      },
-    ];
-  });
+  sortTransformerEntries(account.state.swapOffers.entries()).map(([offerId, offer]) => ({
+    flags:
+      (offer.makerIsLeft ? 1 : 0) |
+      (offer.timeInForce === 2 ? 2 : 0) |
+      (deriveSide(offer.giveTokenId, offer.wantTokenId) === 1 ? 4 : 0),
+    addDeltaIndex: requireProofDeltaIndex(
+      deltaIndex,
+      offer.giveTokenId,
+      `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
+    ),
+    addAmount: offer.giveAmount,
+    subDeltaIndex: requireProofDeltaIndex(
+      deltaIndex,
+      offer.wantTokenId,
+      `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
+    ),
+    subAmount: offer.wantAmount,
+  }));
 
 const buildProofPulls = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimePull[] =>
   sortTransformerEntries((account.state.pulls ?? new Map()).entries()).map(([pullId, pull]) => ({
@@ -487,7 +482,6 @@ export const summarizeCanonicalProofFootprint = (state: AccountState): Canonical
   let swapLeft = 0n;
   let swapRight = 0n;
   for (const [offerId, offer] of state.swapOffers) {
-    if (offer.crossJurisdiction) continue;
     if (!state.deltas.has(offer.giveTokenId) || !state.deltas.has(offer.wantTokenId)) {
       throw new Error(`PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`);
     }

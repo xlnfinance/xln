@@ -17,7 +17,6 @@ import {
 } from '../../../core/extensions/cross-j';
 import { crossJRouteEnd, parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
 import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
-import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import {
   addr,
@@ -28,7 +27,6 @@ import {
   makeJurisdiction,
   makeState,
   putTestAccountPull,
-  putTestAccountSwapOffer,
 } from '../../../core/__tests__/helpers/cross-j';
 import type { EntityCandidateEffect, EntityReplica, EntityState } from '../../../core/entity/types';
 import type { EntityTx } from '../../../core/types/entity-tx';
@@ -229,25 +227,6 @@ const addPull = (value: EntityState, peer: string, route: CrossJurisdictionSwapR
   });
 };
 
-const addSourceOffer = (value: EntityState, route: CrossJurisdictionSwapRoute) => {
-  const account = getTestAccountForWrite(value, SOURCE_USER);
-  putTestAccountSwapOffer(account, {
-    offerId: route.orderId,
-    ...getStaticSwapTokenDimensions(1, 1),
-    giveTokenId: 1,
-    giveAmount: 1_000n,
-    wantTokenId: 1,
-    wantAmount: 900n,
-    maxFee: 0n,
-    minNetReceive: 900n,
-    priceTicks: 900n,
-    timeInForce: 0,
-    makerIsLeft: account.state.leftEntity === SOURCE_USER,
-    createdHeight: 0,
-    crossJurisdiction: cloneCrossJurisdictionRoute(route),
-  });
-};
-
 export const executeCrossJEntityKindsGroupD = async () => {
   const route = filledRoute();
   const cases = [];
@@ -284,7 +263,7 @@ export const executeCrossJEntityKindsGroupD = async () => {
   removed.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
     [`${SOURCE_USER}:${remoteBookRoute.orderId}`, admission(remoteBookRoute)],
   ]));
-  addSourceOffer(removed, remoteBookRoute);
+  addPull(removed, SOURCE_USER, remoteBookRoute, 'source');
   cases.push(await runCase(
     'crossJurisdictionBookOrderRemoved',
     removed,
@@ -350,7 +329,6 @@ export const executeCrossJEntityKindsGroupD = async () => {
   const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
   const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, resting);
   addPull(sweepState, SOURCE_USER, resting, 'source');
-  addSourceOffer(sweepState, resting);
   const { source } = parseCrossJDeadlines(resting);
   sweepState.timestamp = unixSToUnixMs(toUnixS(source + 1));
   cases.push(await runCase(

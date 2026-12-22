@@ -21,6 +21,7 @@ import {
 } from '../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionBookOwnerRef } from '../../../../../books/swap/cross-j/orderbook';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../../j-events-htlc/cross-j-outputs';
+import { liveSourceOrderRoute } from '../../../j-events-htlc/cross-jurisdiction-helpers';
 import {
   queueUniqueSwapResolveForEntityState,
   type AccountTxTarget,
@@ -54,9 +55,8 @@ export function routeRemoteCrossJurisdictionBookCancels(
   const currentEntityId = normalizeEntityRef(sourceHubState.entityId);
 
   for (const cancel of cancels) {
-    const offer = sourceHubState.accounts.get(cancel.accountId)?.state.swapOffers.get(cancel.offerId);
-    const route = sourceHubState.crossJurisdictionSwaps?.get(cancel.offerId);
-    if (!offer?.crossJurisdiction || !route) {
+    const route = liveSourceOrderRoute(sourceHubState, cancel.accountId, cancel.offerId);
+    if (!route) {
       localBookCancels.push(cancel);
       continue;
     }
@@ -106,9 +106,9 @@ export function processOrderbookCancels(
   if (!ext) throw haltRuntimeFailure("ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL", 'ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL');
 
   for (const { offerId, accountId } of cancels) {
-    const account = hubState.accounts.get(accountId);
-    const offer = account?.state.swapOffers.get(offerId);
-    if (!offer) continue;
+    const offer = hubState.accounts.get(accountId)?.state.swapOffers.get(offerId);
+    const route = offer ? undefined : liveSourceOrderRoute(hubState, accountId, offerId);
+    if (!offer && !route) continue;
 
     const namespacedOrderId = swapKey(accountId, offerId);
     let orderbookCancelled = false;
@@ -144,25 +144,25 @@ export function processOrderbookCancels(
       orderbookCancelled = true;
     }
 
-    if (offer.crossJurisdiction) {
+    if (route) {
       const admission = hubState.crossJurisdictionBookAdmissions?.get(
         crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
       );
       // A late opening never enters this Hub's book; its scheduled sweep clears the order.
-      if (!admission && crossJurisdictionBookOwnerRef(offer.crossJurisdiction) === normalizeEntityRef(hubState.entityId)) {
+      if (!admission && crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(hubState.entityId)) {
         continue;
       }
       crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(
         accountId,
         offerId,
         namespacedOrderId,
-        admission?.route ?? offer.crossJurisdiction,
+        admission?.route ?? route,
       ));
       orderbookLog.debug('crossj.cancel_queued', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;
     }
 
-    if (queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, buildSwapCancellation(offer, 'cancel_request'))) {
+    if (offer && queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, buildSwapCancellation(offer, 'cancel_request'))) {
       if (!orderbookCancelled) {
         orderbookLog.debug('resolve.queued_cancel_missing_book_order', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       } else {

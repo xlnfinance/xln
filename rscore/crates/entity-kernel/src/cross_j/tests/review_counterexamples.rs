@@ -208,38 +208,15 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
     assert!(opened(&two, &room, &[]).is_empty());
 }
 
-fn offer_of(
-    hub: &str,
-    user: &str,
-    cross_jurisdiction: Option<CanonicalValue>,
-) -> xln_rscore_engine::SwapOfferSnapshot {
-    xln_rscore_engine::SwapOfferSnapshot {
-        offer_id: "order-1".into(),
-        left_entity: hub.into(),
-        right_entity: user.into(),
-        give_token_id: 1,
-        give_token_decimals: 6,
-        give_amount: 100.into(),
-        want_token_id: 2,
-        want_token_decimals: 6,
-        want_amount: 200.into(),
-        max_fee: 0.into(),
-        min_net_receive: 1.into(),
-        price_ticks: 20_000.into(),
-        time_in_force: None,
-        maker_is_left: false,
-        created_height: 1,
-        cross_jurisdiction,
-    }
-}
-
 #[test]
 fn a_disputed_account_leaves_no_open_admission_behind() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
-    let mut resting = resting_route();
-    set(&mut resting, "bookOwnerEntityId", string(&hub)).unwrap();
+    let mut opened = route("resting", false);
+    set(&mut opened, "bookOwnerEntityId", string(&hub)).unwrap();
+    let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
     let mut state = EntityStateSlice::empty(&hub, 1_000);
+    stored(&mut state, resting.clone());
     let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
     collection(&mut state.cross_jurisdiction_book_admissions)
         .insert(
@@ -248,7 +225,8 @@ fn a_disputed_account_leaves_no_open_admission_behind() {
         )
         .unwrap();
     let mut view = dispute_view();
-    view.swap_offers = vec![offer_of(&hub, &user, Some(resting))];
+    let route_hash = text(&resting, "routeHash").unwrap().to_string();
+    view.source_orders = vec![("order-1".into(), route_hash)];
     crate::local_financial::remove_resting_orders(
         &mut state,
         &user,
@@ -270,51 +248,77 @@ fn a_disputed_account_leaves_no_open_admission_behind() {
 fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not() {
     let hub = format!("0x{}", "f1".repeat(32));
     let user = format!("0x{}", "f2".repeat(32));
-    let mut resting = route("resting", true);
-    set(&mut resting, "bookOwnerEntityId", string(&hub)).unwrap();
-    let committed = |cross_jurisdiction: Option<CanonicalValue>,
-                     tx: AccountTx,
-                     output: xln_rscore_engine::AccountOutput| {
-        let mut state = EntityStateSlice::empty(&hub, 1_000);
-        stored(&mut state, resting.clone());
-        state.known_accounts.insert(user.clone());
-        let offer = offer_of(&hub, &user, cross_jurisdiction);
-        state.orderbook = Some(crate::OrderbookState::empty(10_000));
-        let mut view = account_view();
-        view.swap_offers.insert("order-1".into(), offer);
-        let transition = crate::CommittedAccountTransition {
-            tx,
-            outputs: vec![output],
+    let mut opened = route("resting", false);
+    set(&mut opened, "bookOwnerEntityId", string(&hub)).unwrap();
+    let resting = prepared_route(&opened, "runtime-seed", 1).unwrap();
+    let committed =
+        |is_cross_chain: bool, tx: AccountTx, output: xln_rscore_engine::AccountOutput| {
+            let mut state = EntityStateSlice::empty(&hub, 1_000);
+            stored(&mut state, resting.clone());
+            state.known_accounts.insert(user.clone());
+            let offer = xln_rscore_engine::SwapOfferSnapshot {
+                offer_id: "order-1".into(),
+                left_entity: hub.clone(),
+                right_entity: user.clone(),
+                give_token_id: 1,
+                give_token_decimals: 6,
+                give_amount: 100.into(),
+                want_token_id: 2,
+                want_token_decimals: 6,
+                want_amount: 200.into(),
+                max_fee: 0.into(),
+                min_net_receive: 1.into(),
+                price_ticks: 20_000.into(),
+                time_in_force: None,
+                maker_is_left: false,
+                created_height: 1,
+            };
+            state.orderbook = Some(crate::OrderbookState::empty(10_000));
+            let mut view = account_view();
+            if is_cross_chain {
+                let binding = obj(vec![
+                    ("orderId", string("order-1")),
+                    ("routeHash", field(&resting, "routeHash").unwrap().clone()),
+                    ("leg", string("source")),
+                ]);
+                let pull = obj(vec![("crossJurisdiction", binding)]);
+                view.pulls.insert("source-pull".into(), pull);
+            } else {
+                view.swap_offers.insert("order-1".into(), offer);
+            }
+            let transition = crate::CommittedAccountTransition {
+                tx,
+                outputs: vec![output],
+            };
+            let commit = crate::OrderedAccountCommit {
+                account_id: user.clone(),
+                domain: dispute_view().domain,
+                scope: crate::JurisdictionScope::Same,
+                committed_via_new_frame: true,
+                frame_state_hash: format!("0x{}", "44".repeat(32)),
+                frame_height: 2,
+                frame_timestamp: 1_000,
+                inbound_position: 0,
+                transitions: vec![transition],
+            };
+            crate::kernel::apply_entity_transitions(
+                state,
+                Default::default(),
+                vec![commit],
+                &Default::default(),
+                Vec::new(),
+                &BTreeMap::from([(user.clone(), view)]),
+                None,
+                None,
+                None,
+                &crate::DeterministicContext::hlt_default(),
+            )
+            .unwrap()
+            .orderbook_deltas
         };
-        let commit = crate::OrderedAccountCommit {
-            account_id: user.clone(),
-            domain: dispute_view().domain,
-            scope: crate::JurisdictionScope::Same,
-            committed_via_new_frame: true,
-            frame_state_hash: format!("0x{}", "44".repeat(32)),
-            frame_height: 2,
-            frame_timestamp: 1_000,
-            inbound_position: 0,
-            transitions: vec![transition],
-        };
-        crate::kernel::apply_entity_transitions(
-            state,
-            Default::default(),
-            vec![commit],
-            &Default::default(),
-            Vec::new(),
-            &BTreeMap::from([(user.clone(), view)]),
-            None,
-            None,
-            None,
-            &crate::DeterministicContext::hlt_default(),
-        )
-        .unwrap()
-        .orderbook_deltas
-    };
-    let cancel = |cross_jurisdiction| {
+    let cancel = |is_cross_chain| {
         committed(
-            cross_jurisdiction,
+            is_cross_chain,
             AccountTx::SwapCancelRequest {
                 offer_id: "order-1".into(),
             },
@@ -324,9 +328,9 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
         )
     };
     use crate::swapbook::SameJOutputDelta;
-    assert!(cancel(Some(resting.clone())).is_empty());
+    assert!(cancel(true).is_empty());
     assert!(matches!(
-        cancel(None).as_slice(),
+        cancel(false).as_slice(),
         [SameJOutputDelta::CancelRequest { offer_id, .. }] if offer_id == "order-1"
     ));
     // The committed resolve then frees the same-chain row beside the waiting order.
@@ -346,7 +350,7 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
         maker_is_left: false,
     };
     assert!(matches!(
-        committed(None, resolve, removed).as_slice(),
+        committed(false, resolve, removed).as_slice(),
         [SameJOutputDelta::Remove { offer_id, .. }] if offer_id == "order-1"
     ));
 }

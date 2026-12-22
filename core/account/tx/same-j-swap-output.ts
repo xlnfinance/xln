@@ -17,9 +17,6 @@ const requireSameJurisdictionOffer = (
 ): SwapOffer => {
   const offer = account.state.swapOffers.get(offerId);
   if (!offer) throw new Error(`SAME_J_SWAP_OUTPUT_OFFER_MISSING:${offerId}`);
-  if (offer.crossJurisdiction) {
-    throw new Error(`SAME_J_SWAP_OUTPUT_CROSS_J_OFFER:${offerId}`);
-  }
   return offer;
 };
 
@@ -65,7 +62,7 @@ export const collectSameJurisdictionSwapOutputs = (
   tx: AccountTx,
 ): readonly SameJurisdictionSwapOutput[] => {
   if (tx.type === 'swap_offer') {
-    return tx.data.crossJurisdiction ? [] : [upsertOutput(account, tx.data.offerId)];
+    return [upsertOutput(account, tx.data.offerId)];
   }
   if (tx.type === 'swap_resolve') {
     return account.state.swapOffers.has(tx.data.offerId)
@@ -73,11 +70,10 @@ export const collectSameJurisdictionSwapOutputs = (
       : [{ kind: 'swapOfferRemove', offerId: tx.data.offerId }];
   }
   if (tx.type === 'swap_cancel_request') {
-    const offer = account.state.swapOffers.get(tx.data.offerId);
-    if (!offer) throw new Error(`SAME_J_SWAP_OUTPUT_OFFER_MISSING:${tx.data.offerId}`);
-    return offer.crossJurisdiction
-      ? []
-      : [{ kind: 'swapCancelRequest', offerId: tx.data.offerId }];
+    // The id names a same-chain offer or a live source Pull. Only the first is this output's.
+    return account.state.swapOffers.has(tx.data.offerId)
+      ? [{ kind: 'swapCancelRequest', offerId: tx.data.offerId }]
+      : [];
   }
   return [];
 };

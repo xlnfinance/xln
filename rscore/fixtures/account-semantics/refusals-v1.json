@@ -267,6 +267,758 @@
         "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
         "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
       },
+      "name": "swap-offer-refusals",
+      "steps": [
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Invalid offerId: expected 1-256 characters of [A-Za-z0-9._-]",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "a:b",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Invalid token decimals: give=256 want=6",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 256,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Invalid giveAmount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Invalid wantAmount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "SWAP_NET_AUTH_INITIAL_TERMS_INVALID",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "SWAP_NET_AUTH_MAX_FEE_INVALID",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "-1"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "SWAP_NET_AUTH_INITIAL_TERMS_INVALID",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "SWAP_NET_AUTH_MIN_RECEIVE_INVALID",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "201"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "SWAP_NET_AUTH_SUM_EXCEEDS_WANT",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Cannot swap same token: 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 1
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Order too small for lot size (1000000000000 base units)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 18,
+              "giveTokenId": 2,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Insufficient capacity: need 115792089237316195423570985008687907853269984665640564039457584007913129639935, available 500",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Invalid explicit priceTicks: 0",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "priceTicks": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Price mismatch after deterministic quantization: expected 10000, got 9000 (drift 1000 > step 1)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "priceTicks": {
+                "__xlnType": "BigInt",
+                "value": "9000"
+              },
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Insufficient capacity: need 501, available 500",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "501"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "501"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "501"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
+          "byLeft": true,
+          "refused": "Insufficient receive capacity for wantToken 3: need 200, available 0",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xe729f0da5677cf650021e4c406b8cb4d400e3569f78a80a69b844e2c80f41754",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "300"
+              },
+              "tokenId": 3
+            },
+            "type": "set_credit_limit"
+          }
+        },
+        {
+          "accountStateRoot": "0x2737e91827b3b7095b5595c23581d2c59ad429e4f45990b6517e46bde801ae8e",
+          "byLeft": false,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "300"
+              },
+              "tokenId": 3
+            },
+            "type": "set_credit_limit"
+          }
+        },
+        {
+          "accountStateRoot": "0xe87c2264dad5404751ddd51e06fe12f1a9ad1200d7de544c199aa7ce5721c091",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xe87c2264dad5404751ddd51e06fe12f1a9ad1200d7de544c199aa7ce5721c091",
+          "byLeft": true,
+          "refused": "Offer first already exists",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "first",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0xe87c2264dad5404751ddd51e06fe12f1a9ad1200d7de544c199aa7ce5721c091",
+          "byLeft": true,
+          "refused": "Insufficient receive capacity for wantToken 3: need 101, available 100",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "101"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "101"
+              },
+              "offerId": "second",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "101"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0x1dab50ebed79715fc088dec779d23857e782dbbe38fe8a527035d478d9aecf13",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "100"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "100"
+              },
+              "offerId": "second",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "100"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0x1dab50ebed79715fc088dec779d23857e782dbbe38fe8a527035d478d9aecf13",
+          "byLeft": true,
+          "refused": "Insufficient receive capacity for wantToken 3: need 1, available 0",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 1,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "offerId": "third",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 3
+            },
+            "type": "swap_offer"
+          }
+        },
+        {
+          "accountStateRoot": "0x087c0906fb1e710b43408f28f3777e6014c2bb7fd1276b186c0841e8a7b66823",
+          "byLeft": false,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "giveAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "giveTokenDecimals": 6,
+              "giveTokenId": 3,
+              "maxFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "minNetReceive": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "offerId": "peer",
+              "wantAmount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "wantTokenDecimals": 6,
+              "wantTokenId": 1
+            },
+            "type": "swap_offer"
+          }
+        }
+      ]
+    },
+    {
+      "account": {
+        "chainId": 31337,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
       "name": "longest-lock-dev-chain",
       "steps": [
         {

@@ -47,24 +47,19 @@ pub(crate) const fn is_clock_refusable(tx: &AccountTx) -> bool {
 
 /// Pure risk-increasing proposals a peer may refuse under its local USD credit
 /// policy without starting a dispute. Eviction removes `DirectPayment` (via
-/// `failed_direct_payments`), `HtlcLock` (via `failed_htlc_locks`), same-J
+/// `failed_direct_payments`), `HtlcLock` (via `failed_htlc_locks`),
 /// `SwapOffer` (zero pre-commit Entity book state), and `SettleTransition`
 /// `upsert` (pending continuation discarded when transition clears).
 /// Parity target: `isCreditRefusableAccountTx`.
 pub(crate) fn is_credit_refusable(tx: &AccountTx) -> bool {
-    matches!(tx, AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_))
-        || matches!(
-            tx,
-            AccountTx::SwapOffer {
-                cross_jurisdiction: None,
-                ..
-            }
-        )
-        || matches!(
-            tx,
-            AccountTx::SettleTransition { data }
-                if crate::cross_j_route::text(data, "kind") == Some("upsert")
-        )
+    matches!(
+        tx,
+        AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_) | AccountTx::SwapOffer { .. }
+    ) || matches!(
+        tx,
+        AccountTx::SettleTransition { data }
+            if crate::cross_j_route::text(data, "kind") == Some("upsert")
+    )
 }
 
 /// Clock-priced risk-increasing proposals that follow the clock-refusable path
@@ -81,14 +76,7 @@ pub(crate) const fn is_clock_credit_refusable(tx: &AccountTx) -> bool {
 /// receiver's local creditor policy. They are rejected outright instead of
 /// emitting a refusal proof because they cannot be evicted cleanly on rollback.
 pub(crate) fn is_non_evictable_cross_j_credit_tx(tx: &AccountTx) -> bool {
-    matches!(
-        tx,
-        AccountTx::CrossPullLock { .. }
-            | AccountTx::SwapOffer {
-                cross_jurisdiction: Some(_),
-                ..
-            }
-    )
+    matches!(tx, AccountTx::CrossPullLock { .. })
 }
 
 /// Unsolicited incoming proposals gated by the receiver's local creditor risk

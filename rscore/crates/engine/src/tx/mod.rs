@@ -124,7 +124,6 @@ pub enum AccountTx {
         min_net_receive: BigInt,
         time_in_force: Option<u8>,
         price_ticks: Option<BigInt>,
-        cross_jurisdiction: Option<CanonicalValue>,
     },
     /// One fill in the maker's direction, or a cancellation with both amounts zero.
     /// Parity target: `swap_resolve` (core/types/account.ts).
@@ -274,9 +273,7 @@ impl AccountTx {
         match self {
             Self::CrossPullLock { data } => nested(data, "crossJurisdiction"),
             Self::CrossPullClose { data } => nested(data, "proof"),
-            Self::SwapOffer { offer_id, .. } | Self::SwapCancelRequest { offer_id } => {
-                Some(offer_id)
-            }
+            Self::SwapCancelRequest { offer_id } => Some(offer_id),
             _ => None,
         }
     }

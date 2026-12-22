@@ -190,12 +190,9 @@ const decodeRebalancePolicy = (row: readonly unknown[]): AccountTx => {
 };
 
 const decodeSwapOffer = (row: readonly unknown[]): AccountTx => {
-  const fields = rscoreWireTuple(row, 13, 'tx.swapOffer');
+  const fields = rscoreWireTuple(row, 12, 'tx.swapOffer');
   const timeInForce = fields[10] === null ? null : rscoreWireInt(fields[10], 'tx.timeInForce');
   const priceTicks = fields[11] === null ? null : rscoreWireBig(fields[11], 'tx.priceTicks');
-  const crossJurisdiction = fields[12] === null
-    ? null
-    : decodeRscoreCanonicalValue(fields[12], 'TX_SWAP_OFFER_CROSS_JURISDICTION');
   return {
     type: 'swap_offer',
     data: {
@@ -210,7 +207,6 @@ const decodeSwapOffer = (row: readonly unknown[]): AccountTx => {
       minNetReceive: rscoreWireBig(fields[9], 'tx.minNetReceive'),
       ...(timeInForce === null ? {} : { timeInForce }),
       ...(priceTicks === null ? {} : { priceTicks }),
-      ...(crossJurisdiction === null ? {} : { crossJurisdiction }),
     },
   } as AccountTx;
 };

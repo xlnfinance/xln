@@ -866,7 +866,6 @@ pub fn apply_incoming_frame_after_precheck(
         account.replica(),
         proposer,
         frame.txs.clone(),
-        &[],
         &context,
         true,
         None,
@@ -2168,7 +2167,7 @@ mod rc10_credit_tests {
                         text(format!("0x{}", "44".repeat(32))),
                     ),
                     ("tokenId", num(2)),
-                    ("amount", CanonicalValue::BigInt(20.into())),
+                    ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
                 ]),
             ),
             (
@@ -2189,8 +2188,8 @@ mod rc10_credit_tests {
                     ("pullId", text("pull-2")),
                     ("deadline", num(target_deadline)),
                     ("tokenId", num(2)),
-                    ("amount", CanonicalValue::BigInt(20.into())),
-                    ("signedAmount", CanonicalValue::BigInt((-20).into())),
+                    ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
+                    ("signedAmount", CanonicalValue::BigInt((-TARGET_LOT).into())),
                     ("fullHash", text(full_hash.clone())),
                     ("partialRoot", text(partial_root.clone())),
                 ]),
@@ -2215,25 +2214,6 @@ mod rc10_credit_tests {
                 }
             }
         }
-        let cross_j_offer = AccountTx::SwapOffer {
-            offer_id: "order-1".into(),
-            give_token_id: 1,
-            give_token_decimals: 6,
-            give_amount: amount.clone(),
-            want_token_id: 2,
-            want_token_decimals: 6,
-            want_amount: 20.into(),
-            max_fee: 0.into(),
-            min_net_receive: 20.into(),
-            time_in_force: None,
-            price_ticks: None,
-            cross_jurisdiction: Some(route.clone()),
-        };
-        assert!(super::super::deadline::is_non_evictable_cross_j_credit_tx(
-            &cross_j_offer
-        ));
-        assert!(is_incoming_credit_gated(&cross_j_offer));
-
         let lock = AccountTx::CrossPullLock {
             data: obj(vec![
                 ("pullId", text(pull_id(&route_hash, "source"))),
@@ -2361,7 +2341,6 @@ mod rc10_credit_tests {
             pair.left.replica(),
             Side::Left,
             vec![resolve, payment],
-            &[],
             &exec_ctx,
             true,
             None,
@@ -2410,14 +2389,17 @@ mod rc10_credit_tests {
         );
     }
 
-    fn make_cross_j_txs(left: &EntityId, right: &EntityId) -> (AccountTx, AccountTx) {
+    /// The smallest order size of the 18-decimal token that the target leg trades.
+    const TARGET_LOT: i64 = 1_000_000_000_000;
+
+    fn make_cross_j_lock(left: &EntityId, right: &EntityId) -> AccountTx {
         let expiry_ms = 120_000_u64;
         let source_deadline = expiry_ms / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
         let amount = BigInt::from(150);
-        let want_amount = BigInt::from(30);
+        let want_amount = BigInt::from(TARGET_LOT);
         let dispute = || {
             obj(vec![
                 ("leftResponseSeconds", num(10)),
@@ -2501,21 +2483,7 @@ mod rc10_credit_tests {
                 }
             }
         }
-        let cross_j_offer = AccountTx::SwapOffer {
-            offer_id: "order-1".into(),
-            give_token_id: 1,
-            give_token_decimals: 6,
-            give_amount: amount.clone(),
-            want_token_id: 2,
-            want_token_decimals: 6,
-            want_amount: want_amount.clone(),
-            max_fee: 0.into(),
-            min_net_receive: want_amount,
-            time_in_force: None,
-            price_ticks: None,
-            cross_jurisdiction: Some(route.clone()),
-        };
-        let lock = AccountTx::CrossPullLock {
+        AccountTx::CrossPullLock {
             data: obj(vec![
                 ("pullId", text(pull_id(&route_hash, "source"))),
                 ("deadline", num(source_deadline)),
@@ -2534,14 +2502,13 @@ mod rc10_credit_tests {
                 ),
                 ("crossJurisdictionRoute", route),
             ]),
-        };
-        (cross_j_offer, lock)
+        }
     }
 
     #[test]
-    fn execute_window_isolates_evictable_credit_from_cross_j_while_batching_cross_j_pair() {
+    fn execute_window_isolates_evictable_credit_from_a_cross_j_lock() {
         let pair = make_pair(0, 0, Vec::new());
-        let (cross_j_offer, lock) = make_cross_j_txs(&pair.left_entity, &pair.right_entity);
+        let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(10),
@@ -2573,7 +2540,6 @@ mod rc10_credit_tests {
             pair.left.replica(),
             Side::Left,
             vec![lock.clone(), payment.clone()],
-            &[],
             &exec_ctx,
             false,
             None,
@@ -2591,26 +2557,6 @@ mod rc10_credit_tests {
             "expected direct_payment deferred"
         );
         assert!(mixed.dropped.is_empty());
-
-        let paired = execute_window(
-            pair.left.replica(),
-            Side::Left,
-            vec![lock, cross_j_offer],
-            &[],
-            &exec_ctx,
-            false,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            paired.applied.len(),
-            2,
-            "expected [cross_pull_lock, swap_offer(crossJ)] batched together, dropped={:?}",
-            paired.dropped
-        );
-        assert!(matches!(paired.applied[0], AccountTx::CrossPullLock { .. }));
-        assert!(matches!(paired.applied[1], AccountTx::SwapOffer { .. }));
-        assert!(paired.unreached.is_empty());
     }
 
     #[test]
@@ -2619,7 +2565,7 @@ mod rc10_credit_tests {
         let mut replica = pair.left.replica().clone();
         replica.set_clause_evaluator([0x77; 20]);
         let mut left = AccountConsensus::new(replica);
-        let (_, lock) = make_cross_j_txs(&pair.left_entity, &pair.right_entity);
+        let lock = make_cross_j_lock(&pair.left_entity, &pair.right_entity);
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(10),

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
 import { createHash } from 'node:crypto';
-import { LIMITS } from '../../../../config/constants';
-import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookOwnerRef, crossJurisdictionRouteOffer } from '../../../../extensions/cross-j/orderbook';
+import { normalizeSwapOfferForOrderbook, type NormalizedOrderbookOffer } from '../../../../books/swap/swap-execution';
 import { deriveCanonicalCrossJurisdictionMarket } from '../../../../extensions/cross-j/market';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { compareStableText,safeStringify } from '../../../../protocol/serialization';
@@ -46,6 +46,7 @@ buildMarketMakerCrossTokenPairs,
 buildMarketMakerOfferSpecs,
 collectCommittedMarketMakerOfferIds,
 collectOfferIdsForAccount,
+MAX_OPEN_ORDERS_PER_ACCOUNT,
 deriveMarketMakerCrossOffersPerDirectedRoute,
 collectPendingCrossRequestOrderIds,
 countCommittedMarketMakerOffersForHub,
@@ -656,7 +657,7 @@ const planBootstrapCrossQuoteRoutes = (
       if (!shouldContinue()) return [];
       const allowedNewOffers = Math.max(
         0,
-        LIMITS.MAX_ACCOUNT_SWAP_OFFERS - existingOfferIds.size,
+        MAX_OPEN_ORDERS_PER_ACCOUNT - existingOfferIds.size,
       );
       if (allowedNewOffers <= 0) continue;
       const candidates = selectEligibleCrossOfferSpecs(
@@ -782,7 +783,7 @@ const maintainSteadyCrossQuotes = async (
     const existingOfferIds = collectOfferIdsForAccount(account);
     const allowedNewOffers = Math.min(
       Math.max(1, Math.floor(maxOffersPerAccount)),
-      Math.max(0, LIMITS.MAX_ACCOUNT_SWAP_OFFERS - existingOfferIds.size),
+      Math.max(0, MAX_OPEN_ORDERS_PER_ACCOUNT - existingOfferIds.size),
       remainingNewOffers,
     );
     if (allowedNewOffers <= 0) continue;
@@ -1100,7 +1101,7 @@ const requireCanonicalRole = (roles: Map<string, string>, entityId: string, labe
   return role;
 };
 
-const canonicalSwapOfferEconomics = (offer: SwapOffer): Record<string, unknown> => ({
+const canonicalSwapOfferEconomics = (offer: SwapOffer | NormalizedOrderbookOffer): Record<string, unknown> => ({
   giveTokenId: Number(offer.giveTokenId),
   giveTokenDecimals: Number(offer.giveTokenDecimals),
   giveAmount: String(offer.giveAmount),
@@ -1178,12 +1179,13 @@ const collectCommittedMarketMakerCrossOfferFingerprints = (
     const sourceHubs = visibleHubs.filter(profile => sameJurisdiction(sourceContext, profile));
     for (const sourceHub of sourceHubs) {
       const account = getAccountReplica(env, sourceContext.entityId, sourceHub.entityId);
-      const ownOfferIds = account
-        ? collectCommittedMarketMakerOfferIds(account, sourceContext.entityId)
-        : new Set<string>();
-      for (const [offerId, offer] of account?.state.swapOffers ?? []) {
-        if (!ownOfferIds.has(String(offerId)) || !String(offerId).startsWith('mmx-')) continue;
-        const route = offer.crossJurisdiction;
+      const mmIsLeft = account && normalizeEntityRef(account.state.leftEntity) === normalizeEntityRef(sourceContext.entityId);
+      const routes = getEntityReplicaById(env, sourceContext.entityId)?.state.crossJurisdictionSwaps;
+      for (const pull of account?.state.pulls?.values() ?? []) {
+        const { leg, orderId: offerId } = pull.crossJurisdiction;
+        // The maker of a cross-chain order pays its source Pull.
+        if (leg !== 'source' || pull.amount < 0n !== mmIsLeft || !offerId.startsWith('mmx-')) continue;
+        const route = routes?.get(offerId);
         if (!route) {
           throw new Error(`MARKET_MAKER_BOOTSTRAP_FINGERPRINT_CROSS_ROUTE_MISSING:${offerId}`);
         }
@@ -1193,7 +1195,7 @@ const collectCommittedMarketMakerCrossOfferFingerprints = (
         ) {
           throw new Error(`MARKET_MAKER_BOOTSTRAP_FINGERPRINT_CROSS_SOURCE_MISMATCH:${offerId}`);
         }
-        const parsed = parseMarketMakerCrossOfferId(String(offerId));
+        const parsed = parseMarketMakerCrossOfferId(offerId);
         const sourceMmRole = requireCanonicalRole(contextRoles, route.source.entityId, 'MM');
         const targetMmRole = requireCanonicalRole(contextRoles, route.target.counterpartyEntityId, 'MM');
         const sourceHubRole = requireCanonicalRole(hubRoles, route.source.counterpartyEntityId, 'HUB');
@@ -1209,7 +1211,7 @@ const collectCommittedMarketMakerCrossOfferFingerprints = (
           side: parsed.side,
           level: parsed.level,
           routeStatus: route.status,
-          ...canonicalSwapOfferEconomics(offer),
+          ...canonicalSwapOfferEconomics(normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), sourceHub.entityId)),
         });
       }
     }

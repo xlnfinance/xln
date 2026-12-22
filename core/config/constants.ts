@@ -68,9 +68,6 @@ export const LIMITS = {
    */
   MAX_ACCOUNT_TOKEN_ROWS: 128,
 
-  /** Aggregate live-offer guard; same-j and cross-j proofs have tighter bounds below. */
-  MAX_ACCOUNT_SWAP_OFFERS: 50,
-
   /**
    * Same-j offers become one signed ClauseEvaluator program. Thirty-two offers
    * preserve a full price ladder on both sides while leaving storage-proof headroom.
@@ -79,15 +76,12 @@ export const LIMITS = {
   MAX_ACCOUNT_SAME_J_SWAP_OFFERS: 32,
 
   /**
-   * Cross-j live offers/Pulls in one bilateral Account. A zero-second signed
+   * Cross-j live Pulls in one bilateral Account. A zero-second signed
    * reveal window requires every committed registry witness to share the same
    * processBatch as dispute start; Depository accepts at most 32. Signing a
    * 33rd live Pull would create valid bilateral state that cannot be enforced.
    */
   MAX_ACCOUNT_CROSS_J_SWAP_OFFERS: 18,
-
-  /** Maximum live offers for one maker, direction, and economic market. */
-  MAX_ACCOUNT_SWAP_OFFERS_PER_SIDE_PER_MARKET: 32,
 
   /** Maximum canonical swap offer identifier length. */
   MAX_SWAP_OFFER_ID_LENGTH: 256,

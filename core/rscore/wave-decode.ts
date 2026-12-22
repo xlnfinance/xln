@@ -19,7 +19,6 @@
 
 import { createHash } from '../support/platform-crypto';
 import { packWireValue, type RscoreWireValue } from './process-wire-value';
-import { decodeRscoreCanonicalValue } from './canonical-wire';
 import {
   decodeRscoreAccountTx,
   rscoreWireBig,
@@ -41,7 +40,7 @@ import {
 } from './checkpoint/checkpoint-wire';
 import { decodeRscoreWavePostAccount } from './checkpoint/wave-checkpoint-decode';
 import type { RscoreAccountCheckpointRow } from './checkpoint/wave-checkpoint-decode';
-import { accountTxWire, canonicalValueWire, type ShadowOutputRow } from './shadow-wire';
+import { accountTxWire, type ShadowOutputRow } from './shadow-wire';
 import type { AccountFrame } from '../types/account';
 
 export { decodeRscoreAccountTx };
@@ -169,7 +168,6 @@ type WaveSwapOffer = {
   /** 0 when the maker is the LEFT entity, 1 when it is the RIGHT one. */
   makerIsRight: 0 | 1;
   createdHeight: number;
-  crossJurisdiction: import('../types/cross-jurisdiction').CrossJurisdictionSwapRoute | null;
 };
 
 /**
@@ -818,7 +816,7 @@ const decodeOutput = (value: unknown): WaveOutput => {
       };
     }
     case 3: {
-      const fields = rscoreWireTuple(row, 17, 'output.swapOfferUpsert');
+      const fields = rscoreWireTuple(row, 16, 'output.swapOfferUpsert');
       const makerIsRight = rscoreWireInt(fields[14], 'output.makerIsRight');
       if (makerIsRight !== 0 && makerIsRight !== 1) return rscoreWireDecodeFail(`output.makerIsRight:${makerIsRight}`);
       return {
@@ -839,12 +837,6 @@ const decodeOutput = (value: unknown): WaveOutput => {
           timeInForce: fields[13] === null ? null : rscoreWireInt(fields[13], 'output.timeInForce'),
           makerIsRight,
           createdHeight: rscoreWireInt(fields[15], 'output.createdHeight'),
-          crossJurisdiction: fields[16] === null
-            ? null
-            : decodeRscoreCanonicalValue(
-                fields[16],
-                'output.crossJurisdiction',
-              ) as import('../types/cross-jurisdiction').CrossJurisdictionSwapRoute,
         },
       };
     }
@@ -938,7 +930,6 @@ export const waveOutputRow = (output: WaveOutput): ShadowOutputRow => {
         offer.timeInForce,
         offer.makerIsRight,
         offer.createdHeight,
-        offer.crossJurisdiction === null ? null : canonicalValueWire(offer.crossJurisdiction),
       ];
     }
     case 'swapOfferRemove':
@@ -1037,7 +1028,6 @@ const outputWire = (output: WaveOutput): RscoreWireValue => {
         offer.timeInForce,
         offer.makerIsRight,
         offer.createdHeight,
-        offer.crossJurisdiction === null ? null : canonicalValueWire(offer.crossJurisdiction),
       ];
     }
     case 'swapOfferRemove':

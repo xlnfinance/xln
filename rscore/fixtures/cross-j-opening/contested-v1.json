@@ -11,7 +11,7 @@
               "currentHeight": 0,
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
               "mempoolTxTypes": [],
-              "pendingFrameHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+              "pendingFrameHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
               "pendingHeight": 1,
               "root": "0x5a75b6fd78aba091281e624786e6023f686c21988b04559bde609186b2d6a005"
             },
@@ -907,11 +907,11 @@
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
               "events": [
                 {
-                  "message": "🚀 Proposed frame 1 with 2 transactions",
+                  "message": "🚀 Proposed frame 1 with 1 transactions",
                   "type": "status"
                 }
               ],
-              "hash": "0x834842e0303528fa53ff3fe2842c688b6be71e595667874e95581957eb2ed390",
+              "hash": "0x58875f7080777e619e7bd069d029ffbe24293a5e2f61de744cba1bd98e645edb",
               "height": 3,
               "nestedTxTypes": [],
               "parentFrameHash": "0x0b7906583415387e99daac9b27af426918cb8474eda0a9ed06e3ae4e368f9d53",
@@ -1150,12 +1150,12 @@
           ],
           "events": {
             "eventCount": 5,
-            "orderedEventDigest": "0x14152464883e3ed4bae7d82ed39c51c376859308ea92086b8c544cf6de40f714",
+            "orderedEventDigest": "0x40dfef22cead28c1a3d10dfc2de4ff831b29b2a4412fbae85e549796f5617bcf",
             "runtimeHeight": 1
           },
           "outbox": {
             "count": 2,
-            "digest": "0xc71768fa0ea1cff807709f904718c17b3a38b398efcd40a99e5b5c6a9c3e2728",
+            "digest": "0x4727aab992773d0406bf35263c6c062422f69952764a7ac7e850297157927903",
             "outputs": [
               {
                 "accountInput": {
@@ -1178,7 +1178,7 @@
                       "proposerIsLeft": true
                     },
                     "frame": {
-                      "accountStateRoot": "0x72573173ea26ddfd62bd0bacd984b58390fac77f84be57ef9861f7b36ea5bcf1",
+                      "accountStateRoot": "0x108e7f12b188f4a96e42016c9e005c0e1716110a908a3aa02b79be5f558e3f7e",
                       "accountTxs": [
                         {
                           "data": {
@@ -1289,132 +1289,15 @@
                             "tokenId": 1
                           },
                           "type": "cross_pull_lock"
-                        },
-                        {
-                          "data": {
-                            "crossJurisdiction": {
-                              "bookHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                              "bookOwnerEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                              "createdAt": 10000,
-                              "domain": {
-                                "hashSchema": "route-domain",
-                                "protocol": "xln-cross-j",
-                                "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                                "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                                "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                                "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                              },
-                              "expiresAt": 70000,
-                              "hubEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                              "makerEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                              "orderId": "cross-j-opening-lifecycle-v1",
-                              "routeHash": "0x68caa24149f8b5d2f8f3bc469b6fa1e722f4df5d7c258be4d21453cf46f8d375",
-                              "source": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "counterpartyEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                "entityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                                "tokenId": 1
-                              },
-                              "sourceDisputeConfig": {
-                                "leftResponseSeconds": 10,
-                                "rightResponseSeconds": 10
-                              },
-                              "sourceHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                              "sourcePull": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "deadline": 3670,
-                                "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                "pullId": "0x66cc21e103148276fd57fab2b6b98b3300614a256924839d7607f9bcd1d518a5",
-                                "signedAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "tokenId": 1
-                              },
-                              "sourceSignerId": "0x308716163d9f43a35330ab1930697efe989d1c71",
-                              "status": "resting",
-                              "target": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "counterpartyEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
-                                "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930",
-                                "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                                "tokenId": 1
-                              },
-                              "targetDisputeConfig": {
-                                "leftResponseSeconds": 10,
-                                "rightResponseSeconds": 10
-                              },
-                              "targetHubSignerId": "0x260eed25c9008039eb03686bf1be5d893e0b142b",
-                              "targetPull": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "deadline": 7270,
-                                "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                "pullId": "0xba0e5030100922d23ac1bcd8420867f03bed9988d88e0f893a7892c41ca0d2a6",
-                                "signedAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "-900"
-                                },
-                                "tokenId": 1
-                              },
-                              "targetSignerId": "0x68203304f9b6f2b429e76c16a2b8a7b521cacdb1",
-                              "timePolicy": {
-                                "deadlineConversion": "floor_ms_to_unix_seconds",
-                                "finalityPolicy": "absolute_pull_deadlines",
-                                "runtimeClock": "unix_ms",
-                                "runtimeExpiresAtMs": 70000,
-                                "settlementClock": "unix_seconds"
-                              },
-                              "updatedAt": 10000,
-                              "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-                            },
-                            "giveAmount": {
-                              "__xlnType": "BigInt",
-                              "value": "1000"
-                            },
-                            "giveTokenDecimals": 6,
-                            "giveTokenId": 1,
-                            "maxFee": {
-                              "__xlnType": "BigInt",
-                              "value": "0"
-                            },
-                            "minNetReceive": {
-                              "__xlnType": "BigInt",
-                              "value": "900"
-                            },
-                            "offerId": "cross-j-opening-lifecycle-v1",
-                            "timeInForce": 0,
-                            "wantAmount": {
-                              "__xlnType": "BigInt",
-                              "value": "900"
-                            },
-                            "wantTokenDecimals": 6,
-                            "wantTokenId": 1
-                          },
-                          "type": "swap_offer"
                         }
                       ],
                       "height": 1,
                       "jHeight": 0,
                       "prevFrameHash": "genesis",
-                      "stateHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+                      "stateHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
                       "timestamp": 10000
                     },
-                    "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041568ac0ae63740d70ab01d4c6e1b2a8b18407398e720852a63062df30d0affbff24d232dc3fedbe33662d49864f9a0a29a1d319d08b74f905f5d669637a5cec850100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041adb6dfcf55d0a2e0613e3a130dd01572db46ff3ca8aac3c199a5694d1c9e3f6b0bdcfbc5fbb473f6b995c27e52698e2c61129dba8a62d81f18402266fd82967a0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
                   },
                   "toEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
                   "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
@@ -1598,7 +1481,7 @@
                           "proposerIsLeft": true
                         },
                         "frame": {
-                          "accountStateRoot": "0x72573173ea26ddfd62bd0bacd984b58390fac77f84be57ef9861f7b36ea5bcf1",
+                          "accountStateRoot": "0x108e7f12b188f4a96e42016c9e005c0e1716110a908a3aa02b79be5f558e3f7e",
                           "accountTxs": [
                             {
                               "data": {
@@ -1709,132 +1592,15 @@
                                 "tokenId": 1
                               },
                               "type": "cross_pull_lock"
-                            },
-                            {
-                              "data": {
-                                "crossJurisdiction": {
-                                  "bookHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                                  "bookOwnerEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                  "createdAt": 10000,
-                                  "domain": {
-                                    "hashSchema": "route-domain",
-                                    "protocol": "xln-cross-j",
-                                    "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                                    "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                                    "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                                    "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                                  },
-                                  "expiresAt": 70000,
-                                  "hubEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                  "makerEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                  "orderId": "cross-j-opening-lifecycle-v1",
-                                  "routeHash": "0x68caa24149f8b5d2f8f3bc469b6fa1e722f4df5d7c258be4d21453cf46f8d375",
-                                  "source": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "counterpartyEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                    "entityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                    "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                                    "tokenId": 1
-                                  },
-                                  "sourceDisputeConfig": {
-                                    "leftResponseSeconds": 10,
-                                    "rightResponseSeconds": 10
-                                  },
-                                  "sourceHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                                  "sourcePull": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "deadline": 3670,
-                                    "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                    "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                    "pullId": "0x66cc21e103148276fd57fab2b6b98b3300614a256924839d7607f9bcd1d518a5",
-                                    "signedAmount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "tokenId": 1
-                                  },
-                                  "sourceSignerId": "0x308716163d9f43a35330ab1930697efe989d1c71",
-                                  "status": "resting",
-                                  "target": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "900"
-                                    },
-                                    "counterpartyEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
-                                    "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930",
-                                    "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                                    "tokenId": 1
-                                  },
-                                  "targetDisputeConfig": {
-                                    "leftResponseSeconds": 10,
-                                    "rightResponseSeconds": 10
-                                  },
-                                  "targetHubSignerId": "0x260eed25c9008039eb03686bf1be5d893e0b142b",
-                                  "targetPull": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "900"
-                                    },
-                                    "deadline": 7270,
-                                    "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                    "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                    "pullId": "0xba0e5030100922d23ac1bcd8420867f03bed9988d88e0f893a7892c41ca0d2a6",
-                                    "signedAmount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "-900"
-                                    },
-                                    "tokenId": 1
-                                  },
-                                  "targetSignerId": "0x68203304f9b6f2b429e76c16a2b8a7b521cacdb1",
-                                  "timePolicy": {
-                                    "deadlineConversion": "floor_ms_to_unix_seconds",
-                                    "finalityPolicy": "absolute_pull_deadlines",
-                                    "runtimeClock": "unix_ms",
-                                    "runtimeExpiresAtMs": 70000,
-                                    "settlementClock": "unix_seconds"
-                                  },
-                                  "updatedAt": 10000,
-                                  "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-                                },
-                                "giveAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "giveTokenDecimals": 6,
-                                "giveTokenId": 1,
-                                "maxFee": {
-                                  "__xlnType": "BigInt",
-                                  "value": "0"
-                                },
-                                "minNetReceive": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "offerId": "cross-j-opening-lifecycle-v1",
-                                "timeInForce": 0,
-                                "wantAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "wantTokenDecimals": 6,
-                                "wantTokenId": 1
-                              },
-                              "type": "swap_offer"
                             }
                           ],
                           "height": 1,
                           "jHeight": 0,
                           "prevFrameHash": "genesis",
-                          "stateHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+                          "stateHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
                           "timestamp": 10000
                         },
-                        "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041568ac0ae63740d70ab01d4c6e1b2a8b18407398e720852a63062df30d0affbff24d232dc3fedbe33662d49864f9a0a29a1d319d08b74f905f5d669637a5cec850100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                        "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041adb6dfcf55d0a2e0613e3a130dd01572db46ff3ca8aac3c199a5694d1c9e3f6b0bdcfbc5fbb473f6b995c27e52698e2c61129dba8a62d81f18402266fd82967a0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
                       },
                       "toEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
                       "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
@@ -2009,7 +1775,7 @@
               }
             ]
           },
-          "projectionDigest": "0x8a9a2aeb1d539d16ca5204bd1f8c1f52036a13f58f4b9d1938a1e3fcae0e7dbb",
+          "projectionDigest": "0x5287c6f245dedd074bc3b3b8e1fd7b54b660d7b689ea1d93568e6132c0ad8284",
           "runtimeHeight": 1
         },
         {
@@ -2020,7 +1786,7 @@
               "currentHeight": 0,
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
               "mempoolTxTypes": [],
-              "pendingFrameHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+              "pendingFrameHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
               "pendingHeight": 1,
               "root": "0x5a75b6fd78aba091281e624786e6023f686c21988b04559bde609186b2d6a005"
             },
@@ -2245,10 +2011,10 @@
                   "type": "status"
                 }
               ],
-              "hash": "0xf053378dc2d953d4268b5aece629504208a263a990e6eb79a086deedfee91a13",
+              "hash": "0xe74d7ac1f0528500bbc86ab81f68f45e83c41788eec07d9ccabfae6b21a19ccc",
               "height": 4,
               "nestedTxTypes": [],
-              "parentFrameHash": "0x834842e0303528fa53ff3fe2842c688b6be71e595667874e95581957eb2ed390",
+              "parentFrameHash": "0x58875f7080777e619e7bd069d029ffbe24293a5e2f61de744cba1bd98e645edb",
               "sectionDigests": [
                 {
                   "digest": "0xace7a72d4743b03855578c08d2921169494a913db2f310a5437fa36490c72abe",
@@ -2533,12 +2299,12 @@
                   "type": "status"
                 }
               ],
-              "hash": "0x1e602aa4073311936ea58f286304273b786067a7b476e275e305ffb670a499b2",
+              "hash": "0xe1ba546e9ea26b0f0d1328d4db9564f958cb7b3aae7e2ff75550a62293f51a0b",
               "height": 5,
               "nestedTxTypes": [
                 "registerCrossJurisdictionSwap"
               ],
-              "parentFrameHash": "0xf053378dc2d953d4268b5aece629504208a263a990e6eb79a086deedfee91a13",
+              "parentFrameHash": "0xe74d7ac1f0528500bbc86ab81f68f45e83c41788eec07d9ccabfae6b21a19ccc",
               "sectionDigests": [
                 {
                   "digest": "0xace7a72d4743b03855578c08d2921169494a913db2f310a5437fa36490c72abe",
@@ -3005,7 +2771,7 @@
             "outputs": [],
             "walOutputs": []
           },
-          "projectionDigest": "0xdb8abcd3962af02b4ae14edf6ced63f43df3258d95a23f0352965f87f4d02f1b",
+          "projectionDigest": "0x5b63c41a5424b0cda0e1f678e499791fca075ff43bf336004bef31680e020c06",
           "runtimeHeight": 2
         }
       ],
@@ -3857,7 +3623,7 @@
               "currentHeight": 0,
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
               "mempoolTxTypes": [],
-              "pendingFrameHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+              "pendingFrameHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
               "pendingHeight": 1,
               "root": "0x5a75b6fd78aba091281e624786e6023f686c21988b04559bde609186b2d6a005"
             },
@@ -5250,11 +5016,11 @@
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
               "events": [
                 {
-                  "message": "🚀 Proposed frame 1 with 2 transactions",
+                  "message": "🚀 Proposed frame 1 with 1 transactions",
                   "type": "status"
                 }
               ],
-              "hash": "0x85824a6f0d3c5eb3d85fe89f90c5b4dba56849d6b8aaecad6938e676ea338b4b",
+              "hash": "0x42f4bb2a4104bbb1fcf96f045a5215c6ff59e29be21e325373df78ba577f1a86",
               "height": 3,
               "nestedTxTypes": [],
               "parentFrameHash": "0xabac8e61bcf871a43878fab3cdd03020e8f2a7048fee142447d791e94e89de1b",
@@ -5493,12 +5259,12 @@
           ],
           "events": {
             "eventCount": 8,
-            "orderedEventDigest": "0x4db90291485b20f11265838ea6f3663f45d4e193a85aa5bfaedf89ff89f12618",
+            "orderedEventDigest": "0xbb6d0a003ee3765229246f618f0c5c3286a37b0abf4ee848378071beceacd705",
             "runtimeHeight": 1
           },
           "outbox": {
             "count": 2,
-            "digest": "0xc71768fa0ea1cff807709f904718c17b3a38b398efcd40a99e5b5c6a9c3e2728",
+            "digest": "0x4727aab992773d0406bf35263c6c062422f69952764a7ac7e850297157927903",
             "outputs": [
               {
                 "accountInput": {
@@ -5521,7 +5287,7 @@
                       "proposerIsLeft": true
                     },
                     "frame": {
-                      "accountStateRoot": "0x72573173ea26ddfd62bd0bacd984b58390fac77f84be57ef9861f7b36ea5bcf1",
+                      "accountStateRoot": "0x108e7f12b188f4a96e42016c9e005c0e1716110a908a3aa02b79be5f558e3f7e",
                       "accountTxs": [
                         {
                           "data": {
@@ -5632,132 +5398,15 @@
                             "tokenId": 1
                           },
                           "type": "cross_pull_lock"
-                        },
-                        {
-                          "data": {
-                            "crossJurisdiction": {
-                              "bookHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                              "bookOwnerEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                              "createdAt": 10000,
-                              "domain": {
-                                "hashSchema": "route-domain",
-                                "protocol": "xln-cross-j",
-                                "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                                "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                                "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                                "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                              },
-                              "expiresAt": 70000,
-                              "hubEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                              "makerEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                              "orderId": "cross-j-opening-lifecycle-v1",
-                              "routeHash": "0x68caa24149f8b5d2f8f3bc469b6fa1e722f4df5d7c258be4d21453cf46f8d375",
-                              "source": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "counterpartyEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                "entityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                                "tokenId": 1
-                              },
-                              "sourceDisputeConfig": {
-                                "leftResponseSeconds": 10,
-                                "rightResponseSeconds": 10
-                              },
-                              "sourceHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                              "sourcePull": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "deadline": 3670,
-                                "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                "pullId": "0x66cc21e103148276fd57fab2b6b98b3300614a256924839d7607f9bcd1d518a5",
-                                "signedAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "tokenId": 1
-                              },
-                              "sourceSignerId": "0x308716163d9f43a35330ab1930697efe989d1c71",
-                              "status": "resting",
-                              "target": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "counterpartyEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
-                                "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930",
-                                "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                                "tokenId": 1
-                              },
-                              "targetDisputeConfig": {
-                                "leftResponseSeconds": 10,
-                                "rightResponseSeconds": 10
-                              },
-                              "targetHubSignerId": "0x260eed25c9008039eb03686bf1be5d893e0b142b",
-                              "targetPull": {
-                                "amount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "deadline": 7270,
-                                "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                "pullId": "0xba0e5030100922d23ac1bcd8420867f03bed9988d88e0f893a7892c41ca0d2a6",
-                                "signedAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "-900"
-                                },
-                                "tokenId": 1
-                              },
-                              "targetSignerId": "0x68203304f9b6f2b429e76c16a2b8a7b521cacdb1",
-                              "timePolicy": {
-                                "deadlineConversion": "floor_ms_to_unix_seconds",
-                                "finalityPolicy": "absolute_pull_deadlines",
-                                "runtimeClock": "unix_ms",
-                                "runtimeExpiresAtMs": 70000,
-                                "settlementClock": "unix_seconds"
-                              },
-                              "updatedAt": 10000,
-                              "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-                            },
-                            "giveAmount": {
-                              "__xlnType": "BigInt",
-                              "value": "1000"
-                            },
-                            "giveTokenDecimals": 6,
-                            "giveTokenId": 1,
-                            "maxFee": {
-                              "__xlnType": "BigInt",
-                              "value": "0"
-                            },
-                            "minNetReceive": {
-                              "__xlnType": "BigInt",
-                              "value": "900"
-                            },
-                            "offerId": "cross-j-opening-lifecycle-v1",
-                            "timeInForce": 0,
-                            "wantAmount": {
-                              "__xlnType": "BigInt",
-                              "value": "900"
-                            },
-                            "wantTokenDecimals": 6,
-                            "wantTokenId": 1
-                          },
-                          "type": "swap_offer"
                         }
                       ],
                       "height": 1,
                       "jHeight": 0,
                       "prevFrameHash": "genesis",
-                      "stateHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+                      "stateHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
                       "timestamp": 10000
                     },
-                    "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041568ac0ae63740d70ab01d4c6e1b2a8b18407398e720852a63062df30d0affbff24d232dc3fedbe33662d49864f9a0a29a1d319d08b74f905f5d669637a5cec850100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041adb6dfcf55d0a2e0613e3a130dd01572db46ff3ca8aac3c199a5694d1c9e3f6b0bdcfbc5fbb473f6b995c27e52698e2c61129dba8a62d81f18402266fd82967a0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
                   },
                   "toEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
                   "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
@@ -5941,7 +5590,7 @@
                           "proposerIsLeft": true
                         },
                         "frame": {
-                          "accountStateRoot": "0x72573173ea26ddfd62bd0bacd984b58390fac77f84be57ef9861f7b36ea5bcf1",
+                          "accountStateRoot": "0x108e7f12b188f4a96e42016c9e005c0e1716110a908a3aa02b79be5f558e3f7e",
                           "accountTxs": [
                             {
                               "data": {
@@ -6052,132 +5701,15 @@
                                 "tokenId": 1
                               },
                               "type": "cross_pull_lock"
-                            },
-                            {
-                              "data": {
-                                "crossJurisdiction": {
-                                  "bookHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                                  "bookOwnerEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                  "createdAt": 10000,
-                                  "domain": {
-                                    "hashSchema": "route-domain",
-                                    "protocol": "xln-cross-j",
-                                    "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                                    "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                                    "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                                    "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                                  },
-                                  "expiresAt": 70000,
-                                  "hubEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                  "makerEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                  "orderId": "cross-j-opening-lifecycle-v1",
-                                  "routeHash": "0x68caa24149f8b5d2f8f3bc469b6fa1e722f4df5d7c258be4d21453cf46f8d375",
-                                  "source": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "counterpartyEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                                    "entityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                                    "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                                    "tokenId": 1
-                                  },
-                                  "sourceDisputeConfig": {
-                                    "leftResponseSeconds": 10,
-                                    "rightResponseSeconds": 10
-                                  },
-                                  "sourceHubSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
-                                  "sourcePull": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "deadline": 3670,
-                                    "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                    "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                    "pullId": "0x66cc21e103148276fd57fab2b6b98b3300614a256924839d7607f9bcd1d518a5",
-                                    "signedAmount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "1000"
-                                    },
-                                    "tokenId": 1
-                                  },
-                                  "sourceSignerId": "0x308716163d9f43a35330ab1930697efe989d1c71",
-                                  "status": "resting",
-                                  "target": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "900"
-                                    },
-                                    "counterpartyEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
-                                    "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930",
-                                    "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                                    "tokenId": 1
-                                  },
-                                  "targetDisputeConfig": {
-                                    "leftResponseSeconds": 10,
-                                    "rightResponseSeconds": 10
-                                  },
-                                  "targetHubSignerId": "0x260eed25c9008039eb03686bf1be5d893e0b142b",
-                                  "targetPull": {
-                                    "amount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "900"
-                                    },
-                                    "deadline": 7270,
-                                    "fullHash": "0x1ecc4c0e1408144da2c936b49fa6dc154dab954be774a8cb26585357aec379e6",
-                                    "partialRoot": "0x362fac1237382507068288731588b3d91d84e49f00936b551295621123f66246",
-                                    "pullId": "0xba0e5030100922d23ac1bcd8420867f03bed9988d88e0f893a7892c41ca0d2a6",
-                                    "signedAmount": {
-                                      "__xlnType": "BigInt",
-                                      "value": "-900"
-                                    },
-                                    "tokenId": 1
-                                  },
-                                  "targetSignerId": "0x68203304f9b6f2b429e76c16a2b8a7b521cacdb1",
-                                  "timePolicy": {
-                                    "deadlineConversion": "floor_ms_to_unix_seconds",
-                                    "finalityPolicy": "absolute_pull_deadlines",
-                                    "runtimeClock": "unix_ms",
-                                    "runtimeExpiresAtMs": 70000,
-                                    "settlementClock": "unix_seconds"
-                                  },
-                                  "updatedAt": 10000,
-                                  "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-                                },
-                                "giveAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "1000"
-                                },
-                                "giveTokenDecimals": 6,
-                                "giveTokenId": 1,
-                                "maxFee": {
-                                  "__xlnType": "BigInt",
-                                  "value": "0"
-                                },
-                                "minNetReceive": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "offerId": "cross-j-opening-lifecycle-v1",
-                                "timeInForce": 0,
-                                "wantAmount": {
-                                  "__xlnType": "BigInt",
-                                  "value": "900"
-                                },
-                                "wantTokenDecimals": 6,
-                                "wantTokenId": 1
-                              },
-                              "type": "swap_offer"
                             }
                           ],
                           "height": 1,
                           "jHeight": 0,
                           "prevFrameHash": "genesis",
-                          "stateHash": "0xcb94307d0de39498867924307e9615beca78d0de5b466be7a5c4caccaff4da67",
+                          "stateHash": "0x11bb8c55175ee5cc1c7deab2d6dea87e033e0a0d1870bec8cbe905674f3e50f5",
                           "timestamp": 10000
                         },
-                        "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041568ac0ae63740d70ab01d4c6e1b2a8b18407398e720852a63062df30d0affbff24d232dc3fedbe33662d49864f9a0a29a1d319d08b74f905f5d669637a5cec850100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                        "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041adb6dfcf55d0a2e0613e3a130dd01572db46ff3ca8aac3c199a5694d1c9e3f6b0bdcfbc5fbb473f6b995c27e52698e2c61129dba8a62d81f18402266fd82967a0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000201911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b403791557600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
                       },
                       "toEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
                       "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
@@ -6352,7 +5884,7 @@
               }
             ]
           },
-          "projectionDigest": "0x85deab0544e38625f5f75b75b3b77bee34d618d6377a5824a9c39fbd0986ed73",
+          "projectionDigest": "0x189dfd6042c41dc63cd37c32ae26c928654e022259e99729ae3db837ee0b0393",
           "runtimeHeight": 1
         }
       ],

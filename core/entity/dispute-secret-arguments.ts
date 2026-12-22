@@ -105,12 +105,12 @@ export const capturePreFreezeSwapFills = (
     if (tx.type !== 'swap_resolve') continue;
     const offerId = tx.data.offerId;
     const offer = offers.get(offerId);
-    if (fills.has(offerId) || !offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
+    if (fills.has(offerId) || !offer || offer.makerIsLeft === callerIsLeft) continue;
     const claim = swapFillClaim(offer, tx.data);
     if (claim) fills.set(offerId, claim);
   }
   return Array.from(offers.values())
-    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft)
+    .filter(offer => offer.makerIsLeft !== callerIsLeft)
     .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
 };

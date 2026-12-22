@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 /// The cross-market work of one Account frame, read from its wire transactions.
 pub(crate) struct CrossFrame<'a> {
     pub(crate) key: String,
-    /// False when one route appears twice or an opening lacks its resting offer.
+    /// False when one route appears twice.
     pub(crate) valid: bool,
     source_pulls: Vec<&'a Value>,
     target_pulls: Vec<&'a Value>,
@@ -52,12 +52,7 @@ impl<'a> CrossFrame<'a> {
         if keys.is_empty() {
             return None;
         }
-        let offered = |pull: &Value| {
-            txs.iter()
-                .any(|tx| tx["type"] == "swap_offer" && open_key(&tx["data"]) == open_key(pull))
-        };
-        let valid = keys.iter().collect::<BTreeSet<_>>().len() == keys.len()
-            && (phase != "proposal" || source_pulls.iter().all(|pull| offered(pull)));
+        let valid = keys.iter().collect::<BTreeSet<_>>().len() == keys.len();
         keys.sort(); // Route-set key only; never reorders financial inputs/outputs.
         Some(Self {
             key: format!("{phase}\0{}", keys.join("\u{1}")),

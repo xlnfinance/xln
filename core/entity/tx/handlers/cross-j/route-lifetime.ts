@@ -59,7 +59,6 @@ const accountTxNamesOrder = (tx: AccountTx, orderId: string): boolean => {
   switch (tx.type) {
     case 'cross_pull_lock': return tx.data.crossJurisdiction.orderId === orderId;
     case 'cross_pull_close': return tx.data.proof.orderId === orderId;
-    case 'swap_offer':
     case 'swap_cancel_request': return tx.data.offerId === orderId;
     default: return false;
   }
@@ -73,7 +72,6 @@ const accountNeedsRoute = (
   // A dispute still reads the route, and only a reopened Account is done with it.
   account.status !== 'active'
   || [route.sourcePull, route.targetPull].some(pull => pull !== undefined && account.state.pulls?.has(pull.pullId))
-  || account.state.swapOffers.has(route.orderId)
   || [...(account.pendingFrame?.accountTxs ?? []), ...account.mempool, ...staged]
     .some(tx => accountTxNamesOrder(tx, route.orderId));
 

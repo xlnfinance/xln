@@ -46,7 +46,7 @@ test('Account snapshot rejects an offer indexed under another signed offerId', (
 test('Account snapshot rejects more offers than canonical admission permits', () => {
   const canonical = account();
   const swapOffers = new Map(
-    Array.from({ length: LIMITS.MAX_ACCOUNT_SWAP_OFFERS + 1 }, (_, index) => {
+    Array.from({ length: LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS + 1 }, (_, index) => {
       const key = `offer-${index}`;
       return [key, offer(key)] as const;
     }),

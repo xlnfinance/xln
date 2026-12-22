@@ -151,7 +151,6 @@ fn offer_tx_at(offer_id: &str, ask: bool, units: u32, price_ticks: u64) -> Accou
         min_net_receive,
         time_in_force: Some(0),
         price_ticks: Some(BigInt::from(price_ticks)),
-        cross_jurisdiction: None,
     }
 }
 
@@ -731,7 +730,8 @@ fn assert_capacity_cancel(capacity: u64, tif: u8) {
     if let AccountTx::SwapOffer { time_in_force, .. } = &mut bid {
         *time_in_force = Some(tif);
     }
-    let (_, maker_outputs) = apply_account(&initial, Side::Right, &ask, 0, 1);
+    // The maker had room when it placed the order; the Hub's side ran dry afterwards.
+    let (_, maker_outputs) = offered_account(MAKER, &ask, 1);
     let (_, taker_outputs) = offered_account(TAKER, &bid, 2);
     let mut state = entity_state(2_000);
     state.known_accounts = BTreeSet::from([MAKER.to_string(), TAKER.to_string()]).into();
@@ -809,7 +809,7 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
     )
     .unwrap();
     let mut accounts = BTreeMap::from([
-        (MAKER.to_string(), maker),
+        (MAKER.to_string(), account(MAKER, &[1, 2])),
         (TAKER.to_string(), account(TAKER, &[1, 2])),
         (NEXT.to_string(), account(NEXT, &[1, 2])),
     ]);
@@ -843,6 +843,8 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             outputs,
         ));
     }
+    // The orders were placed with room; the Hub's side of the maker Account shrank afterwards.
+    accounts.insert(MAKER.to_string(), maker);
     let capacity = accounts
         .iter()
         .flat_map(|(remote, account)| {

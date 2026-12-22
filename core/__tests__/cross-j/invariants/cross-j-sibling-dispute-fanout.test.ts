@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   buildCrossJurisdictionCloseProof,
-  buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   cloneCrossJurisdictionRoute,
@@ -28,7 +27,7 @@ import {
   jref,
   makeJurisdiction,
   makeState,
-  putTestAccountPull,
+  putTestCrossPull,
   registerTestSigner,
 } from '../../helpers/cross-j';
 
@@ -88,6 +87,16 @@ const baseRoute = (
   createdAt: 1,
   updatedAt: 1,
 });
+
+const prepare = (intent: CrossJurisdictionSwapRoute, runtimeSeed: string, now: number) => {
+  delete intent.sourcePull;
+  delete intent.targetPull;
+  intent.source.jurisdiction = jref(makeJurisdiction('Ethereum', 1, '11', '12'));
+  intent.target.jurisdiction = jref(makeJurisdiction('Base', 8453, '21', '22'));
+  intent.status = 'intent';
+  intent.expiresAt = 61_000;
+  return buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed, now });
+};
 
 describe('cross-j sibling dispute fanout', () => {
   test('dispute start cancels a touching raw intent before either Pull is locked', () => {
@@ -294,7 +303,7 @@ describe('cross-j sibling dispute fanout', () => {
     const targetHubSigner = addr('94');
     const state = makeState(sourceUser, sourceSigner, eth, sourceHub);
     addReplica(env, state, sourceSigner);
-    const route = baseRoute('force-sibling-route', {
+    const route = prepare(baseRoute('force-sibling-route', {
       sourceUser,
       sourceHub,
       targetHub,
@@ -303,7 +312,8 @@ describe('cross-j sibling dispute fanout', () => {
       targetSigner,
       sourceHubSigner,
       targetHubSigner,
-    });
+    }), env.runtimeSeed!, state.timestamp);
+    putTestCrossPull(getTestAccountForWrite(state, sourceHub), route);
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     // Live fanout from target-user DisputeStarted vs targetHub sends observed=targetHub.
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
@@ -334,7 +344,7 @@ describe('cross-j sibling dispute fanout', () => {
     const targetHubSigner = registerTestSigner(env, 'force-sibling-hub-receiver', 'target-hub');
     const state = makeState(targetHub, targetHubSigner, targetJ, targetUser);
     addReplica(env, state, targetHubSigner);
-    const route = baseRoute('force-sibling-hub-route', {
+    const route = prepare(baseRoute('force-sibling-hub-route', {
       sourceUser,
       sourceHub,
       targetHub,
@@ -343,7 +353,8 @@ describe('cross-j sibling dispute fanout', () => {
       targetSigner: addr('92'),
       sourceHubSigner: addr('93'),
       targetHubSigner,
-    });
+    }), env.runtimeSeed!, state.timestamp);
+    putTestCrossPull(getTestAccountForWrite(state, targetUser), route, 'target');
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
@@ -402,18 +413,9 @@ describe('cross-j sibling dispute fanout', () => {
     const env = createEmptyEnv(runtimeSeed);
     const source = makeJurisdiction('Ethereum', 1, '11', '12');
     const state = makeState(parties.sourceHub, parties.sourceHubSigner, source, parties.sourceUser);
-    const intent = baseRoute('disputed-clear-guard', parties);
-    delete intent.sourcePull;
-    delete intent.targetPull;
-    intent.source.jurisdiction = jref(source);
-    intent.target.jurisdiction = jref(makeJurisdiction('Base', 8453, '21', '22'));
-    intent.status = 'intent';
-    intent.expiresAt = 61_000;
-    const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed, now: state.timestamp });
+    const route = prepare(baseRoute('disputed-clear-guard', parties), runtimeSeed, state.timestamp);
     route.status = 'clear_requested';
     route.cumulativeFillRatio = 65_535;
-    const pull = route.sourcePull;
-    if (!pull) throw new Error('TEST_SOURCE_PULL_MISSING');
     state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map([[route.orderId, route]]));
     const privateSeed = deriveCrossJurisdictionPrivateSeed(runtimeSeed, route);
     const { binary } = buildCrossJurisdictionPullReveal(route, 65_535, privateSeed);
@@ -425,18 +427,7 @@ describe('cross-j sibling dispute fanout', () => {
 
     getTestAccountForWrite(state, parties.sourceUser).status = 'disputed';
     expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING');
-    putTestAccountPull(getTestAccountForWrite(state, parties.sourceUser), pull.pullId, {
-      pullId: pull.pullId,
-      tokenId: pull.tokenId,
-      amount: pull.signedAmount,
-      claimedRatio: 0,
-      deadline: pull.deadline,
-      fullHash: pull.fullHash,
-      partialRoot: pull.partialRoot,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-      createdHeight: 1,
-      createdTimestamp: 1_000,
-    });
+    putTestCrossPull(getTestAccountForWrite(state, parties.sourceUser), route);
     const result = materialize();
     expect(result.accountTxs).toEqual([]);
     expect(result.outputs).toEqual([]);
@@ -448,7 +439,7 @@ describe('cross-j sibling dispute fanout', () => {
 
     getTestAccountForWrite(state, parties.sourceUser).mempool.push({
       type: 'cross_pull_close',
-      data: { pullId: pull.pullId, binary, proof },
+      data: { pullId: route.sourcePull!.pullId, binary, proof },
     });
     expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED');
   });

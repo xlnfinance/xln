@@ -165,7 +165,7 @@ fn rebalance_policy(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestore
 }
 
 fn swap_offer(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreError> {
-    let fields = exact(fields, 13, "swapOffer")?;
+    let fields = exact(fields, 12, "swapOffer")?;
     let time_in_force = match &fields[10] {
         AbiValue::Nil => None,
         value => Some(
@@ -185,10 +185,6 @@ fn swap_offer(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreError>
         min_net_receive: bigint(&fields[9], "minNetReceive")?,
         time_in_force,
         price_ticks: optional_bigint(&fields[11], "priceTicks")?,
-        cross_jurisdiction: match &fields[12] {
-            AbiValue::Nil => None,
-            value => Some(canonical_object(value, "swapOfferCrossJurisdiction")?),
-        },
     })
 }
 
@@ -520,13 +516,7 @@ pub fn offer_fields(row: &[AbiValue]) -> Result<SwapOffer, AccountWireRestoreErr
 }
 
 pub fn swap_offer_state(value: &AbiValue) -> Result<SwapOffer, AccountWireRestoreError> {
-    let row = exact(tuple(value)?, 14, "swapOffer")?;
-    let mut offer = offer_fields(row)?;
-    offer.set_cross_jurisdiction(match &row[13] {
-        AbiValue::Nil => None,
-        value => Some(canonical_object(value, "swapOfferCrossJurisdiction")?),
-    });
-    Ok(offer)
+    offer_fields(exact(tuple(value)?, 13, "swapOffer")?)
 }
 
 pub fn policy_snapshot(

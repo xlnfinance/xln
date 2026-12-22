@@ -4,7 +4,7 @@ use num_bigint::BigInt;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use xln_rscore_engine::{Side, SwapOfferSnapshot, canonical_tx_digest};
+use xln_rscore_engine::{Side, canonical_tx_digest};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::*;
@@ -228,6 +228,20 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
     }
 }
 
+/// The part of a committed source Pull that names its order.
+fn source_pull(route: &CanonicalValue) -> CanonicalValue {
+    let named = |name: &str| (name.to_string(), field(route, name).unwrap().clone());
+    let binding = vec![
+        named("orderId"),
+        named("routeHash"),
+        ("leg".to_string(), string("source")),
+    ];
+    CanonicalValue::Object(vec![(
+        "crossJurisdiction".to_string(),
+        CanonicalValue::Object(binding),
+    )])
+}
+
 fn held_account_views(
     case_name: &str,
     state: &EntityStateSlice,
@@ -271,42 +285,20 @@ fn held_account_views(
                     .map(|pull_id| vec![pull_id.to_string()])
                     .unwrap_or_default(),
                 pull_count: usize::from(field(&route, "sourcePull").is_some()),
+                source_orders: vec![(
+                    text(&route, "orderId").unwrap().to_string(),
+                    text(&route, "routeHash").unwrap().to_string(),
+                )],
                 ..crate::local_financial::test_fixtures::dispute_view()
             });
         }
-        if source_hub.as_deref() == Some(&local) && source_user.as_deref() == Some(account_id) {
-            if let Some(pull) = field(&route, "sourcePull")
-                && let Some(pull_id) = text(pull, "pullId")
-            {
-                view.pulls.insert(pull_id.to_string(), CanonicalValue::Null);
-            }
-            if matches!(
-                case_name,
-                "crossJurisdictionBookOrderRemoved" | "orderbookSweepCrossJurisdiction"
-            ) {
-                let offer_id = text(&route, "orderId").unwrap_or_default().to_string();
-                view.swap_offers.insert(
-                    offer_id.clone(),
-                    SwapOfferSnapshot {
-                        offer_id,
-                        left_entity: source_user.clone().unwrap_or_default(),
-                        right_entity: source_hub.clone().unwrap_or_default(),
-                        give_token_id: 1,
-                        give_token_decimals: 6,
-                        give_amount: BigInt::from(1_000),
-                        want_token_id: 1,
-                        want_token_decimals: 6,
-                        want_amount: BigInt::from(900),
-                        max_fee: BigInt::from(0),
-                        min_net_receive: BigInt::from(900),
-                        price_ticks: BigInt::from(900),
-                        time_in_force: Some(0),
-                        maker_is_left: true,
-                        created_height: 0,
-                        cross_jurisdiction: Some(route.clone()),
-                    },
-                );
-            }
+        if source_hub.as_deref() == Some(&local)
+            && source_user.as_deref() == Some(account_id)
+            && case_name != "removed-without-pull"
+            && let Some(pull) = field(&route, "sourcePull")
+            && let Some(pull_id) = text(pull, "pullId")
+        {
+            view.pulls.insert(pull_id.to_string(), source_pull(&route));
         }
         if target_hub.as_deref() == Some(&local)
             && target_user.as_deref() == Some(account_id)
@@ -510,10 +502,12 @@ fn assert_force_sibling_dispute(case: &Case) {
         case.name
     );
     assert!(actual.outputs.is_empty(), "{} Runtime effects", case.name);
-    assert!(
-        actual.routed_entity_outputs.is_empty(),
-        "{} Entity outbox",
-        case.name
+    assert_outbox(
+        case,
+        &CrossJurisdictionApplyResult {
+            outputs: actual.routed_entity_outputs,
+            ..Default::default()
+        },
     );
     let expected = case
         .after
@@ -953,8 +947,7 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
     }
 }
 
-/// A fill or a close moves the admission while the Account still holds the offer
-/// it opened with. A restart must take the admission, and only refuse another route.
+/// A fill or a close moves the admission. A restart rebuilds the book from the admission alone.
 fn assert_restart_follows_the_admission(
     accounts: &crate::OrderbookStateSnapshot,
     admissions: &crate::EntityCanonicalCollection,
@@ -968,6 +961,7 @@ fn assert_restart_follows_the_admission(
         });
         let moved = crate::EntityCanonicalCollection::from_entries(moved).unwrap();
         let mut book = accounts.clone();
+        book.offers.clear();
         crate::snapshot::hydrate_cross_jurisdiction_offers(&mut book, hub, Some(&moved))
             .map(|()| book.offers)
     };
@@ -985,8 +979,6 @@ fn assert_restart_follows_the_admission(
         let route = offer.cross_jurisdiction.as_ref().unwrap();
         assert_eq!(field(route, "updatedAt"), Some(&later));
     }
-    let other = string(format!("0x{}", "ee".repeat(32)));
-    assert!(restart(&with_route("routeHash", other)).is_err());
     let close =
         |admission: &mut CanonicalValue| set(admission, "status", string("closed")).unwrap();
     assert!(restart(&close).unwrap().is_empty());
@@ -1063,21 +1055,6 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
         );
         crate::snapshot::hydrate_cross_jurisdiction_offers(&mut snapshot, &hub, Some(&admissions))
             .unwrap();
-        assert_eq!(snapshot.offers, expected);
-        // Bilateral Account snapshots retain their actual creation height and
-        // owner orientation; the matcher projection derives its own fields.
-        for offer in snapshot.offers.values_mut() {
-            offer.created_height = 42;
-            offer.maker_is_left = false;
-            if let Some(CanonicalValue::Object(fields)) = offer.cross_jurisdiction.as_mut() {
-                fields.reverse();
-            }
-        }
-        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut snapshot, &hub, Some(&admissions))
-            .unwrap();
-        for (key, offer) in &mut snapshot.offers {
-            offer.cross_jurisdiction = expected[key].cross_jurisdiction.clone();
-        }
         assert_eq!(snapshot.offers, expected);
         assert_eq!(OrderbookState::restore(snapshot.clone()).unwrap(), state);
         assert_restart_follows_the_admission(&snapshot, &admissions, &hub);

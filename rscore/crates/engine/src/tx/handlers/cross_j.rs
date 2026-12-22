@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
-use crate::swap::{MAX_ACCOUNT_CROSS_J_SWAP_OFFERS, MAX_ACCOUNT_SWAP_OFFERS};
+use crate::swap::MAX_ACCOUNT_CROSS_J_SWAP_OFFERS;
 use crate::tx::apply_types::MutationDecision;
 use crate::tx::offdelta::validate_transfer;
 use crate::{
@@ -158,114 +158,6 @@ fn same_canonical_object(left: &CanonicalValue, right: &CanonicalValue) -> Resul
     Ok(encode(left)? == encode(right)?)
 }
 
-pub(crate) fn cross_market_source_is_base(
-    policy: &crate::SwapMarketPolicy,
-    route: &CanonicalValue,
-) -> Result<bool, String> {
-    let route = fields(route)?;
-    let source = object(route, "source")?;
-    let target = object(route, "target")?;
-    let source_token =
-        u32::try_from(uint(source, "tokenId")?).map_err(|_| "Cross-j source token invalid")?;
-    let target_token =
-        u32::try_from(uint(target, "tokenId")?).map_err(|_| "Cross-j target token invalid")?;
-    let source_liquid = policy.liquid(source_token);
-    let target_liquid = policy.liquid(target_token);
-    if source_liquid != target_liquid {
-        return Ok(!source_liquid);
-    }
-    let source_key = format!(
-        "{}:{}",
-        string(source, "jurisdiction")?.trim().to_ascii_lowercase(),
-        source_token,
-    );
-    let target_key = format!(
-        "{}:{}",
-        string(target, "jurisdiction")?.trim().to_ascii_lowercase(),
-        target_token,
-    );
-    Ok(source_key <= target_key)
-}
-
-pub(crate) fn validate_swap_offer_route(
-    account: &AccountReplica,
-    route_value: &CanonicalValue,
-    give_token_id: u32,
-    want_token_id: u32,
-    proposer: Side,
-) -> Result<Side, String> {
-    super::cross_j_route_shape::validate(route_value)
-        .map_err(|detail| format!("CROSS_J_SWAP_OFFER_ROUTE_INVALID:{detail}"))?;
-    let route = fields(route_value)?;
-    if string(route, "status")? != "resting"
-        || get(route, "sourcePull").is_none()
-        || get(route, "targetPull").is_none()
-    {
-        return Err("Cross-j swap must be prepared before entering the book".into());
-    }
-    let canonical_hash = canonical_offer_route_hash(route_value)?;
-    let identity = account.state().identity();
-    let left = identity.left().as_hex().to_ascii_lowercase();
-    let right = identity.right().as_hex().to_ascii_lowercase();
-    let maker = string(route, "makerEntityId")?.to_ascii_lowercase();
-    let maker_side = if maker == left {
-        Side::Left
-    } else if maker == right {
-        Side::Right
-    } else {
-        return Err("Cross-j swap maker is not an Account endpoint".into());
-    };
-    let proposer_id = identity.entity(proposer).as_hex().to_ascii_lowercase();
-    let source = object(route, "source")?;
-    if proposer_id != maker
-        && proposer_id != string(source, "counterpartyEntityId")?.to_ascii_lowercase()
-    {
-        return Err("Cross-j swap proposer must be the maker or source hub".into());
-    }
-    if uint(source, "tokenId")? != u64::from(give_token_id)
-        || uint(object(route, "target")?, "tokenId")? != u64::from(want_token_id)
-    {
-        return Err("Cross-j offer token route mismatch".into());
-    }
-    let source_pull = object(route, "sourcePull")?;
-    let pull_id = string(source_pull, "pullId")?;
-    let paired = account
-        .state()
-        .pull(&pull_id)
-        .ok_or("Cross-j swap offer requires paired source pull lock")?;
-    let paired = fields(paired)?;
-    if uint(paired, "tokenId")? != uint(source_pull, "tokenId")?
-        || uint(paired, "tokenId")? != u64::from(give_token_id)
-        || bigint(paired, "amount")? != bigint(source_pull, "signedAmount")?
-        || !string(paired, "fullHash")?.eq_ignore_ascii_case(&string(source_pull, "fullHash")?)
-        || uint(paired, "deadline")? != uint(source_pull, "deadline")?
-        || !string(paired, "partialRoot")?
-            .eq_ignore_ascii_case(&string(source_pull, "partialRoot")?)
-    {
-        return Err("Cross-j swap offer source pull mismatch".into());
-    }
-    let binding = object(paired, "crossJurisdiction")?;
-    if string(binding, "leg")? != "source"
-        || string(binding, "orderId")? != string(route, "orderId")?
-        || !string(binding, "routeHash")?.eq_ignore_ascii_case(&canonical_hash)
-    {
-        return Err("Cross-j source pull binding mismatch".into());
-    }
-    Ok(maker_side)
-}
-
-/// Parity target: `validateCrossJurisdictionSourceBinding`
-/// (core/account/tx/handlers/swap/offer/cross-j-binding.ts). The peer-authored
-/// route is recomputed to its canonical hash; a claimed routeHash that is not
-/// that hash, or a route that cannot be canonicalized, rejects this offer with
-/// the TypeScript reason text. The binding is then judged against the
-/// canonical hash, never against the peer's claim.
-fn canonical_offer_route_hash(route_value: &CanonicalValue) -> Result<String, String> {
-    let canonical = crate::cross_j_route::canonical_route(route_value)
-        .map_err(|detail| format!("CROSS_J_SWAP_OFFER_ROUTE_INVALID:{detail}"))?;
-    string(fields(&canonical)?, "routeHash")
-}
-
 fn route_leg<'a>(route: &'a Fields, leg: &str) -> Result<&'a Fields, String> {
     object(route, leg)
 }
@@ -281,16 +173,39 @@ fn pull_leg<'a>(route: &'a Fields, leg: &str) -> Result<&'a Fields, String> {
     )
 }
 
-fn live_cross_pull_count(account: &AccountReplica) -> usize {
-    account
-        .state()
+fn binding_names(pull: &CanonicalValue, order_id: &str, leg: Option<&str>) -> bool {
+    let named = |field: &str| {
+        pull.field("crossJurisdiction")
+            .and_then(|binding| crate::cross_j_route::text(binding, field))
+    };
+    named("orderId") == Some(order_id) && leg.is_none_or(|leg| named("leg") == Some(leg))
+}
+
+/// `(order id, route hash)` of a source Pull: the open order it funds.
+pub fn live_source_order(pull: &CanonicalValue) -> Option<(&str, &str)> {
+    let binding = pull.field("crossJurisdiction")?;
+    let text = |name| crate::cross_j_route::text(binding, name);
+    (text("leg") == Some("source")).then_some((text("orderId")?, text("routeHash")?))
+}
+
+/// The payer of the live source Pull of this order, which is its maker. TS `findLiveSourcePull`.
+pub(crate) fn live_source_payer(state: &crate::AccountState, order_id: &str) -> Option<Side> {
+    let (_, pull) = state
         .pulls()
-        .filter(|(_, pull)| {
-            fields(pull)
-                .ok()
-                .is_some_and(|value| get(value, "crossJurisdiction").is_some())
-        })
-        .count()
+        .find(|(_, pull)| binding_names(pull, order_id, Some("source")))?;
+    match pull.field("amount") {
+        Some(CanonicalValue::BigInt(amount)) if amount < &BigInt::from(0) => Some(Side::Left),
+        _ => Some(Side::Right),
+    }
+}
+
+/// One order id names one live thing in an Account: a same-chain offer or the Pulls of one
+/// cross-chain order. TS `isOrderIdLive`.
+pub(crate) fn is_order_id_live(state: &crate::AccountState, order_id: &str) -> bool {
+    state.swap_offer(order_id).is_some()
+        || state
+            .pulls()
+            .any(|(_, pull)| binding_names(pull, order_id, None))
 }
 
 struct AdmittedPull {
@@ -325,8 +240,8 @@ fn admit_pull_lock(
     let partial_root = string(data, "partialRoot")?;
     let binding = object(data, "crossJurisdiction")?;
     validate_pull_route(account, data, binding)?;
-    validate_new_pull_slot(account, &pull_id)?;
-    validate_pull_hashes(account, &full_hash, &partial_root, binding)?;
+    validate_new_pull_slot(account, &pull_id, &string(binding, "orderId")?)?;
+    validate_pull_hashes(account, &full_hash, &partial_root)?;
     let token_id = u32::try_from(token_raw)
         .ok()
         .and_then(|id| TokenId::new(id).ok())
@@ -431,26 +346,34 @@ fn validate_pull_route(
     if string(route_leg, "jurisdiction")?.to_ascii_lowercase() != expected_stack {
         return Err("Cross-j pull jurisdiction does not match Account domain".into());
     }
-    Ok(())
+    match crate::cross_j_route::order_terms_error(&canonical) {
+        Ok(None) => Ok(()),
+        Ok(Some(error)) => Err(error),
+        Err(error) => Err(format!("Cross-j pull order invalid: {error}")),
+    }
 }
 
 /// Cross-market orders this Account can still open beside its committed ones.
 pub fn cross_j_free_places(account: &AccountReplica) -> usize {
-    MAX_ACCOUNT_CROSS_J_SWAP_OFFERS.saturating_sub(live_cross_pull_count(account))
+    MAX_ACCOUNT_CROSS_J_SWAP_OFFERS.saturating_sub(account.state().pull_count())
 }
 
 /// Whether this Account has a free place for one more pull.
-pub fn validate_new_pull_slot(account: &AccountReplica, pull_id: &str) -> Result<(), String> {
+pub fn validate_new_pull_slot(
+    account: &AccountReplica,
+    pull_id: &str,
+    order_id: &str,
+) -> Result<(), String> {
     if pull_id.is_empty() || pull_id.contains(':') {
         return Err("Invalid pullId".into());
     }
     if account.state().pull(pull_id).is_some() {
         return Err(format!("Pull {pull_id} already exists"));
     }
-    if account.state().pull_count() >= MAX_ACCOUNT_SWAP_OFFERS {
-        return Err("Too many open pulls".into());
+    if is_order_id_live(account.state(), order_id) {
+        return Err(format!("Order {order_id} already exists"));
     }
-    if live_cross_pull_count(account) >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
+    if account.state().pull_count() >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
         return Err(format!(
             "Too many open cross-j pulls: max {MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}"
         ));
@@ -462,7 +385,6 @@ fn validate_pull_hashes(
     account: &AccountReplica,
     full_hash: &str,
     partial_root: &str,
-    binding: &Fields,
 ) -> Result<(), String> {
     // Preserve identical state bytes in TS/Rust: reject noncanonical case.
     if !crate::cross_j_route::canonical_pull_hash(full_hash)
@@ -470,16 +392,8 @@ fn validate_pull_hashes(
     {
         return Err("Invalid pull hashladder commitment".into());
     }
-    let order_id = string(binding, "orderId")?;
     for (_, existing) in account.state().pulls() {
         let existing = fields(existing)?;
-        let existing_binding =
-            get(existing, "crossJurisdiction").and_then(|value| fields(value).ok());
-        if existing_binding
-            .is_some_and(|value| string(value, "orderId").ok().as_deref() == Some(&order_id))
-        {
-            continue;
-        }
         if optional_string(existing, "fullHash")?
             .is_some_and(|value| value.eq_ignore_ascii_case(full_hash))
             || optional_string(existing, "partialRoot")?
@@ -808,24 +722,15 @@ pub(crate) fn apply_pull_close(
         if proposer != hub {
             return Err(format!("Only the {leg} Hub can close cross-j pull"));
         }
-        // The ratio remains the dispute ceiling. A cooperative buyer close may
-        // spend less at the book execution price, like same-J swap_resolve.
+        // The ratio remains the dispute ceiling. The Hub can only reduce its own source
+        // claim, so the smaller amount needs no proof.
         let execution = get(data, "executionAmount")
             .map(|_| bigint(data, "executionAmount"))
             .transpose()?;
-        if let Some(executed) = &execution {
-            let offer = account
-                .state()
-                .swap_offer(&order_id)
-                .and_then(|offer| offer.cross_jurisdiction())
-                .ok_or("Cross-j cooperative execution offer missing")?;
-            if leg != "source"
-                || crate::cross_j_route::canonical_source_is_base(offer)?
-                || executed <= &BigInt::from(0)
-                || executed > &cumulative
-            {
-                return Err("Cross-j cooperative execution amount invalid".into());
-            }
+        if let Some(executed) = &execution
+            && (leg != "source" || executed <= &BigInt::from(0) || executed > &cumulative)
+        {
+            return Err("Cross-j cooperative execution amount invalid".into());
         }
         let applied = execution.unwrap_or_else(|| cumulative.clone());
         let remaining = &absolute - &applied;
@@ -848,9 +753,9 @@ pub(crate) fn apply_pull_close(
         delta
             .release_hold(payer, &release)
             .map_err(|error| error.to_string())?;
-        Ok((delta, ratio, applied, remaining, leg, order_id, payer))
+        Ok((delta, ratio, applied, remaining, payer))
     })();
-    let (mut delta, ratio, applied, remaining, leg, order_id, payer) = match outcome {
+    let (mut delta, ratio, applied, remaining, payer) = match outcome {
         Ok(value) => value,
         Err(error) => return Ok(reject(error)),
     };
@@ -867,27 +772,10 @@ pub(crate) fn apply_pull_close(
         .state_mut()
         .remove_pull(&pull_id)
         .map_err(map_state)?;
-    let mut events = vec![format!(
+    Ok(MutationDecision::applied(vec![format!(
         "🪝 Cross-j pull closed: {}... ratio {ratio}/{MAX_FILL_RATIO} claimed {applied} released {remaining}",
         crate::state::identity::js_prefix(&pull_id, 8),
-    )];
-    // The source offer is bound to this pull; the close is the only Account tx
-    // that retires it (fill progress never touches the Account offer).
-    let bound_offer = (leg == "source")
-        .then(|| account.state().swap_offer(&order_id))
-        .flatten()
-        .is_some_and(|offer| offer.cross_jurisdiction().is_some());
-    if bound_offer {
-        account
-            .state_mut()
-            .remove_swap_offer(&order_id)
-            .map_err(map_state)?;
-        events.push(format!(
-            "🌉 Cross-j offer {} closed with pull",
-            crate::state::identity::js_prefix(&order_id, 8),
-        ));
-    }
-    Ok(MutationDecision::applied(events))
+    )]))
 }
 
 #[cfg(test)]
@@ -896,7 +784,7 @@ mod tests {
     use crate::{
         AccountDisputeConfig, AccountDomain, AccountExecutionContext, AccountIdentity,
         AccountState, AccountTx, AccountVerdict, Delta, DepositoryAddress, EntityId,
-        SequentialAccountEngine, SwapOffer, WatchSeed,
+        SequentialAccountEngine, WatchSeed,
     };
 
     fn entity(byte: u8) -> EntityId {
@@ -956,6 +844,8 @@ mod tests {
     const EXPIRY_MS: u64 = 120_000;
     const SOURCE_DEADLINE: u64 = EXPIRY_MS / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
     const TARGET_DEADLINE: u64 = SOURCE_DEADLINE + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    /// The smallest order size of the 18-decimal token that the target leg trades.
+    const TARGET_LOT: i64 = 1_000_000_000_000;
     const FULL_REVEAL: [u8; 32] = [0xbb; 32];
 
     fn binary_hash(binary: &[u8]) -> String {
@@ -994,7 +884,7 @@ mod tests {
             ("entityId", text(entity(0x33).as_hex())),
             ("counterpartyEntityId", text(entity(0x44).as_hex())),
             ("tokenId", number(2).expect("number")),
-            ("amount", CanonicalValue::BigInt(20.into())),
+            ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
         ]);
         let source_pull = object(vec![
             ("pullId", text("pull-1")),
@@ -1009,8 +899,8 @@ mod tests {
             ("pullId", text("pull-2")),
             ("deadline", number(TARGET_DEADLINE).expect("deadline")),
             ("tokenId", number(2).expect("number")),
-            ("amount", CanonicalValue::BigInt(20.into())),
-            ("signedAmount", CanonicalValue::BigInt((-20).into())),
+            ("amount", CanonicalValue::BigInt(TARGET_LOT.into())),
+            ("signedAmount", CanonicalValue::BigInt((-TARGET_LOT).into())),
             ("fullHash", text(full_hash.clone())),
             ("partialRoot", text(partial_root.clone())),
         ]);
@@ -1252,55 +1142,12 @@ mod tests {
         }
     }
 
-    /// One source-leg pull bound to its resting cross-J offer, with the
-    /// payer (right) hold the lock would have placed.
-    fn bound_offer_replica() -> AccountReplica {
+    /// One source-leg pull with the payer (right) hold the lock would have placed.
+    fn source_pull_replica() -> AccountReplica {
         let base = replica();
         let identity = base.state().identity().clone();
         let route_hash =
             string(fields(&lock_route()).expect("route"), "routeHash").expect("route hash");
-        let source_pull = object(vec![
-            ("pullId", text("pull-1")),
-            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
-            ("tokenId", number(1).expect("number")),
-            ("amount", CanonicalValue::BigInt(100.into())),
-            ("signedAmount", CanonicalValue::BigInt(100.into())),
-            ("fullHash", text(binary_hash(&FULL_REVEAL))),
-            ("partialRoot", text(format!("0x{}", "cc".repeat(32)))),
-        ]);
-        let route = object(vec![
-            ("orderId", text("order-1")),
-            ("routeHash", text(route_hash.clone())),
-            ("makerEntityId", text(entity(0x11).as_hex())),
-            (
-                "source",
-                object(vec![
-                    (
-                        "jurisdiction",
-                        text(format!("stack:31337:0x{}", "88".repeat(20))),
-                    ),
-                    ("entityId", text(entity(0x11).as_hex())),
-                    ("counterpartyEntityId", text(entity(0x22).as_hex())),
-                    ("tokenId", number(1).expect("number")),
-                    ("amount", CanonicalValue::BigInt(100.into())),
-                ]),
-            ),
-            (
-                "target",
-                object(vec![
-                    (
-                        "jurisdiction",
-                        text(format!("stack:31338:0x{}", "77".repeat(20))),
-                    ),
-                    ("entityId", text(entity(0x33).as_hex())),
-                    ("counterpartyEntityId", text(entity(0x44).as_hex())),
-                    ("tokenId", number(2).expect("number")),
-                    ("amount", CanonicalValue::BigInt(200.into())),
-                ]),
-            ),
-            ("sourcePull", source_pull.clone()),
-            ("status", text("resting")),
-        ]);
         let binding = object(vec![
             ("orderId", text("order-1")),
             ("routeHash", text(route_hash)),
@@ -1319,22 +1166,6 @@ mod tests {
             ("createdHeight", number(1).expect("number")),
             ("createdTimestamp", number(1).expect("number")),
         ]);
-        let mut offer = SwapOffer::new(
-            "order-1".into(),
-            1,
-            6,
-            100.into(),
-            2,
-            6,
-            200.into(),
-            0.into(),
-            200.into(),
-            20_000.into(),
-            None,
-            true,
-            1,
-        );
-        offer.set_cross_jurisdiction(Some(route));
         let state = AccountState::restore_full(crate::AccountStateSeed {
             identity,
             dispute_config: AccountDisputeConfig::new(10, 10).expect("config"),
@@ -1358,13 +1189,13 @@ mod tests {
             last_finalized_j_height: 0,
             carried: Default::default(),
             rebalance_fee_policies: Vec::new(),
-            swap_offers: vec![offer],
+            swap_offers: Vec::new(),
             lending_intents: Vec::new(),
             pulls: vec![("pull-1".into(), pull)],
             settlement_workspace: None,
         })
-        .expect("bound offer state");
-        AccountReplica::new(entity(0x11), state).expect("bound offer replica")
+        .expect("source pull state");
+        AccountReplica::new(entity(0x11), state).expect("source pull replica")
     }
 
     #[test]
@@ -1681,7 +1512,7 @@ mod tests {
             ]),
         };
         let applied = SequentialAccountEngine::apply_with_context(
-            &bound_offer_replica(),
+            &source_pull_replica(),
             Side::Left,
             &close,
             &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
@@ -1691,7 +1522,6 @@ mod tests {
         assert!(applied.outputs().is_empty());
         let closed = applied.committed().expect("close candidate");
         assert_eq!(closed.state().pull_count(), 0);
-        assert_eq!(closed.state().swap_offer_count(), 0);
         assert_eq!(
             closed
                 .state()
@@ -1700,45 +1530,6 @@ mod tests {
                 .hold(Side::Right),
             &BigInt::from(0),
         );
-    }
-
-    #[test]
-    fn a_resolve_never_touches_a_cross_j_offer() {
-        let account = bound_offer_replica();
-        let tokens = [1, 2].map(|token_id| crate::SwapToken {
-            token_id,
-            decimals: 6,
-            liquid: false,
-        });
-        let resolve = AccountTx::SwapResolve {
-            offer_id: "order-1".into(),
-            give_token_id: 1,
-            want_token_id: 2,
-            expected_resting_give_amount: BigInt::from(1),
-            give_amount: BigInt::from(0),
-            want_amount: BigInt::from(0),
-            fee_amount: BigInt::from(0),
-            cancel_remainder: true,
-            comment: None,
-        };
-        let refused = SequentialAccountEngine::apply_with_context(
-            &account,
-            Side::Right,
-            &resolve,
-            &AccountExecutionContext::with_market(
-                1_000,
-                1_000,
-                10,
-                7,
-                10,
-                std::sync::Arc::new(crate::SwapMarketPolicy::new(tokens.to_vec(), vec![])),
-            ),
-        )
-        .expect("resolve disposition");
-        let AccountVerdict::Rejected(reason) = refused.verdict() else {
-            panic!("a cross-j offer was resolved");
-        };
-        assert_eq!(reason.message(), "SWAP_RESOLVE_CROSS_J_OFFER");
     }
 
     #[test]
@@ -1770,7 +1561,7 @@ mod tests {
             ]),
         };
         let applied = SequentialAccountEngine::apply_with_context(
-            &bound_offer_replica(),
+            &source_pull_replica(),
             Side::Left,
             &close,
             &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
@@ -1784,7 +1575,7 @@ mod tests {
         ));
         let after_deadline = (SOURCE_DEADLINE + 1) * 1_000;
         let late = SequentialAccountEngine::apply_with_context(
-            &bound_offer_replica(),
+            &source_pull_replica(),
             Side::Left,
             &close,
             &AccountExecutionContext::new(after_deadline, after_deadline, 10, 7, 10),

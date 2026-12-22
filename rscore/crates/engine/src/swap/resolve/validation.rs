@@ -29,10 +29,6 @@ fn find_resting_offer<'a>(
             offer_id: tx.offer_id.to_owned(),
         });
     };
-    // A cross-j offer settles only through its pull, so a resolve can never strand the sibling leg.
-    if offer.cross_jurisdiction().is_some() {
-        return Err(rejected("SWAP_RESOLVE_CROSS_J_OFFER"));
-    }
     if (proposer == Side::Left) == offer.maker_is_left() {
         return Err(rejected("SWAP_RESOLVE_ONLY_COUNTERPARTY"));
     }
