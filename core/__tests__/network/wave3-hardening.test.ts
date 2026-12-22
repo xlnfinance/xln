@@ -25,7 +25,7 @@ import { sendSnapshot } from '../../node/network/relay/market/subscription-lifec
 import type { MarketSocket, MarketSubscriptionContext } from '../../node/network/relay/market/subscription-types';
 import type { MarketWireRequest } from '../../node/network/relay/market/wire';
 import { MarketSubscriptionLimiter } from '../../node/network/relay/market/subscription-limiter';
-import { routeRelayMessage } from '../helpers/relay-frame';
+import { routeRelayMessage } from './relay/route-relay-message';
 import { closeRelayClientsForReset } from '../../node/network/relay/reset';
 import { openRelayIncidentJournal } from '../../node/network/relay/incident-journal';
 import { createRelayStore } from '../../node/network/relay/store';
@@ -92,7 +92,9 @@ describe('Wave 3 networking hardening regressions', () => {
     handleSharedRelayMessage(shared, ws, 'not-valid-wire-json');
     handleSharedRelayMessage(shared, ws, new Uint8Array([0]));
     // Invalid runtimeId pre-auth hello
-    await routeRelayMessage(shared.getRouterConfig(), ws, { type: 'hello', from: 'bad-id' });
+    await routeRelayMessage(shared.getRouterConfig(), ws, {
+      type: 'hello', from: 'bad-id', fromEncryptionPubKey: `0x${'11'.repeat(32)}`, timestamp: Date.now(),
+    });
     // Missing auth on non-hello frame pre-auth
     await routeRelayMessage(shared.getRouterConfig(), ws, { type: 'ping', from: '0x1111111111111111111111111111111111111111' });
 

@@ -679,7 +679,6 @@ const run = async () => {
       host: relayHost,
       port: relayPort,
       serverId: role,
-      ...(env.runtimeId ? { serverRuntimeId: env.runtimeId } : {}),
     });
     console.log(`P2P_RELAY_READY host=${relayHost} port=${relayPort}`);
   } else if (isHub) {

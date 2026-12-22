@@ -15,7 +15,7 @@ import {
   serializeWsMessage,
   type RuntimeWsMessage,
 } from '../../../node/network/p2p/ws-protocol';
-import { routeRelayMessage } from '../../helpers/relay-frame';
+import { routeRelayMessage } from '../relay/route-relay-message';
 import { createRelayStore } from '../../../node/network/relay/store';
 
 const SERVER_SEED = 'transport-session-auth-server';

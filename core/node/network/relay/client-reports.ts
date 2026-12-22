@@ -75,7 +75,7 @@ const parsePersistedClientReport = (raw: unknown): ClientReportRecord | null => 
   const ts = obj['ts'];
   const kind = obj['kind'];
   const message = obj['message'];
-  if (typeof id !== 'number' || !Number.isFinite(id)) return null;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id)) return null;
   if (typeof ts !== 'number' || !Number.isFinite(ts)) return null;
   if (typeof kind !== 'string' || !VALID_REPORT_KINDS.has(kind)) return null;
   if (typeof message !== 'string') return null;

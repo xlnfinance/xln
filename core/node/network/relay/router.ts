@@ -46,14 +46,10 @@ type RelaySocketSession = {
   /** One durable incident per socket: a peer must not fill the journal with bad frames. */
   parseIncidentPersisted?: true;
 };
-const sessions = new WeakMap<RelaySocketLike, RelaySocketSession>();
-export const relaySocketSession = (ws: RelaySocketLike): RelaySocketSession => {
-  const known = sessions.get(ws);
-  if (known) return known;
-  const session: RelaySocketSession = {};
-  sessions.set(ws, session);
-  return session;
-};
+const SOCKET_SESSION = Symbol('xln.relay.socketSession');
+export const relaySocketSession = (
+  ws: RelaySocketLike & { [SOCKET_SESSION]?: RelaySocketSession },
+): RelaySocketSession => (ws[SOCKET_SESSION] ??= {});
 const GOSSIP_BUDGET_WINDOW_MS = 60_000;
 const GOSSIP_PROFILES_PER_WINDOW = 10_000;
 // Peer-to-peer frames the relay never forwards: receivers treat relay-session

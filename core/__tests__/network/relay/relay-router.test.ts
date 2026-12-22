@@ -7,7 +7,9 @@ import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
 import { forgetRelaySocketRuntimeId } from '../../../node/network/relay/router';
-import { routeRelayMessage } from '../../helpers/relay-frame';
+import { createHelloChallengeRegistry } from '../../../node/network/p2p/auth/hello-challenge';
+import { handleSharedRelayMessage } from '../../../node/network/relay/ws-handler';
+import { routeRelayMessage } from './route-relay-message';
 import {
   createRelayStore,
   storeVerifiedJurisdictionAnnouncement,
@@ -20,6 +22,8 @@ import {
   certifySingleSignerProfileFixture,
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
+import { encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
 import { createJurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 
 const SERVER_RUNTIME_ID = '0x9999999999999999999999999999999999999999';
@@ -765,7 +769,7 @@ describe('relay-router gossip fanout', () => {
         from: RUNTIME_A,
         fromEncryptionPubKey: KEY_A,
         to: RUNTIME_B,
-        payload: type === 'entity_inputs' ? 'attacker-ciphertext' : { forged: true },
+        payload: type === 'entity_inputs' ? new Uint8Array([1, 2, 3]) : { forged: true },
         ...(type === 'entity_inputs' ? { encrypted: true } : {}),
       });
     }
@@ -916,23 +920,36 @@ describe('relay-router gossip fanout', () => {
         sentBySocket.set(ws, bucket);
       },
     };
-    const wsA: FakeWs = { label: 'A', readyState: 1 };
+    const answers: unknown[] = [];
+    const closes: string[] = [];
+    const wsA = {
+      label: 'A',
+      readyState: 1,
+      send: (raw: string | Uint8Array) => { answers.push(deserializeWsMessage(raw)); return true; },
+      close: (_code?: number, reason?: string) => { closes.push(reason ?? ''); },
+    };
+    const wsB: FakeWs = { label: 'B', readyState: 1 };
 
     await relayRoute(config, wsA, signedHello(RUNTIME_A, SEED_A, KEY_A));
-    await relayRoute(config, wsA, {
+    await relayRoute(config, wsB, signedHello(RUNTIME_B, SEED_B, KEY_B, '2'));
+    const targetFrames = sentBySocket.get(wsB)?.length;
+    handleSharedRelayMessage({ store, helloChallenges: createHelloChallengeRegistry(), getRouterConfig: () => config }, wsA, encodeBinaryPayload({
+      v: XLN_PROTOCOL_VERSION,
       type: 'runtime_input',
       id: 'plaintext-runtime-input',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
       to: RUNTIME_B,
       payload: { runtimeTxs: [], entityInputs: [] },
-    });
+    }));
 
-    expect(sentBySocket.get(wsA)?.at(-1)).toMatchObject({
-      type: 'error',
-      error: 'Unknown message type: runtime_input',
+    expect(answers).toEqual([{ type: 'error', error: 'Invalid relay message' }]);
+    expect(closes).toEqual(['invalid-relay-message']);
+    expect(sentBySocket.get(wsB)).toHaveLength(targetFrames ?? 0);
+    expect(store.debugEvents.at(-1)).toMatchObject({
+      reason: 'INVALID_RELAY_MESSAGE',
+      details: { error: 'WS_MESSAGE_TYPE_INVALID:runtime_input' },
     });
-    expect(store.debugEvents.some(event => event.reason === 'Unknown message type: runtime_input')).toBe(true);
   });
 
   test('rejects unsigned hello by default', async () => {
@@ -952,6 +969,7 @@ describe('relay-router gossip fanout', () => {
       type: 'hello',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
+      timestamp: Date.now(),
     });
 
     expect(store.clients.has(RUNTIME_A)).toBe(false);

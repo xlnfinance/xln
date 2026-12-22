@@ -407,7 +407,6 @@ const runHubs = async (): Promise<void> => {
     host: relayHost,
     port: relayPort,
     serverId: 'hubs',
-    ...(env.runtimeId ? { serverRuntimeId: env.runtimeId } : {}),
   });
   console.log(`P2P_RELAY_READY host=${relayHost} port=${relayPort}`);
 

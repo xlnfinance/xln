@@ -16,9 +16,11 @@ export const requireNullableStateHash = (value: unknown, code: string): void => 
 
 /** Strictly increasing order also rules out duplicates. */
 export const requireStrictlySorted = (list: readonly string[], code: string): void => {
-  if (list.some((entry, index) => index > 0 && compareStableText(list[index - 1]!, entry) >= 0)) {
-    throw new Error(code);
-  }
+  const sorted = list.every((entry, index) => {
+    const previous = list[index - 1];
+    return previous === undefined || compareStableText(previous, entry) < 0;
+  });
+  if (!sorted) throw new Error(code);
 };
 
 export const requireMember = <T extends string>(members: readonly T[], value: unknown, code: string): T => {
