@@ -74,20 +74,33 @@ pub(crate) fn apply_offer(
     let mut delta = replica.state().delta_or_zero(token_id)?;
     let available = delta.perspective(proposer).out_capacity;
     if prepared.effective_give > available {
-        return Ok(rejected(ValidationRejection::InsufficientCapacity {
-            payer_suffix: tx.offer_id.to_owned(),
-            required: prepared.effective_give.clone(),
-            available,
-        }));
+        return Ok(rejected(refusal(format!(
+            "Insufficient capacity: need {}, available {available}",
+            prepared.effective_give
+        ))));
+    }
+    // Every open order of the maker keeps the room it needs to receive.
+    let want_token = TokenId::new(tx.want_token_id)?;
+    let receiving = replica.state().delta_or_zero(want_token)?;
+    let mut room = receiving.perspective(proposer).in_capacity;
+    for open in replica.state().swap_offers() {
+        if open.maker_is_left() == maker_is_left && open.want_token_id() == tx.want_token_id {
+            room -= open.want_amount();
+        }
+    }
+    let room = room.max(BigInt::from(0));
+    if prepared.effective_want > room {
+        return Ok(rejected(refusal(format!(
+            "Insufficient receive capacity for wantToken {}: need {}, available {room}",
+            tx.want_token_id, prepared.effective_want
+        ))));
     }
     if let Err(rejection) = delta.add_hold(proposer, &prepared.effective_give) {
         return Ok(rejected(rejection));
     }
     replica.state_mut().put_delta(delta)?;
     // A same-j proof indexes both tokens before any fill has occurred.
-    let want_token = TokenId::new(tx.want_token_id)?;
     if replica.state().delta(want_token).is_none() {
-        let receiving = replica.state().delta_or_zero(want_token)?;
         replica.state_mut().put_delta(receiving)?;
     }
 
@@ -169,9 +182,7 @@ fn prepare_offer_amounts(
         tx.give_token_decimals,
         tx.want_token_decimals,
     ) else {
-        return Err(ValidationRejection::SwapOfferQuantization {
-            offer_id: tx.offer_id.to_owned(),
-        });
+        return Err(ValidationRejection::SwapOfferQuantization);
     };
     // An explicit tick is the signed user intent and owns the final book level,
     // as long as it is aligned to the step and within one step of the
@@ -180,10 +191,12 @@ fn prepare_offer_amounts(
         None => canonical.price_ticks,
         Some(input) => {
             if input <= &BigInt::from(0) {
-                return Err(ValidationRejection::SwapOfferPriceTicks);
+                return Err(refusal(format!("Invalid explicit priceTicks: {input}")));
             }
             if &((input / &step) * &step) != input {
-                return Err(ValidationRejection::SwapOfferPriceTicks);
+                return Err(refusal(format!(
+                    "Explicit priceTicks must align to step {step} (got {input})"
+                )));
             }
             let drift = if input > &canonical.price_ticks {
                 input - &canonical.price_ticks
@@ -191,7 +204,11 @@ fn prepare_offer_amounts(
                 &canonical.price_ticks - input
             };
             if drift > step {
-                return Err(ValidationRejection::SwapOfferPriceTicks);
+                return Err(refusal(format!(
+                    "Price mismatch after deterministic quantization: expected {}, got {input} \
+                     (drift {drift} > step {step})",
+                    canonical.price_ticks
+                )));
             }
             input.clone()
         }
@@ -205,14 +222,13 @@ fn prepare_offer_amounts(
         (recomputed_quote, quantized_base)
     };
     // TypeScript bounds-checks the quantized amounts, not only the raw ones.
-    let minimum = BigInt::from(1);
-    let maximum = uint_max(256);
-    if effective_give < minimum
-        || effective_give > maximum
-        || effective_want < minimum
-        || effective_want > maximum
-    {
-        return Err(ValidationRejection::SwapOfferAmount);
+    for (name, amount) in [("give", &effective_give), ("want", &effective_want)] {
+        if !is_chain_amount(amount) {
+            return Err(refusal(format!(
+                "Quantized {name}Amount out of bounds: {amount} (min 1, max {})",
+                uint_max(256)
+            )));
+        }
     }
     Ok(PreparedSwapOrder {
         price_ticks,
@@ -243,25 +259,25 @@ fn offer_place(replica: &AccountReplica, offer_id: &str) -> Result<(), Validatio
 fn admission(replica: &AccountReplica, tx: &SwapOfferTx<'_>) -> Result<(), ValidationRejection> {
     offer_place(replica, tx.offer_id)?;
     if tx.give_token_decimals > MAX_TOKEN_DECIMALS || tx.want_token_decimals > MAX_TOKEN_DECIMALS {
-        return Err(ValidationRejection::SwapOfferDecimals);
+        return Err(refusal(format!(
+            "Invalid token decimals: give={} want={}",
+            tx.give_token_decimals, tx.want_token_decimals
+        )));
     }
-    // Positive Solidity uint256 amounts; capacity and resulting state are
-    // checked separately from the representation of the requested amount.
-    let zero = BigInt::from(0);
-    let max_amount = uint_max(256);
-    if tx.give_amount <= &zero
-        || tx.want_amount <= &zero
-        || tx.give_amount > &max_amount
-        || tx.want_amount > &max_amount
-    {
-        return Err(ValidationRejection::SwapOfferAmount);
+    for (name, amount) in [("give", tx.give_amount), ("want", tx.want_amount)] {
+        if !is_chain_amount(amount) {
+            return Err(refusal(format!(
+                "Invalid {name}Amount: {amount} (min 1, max {})",
+                uint_max(256)
+            )));
+        }
     }
-    if tx.max_fee >= tx.want_amount || tx.min_net_receive <= &zero {
+    if tx.max_fee >= tx.want_amount || tx.min_net_receive <= &BigInt::from(0) {
         return Err(ValidationRejection::SwapNetAuthorization {
             code: "SWAP_NET_AUTH_INITIAL_TERMS_INVALID",
         });
     }
-    if assert_offer_authorization(
+    assert_offer_authorization(
         tx.give_amount,
         tx.want_amount,
         &SwapNetAuthorization {
@@ -269,21 +285,26 @@ fn admission(replica: &AccountReplica, tx: &SwapOfferTx<'_>) -> Result<(), Valid
             min_net_receive: tx.min_net_receive.clone(),
         },
     )
-    .is_err()
-    {
-        return Err(ValidationRejection::SwapNetAuthorization {
-            code: "SWAP_NET_AUTH_INITIAL_TERMS_INVALID",
-        });
-    }
+    .map_err(|error| ValidationRejection::SwapNetAuthorization { code: error.code() })?;
     if tx.give_token_id == tx.want_token_id {
         return Err(ValidationRejection::SwapOfferSameToken {
             token_id: tx.give_token_id,
         });
     }
-    if tx.time_in_force.is_some_and(|value| value > 2) {
-        return Err(ValidationRejection::SwapOfferTimeInForce);
+    if let Some(value) = tx.time_in_force.filter(|value| *value > 2) {
+        return Err(ValidationRejection::SwapOfferTimeInForce { value });
     }
     Ok(())
+}
+
+/// A positive Solidity uint256.
+fn is_chain_amount(amount: &BigInt) -> bool {
+    amount >= &BigInt::from(1) && amount <= &uint_max(256)
+}
+
+/// The refusal text becomes part of the Account leaf, so it follows TypeScript word for word.
+fn refusal(message: String) -> ValidationRejection {
+    ValidationRejection::AccountTx { message }
 }
 
 fn rejected(reason: ValidationRejection) -> MutationDecision {
