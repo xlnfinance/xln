@@ -64,7 +64,7 @@ function makeProofAccountReplica(swaps: Array<[string, SwapOffer]>): AccountRepl
       swapOffers: new Map(swaps),
       requestedRebalance: new Map(),
       requestedRebalanceFeeState: new Map(),
-      pendingJClaims: new Map(),
+      pendingJClaims: PersistentAccountStateMap.empty("pendingJClaims"),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,
@@ -1030,14 +1030,12 @@ describe("ClauseEvaluator", function () {
       beginAccountStateDraft(replica).draft.state,
       {
         offer: makeSwapOffer("offer-credit-invariant", true, 1, giveAmount, 2, wantAmount),
+        offerId: "offer-credit-invariant",
+        cancelRemainder: false,
         filledGive: giveAmount,
         filledWant: wantAmount,
-        canonicalQuantizedGive: giveAmount,
         feeAmount: 0n,
-        effectiveFeeTokenId: 2,
-        isFullFill: true,
-        isZeroFill: false,
-      } as never,
+      },
       [],
     );
     expect("rejection" in cooperative).to.equal(true);

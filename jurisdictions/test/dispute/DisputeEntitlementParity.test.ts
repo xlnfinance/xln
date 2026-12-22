@@ -686,7 +686,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       }
 
       // Insert out of proof order. Slot a gets no evidence. Slot b consumes the
-      // opposite side's argument list. Slots c and d have the same wire ratio.
+      // opposite side's argument list. Slots c and d sell the same base amount.
       const ask = { giveTokenId: 2, giveAmount: 100_000n, wantTokenId: 1, wantAmount: 200_000n };
       const bid = { giveTokenId: 1, giveAmount: 200_000n, wantTokenId: 2, wantAmount: 100_000n };
       const orders = [
@@ -713,8 +713,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         const offer = account.state.swapOffers.get(offerId);
         if (!offer) throw new Error(`Missing admitted offer ${offerId}`);
         const fill = buildSwapResolveDataFromOrderbookFill(offer, base, quote, false);
-        if (offer.giveTokenId === 2) expect(fill.fillRatio).to.equal(65_535);
-        const tx = { type: 'swap_resolve' as const, data: { offerId, ...fill } };
+        const tx = { type: 'swap_resolve' as const, data: fill };
         (offer.makerIsLeft ? right : left).mempool.push(tx);
         const result = await handleSwapResolve(resolved, tx, !offer.makerIsLeft, 2);
         expect(result.ok, offerId).to.equal(offerId !== 'd-fok');
