@@ -1,3 +1,5 @@
+import { broadcastHardResetRequest } from './activeTabLock';
+
 export const RESET_CONFIRMATION = 'DELETE XLN DATA';
 export const RESET_WARNING = `This permanently deletes all local XLN data, including encrypted vaults and recovery keys. Make sure you have a working backup. Type ${RESET_CONFIRMATION} to continue.`;
 
@@ -52,7 +54,11 @@ const STORAGE_KEYS = new Set([
   'xln-ui-places',
   'xln-ui-design',
 ]);
+const FIRST_OPEN = 'xln-first-testnet-open:';
+export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
+
 const STORAGE_PREFIXES = [
+  FIRST_OPEN,
   'xln-password-vault:',
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
@@ -77,6 +83,7 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-ui-backups',
 ]);
 const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
+  FIRST_OPEN,
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
   'xln-runtime-recovery-discovery:',
@@ -108,10 +115,23 @@ async function deleteOwnedDatabases(owned: (name: string) => boolean): Promise<v
 }
 
 /** Drop the state of a retired testnet deployment; keys and preferences stay. */
-export async function clearRetiredTestnetState(): Promise<void> {
+export async function clearRetiredTestnetState(version?: string): Promise<void> {
+  if (typeof window !== 'undefined') {
+    broadcastHardResetRequest();
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  const vaults: unknown = version ? JSON.parse(localStorage.getItem('xln-ui-vaults') ?? '[]') : [];
   await deleteOwnedDatabases(name => RETIRED_DEPLOYMENT_DATABASES.has(name) || RUNTIME_DATABASE.test(name));
   for (const storage of [localStorage, sessionStorage]) {
     clearStorageKeys(storage, RETIRED_DEPLOYMENT_STORAGE_KEYS, RETIRED_DEPLOYMENT_STORAGE_PREFIXES);
+  }
+  // Each saved wallet may start empty once on this replacement testnet, even after a reload.
+  if (version && Array.isArray(vaults)) {
+    for (const vault of vaults) {
+      if (typeof vault?.id === 'string' && vault.kind !== 'remote' && vault.kind !== 'sandbox') {
+        localStorage.setItem(firstTestnetOpenKey(vault.id), version);
+      }
+    }
   }
 }
 

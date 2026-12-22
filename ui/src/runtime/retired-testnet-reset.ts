@@ -1,5 +1,5 @@
 import { clearRetiredTestnetState } from '../../../frontend/src/lib/utils/control/resetBrowserData';
-import { isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
+import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
 
 const DEPLOY_VERSION_KEY = 'xln-deploy-version';
 const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
@@ -38,7 +38,8 @@ export type RetiredTestnetPreflight = Readonly<{
 const applyDeployVersionState = async (
   current: DeployVersionState | null,
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
-  clearRetiredState: () => Promise<void>,
+  clearRetiredState: (version: string) => Promise<void>,
+  restart?: TestnetRestart,
 ): Promise<RetiredTestnetPreflight> => {
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
 
@@ -58,17 +59,24 @@ const applyDeployVersionState = async (
   if (action === 'continue') {
     return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
   }
-  if (action === 'reset-ephemeral-testnet') {
-    await clearRetiredState();
-    storage.setItem(DEPLOY_VERSION_KEY, current.version);
-    storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
-    return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
+  if (action === 'require-recovery') {
+    if (!canRestartTestnet(storage, current)) throw new Error('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    if (restart?.from !== storedVersion || restart.to !== current.version) {
+      throw new TestnetRestart(storedVersion, current.version);
+    }
   }
-  throw new Error(
-    `DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed from ${storedVersion} to ${current.version}. `
-    + 'Review recovery coverage before resetting local data.',
-  );
+
+  await clearRetiredState(current.version);
+  storage.setItem(DEPLOY_VERSION_KEY, current.version);
+  storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
+  return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
 };
+
+export class TestnetRestart extends Error {
+  constructor(readonly from: string, readonly to: string) {
+    super('Testnet updated. Your wallet keys stay on this device.');
+  }
+}
 
 /**
  * Compare the network this server names with the one this browser last used, once per discovery.
@@ -80,30 +88,9 @@ export async function reconcileRetiredTestnetPayload(
   payload: unknown,
   context: Readonly<{ development: boolean; hostname: string }>,
   deps: RetiredTestnetDeps = {},
+  restart?: TestnetRestart,
 ): Promise<RetiredTestnetPreflight> {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const current = parseDeployVersionPayload(payload, context.development, context.hostname);
-  return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
-}
-
-export const RESET_CONFIRMATION_PHRASE = 'DELETE XLN DATA';
-
-export const isDeployVersionMismatchError = (message: string | null | undefined): boolean =>
-  Boolean(message && message.includes('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY'));
-
-type ResetStorageDeps = Readonly<{
-  confirmPhrase: string;
-  clearRetiredState?: () => Promise<void>;
-  storage?: Pick<Storage, 'removeItem'>;
-}>;
-
-/** Clear local runtime IndexedDB stores and deploy markers once confirmed, preserving saved vault entries. */
-export async function resetLocalRuntimeStorage(deps: ResetStorageDeps): Promise<void> {
-  if (deps.confirmPhrase !== RESET_CONFIRMATION_PHRASE) {
-    throw new Error('RESET_CONFIRMATION_REQUIRED');
-  }
-  const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-  await (deps.clearRetiredState ?? clearRetiredTestnetState)();
-  storage?.removeItem(DEPLOY_VERSION_KEY);
-  storage?.removeItem(DEPLOY_EPHEMERAL_KEY);
+  return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState, restart);
 }

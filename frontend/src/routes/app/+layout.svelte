@@ -25,7 +25,7 @@
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
   import { timeOperations } from '#lib/stores/timeStore.ts';
   import { activeRuntime, vaultOperations } from '#lib/stores/vault/vaultStore.ts';
-  import { isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
+  import { canRestartTestnet, isDisposableLocalTestnet, isStoredTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
   import { resetEverything, resetRetiredTestnetState } from '#lib/utils/control/resetEverything.ts';
   import { parseStorageSchemaMismatch } from '#lib/utils/recovery/storageSchemaRecovery.ts';
   import {
@@ -83,6 +83,7 @@
   let releaseActiveTabLock: (() => void) | null = null;
   const pageSearch = $derived(browser ? page.url.search : '');
   const storageSchemaMismatch = $derived(parseStorageSchemaMismatch($error));
+  let restartTestnet = $state<DeployVersionPayload | null>(null);
   let deployIsEphemeralTestnet = false;
   let networkCheckFailed = $state(false);
   let retryNetworkCheck: () => void;
@@ -101,6 +102,12 @@
     if (resettingEverything) return;
     resettingEverything = true;
     try {
+      if (restartTestnet) {
+        const current = await fetchCurrentDeployVersion();
+        if (current.version === restartTestnet.version && canRestartTestnet(localStorage, current)) await resetRetiredTestnetState(current.version);
+        else window.location.reload();
+        return;
+      }
       await resetEverything({ reason: 'loading-screen' });
     } finally {
       resettingEverything = false;
@@ -401,7 +408,13 @@
     }
     if (action === 'continue') return false;
     if (action === 'reset-ephemeral-testnet') {
-      await resetRetiredTestnetState();
+      await resetRetiredTestnetState(current.version);
+      return true;
+    }
+    if (canRestartTestnet(localStorage, current)) {
+      restartTestnet = current;
+      error.set('Testnet updated. Your wallets stay saved.');
+      isLoading.set(false);
       return true;
     }
     error.set(`Deploy version changed from ${storedVersion} to ${current.version}. Review recovery coverage before resetting local data.`);
@@ -461,7 +474,7 @@
       logAppShellDiagnostic('XLN initialization failed', err);
       const message = (err as Error)?.message || 'Initialization failed';
       if (deployIsEphemeralTestnet && parseStorageSchemaMismatch(message)) {
-        await resetRetiredTestnetState();
+        await resetRetiredTestnetState(readStoredDeployVersion());
         return;
       }
       error.set(message);
@@ -650,7 +663,12 @@
   <WalletUnlock runtimeId={passwordRuntimeId} on:unlocked={() => { error.set(null); passwordRuntimeId = ''; void bootApp(); }} />
 {:else if $error}
   <div class="error-screen" data-testid="app-initialization-error">
-    {#if networkCheckFailed}
+    {#if restartTestnet}
+      <p>{$error}</p>
+      <button onclick={handleResetEverything} disabled={resettingEverything}>
+        {resettingEverything ? 'Resetting…' : 'Reset testnet'}
+      </button>
+    {:else if networkCheckFailed}
       <h2>Couldn’t check the network</h2>
       <p>Check your connection and try again. This check stopped before the wallet opened.</p>
       <button onclick={() => retryNetworkCheck()}>Retry</button>

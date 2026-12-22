@@ -50,7 +50,6 @@ async function importFresh(page: Page): Promise<void> {
 	await page.locator('button[type="submit"]').click();
 	await page.getByRole('heading', { name: 'Set a local password' }).waitFor({ timeout: BOOT_TIMEOUT });
 	await page.getByLabel('Password', { exact: true }).fill(SHOT_PASSWORD);
-	await page.getByLabel('Confirm password', { exact: true }).fill(SHOT_PASSWORD);
 	await page.getByRole('button', { name: 'Save and open', exact: true }).click();
 	await page.getByTestId('home-total').waitFor({ timeout: BOOT_TIMEOUT });
 }

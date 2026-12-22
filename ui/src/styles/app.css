@@ -1726,10 +1726,6 @@ textarea.input.boxed {
 	text-align: center;
 }
 
-.gate-mark {
-	color: var(--display);
-}
-
 .gate-title {
 	font-size: 30px;
 	font-weight: 600;

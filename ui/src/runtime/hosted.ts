@@ -26,7 +26,8 @@ import { getXLN, peekXLN } from './xln-loader';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
-import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight } from './retired-testnet-reset';
+import { firstTestnetOpenKey } from '../../../frontend/src/lib/utils/control/resetBrowserData';
+import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight, type TestnetRestart } from './retired-testnet-reset';
 import { readJson } from './http';
 import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
@@ -217,7 +218,7 @@ export async function loadStackJurisdictions(apiBase: string): Promise<StackJuri
 }
 
 /** Null only when discovery succeeds with no active jurisdictions. */
-export async function detectStack(apiBase: string = window.location.origin): Promise<Stack | null> {
+export async function detectStack(apiBase: string = window.location.origin, restart?: TestnetRestart): Promise<Stack | null> {
   const jurisdictionsPayload = await fetchApi(apiBase, '/api/jurisdictions');
   const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
   const jurisdiction = jurisdictions[0];
@@ -228,7 +229,7 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
-  });
+  }, {}, restart);
   return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs, preflight };
 }
 
@@ -597,7 +598,10 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
-    if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed) {
+    const firstOpenKey = firstTestnetOpenKey(options.vaultId);
+    const freshTestnet = stack?.preflight?.ephemeralTestnet && stack.preflight.version
+      && localStorage.getItem(firstOpenKey) === stack.preflight.version;
+    if (options.requireExistingLocalState && !options.recovery && !freshTestnet) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) {
         throw new Error(
           'WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser. Restore from your backup or re-import with recovery.',
@@ -714,6 +718,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
       commitSession: () => {
         app.setActiveEntityId(entityId);
         app.setActiveVault(options.vaultId);
+        if (freshTestnet) localStorage.removeItem(firstOpenKey);
         app.unlockSeed(options.vaultId, seed);
         const opened = useApp.getState().vaults.find(vault => vault.id === options.vaultId);
         if (opened && options.brainvault) app.addVault({ ...opened, brainvault: options.brainvault });

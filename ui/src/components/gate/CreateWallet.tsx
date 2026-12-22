@@ -4,8 +4,8 @@ import { customWork, workLabel, type BrainvaultWork } from '../../runtime/brainv
 import { WorkLevels, useRoundTime, waitSentence } from './WorkLevels';
 
 /** Everything typed on the form; `shards` stays empty until the person picks a level. */
-export type WalletDraft = { name: string; passphrase: string; repeated: string; shards: string; multiplier: string };
-export const EMPTY_DRAFT: WalletDraft = { name: '', passphrase: '', repeated: '', shards: '', multiplier: '1' };
+export type WalletDraft = { name: string; passphrase: string; shards: string; multiplier: string };
+export const EMPTY_DRAFT: WalletDraft = { name: '', passphrase: '', shards: '', multiplier: '1' };
 
 function draftWork(draft: WalletDraft, defaultShards: number): BrainvaultWork | null {
   try {
@@ -28,8 +28,7 @@ type Props = {
 export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmit, onBack, children }: Props) {
   const roundMs = useRoundTime();
   const work = draftWork(draft, defaultShards);
-  const mismatch = draft.repeated !== '' && draft.repeated !== draft.passphrase;
-  const ready = work && draft.repeated === draft.passphrase && validateInputs(draft.name, draft.passphrase, work.factor).valid;
+  const ready = work && validateInputs(draft.name, draft.passphrase, work.factor).valid;
   return (
     <form
       className="gate-form fade-in"
@@ -48,25 +47,13 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
         <input
           className="input"
           type="password"
-          autoComplete="new-password"
+          autoComplete={restoring ? 'current-password' : 'new-password'}
           value={draft.passphrase}
           onChange={event => onDraft({ passphrase: event.target.value })}
           placeholder="Long, and used nowhere else"
         />
       </label>
-      <label className="field">
-        <span className="field-label">Repeat passphrase</span>
-        <input
-          className="input"
-          type="password"
-          autoComplete="new-password"
-          value={draft.repeated}
-          onChange={event => onDraft({ repeated: event.target.value })}
-          aria-invalid={mismatch}
-        />
-      </label>
-      {mismatch ? <p className="note st-dispute" role="alert">The passphrases do not match.</p> : null}
-      <p className="note">Keep your exact name, passphrase and security level. You need all three to open this wallet again. Nobody can reset them.</p>
+      <p className="note">Keep your name, passphrase and security level for recovery.</p>
       <p className="note" role="status" data-testid="create-level">
         {work
           ? <><strong>Security level · {workLabel(work)}</strong>. {waitSentence(work, roundMs)}</>
@@ -79,7 +66,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
         <button type="button" className="btn quiet" onClick={onBack}>
           Back
         </button>
-        <button type="submit" className="btn" disabled={!ready}>
+        <button type="submit" className="btn primary" disabled={!ready}>
           {restoring ? 'Restore wallet' : 'Create wallet'}
         </button>
       </div>

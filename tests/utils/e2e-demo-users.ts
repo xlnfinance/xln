@@ -1189,7 +1189,6 @@ const unlockSavedRuntimeAfterSwitch = async (page: Page, runtimeId: string): Pro
   const password = 'e2e-demo-switch-password';
   await page.getByLabel('Password', { exact: true }).fill(password);
   if (await setup.isVisible()) {
-    await page.getByLabel('Confirm password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Save and open', exact: true }).click();
   } else {
     await page.getByRole('button', { name: 'Unlock', exact: true }).click();

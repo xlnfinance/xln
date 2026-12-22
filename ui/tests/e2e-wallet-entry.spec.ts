@@ -16,11 +16,10 @@ async function createWallet(page: Page): Promise<void> {
   await expect(level).toContainText(/It takes about \d/, { timeout: 20_000 });
   const create = page.getByRole('button', { name: 'Create wallet', exact: true });
   await page.getByLabel('Name', { exact: true }).fill('entry wallet');
-  await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel('Repeat passphrase', { exact: true }).fill(`${PASSPHRASE}x`);
-  await expect(page.getByText('The passphrases do not match.')).toBeVisible();
+  await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0);
   await expect(create).toBeDisabled();
-  await page.getByLabel('Repeat passphrase', { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+  await expect(create).toBeEnabled();
   // Cancelling before the first progress update must also stop the derivation.
   await create.click();
   await page.getByTestId('gate-busy').getByRole('button', { name: 'Cancel' }).click();
@@ -32,6 +31,38 @@ async function createWallet(page: Page): Promise<void> {
   await create.click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
 }
+
+test('one click starts the new testnet without a confirmation or a second reset', { tag: '@functional' }, async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  await page.goto('/');
+  const online = () => expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+  await online();
+  await page.getByTestId('gate-learn').click();
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+  const vault = await page.evaluate(() => {
+    localStorage.setItem('xln-deploy-version', 'v1-6eb6741a11d6');
+    localStorage.removeItem('xln-deploy-ephemeral');
+    localStorage.setItem('xln-time-state', 'retired');
+    return localStorage.getItem('xln-ui-active-vault');
+  });
+  expect(vault).toBeTruthy();
+  await page.goto('/?gate=1');
+  const reset = page.getByRole('button', { name: 'Reset testnet' });
+  await expect(reset).toBeVisible();
+  await expect(page.locator('.ledger-cover, .ledger-engraving, .gate-mark, input')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(/DELETE XLN DATA|DEPLOY_VERSION/);
+  await reset.click();
+  await online();
+  expect(await page.evaluate(() => localStorage.getItem('xln-time-state'))).toBeNull();
+  await page.reload();
+  await online();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBe(vault);
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('xln-first-testnet-open:')))).toBe(false);
+  expect(dialogs).toEqual([]);
+});
 
 test('a new wallet shows its level, its missing backup and its own passphrase', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(90_000);
@@ -87,7 +118,7 @@ test('restoring from words says what is missing and keeps tower failures beside 
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await page.getByRole('button', { name: /Restore a wallet/ }).click();
-  await expect(page.getByTestId('restore-keys-only')).toContainText('your keys, not your account balances');
+  await expect(page.getByTestId('restore-keys-only')).toContainText('These words restore your keys. Restoring balances also requires a backup');
   await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic!.phrase);
   await page.getByTestId('restore-from-tower').check();
   await expect(page.getByTestId('restore-keys-only')).toHaveCount(0);

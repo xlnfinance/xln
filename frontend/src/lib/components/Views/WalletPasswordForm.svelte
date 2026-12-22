@@ -8,7 +8,7 @@
   export let scheme: 'dark' | 'light' = 'dark';
   export let onCancel: (() => void) | undefined = undefined;
   const dispatch = createEventDispatcher<{ unlocked: void; recover: void }>();
-  let password = '', confirmation = '', error = '', busy = false;
+  let password = '', error = '', busy = false;
   let passwordInput: HTMLInputElement;
   let protectedHere = hasPasswordVault(runtimeId);
   $: wallet = $allRuntimes.find(value => value.id.toLowerCase() === runtimeId.toLowerCase());
@@ -21,7 +21,6 @@
     try {
       if (setup) {
         if (secret.length < 8) throw new Error('Use at least 8 characters.');
-        if (secret !== confirmation) throw new Error('Passwords do not match.');
         const unlockedSeed = seed || wallet?.seed;
         if (!unlockedSeed) throw new Error('Restore your wallet first.');
         await savePasswordVault(runtimeId, unlockedSeed, secret);
@@ -34,7 +33,7 @@
       dispatch('unlocked');
     } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
     finally {
-      confirmation = ''; busy = false;
+      busy = false;
       if (error) { await tick(); passwordInput?.focus(); }
     }
   }
@@ -47,10 +46,6 @@
       {#if protectedHere || setup}
         <label for="local-wallet-password">Password</label>
         <input id="local-wallet-password" type="password" bind:this={passwordInput} bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} required minlength={setup ? 8 : undefined} disabled={busy} />
-        {#if setup}
-          <label for="local-wallet-confirm">Confirm password</label>
-          <input id="local-wallet-confirm" type="password" bind:value={confirmation} autocomplete="new-password" required disabled={busy} />
-        {/if}
         <button type="submit" disabled={busy || !password}>{busy ? 'Opening…' : setup ? 'Save and open' : 'Unlock'}</button>
       {:else}
         <p>Restore this wallet once to set a password for this device.</p>

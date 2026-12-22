@@ -90,6 +90,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
           )}
         </section>
       )}
+      {/* Owner decision: keep the password-free test wallet first on testnets until mainnet launches. */}
       {testNetwork && (
         <section className="gate-start">
           <button

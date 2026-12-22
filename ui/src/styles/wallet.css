@@ -937,25 +937,7 @@ button.crumb:hover {
 
 
 
-/* ---------- gate: institutional archival backdrop ---------- */
-
-.gate {
-	position: relative;
-	isolation: isolate;
-	min-height: 100vh;
-	padding: 56px 20px;
-	background:
-		radial-gradient(65% 48% at 12% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
-		radial-gradient(55% 45% at 88% 4%, color-mix(in srgb, var(--secondary) 6%, transparent), transparent 72%),
-		var(--bg);
-}
-
-:root[data-theme='dark'] .gate {
-	background:
-		radial-gradient(65% 48% at 12% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 72%),
-		radial-gradient(55% 45% at 88% 4%, color-mix(in srgb, var(--secondary) 11%, transparent), transparent 72%),
-		var(--bg);
-}
+/* ---------- wallet access ---------- */
 
 .gate-sheet {
 	display: flex;

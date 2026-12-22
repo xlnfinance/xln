@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronRight, LockKeyhole } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { offersTestMoney } from './runtime/financial/test-money';
 import { HistoryError } from './components/history/HistoryError';
 import { EntitySwitcher } from './components/EntitySwitcher';
@@ -26,19 +26,12 @@ function Masthead({ navigation }: { navigation?: ReactNode }) {
 }
 
 export function LedgerEntrance({ children }: { children: ReactNode }) {
-  return <div className="ledger-wallet ledger-entrance">
-    <Masthead />
-    <main className="ledger-opening">
-      <section className="ledger-cover" aria-labelledby="ledger-title">
-        <h1 id="ledger-title">XLN<br /><i>Wallet</i></h1>
-        <div className="ledger-engraving" aria-hidden="true" />
-      </section>
-      <section className="ledger-access" aria-label="Wallet access">
-        <div className="ledger-access-head"><LockKeyhole size={19} /><h2>Open your wallet</h2></div>
-        {children}
-      </section>
-    </main>
-  </div>;
+  return <main className="ledger-wallet ledger-entrance">
+    <section className="ledger-access" aria-labelledby="wallet-access">
+      <h1 id="wallet-access">Open your wallet</h1>
+      {children}
+    </section>
+  </main>;
 }
 
 export function LedgerLayout({ children, navigation }: { children: ReactNode; navigation: ReactNode }) {

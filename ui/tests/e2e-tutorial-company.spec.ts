@@ -18,7 +18,6 @@ async function openBrainVault(page: Page) {
   const passphrase = crypto.randomUUID() + 'A!';
   await page.getByLabel('Name', { exact: true }).fill('board' + crypto.randomUUID().slice(0, 8));
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');

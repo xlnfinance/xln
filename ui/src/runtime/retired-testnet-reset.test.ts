@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  isDeployVersionMismatchError,
-  reconcileRetiredTestnetPayload,
-  RESET_CONFIRMATION_PHRASE,
-  resetLocalRuntimeStorage,
-} from './retired-testnet-reset';
+import { reconcileRetiredTestnetPayload, TestnetRestart } from './retired-testnet-reset';
 
 const PUBLIC = { development: false, hostname: 'xln.finance' };
 
@@ -101,36 +96,32 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(storage.getItem('xln-deploy-ephemeral')).toBe('0');
   });
 
-  test('detects deploy mismatch errors and clears stored deploy markers during manual reset', async () => {
-    expect(RESET_CONFIRMATION_PHRASE).toBe('DELETE XLN DATA');
-    expect(isDeployVersionMismatchError('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed')).toBe(true);
-    expect(isDeployVersionMismatchError('Network timeout')).toBe(false);
-    expect(isDeployVersionMismatchError(null)).toBe(false);
-
-    const storage = makeMemoryStorage({
-      'xln-deploy-version': 'v1-old',
-      'xln-deploy-ephemeral': '0',
-      'xln-ui-vaults': '[{"id":"v1"}]',
-    });
+  test('old short ID on a disposable testnet restarts on one click and preserves wallets', async () => {
+    const previous = 'v1-6eb6741a11d6';
+    const current = { deployVersion: 'v1-11155111_6a7436afee21.31337_a4d1fe2fbb40.31338_c93b1463dbb2.3448148188_599c76123875.42431_7f1d169d1e66', ephemeralTestnet: true };
+    const storage = makeMemoryStorage({ 'xln-deploy-version': previous, 'xln-ui-vaults': 'saved' });
     let cleared = 0;
-    await expect(
-      resetLocalRuntimeStorage({
-        confirmPhrase: 'wrong',
-        storage,
-        clearRetiredState: async () => { cleared += 1; },
-      }),
-    ).rejects.toThrow('RESET_CONFIRMATION_REQUIRED');
+    const deps = { storage, clearRetiredState: async () => { cleared += 1; } };
+    const probe = () => reconcileRetiredTestnetPayload(current, PUBLIC, deps);
+    const issue = await probe().catch((error: unknown) => error);
+    if (!(issue instanceof TestnetRestart)) throw new Error('Expected manual restart');
     expect(cleared).toBe(0);
-    expect(storage.getItem('xln-deploy-version')).toBe('v1-old');
-
-    await resetLocalRuntimeStorage({
-      confirmPhrase: RESET_CONFIRMATION_PHRASE,
-      storage,
-      clearRetiredState: async () => { cleared += 1; },
-    });
+    expect(storage.getItem('xln-deploy-version')).toBe(previous);
+    storage.setItem('xln-deploy-ephemeral', '0');
+    const restart = () => reconcileRetiredTestnetPayload(current, PUBLIC, deps, issue);
+    await expect(restart()).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    await expect(probe()).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    storage.removeItem('xln-deploy-ephemeral');
+    await expect(reconcileRetiredTestnetPayload({ ...current, ephemeralTestnet: false }, PUBLIC, deps))
+      .rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    expect(cleared).toBe(0);
+    await expect(reconcileRetiredTestnetPayload({ ...current, deployVersion: 'v1-31337_a4d1fe2fbb40' }, PUBLIC, deps, issue))
+      .rejects.toBeInstanceOf(TestnetRestart);
+    expect((await restart()).resetPerformed).toBe(true);
+    expect((await probe()).resetPerformed).toBe(false);
     expect(cleared).toBe(1);
-    expect(storage.getItem('xln-deploy-version')).toBeNull();
-    expect(storage.getItem('xln-deploy-ephemeral')).toBeNull();
-    expect(storage.getItem('xln-ui-vaults')).toBe('[{"id":"v1"}]');
+    expect(storage.getItem('xln-deploy-version')).toBe(current.deployVersion);
+    expect(storage.getItem('xln-deploy-ephemeral')).toBe('1');
+    expect(storage.getItem('xln-ui-vaults')).toBe('saved');
   });
 });

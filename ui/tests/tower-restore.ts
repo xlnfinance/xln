@@ -12,7 +12,6 @@ export async function requestTowerRestore(page: Page, phrase: string, tower: str
 
 export async function saveTowerRestore(page: Page): Promise<void> {
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByLabel('Confirm password', { exact: true }).fill(LOCAL_PASSWORD);
   await page.getByRole('button', { name: 'Save and open', exact: true }).click();
   await expect(page.locator('[data-testid="nav-home"]:visible, .gate-error').first()).toBeVisible({ timeout: 25_000 });
   await expect(page.locator('.gate-error')).toHaveCount(0);

@@ -11,12 +11,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { ErrorText } from '../components/ErrorText';
 import { BackupChoice } from '../components/gate/BackupChoice';
 import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/CreateWallet';
+import type { TestnetRestart } from '../runtime/retired-testnet-reset';
 import { DiscoveryError } from '../components/gate/DiscoveryError';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icons';
-import { Logo } from '../components/Logo';
 import { GateWelcome } from '../components/GateWelcome';
 import { RestoreChoice } from '../components/RestoreChoice';
 import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
@@ -62,30 +62,31 @@ export function Gate() {
   /** The xln stack serving this page (local orchestrator or xln.finance); null on a static host. */
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
   const [testHubId, setTestHubId] = useState('');
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
+  const [failure, setFailure] = useState<Awaited<ReturnType<typeof settleStackDiscovery>> | null>(null);
+  const discoveryError = failure?.error;
+  const [retry, setRetry] = useState<{ restart: TestnetRestart | undefined } | null>(null);
   const discoveryRef = useRef<{ startedAt: number; result: ReturnType<typeof settleStackDiscovery> } | null>(null);
-  const discover = (): ReturnType<typeof settleStackDiscovery> => {
-    const result = settleStackDiscovery(detectStack());
+  const discover = (restart?: TestnetRestart): ReturnType<typeof settleStackDiscovery> => {
+    const result = settleStackDiscovery(detectStack(undefined, restart));
     discoveryRef.current = { startedAt: Date.now(), result };
     return result;
   };
   useEffect(() => {
     let alive = true;
     setStack(undefined);
-    setDiscoveryError(null);
+    setFailure(null);
     // Warm runtime.js immediately in parallel with discovery.
     warmXLN();
-    const probe = discoveryAttempt === 0 && discoveryRef.current ? discoveryRef.current.result : discover();
+    const probe = !retry && discoveryRef.current ? discoveryRef.current.result : discover(retry?.restart);
     void probe.then(result => {
       if (!alive) return;
       setStack(result.stack);
-      setDiscoveryError(result.error);
+      if (result.error) setFailure(result);
     });
     return () => {
       alive = false;
     };
-  }, [discoveryAttempt]);
+  }, [retry]);
 
   const switchMode = (next: GateMode): void => {
     setError(null);
@@ -276,7 +277,7 @@ export function Gate() {
       // Intentional owner UX: public addresses are protected globally by full BrainVault
       // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
       // for fast daily unlock without tying sovereignty to centralized passkey providers.
-      editDraft({ passphrase: '', repeated: '' });
+      editDraft({ passphrase: '' });
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
         ...(network.stack && recovery ? { ...network, recovery } : network),
@@ -507,7 +508,6 @@ export function Gate() {
     return (
       <div className="gate" data-testid="gate-busy">
         <div className="gate-sheet">
-          <GateMark />
           <div className="gate-busy fade-in">
             <p className="caps">{busyStep}</p>
             {progress ? (
@@ -562,8 +562,6 @@ export function Gate() {
   return (
     <div className="gate">
       <div className="gate-sheet">
-        <GateMark />
-        <h1 className="gate-title">xln</h1>
         {location.hash.startsWith('#xln-login?') && (
           <div role="status" className="note">
             Unlock your wallet to review a login request.{' '}
@@ -582,9 +580,9 @@ export function Gate() {
               error={discoveryError}
               onRetry={() => {
                 setError(null);
-                setDiscoveryAttempt(attempt => attempt + 1);
+                setRetry({ restart: failure?.restart });
               }}
-              onFailure={setDiscoveryError}
+              restart={Boolean(failure?.restart)}
             />
           </div>
         ) : (
@@ -607,12 +605,12 @@ export function Gate() {
           </div>
         ) : null}
 
-        {mode === 'landing' && (
+        {!failure?.restart && mode === 'landing' && (
           <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
             testHubs={stack ? firstTestHubs(stack) : []} testHubId={testHubId} onTestHub={setTestHubId} />
         )}
 
-        {mode === 'create' && (
+        {!failure?.restart && mode === 'create' && (
           <CreateWallet
             draft={draft}
             onDraft={editDraft}
@@ -722,8 +720,4 @@ export function Gate() {
       </div>
     </div>
   );
-}
-
-function GateMark() {
-  return <Logo className="gate-mark" size={44} />;
 }

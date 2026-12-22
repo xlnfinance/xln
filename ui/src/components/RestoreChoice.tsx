@@ -18,12 +18,12 @@ export function RestoreChoice({ enabled, secret, address, towerError, source, on
     <div className="field">
       <label className="check-row">
         <input type="checkbox" checked={enabled} onChange={event => onToggle(event.target.checked)} data-testid="restore-from-tower" />
-        <span>{secret === 'words' ? 'I have a backup file or tower' : 'This wallet already exists and I have its backup'}</span>
+        <span>{secret === 'words' ? 'I have a backup file or tower' : 'Restore an existing wallet'}</span>
       </label>
       {!enabled && (
         <p className={`note${secret === 'words' ? ' st-pending' : ''}`} data-testid="restore-keys-only">
-          {secret === 'words' ? 'These words alone bring' : 'If this wallet already exists, its name, passphrase and level alone bring'} back
-          your keys, not your account balances. To bring the balances back, add your backup file or tower.
+          {secret === 'words' ? 'These words restore your keys. ' : ''}
+          Restoring balances also requires a backup file or tower.
         </p>
       )}
       {enabled && (

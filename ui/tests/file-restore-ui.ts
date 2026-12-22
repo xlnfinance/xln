@@ -13,7 +13,6 @@ export async function completeRestore(restored: Page, path: string) {
   await restored.getByTestId('restore-file').setInputFiles(path);
   await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
   await restored.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await restored.getByLabel('Confirm password', { exact: true }).fill(LOCAL_PASSWORD);
   await restored.getByRole('button', { name: 'Save and open', exact: true }).click();
   await expect(restored.locator('[data-testid="nav-home"]:visible, .gate-error').first()).toBeVisible({
     timeout: 25_000,

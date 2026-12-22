@@ -72,7 +72,6 @@ async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string
   await page.getByRole('button', { name: /Create a wallet/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill(String(shards));
   await page.getByRole('button', { name: 'Create wallet', exact: true }).click();

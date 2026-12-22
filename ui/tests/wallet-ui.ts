@@ -15,7 +15,6 @@ export async function importStackPhraseUi(page: Page, phrase: string): Promise<v
     .getByRole('heading', { name: 'Set a local password' })
     .waitFor({ state: 'visible', timeout: BOOT_TIMEOUT });
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByLabel('Confirm password', { exact: true }).fill(LOCAL_PASSWORD);
   await page.getByRole('button', { name: 'Save and open', exact: true }).click();
   await waitForWalletBoot(page);
 }

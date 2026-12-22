@@ -6,13 +6,11 @@
 	--glass-pane: color-mix(in srgb, var(--surface) calc(100% - 8% * var(--xln-glass)), transparent);
 }
 
-.gate,
 .app {
 	background: var(--bg);
 }
 
 /* Subtle luminance preservation for Bank and Terminal material presets */
-:root[data-material='terminal'] .gate,
 :root[data-material='terminal'] .app {
 	background-image:
 		radial-gradient(840px 480px at 18% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 65%),

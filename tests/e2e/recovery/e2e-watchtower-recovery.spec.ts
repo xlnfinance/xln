@@ -188,7 +188,6 @@ async function createRuntimeViaUi(
   await page.getByRole('button', { name: /Create a wallet/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(label);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   if (options.towerUrl) {

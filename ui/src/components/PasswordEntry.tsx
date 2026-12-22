@@ -21,7 +21,6 @@ type Props = {
 };
 export function PasswordEntry({ status, id, name, seed, secretName = 'Password', persistPassword = 'before-open', onOpen, onBack }: Props) {
   const [password, setPassword] = useState('');
-  const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // The Runtime opens right after this form; evaluate its bundle while the password is typed.
@@ -34,7 +33,6 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
     setPassword('');
     try {
       if (seed && secret.length < 8) throw new Error('Use at least 8 characters.');
-      if (seed && secret !== confirmation) throw new Error('Passwords do not match.');
       if (!seed) {
         const resolvedSeed = await unlockPasswordVault(id, secret);
         await onOpen(resolvedSeed);
@@ -61,7 +59,6 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(message.replace('Incorrect password', `Incorrect ${secretName.toLowerCase()}`));
     } finally {
-      setConfirmation('');
       setBusy(false);
     }
   };
@@ -90,21 +87,6 @@ export function PasswordEntry({ status, id, name, seed, secretName = 'Password',
             minLength={seed ? 8 : undefined}
             disabled={busy}
           />
-          {seed && (
-            <>
-              <label htmlFor="wallet-confirm">Confirm password</label>
-              <input
-                className="input boxed"
-                id="wallet-confirm"
-                type="password"
-                autoComplete="new-password"
-                value={confirmation}
-                onChange={event => setConfirmation(event.target.value)}
-                required
-                disabled={busy}
-              />
-            </>
-          )}
           {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
           <button type="submit" className="btn primary" disabled={busy || !password}>
             {busy ? status || 'Opening…' : seed ? 'Save and open' : 'Unlock'}

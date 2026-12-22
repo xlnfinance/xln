@@ -19,6 +19,17 @@ export const isStoredTestnet = (version: string, marker: string | null): boolean
   return new Set(ids).size === ids.length && isDemoNetwork(ids);
 };
 
+// A short fingerprint cannot authorize automatic deletion. Offer a user-initiated
+// runtime reset only on a disposable test catalog, never over an explicit protection marker.
+export function canRestartTestnet(
+  storage: Pick<Storage, 'getItem'>,
+  current: { version: string; ephemeralTestnet: boolean },
+): boolean {
+  return current.ephemeralTestnet && isStoredTestnet(current.version, null)
+    && storage.getItem('xln-deploy-ephemeral') === null
+    && /^v1-[a-f0-9]{12}$/.test(storage.getItem('xln-deploy-version') ?? '');
+}
+
 /**
  * A version names `chainId_contracts` for each chain. Only other contracts under a known chain id
  * mean saved state no longer fits; a chain that was added or is no longer offered leaves the rest valid.
