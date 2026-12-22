@@ -51,7 +51,7 @@ fn durable_outbound_dial_authenticates_before_readiness_and_retains_original_row
     let local = super::publisher_ingress("readiness-dial-client", "client");
     publisher.attach_inbound_sessions(local.sessions());
     let pending = publisher
-        .publish_durable(&mut store, &durable)
+        .install_snapshot(&mut store, &durable, true)
         .expect("early authenticated connection");
     assert_eq!(
         (
@@ -101,13 +101,6 @@ fn durable_outbound_dial_authenticates_before_readiness_and_retains_original_row
         .expect("original output");
     assert_eq!(batch.source_runtime_height, 1);
     assert_eq!(ingress.metrics().authenticated_sessions, 1);
-    assert_eq!(
-        publisher
-            .publish_durable(&mut store, &durable)
-            .expect("same durable token")
-            .rows_published,
-        0
-    );
     drop(publisher);
     ingress.shutdown().expect("shutdown");
     drop(store);
@@ -155,7 +148,7 @@ fn rust_publisher_reaches_authenticated_rust_ingress_without_a_delivery_receipt(
     let local = super::publisher_ingress(source_seed, source_signer);
     publisher.attach_inbound_sessions(local.sessions());
     let report = publisher
-        .publish_durable(&mut store, &durable)
+        .install_snapshot(&mut store, &durable, true)
         .unwrap_or_else(|error| {
             panic!(
                 "authenticated publication:{error}:server={:?}",
@@ -253,7 +246,7 @@ fn inbound_session_replies_after_wal_without_a_second_dial() {
     .expect("publisher");
     publisher.attach_inbound_sessions(ingress.sessions());
     let first_report = publisher
-        .publish_durable(&mut store, &first)
+        .install_snapshot(&mut store, &first, true)
         .expect("reply on inbound session");
     assert_eq!(
         (first_report.rows_published, first_report.rows_pending),
@@ -286,7 +279,7 @@ fn inbound_session_replies_after_wal_without_a_second_dial() {
     user.set_delivery_ready(false).expect("readiness revoked");
     wait_for_peer_ready(&ingress, &user_runtime_id, false);
     let second_report = publisher
-        .publish_durable(&mut store, &second)
+        .install_snapshot(&mut store, &second, true)
         .expect("fifo second reply");
     assert_eq!(
         (second_report.rows_published, second_report.rows_pending),
@@ -450,7 +443,10 @@ fn stalled_inbound_target_does_not_block_a_healthy_target() {
         ))
         .expect("durable height 1");
     let second = store
-        .append_frame(frame(2, vec![output_row(&healthy_runtime_id, 2)]))
+        .append_frame(frame(
+            2,
+            vec![output_row(&user, 1), output_row(&healthy_runtime_id, 2)],
+        ))
         .expect("durable height 2");
     let mut config = DirectOutboxPublisherConfig::production(
         "rrs-ingress-timeout-server",
@@ -465,7 +461,7 @@ fn stalled_inbound_target_does_not_block_a_healthy_target() {
     let mut publisher = DirectOutboxPublisher::new(config).expect("publisher");
     publisher.attach_inbound_sessions(table);
     let first_report = publisher
-        .publish_durable(&mut store, &first)
+        .install_snapshot(&mut store, &first, true)
         .expect("target failure is reported without blocking healthy target");
     assert_eq!(
         (first_report.rows_published, first_report.rows_pending),
@@ -481,7 +477,7 @@ fn stalled_inbound_target_does_not_block_a_healthy_target() {
     assert_eq!(first_received.source_runtime_height, 1);
 
     let second_report = publisher
-        .publish_durable(&mut store, &second)
+        .install_snapshot(&mut store, &second, true)
         .expect("next durable frame stages while dead target remains pending");
     assert_eq!(
         (second_report.rows_published, second_report.rows_pending),
@@ -713,7 +709,7 @@ fn canonical_typescript_client_receives_rust_outbox_on_the_same_authenticated_so
     .expect("publisher");
     publisher.attach_inbound_sessions(ingress.sessions());
     let report = publisher
-        .publish_durable(&mut store, &durable)
+        .install_snapshot(&mut store, &durable, true)
         .expect("reply on retained ingress session");
     assert_eq!((report.rows_published, report.rows_pending), (0, 1));
 

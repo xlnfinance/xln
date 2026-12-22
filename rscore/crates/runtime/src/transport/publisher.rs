@@ -215,44 +215,6 @@ impl DirectOutboxPublisher {
         self.inbound = inbound;
     }
 
-    /// Publish only rows proven durable by the exact token returned after
-    /// LevelDB sync and directory fsync. A successful WebSocket write retires
-    /// the envelope in memory; the transport has deliberately no positive ACK.
-    pub fn publish_durable(
-        &mut self,
-        store: &mut NativeRuntimeStore,
-        durable: &DurableRuntimeFrame,
-    ) -> Result<PublicationReport, RuntimeTransportError> {
-        if self
-            .last_staged_height
-            .is_some_and(|h| durable.height() <= h)
-        {
-            let mut report = PublicationReport {
-                durable_height: durable.height(),
-                ..PublicationReport::default()
-            };
-            self.flush_pending(&mut report)?;
-            return Ok(report);
-        }
-        let prepared = self.prepare_durable(store, durable)?;
-        // This standalone API has no next-frame reducer to carry a lone half.
-        if let Some(index) = prepared.held.first() {
-            return Err(RuntimeTransportError::Outbox(format!(
-                "cross-j-held-without-carry:{index}"
-            )));
-        }
-        self.ensure_queue_capacity(&prepared)?;
-        let mut report = PublicationReport {
-            durable_height: durable.height(),
-            durable_bytes: prepared.bytes,
-            ..PublicationReport::default()
-        };
-        self.stage(prepared)?;
-        self.last_staged_height = Some(durable.height());
-        self.flush_pending(&mut report)?;
-        Ok(report)
-    }
-
     /// Replay-only terminal for the production durable path. It re-reads the
     /// fsynced rows and performs the identical decode, local signer binding
     /// and queue budgeting, then deliberately performs no socket I/O.
@@ -309,24 +271,6 @@ impl DirectOutboxPublisher {
         )?;
         self.check_envelopes(&prepared)?;
         Ok(prepared)
-    }
-
-    fn ensure_queue_capacity(
-        &self,
-        prepared: &PreparedEnvelopeBatch,
-    ) -> Result<(), RuntimeTransportError> {
-        let rows = self
-            .pending_rows
-            .checked_add(prepared.row_count)
-            .ok_or(RuntimeTransportError::Config("queue-row-overflow"))?;
-        let bytes = self
-            .pending_bytes
-            .checked_add(prepared.bytes)
-            .ok_or(RuntimeTransportError::Config("queue-byte-overflow"))?;
-        if rows > self.config.max_queue_rows || bytes > self.config.max_queue_bytes {
-            return Err(RuntimeTransportError::Queue { rows, bytes });
-        }
-        Ok(())
     }
 
     fn stage(&mut self, prepared: PreparedEnvelopeBatch) -> Result<(), RuntimeTransportError> {

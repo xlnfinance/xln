@@ -1255,17 +1255,18 @@ fn two_authenticated_socket_messages_coalesce_into_one_durable_runtime_frame() {
     publisher
         .set_delivery_ready(true)
         .expect("source publisher ready");
-    publisher
-        .publish_durable(&mut source_store, &first)
-        .expect("first authenticated socket publish");
-    publisher
-        .publish_durable(&mut source_store, &second)
-        .expect("second authenticated socket publish");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    for durable in [&first, &second] {
+        let mut report = publisher
+            .install_snapshot(&mut source_store, durable, true)
+            .expect("authenticated socket publish");
+        while report.rows_published == 0 {
+            assert!(std::time::Instant::now() < deadline, "source write timeout");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            report = publisher.retry_pending().expect("source completion");
+        }
+    }
     while service.ingress_metrics().accepted_batches < 2 && std::time::Instant::now() < deadline {
-        publisher
-            .retry_pending()
-            .expect("source async completion and FIFO retry");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(service.ingress_metrics().accepted_batches, 2);

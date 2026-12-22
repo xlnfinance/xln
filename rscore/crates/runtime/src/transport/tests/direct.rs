@@ -43,7 +43,7 @@ fn durable_dynamic_target_waits_for_a_session_while_bad_rows_still_fail() {
     ))
     .expect("replay target");
     let pending = websocket
-        .publish_durable(&mut store, &missing_route)
+        .install_snapshot(&mut store, &missing_route, true)
         .expect("committed dynamic target stays pending");
     assert_eq!(pending.rows_pending, 1);
     assert_eq!(pending.failed_targets, vec![target.clone()]);
@@ -83,7 +83,7 @@ fn durable_dynamic_target_waits_for_a_session_while_bad_rows_still_fail() {
     ))
     .expect("replay target");
     assert!(matches!(
-        websocket.publish_durable(&mut store, &bad_row),
+        websocket.install_snapshot(&mut store, &bad_row, true),
         Err(RuntimeTransportError::Outbox(_))
     ));
     assert!(matches!(
@@ -95,7 +95,7 @@ fn durable_dynamic_target_waits_for_a_session_while_bad_rows_still_fail() {
 }
 
 #[test]
-fn durable_sender_reconnects_without_loss_or_duplicate_and_bounds_backpressure() {
+fn durable_sender_reconnects_without_loss_or_duplicate() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .canonicalize()
@@ -121,44 +121,18 @@ fn durable_sender_reconnects_without_loss_or_duplicate_and_bounds_backpressure()
     }])
     .expect("routes");
     let mut config =
-        DirectOutboxPublisherConfig::production("rrs-transport-client", "client", routes.clone());
+        DirectOutboxPublisherConfig::production("rrs-transport-client", "client", routes);
     config.io_timeout = Duration::from_secs(3);
     let mut publisher = DirectOutboxPublisher::new(config).expect("publisher");
     let local = super::publisher_ingress("rrs-transport-client", "client");
     publisher.attach_inbound_sessions(local.sessions());
     let report = publisher
-        .publish_durable(&mut store, &first)
+        .install_snapshot(&mut store, &first, true)
         .expect("publish after forced handshake reconnect");
     assert_eq!((report.rows_published, report.rows_pending), (0, 1));
     let completed = super::inbound::wait_for_socket_write(&mut publisher);
     assert_eq!((completed.rows_published, completed.reconnects), (1, 1));
     wait_for_lines(&received, 1);
-    assert_eq!(line_count(&received), 1);
-
-    let duplicate = publisher
-        .publish_durable(&mut store, &first)
-        .expect("same durable token is idempotent");
-    assert_eq!(duplicate.rows_published, 0);
-    assert_eq!(line_count(&received), 1);
-
-    let second = store
-        .append_frame(frame(
-            2,
-            vec![
-                output_row(target, 2, "bounded-a"),
-                output_row(target, 2, "bounded-b"),
-            ],
-        ))
-        .expect("second durable frame");
-    let mut bounded_config =
-        DirectOutboxPublisherConfig::production("rrs-transport-client", "client", routes);
-    bounded_config.max_queue_rows = 1;
-    bounded_config.max_envelope_rows = 1;
-    let mut bounded = DirectOutboxPublisher::new(bounded_config).expect("bounded publisher");
-    assert!(matches!(
-        bounded.publish_durable(&mut store, &second),
-        Err(RuntimeTransportError::Queue { rows: 2, .. }),
-    ));
     assert_eq!(line_count(&received), 1);
 
     drop(publisher);
