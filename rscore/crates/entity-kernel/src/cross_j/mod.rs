@@ -3194,9 +3194,15 @@ fn apply_register(
         });
     }
     // A repeat changes nothing: the Pulls and the Account work of the first registration stand.
-    if existing
-        .is_some_and(|prior| !matches!(text(prior, "status"), Some("intent" | "target_prepared")))
+    if let Some(prior) = existing
+        && !matches!(text(prior, "status"), Some("intent" | "target_prepared"))
     {
+        if !is_same_opening(prior, &route, tx.kind)? {
+            return Err(rejected(
+                tx.kind,
+                format!("CROSS_J_REGISTER_OPENING_CONFLICT:{order_id}"),
+            ));
+        }
         return Ok(CrossJurisdictionApplyResult::default());
     }
     // Only hubs admit signed Account work; users only store the mirror.
@@ -3357,9 +3363,11 @@ fn apply_admit(
             ..Default::default()
         });
     }
+    let is_over = route_runtime_expired(&canonical, state.timestamp)
+        || stored.is_some_and(|route| !xln_rscore_engine::cross_j_route::is_opening_route(route));
     if field(&canonical, "sourcePull").is_none()
         || field(&canonical, "targetPull").is_none()
-        || route_runtime_expired(&canonical, state.timestamp)
+        || is_over
     {
         return Err(refuse(&format!("REJECTED:{order_id}")));
     }
@@ -3444,7 +3452,7 @@ fn apply_remove_book_order(
     let order_id = exact_order_id(data, tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;
     let source_account = text(data, "sourceAccountId").filter(|value| !value.is_empty());
-    let reason = text(data, "reason").unwrap_or("cancel_request");
+    let reason = text(data, "reason").filter(|value| !value.is_empty());
     let namespaced_order_id = format!("{source_entity}:{order_id}");
     let order_present = state.orderbook.as_ref().is_some_and(|orderbook| {
         orderbook
@@ -3455,37 +3463,40 @@ fn apply_remove_book_order(
     });
     let removal_message = format!(
         "🌉 Cross-j book remove {order_id}{} {}",
-        if reason.is_empty() {
-            String::new()
-        } else {
-            format!(": {reason}")
-        },
+        reason.map_or_else(String::new, |reason| format!(": {reason}")),
         if order_present {
             "removed"
         } else {
             "not-present"
         },
     );
-    if route_order_id(tx.kind, &route)? != order_id
-        || nested_text(&route, "source", "entityId").map(normalized) != Some(source_entity.clone())
-        || route_book_owner(&route) != normalized(&state.entity_id)
-    {
-        return Err(rejected(tx.kind, "CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH"));
-    }
-    let route_hash = text(&route, "routeHash")
-        .map(normalized)
-        .ok_or_else(|| invalid(tx.kind, "ROUTE_HASH_MISSING"))?;
+    let local = normalized(&state.entity_id);
+    let source_side =
+        |route: &CanonicalValue, side| nested_text(route, "source", side).map(normalized);
+    // The sender names the order; this book answers from its own route only.
+    let stored = state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .and_then(|routes| routes.get(&order_id));
+    let stored = match stored {
+        Some(stored)
+            if is_same_opening(stored, &route, tx.kind)?
+                && source_side(stored, "entityId").as_ref() == Some(&source_entity)
+                && route_book_owner(stored) == local
+                // Only another Entity waits for the confirmation.
+                && (source_account.is_none()
+                    || source_side(stored, "counterpartyEntityId").as_ref() != Some(&local)) =>
+        {
+            stored
+        }
+        _ => return Err(rejected(tx.kind, "CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH")),
+    };
     let admission_key = format!("{source_entity}:{order_id}");
     let admission = state
         .cross_jurisdiction_book_admissions
         .as_ref()
         .and_then(|values| values.get(&admission_key))
         .cloned();
-    if let Some(admission) = &admission
-        && text(admission, "routeHash").map(normalized) != Some(route_hash)
-    {
-        return Err(rejected(tx.kind, "CROSS_J_CANCEL_ADMISSION_ROUTE_MISMATCH"));
-    }
     let now = CanonicalValue::Number(
         CanonicalNumber::try_from_u64(state.timestamp)
             .map_err(|_| invalid(tx.kind, "TIMESTAMP_UNSAFE"))?,
@@ -3493,21 +3504,11 @@ fn apply_remove_book_order(
     // TS acks only a cancel-request removal (it carries sourceAccountId);
     // settlement removals carry none and get no ack.
     // ACK with this book's own progress: the requester's copy may be stale.
-    let ack_route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|values| values.get(&order_id))
-        .cloned()
-        .unwrap_or_else(|| route.clone());
     let outputs = match source_account {
         Some(source_account) => {
-            let route = &ack_route;
-            let source_hub = nested_text(route, "source", "counterpartyEntityId")
-                .map(normalized)
+            let route = stored;
+            let source_hub = source_side(route, "counterpartyEntityId")
                 .ok_or_else(|| invalid(tx.kind, "SOURCE_HUB_MISSING"))?;
-            if source_hub.is_empty() || source_hub == normalized(&state.entity_id) {
-                return Err(invalid(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_TARGET_INVALID"));
-            }
             if route_signer(route, &source_hub).is_none() {
                 return Err(invalid(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_SIGNER_MISSING"));
             }
@@ -3519,7 +3520,7 @@ fn apply_remove_book_order(
                     ("sourceAccountId".into(), string(source_account)),
                     ("route".into(), route.clone()),
                     ("removedAt".into(), now.clone()),
-                    ("reason".into(), string(reason)),
+                    ("reason".into(), string(reason.unwrap_or("cancel_request"))),
                 ]),
             )?;
             vec![routed_for_route(route, &source_hub, vec![ack], tx.kind)?]
@@ -6507,6 +6508,9 @@ mod tests {
             2_000,
         );
         owner.orderbook = Some(crate::swapbook::OrderbookState::empty(10_000));
+        collection(&mut owner.cross_jurisdiction_swaps)
+            .insert("order-1".into(), canonical.clone())
+            .expect("route");
         let removal = CanonicalEntityTx::from_frame_projection(
             kind,
             obj(vec![

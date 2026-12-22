@@ -829,8 +829,9 @@ test('a repeated opening message never rewrites what an Entity holds', async () 
   const otherPull = { ...route, targetPull: { ...route.targetPull!, pullId: `0x${'ee'.repeat(32)}` } };
   const registered = context('targetHub');
   registered.state.crossJurisdictionSwaps!.set(route.orderId, route);
-  for (const repeat of [route, otherPull]) {
+  for (const [repeat, refusal] of [[route, undefined], [otherPull, 'CROSS_J_REGISTER_OPENING_CONFLICT']] as const) {
     const result = await applyEntityTx(registered.env, registered.state, { type: 'registerCrossJurisdictionSwap', data: { route: repeat } });
+    expect(result.skippedError?.split(':')[0]).toBe(refusal);
     expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
     expect(result.accountTxs ?? []).toEqual([]);
   }

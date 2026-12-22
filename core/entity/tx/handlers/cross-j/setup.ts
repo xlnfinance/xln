@@ -21,6 +21,7 @@ import {
 import {
   canonicalizeCrossJurisdictionRouteForKnownEntities,
   isCrossJurisdictionRouteParticipant,
+  isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
@@ -555,6 +556,9 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   }
   // A repeat changes nothing: the Pulls and the Account work of the first registration stand.
   if (existing && existing.status !== 'intent' && existing.status !== 'target_prepared') {
+    if (!isSameCrossJurisdictionOpening(existing, route)) {
+      throw rejectFailure('CROSS_J_REGISTER_OPENING_CONFLICT', `CROSS_J_REGISTER_OPENING_CONFLICT:${route.orderId}`);
+    }
     return { newState, outputs: [] };
   }
   const localPull = localEntityId === sourceHubEntityId

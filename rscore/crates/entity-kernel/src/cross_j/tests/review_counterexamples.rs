@@ -2028,12 +2028,14 @@ fn a_repeated_opening_message_never_rewrites_what_an_entity_holds() {
     let repeated = apply_admit(&mut state, &tx(kind, opening.clone())).expect("a repeat");
     assert_eq!(state, held);
     assert!(repeated.orderbook_deltas.is_empty());
-    for repeat in [opening, other_pull] {
-        let repeated = apply_register(&mut state, &Default::default(), &tx(register, repeat))
-            .expect("a repeated registration");
-        assert_eq!(state, held);
-        assert!(repeated.proposal_work.is_empty());
-    }
+    assert!(matches!(
+        apply_register(&mut state, &Default::default(), &tx(register, other_pull)),
+        Err(EntityKernelError::RejectedEntityTx { .. })
+    ));
+    let repeated = apply_register(&mut state, &Default::default(), &tx(register, opening))
+        .expect("a repeated registration");
+    assert_eq!(state, held);
+    assert!(repeated.proposal_work.is_empty());
 }
 
 /// The book confirms a removal from its own order, never from the route the message brings.

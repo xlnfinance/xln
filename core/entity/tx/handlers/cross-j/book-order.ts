@@ -197,7 +197,8 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
     addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: duplicate ${admitted.status}`);
     return { newState, outputs: [], swapOffersCreated: [] };
   }
-  if (!route.sourcePull || !route.targetPull || isCrossJurisdictionRouteExpired(route, now)) {
+  const isOver = isCrossJurisdictionRouteExpired(route, now) || (stored && !isCrossJurisdictionOpeningRoute(stored));
+  if (!route.sourcePull || !route.targetPull || isOver) {
     throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', `CROSS_J_BOOK_ADMIT_REJECTED: order=${route.orderId}`);
   }
   // What this Entity already knows of the order stays: the message can only repeat it.
@@ -308,16 +309,12 @@ export const applyCrossJurisdictionBookFillToState = (
 };
 
 const buildCrossJurisdictionBookRemovalAckOutput = (
-  ownerState: EntityState,
   route: CrossJurisdictionSwapRoute,
   sourceAccountId: string,
   removedAt: number,
   reason: string,
 ) => {
   const sourceHubEntityId = normalizeEntityRef(route.source.counterpartyEntityId);
-  if (!sourceHubEntityId || sourceHubEntityId === normalizeEntityRef(ownerState.entityId)) {
-    throw haltRuntimeFailure("CROSS_J_BOOK_REMOVAL_ACK_TARGET_INVALID", `CROSS_J_BOOK_REMOVAL_ACK_TARGET_INVALID:order=${route.orderId}:target=${sourceHubEntityId}`);
-  }
   const signerId = crossJurisdictionRouteSignerHint(route, sourceHubEntityId);
   if (!signerId) {
     throw haltRuntimeFailure("CROSS_J_BOOK_REMOVAL_ACK_SIGNER_MISSING", `CROSS_J_BOOK_REMOVAL_ACK_SIGNER_MISSING:order=${route.orderId}:target=${sourceHubEntityId}`);
@@ -343,52 +340,44 @@ export const handleRemoveCrossJurisdictionBookOrderEntityTx = (
 ) => {
   const newState = stateForEntityTx(entityState, options);
   const now = deterministicEntityTimestamp(newState, env);
-  // Same fences as Rust `apply_remove_book_order`: the removal must name this
-  // book's admitted route. The source hub sends it, so each refusal is a
-  // typed reject of its runtimeOutput.
+  // Same fences as Rust `apply_remove_book_order`. The sender names the order;
+  // this book answers from its own route only, and each refusal is typed.
+  const { orderId, sourceEntityId, sourceAccountId, reason } = entityTx.data;
   if (!entityTx.data.route) {
-    throw rejectFailure('CROSS_J_BOOK_REMOVAL_ROUTE_MISSING', `CROSS_J_BOOK_REMOVAL_ROUTE_MISSING:${entityTx.data.orderId}`);
+    throw rejectFailure('CROSS_J_BOOK_REMOVAL_ROUTE_MISSING', `CROSS_J_BOOK_REMOVAL_ROUTE_MISSING:${orderId}`);
   }
   const route = canonicalPeerCrossJurisdictionRoute(entityTx.data.route, 'CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH');
+  const stored = newState.crossJurisdictionSwaps?.get(orderId);
+  const local = normalizeEntityRef(newState.entityId);
   if (
-    route.orderId !== entityTx.data.orderId ||
-    normalizeEntityRef(route.source.entityId) !== normalizeEntityRef(entityTx.data.sourceEntityId) ||
-    crossJurisdictionBookOwnerRef(route) !== normalizeEntityRef(newState.entityId)
+    !stored ||
+    !isSameCrossJurisdictionOpening(stored, route) ||
+    normalizeEntityRef(stored.source.entityId) !== normalizeEntityRef(sourceEntityId) ||
+    crossJurisdictionBookOwnerRef(stored) !== local ||
+    // Only another Entity waits for the confirmation.
+    (sourceAccountId && normalizeEntityRef(stored.source.counterpartyEntityId) === local)
   ) {
-    throw rejectFailure('CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH', `CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH:${entityTx.data.orderId}`);
-  }
-  const admission = newState.crossJurisdictionBookAdmissions?.get(
-    crossJurisdictionBookAdmissionKeyFor(entityTx.data.sourceEntityId, entityTx.data.orderId),
-  );
-  if (admission && normalizeEntityRef(admission.routeHash || '') !== normalizeEntityRef(route.routeHash || '')) {
-    throw rejectFailure('CROSS_J_CANCEL_ADMISSION_ROUTE_MISMATCH', `CROSS_J_CANCEL_ADMISSION_ROUTE_MISMATCH:${entityTx.data.orderId}`);
+    throw rejectFailure('CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH', `CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH:${orderId}`);
   }
   const removed = removeCrossJurisdictionBookOrderByRouteId(
     newState,
-    entityTx.data.sourceEntityId,
-    entityTx.data.orderId,
+    sourceEntityId,
+    orderId,
     options?.storageChanges ?? [],
   );
   // ACK with this book's own progress: the requester's copy may be stale.
-  const ackRoute = newState.crossJurisdictionSwaps?.get(entityTx.data.orderId) ?? route;
-  const outputs = entityTx.data.sourceAccountId
-    ? [buildCrossJurisdictionBookRemovalAckOutput(
-        newState,
-        ackRoute,
-        entityTx.data.sourceAccountId,
-        now,
-        entityTx.data.reason || 'cancel_request',
-      )]
+  const outputs = sourceAccountId
+    ? [buildCrossJurisdictionBookRemovalAckOutput(stored, sourceAccountId, now, reason || 'cancel_request')]
     : [];
   markCrossJurisdictionBookAdmissionClosed(
     newState,
-    entityTx.data.sourceEntityId,
-    entityTx.data.orderId,
+    sourceEntityId,
+    orderId,
     now,
   );
   addMessage(
     newState,
-    `🌉 Cross-j book remove ${entityTx.data.orderId}${entityTx.data.reason ? `: ${entityTx.data.reason}` : ''} ` +
+    `🌉 Cross-j book remove ${orderId}${reason ? `: ${reason}` : ''} ` +
       `${removed ? 'removed' : 'not-present'}`,
   );
   return { newState, outputs };

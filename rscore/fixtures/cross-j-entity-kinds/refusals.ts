@@ -29,6 +29,8 @@ const reissued = (route: Route, terms: Partial<Route>): Route => {
 };
 const materialized = (intent: Route, now = NOW): Route =>
   buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: SEED, now });
+/** The route hash does not cover the Pulls. */
+const otherPull = (route: Route): Route => ({ ...route, targetPull: { ...route.targetPull!, pullId: OTHER } });
 const resting = (route: Route = preparedRoute()): Route => ({ ...route, status: 'resting' });
 const sourceHub = (route?: Route): EntityState => state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, route);
 const targetHub = (route?: Route): EntityState => state(TARGET_HUB, TARGET_HUB_SIGNER, TARGET_USER, route);
@@ -40,9 +42,9 @@ const frozen = (value: EntityState, user: string): EntityState => {
 const prepare = (route: Route): EntityTx => ({ type: 'prepareCrossJurisdictionSwap', data: { route } });
 const register = (route: Route): EntityTx => ({ type: 'registerCrossJurisdictionSwap', data: { route } });
 const admit = (route: Route): EntityTx => ({ type: 'admitCrossJurisdictionBookOrder', data: { route } });
-const remove = (route: Route): EntityTx => ({
+const remove = (route: Route, confirm: { sourceAccountId?: string } = {}): EntityTx => ({
   type: 'removeCrossJurisdictionBookOrder',
-  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, route },
+  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, route, ...confirm },
 });
 const removed = (route: Route): EntityTx => ({
   type: 'crossJurisdictionBookOrderRemoved',
@@ -147,6 +149,9 @@ const cases = (): Case[] => {
     { name: 'register-elsewhere', initial: state(OTHER, SOURCE_USER_SIGNER, SOURCE_USER), tx: register(resting()) },
     { name: 'register-foreign-signer', initial: targetHub(), tx: register(resting(signer)) },
     { name: 'register-unknown-token', initial: targetHub(), tx: register(resting(materialized(unknownToken))) },
+    { name: 'register-repeat', initial: targetHub(resting()), tx: register(resting()) },
+    { name: 'register-other-pull', initial: targetHub(resting()), tx: register(otherPull(resting())) },
+    { name: 'admit-other-pull', initial: sourceHub(resting()), tx: admit(otherPull(resting())) },
     { name: 'admit-live-account', initial: sourceHub(), tx: admit(resting()) },
     { name: 'admit-frozen-account', initial: frozen(sourceHub(), SOURCE_USER), tx: admit(resting()) },
     // The gate knows the user by the source id only, so another id on the target chain is booked.
@@ -162,6 +167,10 @@ const cases = (): Case[] => {
     { name: 'admit-after-clear-request', initial: sourceHub({ ...resting(), status: 'clear_requested', updatedAt: NOW + 5 }), tx: admit(resting()) },
     { name: 'admit-after-cancel', initial: sourceHub({ ...resting(), status: 'cancelled', updatedAt: NOW + 5 }), tx: admit(resting()) },
     { name: 'admit-twice-keeps-fills', initial: withAdmission({ route: filledRoute() }, resting()), tx: admit(resting()) },
+    { name: 'remove-own-order', initial: withAdmission({}, resting()), tx: remove(resting()) },
+    { name: 'remove-own-order-with-confirmation', initial: withAdmission({}, resting()), tx: remove(resting(), { sourceAccountId: SOURCE_USER }) },
+    { name: 'remove-remote-order', initial: targetHub(resting(materialized(atTargetHub))), tx: remove(resting(materialized(atTargetHub)), { sourceAccountId: SOURCE_USER }) },
+    { name: 'remove-unknown-order', initial: targetHub(), tx: remove({ ...resting(materialized(atTargetHub)), fillSeq: 1 }, { sourceAccountId: SOURCE_USER }) },
     { name: 'remove-wrong-hash', initial: sourceHub(resting()), tx: remove({ ...resting(), routeHash: OTHER }) },
     { name: 'remove-at-another-hub', initial: targetHub(resting()), tx: remove(resting()) },
     { name: 'remove-other-terms', initial: withAdmission({}), tx: remove(resting(materialized(moreGive))) },
