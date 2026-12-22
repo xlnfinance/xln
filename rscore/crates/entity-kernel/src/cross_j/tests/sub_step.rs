@@ -99,8 +99,7 @@ fn recorded_ratio(fill: &CrossJurisdictionBookFill) -> Option<u64> {
 
 fn commit_fills(owner: &mut EntityStateSlice, effects: Vec<CrossJurisdictionBookFill>) {
     for fill in effects {
-        let committed =
-            commit_cross_jurisdiction_book_fill(owner, fill, None).expect("commit progress");
+        let committed = commit_cross_jurisdiction_book_fill(owner, fill).expect("commit progress");
         apply_cross_jurisdiction_fill_deltas(
             owner.orderbook.as_mut().unwrap(),
             &committed.orderbook_deltas,
@@ -267,7 +266,7 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
                 .is_empty()
         );
         let before = owner.clone();
-        let retry = committed::apply_source_hub_fill_progress(&mut owner, None, &notice, kind);
+        let retry = committed::apply_source_hub_fill_progress(&mut owner, &notice, kind, rejected);
         assert!(retry.unwrap().is_none());
         assert_eq!(owner, before);
     }
@@ -282,14 +281,14 @@ fn cross_j_sub_step_keeps_the_ratio_and_requires_both_executions() {
         "cumulativeExecutionSourceAmount",
         "cumulativeExecutionTargetAmount",
     ] {
-        let mut invalid = fill.data.clone();
-        set(&mut invalid, key, CanonicalValue::BigInt(100.into())).unwrap();
+        let mut unchanged = fill.data.clone();
+        set(&mut unchanged, key, CanonicalValue::BigInt(100.into())).unwrap();
         let mut prior = ask.clone();
-        let result = committed::with_fill_progress(&mut prior, &invalid, 2_000, kind, "FILL");
+        let result = committed::with_fill_progress(&mut prior, &unchanged, 2_000, kind, invalid);
         assert!(result.is_err());
         assert_eq!(prior, ask);
     }
-    committed::with_fill_progress(&mut ask, &fill.data, 2_000, kind, "FILL").unwrap();
+    committed::with_fill_progress(&mut ask, &fill.data, 2_000, kind, invalid).unwrap();
     assert_eq!(unsigned(&ask, "cumulativeFillRatio"), Some(1));
     assert_eq!(bigint(&ask, "executionSourceAmount"), Some(600.into()));
     assert!(equal_leg_fill(ask, 100_000_000).is_err());
@@ -695,7 +694,7 @@ fn cross_j_sub_step_with_cancel_records_the_trade() {
     collection(&mut state.cross_jurisdiction_swaps)
         .insert("order-1".into(), ask)
         .unwrap();
-    committed::apply_source_hub_fill_progress(&mut state, None, &data, kind)
+    committed::apply_source_hub_fill_progress(&mut state, &data, kind, rejected)
         .unwrap()
         .expect("the cancel requests the clear");
     let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();

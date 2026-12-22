@@ -58,7 +58,7 @@ import {
   enqueueJHistoryRewindForReplicaKeysWithSummary,
 } from '../../jurisdiction/adapter/events/history-rewind';
 import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
-import { crossJurisdictionFillProgressError } from '../../extensions/cross-j';
+import { applyCrossJurisdictionFillProgress } from '../../extensions/cross-j';
 import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { handleRequestCrossJurisdictionClearEntityTx } from '../../entity/tx/handlers/cross-j/clear';
 import {
@@ -1037,12 +1037,14 @@ describe('Audit 66-item closing regressions', () => {
       executionTargetAmount: 10n,
     } as never;
     const step = (fillSeq: number, cumulativeExecutionSourceAmount: bigint, cumulativeExecutionTargetAmount: bigint) =>
-      crossJurisdictionFillProgressError(route, { fillSeq, cumulativeExecutionSourceAmount, cumulativeExecutionTargetAmount });
-    expect(step(2, 10n, 20n)).toBe('no new trade 10/20');
-    expect(step(2, 20n, 10n)).toBe('no new trade 20/10');
-    expect(step(2, 1_001n, 20n)).toBe('trade above the order 1001/20');
-    expect(step(3, 20n, 20n)).toBe('bad seq 3, expected 2');
-    expect(step(2, 11n, 11n)).toBeNull();
+      applyCrossJurisdictionFillProgress(route, { fillSeq, cumulativeExecutionSourceAmount, cumulativeExecutionTargetAmount }, 1);
+    expect(step(2, 10n, 20n)).toBeUndefined();
+    expect(step(2, 20n, 10n)).toBeUndefined();
+    expect(step(2, 1_001n, 20n)).toBeUndefined();
+    expect(step(1, 20n, 20n)).toBeUndefined();
+    expect(step(2, 11n, 11n)?.executionTargetAmount).toBe(11n);
+    // A later step carries the totals of every step before it.
+    expect(step(5, 20n, 20n)).toMatchObject({ fillSeq: 5, executionSourceAmount: 20n });
   });
 
   test('a solo checkpoint consumes only the first occurrence of a reused barrier', async () => {

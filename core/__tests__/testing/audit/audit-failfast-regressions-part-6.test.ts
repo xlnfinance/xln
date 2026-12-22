@@ -500,7 +500,7 @@ describe('audit fail-fast regressions', () => {
       crossJurisdiction: route,
     });
     state.accounts.set(sourceUser, account);
-    state.crossJurisdictionSwaps = new Map([[offerId, route]]);
+    state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
     mergeCrossJurisdictionBookAdmission(state, route, env.state.timestamp).status = 'admitted';
 
     const result = await handlePrepareDispute(
@@ -527,11 +527,20 @@ describe('audit fail-fast regressions', () => {
         orderId: offerId,
         sourceEntityId: sourceUser,
         sourceAccountId: sourceUser,
-        route,
+        // The book filled half before it removed the row, and that notice has not arrived.
+        route: { ...route, status: 'partially_filled', fillSeq: 2, cumulativeFillRatio: 32_768,
+          executionSourceAmount: 500n, executionTargetAmount: 1_000n },
         removedAt: env.state.timestamp,
         reason: 'account_dispute_prepare',
       },
     });
+    expect(afterAck.newState.crossJurisdictionSwaps?.get(offerId)).toMatchObject({
+      status: 'clear_requested', fillSeq: 2, cumulativeFillRatio: 32_768,
+      executionSourceAmount: 500n, executionTargetAmount: 1_000n,
+    });
+    expect(afterAck.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([
+      { type: 'requestCrossJurisdictionClear', data: { orderId: offerId, cancelRemainder: true } },
+    ]);
     const preparedAccount = afterAck.newState.accounts.get(sourceUser)!;
     expect(preparedAccount.disputePrepare?.pendingOrderbookRemovalIds).toBeUndefined();
     expect(readEntityFrameEventMessages(afterAck.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);

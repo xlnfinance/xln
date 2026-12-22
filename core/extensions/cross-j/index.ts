@@ -241,35 +241,28 @@ export function crossJurisdictionFillRatioAfter(route: CrossJurisdictionSwapRout
     : previous.fillRatio;
 }
 
-/** Name the broken rule, or return null when the step may be applied. */
-export function crossJurisdictionFillProgressError(
-  route: CrossJurisdictionSwapRoute,
-  input: CrossJurisdictionFillProgressInput,
-): string | null {
-  const expectedSeq = (route.fillSeq ?? 0) + 1;
-  if (input.fillSeq !== expectedSeq) return `bad seq ${input.fillSeq}, expected ${expectedSeq}`;
-  const { cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: target } = input;
-  const executed = getCrossJurisdictionExecutedAmounts(route);
-  if (source <= executed.source || target <= executed.target) return `no new trade ${source}/${target}`;
-  if (source > BigInt(route.source.amount) || target > BigInt(route.target.amount)) return `trade above the order ${source}/${target}`;
-  return null;
-}
-
+/**
+ * Each step carries both traded totals, so a later one replaces every earlier one that never arrived.
+ * Undefined when the step adds nothing to both totals or trades above the order.
+ */
 export function applyCrossJurisdictionFillProgress(
   route: CrossJurisdictionSwapRoute,
   input: CrossJurisdictionFillProgressInput,
   updatedAt: number,
-  errorPrefix: string,
-): CrossJurisdictionSwapRoute {
-  const error = crossJurisdictionFillProgressError(route, input);
-  if (error) throw haltRuntimeFailure(errorPrefix, `${errorPrefix}: route=${route.orderId} ${error}`);
-  const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, input.cumulativeExecutionTargetAmount);
+): CrossJurisdictionSwapRoute | undefined {
+  const { fillSeq, cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: target } = input;
+  const executed = getCrossJurisdictionExecutedAmounts(route);
+  if (
+    fillSeq <= (route.fillSeq ?? 0) || source <= executed.source || target <= executed.target
+    || source > BigInt(route.source.amount) || target > BigInt(route.target.amount)
+  ) return undefined;
+  const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, target);
   return {
     ...route,
-    fillSeq: input.fillSeq,
+    fillSeq,
     cumulativeFillRatio,
-    executionSourceAmount: input.cumulativeExecutionSourceAmount,
-    executionTargetAmount: input.cumulativeExecutionTargetAmount,
+    executionSourceAmount: source,
+    executionTargetAmount: target,
     status: cumulativeFillRatio >= CROSS_J_MAX_FILL_RATIO ? 'clear_requested' : 'partially_filled',
     updatedAt,
   };

@@ -39,10 +39,27 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
   if (normalizeEntityRef(currentRoute.routeHash || '') !== normalizeEntityRef(route.routeHash || '')) {
     throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH', `CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH:order=${route.orderId}`);
   }
+  const outputs: EntityInput[] = [];
+  // The ACK carries the book owner's committed progress; it may be ahead of
+  // this mirror when its fill notice is still in flight. Cancel from the
+  // later of the two so neither the clear nor a dispute settles below what the book filled.
+  const cancelAtBookProgress = (): boolean => {
+    const progress = (route.fillSeq ?? 0) > (currentRoute.fillSeq ?? 0) ? route : currentRoute;
+    const executed = getCrossJurisdictionExecutedAmounts(progress);
+    return applySourceHubCrossJurisdictionFillProgress(env, newState, {
+      orderId: route.orderId,
+      ...(currentRoute.routeHash ? { routeHash: currentRoute.routeHash } : {}),
+      fillSeq: progress.fillSeq ?? 0,
+      cumulativeExecutionSourceAmount: executed.source,
+      cumulativeExecutionTargetAmount: executed.target,
+      cancelRemainder: true,
+    }, outputs, options?.storageChanges ?? [], rejectFailure);
+  };
   // A dispute waiting on this removal must be released even when the route
   // already settled: the ACK can race the close that retired the offer.
   const pendingDisputeRemovals = visible?.disputePrepare?.pendingOrderbookRemovalIds;
   if ((visible?.status ?? 'active') === 'dispute_preparing' && pendingDisputeRemovals?.includes(route.orderId)) {
+    cancelAtBookProgress();
     const account = getEntityAccountForWrite(newState.accounts, entityTx.data.sourceAccountId);
     if (!account?.disputePrepare) throw new Error(`CROSS_J_BOOK_REMOVAL_WRITE_ACCOUNT_MISSING:${entityTx.data.sourceAccountId}`);
     applyEntityAccountEnvelopeUpdate(env, entityTx.data.sourceAccountId, account, {
@@ -57,7 +74,7 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
       options?.storageChanges,
       true,
     );
-    return { newState: drafted.newState, outputs: drafted.outputs, accountTxs: [] };
+    return { newState: drafted.newState, outputs: [...outputs, ...drafted.outputs], accountTxs: [] };
   }
   if (isCrossJurisdictionTerminalStatus(currentRoute.status)) {
     return { newState, outputs: [], accountTxs: [] };
@@ -71,22 +88,7 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
     route.orderId,
     entityTx.data.removedAt,
   );
-  const outputs: EntityInput[] = [];
-  // The ACK carries the book owner's committed progress; it may be ahead of
-  // this mirror when its fill notice is still in flight. Cancel from the
-  // later of the two so the clear never settles below what the book filled.
-  const currentSeq = Math.max(0, Math.floor(Number(currentRoute.fillSeq ?? 0) || 0));
-  const carriedSeq = Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
-  const progress = carriedSeq > currentSeq ? route : currentRoute;
-  const executed = getCrossJurisdictionExecutedAmounts(progress);
-  const applied = applySourceHubCrossJurisdictionFillProgress(env, newState, {
-    orderId: route.orderId,
-    ...(currentRoute.routeHash ? { routeHash: currentRoute.routeHash } : {}),
-    fillSeq: carriedSeq > currentSeq ? currentSeq + 1 : currentSeq,
-    cumulativeExecutionSourceAmount: executed.source,
-    cumulativeExecutionTargetAmount: executed.target,
-    cancelRemainder: true,
-  }, outputs, options?.storageChanges ?? []);
+  const applied = cancelAtBookProgress();
   addMessage(
     newState,
     applied

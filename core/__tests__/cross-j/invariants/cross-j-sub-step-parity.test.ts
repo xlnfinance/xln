@@ -108,7 +108,7 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
   })!;
   expect(sub).toMatchObject({ fillSeq: 2, cancelRemainder: false, executionSourceAmount: 500n, executionTargetAmount: 500n });
 
-  const afterSub = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(sub), 2_000, 'TEST');
+  const afterSub = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(sub), 2_000)!;
   expect(afterSub).toMatchObject({
     status: 'partially_filled', fillSeq: 2, cumulativeFillRatio: 1, executionSourceAmount: 600n, executionTargetAmount: 600n,
   });
@@ -128,6 +128,6 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
     weightedCost: 25_000_000n,
   })!;
   expect(stepped).toMatchObject({ fillSeq: 3, cancelRemainder: false });
-  expect(applyCrossJurisdictionFillProgress(afterSub, buildCrossJurisdictionFillProgressData(stepped), 3_000, 'TEST'))
+  expect(applyCrossJurisdictionFillProgress(afterSub, buildCrossJurisdictionFillProgressData(stepped), 3_000))
     .toMatchObject({ cumulativeFillRatio: 3, executionTargetAmount: 3_100n });
 });

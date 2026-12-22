@@ -547,7 +547,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     ).toBe(false);
   });
 
-  test('duplicate fill notice is idempotent and a foreign route hash fails fast', async () => {
+  test('duplicate fill notice is idempotent and a foreign route hash is refused alone', async () => {
     const env = createEmptyEnv('cross-fill-notice-idempotent');
     env.state.timestamp = 10_000;
     env.quietRuntimeLogs = true;
@@ -603,13 +603,13 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(duplicate.newState.crossJurisdictionSwaps?.get(route.orderId)?.fillSeq).toBe(1);
     expect(duplicate.newState.crossJurisdictionSwaps?.get(route.orderId)?.cumulativeFillRatio).toBe(32_768);
 
-    await expect(
-      applyEntityTx(env, state, {
-        type: 'crossJurisdictionFillNotice',
-        data: { orderId: route.orderId, routeHash: `0x${'ee'.repeat(32)}`, fillSeq: 2,
-          cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 675n },
-      }),
-    ).rejects.toThrow(/CROSS_J_FILL_ROUTE_HASH_MISMATCH/);
+    const foreign = await applyEntityTx(env, state, {
+      type: 'crossJurisdictionFillNotice',
+      data: { orderId: route.orderId, routeHash: `0x${'ee'.repeat(32)}`, fillSeq: 2,
+        cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 675n },
+    });
+    expect(foreign.skippedError).toContain('CROSS_J_FILL_ROUTE_HASH_MISMATCH');
+    expect(foreign.newState.crossJurisdictionSwaps?.get(route.orderId)).toEqual(route);
   });
 
   test('committed partial fill notice updates the source Hub route without an Account round trip', async () => {

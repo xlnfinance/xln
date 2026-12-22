@@ -492,36 +492,34 @@ fn committed_pull_close(
     }
 }
 
+/// How a refused step ends: a delivered notice is refused alone, our own book stops the Runtime.
+pub(super) type Refuse = fn(EntityTxKind, String) -> EntityKernelError;
+
 /// Apply one step of order progress (TS `applyCrossJurisdictionFillProgress`).
-/// Both traded totals must grow and stay inside the order; the ratio follows.
+/// Each step carries both traded totals, so a later one replaces every earlier one that never
+/// arrived. Both must grow and stay inside the order; the ratio follows.
 pub(super) fn with_fill_progress(
     route: &mut CanonicalValue,
     data: &CanonicalValue,
     updated_at: u64,
     kind: EntityTxKind,
-    prefix: &'static str,
+    refuse: Refuse,
 ) -> Result<(), EntityKernelError> {
-    let next_seq =
-        unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
-    let previous_seq = unsigned(route, "fillSeq").unwrap_or(0);
-    if next_seq != previous_seq.saturating_add(1) {
-        return Err(committed_invalid(
-            prefix,
-            format!("FILL_SEQ:{previous_seq}:{next_seq}"),
-        ));
-    }
+    let order_id = text(route, "orderId").unwrap_or_default();
+    let next_seq = unsigned(data, "fillSeq").unwrap_or(0);
     let executed_source = required_bigint(data, "cumulativeExecutionSourceAmount", kind)?;
     let executed_target = required_bigint(data, "cumulativeExecutionTargetAmount", kind)?;
     let (prior_source, prior_target) = executed_amounts(route, kind)?;
     let (source_total, target_total) = project_fill(route, MAX_FILL_RATIO, kind)?;
-    if executed_source <= prior_source
+    if next_seq <= unsigned(route, "fillSeq").unwrap_or(0)
+        || executed_source <= prior_source
         || executed_target <= prior_target
         || executed_source > source_total
         || executed_target > target_total
     {
-        return Err(committed_invalid(
-            prefix,
-            format!("EXECUTION:{executed_source}:{executed_target}"),
+        return Err(refuse(
+            kind,
+            format!("CROSS_J_FILL_PROGRESS_INVALID:{order_id}:{executed_source}:{executed_target}"),
         ));
     }
     let ratio = fill_ratio_after(route, &executed_target, kind)?;
@@ -563,15 +561,14 @@ pub(super) fn same_execution(
 
 /// Source-Hub view of Hub-internal fill progress (TS
 /// `applySourceHubCrossJurisdictionFillProgress`). The route mirror is what
-/// the proposer reveals against; a terminal fill or cancel requests the clear.
+/// the proposer reveals against; a terminal fill or cancel requests the clear,
+/// which decides what a source Account in dispute still allows.
 /// Returns `None` for a duplicate or already-terminal route.
 pub(super) fn apply_source_hub_fill_progress(
     state: &mut EntityStateSlice,
-    account_views: Option<
-        &std::collections::BTreeMap<String, crate::local_financial::LocalAccountFinancialView>,
-    >,
     data: &CanonicalValue,
     kind: EntityTxKind,
+    refuse: Refuse,
 ) -> Result<Option<CrossJurisdictionApplyResult>, EntityKernelError> {
     let prefix = "cross_j_fill";
     let order_id = text(data, "orderId")
@@ -583,22 +580,20 @@ pub(super) fn apply_source_hub_fill_progress(
         .as_ref()
         .and_then(|routes| routes.get(&order_id))
         .cloned()
-        .ok_or_else(|| {
-            committed_invalid(prefix, format!("CROSS_J_FILL_ROUTE_MISSING:{order_id}"))
-        })?;
+        .ok_or_else(|| refuse(kind, format!("CROSS_J_FILL_ROUTE_MISSING:{order_id}")))?;
     let local = normalized(&state.entity_id);
     let source_hub = nested_text(&route, "source", "counterpartyEntityId")
         .map(normalized)
         .ok_or_else(|| committed_invalid(prefix, "SOURCE_HUB_MISSING"))?;
     if local != source_hub {
-        return Err(committed_invalid(
-            prefix,
+        return Err(refuse(
+            kind,
             format!("CROSS_J_FILL_SOURCE_HUB_REQUIRED:{order_id}:{local}"),
         ));
     }
     if !route_hash_matches(data, &route) {
-        return Err(committed_invalid(
-            prefix,
+        return Err(refuse(
+            kind,
             format!("CROSS_J_FILL_ROUTE_HASH_MISMATCH:{order_id}"),
         ));
     }
@@ -607,8 +602,15 @@ pub(super) fn apply_source_hub_fill_progress(
     }
     // Once the clear is requested the ladder reveal is the only remaining
     // authority: a late fill must never re-open or raise the ratio.
-    if matches!(text(&route, "status"), Some("clear_requested" | "clearing")) {
-        return Ok(None);
+    match text(&route, "status").unwrap_or_default() {
+        "clear_requested" | "clearing" => return Ok(None),
+        "resting" | "partially_filled" => {}
+        status => {
+            return Err(refuse(
+                kind,
+                format!("CROSS_J_FILL_ROUTE_NOT_OPEN:{order_id}:{status}"),
+            ));
+        }
     }
     let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
     let incoming_seq =
@@ -626,13 +628,7 @@ pub(super) fn apply_source_hub_fill_progress(
         return Ok(None);
     }
     if incoming_seq > current_seq {
-        with_fill_progress(
-            &mut route,
-            data,
-            state.timestamp,
-            kind,
-            "CROSS_J_FILL_PROGRESS_INVALID",
-        )?;
+        with_fill_progress(&mut route, data, state.timestamp, kind, refuse)?;
     }
     if cancel {
         set(&mut route, "status", string("clear_requested"))?;
@@ -642,7 +638,6 @@ pub(super) fn apply_source_hub_fill_progress(
             number(state.timestamp, kind, "TIMESTAMP")?,
         )?;
     }
-    let (ratio, _, _) = committed_fill(&route, kind)?;
     let terminal = text(&route, "status") == Some("clear_requested");
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
     let mut result = CrossJurisdictionApplyResult::default();
@@ -654,35 +649,6 @@ pub(super) fn apply_source_hub_fill_progress(
     let owner = route_book_owner(&route);
     if owner.is_empty() || owner == local {
         result.orderbook_deltas = close_local_book(state, &route)?;
-    }
-    let source_user = nested_text(&route, "source", "entityId").map(normalized);
-    let source_view = source_user
-        .as_deref()
-        .and_then(|user| account_views.and_then(|views| views.get(user)));
-    if let Some(view) = source_view
-        && !view.active
-    {
-        let can_register_on_chain_reveal = view.dispute.as_ref().is_some_and(|dispute| {
-            dispute.status == "disputed" && dispute.active_dispute.is_some()
-        }) && ratio > 0
-            && field(&route, "sourcePull").is_some_and(|pull| {
-                unsigned(pull, "deadline")
-                    .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
-            })
-            && field(&route, "sourceRegistryRecord").is_none()
-            && field(&route, "pendingSourceRegistryReveal").is_none();
-        if !can_register_on_chain_reveal {
-            let tail = source_user
-                .as_deref()
-                .map(|user| &user[user.len().saturating_sub(4)..])
-                .unwrap_or("");
-            result.events.push(EntityFrameEvent::Status {
-                message: format!(
-                    "🌉 Cross-j clear {order_id} deferred: source Account {tail} is not active"
-                ),
-            });
-            return Ok(Some(result));
-        }
     }
     result.outputs.push(routed(
         &local,

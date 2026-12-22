@@ -483,7 +483,7 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         Some(&expected)
     );
     // A delayed foreign Source event is still observed, but must not port
-    // another claim or latch this observer's own registry slot after close.
+    // another claim after close.
     let mut observer = state.clone();
     observer.entity_id = nested_text(&expected, "source", "entityId").unwrap().into();
     let source_event = HashLadderRevealRegisteredEvent {
@@ -923,12 +923,85 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
     stored(&mut state, next);
     let error = committed::apply_source_hub_fill_progress(
         &mut state,
-        None,
         &data,
         EntityTxKind::CrossJurisdictionFillNotice,
+        rejected,
     )
     .unwrap_err();
     assert!(matches!(error, EntityKernelError::RejectedEntityTx { .. }));
+}
+
+/// A wrong delivered notice is refused alone; the same fault in our own book stops the Runtime.
+/// A later notice carries the totals of every notice before it, so a lost one is not missed.
+#[test]
+fn review_13_a_wrong_delivered_notice_is_refused_alone() {
+    let kind = EntityTxKind::CrossJurisdictionFillNotice;
+    let resting = canonical_route(&route("resting", false), kind).unwrap();
+    let hash = field(&resting, "routeHash").unwrap().clone();
+    let notice = |field: &str, value: CanonicalValue| {
+        let mut data = obj(vec![
+            ("orderId", string("order-1")),
+            ("routeHash", hash.clone()),
+            ("fillSeq", number(3, kind, "SEQ").unwrap()),
+            (
+                "cumulativeExecutionSourceAmount",
+                CanonicalValue::BigInt(1.into()),
+            ),
+            (
+                "cumulativeExecutionTargetAmount",
+                CanonicalValue::BigInt(1.into()),
+            ),
+        ]);
+        set(&mut data, field, value).unwrap();
+        data
+    };
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        1_000,
+    );
+    stored(&mut state, resting);
+    let before = state.clone();
+    for (name, value) in [
+        ("orderId", string("never-stored")),
+        ("routeHash", string(&format!("0x{}", "ee".repeat(32)))),
+        (
+            "cumulativeExecutionSourceAmount",
+            CanonicalValue::BigInt(0.into()),
+        ),
+        (
+            "cumulativeExecutionTargetAmount",
+            CanonicalValue::BigInt(BigInt::from(10).pow(40)),
+        ),
+    ] {
+        let data = notice(name, value);
+        let delivered =
+            committed::apply_source_hub_fill_progress(&mut state, &data, kind, rejected);
+        assert!(
+            matches!(delivered, Err(EntityKernelError::RejectedEntityTx { .. })),
+            "{name}"
+        );
+        let own = committed::apply_source_hub_fill_progress(&mut state, &data, kind, invalid);
+        assert!(
+            matches!(own, Err(EntityKernelError::InvalidLocalEntityTx { .. })),
+            "{name}"
+        );
+        assert_eq!(state, before);
+    }
+    let good = notice("orderId", string("order-1"));
+    for status in ["intent", "target_prepared"] {
+        let mut early = state.clone();
+        let mut unopened = canonical_route(&route("resting", false), kind).unwrap();
+        set(&mut unopened, "status", string(status)).unwrap();
+        stored(&mut early, unopened);
+        let result = committed::apply_source_hub_fill_progress(&mut early, &good, kind, rejected);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(&format!("CROSS_J_FILL_ROUTE_NOT_OPEN:order-1:{status}")));
+    }
+    committed::apply_source_hub_fill_progress(&mut state, &good, kind, rejected)
+        .unwrap()
+        .expect("progress");
+    let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
+    assert_eq!(unsigned(routes.get("order-1").unwrap(), "fillSeq"), Some(3));
 }
 
 #[test]

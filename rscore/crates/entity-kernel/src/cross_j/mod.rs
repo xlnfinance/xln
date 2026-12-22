@@ -19,7 +19,7 @@ pub use opening_proposal::{
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ethabi::ethereum_types::U256;
 use ethabi::{ParamType, Token};
@@ -2604,19 +2604,7 @@ fn apply_book_fill_to_state(
             offer_id: order_id,
         }]);
     }
-    if incoming_seq <= current_seq {
-        return Err(invalid(
-            kind,
-            format!("CROSS_J_BOOK_PROGRESS_STALE:{order_id}:{incoming_seq}:{current_seq}"),
-        ));
-    }
-    committed::with_fill_progress(
-        &mut route,
-        data,
-        state.timestamp,
-        kind,
-        "CROSS_J_BOOK_PROGRESS_INVALID",
-    )?;
+    committed::with_fill_progress(&mut route, data, state.timestamp, kind, invalid)?;
     if cancel {
         set(&mut route, "status", string("clear_requested"))?;
         set(&mut route, "updatedAt", now.clone())?;
@@ -2749,12 +2737,9 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         return Ok(CrossJurisdictionApplyResult::default());
     };
     let admitted = field(admission, "route").cloned().unwrap_or(route);
-    let local_views =
-        account_view.map(|view| BTreeMap::from([(source_entity.clone(), view.clone())]));
     commit_cross_jurisdiction_book_fill(
         state,
         build_cross_jurisdiction_cancel_fill(offer_id, admitted)?,
-        local_views.as_ref(),
     )
 }
 
@@ -2801,7 +2786,6 @@ pub(crate) fn build_cross_jurisdiction_cancel_fill(
 pub(crate) fn commit_cross_jurisdiction_book_fill(
     state: &mut EntityStateSlice,
     fill: CrossJurisdictionBookFill,
-    account_views: Option<&BTreeMap<String, crate::local_financial::LocalAccountFinancialView>>,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
     let source_entity = nested_text(&fill.route, "source", "entityId")
@@ -2816,7 +2800,7 @@ pub(crate) fn commit_cross_jurisdiction_book_fill(
     };
     if normalized(&state.entity_id) == source_hub {
         if let Some(applied) =
-            committed::apply_source_hub_fill_progress(state, account_views, &fill.data, kind)?
+            committed::apply_source_hub_fill_progress(state, &fill.data, kind, invalid)?
         {
             extend_cross_jurisdiction_result(&mut result, applied);
         }
@@ -3614,19 +3598,52 @@ fn apply_book_order_removed(
         .is_some_and(|ids| {
             matches!(ids, CanonicalValue::Array(values) if values.iter().any(|value| value == &string(&order_id)))
         });
+    // The ACK carries the book owner's committed progress; it may be ahead of
+    // this mirror when its fill notice is still in flight. Cancel from the
+    // later of the two so neither the clear nor a dispute settles
+    // below what the book filled.
+    let current_seq = unsigned(&current, "fillSeq").unwrap_or(0);
+    let carried_seq = unsigned(&route, "fillSeq").unwrap_or(0);
+    let progress = if carried_seq > current_seq {
+        &route
+    } else {
+        &current
+    };
+    let (executed_source, executed_target) = executed_amounts(progress, tx.kind)?;
+    let mut fields = vec![("orderId".into(), string(&order_id))];
+    if let Some(route_hash) = text(&current, "routeHash").filter(|value| !value.is_empty()) {
+        fields.push(("routeHash".into(), string(route_hash)));
+    }
+    fields.extend([
+        (
+            "fillSeq".into(),
+            number(carried_seq.max(current_seq), tx.kind, "FILL_SEQ")?,
+        ),
+        (
+            "cumulativeExecutionSourceAmount".into(),
+            CanonicalValue::BigInt(executed_source),
+        ),
+        (
+            "cumulativeExecutionTargetAmount".into(),
+            CanonicalValue::BigInt(executed_target),
+        ),
+        ("cancelRemainder".into(), CanonicalValue::Bool(true)),
+    ]);
+    let progress = CanonicalValue::Object(fields);
     // The remote book owner removed the row: the same cancel progress the local
     // book owner would have applied, so one function decides the clear.
     if pending_dispute_removal {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("🌉 Cross-j dispute book removal confirmed {order_id}"),
-            }],
-            account_envelope_mutations: vec![(
-                source_account,
-                crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id },
-            )],
-            ..Default::default()
+        let applied =
+            committed::apply_source_hub_fill_progress(state, &progress, tx.kind, rejected)?;
+        let mut result = applied.unwrap_or_default();
+        result.events.push(EntityFrameEvent::Status {
+            message: format!("🌉 Cross-j dispute book removal confirmed {order_id}"),
         });
+        result.account_envelope_mutations.push((
+            source_account,
+            crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id },
+        ));
+        return Ok(result);
     }
     // Exact removal ACKs can race the atomic close/finality that retires the
     // source offer. Once the route is terminal there is no remaining removal
@@ -3660,50 +3677,7 @@ fn apply_book_order_removed(
         collection(&mut state.cross_jurisdiction_book_admissions)
             .insert(admission_key, admission)?;
     }
-    // The ACK carries the book owner's committed progress; it may be ahead of
-    // this mirror when its fill notice is still in flight. Cancel from the
-    // later of the two so the clear never settles below what the book filled.
-    let current_seq = unsigned(&current, "fillSeq").unwrap_or(0);
-    let carried_seq = unsigned(&route, "fillSeq").unwrap_or(0);
-    let progress = if carried_seq > current_seq {
-        &route
-    } else {
-        &current
-    };
-    let (executed_source, executed_target) = executed_amounts(progress, tx.kind)?;
-    let mut fields = vec![("orderId".into(), string(&order_id))];
-    if let Some(route_hash) = text(&current, "routeHash").filter(|value| !value.is_empty()) {
-        fields.push(("routeHash".into(), string(route_hash)));
-    }
-    fields.extend([
-        (
-            "fillSeq".into(),
-            number(
-                if carried_seq > current_seq {
-                    current_seq + 1
-                } else {
-                    current_seq
-                },
-                tx.kind,
-                "FILL_SEQ",
-            )?,
-        ),
-        (
-            "cumulativeExecutionSourceAmount".into(),
-            CanonicalValue::BigInt(executed_source),
-        ),
-        (
-            "cumulativeExecutionTargetAmount".into(),
-            CanonicalValue::BigInt(executed_target),
-        ),
-        ("cancelRemainder".into(), CanonicalValue::Bool(true)),
-    ]);
-    let applied = committed::apply_source_hub_fill_progress(
-        state,
-        Some(account_views),
-        &CanonicalValue::Object(fields),
-        tx.kind,
-    )?;
+    let applied = committed::apply_source_hub_fill_progress(state, &progress, tx.kind, rejected)?;
     let message = if applied.is_some() {
         format!("🌉 Cross-j book removal committed {order_id}")
     } else {
@@ -5525,10 +5499,6 @@ fn canonical_bool(value: &CanonicalValue, name: &str) -> bool {
 /// for the reveal. Users learn the outcome from the pull close.
 fn apply_fill_notice(
     state: &mut EntityStateSlice,
-    account_views: &std::collections::BTreeMap<
-        String,
-        crate::local_financial::LocalAccountFinancialView,
-    >,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let data = tx
@@ -5539,8 +5509,7 @@ fn apply_fill_notice(
         .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?
         .to_string();
     let seq = unsigned(data, "fillSeq").ok_or_else(|| invalid(tx.kind, "FILL_SEQ_MISSING"))?;
-    let applied =
-        committed::apply_source_hub_fill_progress(state, Some(account_views), data, tx.kind)?;
+    let applied = committed::apply_source_hub_fill_progress(state, data, tx.kind, rejected)?;
     let message = if applied.is_some() {
         format!("🌉 Cross-j fill notice {order_id} applied seq {seq}")
     } else {
@@ -5609,9 +5578,7 @@ pub fn apply_cross_jurisdiction_entity_txs(
             EntityTxKind::OrderbookSweepCrossJurisdiction => {
                 apply_orderbook_sweep(state, account_views, tx)?
             }
-            EntityTxKind::CrossJurisdictionFillNotice => {
-                apply_fill_notice(state, account_views, tx)?
-            }
+            EntityTxKind::CrossJurisdictionFillNotice => apply_fill_notice(state, tx)?,
             EntityTxKind::RemoveCrossJurisdictionBookOrder => apply_remove_book_order(state, tx)?,
             EntityTxKind::CrossJurisdictionBookOrderRemoved => {
                 apply_book_order_removed(state, account_views, tx)?
@@ -5628,6 +5595,7 @@ mod tests {
     mod review_counterexamples;
     mod sub_step;
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn target_port_bypasses_pending_batch_at_1149() {
@@ -6242,7 +6210,7 @@ mod tests {
             "TS publishes neither the trade preview nor later resting commands after the first speculative trade in the same pair job",
         );
         for fill in effects.cross_jurisdiction_fills {
-            let committed = commit_cross_jurisdiction_book_fill(&mut owner, fill, None)
+            let committed = commit_cross_jurisdiction_book_fill(&mut owner, fill)
                 .expect("commit canonical fill progress");
             apply_cross_jurisdiction_fill_deltas(
                 owner.orderbook.as_mut().unwrap(),
@@ -6627,6 +6595,29 @@ mod tests {
             EntityCanonicalCollection::from_entries([("order-1".into(), canonical.clone())])
                 .expect("routes"),
         );
+        // The book filled half before it removed the row, and that notice has not arrived.
+        let kind = EntityTxKind::CrossJurisdictionBookOrderRemoved;
+        let (source_total, target_total) = project_fill(&canonical, 65_535, kind).expect("totals");
+        let (half_source, half_target): (BigInt, BigInt) = (&source_total / 2, &target_total / 2);
+        let mut ahead = canonical;
+        for (key, value) in [
+            ("status", string("partially_filled")),
+            ("fillSeq", number(2, kind, "SEQ").unwrap()),
+            (
+                "cumulativeFillRatio",
+                number(32_768, kind, "RATIO").unwrap(),
+            ),
+            (
+                "executionSourceAmount",
+                CanonicalValue::BigInt(half_source.clone()),
+            ),
+            (
+                "executionTargetAmount",
+                CanonicalValue::BigInt(half_target.clone()),
+            ),
+        ] {
+            set(&mut ahead, key, value).unwrap();
+        }
         let ack = CanonicalEntityTx::from_frame_projection(
             EntityTxKind::CrossJurisdictionBookOrderRemoved,
             obj(vec![
@@ -6639,7 +6630,7 @@ mod tests {
                     "sourceAccountId",
                     string("0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"),
                 ),
-                ("route", canonical),
+                ("route", ahead),
                 (
                     "removedAt",
                     number(
@@ -6699,6 +6690,21 @@ mod tests {
             result.account_envelope_mutations.as_slice(),
             [(account, crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id })]
                 if account == "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4" && order_id == "order-1"
+        ));
+        let mirror = source_hub
+            .cross_jurisdiction_swaps
+            .as_ref()
+            .and_then(|routes| routes.get("order-1"))
+            .unwrap();
+        assert_eq!(text(mirror, "status"), Some("clear_requested"));
+        assert_eq!(unsigned(mirror, "fillSeq"), Some(2));
+        assert_eq!(unsigned(mirror, "cumulativeFillRatio"), Some(32_768));
+        assert_eq!(bigint(mirror, "executionSourceAmount"), Some(half_source));
+        assert_eq!(bigint(mirror, "executionTargetAmount"), Some(half_target));
+        assert!(matches!(
+            result.outputs[0].entity_txs.as_slice(),
+            [LocalEntityOutputTx::Projected(clear)]
+                if clear.kind == EntityTxKind::RequestCrossJurisdictionClear
         ));
     }
 
@@ -6857,7 +6863,7 @@ mod tests {
             &fill.data,
             2_000,
             EntityTxKind::CrossJurisdictionFillNotice,
-            "COMMITTED_FILL",
+            invalid,
         )
         .expect("terminal committed fill");
         assert_eq!(text(&prepared, "status"), Some("clear_requested"));

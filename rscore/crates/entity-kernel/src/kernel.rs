@@ -1417,7 +1417,6 @@ pub(crate) fn finish_orderbook_stage(
     prepared: PreparedEntityBookStage,
     pair_results: Vec<OrderbookPairResult>,
     scheduled_commands: &[SchedulerCommand],
-    account_views: Option<&BTreeMap<String, LocalAccountFinancialView>>,
 ) -> Result<(), EntityKernelError> {
     let mut account_txs = Vec::new();
     let previous_prices = prepared.previous_prices;
@@ -1439,11 +1438,8 @@ pub(crate) fn finish_orderbook_stage(
             .routed_entity_outputs
             .extend(effects.routed_entity_outputs);
         for fill in effects.cross_jurisdiction_fills {
-            let applied = crate::cross_j::commit_cross_jurisdiction_book_fill(
-                &mut result.state,
-                fill,
-                account_views,
-            )?;
+            let applied =
+                crate::cross_j::commit_cross_jurisdiction_book_fill(&mut result.state, fill)?;
             for work in applied.proposal_work {
                 account_txs.extend(work.txs.into_iter().map(|tx| (work.account_id.clone(), tx)));
             }
@@ -1515,7 +1511,7 @@ pub fn apply_entity_kernel(
         .into_iter()
         .map(|job| job.apply(context))
         .collect();
-    finish_orderbook_stage(&mut result, prepared, pair_results, &[], None)?;
+    finish_orderbook_stage(&mut result, prepared, pair_results, &[])?;
     std::mem::take(&mut result.paybook_changes).commit_sequential(&mut result.state)?;
     result
         .state

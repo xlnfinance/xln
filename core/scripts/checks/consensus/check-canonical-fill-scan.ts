@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   CROSS_J_MAX_FILL_RATIO,
-  crossJurisdictionFillProgressError,
+  applyCrossJurisdictionFillProgress,
   crossJurisdictionFillRatioAfter,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionCommittedProofRatio,
@@ -94,7 +94,7 @@ requireCondition(
 );
 
 const step = { fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
-requireCondition(crossJurisdictionFillProgressError(makeRoute(), step) === null, 'a first fill must be accepted');
+requireCondition(applyCrossJurisdictionFillProgress(makeRoute(), step, 1) !== undefined, 'a first fill must be accepted');
 const total = makeRoute().target.amount;
 requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total / 4n) === quarter, 'the ratio must follow the traded target');
 requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total) === UINT16_MAX, 'a full trade must reach the full ratio');
@@ -103,11 +103,11 @@ requireCondition(
   'a trade below one ratio step must leave the ratio',
 );
 for (const bad of [
-  { ...step, fillSeq: 2 },
+  { ...step, fillSeq: 0 },
   { ...step, cumulativeExecutionSourceAmount: 0n },
   { ...step, cumulativeExecutionTargetAmount: total + 1n },
 ]) {
-  requireCondition(crossJurisdictionFillProgressError(makeRoute(), bad) !== null,
+  requireCondition(applyCrossJurisdictionFillProgress(makeRoute(), bad, 1) === undefined,
     `accepted a wrong step: ${bad.fillSeq}:${bad.cumulativeExecutionSourceAmount}/${bad.cumulativeExecutionTargetAmount}`);
 }
 assertThrows(

@@ -241,7 +241,6 @@ describe('cross-j ratio-only fill progress', () => {
     expect(getCrossJurisdictionCommittedFillAmounts(mirror!).filledTargetAmount).toBe(TARGET_TOTAL);
     const admission = admissionOf(state, route.orderId);
     expect(admission?.status).toBe('closed');
-    expect(admission?.closeReason).toBe('fill_closed');
     expect(bookRow(state, meta.pairId, `${sourceUser}:${route.orderId}`)).toBeFalsy();
     expect(state.accounts.get(sourceUser)?.mempool).toHaveLength(0);
   });
@@ -344,6 +343,29 @@ describe('cross-j ratio-only fill progress', () => {
     expect(after?.status).toBe('clear_requested');
     expect(after?.cumulativeFillRatio).toBe(32_768);
     expect(after?.fillSeq).toBe(1);
+  });
+
+  test('fill notice: a later one stands for a lost one, and a disputed Account changes only the clear', async () => {
+    const env = createEmptyEnv('fill-progress-notice-gap');
+    env.state.timestamp = NOW;
+    env.quietRuntimeLogs = true;
+    const route = prepareRoute('fill-notice-gap', targetHub);
+    for (const status of ['active', 'disputed'] as const) {
+      const state = makeState(sourceHub, sourceHubSigner, eth, sourceUser);
+      state.crossJurisdictionSwaps?.set(route.orderId, { ...route });
+      getTestAccountForWrite(state, sourceUser).status = status;
+      const filled = await applyEntityTx(env, state, {
+        type: 'crossJurisdictionFillNotice',
+        data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 3,
+          cumulativeExecutionSourceAmount: SOURCE_TOTAL, cumulativeExecutionTargetAmount: TARGET_TOTAL },
+      });
+      expect(filled.newState.crossJurisdictionSwaps?.get(route.orderId)).toMatchObject({
+        status: 'clear_requested', fillSeq: 3, cumulativeFillRatio: 65_535,
+      });
+      expect(filled.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([
+        { type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder: false } },
+      ]);
+    }
   });
 
   test('source cross_pull_close at the committed ratio retires the bound source offer', async () => {

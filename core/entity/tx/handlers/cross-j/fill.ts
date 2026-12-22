@@ -1,3 +1,4 @@
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { EntityInput, EntityState } from '../../../types';
@@ -34,6 +35,7 @@ export const handleCrossJurisdictionFillNoticeEntityTx = (
     entityTx.data,
     outputs,
     storageChanges,
+    rejectFailure,
   );
   addMessage(
     newState,

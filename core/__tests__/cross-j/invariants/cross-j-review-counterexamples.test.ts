@@ -23,6 +23,7 @@ import { clearEntityFrameEvents, readEntityFrameEvents } from '../../../entity/f
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
 import { safeStringify } from '../../../protocol/serialization';
+import { haltRuntimeFailure, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 
 const sourceJ = makeJurisdiction('source', 1, '11', '12');
 const targetJ = makeJurisdiction('target', 2, '21', '22');
@@ -414,8 +415,35 @@ test('review 11: equal sequence and ratio with different amounts is a typed reje
   const route = { ...resting(), fillSeq: 1, cumulativeFillRatio: 100, executionSourceAmount: 1n, executionTargetAmount: 1n };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   let caught: unknown;
-  try { applySourceHubCrossJurisdictionFillProgress(env, state, { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 1, cumulativeFillRatio: 100, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 1n }, [], []); } catch (error) { caught = error; }
+  try { applySourceHubCrossJurisdictionFillProgress(env, state, { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 1, cumulativeFillRatio: 100, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 1n }, [], [], rejectFailure); } catch (error) { caught = error; }
   expect(caught).toMatchObject({ disposition: 'reject', code: 'CROSS_J_EXECUTION_NOTICE_CONFLICT' });
+});
+
+test('review 13: a wrong delivered notice is refused alone, the same fault in our own book halts', () => {
+  const { state, env } = context('sourceHub');
+  const route = resting();
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  const good = { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
+  for (const [wrong, code] of [
+    [{ orderId: 'never-stored' }, 'CROSS_J_FILL_ROUTE_MISSING'],
+    [{ routeHash: `0x${'ee'.repeat(32)}` }, 'CROSS_J_FILL_ROUTE_HASH_MISMATCH'],
+    [{ cumulativeExecutionSourceAmount: 0n }, 'CROSS_J_FILL_PROGRESS_INVALID'],
+    [{ cumulativeExecutionTargetAmount: route.target.amount + 1n }, 'CROSS_J_FILL_PROGRESS_INVALID'],
+  ] as const) {
+    for (const [refuse, disposition] of [[rejectFailure, 'reject'], [haltRuntimeFailure, 'halt_runtime']] as const) {
+      let caught: unknown;
+      try { applySourceHubCrossJurisdictionFillProgress(env, state, { ...good, ...wrong }, [], [], refuse); } catch (error) { caught = error; }
+      expect(caught).toMatchObject({ disposition, code });
+      expect(state.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
+    }
+  }
+  for (const status of ['intent', 'target_prepared'] as const) for (const cancelRemainder of [false, true]) {
+    const { state: early } = context('sourceHub');
+    early.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
+    let caught: unknown;
+    try { applySourceHubCrossJurisdictionFillProgress(env, early, { ...good, cancelRemainder }, [], [], rejectFailure); } catch (error) { caught = error; }
+    expect(caught).toMatchObject({ disposition: 'reject', code: 'CROSS_J_FILL_ROUTE_NOT_OPEN' });
+  }
 });
 
 test('review 12: forged salvage ratio is absorbed without state changes', async () => {

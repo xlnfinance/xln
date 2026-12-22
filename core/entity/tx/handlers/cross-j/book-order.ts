@@ -318,12 +318,11 @@ export const applyCrossJurisdictionBookFillToState = (
     return false;
   }
 
-  const currentSeq = Math.floor(Number(route.fillSeq ?? 0));
-  if (Math.floor(Number(data.fillSeq)) <= currentSeq) {
-    throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_STALE", `CROSS_J_BOOK_PROGRESS_STALE: order=${route.orderId} seq=${data.fillSeq} current=${currentSeq}`);
+  const nextRoute = applyCrossJurisdictionFillProgress(route, data, now);
+  if (!nextRoute) {
+    throw haltRuntimeFailure('CROSS_J_BOOK_PROGRESS_INVALID', `CROSS_J_BOOK_PROGRESS_INVALID:${route.orderId}:seq=${data.fillSeq}:` +
+      `${data.cumulativeExecutionSourceAmount}:${data.cumulativeExecutionTargetAmount}`);
   }
-
-  const nextRoute = applyCrossJurisdictionFillProgress(route, data, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
   if (data.cancelRemainder) transitionCrossJurisdictionRouteStatus(nextRoute, 'clear_requested', now);
 
   admission.route = nextRoute;

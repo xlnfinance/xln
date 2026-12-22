@@ -96,13 +96,13 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,
     });
-    const afterFirst = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(first!), 2_000, 'TEST');
+    const afterFirst = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(first!), 2_000)!;
     expect(afterFirst.cumulativeFillRatio).toBe(6_554);
     const second = buildCrossJurisdictionFillInstruction(maker, 'order-path-indep', `${maker}:order-path-indep`, makeMeta(afterFirst), {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,
     });
-    expect(applyCrossJurisdictionFillProgress(afterFirst, buildCrossJurisdictionFillProgressData(second!), 3_000, 'TEST').cumulativeFillRatio)
+    expect(applyCrossJurisdictionFillProgress(afterFirst, buildCrossJurisdictionFillProgressData(second!), 3_000)?.cumulativeFillRatio)
       .toBe(13_107);
   });
 
