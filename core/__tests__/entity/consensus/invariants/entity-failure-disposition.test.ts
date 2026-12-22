@@ -161,7 +161,9 @@ describe('EntityInput typed failure dispositions', () => {
     const env = createEmptyEnv('prepare-dispute-cooldown');
     const [entityId, peerId] = ['44', '55'].map(byte => `0x${byte.repeat(32)}`);
     const state = makeTestEntityState(entityId!);
-    state.accounts = state.accounts.updated(peerId!, makeAccount(toEntityId(entityId!), toEntityId(peerId!)));
+    state.accounts = PersistentEntityAccountMap.fromEntries(
+      [[peerId!, makeAccount(toEntityId(entityId!), toEntityId(peerId!))]], entityId!, computeEntityAccountValueHash,
+    );
     const prepare = (minCooldownMs: number) => handlePrepareDispute(
       state, { type: 'prepareDispute', data: { counterpartyEntityId: peerId!, minCooldownMs } }, env,
     );
