@@ -2321,18 +2321,18 @@ const sweepRevealPorts = async (context: WatchtowerSweepContext, now: number): P
   let errors = 0;
   const stopAt = getPerfMs() + REVEAL_PORT_SWEEP_BUDGET_MS;
   while (queue.length > 0 && getPerfMs() < stopAt) {
-    const ports = queue.splice(0, IN_FLIGHT_PROBE_CHUNK_SIZE);
     // Reads go out together. One wallet pays, so the transactions go one after another.
-    const plans = await Promise.allSettled(ports.map(port => planRevealPort(context, open, port)));
-    for (const [index, plan] of plans.entries()) {
+    const plans = queue.splice(0, IN_FLIGHT_PROBE_CHUNK_SIZE).map(port => ({ port, plan: planRevealPort(context, open, port) }));
+    await Promise.allSettled(plans.map(({ plan }) => plan));
+    for (const { port, plan } of plans) {
       try {
-        if (plan.status === 'rejected') throw plan.reason;
-        if (!plan.value || getPerfMs() >= stopAt) continue;
-        await plan.value();
+        const send = await plan;
+        if (!send || getPerfMs() >= stopAt) continue;
+        await send();
         submitted += 1;
       } catch (error) {
         errors += 1;
-        revealLog.error('port.failed', { order: revealPortOrderKey(ports[index]!.order), error: formatSweepError(error) });
+        revealLog.error('port.failed', { order: revealPortOrderKey(port.order), error: formatSweepError(error) });
       }
     }
   }

@@ -10,9 +10,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 8 stores each Runtime outbox body once and an ordered index per frame. A store
-// with the earlier per-frame outbox rows is rejected at the door.
-export const STORAGE_SCHEMA_VERSION = 8;
+// Version 9 stores each Runtime outbox body once with an ordered index per frame, a Pull without
+// a role and the highest ratio of each hash-ladder registry slot. Earlier stores are rejected at the door.
+export const STORAGE_SCHEMA_VERSION = 9;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,
