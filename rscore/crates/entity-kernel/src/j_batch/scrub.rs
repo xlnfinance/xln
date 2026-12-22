@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
+
 use ethabi::ethereum_types::U256;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::recovery::{AccountViews, Latches, release_submitted};
 use super::{
-    HashLadderRegistration, JBatch, JBatchState, batch_is_empty, proof_body_hash,
-    supersede_sent_batch,
+    JBatch, JBatchState, RegistrySlot, batch_is_empty, proof_body_hash, supersede_sent_batch,
 };
 use crate::local_control::fixed_hex;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
@@ -97,14 +98,15 @@ pub(crate) fn scrub_counter_disputes_superseded_by_observed(
     error.map_or(Ok(retired_closes + removed), Err)
 }
 
-pub(crate) fn scrub_source_registrations_for_counterparty(
+/// The contract accepts a Source write with or without a dispute, but once
+/// that dispute is final the write changes no payout and only costs gas.
+pub(crate) fn scrub_source_registrations(
     batch: &mut JBatch,
-    counterparty: &[u8; 32],
+    source_slots: &BTreeSet<RegistrySlot>,
 ) -> usize {
-    remove_matching(
-        &mut batch.hash_ladder_registrations,
-        |row: &HashLadderRegistration| !row.target_role && &row.counterparty_entity == counterparty,
-    )
+    remove_matching(&mut batch.hash_ladder_registrations, |row| {
+        source_slots.contains(&row.slot())
+    })
 }
 
 fn peer_of(owner: [u8; 32], left: [u8; 32], right: [u8; 32]) -> Option<[u8; 32]> {
@@ -458,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn scrubs_only_named_account_and_preserves_public_target_registration() {
+    fn scrubs_only_the_named_account_and_its_source_slots() {
         let target = [0x11; 32];
         let other = [0x22; 32];
         let mut batch = JBatch {
@@ -493,30 +495,21 @@ mod tests {
             cooperative: false,
             submit_not_before_timestamp: None,
         });
-        batch.hash_ladder_registrations.extend([
-            HashLadderRegistration {
-                counterparty_entity: target,
-                target_role: false,
-                full_hash: [0; 32],
-                partial_root: [0; 32],
-                witness: crate::j_batch::HashLadderWitness {
-                    fill_ratio: 1,
-                    full_secret: [0; 32],
-                    reveals: [[0; 32]; 4],
-                },
+        let registration = |ladder: u8, deadline| crate::j_batch::HashLadderRegistration {
+            full_hash: [ladder; 32],
+            partial_root: [0; 32],
+            deadline,
+            witness: crate::j_batch::HashLadderWitness {
+                fill_ratio: 1,
+                full_secret: [0; 32],
+                reveals: [[0; 32]; 4],
             },
-            HashLadderRegistration {
-                counterparty_entity: target,
-                target_role: true,
-                full_hash: [0; 32],
-                partial_root: [0; 32],
-                witness: crate::j_batch::HashLadderWitness {
-                    fill_ratio: 1,
-                    full_secret: [0; 32],
-                    reveals: [[0; 32]; 4],
-                },
-            },
-        ]);
+        };
+        let source = registration(7, 100);
+        let other_deadline = registration(7, 101);
+        let other_ladder = registration(8, 100);
+        batch.hash_ladder_registrations =
+            vec![source.clone(), other_deadline.clone(), other_ladder.clone()];
         assert_eq!(
             scrub_dispute_starts_for_counterparty(&mut batch, &target),
             1
@@ -526,11 +519,14 @@ mod tests {
             1
         );
         assert_eq!(
-            scrub_source_registrations_for_counterparty(&mut batch, &target),
+            scrub_source_registrations(&mut batch, &BTreeSet::from([source.slot()])),
             1
         );
         assert_eq!(batch.dispute_starts[0].counterentity, other);
-        assert!(batch.hash_ladder_registrations[0].target_role);
+        assert_eq!(
+            batch.hash_ladder_registrations,
+            [other_deadline, other_ladder]
+        );
     }
 
     fn dispute_accounts(peer: [u8; 32], observed: bool, timeout: u64) -> AccountViews {

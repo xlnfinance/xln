@@ -43,6 +43,9 @@ abstract contract DisputeGasFixture is XlnFixture {
     assertLt(used, budget, "total dispute budget");
   }
 
+  /// The body and its reveal are built in one block, so both name one deadline.
+  function _pullDeadline() internal view returns (uint256) { return block.timestamp + DISPUTE_WINDOW_SECONDS; }
+
   function _ladder(uint256 index) internal view returns (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) {
     witness.fullSecret = keccak256(abi.encode(index, "full"));
     witness.fillRatio = pullRatio;
@@ -53,6 +56,17 @@ abstract contract DisputeGasFixture is XlnFixture {
       witness.reveals[i] = HashLadder.revealForNibble(base, HashLadder.nibbleAt(pullRatio, i));
     }
     root = HashLadder.partialRootFromReveals(pullRatio, witness.reveals);
+  }
+
+  function _revealPulls(uint256 pulls) internal {
+    if (pulls == 0) return;
+    Batch memory reveal = XlnHanko.emptyBatch();
+    reveal.hashLadderRegistrations = new HashLadderRegistration[](pulls);
+    for (uint256 i; i < pulls; i++) {
+      (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) = _ladder(i);
+      reveal.hashLadderRegistrations[i] = HashLadderRegistration(fullHash, root, _pullDeadline(), witness);
+    }
+    console.log("reveal total conservative gas", _submitBudget(0, reveal));
   }
 
   function _body(uint256 tokens, uint256 payments, uint256 swaps, uint256 pulls, bool wide) internal view returns (ProofBody memory pb, bytes memory arguments) {
@@ -91,7 +105,7 @@ abstract contract DisputeGasFixture is XlnFixture {
             b.swap[i] = ClauseEvaluator.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
           } else if (kind == 2) {
             (bytes32 fullHash, bytes32 root,) = _ladder(offset + i);
-            b.pull[i] = ClauseEvaluator.Pull(i % tokens, SignedAmount(false, 10000), 0, block.timestamp + DISPUTE_WINDOW_SECONDS, fullHash, root, false);
+            b.pull[i] = ClauseEvaluator.Pull(i % tokens, SignedAmount(false, 10000), 0, _pullDeadline(), fullHash, root);
           } else {
             uint256 principal = wideSavings ? type(uint256).max / 2 : 10000;
             // Principal plus both term and late coupons remains a full-width
@@ -141,16 +155,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     start.disputeStarts[0] = InitialDisputeProof(entity[1], 1, proposerIsLeft, hash, pb, pb.watchSeed,
       _hanko(1, XlnHanko.disputeProofHash(address(dep), XlnHanko.accountKey(entity[0], entity[1]), 1, proposerIsLeft, hash, pb.watchSeed)), starter, "", bytes32(0));
     console.log("start total conservative gas", _submitBudget(0, start));
-    if (pulls > 0) {
-      Batch memory reveal = XlnHanko.emptyBatch();
-      reveal.hashLadderRegistrations = new HashLadderRegistration[](pulls);
-      uint256 beneficiary = entity[0] < entity[1] ? 0 : 1;
-      for (uint256 i; i < pulls; i++) {
-        (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) = _ladder(i);
-        reveal.hashLadderRegistrations[i] = HashLadderRegistration(entity[1-beneficiary], false, fullHash, root, witness);
-      }
-      console.log("reveal total conservative gas", _submitBudget(beneficiary, reveal));
-    }
+    _revealPulls(pulls);
     // An unrevealed payment keeps the dispute open for 100 seconds more.
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + (hostileStarter.length > 0 ? 101 : 1));
     Batch memory finish = XlnHanko.emptyBatch();

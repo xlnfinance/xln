@@ -10,11 +10,6 @@ import { BATCH_ABI, type ProofBodyStruct } from '../protocol/dispute/proof-body'
 const DELTA_BATCH_PARAM = ethers.ParamType.from(BATCH_ABI);
 const MAX_FILL_RATIO = 0xffff;
 
-export type HashLadderRegistryRecord = Readonly<{
-  fillRatio: number;
-  revealedAt: number;
-}>;
-
 type FinalizedRouteProjection = Readonly<{
   orderId: string;
   source: CrossJurisdictionSwapLeg;
@@ -25,7 +20,6 @@ type SignedProofBodyPull = Readonly<{
   amount: bigint;
   claimedRatio: number;
   deadline: number;
-  targetRole: boolean;
   fullHash: string;
   partialRoot: string;
 }>;
@@ -77,7 +71,6 @@ const decodeSignedProofBodyPulls = (
           `CROSS_J_FINAL_PULL_RATIO_${transformerIndex}_${pullIndex}`,
         ),
         deadline,
-        targetRole: raw['targetRole'] === true,
         fullHash: String(raw['fullHash']).toLowerCase(),
         partialRoot: String(raw['partialRoot']).toLowerCase(),
       });
@@ -91,22 +84,17 @@ const decodeSignedProofBodyPulls = (
 export const findExactSignedProofBodyPull = (
   proofbody: ProofBodyStruct,
   expected: CrossJurisdictionPullLeg,
-  targetRole: boolean,
   canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull | undefined => {
   const matches = decodeSignedProofBodyPulls(proofbody, canonicalClauseEvaluatorAddress).filter(
     pull =>
-      pull.targetRole === targetRole &&
       pull.deadline === expected.deadline &&
       pull.fullHash === expected.fullHash.toLowerCase() &&
       pull.partialRoot === expected.partialRoot.toLowerCase() &&
       pull.amount === expected.signedAmount,
   );
   if (matches.length > 1) {
-    throw haltRuntimeFailure(
-      'CROSS_J_FINAL_PULL_AMBIGUOUS',
-      'CROSS_J_FINAL_PULL_AMBIGUOUS:' + `${expected.pullId}:${targetRole ? 'target' : 'source'}`,
-    );
+    throw haltRuntimeFailure('CROSS_J_FINAL_PULL_AMBIGUOUS', `CROSS_J_FINAL_PULL_AMBIGUOUS:${expected.pullId}`);
   }
   return matches[0];
 };
@@ -114,15 +102,11 @@ export const findExactSignedProofBodyPull = (
 const requireExactSignedPull = (
   proofbody: ProofBodyStruct,
   expected: CrossJurisdictionPullLeg,
-  targetRole: boolean,
   canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull => {
-  const pull = findExactSignedProofBodyPull(proofbody, expected, targetRole, canonicalClauseEvaluatorAddress);
+  const pull = findExactSignedProofBodyPull(proofbody, expected, canonicalClauseEvaluatorAddress);
   if (!pull) {
-    throw haltRuntimeFailure(
-      'CROSS_J_FINAL_PULL_MISSING',
-      `CROSS_J_FINAL_PULL_MISSING:${expected.pullId}:${targetRole ? 'target' : 'source'}`,
-    );
+    throw haltRuntimeFailure('CROSS_J_FINAL_PULL_MISSING', `CROSS_J_FINAL_PULL_MISSING:${expected.pullId}`);
   }
   return pull;
 };
@@ -184,29 +168,19 @@ export const resolveFinalizedCrossJurisdictionRouteLeg = (input: {
 };
 
 /**
- * Mirror ClauseEvaluator.applyPull exactly for route terminal accounting.
- * A late Target record remains durable evidence, but it contributes zero;
- * the already signed claimedRatio is still part of the final ProofBody state.
+ * Mirror ClauseEvaluator.applyPull exactly for route terminal accounting: the
+ * signed claimedRatio or the ratio in the Pull's registry slot, whichever is
+ * higher. The registry takes nothing after the deadline, so there is no late
+ * record to exclude here.
  */
 export const resolveFinalizedPullFillRatio = (input: {
   account: AccountReplica;
   proofbody: ProofBodyStruct;
   canonicalClauseEvaluatorAddress: string;
   expectedPull: CrossJurisdictionPullLeg;
-  targetRole: boolean;
-  record?: HashLadderRegistryRecord;
+  registryFillRatio: number;
 }): number => {
-  const pull = requireExactSignedPull(
-    input.proofbody,
-    input.expectedPull,
-    input.targetRole,
-    input.canonicalClauseEvaluatorAddress,
-  );
+  const pull = requireExactSignedPull(input.proofbody, input.expectedPull, input.canonicalClauseEvaluatorAddress);
   validateDisputeClock(input.account, input.proofbody);
-  const record = input.record;
-  if (!record) return pull.claimedRatio;
-  const ratio = safeUint(record.fillRatio, MAX_FILL_RATIO, 'CROSS_J_REGISTRY_RECORD_RATIO');
-  const revealedAt = safeUint(record.revealedAt, Number.MAX_SAFE_INTEGER, 'CROSS_J_REGISTRY_RECORD_TIME');
-  const timely = revealedAt > 0 && revealedAt <= pull.deadline;
-  return timely && ratio > pull.claimedRatio ? ratio : pull.claimedRatio;
+  return Math.max(pull.claimedRatio, safeUint(input.registryFillRatio, MAX_FILL_RATIO, 'CROSS_J_REGISTRY_RATIO'));
 };

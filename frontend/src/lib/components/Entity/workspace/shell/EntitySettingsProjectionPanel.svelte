@@ -24,6 +24,8 @@
   } from '#lib/stores/vault/vaultStore.ts';
   import {
     getManualRecoveryTowers,
+    inferRecoveryMode,
+    recoverySettingsKey,
     isOfficialRecoveryTower,
     normalizeRecoveryDraft,
     normalizeRecoveryUrl,
@@ -165,7 +167,7 @@
   $: canSaveProfile = Boolean(normalizedEntityId) && activeIsLive && runtimeCanWrite && !savingProfile;
   $: canImportJMachine = activeIsLive && runtimeCanWrite && !importingJMachine;
   $: recoveryOfficialUrl = resolveOfficialRecoveryTowerUrl();
-  $: recoveryRuntimeSyncKey = `${$activeRuntime?.id || 'none'}:${JSON.stringify($activeRuntime?.recovery?.towers || [])}:${$activeRuntime?.recovery?.useDefaultTowers === true}`;
+  $: recoveryRuntimeSyncKey = recoverySettingsKey($activeRuntime);
   $: activeRecoveryRuntimeId = normalizeText($activeRuntime?.id || runtimeId || '').toLowerCase();
   $: {
     if (recoveryDiscoveryLoadedFor !== activeRecoveryRuntimeId) {
@@ -204,26 +206,11 @@
   $: recoveryTowerStatuses = buildRecoveryTowerStatuses($activeRuntime, recoveryTowerDraft);
   $: recoveryTowerStatusByUrl = new Map(recoveryTowerStatuses.map((status) => [status.url, status]));
 
-  function inferRecoveryMode(): RecoveryTowerSetupMode {
-    const runtime = $activeRuntime;
-    const officialUrl = resolveOfficialRecoveryTowerUrl();
-    const towers = normalizeRecoveryDraft(runtime?.recovery?.towers);
-    const officialTower = towers.find((tower) => isOfficialRecoveryTower(tower, officialUrl));
-    if (officialTower) {
-      return normalizeTowerMode(officialTower.towerMode) === 'delayed_last_resort'
-        ? 'official'
-        : 'backup_only';
-    }
-    if (!officialUrl && towers.length === 0) return 'local_only';
-    if (towers.length === 0) return 'official';
-    return 'local_only';
-  }
-
   function syncRecoveryDraftFromRuntime(force = false): void {
     const runtime = $activeRuntime;
-    const key = `${runtime?.id || 'none'}:${JSON.stringify(runtime?.recovery?.towers || [])}:${runtime?.recovery?.useDefaultTowers === true}`;
+    const key = recoverySettingsKey(runtime);
     if (!force && recoveryDraftLoadedFor === key) return;
-    recoveryMode = inferRecoveryMode();
+    recoveryMode = inferRecoveryMode(runtime);
     recoveryTowerDraft = normalizeRecoveryDraft(runtime?.recovery?.towers);
     recoveryDraftLoadedFor = key;
     recoveryMessage = '';

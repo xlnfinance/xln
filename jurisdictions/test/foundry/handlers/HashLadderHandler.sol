@@ -11,16 +11,15 @@ import {XlnHanko} from "../helpers/XlnHanko.sol";
 
 /// @notice Stateful handler for HashLadder.invariants.t.sol.
 ///
-/// Drives Depository.processBatch().hashLadderRegistrations — the real outer
-/// Entity-Hanko-authenticated reveal path — and ghosts the ordered registry
-/// slots (revealerEntity, counterpartyEntity, ladderHash, role).
+/// Drives both real reveal paths, the permissionless
+/// Depository.registerHashLadderReveal and processBatch().hashLadderRegistrations,
+/// and ghosts the registry slots (ladderHash, deadline).
 ///
-/// Doc invariants under test (fints hash-ladder reveal section):
-/// - ORDERED PAIR: a registration by A with counterparty B never touches the
-///   (B, A, ...) slot — the pair is never sorted because the reverse
-///   participant must not write this slot.
-/// - BOTH ROLES SINGLE-SHOT: exact retries preserve ratio and timestamp;
-///   different ratios are E12. Disputes never gate evidence publication.
+/// Doc invariants under test (docs/hashladder-registry-spec.md):
+/// - MAX WINS: a slot holds the highest ratio anyone proved in time. Writers,
+///   order, retries and disputes cannot lower it.
+/// - FINAL AT THE DEADLINE: later evidence changes nothing. A standalone call
+///   reverts, a batch keeps its other operations.
 /// - ASYMMETRIC CLOCKS: signed Account windows remain correctly stored,
 ///   while arbitrary start/close order cannot change registry admission.
 contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
@@ -37,35 +36,36 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
   uint256[ACTORS] internal pk;
   bytes32[ACTORS] public entityOf;
 
-  // ── ordered-slot ghost book ──
-  struct SlotKey {
-    uint256 writer; // actor index (Hanko-authenticated revealer)
-    uint256 counterparty; // actor index
-    bytes32 ladder; // ladderHash = keccak(fullHash, partialRoot)
-    bool targetRole;
-    uint16 ratio; // ghost value: accepted fillRatio
-    uint256 revealedAt; // ghost value: accepted timestamp
+  /// Deadlines are multiples of this step, so slots recur across calls and one
+  /// pick in three is already in the past.
+  uint256 public constant DEADLINE_STEP = 1000;
+
+  // ── slot ghost book ──
+  struct Slot {
+    bytes32 ladder; // keccak(fullHash, partialRoot)
+    uint256 deadline;
+    uint16 ratio; // highest ratio accepted no later than the deadline
+    uint256 raisedInBlock; // the block that accepted it
   }
-  SlotKey[] public slots;
-  mapping(bytes32 => uint256) internal slotIndex; // packed-key -> index+1
+  Slot[] public slots;
+  mapping(bytes32 => uint256) internal slotIndex; // keccak(ladder, deadline) -> index+1
 
   // ── oracles ──
-  uint256 public sourceConflictingRetryAccepted; // different ratio replaced Source
-  uint256 public targetConflictingRetryAccepted; // different ratio replaced Target
-  uint256 public validFirstWriteRejected; // authenticated valid first evidence must be publishable
+  uint256 public loweredSlots; // a write reduced a slot
+  uint256 public lateWrites; // a slot changed after its deadline
+  uint256 public wrongLateOutcomes; // late batch reverted, or late standalone call succeeded
+  uint256 public timelyRejected; // valid evidence before the deadline must be publishable
   /// @dev C4-hardening A5: a registration with an invalid witness (reveals do
   ///      not hash to the declared ratio) was accepted — the E9 branch failed.
   uint256 public invalidWitnessAccepted;
 
   // coverage
-  uint256 public registrationsAccepted;
-  uint256 public registrationsRejected;
+  uint256 public raisedSlots;
+  uint256 public keptSlots; // timely lower-or-equal ratio after a higher one
+  uint256 public lateAttempts;
   uint256 public disputesStarted;
   uint256 public disputesClosed;
   uint256 public invalidWitnessAttempts;
-  uint256 public closedDisputeSourceAttempts; // first-Source tries with no live dispute
-  uint256 public sourceWrites;
-  uint256 public targetWrites;
 
   struct DisputeGhost {
     bool active;
@@ -138,55 +138,38 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     return slots.length;
   }
 
-  function _slotKeyHash(uint256 writer, uint256 counterparty, bytes32 ladder, bool role)
-    internal pure returns (bytes32)
+  /// @dev Bucketed ladder material: one bucket is one ladder for every ratio, so
+  ///      partial and full reveals of the same ladder meet in one slot.
+  function ladderMaterial(uint256 bucket, uint16 ratio)
+    public pure returns (bytes32 fullHash, bytes32 partialRoot, HashLadderWitness memory w)
   {
-    return keccak256(abi.encode(writer, counterparty, ladder, role));
-  }
-
-  function _findSlot(uint256 writer, uint256 counterparty, bytes32 ladder, bool role)
-    internal view returns (bool found, uint256 idx)
-  {
-    uint256 at = slotIndex[_slotKeyHash(writer, counterparty, ladder, role)];
-    if (at == 0) return (false, 0);
-    return (true, at - 1);
-  }
-
-  /// @dev Derives bucketed ladder material so the SAME ordered slot recurs
-  ///      across calls and retry semantics (sticky/conflicting/refresh) are
-  ///      exercised rather than always hitting fresh slots.
-  function _ladderMaterial(uint256 bucket, uint16 ratio)
-    internal pure returns (bytes32 fullHash, bytes32 partialRoot, HashLadderWitness memory w)
-  {
-    bytes32 fullSecret = keccak256(abi.encode(bucket, "full"));
-    fullHash = HashLadder.hashFullSecret(fullSecret);
     w.fillRatio = ratio;
-    w.fullSecret = fullSecret;
-    if (ratio == type(uint16).max) {
-      partialRoot = keccak256(abi.encode(bucket, "root"));
-      return (fullHash, partialRoot, w);
-    }
+    bytes32[4] memory roots;
     for (uint8 i = 0; i < 4; i++) {
       bytes32 base = keccak256(abi.encode(bucket, "nib", i));
-      w.reveals[i] = HashLadder.revealForNibble(base, HashLadder.nibbleAt(ratio, i));
+      roots[i] = HashLadder.rootFromBase(base);
+      if (ratio != type(uint16).max) w.reveals[i] = HashLadder.revealForNibble(base, HashLadder.nibbleAt(ratio, i));
     }
-    partialRoot = HashLadder.partialRootFromReveals(ratio, w.reveals);
-    return (fullHash, partialRoot, w);
+    partialRoot = HashLadder.partialRootFromRoots(roots);
+    bytes32 fullSecret = keccak256(abi.encode(bucket, "full"));
+    fullHash = HashLadder.hashFullSecret(fullSecret);
+    if (ratio == type(uint16).max) w.fullSecret = fullSecret;
+  }
+
+  function ladderOf(uint256 bucket) public pure returns (bytes32) {
+    (bytes32 fullHash, bytes32 partialRoot, ) = ladderMaterial(bucket, 1);
+    return keccak256(abi.encodePacked(fullHash, partialRoot));
   }
 
   // ═══════════════════════════ actions ═══════════════════════════
 
-  /// @notice Opens a 50s/70s (asymmetric) dispute so Source windows become
-  ///         reachable and window side-selection becomes observable.
+  /// @notice Opens a 50s/70s (asymmetric) dispute so window side-selection
+  ///         becomes observable.
   function openDispute(uint256 fromSeed, uint256 cpSeed, uint256 seedNoise) external {
     (uint256 from, uint256 cp) = _distinct(fromSeed, cpSeed);
-    _openDispute(from, cp, seedNoise);
-  }
-
-  function _openDispute(uint256 from, uint256 cp, uint256 seedNoise) internal returns (bool) {
     bytes32 me = entityOf[from];
     bytes32 other = entityOf[cp];
-    if (_disputeHash(me, other) != bytes32(0)) return false;
+    if (_disputeHash(me, other) != bytes32(0)) return;
 
     bytes32 watchSeed = keccak256(abi.encodePacked("hl", seedNoise));
     ProofBody memory pb;
@@ -234,15 +217,12 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
         watchSeed: watchSeed
       });
       disputesStarted++;
-      return true;
     }
-    return false;
   }
 
   /// @notice C4-hardening A5: finalizes a live dispute through the REAL
   ///         processBatch finalize path (pull-free body, so the non-starter
   ///         may accept immediately and the starter only after the timeout).
-  ///         After a close, a first Source write must hit the E12 branch.
   function closeDispute(uint256 pairSeed, uint256 bySeed) external {
     uint256 pi = pairSeed % PAIRS;
     if (!disputes[pi].active) {
@@ -296,122 +276,86 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @notice The core action: one hash-ladder registration through
-  ///         processBatch, ghost-checked against the ordered-slot rules.
+  /// @notice The core action: one reveal by any writer through either real path,
+  ///         ghost-checked against "highest timely ratio wins".
   function registerReveal(
-    uint256 fromSeed,
-    uint256 cpSeed,
-    uint256 roleSeed,
+    uint256 writerSeed,
     uint256 ratioSeed,
     uint256 bucketSeed,
-    uint256 warpSeed
+    uint256 deadlineSeed,
+    bool standalone
   ) external {
-    (uint256 from, uint256 cp) = _distinct(fromSeed, cpSeed);
-    // 2 of 3 picks are Source so its window/sticky rules dominate the run.
-    bool targetRole = roleSeed % 3 == 0;
-    uint16 ratio = uint16(bound(uint256(ratioSeed), 1, type(uint16).max));
-    uint256 bucket = bucketSeed % 4;
-
-    // Exercise arbitrary dispute order and publication times without clamping
-    // to a response window. Signed Pull deadlines govern settlement elsewhere.
-    if (!targetRole && warpSeed % 2 == 0 && _disputeHash(entityOf[from], entityOf[cp]) == bytes32(0)) {
-      _openDispute(from, cp, warpSeed);
-    }
-    bool disputeLive = _disputeHash(entityOf[from], entityOf[cp]) != bytes32(0);
-    if (warpSeed % 3 == 0) vm.warp(vm.getBlockTimestamp() + bound(warpSeed, 1, 120));
-
-    (bytes32 fullHash, bytes32 partialRoot, HashLadderWitness memory w) =
-      _ladderMaterial(bucket, ratio);
-    bytes32 ladder = keccak256(abi.encodePacked(fullHash, partialRoot));
-
+    uint16 ratio = uint16(bound(ratioSeed, 1, type(uint16).max));
+    uint256 deadline = (vm.getBlockTimestamp() / DEADLINE_STEP + deadlineSeed % 3) * DEADLINE_STEP;
     // C4-hardening A5: occasionally corrupt the witness (declared fillRatio
-    // does not match the reveals) so the E9 forgery branch executes. The
-    // registration must be rejected; acceptance is an oracle violation.
-    bool corruptWitness = ratio != type(uint16).max && bucketSeed % 7 == 6;
-    if (corruptWitness) {
-      w.fillRatio = ratio == 1 ? 2 : 1;
-      invalidWitnessAttempts++;
-    }
-
-    HashLadderRegistration memory reg = HashLadderRegistration({
-      counterpartyEntity: entityOf[cp],
-      targetRole: targetRole,
-      fullHash: fullHash,
-      partialRoot: partialRoot,
-      witness: w
-    });
-
-    (bool found, uint256 idx) = _findSlot(from, cp, ladder, targetRole);
-    if (!targetRole && !disputeLive && !found) closedDisputeSourceAttempts++;
-
-    bool ok;
-    if (targetRole) {
-      bytes32 digest = keccak256(abi.encode(
-        keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(dep), entityOf[from], reg
-      ));
-      try dep.registerTargetHashLadderReveal(entityOf[from], reg, _hanko(from, digest)) {
-        ok = true;
-      } catch {
-        ok = false;
-      }
-    } else {
-      Batch memory b = XlnHanko.emptyBatch();
-      b.hashLadderRegistrations = new HashLadderRegistration[](1);
-      b.hashLadderRegistrations[0] = reg;
-      ok = _submit(from, b);
-    }
-
-    if (ok) {
-      if (corruptWitness) {
-        invalidWitnessAccepted++;
-        return;
-      }
-      registrationsAccepted++;
-      if (targetRole) {
-        targetWrites++;
-        if (found && ratio != slots[idx].ratio) targetConflictingRetryAccepted++;
-      } else {
-        sourceWrites++;
-        if (found && ratio != slots[idx].ratio) sourceConflictingRetryAccepted++;
-      }
-      // Ghost-apply the exact contract admission rules.
-      if (!found) {
-        slotIndex[_slotKeyHash(from, cp, ladder, targetRole)] = slots.length + 1;
-        slots.push(SlotKey({
-          writer: from,
-          counterparty: cp,
-          ladder: ladder,
-          targetRole: targetRole,
-          ratio: ratio,
-          revealedAt: vm.getBlockTimestamp()
-        }));
-      }
-      // Either role exact retry: ghost evidence stays sticky.
-    } else {
-      registrationsRejected++;
-      if (!found && !corruptWitness) validFirstWriteRejected++;
-    }
+    // does not match the reveals) so the E9 forgery branch executes.
+    bool corrupt = ratio != type(uint16).max && ratioSeed % 7 == 6;
+    writeReveal(_actor(writerSeed), ratio, bucketSeed % 4, deadline, standalone, corrupt);
   }
 
-  /// @notice Warps into the owner window of a live dispute (mid-window), so
-  ///          legal first-Source writes are reachable without relying on a
-  ///          lucky selector/time alignment.
-  function advanceToWindow(uint256 pairSeed) external {
-    uint256 startAt = pairSeed % PAIRS;
-    for (uint256 k = 0; k < PAIRS; k++) {
-      uint256 pi = (startAt + k) % PAIRS;
-      DisputeGhost memory g = disputes[pi];
-      if (!g.active) continue;
-      if (_disputeHash(entityOf[g.leftActor], entityOf[g.rightActor]) == bytes32(0)) continue;
-      uint256 mid = g.startTimestamp + LEFT_RESPONSE_SECONDS / 2;
-      if (vm.getBlockTimestamp() >= mid) return; // window gone or mid passed
-      vm.warp(mid);
+  function writeReveal(
+    uint256 writer, uint16 ratio, uint256 bucket, uint256 deadline, bool standalone, bool corrupt
+  ) public {
+    HashLadderRegistration memory reg;
+    (reg.fullHash, reg.partialRoot, reg.witness) = ladderMaterial(bucket, ratio);
+    reg.deadline = deadline;
+    if (corrupt) reg.witness.fillRatio = ratio == 1 ? 2 : 1;
+
+    bytes32 ladder = keccak256(abi.encodePacked(reg.fullHash, reg.partialRoot));
+    uint16 beforeRatio = dep.hashLadderReveals(ladder, deadline);
+    bool ok = standalone ? _writeStandalone(writer, reg) : _writeBatch(writer, reg);
+    uint16 afterRatio = dep.hashLadderReveals(ladder, deadline);
+    if (afterRatio < beforeRatio) loweredSlots++;
+
+    if (corrupt) {
+      invalidWitnessAttempts++;
+      if (ok || afterRatio != beforeRatio) invalidWitnessAccepted++;
       return;
     }
+    if (vm.getBlockTimestamp() > deadline) {
+      lateAttempts++;
+      if (afterRatio != beforeRatio) lateWrites++;
+      if (ok == standalone) wrongLateOutcomes++;
+      return;
+    }
+    if (!ok) {
+      timelyRejected++;
+      return;
+    }
+    bytes32 key = keccak256(abi.encode(ladder, deadline));
+    if (slotIndex[key] == 0) {
+      slots.push(Slot({ ladder: ladder, deadline: deadline, ratio: 0, raisedInBlock: 0 }));
+      slotIndex[key] = slots.length;
+    }
+    Slot storage slot = slots[slotIndex[key] - 1];
+    if (ratio > slot.ratio) {
+      slot.ratio = ratio;
+      slot.raisedInBlock = vm.getBlockNumber();
+      raisedSlots++;
+    } else {
+      keptSlots++;
+    }
   }
 
-  /// @notice Warps past every live dispute timeout so finalize-adjacent
-  ///         orderings (late writes) are reachable.
+  /// @dev The caller is a plain account: no Entity, Hanko or nonce is involved.
+  function _writeStandalone(uint256 writer, HashLadderRegistration memory reg) internal returns (bool) {
+    vm.prank(vm.addr(pk[writer]));
+    try dep.registerHashLadderReveal(reg) {
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function _writeBatch(uint256 writer, HashLadderRegistration memory reg) internal returns (bool) {
+    Batch memory b = XlnHanko.emptyBatch();
+    b.hashLadderRegistrations = new HashLadderRegistration[](1);
+    b.hashLadderRegistrations[0] = reg;
+    return _submit(writer, b);
+  }
+
+  /// @notice Warps past dispute timeouts and reveal deadlines, so late writes
+  ///         are reachable.
   function advance(uint256 blocks_, uint256 secs) external {
     blocks_ = bound(blocks_, 1, 200);
     secs = bound(secs, 1, 2000);
@@ -437,24 +381,11 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Recomputes chain state for every ghost slot and its REVERSED pair.
-  ///      Pure computation: the invariant functions assert on the result.
-  function checkOrderedPairs() external view returns (uint256 violations) {
+  /// @dev Every tracked slot holds exactly the highest timely ratio and names the block of its event.
+  function checkSlots() external view returns (uint256 violations) {
     for (uint256 i = 0; i < slots.length; i++) {
-      SlotKey memory s = slots[i];
-      (uint16 ratio, uint256 revealedAt) =
-        dep.getHashLadderReveal(entityOf[s.writer], entityOf[s.counterparty], s.ladder, s.targetRole);
-      if (ratio != s.ratio || revealedAt != s.revealedAt) violations++;
-
-      (bool rfound, uint256 ridx) = _findSlot(s.counterparty, s.writer, s.ladder, s.targetRole);
-      (uint16 rratio, uint256 rrevealedAt) =
-        dep.getHashLadderReveal(entityOf[s.counterparty], entityOf[s.writer], s.ladder, s.targetRole);
-      if (rfound) {
-        if (rratio != slots[ridx].ratio || rrevealedAt != slots[ridx].revealedAt) violations++;
-      } else {
-        // The reverse participant never wrote this slot: it must read empty.
-        if (rratio != 0 || rrevealedAt != 0) violations++;
-      }
+      if (dep.hashLadderReveals(slots[i].ladder, slots[i].deadline) != slots[i].ratio) violations++;
+      if (dep.hashLadderRevealBlock(slots[i].ladder, slots[i].deadline) != slots[i].raisedInBlock) violations++;
     }
   }
 }

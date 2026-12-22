@@ -1,6 +1,6 @@
 # HashLadder reveal registry
 
-Cross-Jurisdiction (`cross-j`) Pull settlement reads authenticated `Depository` registry storage, never a caller-supplied fill argument in dispute calldata. Jurisdiction clocks and signed `Pull` deadlines use Unix seconds; Runtime route expiries use Unix milliseconds and floor to seconds at the contract boundary.
+Cross-Jurisdiction (`cross-j`) Pull settlement reads the `Depository` reveal registry, never a caller-supplied fill argument in dispute calldata. Jurisdiction clocks and signed `Pull` deadlines use Unix seconds; Runtime route expiries use Unix milliseconds and floor to seconds at the contract boundary.
 
 ---
 
@@ -17,6 +17,8 @@ $$\text{root}_i = H^{15}(\text{base}_i), \qquad \text{reveal}_i = H^{15 - d_i}(\
 
 where $H(x) = \text{keccak256}(x)$ over 32 bytes, and `partialRoot = keccak256(abi.encodePacked(root_0, root_1, root_2, root_3))`. Because $H$ is preimage-resistant, revealing $H^{15 - d_i}(\text{base}_i)$ proves at least $d_i$ steps from the root without exposing `base_i` (`15 - d_i > 0` for every $d_i < 15$), preventing any observer from forging a higher digit $d'_i > d_i$. Zero digits cost zero verification hashes; full fills ($\rho = 65535$) take the 1-hash `fullHash` fast path; partial fills cost at most $\sum_{i=0}^{3} d_i \le 59$ `keccak256` steps plus one `partialRoot` check (160 bytes of witness: `uint16 fillRatio` + `bytes32[4] reveals` or `bytes32 fullSecret`).
 
+**One ratio per ladder.** The digits of two witnesses can be mixed: from `0x0FFF` and `0x1000` anyone derives `0x1FFF`. A hub therefore discloses exactly one ratio of a ladder and never a second one. Runtime latches that witness in the route (`sourceReveal`).
+
 ```xln-sim
 kind: hashladder-crossj
 ```
@@ -25,7 +27,7 @@ kind: hashladder-crossj
 
 ## 2. Consensus deadline invariant (`CROSS_J_LEG_MARGIN = 3,600 s`)
 
-Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio`, `(fullHash, partialRoot)`, and `targetRole` inside the bilateral Account `ProofBody`. From the route expiry `expiresAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
+Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. From the route expiry `expiresAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
 
 $$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 3{,}600, \qquad D_{\text{target}} = D_{\text{source}} + 3{,}600$$
 
@@ -37,31 +39,47 @@ Bilateral cooperative `cross_pull_close` on the Source Account rejects frame tim
 
 ---
 
-## 3. Authenticated registry storage & Target porting
+## 3. The registry is open to every writer
 
 ```mermaid
 sequenceDiagram
-  participant H as Hub (Source Revealer)
+  participant H as Source Hub
   participant SJ as Source Depository
-  participant W as Beneficiary Runtime
+  participant C as Carrier (user, watchtower or anyone)
   participant TJ as Target Depository
 
   H->>SJ: processBatch(hashLadderRegistrations) <= D_source
-  SJ-->>W: HashLadderRevealRegistered(ρ, witness, revealedAt)
-  W->>W: Wait Source finality + sign current-board Target Hanko
-  W->>TJ: registerTargetHashLadderReveal(beneficiary, registration, hanko) <= D_target
-  TJ-->>W: Sticky packed slot (revealedAt << 16) | ρ
+  SJ-->>C: HashLadderRevealRegistered(ladderHash, D_source, ρ, witness)
+  C->>TJ: registerHashLadderReveal(ladder, D_target, witness) <= D_target
+  Note over TJ: slot(ladderHash, D_target) = max(slot, ρ)
 ```
 
-`HashLadderRegistry.sol` stores packed `uint256` records `(revealedAt << 16) | uint256(fillRatio)` under the ordered 4-tuple:
+`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word holds the ratio, which pays, and the block that raised it, which only helps carriers:
 
-$$\text{records}[\text{revealerEntity}][\text{counterpartyEntity}][\text{ladderHash}][\text{targetRole}]$$
+$$\text{hashLadderReveals}[\text{ladderHash}][D] = \max\{\rho : \text{a valid witness for } \rho \text{ was mined at } t \le D\}$$
 
-where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The participant pair is **ordered, never sorted**: `revealerEntity` is authenticated by `Depository`, and `ClauseEvaluator.applyPull` queries `(beneficiary, counterparty, ladderHash, pull.targetRole)`. Publishing under a false counterparty writes an inert slot that no signed `Pull` reads.
+A witness opens the hub's own commitment, so it is the only authority a writer needs. There is no signature, Entity or nonce. Three rules make this safe:
 
-- **First-seen immutability & cross-chain ratio incentive:** `witness.fillRatio == 0` reverts `E1`; an invalid preimage reverts `E9`. If the slot is already non-zero, an exact retry (`existingRatio == witness.fillRatio`) returns as a sticky no-op preserving the original `revealedAt` timestamp, whereas a conflicting ratio reverts `E12`. Late retries after $D$ cannot overwrite timely evidence. Each Jurisdiction's `HashLadderRegistry` fixes its first valid ratio independently; cross-chain equality ($\rho_{\text{target}} = \rho_{\text{source}}$) holds because `keccak256` preimage resistance prevents forging any ratio above the revealed Source witness, while porting a lower prefix ratio would strictly reduce the Target beneficiary's own payout.
-- **Standalone Target publication:** Target witness porting uses `Depository.registerTargetHashLadderReveal` exclusively (`targetRole == true` entries inside `processBatch` revert). The Target beneficiary's **current** board Hanko (`verifyCurrentHankoSignature`) signs `keccak256(abi.encode(keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(this), beneficiaryEntity, registration))`. Because this call consumes no `entityBatchNonces` slot, Runtime publishes and retries the immutable payload from its durable outbox after WAL commit without waiting for unrelated pending `processBatch` ACKs.
-- **Authority boundary:** A non-custodial Watchtower `watchtowerCounterDispute` appointment cannot sign `registerTargetHashLadderReveal`; the Target beneficiary Runtime (or an online validator quorum of that Entity) must authorize the Target port before $D_{\text{target}}$.
+1. **A slot only rises.** A lower or equal ratio changes nothing and emits nothing, so nobody can lower a payout. Nobody can raise it above what the hub disclosed, because a higher digit needs a preimage that only the hub has.
+2. **A slot closes at its deadline.** Late evidence is never written: `Depository.registerHashLadderReveal` reverts `E12`, and `processBatch` skips a late registration so that it cannot block the other operations of that batch. The ratio is final once a Pull may settle (§4).
+3. **The deadline is part of the key.** The two legs share a ladder and differ in their deadline, so evidence for one leg never settles the other.
+
+`fillRatio == 0` reverts `E1`. An invalid witness reverts `E9`.
+
+The Source Hub publishes with its dispute start inside `processBatch`. Everyone else uses `registerHashLadderReveal`, which takes no Entity nonce and no place in an Entity batch. Three carriers bring the reveal to Target:
+
+- **The user's Runtime** sends the Source reveal at once when it sees it, and once more after $D_{\text{source}}$ if the slot rose since (`core/runtime/registration/reveal-carrier.ts`). The user's own signer pays for the Target transaction, which goes after everything that signer has already signed or sent.
+- **A watchtower** sends the highest one after $D_{\text{source}}$ for an offline user, with no key or signature of theirs ([recovery-watchtower-protocol.md §5](recovery-watchtower-protocol.md#5-reveal-ports-for-cross-network-swaps)).
+- **Anyone else** who has the witness.
+
+Runtime and watchtower decide in the same way, and only from the two slots (`core/extensions/cross-j/reveal-port`). They compare `hashLadderReveals` of both legs, ask Source for `hashLadderRevealBlock`, take the witness from the event in that one block and send it. This needs a chain whose `block.number` is the block that carries its logs, and a node that still has them. Every v1 chain is one; Arbitrum is not. They keep no queue: after a restart, a lost transaction or a chain reorganization the slots still say what is left to do. For the same reason a hub cannot hide a reveal by publishing it before the swap opens.
+
+Before $D_{\text{source}}$ a raise is carried only when it doubles the Target ratio or adds a sixteenth of the order (`isRevealWorthCarrying`). A hub that raises its slot step by step therefore costs the user fewer than 30 transactions, and a low reveal that the hub carries to Target first does not hold back the real one.
+
+A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them. Two rules keep the history of a chain the same for every validator of an Entity and small enough for one frame:
+
+- **Every Entity reads every reveal** whose deadline a Pull could have, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
+- **One block brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block, and half of these events would not fit into an Entity frame.
 
 ---
 
@@ -69,9 +87,9 @@ where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The par
 
 Let $T = S + W_L + W_R$ be the active dispute timeout and $D = \max_k D_k$ be the largest `pull.deadline` or `payment.revealedUntilTimestamp` in the finalized `ProofBody`:
 
-1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, pull.deadline)`, i.e., `block.timestamp >= max(T, D) + 1`. At timestamp $D$ itself, registry evidence remains admissible (`0 < revealedAt <= D`) while finalization reverts with `RevealWindowActive(max(T, D))`, eliminating same-block miner-ordering races between a reveal at $D$ and finalization at $D$.
+1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, pull.deadline)`, i.e., `block.timestamp >= max(T, D) + 1`. At timestamp $D$ itself, the registry still accepts evidence while finalization reverts with `RevealWindowActive(max(T, D))`, eliminating same-block miner-ordering races between a reveal at $D$ and finalization at $D$.
 2. **Starter post-Pull response guard (`Court._starterMinFinalizeTime`):** When the dispute starter finalizes its own initial `ProofBody` with a `Pull` or `Payment`, `Court.sol` requires `block.timestamp >= max(T, D) + 1 + W_nonStarter`, granting the non-starter an exclusive post-deadline response window so the starter cannot zero-fill peer swaps immediately at `max(T, D) + 1`. A counter-proof with a `Pull` or `Payment` must be locked via `processCounterDisputes` strictly before $T$.
-3. **Incremental payout:** With `fillRatio = (revealedAt != 0 && revealedAt <= pull.deadline) ? ratio : 0`, if `fillRatio > pull.claimedRatio`, `applyPull` credits the signed beneficiary by:
+3. **Incremental payout:** With `fillRatio = hashLadderReveals[ladderHash][pull.deadline]`, if `fillRatio > pull.claimedRatio`, `applyPull` credits the signed beneficiary by:
 
 $$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fillRatio}}{65535} \right\rfloor - \left\lfloor \frac{|V| \cdot \text{claimedRatio}}{65535} \right\rfloor\right)$$
 
@@ -82,4 +100,5 @@ $$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fil
 For a cross-Jurisdiction route with `expiresAt = 1_000_000 ms`:
 
 - Admission derives $D_{\text{source}} = 1{,}000 + 3{,}600 = 4{,}600\text{ s}$ and $D_{\text{target}} = 4{,}600 + 3{,}600 = 8{,}200\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
-- Source reveal executes in `processBatch` at $t = 4{,}600\text{ s}$ ($4{,}600 \le D_{\text{source}}$), reaches finality (`~57 s` TRON solidified finality or `~780 s` Ethereum 2-epoch finality, both well within the `3,600 s` margin), and is ported by the Target beneficiary via `registerTargetHashLadderReveal` at $t = 5{,}450\text{ s} \le 8{,}200\text{ s}$ even while an unrelated Entity `processBatch` ACK remains pending. Provided the Source reveal ($\le D_{\text{source}}$) and the Target beneficiary's exact witness port ($\le D_{\text{target}}$) both confirm on-chain in time, both legs settle identical ratio $\rho$; if Target inclusion misses $D_{\text{target}}$, Source settles $\rho$ while Target settles `claimedRatio` (`0` when prior `claimedRatio == 0`).
+- The Source reveal lands in `processBatch` at $t = 4{,}600\text{ s} \le D_{\text{source}}$ and reaches finality (`~57 s` TRON, `~780 s` Ethereum, both well within the `3,600 s` margin). A carrier lands it on Target at $t = 5{,}450\text{ s} \le D_{\text{target}}$, even while an `Entity` batch of the user is pending. Both legs settle the same ratio $\rho$.
+- If no carrier lands it by $D_{\text{target}}$, Source settles $\rho$ and Target settles `claimedRatio` (`0` when nothing was claimed before).

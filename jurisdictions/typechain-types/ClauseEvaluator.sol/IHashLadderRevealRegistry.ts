@@ -3,6 +3,7 @@
 /* eslint-disable */
 import type {
   BaseContract,
+  BigNumberish,
   BytesLike,
   FunctionFragment,
   Result,
@@ -20,15 +21,15 @@ import type {
 } from "../common";
 
 export interface IHashLadderRevealRegistryInterface extends Interface {
-  getFunction(nameOrSignature: "getHashLadderReveal"): FunctionFragment;
+  getFunction(nameOrSignature: "hashLadderReveals"): FunctionFragment;
 
   encodeFunctionData(
-    functionFragment: "getHashLadderReveal",
-    values: [BytesLike, BytesLike, BytesLike, boolean]
+    functionFragment: "hashLadderReveals",
+    values: [BytesLike, BigNumberish]
   ): string;
 
   decodeFunctionResult(
-    functionFragment: "getHashLadderReveal",
+    functionFragment: "hashLadderReveals",
     data: BytesLike
   ): Result;
 }
@@ -76,14 +77,9 @@ export interface IHashLadderRevealRegistry extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
-  getHashLadderReveal: TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
+  hashLadderReveals: TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
     "view"
   >;
 
@@ -92,15 +88,10 @@ export interface IHashLadderRevealRegistry extends BaseContract {
   ): T;
 
   getFunction(
-    nameOrSignature: "getHashLadderReveal"
+    nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
     "view"
   >;
 

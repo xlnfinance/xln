@@ -41,7 +41,6 @@ export const HASHABLE_RUNTIME_PULL_FIELDS = [
   'deadline',
   'fullHash',
   'partialRoot',
-  'targetRole',
 ] as const satisfies readonly (keyof RuntimePull)[];
 
 export const HASHABLE_RUNTIME_ALLOWANCE_FIELDS = [

@@ -160,24 +160,21 @@ export type HashLadderWitnessStructOutput = [
 };
 
 export type HashLadderRegistrationStruct = {
-  counterpartyEntity: BytesLike;
-  targetRole: boolean;
   fullHash: BytesLike;
   partialRoot: BytesLike;
+  deadline: BigNumberish;
   witness: HashLadderWitnessStruct;
 };
 
 export type HashLadderRegistrationStructOutput = [
-  counterpartyEntity: string,
-  targetRole: boolean,
   fullHash: string,
   partialRoot: string,
+  deadline: bigint,
   witness: HashLadderWitnessStructOutput
 ] & {
-  counterpartyEntity: string;
-  targetRole: boolean;
   fullHash: string;
   partialRoot: string;
+  deadline: bigint;
   witness: HashLadderWitnessStructOutput;
 };
 
@@ -296,16 +293,16 @@ export interface DepositoryInterface extends Interface {
       | "enforceDebts"
       | "entityNonces"
       | "entityRegistry"
-      | "getHashLadderReveal"
       | "getTokensLength"
+      | "hashLadderRevealBlock"
+      | "hashLadderReveals"
       | "inActiveDebts"
       | "isGovShareToken"
       | "mintToReserve"
       | "onERC1155Received"
       | "processBatch"
       | "registerExternalToken"
-      | "registerSourceHashLadderReveal"
-      | "registerTargetHashLadderReveal"
+      | "registerHashLadderReveal"
       | "reserveBalanceAt"
       | "revealSecret"
       | "secretReveals"
@@ -412,12 +409,16 @@ export interface DepositoryInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
-    functionFragment: "getHashLadderReveal",
-    values: [BytesLike, BytesLike, BytesLike, boolean]
-  ): string;
-  encodeFunctionData(
     functionFragment: "getTokensLength",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hashLadderRevealBlock",
+    values: [BytesLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hashLadderReveals",
+    values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "inActiveDebts",
@@ -444,12 +445,8 @@ export interface DepositoryInterface extends Interface {
     values: [BigNumberish, AddressLike, BigNumberish]
   ): string;
   encodeFunctionData(
-    functionFragment: "registerSourceHashLadderReveal",
-    values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "registerTargetHashLadderReveal",
-    values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
+    functionFragment: "registerHashLadderReveal",
+    values: [HashLadderRegistrationStruct]
   ): string;
   encodeFunctionData(
     functionFragment: "reserveBalanceAt",
@@ -541,11 +538,15 @@ export interface DepositoryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "getHashLadderReveal",
+    functionFragment: "getTokensLength",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "getTokensLength",
+    functionFragment: "hashLadderRevealBlock",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hashLadderReveals",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -573,11 +574,7 @@ export interface DepositoryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "registerSourceHashLadderReveal",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "registerTargetHashLadderReveal",
+    functionFragment: "registerHashLadderReveal",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -870,34 +867,25 @@ export namespace HankoBatchProcessedEvent {
 
 export namespace HashLadderRevealRegisteredEvent {
   export type InputTuple = [
-    entity: BytesLike,
-    counterpartyEntity: BytesLike,
     ladderHash: BytesLike,
+    deadline: BigNumberish,
     fillRatio: BigNumberish,
     fullSecret: BytesLike,
-    reveals: [BytesLike, BytesLike, BytesLike, BytesLike],
-    targetRole: boolean,
-    revealedAt: BigNumberish
+    reveals: [BytesLike, BytesLike, BytesLike, BytesLike]
   ];
   export type OutputTuple = [
-    entity: string,
-    counterpartyEntity: string,
     ladderHash: string,
+    deadline: bigint,
     fillRatio: bigint,
     fullSecret: string,
-    reveals: [string, string, string, string],
-    targetRole: boolean,
-    revealedAt: bigint
+    reveals: [string, string, string, string]
   ];
   export interface OutputObject {
-    entity: string;
-    counterpartyEntity: string;
     ladderHash: string;
+    deadline: bigint;
     fillRatio: bigint;
     fullSecret: string;
     reveals: [string, string, string, string];
-    targetRole: boolean;
-    revealedAt: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -1253,18 +1241,19 @@ export interface Depository extends BaseContract {
 
   entityRegistry: TypedContractMethod<[], [string], "view">;
 
-  getHashLadderReveal: TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
+  getTokensLength: TypedContractMethod<[], [bigint], "view">;
+
+  hashLadderRevealBlock: TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
     "view"
   >;
 
-  getTokensLength: TypedContractMethod<[], [bigint], "view">;
+  hashLadderReveals: TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
 
   inActiveDebts: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
@@ -1313,22 +1302,8 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
 
-  registerSourceHashLadderReveal: TypedContractMethod<
-    [
-      sourceHub: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike
-    ],
-    [void],
-    "nonpayable"
-  >;
-
-  registerTargetHashLadderReveal: TypedContractMethod<
-    [
-      beneficiary: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike
-    ],
+  registerHashLadderReveal: TypedContractMethod<
+    [registration: HashLadderRegistrationStruct],
     [void],
     "nonpayable"
   >;
@@ -1530,20 +1505,22 @@ export interface Depository extends BaseContract {
     nameOrSignature: "entityRegistry"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
-    nameOrSignature: "getHashLadderReveal"
+    nameOrSignature: "getTokensLength"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "hashLadderRevealBlock"
   ): TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
     "view"
   >;
   getFunction(
-    nameOrSignature: "getTokensLength"
-  ): TypedContractMethod<[], [bigint], "view">;
+    nameOrSignature: "hashLadderReveals"
+  ): TypedContractMethod<
+    [ladderHash: BytesLike, deadline: BigNumberish],
+    [bigint],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "inActiveDebts"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
@@ -1594,24 +1571,9 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
   getFunction(
-    nameOrSignature: "registerSourceHashLadderReveal"
+    nameOrSignature: "registerHashLadderReveal"
   ): TypedContractMethod<
-    [
-      sourceHub: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike
-    ],
-    [void],
-    "nonpayable"
-  >;
-  getFunction(
-    nameOrSignature: "registerTargetHashLadderReveal"
-  ): TypedContractMethod<
-    [
-      beneficiary: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike
-    ],
+    [registration: HashLadderRegistrationStruct],
     [void],
     "nonpayable"
   >;
@@ -1869,7 +1831,7 @@ export interface Depository extends BaseContract {
       HankoBatchProcessedEvent.OutputObject
     >;
 
-    "HashLadderRevealRegistered(bytes32,bytes32,bytes32,uint16,bytes32,bytes32[4],bool,uint256)": TypedContractEvent<
+    "HashLadderRevealRegistered(bytes32,uint256,uint16,bytes32,bytes32[4])": TypedContractEvent<
       HashLadderRevealRegisteredEvent.InputTuple,
       HashLadderRevealRegisteredEvent.OutputTuple,
       HashLadderRevealRegisteredEvent.OutputObject

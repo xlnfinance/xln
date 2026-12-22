@@ -145,7 +145,7 @@ describe('watchtower same-origin proxy', () => {
     }
   });
 
-  test('forwards /api/tower/board-expiry requests', async () => {
+  test.each(['board-expiry', 'reveal-port'])('forwards /api/tower/%s requests', async route => {
     const originalFetch = globalThis.fetch;
     const calls: Array<{ url: string; method?: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -158,7 +158,7 @@ describe('watchtower same-origin proxy', () => {
 
     try {
       const response = await handleWatchtowerProxy(new Request(
-        'https://localhost:8080/api/watchtower-proxy?target=http%3A%2F%2F127.0.0.1%3A9100&path=%2Fapi%2Ftower%2Fboard-expiry',
+        `https://localhost:8080/api/watchtower-proxy?target=http%3A%2F%2F127.0.0.1%3A9100&path=%2Fapi%2Ftower%2F${route}`,
         {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -168,7 +168,7 @@ describe('watchtower same-origin proxy', () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ ok: true });
       expect(calls).toEqual([{
-        url: 'http://127.0.0.1:9100/api/tower/board-expiry',
+        url: `http://127.0.0.1:9100/api/tower/${route}`,
         method: 'PUT',
       }]);
     } finally {

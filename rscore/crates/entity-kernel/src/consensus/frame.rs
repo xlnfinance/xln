@@ -67,7 +67,6 @@ pub enum HashType {
     Settlement,
     Profile,
     JBatch,
-    HashLadderReveal,
     EntityRegistryAction,
 }
 
@@ -225,7 +224,6 @@ impl HashType {
             Self::Settlement => "settlement",
             Self::Profile => "profile",
             Self::JBatch => "jBatch",
-            Self::HashLadderReveal => "hashLadderReveal",
             Self::EntityRegistryAction => "entityRegistryAction",
         }
     }

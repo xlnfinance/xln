@@ -71,7 +71,7 @@ import type {
 } from '@xln/core/node/storage/recovery/discovery';
 
 /** The page asking, when there is one; enables the local-tower proxy path. */
-const currentPageUrl = (): string | undefined =>
+export const currentPageUrl = (): string | undefined =>
   typeof window === 'undefined' ? undefined : window.location.href;
 
 // Persisted signer metadata intentionally excludes private key material.

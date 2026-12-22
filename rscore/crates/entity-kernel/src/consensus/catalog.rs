@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 /// Closed canonical EntityTx discriminant set shared with TypeScript.
-pub const ENTITY_TX_TYPES: [&str; 68] = [
+pub const ENTITY_TX_TYPES: [&str; 67] = [
     "accountInput",
     "admitCrossJurisdictionBookOrder",
     "boardHandover",
@@ -16,7 +16,6 @@ pub const ENTITY_TX_TYPES: [&str; 68] = [
     "crossJurisdictionBookOrderRemoved",
     "crossJurisdictionFillNotice",
     "crossJurisdictionForceSiblingDispute",
-    "crossJurisdictionSalvage",
     "crossPullClose",
     "directPayment",
     "disputeFinalize",
@@ -88,7 +87,6 @@ pub enum EntityTxKind {
     CrossJurisdictionBookOrderRemoved,
     CrossJurisdictionFillNotice,
     CrossJurisdictionForceSiblingDispute,
-    CrossJurisdictionSalvage,
     CrossPullClose,
     DirectPayment,
     DisputeFinalize,
@@ -167,7 +165,6 @@ impl EntityTxKind {
             "crossJurisdictionBookOrderRemoved" => Self::CrossJurisdictionBookOrderRemoved,
             "crossJurisdictionFillNotice" => Self::CrossJurisdictionFillNotice,
             "crossJurisdictionForceSiblingDispute" => Self::CrossJurisdictionForceSiblingDispute,
-            "crossJurisdictionSalvage" => Self::CrossJurisdictionSalvage,
             "crossPullClose" => Self::CrossPullClose,
             "directPayment" => Self::DirectPayment,
             "disputeFinalize" => Self::DisputeFinalize,
@@ -242,7 +239,6 @@ impl EntityTxKind {
             Self::CrossJurisdictionBookOrderRemoved => "crossJurisdictionBookOrderRemoved",
             Self::CrossJurisdictionFillNotice => "crossJurisdictionFillNotice",
             Self::CrossJurisdictionForceSiblingDispute => "crossJurisdictionForceSiblingDispute",
-            Self::CrossJurisdictionSalvage => "crossJurisdictionSalvage",
             Self::CrossPullClose => "crossPullClose",
             Self::DirectPayment => "directPayment",
             Self::DisputeFinalize => "disputeFinalize",

@@ -126,10 +126,9 @@ describe('pending batch helpers', () => {
 
   test('keeps registration-only draft and sent batches actionable', () => {
     const registration = {
-      counterpartyEntity: '0x03',
-      targetRole: true,
       fullHash: '0x01',
       partialRoot: '0x02',
+      deadline: 100,
       witness: { fillRatio: 1 },
     };
     const draft = batch({ hashLadderRegistrations: [registration] as any });

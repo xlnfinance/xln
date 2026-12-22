@@ -5,6 +5,7 @@ import { computeAccountKey } from '../../../jurisdiction/adapter/events/contract
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { createEmptyBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
+import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 
 // A real on-chain dispute whose committed state leaves the LEFT debtor short:
 // Depository pays from collateral, then spendable reserve, and books the rest
@@ -95,9 +96,9 @@ export const signShortfallStartAndAccept = (
   };
 };
 
-const shortfallProof = (offdelta: bigint, seedByte: string, tokenId: bigint) => {
+const shortfallProof = (offdelta: bigint, seedByte: string, tokenId: bigint, transformers: ProofBodyStruct['transformers'] = []) => {
   const watchSeed = `0x${seedByte.repeat(32)}`;
-  const proofbody = { watchSeed, leftResponseSeconds: 15n, rightResponseSeconds: 15n, offdeltas: [encodeInt512(offdelta)], tokenIds: [tokenId], transformers: [] };
+  const proofbody = { watchSeed, leftResponseSeconds: 15n, rightResponseSeconds: 15n, offdeltas: [encodeInt512(offdelta)], tokenIds: [tokenId], transformers };
   return { watchSeed, proofbody, proofbodyHash: ethers.keccak256(ABI.encode([PROOF_BODY_ABI], [proofbody])) };
 };
 
@@ -142,6 +143,7 @@ export const counterShortfallDispute = async (
 // the dispute with it. Returns the creditor's unilateral finalize for after the
 // response window (15 s each side) has passed. A later dispute on the same
 // account needs a nonce above the one the previous finalize stored.
+// `transformers` add signed conditional payments to the same proof.
 export const startShortfallDispute = async (
   jAdapter: JAdapter,
   chainId: number,
@@ -151,14 +153,13 @@ export const startShortfallDispute = async (
   seedByte: string,
   tokenId = 1n,
   disputeNonce = 1n,
+  transformers: ProofBodyStruct['transformers'] = [],
 ): Promise<() => Promise<void>> => {
   if (debtor.entityId.toLowerCase() >= creditor.entityId.toLowerCase()) {
     throw new Error(`SHORTFALL_DEBTOR_NOT_LEFT:${debtor.entityId}:${creditor.entityId}`);
   }
   const depository = jAdapter.addresses.depository;
-  const watchSeed = `0x${seedByte.repeat(32)}`;
-  const proofbody = { watchSeed, leftResponseSeconds: 15n, rightResponseSeconds: 15n, offdeltas: [encodeInt512(offdelta)], tokenIds: [tokenId], transformers: [] };
-  const proofbodyHash = ethers.keccak256(ABI.encode([PROOF_BODY_ABI], [proofbody]));
+  const { watchSeed, proofbody, proofbodyHash } = shortfallProof(offdelta, seedByte, tokenId, transformers);
   const startHash = ethers.keccak256(ABI.encode(
     ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
     [DISPUTE_PROOF, chainId, depository, computeAccountKey(debtor.entityId, creditor.entityId), disputeNonce, true, proofbodyHash, watchSeed],

@@ -13,6 +13,7 @@ import type { JEvent, JEventIngress } from '../../types/jurisdiction-events';
 export type { JEvent, JEventIngress };
 import type { EntityProvenValues } from './rpc/state-anchor/rpc-proven-values-root';
 import type { JAdapterFailure, JReplica, JTx } from '../../types/jurisdiction-runtime';
+import type { HashLadderRegistration } from '../machine/batch';
 
 export type JAdapterMode = 'browservm' | 'anvil' | 'rpc' | 'tron';
 
@@ -171,6 +172,8 @@ export interface JAdapter {
   // Writes - Core Operations
   processBatch(entityId: string, encodedBatch: string, hankoData: string, nonce: bigint): Promise<JBatchReceipt>;
   enforceDebts(entityId: string, tokenId: number, maxIterations?: number | bigint): Promise<void>;
+  /** Write a hash-ladder reveal into this chain's registry. Anyone may: the key only pays the gas. */
+  registerHashLadderReveal(signerPrivateKey: Uint8Array, registration: HashLadderRegistration): Promise<string>;
 
   // Writes - Testing/Debug (may be no-op on mainnet)
   debugFundReserves(entityId: string, tokenId: number, amount: bigint): Promise<JEvent[]>;

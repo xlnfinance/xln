@@ -1,5 +1,6 @@
 use num_bigint::{BigInt, BigUint, Sign};
 use xln_rscore_engine::{AccountSettledEvent, EntityId, JEventMetadata, TokenId};
+use xln_rscore_entity_kernel::j_batch::HashLadderWitness;
 pub(crate) use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use super::receipt::fixed_hex;
@@ -24,7 +25,7 @@ pub(crate) const DISPUTE_STARTED_TOPIC: &str =
 pub(crate) const HANKO_BATCH_PROCESSED_TOPIC: &str =
     "0x6ae7376aaf94e00d6598cb4305ba9943f431e6a66da007871ecddb33f054eda3";
 pub(crate) const HASH_LADDER_REVEAL_REGISTERED_TOPIC: &str =
-    "0x318999442affc3c062a20d25242c7ae308d25ac6512df0b342d2ce54b91a149e";
+    "0x43383aff7de85fd853db6d468b39d3e0ab306de23ee9f4f512bbd5e30a77bf4a";
 pub(crate) const FOUNDATION_BOOTSTRAPPED_TOPIC: &str =
     "0xb0887eed9a1aa3118afaf26b345c629ec7b797fb3d121bbd5dd62580b361c9bd";
 pub(crate) const ENTITY_REGISTERED_TOPIC: &str =
@@ -232,6 +233,27 @@ pub(crate) fn decode_static_words(
     Ok(StaticEventWords { topics, data })
 }
 
+impl StaticEventWords {
+    /// The data of `HashLadderRevealRegistered`.
+    pub(crate) fn hash_ladder_witness(&self) -> Result<HashLadderWitness, JWatcherError> {
+        let [fill_ratio, full_secret, reveals @ ..] = self.data.as_slice() else {
+            return Err(JWatcherError::EventAbi("hashLadderDomain"));
+        };
+        let witness = HashLadderWitness {
+            fill_ratio: u16::try_from(safe_uint(fill_ratio, "fillRatio")?)
+                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?,
+            full_secret: *full_secret,
+            reveals: reveals
+                .try_into()
+                .map_err(|_| JWatcherError::EventAbi("hashLadderDomain"))?,
+        };
+        if witness.fill_ratio == 0 {
+            return Err(JWatcherError::EventAbi("hashLadderDomain"));
+        }
+        Ok(witness)
+    }
+}
+
 pub(crate) fn uint(word: &[u8; 32]) -> BigUint {
     BigUint::from_bytes_be(word)
 }
@@ -253,14 +275,6 @@ pub(crate) fn safe_uint(word: &[u8; 32], field: &'static str) -> Result<u64, JWa
         return Err(JWatcherError::SafeInteger(field));
     }
     Ok(result)
-}
-
-pub(crate) fn bool_word(word: &[u8; 32], field: &'static str) -> Result<bool, JWatcherError> {
-    match uint(word) {
-        value if value == BigUint::from(0_u8) => Ok(false),
-        value if value == BigUint::from(1_u8) => Ok(true),
-        _ => Err(JWatcherError::EventAbi(field)),
-    }
 }
 
 pub(crate) fn address_word(
@@ -328,7 +342,7 @@ mod catalog_tests {
                 HANKO_BATCH_PROCESSED_TOPIC,
             ),
             (
-                "HashLadderRevealRegistered(bytes32,bytes32,bytes32,uint16,bytes32,bytes32[4],bool,uint256)",
+                "HashLadderRevealRegistered(bytes32,uint256,uint16,bytes32,bytes32[4])",
                 HASH_LADDER_REVEAL_REGISTERED_TOPIC,
             ),
             (

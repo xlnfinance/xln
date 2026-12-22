@@ -26,7 +26,7 @@ const pull: CrossJurisdictionPullLeg = {
   partialRoot: secret('42'),
 };
 
-const proofbody = (claimedRatio: number, targetRole = true, signedAmount = pull.signedAmount, deadline = pull.deadline): ProofBodyStruct => ({
+const proofbody = (claimedRatio: number, signedAmount = pull.signedAmount, deadline = pull.deadline): ProofBodyStruct => ({
   watchSeed: secret('43'),
   leftResponseSeconds: 10,
   rightResponseSeconds: 20,
@@ -47,7 +47,6 @@ const proofbody = (claimedRatio: number, targetRole = true, signedAmount = pull.
           deadline,
           fullHash: pull.fullHash,
           partialRoot: pull.partialRoot,
-          targetRole,
         }],
       } satisfies ClauseEvaluator.BatchStruct],
     ),
@@ -75,13 +74,14 @@ const activeAccount = () => {
 
 describe('finalized Pull registry settlement parity', () => {
   test('changing only a Pull deadline changes signed bytes and rejects substitution', () => {
+    // Both legs share the ladder. The deadline alone says which registry slot pays this one.
     const original = proofbody(0);
-    const changed = proofbody(0, true, pull.signedAmount, pull.deadline + 1);
+    const changed = proofbody(0, pull.signedAmount, pull.deadline + 1);
     expect(ethers.keccak256(original.transformers[0]!.encodedBatch))
       .not.toBe(ethers.keccak256(changed.transformers[0]!.encodedBatch));
-    expect(() => resolveFinalizedPullFillRatio({ account: activeAccount(), proofbody: changed,
-      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress, expectedPull: pull, targetRole: true,
-      record: { fillRatio: 65535, revealedAt: 120 },
+    expect(() => resolveFinalizedPullFillRatio({
+      account: activeAccount(), proofbody: changed, canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
+      expectedPull: pull, registryFillRatio: 65535,
     })).toThrow('CROSS_J_FINAL_PULL_MISSING');
   });
 
@@ -90,38 +90,13 @@ describe('finalized Pull registry settlement parity', () => {
       const account = activeAccount();
       account.activeDispute!.disputeStartTimestamp = vector.start;
       account.activeDispute!.disputeTimeout = vector.start + 30;
-      const body = proofbody(vector.claimed, vector.targetRole, 100n, vector.deadline);
+      const body = proofbody(vector.claimed, 100n, vector.deadline);
       expect(body.transformers[0]!.encodedBatch).toBe(vector.encodedBatch);
-      expect(resolveFinalizedPullFillRatio({ account, proofbody: body,
-        canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-        expectedPull: { ...pull, deadline: vector.deadline }, targetRole: vector.targetRole,
-        record: { fillRatio: vector.ratio, revealedAt: vector.revealedAt },
+      expect(resolveFinalizedPullFillRatio({
+        account, proofbody: body, canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
+        expectedPull: { ...pull, deadline: vector.deadline }, registryFillRatio: vector.registry,
       })).toBe(vector.expected);
     }
-  });
-
-  test('absolute deadlines survive asymmetric starts and pre-dispute publication', () => {
-    for (const [targetRole, start, deadline, revealedAt] of [
-      [false, 110, 120, 120], [true, 100, 340, 130], [true, 200, 340, 130],
-    ] as const) {
-      const account = activeAccount();
-      account.activeDispute!.disputeStartTimestamp = start;
-      account.activeDispute!.disputeTimeout = start + 30;
-      expect(resolveFinalizedPullFillRatio({ account,
-        proofbody: proofbody(0, targetRole, pull.signedAmount, deadline),
-        canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-        expectedPull: { ...pull, deadline }, targetRole,
-        record: { fillRatio: 65535, revealedAt },
-      })).toBe(65535);
-    }
-  });
-
-  test('absolute deadline is inclusive; D+1 is late', () => {
-    for (const revealedAt of [120, 121]) expect(resolveFinalizedPullFillRatio({
-      account: activeAccount(), proofbody: proofbody(0),
-      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress, expectedPull: pull,
-      targetRole: true, record: { fillRatio: 65535, revealedAt },
-    })).toBe(revealedAt === 120 ? 65535 : 0);
   });
 
   test('selects the same leg for user and Hub projections without crossing stacks', () => {
@@ -172,62 +147,26 @@ describe('finalized Pull registry settlement parity', () => {
     })).toThrow('CROSS_J_FINALITY_LEG_MISSING');
   });
 
-  test('accepts pre-dispute evidence and the inclusive absolute deadline', () => {
-    for (const [signedAmount, end] of [[100n, 120], [-100n, 120]] as const) {
-      for (const revealedAt of [99, 100, end]) {
-        expect(resolveFinalizedPullFillRatio({
-          account: activeAccount(),
-          proofbody: proofbody(0x1000, true, signedAmount),
-          canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-          expectedPull: { ...pull, signedAmount },
-          targetRole: true,
-          record: { fillRatio: 0x2000, revealedAt },
-        })).toBe(0x2000);
-      }
-      for (const revealedAt of [0, end + 1]) {
-        expect(resolveFinalizedPullFillRatio({
-          account: activeAccount(),
-          proofbody: proofbody(0x1000, true, signedAmount),
-          canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-          expectedPull: { ...pull, signedAmount },
-          targetRole: true,
-          record: { fillRatio: 0x2000, revealedAt },
-        })).toBe(0x1000);
-      }
+  test('the registry only ever raises the signed ratio, in either direction of the Pull', () => {
+    for (const signedAmount of [100n, -100n]) {
+      const settle = (claimedRatio: number, registryFillRatio: number): number => resolveFinalizedPullFillRatio({
+        account: activeAccount(),
+        proofbody: proofbody(claimedRatio, signedAmount),
+        canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
+        expectedPull: { ...pull, signedAmount },
+        registryFillRatio,
+      });
+      expect(settle(0x1000, 0x2000)).toBe(0x2000);
+      expect(settle(0x1000, 0)).toBe(0x1000);
+      expect(settle(0x3000, 0x2000)).toBe(0x3000);
     }
-  });
-
-  test('late Target remains stored evidence but settles at signed claimedRatio', () => {
-    expect(resolveFinalizedPullFillRatio({
-      account: activeAccount(),
-      proofbody: proofbody(0x1000),
-      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-      expectedPull: pull,
-      targetRole: true,
-      record: { fillRatio: 0x3000, revealedAt: 121 },
-    })).toBe(0x1000);
-  });
-
-  test('a timely stale record cannot reduce the signed claimedRatio', () => {
-    expect(resolveFinalizedPullFillRatio({
-      account: activeAccount(),
-      proofbody: proofbody(0x3000),
-      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-      expectedPull: pull,
-      targetRole: true,
-      record: { fillRatio: 0x2000, revealedAt: 105 },
-    })).toBe(0x3000);
-  });
-
-  test('role and final ProofBody clock mismatches fail loud', () => {
     expect(() => resolveFinalizedPullFillRatio({
-      account: activeAccount(),
-      proofbody: proofbody(0x1000, false),
-      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
-      expectedPull: pull,
-      targetRole: true,
-    })).toThrow('CROSS_J_FINAL_PULL_MISSING');
+      account: activeAccount(), proofbody: proofbody(0), canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
+      expectedPull: pull, registryFillRatio: 0x1_0000,
+    })).toThrow('CROSS_J_REGISTRY_RATIO');
+  });
 
+  test('a final ProofBody clock mismatch fails loud', () => {
     const account = activeAccount();
     account.activeDispute!.disputeTimeout = 131;
     expect(() => resolveFinalizedPullFillRatio({
@@ -235,7 +174,7 @@ describe('finalized Pull registry settlement parity', () => {
       proofbody: proofbody(0x1000),
       canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
-      targetRole: true,
+      registryFillRatio: 0,
     })).toThrow('CROSS_J_FINAL_CLOCK_MISMATCH');
   });
 });

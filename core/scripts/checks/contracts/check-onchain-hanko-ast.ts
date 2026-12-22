@@ -408,7 +408,7 @@ export const checkOnchainHankoAst = (): void => {
   assertExact(currentInterfaceVerifyConsumers, [
     'Court.processC2R', 'Court._settleDiffs', 'Court.registerWatchtowerCounterDispute',
     'DepositoryOps.verifyWatchtowerStartDispute',
-    'Depository.processBatch', 'DepositoryOps.verifyHashLadderReveal',
+    'Depository.processBatch',
   ], 'verifyCurrentHankoSignature consumers');
 
   const finalProofConsumers = (['Court', 'Depository', 'EntityRegistry'] as const).flatMap((contractName) =>

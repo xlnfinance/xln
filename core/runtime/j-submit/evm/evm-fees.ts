@@ -11,7 +11,7 @@ const validateBumpBps = (bps: number): void => {
   if (!Number.isSafeInteger(bps) || bps < 1000 || bps > 100_000) throw new Error('EVM_REPLACEMENT_BUMP_INVALID');
 };
 export const suggestReplacementFees = (
-  old: ethers.Transaction,
+  old: Pick<ethers.Transaction, 'type' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>,
   market: { maxFeePerGas?: bigint | null; maxPriorityFeePerGas?: bigint | null },
   minimumBumpBps = EVM_REPLACEMENT_BUMP_BPS,
 ): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } => {

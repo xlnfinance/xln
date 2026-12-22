@@ -3,11 +3,11 @@ pragma solidity ^0.8.24;
 
 import "../ClauseEvaluator.sol";
 
-/// @notice Test stand-in for the Depository reveal registry. Forwards
+/// @notice Test stand-in for the Depository reveal registries. Forwards
 /// applyBatch so msg.sender inside the transformer is a registry-backed
-/// contract, and lets tests set arbitrary Account-scoped records.
+/// contract, and lets tests set arbitrary records.
 contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry {
-  mapping(bytes32 => mapping(bytes32 => mapping(bytes32 => mapping(bool => uint256)))) public packed;
+  mapping(bytes32 => mapping(uint256 => uint16)) public hashLadderReveals;
   mapping(bytes32 => uint256) public secretReveals;
 
   function revealSecret(bytes32 secret) external {
@@ -17,31 +17,8 @@ contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry 
     }
   }
 
-  function getHashLadderReveal(
-    bytes32 ownerEntity,
-    bytes32 counterpartyEntity,
-    bytes32 ladderHash,
-    bool targetRole
-  )
-    external
-    view
-    returns (uint16 fillRatio, uint256 revealedAt)
-  {
-    uint256 record = packed[ownerEntity][counterpartyEntity][ladderHash][targetRole];
-    if (record == 0) return (0, 0);
-    return (uint16(record), record >> 16);
-  }
-
-  function setReveal(
-    bytes32 ownerEntity,
-    bytes32 counterpartyEntity,
-    bytes32 ladderHash,
-    bool targetRole,
-    uint16 fillRatio,
-    uint256 revealedAt
-  ) external {
-    packed[ownerEntity][counterpartyEntity][ladderHash][targetRole] =
-      (revealedAt << 16) | uint256(fillRatio);
+  function setReveal(bytes32 ladderHash, uint256 deadline, uint16 fillRatio) external {
+    hashLadderReveals[ladderHash][deadline] = fillRatio;
   }
 
   function applyBatchViaRegistry(

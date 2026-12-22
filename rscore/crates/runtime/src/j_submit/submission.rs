@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
+
 use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 use xln_rscore_crypto::address_of_private_key;
-use xln_rscore_entity_kernel::j_batch::JBatchFeeOverrides;
+use xln_rscore_entity_kernel::j_batch::{
+    HashLadderRegistration, JBatchFeeOverrides, register_hash_ladder_reveal_calldata,
+};
 use xln_rscore_entity_kernel::{
     EntityRegistryActionIntent, EntityRegistryActionPayload, hash_entity_registry_action,
 };
@@ -642,38 +646,28 @@ impl<'a> JSubmitter<'a> {
         )
     }
 
-    pub fn submit_target_reveal(
+    /// Permissionless: the witness is its own authority. It takes the next nonce of the payer, and
+    /// if that one belongs to a signed batch, the batch goes first. Behind a missing nonce no node
+    /// counts the reveal, and the next batch would sign the same one.
+    pub(crate) fn submit_target_reveal(
         &self,
-        beneficiary: &Word,
-        registration: &xln_rscore_entity_kernel::j_batch::HashLadderRegistration,
-        reveal_hash: &Word,
-        hanko: &[u8],
-        signer_key: &Word,
-        board_authority: Option<BoardAuthorityValidator<'_>>,
-    ) -> Result<JSubmitOutcome, JSubmitError> {
-        if !registration.target_role
-            || xln_rscore_entity_kernel::j_batch::hash_target_reveal(
-                self.config.chain_id,
-                self.config.depository_address,
-                *beneficiary,
-                registration,
-            ) != *reveal_hash
-        {
-            return Err(JSubmitError::Transaction("target-reveal-hash"));
-        }
-        verify_canonical_hanko(hanko, reveal_hash, Some(beneficiary), board_authority)
-            .map_err(|reason| JSubmitError::Hanko(reason.to_string()))?;
-        self.submit_calldata(
+        registration: &HashLadderRegistration,
+        signed_nonces: &BTreeSet<u64>,
+    ) -> Result<Word, JSubmitError> {
+        let raw = self.prepare_calldata(
             self.config.depository_address,
-            xln_rscore_entity_kernel::j_batch::target_reveal_calldata(
-                *beneficiary,
-                registration,
-                hanko,
-            ),
-            signer_key,
+            register_hash_ladder_reveal_calldata(registration),
+            &self.config.operator_private_key,
             None,
-            &[],
-        )
+            None,
+        )?;
+        let native = self.rpc.tron_rpc_attested();
+        let wire = super::prepared_wire::decode_prepared_transaction(&raw, native)?;
+        if signed_nonces.contains(&wire.nonce) {
+            return Err(JSubmitError::Rpc("REVEAL_WAITS_FOR_SIGNED_BATCH".into()));
+        }
+        self.broadcast_prepared(&raw, &[])?;
+        Ok(wire.hash)
     }
 
     pub fn submit_control_board_proposal(

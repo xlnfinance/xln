@@ -27,10 +27,7 @@ import {
 } from './start-evidence';
 import { verifyStartHanko } from './start-hanko';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
-import {
-  flushDeferredHashLadderReveals,
-  queueSourceHubClaimRegistrationsForAccount,
-} from '../../j-events-htlc';
+import { queueSourceHubClaimRegistrationsForAccount } from '../../j-events-htlc';
 
 type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
 
@@ -73,7 +70,6 @@ const queuePullDisputeRegistrations = (
   runtimeSeed: string | undefined,
   canonicalClauseEvaluatorAddress: string,
 ): void => {
-  flushDeferredHashLadderReveals(state, tx.data.counterpartyEntityId);
   const sourceClaims = queueSourceHubClaimRegistrationsForAccount(
     state,
     tx.data.counterpartyEntityId,
@@ -81,21 +77,12 @@ const queuePullDisputeRegistrations = (
     evidence.initialProofbody,
     canonicalClauseEvaluatorAddress,
   );
-  for (const sourceClaim of sourceClaims) {
-    if (sourceClaim.result === 'source-window-expired') {
-      addMessage(state, `❌ Cross-j claim ${sourceClaim.routeId}: source reveal missed its deadline`);
-      continue;
+  for (const { routeId, result } of sourceClaims) {
+    if (result === 'queued') {
+      addMessage(state, `🌉 Cross-j claim ${routeId}: source reveal leaves before the dispute start`);
+    } else if (result === 'source-window-expired') {
+      addMessage(state, `❌ Cross-j claim ${routeId}: source reveal missed its deadline`);
     }
-    if (sourceClaim.result === 'already-queued') continue;
-    if (sourceClaim.result === 'deferred-batch-pending' && !requireJBatchState(state).sentBatch) {
-      throw haltRuntimeFailure("DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC", `DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC:${sourceClaim.routeId}`);
-    }
-    addMessage(
-      state,
-      sourceClaim.result === 'queued'
-        ? `🌉 Cross-j claim ${sourceClaim.routeId}: source reveal leaves before the dispute start`
-        : `⏳ Cross-j claim ${sourceClaim.routeId}: start/reveal held behind immutable jBatch`,
-    );
   }
   requestDisputeDraftBroadcast(state, outputs);
 };

@@ -1,5 +1,6 @@
 use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
+use sha3::{Digest, Keccak256};
 
 pub type Word = [u8; 32];
 pub type Address = [u8; 20];
@@ -246,11 +247,39 @@ pub struct HashLadderWitness {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HashLadderRegistration {
-    pub counterparty_entity: Word,
-    pub target_role: bool,
     pub full_hash: Word,
     pub partial_root: Word,
+    /// Deadline of the Pull it pays. The registry refuses the reveal after it.
+    pub deadline: u64,
     pub witness: HashLadderWitness,
+}
+
+/// The registry files a reveal under (ladder hash, Pull deadline) and keeps
+/// the highest ratio, whoever wrote it.
+pub type RegistrySlot = (Word, u64);
+
+impl HashLadderRegistration {
+    pub fn slot(&self) -> RegistrySlot {
+        (
+            ladder_hash(&self.full_hash, &self.partial_root),
+            self.deadline,
+        )
+    }
+
+    pub(crate) fn shares_slot(&self, other: &Self) -> bool {
+        self.full_hash == other.full_hash
+            && self.partial_root == other.partial_root
+            && self.deadline == other.deadline
+    }
+}
+
+/// Both legs of a route share it; only the deadline and the chain differ.
+pub fn ladder_hash(full_hash: &Word, partial_root: &Word) -> Word {
+    Keccak256::new()
+        .chain_update(full_hash)
+        .chain_update(partial_root)
+        .finalize()
+        .into()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

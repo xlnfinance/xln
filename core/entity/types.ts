@@ -388,7 +388,7 @@ export interface EntityState {
   swapTradingPairs?: EntitySwapPair[];
 
   // Cross-jurisdiction swap routes are duplicated into sibling entities so
-  // target-side dispute salvage does not depend on relay/profile gossip.
+  // target-side recovery does not depend on relay/profile gossip.
   crossJurisdictionSwaps?: Map<string, CrossJurisdictionSwapRoute>;
   // Exact one-shot user authorization. Both user sibling Entities record the
   // same immutable intent before either prepared Account leg is admissible.
@@ -439,7 +439,7 @@ export type HashType =
   | 'dispute'
   | 'settlement'
   | 'profile'
-  | 'hashLadderReveal' | 'jBatch'
+  | 'jBatch'
   | 'entityRegistryAction';
 
 
@@ -655,7 +655,7 @@ export interface EntityReplica {
   // Persists finalized hankos for on-chain disputes, settlements, batch submissions
   hankoWitness?: Map<string, {
     hanko: HankoString;
-    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityRegistryAction';
+    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'jBatch' | 'entityRegistryAction';
     entityHeight: number;  // Height when created
     createdAt: number;     // Timestamp
   }>;

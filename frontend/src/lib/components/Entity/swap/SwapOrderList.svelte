@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { CrossJurisdictionSwapRoute, SwapBookEntry } from '@xln/core/node/api/public/runtime-module';
   import { getCrossJurisdictionCommittedFillAmounts, isCrossJurisdictionTerminalStatus } from '@xln/core/extensions/cross-j';
+  import { coveredSwapIds } from '#lib/stores/vault/vault-watchtower.ts';
   import { toBigIntSafe } from '../swap-formatting';
   import type { ClosedOrderStatus, ClosedOrderView, OfferLike, PairOrientation } from './swap-order-history';
 
@@ -62,6 +63,9 @@
             <p data-testid="cross-swap-delivery">Delivered: {formatCrossAmount(filled.filledSourceAmount, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(filled.filledTargetAmount, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
           {:else if !terminal}
             <p>Matched, pending settlement: {formatCrossAmount(filled.filledSourceAmount, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(filled.filledTargetAmount, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
+            {#if $coveredSwapIds.has(route.orderId)}
+              <p data-testid="cross-swap-covered">Watchtower accepted the proof relay to {crossNetworkLabel(route.target.jurisdiction)}. Delivery is not guaranteed.</p>
+            {/if}
           {:else}<p>No funds delivered.</p>{/if}
           {#if !terminal && route.source.entityId.toLowerCase() === sourceEntityIdValue}
             <button class="cancel-btn" data-testid="cross-swap-clear" disabled={route.status === 'clearing' || route.status === 'clear_requested'} on:click={() => requestCrossClear(route.orderId, true)}>Clear + Close</button>

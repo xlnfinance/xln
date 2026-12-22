@@ -27,6 +27,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Rehearse a future profile format upgrade with nonempty custom maker descriptions. Preserve operator text and renew certificates through the board before opening delivery.
 - [ ] Check custody ledger generation and simulated coins first. If still pending, arrange an authorized fresh testnet migration. Preserve signed hub state, check unassigned receipts and fund the maker through test deposits.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
+- [ ] Carry the reveal of a cross-network swap through the public testnet tower for an offline user, with one leg on native TRON.
+  A local Ethereum and a local java-tron prove it so far. Give the tower key a limited balance or a daily gas budget.
 - [ ] Prove on the public testnet that a lost board seat comes back from its member's brainvault or mnemonic.
 - [ ] A 2-of-2 board whose follower signed a timeout vote under the old rule waits forever; the new rule never creates that vote. Clear it with the fresh testnet, and decide whether a leader waits a full timeout from when its work arrived.
 - [ ] Verify custody identity continuity through an authorized file-based rollout. Use
@@ -65,7 +67,7 @@ evidence never authorizes real-funds activation.
 ## Mainnet v1 blockers, in order
 
 1. After the authorized testnet rollout, certify one clean SHA with `bun run gate:mainnet` and
-   retain receipts under `docs/evidence/`. Obtain owner approval before a long release run. Include all browser tests, nine native TRON phases,
+   retain receipts under `docs/evidence/`. Obtain owner approval before a long release run. Include all browser tests, ten native TRON phases,
    watchtower recovery, production health, 100k storage and uninterrupted 1h soak.
 2. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
    server (owner-controlled funds; no external public testnet faucets needed) on current bytecode

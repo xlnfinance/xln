@@ -1734,12 +1734,6 @@ fn prepare_new_broadcast(
             "SENT_BATCH_PENDING",
         ));
     }
-    let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    if flushed > 0 {
-        events.push(EntityFrameEvent::Status {
-            message: format!("🌉 Flushed {flushed} deferred hash-ladder reveal(s) into jBatch"),
-        });
-    }
     let latches = crate::j_batch::drop_refused_ops(state, accounts, events)?;
     if state
         .j_batch_state
@@ -3535,10 +3529,9 @@ mod tests {
             counter_disputes: (0..9).map(|index| counter(100 + index, 32)).collect(),
             hash_ladder_registrations: (0..4)
                 .map(|index| HashLadderRegistration {
-                    counterparty_entity: word(index),
-                    target_role: true,
-                    full_hash: [0x67; 32],
+                    full_hash: word(index),
                     partial_root: [0x68; 32],
+                    deadline: 160,
                     witness: HashLadderWitness {
                         fill_ratio: 1,
                         full_secret: [0; 32],
@@ -3715,10 +3708,9 @@ mod tests {
         let source = JBatch {
             reserve_to_external_token: vec![withdrawal.clone()],
             hash_ladder_registrations: vec![HashLadderRegistration {
-                counterparty_entity: [0x55; 32],
-                target_role: true,
                 full_hash: [0x67; 32],
                 partial_root: [0x68; 32],
+                deadline: 160,
                 witness: HashLadderWitness {
                     fill_ratio: 1,
                     full_secret: [0; 32],

@@ -328,10 +328,8 @@ library Court {
     if (current < amount) revert E3();
     col.collateral = current - amount;
   }
-  // The account's left/right entity ids ride every transformer call: the stock
-  // ClauseEvaluator resolves cross-j pull ratios from the Depository reveal
-  // registry keyed by the pull beneficiary, and a transformer must never derive
-  // them from untrusted argument bytes.
+  // The account's left/right entity ids ride every transformer call: a
+  // transformer must never derive them from untrusted argument bytes.
   bytes4 private constant APPLY_TRANSFORMER_BATCH_SELECTOR =
     bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,uint256,uint256,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
   bytes4 private constant DECODE_TRANSFORMER_ARGUMENT_LIST_SELECTOR =

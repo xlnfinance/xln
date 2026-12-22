@@ -190,10 +190,6 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "orderId:string cancelRemainder?:boolean route?:record",
     ),
     (
-        "crossJurisdictionSalvage",
-        "routeId:string binary:string fillRatio:integer sourceEntityId:string sourceCounterpartyEntityId:string observedAt?:integer",
-    ),
-    (
         "crossJurisdictionForceSiblingDispute",
         "routeId:string observedCounterpartyEntityId:string observedAt?:integer",
     ),

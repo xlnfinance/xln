@@ -22,7 +22,8 @@ import { createRpcExternalDeposit } from './rpc-external-deposit';
 
 export type RpcWriteMethods = Pick<
   JAdapter,
-  'processBatch' | 'enforceDebts' | 'debugFundReserves' | 'debugFundReservesBatch' | 'externalTokenToReserve'
+  | 'processBatch' | 'enforceDebts' | 'registerHashLadderReveal'
+  | 'debugFundReserves' | 'debugFundReservesBatch' | 'externalTokenToReserve'
 >;
 
 export type RpcWriteContext = {
@@ -124,7 +125,9 @@ const processRpcSignedBatch = async (
   });
 };
 
-const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods, 'processBatch' | 'enforceDebts'> => ({
+const createCoreWriteMethods = (
+  context: RpcWriteContext,
+): Pick<RpcWriteMethods, 'processBatch' | 'enforceDebts' | 'registerHashLadderReveal'> => ({
   async processBatch(entityId, encodedBatch, hankoData, nonce) {
     return context.sequencer.run(async () => {
       try {
@@ -172,6 +175,20 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
         throw error;
       }
     });
+  },
+  async registerHashLadderReveal(signerPrivateKey, registration) {
+    const signer = await context.chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey));
+    const depository = context.stack.depository.connect(signer);
+    const gasLimit = await context.chainIo.estimateGas(() => depository.registerHashLadderReveal.estimateGas(registration));
+    const receipt = await context.sequencer.runFor(signer, () =>
+      context.sequencer.send(signer, 'registerHashLadderReveal', async (nonce, fees) => {
+        // What this payer has signed or sent goes first. A reveal behind it would only wait, and could be paid for twice.
+        if (nonce > 0 && nonce > await context.provider.getTransactionCount(signer, 'latest')) {
+          throw new Error('REVEAL_WAITS_FOR_EARLIER_TRANSACTIONS');
+        }
+        return depository.registerHashLadderReveal(registration, { gasLimit, nonce, ...fees });
+      }));
+    return receipt.hash;
   },
 });
 

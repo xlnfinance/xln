@@ -459,7 +459,7 @@ describe("ClauseEvaluator", function () {
     const openTimeout = nowTs + 100; // T=100s still open
     const settledStart = Math.max(1, nowTs - 200);
     const settledTimeout = nowTs; // T already elapsed
-    const timelyRevealAt = settledStart + 10; // within the signed absolute deadline
+    const pullDeadline = nowTs - 1;
 
     const batch = {
       payment: [],
@@ -472,7 +472,6 @@ describe("ClauseEvaluator", function () {
           deadline: nowTs - 1,
           fullHash: partialProof.fullHash,
           partialRoot: partialProof.partialRoot,
-          targetRole: false,
         },
         {
           deltaIndex: 1,
@@ -481,15 +480,14 @@ describe("ClauseEvaluator", function () {
           deadline: nowTs - 1,
           fullHash: fullProof.fullHash,
           partialRoot: fullProof.partialRoot,
-          targetRole: false,
         },
       ],
     };
     const encodedBatch = await transformer.encodeBatch(batch);
 
-    // Timely registry writes but dispute still open → barrier.
-    await registry.setReveal(LEFT_ENTITY, RIGHT_ENTITY, ladderHash(partialProof), false, partialRatio, timelyRevealAt);
-    await registry.setReveal(RIGHT_ENTITY, LEFT_ENTITY, ladderHash(fullProof), false, 0xffff, timelyRevealAt);
+    // Recorded evidence but dispute still open → barrier.
+    await registry.setReveal(ladderHash(partialProof), pullDeadline, partialRatio);
+    await registry.setReveal(ladderHash(fullProof), pullDeadline, 0xffff);
     await expect(
       applyViaRegistry(registry, transformer, [0, 0], encodedBatch, "0x", "0x", [1, 2], {
         startTs: openStart,
@@ -497,7 +495,7 @@ describe("ClauseEvaluator", function () {
       }),
     ).to.be.revertedWithCustomError(transformer, "RevealWindowActive");
 
-    // Past full T: same timely records settle.
+    // Past full T: the same records settle.
     const result = await applyViaRegistry(registry, transformer, [0, 0], encodedBatch, "0x", "0x", [1, 2], {
       startTs: settledStart,
       timeoutTs: settledTimeout,
@@ -505,120 +503,33 @@ describe("ClauseEvaluator", function () {
     expect(result[0]).to.equal(BigInt(partialRatio));
     expect(result[1]).to.equal(-1234n);
 
-    // A Source record at its signed absolute D+1 contributes zero.
-    const sourceDeadline = settledStart + 100;
-    const lateProof = buildPullProof("delta-late", 0x0100);
-    const lateBatch = await transformer.encodeBatch({
+    // The registry decides timeliness; the evaluator only selects the exact
+    // signed deadline. The sibling leg's record of the same ladder is invisible,
+    // and the Account clock does not enter the key.
+    const scopedProof = buildPullProof("delta-scoped", 0x0200);
+    const scopedDeadline = settledStart + 30;
+    const scopedBatch = await transformer.encodeBatch({
       payment: [],
       swap: [],
       loans: [], pull: [{
         deltaIndex: 0,
         amount: encodeSignedAmount(BigInt(MAX_FILL_RATIO)),
         claimedRatio: 0,
-        deadline: sourceDeadline,
-        fullHash: lateProof.fullHash,
-        partialRoot: lateProof.partialRoot,
-          targetRole: false,
+        deadline: scopedDeadline,
+        fullHash: scopedProof.fullHash,
+        partialRoot: scopedProof.partialRoot,
       }],
     });
-    const sourceBeneficiaryWindow = 100;
-    await registry.setReveal(
-      LEFT_ENTITY,
-      RIGHT_ENTITY,
-      ladderHash(lateProof),
-      false,
-      0x0100,
-      sourceDeadline + 1,
-    );
-    const late = await applyViaRegistry(registry, transformer, [0], lateBatch, "0x", "0x", [1], {
-      startTs: settledStart,
-      timeoutTs: settledTimeout,
-      leftResponseSeconds: sourceBeneficiaryWindow,
-      rightResponseSeconds: 100,
-    });
-    expect(late[0]).to.equal(0n);
-
-    // Timely publication before dispute start remains valid.
-    const staleProof = buildPullProof("delta-stale-prior-dispute", 0x0110);
-    const staleBatch = await transformer.encodeBatch({
-      payment: [],
-      swap: [],
-      loans: [], pull: [{
-        deltaIndex: 0,
-        amount: encodeSignedAmount(BigInt(MAX_FILL_RATIO)),
-        claimedRatio: 0,
-        deadline: nowTs - 1,
-        fullHash: staleProof.fullHash,
-        partialRoot: staleProof.partialRoot,
-        targetRole: false,
-      }],
-    });
-    await registry.setReveal(
-      LEFT_ENTITY,
-      RIGHT_ENTITY,
-      ladderHash(staleProof),
-      false,
-      0x0110,
-      settledStart - 1,
-    );
-    const stale = await applyViaRegistry(
-      registry,
-      transformer,
-      [0],
-      staleBatch,
-      "0x",
-      "0x",
-      [1],
-      { startTs: settledStart, timeoutTs: settledTimeout },
-    );
-    expect(stale[0]).to.equal(0x0110n);
-
-    // Asymmetric response periods cannot change the Target absolute deadline.
-    const targetProof = buildPullProof("delta-target", 0x0200);
-    const targetBatch = await transformer.encodeBatch({
-      payment: [],
-      swap: [],
-      loans: [], pull: [{
-        deltaIndex: 0,
-        amount: encodeSignedAmount(BigInt(MAX_FILL_RATIO)),
-        claimedRatio: 0,
-        deadline: settledStart + 30,
-        fullHash: targetProof.fullHash,
-        partialRoot: targetProof.partialRoot,
-        targetRole: true,
-      }],
-    });
-    const asymmetricClock = {
+    const applyScoped = () => applyViaRegistry(registry, transformer, [0], scopedBatch, "0x", "0x", [1], {
       startTs: settledStart,
       timeoutTs: settledTimeout,
       leftResponseSeconds: 30,
       rightResponseSeconds: 170,
-    };
-    // The signed absolute Target D is independent of the Account clock.
-    await registry.setReveal(
-      LEFT_ENTITY, RIGHT_ENTITY, ladderHash(targetProof), true, 0x0200,
-      settledStart,
-    );
-    const immediateTarget = await applyViaRegistry(
-      registry, transformer, [0], targetBatch, "0x", "0x", [1], asymmetricClock,
-    );
-    expect(immediateTarget[0]).to.equal(0x0200n);
-    await registry.setReveal(
-      LEFT_ENTITY, RIGHT_ENTITY, ladderHash(targetProof), true, 0x0200,
-      settledStart + 30,
-    );
-    const deadlineTarget = await applyViaRegistry(
-      registry, transformer, [0], targetBatch, "0x", "0x", [1], asymmetricClock,
-    );
-    expect(deadlineTarget[0]).to.equal(0x0200n);
-    await registry.setReveal(
-      LEFT_ENTITY, RIGHT_ENTITY, ladderHash(targetProof), true, 0x0200,
-      settledStart + 31,
-    );
-    const lateTarget = await applyViaRegistry(
-      registry, transformer, [0], targetBatch, "0x", "0x", [1], asymmetricClock,
-    );
-    expect(lateTarget[0]).to.equal(0n);
+    });
+    await registry.setReveal(ladderHash(scopedProof), scopedDeadline + 3_600, 0x0200);
+    expect((await applyScoped())[0]).to.equal(0n);
+    await registry.setReveal(ladderHash(scopedProof), scopedDeadline, 0x0200);
+    expect((await applyScoped())[0]).to.equal(0x0200n);
 
     // No record at all settles as 0 once the barrier has cleared.
     const noneProof = buildPullProof("delta-none", 0x0100);
@@ -632,7 +543,6 @@ describe("ClauseEvaluator", function () {
         deadline: nowTs - 1,
         fullHash: noneProof.fullHash,
         partialRoot: noneProof.partialRoot,
-        targetRole: false,
       }],
     });
     const none = await applyViaRegistry(registry, transformer, [0], noneBatch, "0x", "0x", [1], {
@@ -653,7 +563,6 @@ describe("ClauseEvaluator", function () {
         deadline: nowTs - 1,
         fullHash: partialProof.fullHash,
         partialRoot: partialProof.partialRoot,
-        targetRole: false,
       }],
     });
     const cumulative = await applyViaRegistry(registry, transformer, [0], cumulativeBatch, "0x", "0x", [1], {
@@ -1171,7 +1080,7 @@ describe("ClauseEvaluator", function () {
     const ladderHash = ethers.keccak256(
       ethers.solidityPacked(["bytes32", "bytes32"], [pullProof.fullHash, pullProof.partialRoot]),
     );
-    await registry.setReveal(LEFT_ENTITY, RIGHT_ENTITY, ladderHash, false, pullRatio, startSec + 5);
+    await registry.setReveal(ladderHash, nowSec - 1, pullRatio);
     const expectedPullDelta = (pullAmount * BigInt(pullRatio)) / MAX_FILL_RATIO;
     // 4) TermLoan on token 3 (right is creditor)
     const loanClock = {
@@ -1207,7 +1116,6 @@ describe("ClauseEvaluator", function () {
         deadline: nowSec - 1,
         fullHash: pullProof.fullHash,
         partialRoot: pullProof.partialRoot,
-        targetRole: false,
       }],
       loans: [{
         deltaIndex: 2,

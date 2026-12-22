@@ -23,14 +23,6 @@ pub struct WatchedExternalWallet {
     pub allowances: BTreeMap<([u8; 20], [u8; 20]), u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WatchedHashLadder {
-    pub writer: EntityId,
-    pub counterparty: EntityId,
-    pub ladder_hash: [u8; 32],
-    pub target_role: bool,
-}
-
 pub trait JsonRpc {
     /// Native receipt trust is selected from the committed JReplica policy.
     fn tron_rpc_attested(&self) -> bool {
@@ -59,9 +51,6 @@ pub struct JWatcherConfig {
     /// registry would permanently omit newly registered token logs.
     pub erc20_tokens: BTreeMap<[u8; 20], u64>,
     pub external_wallets: Vec<WatchedExternalWallet>,
-    /// Reverse-role hash-ladder evidence is relevant only when the committed
-    /// Entity route names the exact writer/counterparty/ladder/role tuple.
-    pub hash_ladders: BTreeSet<WatchedHashLadder>,
     pub confirmation_depth: u64,
     pub max_blocks_per_poll: u64,
     /// Entity-certified delivery fence; reference remembrance remains height-agnostic.

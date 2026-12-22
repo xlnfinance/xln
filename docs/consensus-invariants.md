@@ -51,9 +51,10 @@ For each admitted token row, total net position is $\Delta = \text{ondelta} + \t
 
 `HashLadderRegistry` is the **sole** on-chain settlement authority for cross-Jurisdiction `Pull` Clauses on both Source and Target Jurisdictions:
 
-- No Hanko-signed fill receipts exist. Off-chain fill notifications (`crossJurisdictionFillNotice`) are hub-internal informational progress and never gate cooperative closes or dispute salvage.
-- Ladder preimages are single-shot and revealed in exactly two places: (a) bilateral cooperative `cross_pull_close` (releasing unused Source hold and crediting exact matched quote price improvement), or (b) on-chain `HashLadderRegistry` publication (`processBatch` on Source; `Depository.registerTargetHashLadderReveal` on Target).
-- On dispute, Target salvage ports any cryptographically valid Source witness regardless of whether the revealed ratio runs ahead of the last informational fill message; when **both** the Source reveal ($\le D_{\text{source}}$) and the beneficiary-authorized Target port ($\le D_{\text{target}}$) confirm on-chain in time, both Jurisdictions settle identical ratio $\rho$.
+- No Hanko-signed fill receipts exist. Off-chain fill notifications (`crossJurisdictionFillNotice`) are hub-internal informational progress and never gate a cooperative close or a dispute.
+- The Source Hub discloses one ratio per ladder, because two could be mixed into a higher one. It does so in exactly two places: (a) bilateral cooperative `cross_pull_close` (releasing unused Source hold and crediting exact matched quote price improvement), or (b) on-chain `HashLadderRegistry` publication in `processBatch` on Source. Anyone may then copy that witness into the Target registry (`Depository.registerHashLadderReveal`).
+- A registry slot `(ladderHash, deadline)` keeps the highest ratio proven by its deadline. Runtime merges a foreign registration into its route by maximum: it can raise the recorded ratio, never lower it, and never halt the Runtime.
+- Carrying the Source witness to Target is not a transition: no Entity frame, batch or WAL record depends on it. Any valid witness is carried, regardless of whether its ratio runs ahead of the last informational fill message; when **both** the Source reveal ($\le D_{\text{source}}$) and a Target port by anyone ($\le D_{\text{target}}$) confirm on-chain in time, both Jurisdictions settle identical ratio $\rho$.
 
 ---
 

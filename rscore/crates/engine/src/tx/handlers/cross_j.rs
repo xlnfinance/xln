@@ -1190,18 +1190,11 @@ mod tests {
                 ("reveals", CanonicalValue::Array(vec![text("0x"); 4])),
             ])
         };
-        let record = || {
-            object(vec![
-                ("fillRatio", number(1).expect("ratio")),
-                ("revealedAt", number(1).expect("time")),
-            ])
-        };
         for (field, value) in [
             ("cumulativeFillRatio", number(1).expect("ratio")),
-            ("sourceRegistryRecord", record()),
-            ("targetRegistryRecord", record()),
-            ("pendingSourceRegistryReveal", secret()),
-            ("pendingTargetRegistryReveal", secret()),
+            ("sourceRegistryFillRatio", number(1).expect("ratio")),
+            ("targetRegistryFillRatio", number(1).expect("ratio")),
+            ("sourceReveal", secret()),
         ] {
             let AccountTx::CrossPullLock {
                 data: CanonicalValue::Object(mut data),

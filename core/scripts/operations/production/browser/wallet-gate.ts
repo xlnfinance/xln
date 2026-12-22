@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Wallet, parseEther } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter/kernel/factory';
+import { revealWalletOf } from '../../../../node/watchtower/reveal-port/wallet';
 import { requireArray, requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
 
@@ -311,7 +312,9 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<string | 
     try {
       if ((await provider.getNetwork()).chainId !== chainId) throw new Error('WALLET_TOWER_PRIVATE_CHAIN_REQUIRED');
       const funder = await provider.getSigner(0);
-      await (await funder.sendTransaction({ to: towerSigner.address, value: parseEther('1') })).wait();
+      for (const { address } of [towerSigner, revealWalletOf(towerSigner)]) {
+        await (await funder.sendTransaction({ to: address, value: parseEther('1') })).wait();
+      }
     } finally {
       await provider.destroy();
     }
@@ -336,6 +339,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<string | 
       '1000',
     ],
     {
+      XLN_JURISDICTIONS_PATH: join(input.workDir, 'prod-mesh', 'jurisdictions.json'),
       XLN_WATCHTOWER_PRIVATE_KEY: towerSigner.privateKey,
       XLN_WATCHTOWER_ALLOWED_RPC_URLS: networks.flatMap(({ rpcUrl, route }) => [
         rpcUrl,

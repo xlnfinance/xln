@@ -69,4 +69,3 @@ export const validatePersistedCertifiedBoardPathNode = (
     'STORAGE_CERTIFIED_BOARD_PATH_NODE_INVALID',
     validateCertifiedBoardNodeValue,
   );
-

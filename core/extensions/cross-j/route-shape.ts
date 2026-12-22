@@ -19,7 +19,7 @@ const OPTIONAL = [
   'targetHubSignerId', 'targetSignerId', 'bookHubSignerId', 'sourcePull', 'targetPull',
   'sourceCloseProof', 'targetCloseProof', 'priceTicks', 'fillSeq', 'cumulativeFillRatio',
   'executionSourceAmount', 'executionTargetAmount', 'domain', 'timePolicy',
-  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal', 'pendingTargetRegistryReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
   'expiresAt',
 ] as const;
 
@@ -30,7 +30,7 @@ const identityFields = [
 ] as const;
 const integerFields = [
   'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio',
-  'expiresAt',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'expiresAt',
 ] as const;
 const bigintFields = [
   'priceTicks', 'executionSourceAmount', 'executionTargetAmount',
@@ -41,8 +41,7 @@ const bigintFields = [
 const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
   'sourceCloseProof', 'targetCloseProof',
-  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
-  'pendingTargetRegistryReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal',
 ] as const;
 
 /** What both Accounts sign and the book admits: an order that nobody has traded or closed yet. */
@@ -144,14 +143,7 @@ const validateTimePolicy = (value: unknown, code: string): void => {
   requireBoundaryInteger(policy['runtimeExpiresAtMs'], `${code}_EXPIRES`, 0);
 };
 
-const validateRegistryRecord = (value: unknown, code: string): void => {
-  const record = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(record, ['fillRatio', 'revealedAt'], [], `${code}_FIELDS`);
-  requireBoundaryInteger(record['fillRatio'], `${code}_RATIO`, 0);
-  requireBoundaryInteger(record['revealedAt'], `${code}_REVEALED_AT`, 0);
-};
-
-const validatePendingReveal = (value: unknown, code: string): void => {
+const validateRevealWitness = (value: unknown, code: string): void => {
   const reveal = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(reveal, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_FIELDS`);
   requireBoundaryInteger(reveal['fillRatio'], `${code}_RATIO`, 0);
@@ -169,7 +161,9 @@ export function assertCrossJurisdictionSwapRoute(
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
   for (const field of identityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
   for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
-  if (Number(route['cumulativeFillRatio'] ?? 0) > 0xffff) throw new Error(`${code}_cumulativeFillRatio`);
+  for (const field of ['cumulativeFillRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio']) {
+    if (Number(route[field] ?? 0) > 0xffff) throw new Error(`${code}_${field}`);
+  }
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
   validateLeg(route['source'], `${code}_SOURCE`);
   validateLeg(route['target'], `${code}_TARGET`);
@@ -181,10 +175,7 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['targetCloseProof'] !== undefined) validateCloseProof(route['targetCloseProof'], `${code}_TARGET_CLOSE`);
   if (route['domain'] !== undefined) validateDomain(route['domain'], `${code}_DOMAIN`);
   if (route['timePolicy'] !== undefined) validateTimePolicy(route['timePolicy'], `${code}_TIME`);
-  if (route['sourceRegistryRecord'] !== undefined) validateRegistryRecord(route['sourceRegistryRecord'], `${code}_SOURCE_REGISTRY`);
-  if (route['targetRegistryRecord'] !== undefined) validateRegistryRecord(route['targetRegistryRecord'], `${code}_TARGET_REGISTRY`);
-  if (route['pendingSourceRegistryReveal'] !== undefined) validatePendingReveal(route['pendingSourceRegistryReveal'], `${code}_PENDING_SOURCE`);
-  if (route['pendingTargetRegistryReveal'] !== undefined) validatePendingReveal(route['pendingTargetRegistryReveal'], `${code}_PENDING_TARGET`);
+  if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
   const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
   if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [

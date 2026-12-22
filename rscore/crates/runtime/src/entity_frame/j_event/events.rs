@@ -577,28 +577,20 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
             Some(Value::Object(decoded))
         }
         "HashLadderRevealRegistered" => {
-            let mut decoded = decode_object(
+            let decoded = decode_object(
                 data,
                 &[
-                    ("entity", as_entity),
-                    ("counterpartyEntity", as_entity),
                     ("ladderHash", as_bytes32),
+                    ("deadline", as_int),
                     ("fillRatio", as_int),
                     ("fullSecret", as_bytes32),
                     ("reveals", bytes32_quartet),
-                    ("revealedAt", as_int),
                 ],
             )?;
             let fill_ratio = decoded["fillRatio"].as_i64()?;
-            let revealed_at = decoded["revealedAt"].as_i64()?;
-            if !(1..=0xffff).contains(&fill_ratio) || revealed_at <= 0 {
+            if !(1..=0xffff).contains(&fill_ratio) || decoded["deadline"].as_i64()? <= 0 {
                 return None;
             }
-            insert(
-                &mut decoded,
-                "targetRole",
-                Value::Bool(data.get("targetRole")?.as_bool()?),
-            );
             Some(Value::Object(decoded))
         }
         "DebtEnforced" => decode_object(

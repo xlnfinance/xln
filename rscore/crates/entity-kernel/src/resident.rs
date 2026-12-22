@@ -3624,11 +3624,22 @@ fn apply_j_ingress(
         .into_iter()
         .map(account_text)
         .filter(|account| !active_account_ids.contains(account) || moved.contains(account));
-    let dispute_account_ids = j_events
-        .batches
-        .iter()
-        .flat_map(|batch| batch.events.iter())
+    let events = || {
+        j_events
+            .batches
+            .iter()
+            .flat_map(|batch| batch.events.iter())
+    };
+    let stack = crate::cross_j::own_stack(request.entity_authority.as_ref());
+    let mut revealed_account_ids = Vec::new();
+    for event in events() {
+        if let xln_rscore_engine::JurisdictionEvent::HashLadderRevealRegistered(reveal) = event {
+            revealed_account_ids.extend(crate::cross_j::target_accounts(state, reveal, &stack)?);
+        }
+    }
+    let dispute_account_ids = events()
         .filter_map(|event| disputed_counterparty(&state.entity_id, event))
+        .chain(revealed_account_ids)
         .chain(
             counterparty_board_activations(&request.inbound.owner_entity_id, &j_events.batches)
                 .iter()
@@ -3698,7 +3709,6 @@ fn disputed_counterparty(
         Event::DisputeStarted(value) => (&value.sender, &value.counterentity),
         Event::DisputeFinalized(value) => (&value.sender, &value.counterentity),
         Event::CounterDisputeRegistered(value) => (&value.sender, &value.counterentity),
-        Event::HashLadderRevealRegistered(value) => (&value.entity, &value.counterparty_entity),
         _ => return None,
     };
     let peer = if sender.eq_ignore_ascii_case(owner) {

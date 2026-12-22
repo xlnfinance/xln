@@ -76,7 +76,6 @@ import {
   handleMaterializeCrossJurisdictionClearEntityTx,
   handleRequestCrossJurisdictionClearEntityTx,
 } from './handlers/cross-j/clear';
-import { handleCrossJurisdictionSalvageEntityTx } from './handlers/cross-j/salvage';
 import { handleCrossJurisdictionForceSiblingDisputeEntityTx } from './handlers/cross-j/force-sibling-dispute';
 import { handleOrderbookSweepCrossJurisdictionEntityTx } from './handlers/cross-j/sweep';
 import {
@@ -406,8 +405,6 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
     handleMaterializeCrossJurisdictionClearEntityTx(env, state, tx, options?.mutableFrameState),
   requestCrossJurisdictionClear: (env, state, tx, options) =>
     handleRequestCrossJurisdictionClearEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
-  crossJurisdictionSalvage: (_env, state, tx, options) =>
-    handleCrossJurisdictionSalvageEntityTx(state, tx, options?.mutableFrameState),
   crossJurisdictionForceSiblingDispute: (env, state, tx, options) =>
     handleCrossJurisdictionForceSiblingDisputeEntityTx(
       env,

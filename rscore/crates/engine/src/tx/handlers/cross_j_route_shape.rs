@@ -6,7 +6,7 @@ use xln_rscore_protocol::CanonicalValue;
 mod objects;
 mod primitives;
 
-use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
+use objects::{close_proof, dispute, domain, leg, pull, reveal_witness, time_policy};
 use primitives::{bigint, get, identity, integer, literal, shape};
 const REQUIRED: &[&str] = &[
     "orderId",
@@ -40,10 +40,9 @@ const OPTIONAL: &[&str] = &[
     "executionTargetAmount",
     "domain",
     "timePolicy",
-    "sourceRegistryRecord",
-    "targetRegistryRecord",
-    "pendingSourceRegistryReveal",
-    "pendingTargetRegistryReveal",
+    "sourceRegistryFillRatio",
+    "targetRegistryFillRatio",
+    "sourceReveal",
     "expiresAt",
 ];
 const IDENTITIES: &[&str] = &[
@@ -68,10 +67,9 @@ pub(crate) const PROGRESS: &[&str] = &[
     "executionTargetAmount",
     "sourceCloseProof",
     "targetCloseProof",
-    "sourceRegistryRecord",
-    "targetRegistryRecord",
-    "pendingSourceRegistryReveal",
-    "pendingTargetRegistryReveal",
+    "sourceRegistryFillRatio",
+    "targetRegistryFillRatio",
+    "sourceReveal",
 ];
 
 /// What both Accounts sign and the book admits: an order that nobody has traded or closed yet.
@@ -86,6 +84,8 @@ const INTEGERS: &[&str] = &[
     "updatedAt",
     "fillSeq",
     "cumulativeFillRatio",
+    "sourceRegistryFillRatio",
+    "targetRegistryFillRatio",
     "expiresAt",
 ];
 const BIGINTS: &[&str] = &[
@@ -117,10 +117,16 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             integer(Some(value), &format!("{code}_{key}"), 0)?;
         }
     }
-    if let Some(ratio) = get(fields, "cumulativeFillRatio").and_then(number_text)
-        && ratio.parse::<u16>().is_err()
-    {
-        return Err(format!("{code}_cumulativeFillRatio"));
+    for key in [
+        "cumulativeFillRatio",
+        "sourceRegistryFillRatio",
+        "targetRegistryFillRatio",
+    ] {
+        if let Some(ratio) = get(fields, key).and_then(number_text)
+            && ratio.parse::<u16>().is_err()
+        {
+            return Err(format!("{code}_{key}"));
+        }
     }
     for key in BIGINTS {
         if let Some(value) = get(fields, key) {
@@ -145,18 +151,7 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
         ("targetCloseProof", "TARGET_CLOSE", close_proof),
         ("domain", "DOMAIN", domain),
         ("timePolicy", "TIME", time_policy),
-        ("sourceRegistryRecord", "SOURCE_REGISTRY", registry),
-        ("targetRegistryRecord", "TARGET_REGISTRY", registry),
-        (
-            "pendingSourceRegistryReveal",
-            "PENDING_SOURCE",
-            pending_reveal,
-        ),
-        (
-            "pendingTargetRegistryReveal",
-            "PENDING_TARGET",
-            pending_reveal,
-        ),
+        ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {
         if let Some(value) = get(fields, key) {

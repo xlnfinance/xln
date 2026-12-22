@@ -24,14 +24,17 @@ mod wallet_snapshot;
 mod watcher;
 pub use wallet_snapshot::{WalletSnapshotError, read_wallet_snapshot};
 
+pub(crate) use abi::{HASH_LADDER_REVEAL_REGISTERED_TOPIC, decode_static_words};
 pub use http::HttpJsonRpc;
 pub use observation::{
     ObserveJRange, decode_observe_j_range, encode_observe_j_range, observation_from_poll,
 };
+pub(crate) use receipt::safe_u64;
 pub(crate) use token_registry::{read_erc20_token_registry, validate_live_catalogs};
+pub(crate) use types::RpcLog;
 pub use types::{
     FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
-    WatchedExternalWallet, WatchedHashLadder,
+    WatchedExternalWallet,
 };
 pub use watcher::poll_finalized_j_events;
 pub(crate) use watcher::{

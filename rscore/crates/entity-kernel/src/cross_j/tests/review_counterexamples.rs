@@ -45,17 +45,17 @@ fn register(
     available: i64,
     staged: &[AccountTx],
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
-    let views = registration_work(state, &route, kind)
-        .unwrap_or_default()
-        .iter()
-        .map(|work| {
-            let mut view = lock_verdict(&work.txs[0], &route, available);
+    let command = tx(EntityTxKind::RegisterCrossJurisdictionSwap, route.clone());
+    let views = cross_jurisdiction_account_view_requests(state, std::slice::from_ref(&command))?
+        .into_iter()
+        .map(|request| {
+            let data = request.pull_locks[0].clone();
+            let mut view = lock_verdict(&AccountTx::CrossPullLock { data }, &route, available);
             view.staged = staged.to_vec();
-            (work.account_id.clone(), view)
+            (request.account_id, view)
         })
         .collect();
-    apply_register(state, &views, &tx(kind, route))
+    apply_register(state, &views, &command)
 }
 
 fn resting_route() -> CanonicalValue {
@@ -310,102 +310,33 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
     ));
 }
 
-fn salvage_authority() -> EntityFrameAuthority {
-    let mut auth = authority(
-        "target-user-signer",
-        2,
-        "0x2222222222222222222222222222222222222222",
-    );
-    set(
-        auth.config.jurisdiction.as_mut().unwrap(),
-        "name",
-        string("Target"),
-    )
-    .unwrap();
-    auth
-}
-
-fn salvage_setup() -> (
-    EntityStateSlice,
-    BTreeMap<String, crate::local_financial::LocalAccountFinancialView>,
-    CanonicalEntityTx,
-) {
-    let hub = format!("0x{}", "33".repeat(32));
-    let user = format!("0x{}", "44".repeat(32));
-    let mut raw = route("intent", false);
-    let mut target = field(&raw, "target").unwrap().clone();
-    set(&mut target, "entityId", string(&hub)).unwrap();
-    set(&mut target, "counterpartyEntityId", string(&user)).unwrap();
-    set(&mut raw, "target", target).unwrap();
-    let next = prepared_route(&raw, "runtime-seed", 1_000).unwrap();
-    let proof = hash_ladder_proof("runtime-seed", text(&next, "routeHash").unwrap());
-    let mut state = EntityStateSlice::empty(user, 1_000);
-    stored(&mut state, next);
-    let mut view = account_view();
-    view.dispute = Some(xln_rscore_batch::ResidentAccountDisputeView {
-        lending_claims: vec![],
-        status: "disputed".into(),
-        active_dispute: Some(obj(vec![])),
-        proof_body: Err("not used by salvage".into()),
-        owner_is_left: false,
-        pull_count: 1,
-        ..dispute_view()
-    });
-    let command = projected(
-        EntityTxKind::CrossJurisdictionSalvage,
-        obj(vec![
-            ("routeId", string("order-1")),
-            ("binary", string(&reveal_binary(&proof, 65535))),
-            (
-                "fillRatio",
-                number(65535, EntityTxKind::CrossJurisdictionSalvage, "RATIO").unwrap(),
-            ),
-        ]),
-    )
-    .unwrap();
-    (state, BTreeMap::from([(hub, view)]), command)
-}
-
 #[test]
 fn finalized_reveal_after_bilateral_target_close_records_evidence_without_followups() {
-    let (mut state, views, command) = salvage_setup();
-    let publication = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-    assert_eq!(publication.j_outputs.len(), 1);
-    let binary = text(command.frame_data().unwrap(), "binary").unwrap();
-    let witness = salvage_witness(binary, 65535, command.kind).unwrap();
-    let mut route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    let full_ratio = number(65535, command.kind, "RATIO").unwrap();
-    set(&mut route, "cumulativeFillRatio", full_ratio).unwrap();
-    let proof = build_close_proof(&route, binary, EntityTxKind::CrossPullClose).unwrap();
-    let hub = nested_text(&route, "target", "entityId")
-        .unwrap()
-        .to_string();
-    let close = AccountTx::CrossPullClose {
-        data: obj(vec![
-            (
-                "pullId",
-                field(field(&route, "targetPull").unwrap(), "pullId")
-                    .unwrap()
-                    .clone(),
-            ),
-            ("binary", string(binary)),
-            ("proof", proof),
-        ]),
-    };
+    let kind = EntityTxKind::CrossPullClose;
+    let mut route = resting_route();
+    let proof = hash_ladder_proof("runtime-seed", text(&route, "routeHash").unwrap());
+    let binary = reveal_binary(&proof, 65535);
+    let party =
+        |route: &CanonicalValue, name| nested_text(route, "target", name).unwrap().to_string();
+    let hub = party(&route, "entityId");
+    let mut state = EntityStateSlice::empty(party(&route, "counterpartyEntityId"), 1_000);
+    set(
+        &mut route,
+        "cumulativeFillRatio",
+        number(65535, kind, "RATIO").unwrap(),
+    )
+    .unwrap();
+    let target_pull = field(&route, "targetPull").unwrap().clone();
+    let close = obj(vec![
+        ("pullId", field(&target_pull, "pullId").unwrap().clone()),
+        ("binary", string(&binary)),
+        ("proof", build_close_proof(&route, &binary, kind).unwrap()),
+    ]);
     stored(&mut state, route);
     // The target Account cannot see a misstated source amount, so the user's Entity refuses the frame.
     for field_name in ["cumulativeSourceAmount", "cumulativeTargetAmount"] {
-        let AccountTx::CrossPullClose { data } = &close else {
-            unreachable!()
-        };
-        let mut misstated = data.clone();
-        let mut wrong = field(data, "proof").unwrap().clone();
+        let mut misstated = close.clone();
+        let mut wrong = field(&close, "proof").unwrap().clone();
         let amount = bigint(&wrong, field_name).unwrap() + 1;
         set(&mut wrong, field_name, CanonicalValue::BigInt(amount)).unwrap();
         set(&mut misstated, "proof", wrong).unwrap();
@@ -422,159 +353,42 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         ));
         assert!(state.cross_jurisdiction_swaps == before.cross_jurisdiction_swaps);
     }
-    let closed = apply_committed_account_tx_followup(&mut state, &hub, 1000, &close)
-        .unwrap()
-        .unwrap();
+    let closed = apply_committed_account_tx_followup(
+        &mut state,
+        &hub,
+        1000,
+        &AccountTx::CrossPullClose { data: close },
+    )
+    .unwrap()
+    .unwrap();
     assert!(closed.outputs.is_empty());
-    let before = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    assert_eq!(text(&before, "status"), Some("settled"));
+    let settled = |state: &EntityStateSlice| {
+        let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
+        routes.get("order-1").unwrap().clone()
+    };
+    let mut expected = settled(&state);
+    assert_eq!(text(&expected, "status"), Some("settled"));
+    let witness = reveal_witness(&binary, 65535, kind).unwrap();
+    let registration = pull_registration(&target_pull, witness, kind).unwrap();
+    let (ladder_hash, deadline) = registration.slot();
     let event = HashLadderRevealRegisteredEvent {
         metadata: Default::default(),
-        entity: state.entity_id.clone(),
-        counterparty_entity: hub,
-        ladder_hash: pull_ladder_hash(field(&before, "targetPull").unwrap()).unwrap(),
+        ladder_hash,
+        deadline,
         fill_ratio: 65535,
-        full_secret: witness.full_secret,
-        reveals: witness.reveals,
-        target_role: true,
-        revealed_at: 1,
+        full_secret: registration.witness.full_secret,
+        reveals: registration.witness.reveals,
     };
-    let applied = apply_hash_ladder_reveal_registered(&mut state, &event).unwrap();
-    let projected = state
-        .cross_jurisdiction_swaps
-        .as_ref()
+    let stack = nested_text(&expected, "target", "jurisdiction")
         .unwrap()
-        .get("order-1")
-        .unwrap();
-    assert_eq!(
-        unsigned(
-            field(projected, "targetRegistryRecord").unwrap(),
-            "fillRatio"
-        ),
-        Some(65535)
-    );
-    assert_eq!(
-        unsigned(
-            field(projected, "targetRegistryRecord").unwrap(),
-            "revealedAt"
-        ),
-        Some(1)
-    );
-    let mut expected = before;
-    let record = registry_record(&expected, &event, true, "order-1").unwrap();
-    set(&mut expected, "targetRegistryRecord", record).unwrap();
-    assert_eq!(projected, &expected);
-    assert!(applied.outputs.is_empty());
-    assert_eq!(applied.port_lane_count, 0);
-    let again = apply_hash_ladder_reveal_registered(&mut state, &event).unwrap();
-    assert!(again.outputs.is_empty());
-    assert_eq!(
-        state
-            .cross_jurisdiction_swaps
-            .as_ref()
-            .unwrap()
-            .get("order-1"),
-        Some(&expected)
-    );
-    // A delayed foreign Source event is still observed, but must not port
-    // another claim after close.
-    let mut observer = state.clone();
-    observer.entity_id = nested_text(&expected, "source", "entityId").unwrap().into();
-    let source_event = HashLadderRevealRegisteredEvent {
-        entity: nested_text(&expected, "source", "counterpartyEntityId")
-            .unwrap()
-            .into(),
-        counterparty_entity: observer.entity_id.clone(),
-        target_role: false,
-        ..event
-    };
-    let observed = apply_hash_ladder_reveal_registered(&mut observer, &source_event).unwrap();
-    assert!(observed.outputs.is_empty());
-    assert_eq!(observed.port_lane_count, 0);
-    let mirror = observer
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap();
-    assert_eq!(
-        unsigned(field(mirror, "sourceRegistryRecord").unwrap(), "fillRatio"),
-        Some(65535)
-    );
-}
-
-#[test]
-fn review_3_confirmed_equal_target_ratio_is_not_requeued() {
-    let (mut state, views, command) = salvage_setup();
-    let mut prior = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    set(
-        &mut prior,
-        "targetRegistryRecord",
-        CanonicalValue::Object(vec![
-            (
-                "fillRatio".into(),
-                number(65535, command.kind, "RATIO").unwrap(),
-            ),
-            (
-                "revealedAt".into(),
-                number(1, command.kind, "REVEALED_AT").unwrap(),
-            ),
-        ]),
-    )
-    .unwrap();
-    stored(&mut state, prior);
-    let result = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-    assert!(result.outputs.is_empty());
-    assert!(
-        state
-            .j_batch_state
-            .as_ref()
-            .is_none_or(|batch| batch.batch.hash_ladder_registrations.is_empty())
-    );
-}
-
-#[test]
-fn review_7_full_draft_salvage_publishes_independently() {
-    let (mut state, views, command) = salvage_setup();
-    let registration = target_registration(&state, 65535);
-    let batch = state.j_batch_state.get_or_insert_with(Default::default);
-    for i in 0..32 {
-        let mut unrelated = registration.clone();
-        unrelated.full_hash = [i; 32];
-        batch.batch.hash_ladder_registrations.push(unrelated);
-    }
-    let before = state.j_batch_state.clone();
-    let result = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-    assert_eq!(result.j_outputs.len(), 1);
-    assert_eq!(result.hashes_to_sign.len(), 1);
-    assert!(result.outputs.is_empty());
-    assert!(result.proposal_work.is_empty());
-    assert!(result.events.is_empty());
-    assert_eq!(state.j_batch_state, before);
-    assert!(
-        field(
-            state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .unwrap()
-                .get("order-1")
-                .unwrap(),
-            "pendingTargetRegistryReveal"
-        )
-        .is_some()
-    );
+        .to_string();
+    apply_hash_ladder_reveal_registered(&mut state, &event, &stack).unwrap();
+    let ratio = number(65535, kind, "RATIO").unwrap();
+    set(&mut expected, "targetRegistryFillRatio", ratio).unwrap();
+    assert_eq!(settled(&state), expected);
+    let again = apply_hash_ladder_reveal_registered(&mut state, &event, &stack).unwrap();
+    assert!(again.is_empty());
+    assert_eq!(settled(&state), expected);
 }
 
 #[test]
@@ -1035,701 +849,11 @@ fn review_13_a_wrong_delivered_notice_is_refused_alone() {
 }
 
 #[test]
-fn review_12_forged_salvage_ratio_is_absorbed() {
-    let mut state = EntityStateSlice::empty(
-        "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
-        1_000,
-    );
-    let next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
-    let proof = hash_ladder_proof("runtime-seed", text(&next, "routeHash").unwrap());
-    stored(&mut state, next);
-    let command = projected(
-        EntityTxKind::CrossJurisdictionSalvage,
-        obj(vec![
-            ("routeId", string("order-1")),
-            ("binary", string(&reveal_binary(&proof, 65535))),
-            (
-                "fillRatio",
-                number(1, EntityTxKind::CrossJurisdictionSalvage, "RATIO").unwrap(),
-            ),
-        ]),
-    )
-    .unwrap();
-    let before = state.clone();
-    let result =
-        apply_salvage(&mut state, &BTreeMap::new(), &command, &salvage_authority()).unwrap();
-    assert!(result.outputs.is_empty());
-    assert_eq!(state, before);
-}
-
-#[test]
 fn review_13_runtime_seed_whitespace_is_canonical() {
     let plain = hash_ladder_proof("runtime-seed", "0x1234");
     let spaced = hash_ladder_proof(" runtime-seed\n", "0x1234");
     assert_eq!(plain.full_hash, spaced.full_hash);
     assert_eq!(plain.partial_root, spaced.partial_root);
-}
-
-fn target_registration(
-    state: &EntityStateSlice,
-    ratio: u16,
-) -> crate::j_batch::HashLadderRegistration {
-    let route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap();
-    let pull = field(route, "targetPull").unwrap();
-    let kind = EntityTxKind::CrossJurisdictionSalvage;
-    crate::j_batch::HashLadderRegistration {
-        counterparty_entity: word(
-            nested_text(route, "target", "entityId").unwrap(),
-            kind,
-            "PEER",
-        )
-        .unwrap(),
-        target_role: true,
-        full_hash: word(text(pull, "fullHash").unwrap(), kind, "HASH").unwrap(),
-        partial_root: word(text(pull, "partialRoot").unwrap(), kind, "ROOT").unwrap(),
-        witness: crate::j_batch::HashLadderWitness {
-            fill_ratio: ratio,
-            full_secret: [0; 32],
-            reveals: [[0; 32]; 4],
-        },
-    }
-}
-
-fn source_queue_setup() -> (
-    EntityStateSlice,
-    BTreeMap<String, crate::local_financial::LocalAccountFinancialView>,
-    CanonicalEntityTx,
-) {
-    let (mut state, views, command) = salvage_setup();
-    let mut route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    let mut source = field(&route, "source").unwrap().clone();
-    set(
-        &mut source,
-        "entityId",
-        string(&format!("0x{}", "11".repeat(32))),
-    )
-    .unwrap();
-    set(
-        &mut source,
-        "counterpartyEntityId",
-        string(&format!("0x{}", "22".repeat(32))),
-    )
-    .unwrap();
-    set(&mut route, "source", source).unwrap();
-    state.entity_id = format!("0x{}", "22".repeat(32));
-    stored(&mut state, route);
-    (state, views, command)
-}
-
-fn source_registration(
-    state: &EntityStateSlice,
-    ratio: u16,
-) -> crate::j_batch::HashLadderRegistration {
-    let route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap();
-    let pull = field(route, "sourcePull").unwrap();
-    let mut registration = target_registration(state, ratio);
-    registration.target_role = false;
-    registration.counterparty_entity = [0x11; 32];
-    registration.full_hash = word(
-        text(pull, "fullHash").unwrap(),
-        EntityTxKind::CrossJurisdictionSalvage,
-        "HASH",
-    )
-    .unwrap();
-    registration.partial_root = word(
-        text(pull, "partialRoot").unwrap(),
-        EntityTxKind::CrossJurisdictionSalvage,
-        "ROOT",
-    )
-    .unwrap();
-    registration
-}
-
-#[test]
-fn review_3_amend_membership_precedes_maximum_conflict() {
-    for existing in ["confirmed", "queued", "pending"] {
-        let (mut state, _, command) = source_queue_setup();
-        let retry = source_registration(&state, 100);
-        let newer = source_registration(&state, 200);
-        let mut prior = state
-            .cross_jurisdiction_swaps
-            .as_ref()
-            .unwrap()
-            .get("order-1")
-            .unwrap()
-            .clone();
-        if existing == "confirmed" {
-            set(
-                &mut prior,
-                "sourceRegistryRecord",
-                CanonicalValue::Object(vec![
-                    (
-                        "fillRatio".into(),
-                        number(100, command.kind, "RATIO").unwrap(),
-                    ),
-                    (
-                        "revealedAt".into(),
-                        number(1, command.kind, "REVEALED_AT").unwrap(),
-                    ),
-                ]),
-            )
-            .unwrap();
-        } else if existing == "pending" {
-            set(
-                &mut prior,
-                "pendingSourceRegistryReveal",
-                pending_witness_value(&retry.witness, command.kind).unwrap(),
-            )
-            .unwrap();
-        }
-        stored(&mut state, prior);
-        let batch = state.j_batch_state.get_or_insert_with(Default::default);
-        batch.batch.hash_ladder_registrations.push(newer);
-        if existing == "queued" {
-            batch.batch.hash_ladder_registrations.push(retry.clone());
-        }
-        let before = state.clone();
-        assert!(
-            matches!(
-                queue_hash_ladder_registration(&mut state, retry, u64::MAX, command.kind),
-                Ok(RevealQueueResult::AlreadyQueued)
-            ),
-            "{existing} 100 must survive queued 200"
-        );
-        assert_eq!(state, before);
-        let stale = source_registration(&state, 150);
-        assert!(queue_hash_ladder_registration(&mut state, stale, u64::MAX, command.kind).is_err());
-        assert_eq!(state, before);
-    }
-}
-
-#[test]
-fn review_3_amend_pending_ratio_prevents_stale_admission() {
-    let (mut state, _, command) = source_queue_setup();
-    let pending = source_registration(&state, 200);
-    let mut prior = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    set(
-        &mut prior,
-        "pendingSourceRegistryReveal",
-        pending_witness_value(&pending.witness, command.kind).unwrap(),
-    )
-    .unwrap();
-    stored(&mut state, prior);
-    state.j_batch_state = Some(Default::default());
-    let before = state.clone();
-    let stale = source_registration(&state, 150);
-    assert!(queue_hash_ladder_registration(&mut state, stale, u64::MAX, command.kind).is_err());
-    assert_eq!(state, before);
-}
-
-#[test]
-fn q50_salvage_preserves_batch_and_retries_immutable_publication() {
-    for sent in [false, true] {
-        for full in [false, true] {
-            let (mut state, views, command) = salvage_setup();
-            let mut data = command.frame_data().unwrap().clone();
-            let binary = text(&data, "binary").unwrap().to_string();
-            set(&mut data, "binary", string(&binary.to_uppercase())).unwrap();
-            let command = projected(command.kind, data).unwrap();
-            let mut registration = target_registration(&state, 65535);
-            registration.witness = salvage_witness(&binary, 65535, command.kind).unwrap();
-            let batch = state.j_batch_state.get_or_insert_with(Default::default);
-            if full {
-                for i in 0..32 {
-                    let mut unrelated = registration.clone();
-                    unrelated.full_hash = [i; 32];
-                    batch.batch.hash_ladder_registrations.push(unrelated);
-                }
-            }
-            if sent {
-                batch.status = crate::j_batch::JBatchStatus::Sent;
-                batch.sent_batch = Some(crate::j_batch::SentJBatch {
-                    batch: crate::j_batch::JBatch::default(),
-                    batch_hash: [0xab; 32],
-                    encoded_batch: vec![],
-                    entity_nonce: 1,
-                    first_submitted_at: 1000,
-                    last_submitted_at: 1000,
-                    submit_attempts: 1,
-                    fee_overrides: None,
-                    transaction_hash: None,
-                    last_failure: None,
-                    terminal_failure: None,
-                });
-            }
-            let before_batch = state.j_batch_state.clone();
-            let mut expected_route = state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .unwrap()
-                .get("order-1")
-                .unwrap()
-                .clone();
-            set(
-                &mut expected_route,
-                "pendingTargetRegistryReveal",
-                pending_witness_value(&registration.witness, command.kind).unwrap(),
-            )
-            .unwrap();
-            let result = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-            assert!(result.outputs.is_empty());
-            assert!(result.events.is_empty());
-            assert!(result.proposal_work.is_empty());
-            assert!(
-                matches!(&result.j_outputs[..], [crate::EntityJOutput::TargetReveal { registration: actual, .. }] if actual == &registration)
-            );
-            assert_eq!(result.hashes_to_sign.len(), 1);
-            assert_eq!(state.j_batch_state, before_batch);
-            assert_eq!(
-                state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .unwrap()
-                    .get("order-1"),
-                Some(&expected_route)
-            );
-            let before_retry = state.clone();
-            let retry = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-            assert!(retry.outputs.is_empty());
-            assert!(retry.j_outputs.is_empty());
-            assert!(retry.hashes_to_sign.is_empty());
-            assert!(retry.events.is_empty());
-            assert!(retry.proposal_work.is_empty());
-            assert_eq!(state, before_retry);
-        }
-    }
-}
-
-#[test]
-fn q50_salvage_empty_route_id_preserves_status_precedence() {
-    for fill_ratio in [0, 65535] {
-        let (mut state, views, command) = salvage_setup();
-        let mut data = command.frame_data().unwrap().clone();
-        set(&mut data, "routeId", string("")).unwrap();
-        set(
-            &mut data,
-            "fillRatio",
-            number(fill_ratio, command.kind, "RATIO").unwrap(),
-        )
-        .unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let before = state.clone();
-        let result = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-        assert!(result.outputs.is_empty());
-        assert!(result.proposal_work.is_empty());
-        assert_eq!(
-            result.events,
-            vec![EntityFrameEvent::Status {
-                message: if fill_ratio == 0 {
-                    "🌉 Cross-j reveal port ignored for : invalid result"
-                } else {
-                    "🌉 Cross-j reveal port  skipped: route not owned here"
-                }
-                .into()
-            }]
-        );
-        assert_eq!(state, before);
-    }
-}
-
-#[test]
-fn q50_salvage_partial_ratio_prefix_follows_ts_parse_int() {
-    for prefix in ["001g", "0x01", "+001", "  01"] {
-        let (mut state, _, command) = salvage_setup();
-        let route = state
-            .cross_jurisdiction_swaps
-            .as_ref()
-            .unwrap()
-            .get("order-1")
-            .unwrap();
-        let proof = hash_ladder_proof("runtime-seed", text(route, "routeHash").unwrap());
-        let canonical = reveal_binary(&proof, 1);
-        let mut data = command.frame_data().unwrap().clone();
-        set(
-            &mut data,
-            "binary",
-            string(&format!("0x{prefix}{}", &canonical[6..])),
-        )
-        .unwrap();
-        set(
-            &mut data,
-            "fillRatio",
-            number(1, command.kind, "RATIO").unwrap(),
-        )
-        .unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let witness = salvage_witness(&canonical, 1, command.kind).unwrap();
-        let result =
-            apply_salvage(&mut state, &BTreeMap::new(), &command, &salvage_authority()).unwrap();
-        assert!(result.outputs.is_empty());
-        assert!(result.proposal_work.is_empty());
-        assert!(result.events.is_empty());
-        assert_eq!(result.j_outputs.len(), 1);
-        assert_eq!(result.hashes_to_sign.len(), 1);
-        assert_eq!(
-            field(
-                state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .unwrap()
-                    .get("order-1")
-                    .unwrap(),
-                "pendingTargetRegistryReveal"
-            ),
-            Some(&pending_witness_value(&witness, command.kind).unwrap())
-        );
-        assert!(state.j_batch_state.is_none());
-    }
-}
-
-#[test]
-fn q50_salvage_invalid_evidence_has_exact_status_without_mutation() {
-    for (binary, detail) in [
-        ("abcd".into(), "HASHLADDER_BINARY_INVALID_HEX"),
-        ("0x0".into(), "HASHLADDER_BINARY_INVALID_HEX"),
-        (
-            format!("0x{}", "gg".repeat(32)),
-            "HASHLADDER_FULL_BINARY_INVALID",
-        ),
-        ("0xgg".into(), "HASHLADDER_BINARY_INVALID_LENGTH:1"),
-        (
-            format!("0x0000{}", "00".repeat(128)),
-            "HASHLADDER_PARTIAL_BINARY_RATIO_INVALID:0",
-        ),
-        (
-            format!("0xffff{}", "00".repeat(128)),
-            "HASHLADDER_PARTIAL_BINARY_RATIO_INVALID:65535",
-        ),
-        (
-            format!("0xgggg{}", "00".repeat(128)),
-            "HASHLADDER_PARTIAL_BINARY_RATIO_INVALID:NaN",
-        ),
-        (
-            format!("0x0001{}", "gg".repeat(128)),
-            "HASHLADDER_PARTIAL_BINARY_REVEALS_INVALID",
-        ),
-        (
-            format!("0x{}", "00".repeat(32)),
-            "HASHLADDER_BINARY_VERIFY_FAILED",
-        ),
-    ] {
-        let (mut state, views, command) = salvage_setup();
-        let mut data = command.frame_data().unwrap().clone();
-        set(&mut data, "binary", string(&binary)).unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let before = state.clone();
-        let result = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-        assert_eq!(
-            result.events,
-            vec![EntityFrameEvent::Status {
-                message: format!("❌ Cross-j reveal port order-1 invalid pull binary: {detail}")
-            }]
-        );
-        assert!(result.outputs.is_empty());
-        assert!(result.proposal_work.is_empty());
-        assert_eq!(state, before);
-    }
-}
-
-#[test]
-fn q48_salvage_uppercase_prefix_full_evidence_publishes_before_dispute() {
-    let (mut state, _, command) = salvage_setup();
-    let mut route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    set(&mut route, "status", string("resting")).unwrap();
-    stored(&mut state, route.clone());
-    let mut data = command.frame_data().unwrap().clone();
-    let binary = text(&data, "binary").unwrap().to_string();
-    set(&mut data, "binary", string(&binary.to_uppercase())).unwrap();
-    let command = projected(command.kind, data).unwrap();
-    let before = state.clone();
-    let result =
-        apply_salvage(&mut state, &BTreeMap::new(), &command, &salvage_authority()).unwrap();
-    assert!(result.outputs.is_empty());
-    assert!(result.proposal_work.is_empty());
-    assert!(result.events.is_empty());
-    assert_eq!(result.j_outputs.len(), 1);
-    assert_eq!(result.hashes_to_sign.len(), 1);
-    let pending = obj(vec![
-        ("fillRatio", number(65535, command.kind, "RATIO").unwrap()),
-        ("fullSecret", string(&binary)),
-        (
-            "reveals",
-            CanonicalValue::Array(vec![string(&format!("0x{}", "00".repeat(32))); 4]),
-        ),
-    ]);
-    set(&mut route, "pendingTargetRegistryReveal", pending).unwrap();
-    set(
-        &mut route,
-        "updatedAt",
-        number(state.timestamp, command.kind, "TIMESTAMP").unwrap(),
-    )
-    .unwrap();
-    let mut expected = before;
-    stored(&mut expected, route);
-    assert_eq!(state, expected);
-}
-
-#[test]
-fn q48_salvage_raw_uppercase_empty_prefix_is_zero_fill_without_state_mutation() {
-    let (mut state, _, command) = salvage_setup();
-    let mut route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .unwrap()
-        .get("order-1")
-        .unwrap()
-        .clone();
-    set(&mut route, "status", string("resting")).unwrap();
-    stored(&mut state, route);
-    let mut data = command.frame_data().unwrap().clone();
-    set(&mut data, "binary", string("0X")).unwrap();
-    let command = projected(command.kind, data).unwrap();
-    let before = state.clone();
-    let result =
-        apply_salvage(&mut state, &BTreeMap::new(), &command, &salvage_authority()).unwrap();
-    assert_eq!(state, before);
-    assert!(result.outputs.is_empty());
-    assert!(result.proposal_work.is_empty());
-    assert_eq!(
-        result.events,
-        vec![EntityFrameEvent::Status {
-            message: "🌉 Cross-j reveal port ignored for order-1: zero fill".into(),
-        }]
-    );
-}
-
-#[test]
-fn q46_salvage_empty_binary_preserves_owned_route_validation_and_finality() {
-    for status in ["resting", "settled"] {
-        for missing_pull in [false, true] {
-            let (mut state, views, command) = salvage_setup();
-            let mut route = state
-                .cross_jurisdiction_swaps
-                .as_ref()
-                .unwrap()
-                .get("order-1")
-                .unwrap()
-                .clone();
-            set(&mut route, "status", string(status)).unwrap();
-            if missing_pull {
-                remove(&mut route, "targetPull").unwrap();
-            }
-            stored(&mut state, route);
-            let mut data = command.frame_data().unwrap().clone();
-            set(&mut data, "binary", string("0x")).unwrap();
-            set(
-                &mut data,
-                "fillRatio",
-                number(1, command.kind, "RATIO").unwrap(),
-            )
-            .unwrap();
-            let command = projected(command.kind, data).unwrap();
-            let before = state.clone();
-            let result = apply_salvage(&mut state, &views, &command, &salvage_authority());
-            assert_eq!(state, before);
-            if missing_pull {
-                assert!(
-                    matches!(result.unwrap_err(), EntityKernelError::InvalidLocalEntityTx { detail, .. }
-                    if detail.contains("TARGET_PULL_MISSING"))
-                );
-            } else {
-                let result = result.unwrap();
-                assert!(result.outputs.is_empty());
-                assert!(result.proposal_work.is_empty());
-                let events = if status == "settled" {
-                    vec![]
-                } else {
-                    vec![EntityFrameEvent::Status {
-                        message: "🌉 Cross-j reveal port ignored for order-1: empty result".into(),
-                    }]
-                };
-                assert_eq!(result.events, events);
-            }
-        }
-    }
-}
-
-#[test]
-fn q46_salvage_unowned_positive_claim_is_status_only() {
-    for ownership in ["missing collection", "unknown route", "non-owner"] {
-        let (mut state, views, command) = salvage_setup();
-        match ownership {
-            "missing collection" => state.cross_jurisdiction_swaps = None,
-            "unknown route" => {
-                state
-                    .cross_jurisdiction_swaps
-                    .as_mut()
-                    .unwrap()
-                    .remove("order-1")
-                    .unwrap();
-            }
-            "non-owner" => {
-                state.entity_id = format!("0x{}", "33".repeat(32));
-                let mut route = state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .unwrap()
-                    .get("order-1")
-                    .unwrap()
-                    .clone();
-                // Unowned corruption must not enter owned-route validation.
-                remove(&mut route, "targetPull").unwrap();
-                stored(&mut state, route);
-            }
-            _ => unreachable!(),
-        }
-        let mut data = command.frame_data().unwrap().clone();
-        set(
-            &mut data,
-            "fillRatio",
-            number(1, command.kind, "RATIO").unwrap(),
-        )
-        .unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let before = state.clone();
-        let result = apply_salvage(&mut state, &views, &command, &salvage_authority())
-            .expect("unowned evidence cannot halt");
-        assert_eq!(state, before);
-        assert!(result.outputs.is_empty());
-        assert!(result.proposal_work.is_empty());
-        assert_eq!(
-            result.events,
-            vec![EntityFrameEvent::Status {
-                message: "🌉 Cross-j reveal port order-1 skipped: route not owned here".into(),
-            }]
-        );
-    }
-}
-
-#[test]
-fn review_12_amend_out_of_range_claim_is_status_not_fatal() {
-    for (ratio, normalized_claim) in [
-        ("-1", None),
-        ("-0.25", None),
-        ("-1e-7", None),
-        ("0", None),
-        ("0.75", None),
-        ("65536", Some("65536")),
-        ("65536.75", Some("65536")),
-        ("1e+21", Some("1e+21")),
-    ] {
-        let (mut state, views, command) = salvage_setup();
-        let mut data = command.frame_data().unwrap().clone();
-        set(
-            &mut data,
-            "fillRatio",
-            CanonicalValue::Number(CanonicalNumber::parse_js_canonical(ratio).unwrap()),
-        )
-        .unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let before = state.clone();
-        let result = apply_salvage(&mut state, &views, &command, &salvage_authority())
-            .expect("untrusted ratio cannot halt");
-        assert!(result.outputs.is_empty());
-        assert!(result.proposal_work.is_empty());
-        assert_eq!(state, before);
-        let expected = match normalized_claim {
-            None => "🌉 Cross-j reveal port ignored for order-1: invalid result".to_string(),
-            Some(claim) => format!(
-                "❌ Cross-j reveal port order-1 fill mismatch: claimed {claim}, verified 65535"
-            ),
-        };
-        assert_eq!(
-            result.events,
-            vec![EntityFrameEvent::Status { message: expected }]
-        );
-    }
-}
-
-#[test]
-fn review_12_amend_missing_target_pull_stays_fatal() {
-    for status in ["resting", "settled"] {
-        let (mut state, views, command) = salvage_setup();
-        let mut prior = state
-            .cross_jurisdiction_swaps
-            .as_ref()
-            .unwrap()
-            .get("order-1")
-            .unwrap()
-            .clone();
-        remove(&mut prior, "targetPull").unwrap();
-        set(&mut prior, "status", string(status)).unwrap();
-        stored(&mut state, prior);
-        let mut data = command.frame_data().unwrap().clone();
-        set(
-            &mut data,
-            "fillRatio",
-            number(65536, command.kind, "RATIO").unwrap(),
-        )
-        .unwrap();
-        let command = projected(command.kind, data).unwrap();
-        let before = state.clone();
-        let error = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap_err();
-        assert!(
-            matches!(error, EntityKernelError::InvalidLocalEntityTx { detail, .. } if detail.contains("TARGET_PULL_MISSING"))
-        );
-        assert_eq!(state, before);
-    }
-}
-
-#[test]
-fn review_3_reamend_salvage_retry_preserves_pending_publication_across_batch_flush() {
-    for full in [false, true] {
-        let (mut state, views, command) = salvage_setup();
-        let first = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-        assert_eq!(first.j_outputs.len(), 1);
-        if full {
-            let registration = target_registration(&state, 65535);
-            let batch = state.j_batch_state.get_or_insert_with(Default::default);
-            for i in 0..32 {
-                let mut unrelated = registration.clone();
-                unrelated.full_hash = [i; 32];
-                batch.batch.hash_ladder_registrations.push(unrelated);
-            }
-        }
-        let before = state.clone();
-        let retry = apply_salvage(&mut state, &views, &command, &salvage_authority()).unwrap();
-        assert_eq!(state, before);
-        assert!(retry.j_outputs.is_empty());
-        assert!(retry.hashes_to_sign.is_empty());
-        assert!(retry.outputs.is_empty());
-        assert_eq!(
-            flush_deferred_hash_ladder_reveals(&mut state, None).unwrap(),
-            0
-        );
-        assert_eq!(
-            state, before,
-            "batch flushing must not consume standalone publication evidence"
-        );
-    }
 }
 
 #[test]
@@ -1871,11 +995,12 @@ fn dispute_finality_records_the_ratio_the_chain_paid() {
         set(&mut pull, name, value).unwrap();
     }
     set(&mut next, "sourcePull", pull).unwrap();
-    let record = obj(vec![
-        ("fillRatio", number(32_768, kind, "RATIO").unwrap()),
-        ("revealedAt", number(120, kind, "TIME").unwrap()),
-    ]);
-    set(&mut next, "sourceRegistryRecord", record).unwrap();
+    set(
+        &mut next,
+        "sourceRegistryFillRatio",
+        number(32_768, kind, "RATIO").unwrap(),
+    )
+    .unwrap();
     let mut state = EntityStateSlice::empty(user, 150_000);
     stored(&mut state, next);
     let body = crate::j_batch::ProofBody {

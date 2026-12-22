@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Activity, Database, Network, RefreshCw, ShieldCheck, Siren, Zap } from 'lucide-svelte';
+  import type { BootstrapTimeline } from '#lib/health/bootstrapTimeline.ts';
   import BootstrapLive from '#lib/components/Health/BootstrapLive.svelte';
   import HealthQaLinkPanel from '#lib/components/Health/HealthQaLinkPanel.svelte';
   import RuntimeAdapterPanel from '#lib/components/Health/RuntimeAdapterPanel.svelte';
@@ -49,46 +50,7 @@
       completedAt?: number | null;
       error?: string | null;
     };
-    bootstrapTimeline?: {
-      readyHash?: string | null;
-      runtimeStateHash?: string | null;
-      entityStateHash?: string | null;
-      readyAt?: number | null;
-      healthPoll?: {
-        actualMs?: number | null;
-        budgetMs?: number | null;
-      };
-      backlog?: {
-        processing?: boolean;
-        runtimeTxs?: number;
-        entityInputs?: number;
-        jInputs?: number;
-        queuedEntityInputCount?: number;
-        queuedEntityTxCount?: number;
-        total?: number;
-      } | null;
-      lastEvent?: {
-        event?: string;
-        stage?: string | null;
-        at?: string | null;
-        height?: number | null;
-      } | null;
-      stages?: Array<{
-        key: string;
-        label: string;
-        status: 'done' | 'active' | 'blocked' | 'pending' | 'disabled';
-        reason: string;
-        budgetMs?: number | null;
-        actualMs?: number | null;
-        startedAt?: number | null;
-        completedAt?: number | null;
-        evidence?: Array<{
-          label: string;
-          value: string | number | boolean | null;
-          unit?: string;
-        }>;
-      }>;
-    };
+    bootstrapTimeline?: BootstrapTimeline;
     jMachines?: Array<{
       name: string;
       chainId: number;

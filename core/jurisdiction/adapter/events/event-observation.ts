@@ -79,6 +79,18 @@ const enrichDisputeBatchNonces = (
   });
 };
 
+const isReveal = ({ name }: JEventIngress): boolean => name === 'HashLadderRevealRegistered';
+const slotOfReveal = ({ args }: JEventIngress): string => `${args['ladderHash']}:${args['deadline']}`;
+
+/**
+ * A registry slot only rises, so its last reveal in a block says all of them. One slot can rise 65,535 times for little
+ * gas, and half of that would fill a frame: a block that fits into no frame stops every Entity of the chain.
+ */
+const keepLastReveals = (events: JEventIngress[]): JEventIngress[] => {
+  const last = new Map(events.filter(isReveal).map(event => [slotOfReveal(event), event]));
+  return events.filter(event => !isReveal(event) || last.get(slotOfReveal(event)) === event);
+};
+
 const resolveWatcher = (
   env: RuntimeReplica,
   options: JEventsRuntimeInputOptions,
@@ -143,7 +155,7 @@ const collectDeliveries = (
     }
     const { entityId, signerId } = deliveryIdentity(replicaKey, replica);
     if (!entityId || !signerId || blockNumber <= Number(replica.state.lastFinalizedJHeight || 0)) continue;
-    const relevant = events.filter(event => isEventRelevantToEntity(event, entityId, replica.state));
+    const relevant = events.filter(event => isEventRelevantToEntity(event, entityId));
     if (relevant.length > 0) {
       deliveries.push({ entityId, signerId, jurisdictionRef, events: relevant });
     }
@@ -159,7 +171,7 @@ export const isJEventRelevantToWatcher = (
   watcher: JReplica,
 ): boolean => [...env.state.eReplicas.values()].some(replica =>
   isEntityReplicaRelevantToWatcher(env, replica, watcher)
-    && isEventRelevantToEntity(event, replica.entityId, replica.state));
+    && isEventRelevantToEntity(event, replica.entityId));
 
 /** Finalized events may rebuild references, but must never resolve or redeliver. */
 export const isJEventDeliveredByWatcher = (env: RuntimeReplica, event: JEvent, watcher: JReplica): boolean =>
@@ -246,7 +258,7 @@ export const buildJEventObservationInput = (
   const watcher = resolveWatcher(env, options);
   for (const delivery of collectDeliveries(
     env,
-    enrichDisputeBatchNonces(rawEvents),
+    keepLastReveals(enrichDisputeBatchNonces(rawEvents)),
     options.blockNumber,
     watcher,
   )) {

@@ -34,7 +34,7 @@ import { ensureEntityCollectionCandidate } from '../../../state/persistent-colle
 import { addMessage } from '../../../frame-events';
 import { safeStringify } from '../../../../protocol/serialization';
 import { getTokenInfo } from '../../../../account/utils';
-import { assertCrossJurisdictionRouteTokensKnown } from './peer-route';
+import { assertCrossJurisdictionRouteTokensKnown, withoutRegistryEvidence } from './peer-route';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -542,9 +542,9 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   const incoming = entityTx.data.route;
   requireOpeningRoute(incoming);
   try {
-    route = withCanonicalCrossJurisdictionRouteHash(
+    route = withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(
       canonicalizeCrossJurisdictionRouteForKnownEntities(env, newState, entityTx.data.route),
-    );
+    ));
   } catch (error) {
     addMessage(newState, `❌ Cross-j register invalid route: ${error instanceof Error ? error.message : String(error)}`);
     return { newState, outputs: [] };

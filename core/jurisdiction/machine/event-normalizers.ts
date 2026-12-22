@@ -136,14 +136,11 @@ const normalizeBytes32Quartet = (value: unknown): [string, string, string, strin
 
 const hashLadderRevealRegistered = defineEventNormalizer('HashLadderRevealRegistered', data => {
   const decoded = decodeFields(data, {
-    entity: normalizeEntity,
-    counterpartyEntity: normalizeEntity,
     ladderHash: normalizeBytes32,
+    deadline: normalizeInt,
     fillRatio: normalizeInt,
     fullSecret: normalizeBytes32,
     reveals: normalizeBytes32Quartet,
-    targetRole: normalizeBoolean,
-    revealedAt: normalizeInt,
   });
   // Solidity emits uint16. Enforce that ABI boundary again before signed
   // J-range consensus: synthetic/provider-corrupt evidence must not install a
@@ -152,7 +149,7 @@ const hashLadderRevealRegistered = defineEventNormalizer('HashLadderRevealRegist
     !decoded
     || decoded.fillRatio <= 0
     || decoded.fillRatio > 0xffff
-    || decoded.revealedAt <= 0
+    || decoded.deadline <= 0
   ) return null;
   return decoded;
 });

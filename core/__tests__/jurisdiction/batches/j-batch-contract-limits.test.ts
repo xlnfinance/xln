@@ -64,36 +64,26 @@ describe('j-batch contract limits', () => {
     expect(J_BATCH_CONTRACT_LIMITS.maxDisputeFinalizations).toBe(1);
   });
 
-  test('rejects the 33rd hash-ladder item even when it starts a new bundle', () => {
+  test('the 33rd hash-ladder item waits in the draft for the next broadcast', () => {
     const state = initJBatch();
-    state.batch.hashLadderRegistrations.push(...Array.from(
-      { length: J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations },
-      (_, index) => ({
-        counterpartyEntity: secret(3_000 + index),
-        targetRole: false,
+    const limit = J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations;
+    for (let index = 0; index <= limit; index += 1) {
+      batchAddHashLadderRegistration(state, {
         fullHash: secret(1_000 + index),
         partialRoot: secret(2_000 + index),
+        deadline: 100,
         witness: {
           fillRatio: 1,
           fullSecret: secret(81),
-          reveals: [secret(82), secret(83), secret(84), secret(85)] as [string, string, string, string],
+          reveals: [secret(82), secret(83), secret(84), secret(85)],
         },
-      }),
-    ));
-    const before = cloneJBatch(state.batch);
-
-    expect(() => batchAddHashLadderRegistration(state, {
-      counterpartyEntity: secret(3_100),
-      fullHash: secret(86),
-      partialRoot: secret(87),
-      witness: {
-        fillRatio: 2,
-        fullSecret: secret(88),
-        reveals: [secret(88), secret(89), secret(90), secret(91)],
-      },
-      targetRole: true,
-    })).toThrow('J_BATCH_LIMIT_EXCEEDED: hashLadderRegistrations');
-    expect(state.batch).toEqual(before);
+      });
+    }
+    // Only a sealed batch meets the contract limit; the draft is a queue and never refuses a reveal.
+    expect(state.batch.hashLadderRegistrations).toHaveLength(limit + 1);
+    const { selected, draft } = nextBroadcast(state, 1_000)!;
+    expect(selected.hashLadderRegistrations).toHaveLength(limit);
+    expect(draft.hashLadderRegistrations.map(({ fullHash }) => fullHash)).toEqual([secret(1_000 + limit)]);
   });
 
   test('ABI decode returns plain cloneable canonical data', () => {
@@ -129,10 +119,9 @@ describe('j-batch contract limits', () => {
       cooperative: false,
     });
     batch.hashLadderRegistrations.push({
-      counterpartyEntity: secret(100),
-      targetRole: true,
       fullHash: secret(98),
       partialRoot: secret(99),
+      deadline: 1_700_000_000,
       witness: {
         fillRatio: 0x1234,
         fullSecret: secret(93),

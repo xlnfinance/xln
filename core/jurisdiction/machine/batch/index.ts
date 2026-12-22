@@ -862,115 +862,28 @@ export function batchAddRevealSecret(jBatchState: JBatchState, transformer: stri
   });
 }
 
+const hashLadderRegistrationKey = (registration: HashLadderRegistration): string =>
+  `${registration.fullHash}:${registration.partialRoot}:${registration.deadline}`.toLowerCase();
+
 /**
- * Queue a cross-j hash-ladder reveal registration (idempotent per ladder+ratio).
- *
- * The contract verifies the material against the ladder commitment and records
- * the ratio under the signing entity's key. Registration is the ONLY on-chain
- * settlement evidence a pull ever reads; dispute calldata carries no pull
- * binaries anymore.
+ * Queue a cross-j reveal for the registry, the only evidence a Pull reads on chain. One slot waits once, with its
+ * highest ratio, because that is all the registry keeps. The draft holds any number; each batch takes what fits.
  */
-export function batchAddHashLadderRegistration(
-  jBatchState: JBatchState,
-  registration: {
-    counterpartyEntity: string;
-    targetRole: boolean;
-    fullHash: string;
-    partialRoot: string;
-    witness: {
-      fillRatio: number;
-      fullSecret: string;
-      reveals: [string, string, string, string];
-    };
-  },
-): void {
+export function batchAddHashLadderRegistration(jBatchState: JBatchState, registration: HashLadderRegistration): void {
   assertBatchNotPending(jBatchState, 'hash-ladder reveal');
-  const ladderHash = hashLadderRegistrationKey(registration);
-  const changed = upsertHashLadderRegistration(jBatchState.batch.hashLadderRegistrations, registration, () => {
-    requireArrayRoom(
-      'hashLadderRegistrations',
-      jBatchState.batch.hashLadderRegistrations.length,
-      1,
-      J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations,
-    );
-  });
-  if (!changed) return;
+  const registrations = jBatchState.batch.hashLadderRegistrations;
+  const key = hashLadderRegistrationKey(registration);
+  const index = registrations.findIndex(existing => hashLadderRegistrationKey(existing) === key);
+  const existing = registrations[index];
+  if (existing && existing.witness.fillRatio >= registration.witness.fillRatio) return;
+  if (existing) registrations[index] = structuredClone(registration);
+  else registrations.push(structuredClone(registration));
   if (jBatchState.status === 'empty') jBatchState.status = 'accumulating';
   jBatchLog.debug('hash_ladder_reveal.added', {
-    counterpartyEntity: shortHash(registration.counterpartyEntity),
-    ladderHash: shortHash(ladderHash),
+    fullHash: shortHash(registration.fullHash),
+    deadline: registration.deadline,
     fillRatio: registration.witness.fillRatio,
-    targetRole: registration.targetRole,
   });
-}
-
-const hashLadderRegistrationKey = (
-  registration: Pick<HashLadderRegistration, 'counterpartyEntity' | 'fullHash' | 'partialRoot'>,
-): string =>
-  ethers
-    .keccak256(
-      ethers.solidityPacked(
-        ['bytes32', 'bytes32', 'bytes32'],
-        [registration.counterpartyEntity, registration.fullHash, registration.partialRoot],
-      ),
-    )
-    .toLowerCase();
-
-/**
- * Whether one Account-scoped registration can enter this mutable draft.
- * Replacing an existing Target slot consumes no new contract array capacity.
- */
-export const hasHashLadderRegistrationRoom = (batch: JBatch, registration: HashLadderRegistration): boolean => {
-  const slotExists = batch.hashLadderRegistrations.some(
-    existing =>
-      existing.targetRole === registration.targetRole &&
-      hashLadderRegistrationKey(existing) === hashLadderRegistrationKey(registration),
-  );
-  if (slotExists) return true;
-  return batch.hashLadderRegistrations.length < J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations;
-};
-
-/** One canonical dedupe/replacement policy for normal queueing and recovery merges. */
-function upsertHashLadderRegistration(
-  registrations: HashLadderRegistration[],
-  registration: HashLadderRegistration,
-  beforeAppend: () => void = () => undefined,
-): boolean {
-  const ladderHash = hashLadderRegistrationKey(registration);
-  const normalized = {
-    counterpartyEntity: registration.counterpartyEntity.toLowerCase(),
-    targetRole: registration.targetRole,
-    fullHash: registration.fullHash,
-    partialRoot: registration.partialRoot,
-    witness: {
-      fillRatio: registration.witness.fillRatio,
-      fullSecret: registration.witness.fullSecret,
-      reveals: [...registration.witness.reveals] as [string, string, string, string],
-    },
-  };
-  const existingIndex = registrations.findIndex(
-    existing =>
-      existing.targetRole === registration.targetRole &&
-      existing.counterpartyEntity.toLowerCase() === registration.counterpartyEntity.toLowerCase() &&
-      hashLadderRegistrationKey(existing) === ladderHash,
-  );
-  const existing = existingIndex >= 0 ? registrations[existingIndex] : undefined;
-  if (existing) {
-    const existingRatio = existing.witness.fillRatio;
-    if (existingRatio === registration.witness.fillRatio) return false;
-    if (!registration.targetRole || registration.witness.fillRatio < existingRatio) {
-      throw new Error(
-        `J_HASH_LADDER_REGISTRATION_CONFLICT:${ladderHash}:` +
-          `${registration.targetRole ? 'target' : 'source'}:` +
-          `${existingRatio}:${registration.witness.fillRatio}`,
-      );
-    }
-    registrations[existingIndex] = normalized;
-  } else {
-    beforeAppend();
-    registrations.push(normalized);
-  }
-  return true;
 }
 
 /** Lock the highest mutually signed counter-proof before the Account deadline. */

@@ -13,13 +13,6 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
     required: { orderId: 'string' },
     optional: { cancelRemainder: 'boolean', route: 'record' },
   },
-  crossJurisdictionSalvage: {
-    required: {
-      routeId: 'string', binary: 'string', fillRatio: 'integer',
-      sourceEntityId: 'string', sourceCounterpartyEntityId: 'string',
-    },
-    optional: { observedAt: 'integer' },
-  },
   crossJurisdictionForceSiblingDispute: {
     required: { routeId: 'string', observedCounterpartyEntityId: 'string' },
     optional: { observedAt: 'integer' },

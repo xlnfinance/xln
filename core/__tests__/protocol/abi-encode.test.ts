@@ -66,7 +66,6 @@ const randBatch = () => ({
     deadline: randUint(32) + 1n,
     fullHash: randHex(32),
     partialRoot: randHex(32),
-    targetRole: rand() < 0.5,
   })),
 });
 

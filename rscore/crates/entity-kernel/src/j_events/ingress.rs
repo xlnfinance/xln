@@ -172,7 +172,7 @@ pub(super) fn hex_word(value: &str, field: &'static str) -> Result<[u8; 32], Ent
 
 pub(super) fn set_object_field(
     value: &mut CanonicalValue,
-    name: &'static str,
+    name: &str,
     next: CanonicalValue,
 ) -> Result<(), EntityKernelError> {
     let CanonicalValue::Object(fields) = value else {
@@ -794,14 +794,11 @@ fn apply_hanko_batch_processed(
         return Ok(());
     }
     batch_state.sent_batch = None;
-    let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    let batch_state = state.j_batch_state.get_or_insert_with(Default::default);
     batch_state.status = if crate::local_control::has_queued_batch_work(batch_state) {
         JBatchStatus::Accumulating
     } else {
         JBatchStatus::Empty
     };
-    batch_state.auto_broadcast_draft |= flushed > 0;
     if batch_state.auto_broadcast_draft {
         queue_j_broadcast(state, routed_outputs)?;
     }
@@ -1314,7 +1311,12 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                     &evidence,
                 )?,
                 JurisdictionEvent::HashLadderRevealRegistered(value) => {
-                    disputes::apply_hash_ladder_reveal_registered(state, &mut context, value)?
+                    disputes::apply_hash_ladder_reveal_registered(
+                        state,
+                        &mut context,
+                        authority,
+                        value,
+                    )?
                 }
             }
             crate::j_batch::broadcast::append(
@@ -1355,7 +1357,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
 
 #[cfg(test)]
 mod tests {
-    use super::super::disputes::tests::{entity, ladder_route};
+    use super::super::disputes::tests::entity;
     use super::*;
     use xln_rscore_engine::{
         EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
@@ -1528,74 +1530,5 @@ mod tests {
         assert!(batch.sent_batch.unwrap().terminal_failure.is_some());
         assert!(outputs.is_empty());
         assert_eq!(events.len(), 1);
-    }
-
-    #[test]
-    fn hanko_batch_ack_cannot_requeue_standalone_target_registry_publication() {
-        let source_user = entity(0x11);
-        let source_hub = entity(0x22);
-        let target_hub = entity(0x33);
-        let target_user = entity(0x44);
-        let mut route = ladder_route(
-            &source_user,
-            &source_hub,
-            &target_hub,
-            &target_user,
-            [0x55; 32],
-            [0x66; 32],
-        );
-        set_object_field(
-            &mut route,
-            "pendingTargetRegistryReveal",
-            CanonicalValue::Object(vec![
-                ("fillRatio".into(), number(17, "TEST_RATIO").expect("ratio")),
-                (
-                    "fullSecret".into(),
-                    CanonicalValue::String(prefixed_hex(&[0x77; 32])),
-                ),
-                (
-                    "reveals".into(),
-                    CanonicalValue::Array(
-                        [[0x81; 32], [0x82; 32], [0x83; 32], [0x84; 32]]
-                            .iter()
-                            .map(|value| CanonicalValue::String(prefixed_hex(value)))
-                            .collect(),
-                    ),
-                ),
-            ]),
-        )
-        .expect("pending reveal");
-        let mut state = EntityStateSlice::empty(target_user.as_hex(), 77_000);
-        state.known_accounts.insert(target_hub.as_hex());
-        state.cross_jurisdiction_swaps = Some(
-            crate::EntityCanonicalCollection::from_entries([("route-1".into(), route)])
-                .expect("route collection"),
-        );
-        state.j_batch_state = Some(crate::JBatchState {
-            sent_batch: Some(sent_batch(3, [0x44; 32])),
-            status: JBatchStatus::Sent,
-            ..Default::default()
-        });
-        let event = HankoBatchProcessedEvent {
-            metadata: JEventMetadata {
-                block_number: Some(9),
-                ..Default::default()
-            },
-            entity_id: target_user.clone(),
-            batch_hash: [0x44; 32],
-            nonce: 3,
-        };
-        let mut outputs = Vec::new();
-        apply_hanko_batch_processed(&mut state, &event, &mut outputs, &mut Vec::new())
-            .expect("batch ack");
-        let batch = state.j_batch_state.as_ref().expect("batch");
-        assert!(batch.batch.hash_ladder_registrations.is_empty());
-        let route = state
-            .cross_jurisdiction_swaps
-            .as_ref()
-            .and_then(|routes| routes.get("route-1"))
-            .expect("route");
-        assert!(route.field("pendingTargetRegistryReveal").is_some());
-        assert!(outputs.is_empty());
     }
 }

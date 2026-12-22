@@ -5,18 +5,15 @@ import { normalizeJurisdictionEvent } from '../../../jurisdiction/machine/events
 const bytes32 = (byte: string): string => `0x${byte.repeat(64)}`;
 
 const revealData = {
-  entity: bytes32('1'),
-  counterpartyEntity: bytes32('2'),
   ladderHash: bytes32('3'),
+  deadline: 1_700_000_000,
   fillRatio: 0x1234,
   fullSecret: bytes32('4'),
   reveals: [bytes32('5'), bytes32('6'), bytes32('7'), bytes32('8')],
-  targetRole: true,
-  revealedAt: 1_700_000_000,
 } as const;
 
 describe('HashLadderRevealRegistered event normalization', () => {
-  test('preserves writer identity, role, commitment and L1 timestamp', () => {
+  test('preserves the slot, the ratio and the whole witness', () => {
     expect(normalizeJurisdictionEvent({
       type: 'HashLadderRevealRegistered',
       data: revealData,
@@ -27,8 +24,8 @@ describe('HashLadderRevealRegistered event normalization', () => {
   });
 
   test('fails closed if any settlement-security field is absent', () => {
-    // None of these fields is display-only. Omitting one could rebind a ladder,
-    // select the other signed role, or bypass its window.
+    // None of these fields is display-only. Omitting one could rebind a ladder
+    // or credit the other leg, which has the same ladder and another deadline.
     for (const field of Object.keys(revealData)) {
       const malformed = { ...revealData } as Record<string, unknown>;
       delete malformed[field];
@@ -39,11 +36,13 @@ describe('HashLadderRevealRegistered event normalization', () => {
     }
   });
 
-  test('does not coerce a numeric role into a boolean role', () => {
-    expect(normalizeJurisdictionEvent({
-      type: 'HashLadderRevealRegistered',
-      data: { ...revealData, targetRole: 1 },
-    })).toBeNull();
+  test('rejects a deadline no signed Pull can have', () => {
+    for (const deadline of [0, -1, 1.5, 2n ** 256n - 1n]) {
+      expect(normalizeJurisdictionEvent({
+        type: 'HashLadderRevealRegistered',
+        data: { ...revealData, deadline },
+      })).toBeNull();
+    }
   });
 
   test('rejects ratios outside the contract uint16 domain', () => {

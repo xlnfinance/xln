@@ -23,9 +23,8 @@ mod prepared_lifecycle;
 #[path = "prepared/prepared_wire.rs"]
 pub(crate) mod prepared_wire;
 pub(crate) mod provider_lifecycle;
+pub(crate) mod reveal_carrier;
 mod submission;
-#[path = "prepared/target_reveal.rs"]
-pub(crate) mod target_reveal;
 mod transaction;
 mod tron;
 
@@ -45,7 +44,7 @@ pub(crate) use financial_replacement::decode_replacement;
 pub use financial_replacement::{JPreparedReplacement, apply_j_prepared_replacement};
 pub(crate) use governance_lifecycle::decode_governance_result;
 pub use governance_lifecycle::{
-    DurableGovernanceAttempt, GovernanceResultData, GovernanceResultOutcome, PublicationPayload,
+    DurableGovernanceAttempt, GovernanceResultData, GovernanceResultOutcome,
     apply_governance_result, decode_pending_governance_attempts, encode_governance_result,
     prepare_governance_attempt, register_governance_attempt,
 };
@@ -79,7 +78,7 @@ pub use xln_rscore_entity_kernel::j_batch::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DurableJAttempt {
-    Batch(DurableJSubmitAttempt),
+    Batch(Box<DurableJSubmitAttempt>),
     EntityRegistry(DurableEntityRegistryActionAttempt),
     /// Exact TS maintenance lane: `mint` is a dev-chain administrative call,
     /// not a financial submit attempt and therefore has no retry FSM row.
@@ -90,7 +89,7 @@ pub enum DurableJAttempt {
 
 impl From<DurableJSubmitAttempt> for DurableJAttempt {
     fn from(value: DurableJSubmitAttempt) -> Self {
-        Self::Batch(value)
+        Self::Batch(Box::new(value))
     }
 }
 

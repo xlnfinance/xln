@@ -133,11 +133,6 @@ for (const [path, markers] of [
   ['core/entity/tx/handlers/cross-j/book-order.ts', [
     'applyCrossJurisdictionFillProgress',
   ]],
-  ['core/entity/tx/handlers/cross-j/salvage.ts', [
-    'verifyHashLadderBinary',
-    'verifiedFillRatio !== claimedFillRatio',
-    'Off-chain fill progress is informational only',
-  ]],
 ] as const) {
   const text = readText(path);
   for (const marker of markers) assertIncludes(text, marker, path);

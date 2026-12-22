@@ -26,34 +26,25 @@ export interface HashLadderRegistryInterface extends Interface {
 
 export namespace HashLadderRevealRegisteredEvent {
   export type InputTuple = [
-    entity: BytesLike,
-    counterpartyEntity: BytesLike,
     ladderHash: BytesLike,
+    deadline: BigNumberish,
     fillRatio: BigNumberish,
     fullSecret: BytesLike,
-    reveals: [BytesLike, BytesLike, BytesLike, BytesLike],
-    targetRole: boolean,
-    revealedAt: BigNumberish
+    reveals: [BytesLike, BytesLike, BytesLike, BytesLike]
   ];
   export type OutputTuple = [
-    entity: string,
-    counterpartyEntity: string,
     ladderHash: string,
+    deadline: bigint,
     fillRatio: bigint,
     fullSecret: string,
-    reveals: [string, string, string, string],
-    targetRole: boolean,
-    revealedAt: bigint
+    reveals: [string, string, string, string]
   ];
   export interface OutputObject {
-    entity: string;
-    counterpartyEntity: string;
     ladderHash: string;
+    deadline: bigint;
     fillRatio: bigint;
     fullSecret: string;
     reveals: [string, string, string, string];
-    targetRole: boolean;
-    revealedAt: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -117,7 +108,7 @@ export interface HashLadderRegistry extends BaseContract {
   >;
 
   filters: {
-    "HashLadderRevealRegistered(bytes32,bytes32,bytes32,uint16,bytes32,bytes32[4],bool,uint256)": TypedContractEvent<
+    "HashLadderRevealRegistered(bytes32,uint256,uint16,bytes32,bytes32[4])": TypedContractEvent<
       HashLadderRevealRegisteredEvent.InputTuple,
       HashLadderRevealRegisteredEvent.OutputTuple,
       HashLadderRevealRegisteredEvent.OutputObject

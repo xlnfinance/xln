@@ -23,7 +23,6 @@ const CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES = new Set<string>([
   'requestCrossJurisdictionClear',
   'materializeCrossJurisdictionClear',
   'crossPullClose',
-  'crossJurisdictionSalvage',
   'crossJurisdictionForceSiblingDispute',
   'orderbookSweepCrossJurisdiction',
   'admitCrossJurisdictionBookOrder',

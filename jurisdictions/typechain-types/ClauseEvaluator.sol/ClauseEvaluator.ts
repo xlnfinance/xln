@@ -88,7 +88,6 @@ export declare namespace ClauseEvaluator {
     deadline: BigNumberish;
     fullHash: BytesLike;
     partialRoot: BytesLike;
-    targetRole: boolean;
   };
 
   export type PullStructOutput = [
@@ -97,8 +96,7 @@ export declare namespace ClauseEvaluator {
     claimedRatio: bigint,
     deadline: bigint,
     fullHash: string,
-    partialRoot: string,
-    targetRole: boolean
+    partialRoot: string
   ] & {
     deltaIndex: bigint;
     amount: SignedAmountStructOutput;
@@ -106,7 +104,6 @@ export declare namespace ClauseEvaluator {
     deadline: bigint;
     fullHash: string;
     partialRoot: string;
-    targetRole: boolean;
   };
 
   export type TermLoanStruct = {
@@ -282,8 +279,8 @@ export interface ClauseEvaluator extends BaseContract {
       rightArguments: BytesLike,
       leftArgumentsTimestamp: BigNumberish,
       rightArgumentsTimestamp: BigNumberish,
-      leftEntity: BytesLike,
-      rightEntity: BytesLike,
+      arg7: BytesLike,
+      arg8: BytesLike,
       disputeStartTimestamp: BigNumberish,
       disputeTimeout: BigNumberish,
       leftResponseSeconds: BigNumberish,
@@ -332,8 +329,8 @@ export interface ClauseEvaluator extends BaseContract {
       rightArguments: BytesLike,
       leftArgumentsTimestamp: BigNumberish,
       rightArgumentsTimestamp: BigNumberish,
-      leftEntity: BytesLike,
-      rightEntity: BytesLike,
+      arg7: BytesLike,
+      arg8: BytesLike,
       disputeStartTimestamp: BigNumberish,
       disputeTimeout: BigNumberish,
       leftResponseSeconds: BigNumberish,

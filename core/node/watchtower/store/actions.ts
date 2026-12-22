@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 import {
-  commitWatchtowerQuota,
+  BOARD_EXPIRY_PREFIX,
   deleteExpiredLookups,
   ensureWatchtowerStoreOpen,
   invalidateWatchtowerStats,
   META_STATS_KEY,
   normalizeLookupKey,
+  putWithinWatchtowerQuota,
   readMetaStats,
-  reserveWatchtowerQuota,
+  REVEAL_PORT_PREFIX,
   runSerializedAppointmentWrite,
   STATS_CACHE_TTL_MS,
 } from './db';
@@ -18,6 +19,7 @@ import {
   decodeStoredLookupDoc,
   decodeWatchtowerStoredValue,
 } from './decode';
+import { expiredRevealPortKeys } from './reveal-ports';
 import type {
   StoredBoardExpiryStartRecord,
   StoredTowerActionReceipt,
@@ -26,7 +28,6 @@ import type {
   WatchtowerStoreStats,
 } from './types';
 
-const BOARD_EXPIRY_PREFIX = 'board_expiry:';
 const boardExpiryKey = (lookupKey: string): string => `${BOARD_EXPIRY_PREFIX}${normalizeLookupKey(lookupKey)}`;
 
 const complaintKey = (context: WatchtowerStoreContext): string => `complaint:${context.now()}:${randomUUID()}`;
@@ -169,12 +170,7 @@ export const upsertBoardExpiryStart = async (
       retiredBoardHash: record.retiredBoardHash.trim().toLowerCase(),
       updatedAt: context.now(),
     };
-    const serialized = serializeTaggedJson(stored);
-    const storedBytes = Buffer.byteLength(serialized, 'utf8');
-    await reserveWatchtowerQuota(context, dbKey, storedBytes);
-    await context.db.put(dbKey, serialized, { sync: true });
-    await commitWatchtowerQuota(context, dbKey, storedBytes);
-    invalidateWatchtowerStats(context);
+    await putWithinWatchtowerQuota(context, dbKey, serializeTaggedJson(stored));
     return stored;
   });
 
@@ -260,11 +256,15 @@ export const pruneExpired = async (context: WatchtowerStoreContext): Promise<{ d
   const cutoff = now - context.receiptTtlMs;
   const deletedLookups = await deleteExpiredLookups(context, now);
   return runSerializedAppointmentWrite(context, async () => {
-    const keysToDelete = await collectExpiredKeys(context, cutoff);
+    const keysToDelete = [
+      ...await collectExpiredKeys(context, cutoff),
+      ...await expiredRevealPortKeys(context, Math.floor(now / 1_000)),
+    ];
     if (keysToDelete.length === 0) return { deleted: deletedLookups };
     const metaStats = await readMetaStats(context);
     const deletedActionReceipts = keysToDelete.filter(key => key.startsWith('action:')).length;
-    const deletedBoardExpiry = keysToDelete.some(key => key.startsWith(BOARD_EXPIRY_PREFIX));
+    const deletedCountedRecord = keysToDelete.some(key =>
+      key.startsWith(BOARD_EXPIRY_PREFIX) || key.startsWith(REVEAL_PORT_PREFIX));
     await context.db.batch([
       ...keysToDelete.map(key => ({ type: 'del' as const, key })),
       {
@@ -275,7 +275,9 @@ export const pruneExpired = async (context: WatchtowerStoreContext): Promise<{ d
         } satisfies StoredTowerMetaStats),
       },
     ]);
-    if (deletedBoardExpiry) context.lookupUsage = null;
+    if (deletedCountedRecord) context.lookupUsage = null;
+    const ports = await context.revealPorts;
+    for (const key of keysToDelete) ports?.delete(key);
     invalidateWatchtowerStats(context);
     return { deleted: deletedLookups + keysToDelete.length };
   });

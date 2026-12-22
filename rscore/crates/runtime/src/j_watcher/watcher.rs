@@ -2,7 +2,7 @@ use super::dispute_reference::DisputeReferences;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::abi::{
-    ContractEventKind, address_word, bigint, bool_word, decode_account_settled, decode_dispute_log,
+    ContractEventKind, address_word, bigint, decode_account_settled, decode_dispute_log,
     decode_dispute_started, decode_static_words, entity_word_value, event_kind, hex, into_event,
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
@@ -379,6 +379,7 @@ pub(super) fn build_block_batch_with_references(
                 .ok_or(JWatcherError::Cursor)?;
         }
     }
+    keep_last_reveals(&mut events);
     if events.is_empty() {
         return Ok(None);
     }
@@ -391,6 +392,22 @@ pub(super) fn build_block_batch_with_references(
     )
     .map(Some)
     .map_err(|error| JWatcherError::Account(error.to_string()))
+}
+
+/// A registry slot only rises, so its last reveal in a block says all of them. One slot can rise
+/// 65,535 times for little gas, and half of that would fill a frame: a block that fits into no
+/// frame stops every Entity of the chain. TS: `keepLastReveals`.
+fn keep_last_reveals(events: &mut Vec<JurisdictionEvent>) {
+    let mut seen = BTreeSet::new();
+    let mut last = |event: &JurisdictionEvent| match event {
+        JurisdictionEvent::HashLadderRevealRegistered(reveal) => {
+            seen.insert((reveal.ladder_hash, reveal.deadline))
+        }
+        _ => true,
+    };
+    events.reverse();
+    events.retain(&mut last);
+    events.reverse();
 }
 
 /// The audience of every dispute event: its sender and its counterentity, as
@@ -572,38 +589,20 @@ fn collect_single_event(
             })
         }
         ContractEventKind::HashLadderRevealRegistered => {
-            let words = decode_static_words(log, 2, 9)?;
-            let writer = entity_word_value(&words.topics[0], "ladderWriter")?;
-            let counterparty = entity_word_value(&words.topics[1], "ladderCounterparty")?;
-            let fill_ratio = u16::try_from(safe_uint(&words.data[1], "fillRatio")?)
-                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?;
-            let target_role = bool_word(&words.data[7], "targetRole")?;
-            let revealed_at = safe_uint(&words.data[8], "revealedAt")?;
-            if fill_ratio == 0 || revealed_at == 0 {
-                return Err(JWatcherError::EventAbi("hashLadderDomain"));
-            }
-            let relevant = writer == config.entity_id
-                || config
-                    .hash_ladders
-                    .contains(&super::types::WatchedHashLadder {
-                        writer: writer.clone(),
-                        counterparty: counterparty.clone(),
-                        ladder_hash: words.data[0],
-                        target_role,
-                    });
-            if !relevant {
+            let words = decode_static_words(log, 2, 6)?;
+            // Anyone may write a reveal, and the event names nobody: every Entity reads it. No Pull
+            // has a deadline beyond a safe integer.
+            let Ok(deadline) = safe_uint(&words.topics[1], "deadline") else {
                 return Ok(());
-            }
+            };
+            let witness = words.hash_ladder_witness()?;
             JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
                 metadata,
-                entity: writer.as_hex(),
-                counterparty_entity: counterparty.as_hex(),
-                ladder_hash: words.data[0],
-                fill_ratio,
-                full_secret: words.data[2],
-                reveals: [words.data[3], words.data[4], words.data[5], words.data[6]],
-                target_role,
-                revealed_at,
+                ladder_hash: words.topics[0],
+                deadline,
+                fill_ratio: witness.fill_ratio,
+                full_secret: witness.full_secret,
+                reveals: witness.reveals,
             })
         }
         ContractEventKind::DebtCreated => {

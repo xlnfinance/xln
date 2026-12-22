@@ -5,11 +5,11 @@ use xln_rscore_engine::{
 };
 
 use super::*;
+use crate::LocalEntityOutput;
 use crate::local_financial::dispute_fixtures::{
     TRANSFORMER, clause, draft, known_payment, messages, signed_amount,
 };
 use crate::local_financial::test_fixtures::dispute_view as base_view;
-use crate::{EntityTxKind, LocalEntityOutput, LocalEntityOutputTx};
 
 pub(in crate::j_events) fn entity(byte: u8) -> EntityId {
     EntityId::parse(&prefixed_hex(&[byte; 32])).expect("entity")
@@ -220,194 +220,206 @@ fn start_proof(hash: [u8; 32]) -> crate::j_batch::InitialDisputeProof {
     }
 }
 
-pub(in crate::j_events) fn ladder_route(
-    source_user: &EntityId,
-    source_hub: &EntityId,
-    target_hub: &EntityId,
-    target_user: &EntityId,
-    full_hash: [u8; 32],
-    partial_root: [u8; 32],
+const LADDER_SECRET: [u8; 32] = [0x55; 32];
+const LADDER_ROOT: [u8; 32] = [0x66; 32];
+const SOURCE_CHAIN: u64 = 31_337;
+const TARGET_CHAIN: u64 = 31_338;
+
+/// One ladder that pays two Accounts: the Source user's on one chain, the Target Hub's on another.
+fn ladder_route(
+    order_id: &str,
+    source: [&EntityId; 2],
+    target: [&EntityId; 2],
+    source_deadline: u64,
 ) -> CanonicalValue {
-    let pull = |id: &str| {
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let full_hash: [u8; 32] = Keccak256::digest(LADDER_SECRET).into();
+    let pull = |deadline: u64| {
         CanonicalValue::Object(vec![
-            ("pullId".into(), CanonicalValue::String(id.into())),
-            (
-                "fullHash".into(),
-                CanonicalValue::String(prefixed_hex(&full_hash)),
-            ),
-            (
-                "partialRoot".into(),
-                CanonicalValue::String(prefixed_hex(&partial_root)),
-            ),
+            ("pullId".into(), text(&format!("{order_id}:{deadline}"))),
+            ("signedAmount".into(), CanonicalValue::BigInt(100.into())),
+            ("deadline".into(), number(deadline, "DEADLINE").unwrap()),
+            ("fullHash".into(), text(&prefixed_hex(&full_hash))),
+            ("partialRoot".into(), text(&prefixed_hex(&LADDER_ROOT))),
+        ])
+    };
+    let leg = |chain: u64, [entity, counterparty]: [&EntityId; 2]| {
+        let stack = format!("stack:{chain}:{}", prefixed_hex(&[0xa1; 20]));
+        CanonicalValue::Object(vec![
+            ("jurisdiction".into(), text(&stack)),
+            ("entityId".into(), text(&entity.as_hex())),
+            ("counterpartyEntityId".into(), text(&counterparty.as_hex())),
         ])
     };
     CanonicalValue::Object(vec![
-        ("orderId".into(), CanonicalValue::String("route-1".into())),
-        ("status".into(), CanonicalValue::String("resting".into())),
-        (
-            "sourceSignerId".into(),
-            CanonicalValue::String("source-user-signer".into()),
-        ),
-        (
-            "sourceHubSignerId".into(),
-            CanonicalValue::String("source-hub-signer".into()),
-        ),
-        (
-            "targetHubSignerId".into(),
-            CanonicalValue::String("target-hub-signer".into()),
-        ),
-        (
-            "targetSignerId".into(),
-            CanonicalValue::String("target-user-signer".into()),
-        ),
-        (
-            "source".into(),
-            CanonicalValue::Object(vec![
-                (
-                    "entityId".into(),
-                    CanonicalValue::String(source_user.as_hex()),
-                ),
-                (
-                    "counterpartyEntityId".into(),
-                    CanonicalValue::String(source_hub.as_hex()),
-                ),
-            ]),
-        ),
-        (
-            "target".into(),
-            CanonicalValue::Object(vec![
-                (
-                    "entityId".into(),
-                    CanonicalValue::String(target_hub.as_hex()),
-                ),
-                (
-                    "counterpartyEntityId".into(),
-                    CanonicalValue::String(target_user.as_hex()),
-                ),
-            ]),
-        ),
-        ("sourcePull".into(), pull("source-pull")),
-        ("targetPull".into(), pull("target-pull")),
+        ("orderId".into(), text(order_id)),
+        ("status".into(), text("resting")),
+        ("sourceSignerId".into(), text("source-user-signer")),
+        ("sourceHubSignerId".into(), text("source-hub-signer")),
+        ("targetHubSignerId".into(), text("target-hub-signer")),
+        ("targetSignerId".into(), text("target-user-signer")),
+        ("source".into(), leg(SOURCE_CHAIN, source)),
+        ("target".into(), leg(TARGET_CHAIN, target)),
+        ("sourcePull".into(), pull(source_deadline)),
+        ("targetPull".into(), pull(source_deadline + 3_600)),
     ])
 }
 
-fn ladder_event(
-    source_user: &EntityId,
-    source_hub: &EntityId,
-    full_secret: [u8; 32],
-    full_hash: [u8; 32],
-    partial_root: [u8; 32],
-) -> xln_rscore_engine::HashLadderRevealRegisteredEvent {
-    let mut commitment = [0_u8; 64];
-    commitment[..32].copy_from_slice(&full_hash);
-    commitment[32..].copy_from_slice(&partial_root);
-    xln_rscore_engine::HashLadderRevealRegisteredEvent {
-        metadata: JEventMetadata {
-            block_number: Some(9),
-            ..Default::default()
-        },
-        entity: source_hub.as_hex(),
-        counterparty_entity: source_user.as_hex(),
-        ladder_hash: Keccak256::digest(commitment).into(),
-        fill_ratio: u16::MAX,
-        full_secret,
+fn store_routes(range: &mut Range, routes: impl IntoIterator<Item = CanonicalValue>) {
+    let rows = routes.into_iter().map(|route| {
+        let order_id = route.text_field("orderId").expect("order").to_string();
+        (order_id, route)
+    });
+    let routes = crate::EntityCanonicalCollection::from_entries(rows).expect("routes");
+    range.state.cross_jurisdiction_swaps = Some(routes);
+}
+
+fn stored_route<'range>(range: &'range Range, order_id: &str) -> &'range CanonicalValue {
+    let routes = range.state.cross_jurisdiction_swaps.as_ref();
+    routes
+        .and_then(|routes| routes.get(order_id))
+        .expect("route")
+}
+
+fn board_on(chain_id: u64) -> crate::EntityFrameAuthority {
+    let mut authority = crate::j_batch::recovery::tests::authority();
+    let jurisdiction = authority.config.jurisdiction.as_mut().expect("chain");
+    set_object_field(
+        jurisdiction,
+        "chainId",
+        number(chain_id, "CHAIN").expect("chain id"),
+    )
+    .expect("chain");
+    authority
+}
+
+/// The registry of one chain answers with a reveal of that ladder. It never says who wrote it.
+fn observe_reveal(range: &mut Range, chain_id: u64, deadline: u64, fill_ratio: u16) {
+    let full_hash = Keccak256::digest(LADDER_SECRET).into();
+    let event = HashLadderRevealRegisteredEvent {
+        metadata: metadata(9),
+        ladder_hash: crate::j_batch::ladder_hash(&full_hash, &LADDER_ROOT),
+        deadline,
+        fill_ratio,
+        full_secret: LADDER_SECRET,
         reveals: [[0; 32]; 4],
-        target_role: false,
-        revealed_at: 100,
+    };
+    let board = board_on(chain_id);
+    range
+        .apply(|state, context| {
+            apply_hash_ladder_reveal_registered(state, context, Some(&board), &event)
+        })
+        .expect("registry event");
+}
+
+/// TS `recordTargetRecoveryResult`: strangers may write the slot in any order, a dispute that waits
+/// for it settles by the highest.
+#[test]
+fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
+    let (user, hub) = (entity(0x11), entity(0x22));
+    let elsewhere = [&entity(0x33), &entity(0x44)];
+    for (required, results) in [
+        ("route-1:3700", [Some("4096"), Some("4096"), Some("65535")]),
+        ("another-pull", [None; 3]),
+    ] {
+        let mut range = Range::new(1_000);
+        store_routes(
+            &mut range,
+            [ladder_route("route-1", elsewhere, [&hub, &user], 100)],
+        );
+        let recovery = CanonicalValue::Object(vec![
+            (
+                "requiredPullIds".into(),
+                CanonicalValue::Array(vec![CanonicalValue::String(required.into())]),
+            ),
+            ("resultsByPullId".into(), CanonicalValue::Object(Vec::new())),
+        ]);
+        range.view().active_dispute = Some(CanonicalValue::Object(vec![(
+            "crossJurisdictionRecovery".into(),
+            recovery,
+        )]));
+        for ((fill_ratio, raised), result) in [(0x1000, true), (0x0fff, false), (u16::MAX, true)]
+            .into_iter()
+            .zip(results)
+        {
+            observe_reveal(&mut range, TARGET_CHAIN, 3_700, fill_ratio);
+            let changed = usize::from(raised && result.is_some());
+            assert_eq!(range.mutations.len(), changed);
+            assert!(range.outputs.is_empty() && range.events.is_empty());
+            let recorded = range.views[&peer()]
+                .active_dispute
+                .as_ref()
+                .and_then(|active| active.field("crossJurisdictionRecovery"))
+                .and_then(|recovery| recovery.field("resultsByPullId"))
+                .and_then(|results| results.text_field("route-1:3700"));
+            assert_eq!(recorded, result);
+        }
+        let ratio = stored_route(&range, "route-1").u64_field("targetRegistryFillRatio");
+        assert_eq!(ratio, Some(65_535));
     }
 }
 
-/// A route whose source is OWNER's Account with the source user.
-fn routed_range(local: &EntityId, peer: &EntityId) -> (Range, HashLadderRevealRegisteredEvent) {
-    let (source_user, source_hub) = (entity(0x11), entity(0x22));
-    let full_secret = [0x55; 32];
-    let full_hash: [u8; 32] = Keccak256::digest(full_secret).into();
-    let partial_root = [0x66; 32];
-    let route = ladder_route(
-        &source_user,
-        &source_hub,
-        &entity(0x33),
-        &entity(0x44),
-        full_hash,
-        partial_root,
-    );
+/// TS `external finality removes only the Source reveals of that Account and preserves the others`.
+#[test]
+fn finality_retires_only_the_source_reveals_of_that_account() {
+    use crate::j_batch::{HashLadderRegistration, HashLadderWitness};
+
+    let (hub, user) = (entity(0x11), entity(0x22));
+    let elsewhere = [&entity(0x65), &entity(0x66)];
+    let body = engine_body(7, Vec::new());
     let mut range = Range::new(1_000);
-    range.state = EntityStateSlice::empty(local.as_hex(), 1_000);
-    range.state.cross_jurisdiction_swaps = Some(
-        crate::EntityCanonicalCollection::from_entries([("route-1".into(), route)])
-            .expect("route collection"),
+    store_routes(
+        &mut range,
+        [
+            ladder_route("closed", [&user, &hub], elsewhere, 100),
+            ladder_route("other-user", [&entity(0x63), &hub], elsewhere, 200),
+        ],
     );
-    let view = range.view().clone();
-    range.views = BTreeMap::from([(peer.as_hex(), view)]);
-    let event = ladder_event(
-        &source_user,
-        &source_hub,
-        full_secret,
-        full_hash,
-        partial_root,
-    );
-    (range, event)
-}
-
-#[test]
-fn hash_ladder_event_updates_registry_and_dispute_recovery() {
-    let source_user = entity(0x11);
-    let (mut range, event) = routed_range(&entity(0x22), &source_user);
-    let recovery = CanonicalValue::Object(vec![
-        (
-            "requiredPullIds".into(),
-            CanonicalValue::Array(vec![CanonicalValue::String("source-pull".into())]),
-        ),
-        ("resultsByPullId".into(), CanonicalValue::Object(Vec::new())),
-    ]);
-    let active = CanonicalValue::Object(vec![("crossJurisdictionRecovery".into(), recovery)]);
     range
-        .views
-        .get_mut(&source_user.as_hex())
-        .unwrap()
-        .active_dispute = Some(active);
+        .started(&started(peer(), 3, false, &body))
+        .expect("started");
+    // This Account's reveal, the same ladder for another deadline, another user's, and one no route
+    // here knows.
+    let registrations = [100, 3_700, 200, 300].map(|deadline| HashLadderRegistration {
+        full_hash: Keccak256::digest(LADDER_SECRET).into(),
+        partial_root: LADDER_ROOT,
+        deadline,
+        witness: HashLadderWitness {
+            fill_ratio: u16::MAX,
+            full_secret: LADDER_SECRET,
+            reveals: [[0; 32]; 4],
+        },
+    });
+    range.state.j_batch_state = Some(JBatchState {
+        batch: JBatch {
+            hash_ladder_registrations: registrations.to_vec(),
+            ..close_for([0x22; 32], 3, false)
+        },
+        ..Default::default()
+    });
+    let event = DisputeFinalizedEvent {
+        sender: peer(),
+        counterentity: owner(),
+        ..finalized(&body)
+    };
+    let board = board_on(SOURCE_CHAIN);
     range
-        .apply(|state, context| apply_hash_ladder_reveal_registered(state, context, &event))
-        .expect("registry event");
-
-    let routes = range.state.cross_jurisdiction_swaps.as_ref().unwrap();
-    let stored = routes.get("route-1").expect("updated route");
+        .apply(|state, context| {
+            let evidence = [evidence_of(&event)];
+            apply_dispute_finalized(state, context, Some(&board), &event, &evidence)
+        })
+        .expect("finality");
+    let batch = range.batch();
+    assert!(batch.dispute_finalizations.is_empty());
+    let kept = batch.hash_ladder_registrations.iter();
     assert_eq!(
-        stored
-            .field("sourceRegistryRecord")
-            .and_then(|record| record.u64_field("fillRatio")),
-        Some(65_535)
+        kept.map(|item| item.deadline).collect::<Vec<_>>(),
+        [3_700, 200, 300]
     );
-    assert_eq!(
-        stored
-            .field("sourceRegistryRecord")
-            .and_then(|record| record.u64_field("revealedAt")),
-        Some(100)
-    );
-    let results = range.views[&source_user.as_hex()]
-        .active_dispute
-        .as_ref()
-        .and_then(|active| active.field("crossJurisdictionRecovery"))
-        .and_then(|recovery| recovery.field("resultsByPullId"))
-        .and_then(|results| results.text_field("source-pull"));
-    assert_eq!(results, Some("65535"));
-    assert_eq!(range.mutations.len(), 1);
-    assert!(range.outputs.is_empty());
-}
-
-#[test]
-fn source_user_ports_one_verified_salvage_to_target_lane() {
-    let (mut range, event) = routed_range(&entity(0x11), &entity(0x22));
-    range
-        .apply(|state, context| apply_hash_ladder_reveal_registered(state, context, &event))
-        .expect("port reveal");
-    assert!(matches!(
-        range.outputs.as_slice(),
-        [LocalEntityOutput { entity_id, entity_txs, .. }]
-            if entity_id == &entity(0x44).as_hex()
-                && matches!(entity_txs.as_slice(), [LocalEntityOutputTx::Projected(tx)]
-                    if tx.kind == EntityTxKind::CrossJurisdictionSalvage)
-    ));
+    // The final body has no clause at all: a valid proof older than the route pays it nothing.
+    let status = |order_id| stored_route(&range, order_id).text_field("status");
+    assert_eq!(status("closed"), Some("cancelled"));
+    assert_eq!(status("other-user"), Some("resting"));
 }
 
 #[test]
@@ -691,10 +703,9 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
 
     let full_secret = [0x77; 32];
     let reveal = HashLadderRegistration {
-        counterparty_entity: [0x22; 32],
-        target_role: false,
         full_hash: Keccak256::digest(full_secret).into(),
         partial_root: [0x66; 32],
+        deadline: 160,
         witness: HashLadderWitness {
             fill_ratio: u16::MAX,
             full_secret,
@@ -705,10 +716,9 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
         Token::Uint(U256::zero()),
         signed_amount(100),
         Token::Uint(U256::from(17_u8)),
-        Token::Uint(U256::from(160_u64)),
+        Token::Uint(U256::from(reveal.deadline)),
         Token::FixedBytes(reveal.full_hash.to_vec()),
         Token::FixedBytes(reveal.partial_root.to_vec()),
-        Token::Bool(false),
     ]);
     let older = engine_body(7, Vec::new());
     let newer = engine_body(7, vec![clause(Vec::new(), vec![pull])]);

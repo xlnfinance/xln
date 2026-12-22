@@ -49,6 +49,8 @@ Out of scope unless a scoped issue depends on it:
 - Jurisdiction identity is stack identity (`chainId` plus depository address), never a text alias.
 - Same-J swaps settle exact integer token amounts. A rounded uint16 ratio cannot
   prove a full execution. Cross-J pulls use the verified hash-ladder reveal.
+- Anyone may write to the hash-ladder registry. A slot only rises and closes at
+  its deadline, so a stranger can neither lower a payout nor halt a Runtime.
 - Cross-j routes are written by the route lifecycle only; direct account tx helpers cannot bypass filled-route clearing rules.
 - Direct same-chain and direct cross-j swaps are the executable swap surface.
   Multihop is a manual route recommendation only unless a future executable

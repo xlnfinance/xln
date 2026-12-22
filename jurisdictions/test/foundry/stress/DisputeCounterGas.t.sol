@@ -84,17 +84,7 @@ contract DisputeCounterGasTest is DisputeGasFixture {
             )
         );
         // Publish Pull witnesses before the last-resort tower window.
-        if (pulls > 0) {
-            Batch memory reveal = XlnHanko.emptyBatch();
-            reveal.hashLadderRegistrations = new HashLadderRegistration[](pulls);
-            uint256 beneficiary = entity[0] < entity[1] ? 0 : 1;
-            for (uint256 i; i < pulls; i++) {
-                (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) = _ladder(i);
-                reveal.hashLadderRegistrations[i] =
-                    HashLadderRegistration(entity[1 - beneficiary], false, fullHash, root, witness);
-            }
-            console.log("reveal total conservative gas", _submitBudget(beneficiary, reveal));
-        }
+        _revealPulls(pulls);
         if (watchtower) {
             vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS - 10);
             FinalDisputeProof memory params = FinalDisputeProof(entity[0], 1, COUNTER_NONCE,

@@ -39,6 +39,8 @@ import { asTokenId } from "@xln/core/protocol/units";
   import { normalizeEntityId } from '../../../utils/identity/entityReplica';
   import {
     getManualRecoveryTowers,
+    inferRecoveryMode,
+    recoverySettingsKey,
     isOfficialRecoveryTower,
     normalizeRecoveryDraft,
     normalizeRecoveryUrl,
@@ -192,7 +194,7 @@ import { asTokenId } from "@xln/core/protocol/units";
 
   $: avatar = entityAvatar($xlnFunctions, entityId);
   $: recoveryOfficialUrl = resolveOfficialRecoveryTowerUrl();
-  $: recoveryRuntimeSyncKey = `${$activeRuntime?.id || 'none'}:${JSON.stringify($activeRuntime?.recovery?.towers || [])}:${$activeRuntime?.recovery?.useDefaultTowers === true}`;
+  $: recoveryRuntimeSyncKey = recoverySettingsKey($activeRuntime);
   $: {
     const runtimeId = String($activeRuntime?.id || '').trim().toLowerCase();
     if (recoveryDiscoveryLoadedFor !== runtimeId) {
@@ -236,26 +238,11 @@ import { asTokenId } from "@xln/core/protocol/units";
     return `${text.slice(0, 10)}...${text.slice(-6)}`;
   };
 
-  function inferRecoveryMode(): RecoveryTowerSetupMode {
-    const runtime = $activeRuntime;
-    const officialUrl = resolveOfficialRecoveryTowerUrl();
-    const towers = normalizeRecoveryDraft(runtime?.recovery?.towers);
-    const officialTower = towers.find((tower) => isOfficialRecoveryTower(tower, officialUrl));
-    if (officialTower) {
-      return normalizeTowerMode(officialTower.towerMode) === 'delayed_last_resort'
-        ? 'official'
-        : 'backup_only';
-    }
-    if (!officialUrl && towers.length === 0) return 'local_only';
-    if (towers.length === 0) return 'official';
-    return 'local_only';
-  }
-
   function syncRecoveryDraftFromRuntime(force = false): void {
     const runtime = $activeRuntime;
-    const key = `${runtime?.id || 'none'}:${JSON.stringify(runtime?.recovery?.towers || [])}:${runtime?.recovery?.useDefaultTowers === true}`;
+    const key = recoverySettingsKey(runtime);
     if (!force && recoveryDraftLoadedFor === key) return;
-    recoveryMode = inferRecoveryMode();
+    recoveryMode = inferRecoveryMode(runtime);
     const officialUrl = resolveOfficialRecoveryTowerUrl();
     recoveryTowerDraft = normalizeRecoveryDraft(buildRuntimeRecoveryConfigForMode(recoveryMode, {
       officialTowerUrl: officialUrl,

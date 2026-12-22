@@ -22,6 +22,7 @@ type BrowserVmIoMethod =
   | 'getDebts'
   | 'processBatch'
   | 'enforceDebts'
+  | 'registerHashLadderReveal'
   | 'debugFundReserves'
   | 'debugFundReservesBatch'
   | 'externalTokenToReserve'
@@ -107,6 +108,7 @@ export const createBrowserVmIoMethods = (
   async enforceDebts(entityId, tokenId, maxIterations) {
     await browserVM.enforceDebts(entityId, tokenId, maxIterations);
   },
+  registerHashLadderReveal: (_signerPrivateKey, registration) => browserVM.registerHashLadderReveal(registration),
   async debugFundReserves(entityId, tokenId, amount) {
     return browserVM.debugFundReserves(entityId, tokenId, amount);
   },

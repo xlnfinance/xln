@@ -4,6 +4,7 @@ import { getDesktopBridge } from './desktop';
 import { checkProtectionScope, stopProtection, syncProtection } from './protection-session';
 import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from './backup-records';
 import { activeTowers, encryptTip } from './recovery';
+import { clearRevealCoverage, syncRevealPorts } from './reveal-ports';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
 
@@ -42,6 +43,7 @@ export function useRecoverySync(): void {
 				const xln = peekXLN();
 				const env = getEmbeddedEnv();
 				if (xln && env && height > 0) {
+					await syncRevealPorts(env, towers);
 					const needsTower = towers.length > 0 && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
 					const errors: string[] = [];
@@ -85,6 +87,7 @@ export function useRecoverySync(): void {
 		timer = setTimeout(() => void sync(), 2_000);
 		return () => {
 			stopped = true;
+			clearRevealCoverage();
 			clearTimeout(timer);
 		};
 	}, [vaultId, seed]);

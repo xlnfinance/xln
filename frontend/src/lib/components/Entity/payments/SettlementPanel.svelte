@@ -364,10 +364,9 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
         makeBatchDetailOp(
           `hashLadderRegistrations-${index}`,
           'HashLadderRegistration',
-          [entityId, String(registration?.counterpartyEntity || '')],
+          [entityId],
           [
-            { label: 'Account peer', value: shortHex(String(registration?.counterpartyEntity || '')) },
-            { label: 'Role', value: registration?.targetRole ? 'Target' : 'Source' },
+            { label: 'Ladder', value: shortHex(String(registration?.fullHash || '')) },
             { label: 'Fill ratio', value: String(registration?.witness?.fillRatio || 0) },
           ],
         ),

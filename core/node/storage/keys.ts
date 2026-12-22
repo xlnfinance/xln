@@ -11,10 +11,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 9 keeps the J claims that wait for the other side as one Account tree by
-// J height, and a cross-chain fill as one ratio. Version 8 stores each Runtime outbox
-// body once and an ordered index per frame. An earlier store is rejected at the door.
-export const STORAGE_SCHEMA_VERSION = 9;
+// Version 10 stores pending J claims by height, cumulative swap fills and the
+// highest reveal ratio per registry slot. Earlier formats require a fresh testnet.
+export const STORAGE_SCHEMA_VERSION = 10;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,

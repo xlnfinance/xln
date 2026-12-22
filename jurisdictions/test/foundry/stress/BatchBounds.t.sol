@@ -290,8 +290,7 @@ contract BatchBoundsTest is XlnFixture {
         claimedRatio: 0,
         deadline: block.timestamp + DISPUTE_WINDOW_SECONDS,
         fullHash: keccak256(abi.encode("full", i)),
-        partialRoot: keccak256(abi.encode("partial", i)),
-        targetRole: true
+        partialRoot: keccak256(abi.encode("partial", i))
       });
     }
     Allowance[] memory allowances = new Allowance[](128);

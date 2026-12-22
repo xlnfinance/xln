@@ -1,5 +1,4 @@
 import { entityInputHasCrossJurisdictionIntraRuntimeTx } from '../../extensions/cross-j/boundary.ts';
-import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import { safeStringify } from '../../protocol/serialization';
 import type { EntityReplica } from '../../entity/types.ts';
 import type { RoutedEntityInput, RuntimeReplica, RuntimeTx } from '../types.ts';
@@ -41,10 +40,7 @@ export const assertExternalEntityInputAllowed = (
     // identical input remains admissible during deterministic replay.
     return;
   }
-  if (!entityInputHasCrossJurisdictionIntraRuntimeTx(entityInput)) return;
-  const containsRawSalvage = getEffectiveEntityInputTxs(entityInput)
-    .some(tx => tx.type === 'crossJurisdictionSalvage');
-  if (!entityInput.from && !containsRawSalvage) return;
+  if (!entityInput.from || !entityInputHasCrossJurisdictionIntraRuntimeTx(entityInput)) return;
   assertRuntimeEntityIngress(
     false,
     'RUNTIME_CROSS_J_EXTERNAL_INGRESS_FORBIDDEN',

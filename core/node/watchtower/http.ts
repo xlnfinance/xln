@@ -23,6 +23,8 @@ import { validateBoardExpiryStartRecordFields } from './store/decode';
 import type { StoredBoardExpiryStartRecord } from './store/types';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
+import type { RevealPortOrder } from '../../extensions/cross-j/reveal-port';
+import { decodeRevealPortOrder } from './reveal-port';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
 import {
   PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,
@@ -456,6 +458,23 @@ export const handleTowerBoardExpiry = async (
       appointmentSequence: stored.appointmentSequence,
       updatedAt: stored.updatedAt,
     }), { headers: { 'content-type': 'application/json' } });
+  } catch (error) {
+    return errorResponse(error);
+  }
+};
+
+/** An order has no owner and no secret, so nothing in it is signed. `countPayable` refuses what this tower cannot reach. */
+export const handleTowerRevealPort = async (
+  req: Request,
+  store: WatchtowerStore,
+  countPayable: (order: RevealPortOrder) => Promise<number>,
+): Promise<Response> => {
+  try {
+    const order = decodeRevealPortOrder(await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES));
+    const orderKey = await store.putRevealPort(order, await countPayable(order));
+    return new Response(serializeTaggedJson({ ok: true, orderKey }), {
+      headers: { 'content-type': 'application/json' },
+    });
   } catch (error) {
     return errorResponse(error);
   }

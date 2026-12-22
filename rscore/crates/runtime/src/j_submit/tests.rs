@@ -89,10 +89,9 @@ fn operation_sections_match_the_typescript_batch_vector() {
     batch
         .hash_ladder_registrations
         .push(HashLadderRegistration {
-            counterparty_entity: word(0xcc),
-            target_role: true,
             full_hash: word(0xdd),
             partial_root: word(0xee),
+            deadline: 23,
             witness: HashLadderWitness {
                 fill_ratio: 123,
                 full_secret: word(0xff),
@@ -100,10 +99,10 @@ fn operation_sections_match_the_typescript_batch_vector() {
             },
         });
     let encoded = encode_j_batch(&batch).expect("encode");
-    assert_eq!(encoded.len(), 2_752);
+    assert_eq!(encoded.len(), 2_720);
     assert_eq!(
         hex::encode(Keccak256::digest(&encoded)),
-        "5985a92f071964aaa5e7fbea1ff6548cf084173b69ec2cf6c496bfcb2d295033"
+        "b299b43c4ddfddec70c05e765c98f3e8a16abfd968f893e7bd5a8a7f3f424c2a"
     );
     assert_eq!(decode_j_batch(&encoded).expect("decode"), batch);
 }

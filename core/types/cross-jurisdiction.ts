@@ -31,6 +31,13 @@ export interface CrossJurisdictionPullLeg {
   partialRoot: string;
 }
 
+/** What opens a hash ladder at one ratio: the full secret at 65535, four nibble nodes below it. */
+export interface CrossJurisdictionRevealWitness {
+  fillRatio: number;
+  fullSecret: string;
+  reveals: [string, string, string, string];
+}
+
 interface CrossJurisdictionDisputeConfig {
   leftResponseSeconds: number;
   rightResponseSeconds: number;
@@ -124,28 +131,11 @@ export interface CrossJurisdictionSwapRoute {
   executionTargetAmount?: bigint;
   domain?: CrossJurisdictionRouteDomain;
   timePolicy?: CrossJurisdictionTimePolicy;
-  /** Finalized Source slot of the source Hub; settlement validity is dispute-relative. */
-  sourceRegistryRecord?: {
-    fillRatio: number;
-    revealedAt: number;
-  };
-  /** Finalized Target slot of the target user, including deliberately stored late writes. */
-  targetRegistryRecord?: {
-    fillRatio: number;
-    revealedAt: number;
-  };
-  /** First source reveal waiting for the current J-batch to clear. */
-  pendingSourceRegistryReveal?: {
-    fillRatio: number;
-    fullSecret: string;
-    reveals: [string, string, string, string];
-  };
-  /** First certified Target witness; the WAL outbox owns standalone publication and retries. */
-  pendingTargetRegistryReveal?: {
-    fillRatio: number;
-    fullSecret: string;
-    reveals: [string, string, string, string];
-  };
+  /** Highest ratio in each leg's registry slot, whoever wrote it. The registry refuses late writes, so it always counts. */
+  sourceRegistryFillRatio?: number;
+  targetRegistryFillRatio?: number;
+  /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
+  sourceReveal?: CrossJurisdictionRevealWitness;
   status: CrossJurisdictionSwapStatus;
   createdAt: number;
   updatedAt: number;

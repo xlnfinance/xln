@@ -52,10 +52,6 @@ const removed = (route: Route): EntityTx => ({
 });
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
-const salvage = (routeId: string): EntityTx =>
-  ({ type: 'crossJurisdictionSalvage', data: {
-    routeId, binary: '0x01', fillRatio: 1, sourceEntityId: SOURCE_USER, sourceCounterpartyEntityId: SOURCE_HUB,
-  } });
 const materialize = (route: Route): EntityTx =>
   ({ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: SOURCE_HUB_SIGNER, route } });
 
@@ -103,7 +99,6 @@ const malformed = (): Case[] => {
     bad('admit-negative-time', 'admitCrossJurisdictionBookOrder', { route: { ...baseRoute(), createdAt: -1 } }),
     bad('clear-bad-route', 'requestCrossJurisdictionClear', { orderId: 'a', route: {} }),
     bad('fill-without-amounts', 'crossJurisdictionFillNotice', { orderId: 'a', fillSeq: 1 }),
-    bad('salvage-text-ratio', 'crossJurisdictionSalvage', { routeId: 'a', binary: '0x', fillRatio: '1', sourceEntityId: 'a', sourceCounterpartyEntityId: 'b' }),
     bad('remove-without-source', 'removeCrossJurisdictionBookOrder', { orderId: 'a' }),
     bad('removed-without-time', 'crossJurisdictionBookOrderRemoved', { orderId: 'a', sourceEntityId: 'a', sourceAccountId: 'a', route: baseRoute() }),
   ];
@@ -188,9 +183,6 @@ const cases = (): Case[] => {
     { name: 'clear-no-order', initial: sourceHub(), tx: clear('') },
     { name: 'clear-unopened-intent', initial: sourceHub(base), tx: clear(base.orderId) },
     { name: 'clear-after-cancel', initial: sourceHub({ ...resting(), status: 'cancelled' }), tx: clear(base.orderId) },
-    { name: 'salvage-unknown-order', initial: sourceHub(), tx: salvage('unknown') },
-    { name: 'salvage-no-order', initial: sourceHub(), tx: salvage('') },
-    { name: 'salvage-at-another-party', initial: sourceHub(resting()), tx: salvage(base.orderId) },
     ...malformed(),
     capCase('cap-stable-at-limit', 1, 6_500_000n * 10n ** 6n),
     capCase('cap-stable-over-limit', 1, 6_500_000n * 10n ** 6n + 1n),

@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { computeAddress } from 'ethers';
+import { Wallet } from 'ethers';
 import { HUB_NAMES } from '../../../config/constants';
 import { createMarketMakerIdentityResolver } from '../market-maker/identity-resolver';
 import { readMeshSeedOverrides } from '../mesh/mesh-seeds';
 import { buildWatchtowerEnv } from '../process/spawn/watchtower';
+import { revealWalletOf } from '../../watchtower/reveal-port/wallet';
 import { buildAttachedPlan } from './operator-pair';
 
 const SEED_VARIABLES = ['XLN_MESH_RUNTIME_SEEDS_JSON', 'XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'] as const;
@@ -56,7 +57,7 @@ export const planAttachedStack = async (args: readonly string[], env: NodeJS.Pro
   const plan = buildAttachedPlan({ recordPath, recordSha256 }, env);
   const runtimeSeed = requireAttachedSeeds(env);
   const { XLN_WATCHTOWER_PRIVATE_KEY: towerKey = '' } = buildWatchtowerEnv({ plan, dbRoot: '/', publicOrigin: 'https://plan.invalid' }, env);
-  const towerAddress = computeAddress(towerKey).toLowerCase();
+  const tower = new Wallet(towerKey);
   Object.assign(env, plan.env);
   const { getHubIdentities, getMarketMakerIdentities } = createMarketMakerIdentityResolver({
     args: { host: '127.0.0.1', rpcUrl: plan.primary.rpc, rpcUrls: { 1: plan.primary.rpc, 2: plan.native.rpc } },
@@ -65,15 +66,17 @@ export const planAttachedStack = async (args: readonly string[], env: NodeJS.Pro
   });
   const { TronWeb } = await import('tronweb');
   const tronAddress = (address: string): string => TronWeb.address.fromHex(`41${address.slice(2)}`);
+  const payer = ({ address }: Wallet) => ({ address: address.toLowerCase(), tronAddress: tronAddress(address) });
   // RPC paths and query strings may contain operator credentials.
   return {
     activation: 'not_started',
     jurisdictionArgvOrigins: plan.argv.map((arg, index) => index % 2 ? new URL(arg).origin : arg),
     jurisdictionEnv: plan.env,
     // A hub starts only after each of its entities holds a reserve of every listed token.
-    // Signers and the tower pay chain fees, so they also need native coin.
+    // Signers and both wallets of the tower pay chain fees, so they also need native coin.
     accounts: [...getHubIdentities(), ...getMarketMakerIdentities()].map(account => account.chainId === Number(plan.native.chainId)
       ? { ...account, signerTronAddress: tronAddress(account.signerId) } : account),
-    watchtower: { address: towerAddress, tronAddress: tronAddress(towerAddress) },
+    watchtower: payer(tower),
+    watchtowerRevealWallet: payer(revealWalletOf(tower)),
   };
 };

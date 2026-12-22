@@ -956,10 +956,9 @@ fn reveals_leave_before_a_finalization() {
         .batch
         .hash_ladder_registrations
         .push(HashLadderRegistration {
-            counterparty_entity: [0x66; 32],
-            target_role: false,
             full_hash: [1; 32],
             partial_root: [2; 32],
+            deadline: 160,
             witness: HashLadderWitness {
                 fill_ratio: 1,
                 full_secret: [0; 32],

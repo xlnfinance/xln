@@ -368,9 +368,8 @@ mod tests {
                 "proposerIsLeft":false,"proofbodyHash":hash,"counterProofbody":proof
             }},
             {"type":"HashLadderRevealRegistered","data":{
-                "entity":entity("11"),"counterpartyEntity":entity("22"),"ladderHash":hash,
-                "fillRatio":65535,"fullSecret":hash,"reveals":[hash,hash,hash,hash],
-                "targetRole":true,"revealedAt":101
+                "ladderHash":hash,"deadline":101,
+                "fillRatio":65535,"fullSecret":hash,"reveals":[hash,hash,hash,hash]
             }}
         ]));
         assert_eq!(events.as_array().expect("events").len(), 4);

@@ -7,7 +7,6 @@ import {
 } from '../../jurisdiction/machine/batch';
 import { addMessage } from '../frame-events';
 import { createStructuredLogger } from '../../support/logger';
-import { flushDeferredHashLadderReveals } from './j-events-htlc';
 
 const jEventBatchLog = createStructuredLogger('j.event.batch');
 
@@ -87,12 +86,6 @@ const finalizePendingBatch = (
   delete batchState.sentBatch;
   batchState.status = hasJBatchWork(batchState) ? 'accumulating' : 'empty';
   syncEntityNonce(state, nonce);
-  // After finalize leaves sentBatch, queue any Target reveals that waited.
-  const flushed = flushDeferredHashLadderReveals(state);
-  if (flushed > 0) {
-    batchState.status = 'accumulating';
-    batchState.autoBroadcastDraft = true;
-  }
   if (batchState.autoBroadcastDraft) queueLocalJBatchBroadcast(state, outputs);
 };
 

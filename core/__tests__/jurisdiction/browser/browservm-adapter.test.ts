@@ -1,17 +1,7 @@
-import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
-import { detachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { registerPendingCommittedJOutbox, splitJOutboxForDurableSubmit, hasReadyCommittedJOutbox } from '../../../runtime/j-submit/j-submit-state';
-import { getNextGovernanceSubmitTimestamp } from '../../../runtime/registration/governance-submit-state';
-import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
-import { buildCanonicalJReplicaSnapshot, buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
-import { registerSignerKey } from '../../../account/crypto';
-import { requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
-import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
+import { buildCanonicalJReplicaSnapshot } from '../../../node/storage/wal/snapshot';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { buildSingleSignerHanko } from '../../../hanko/batch';
-import { lazySingleSignerEntityId } from '../../../hanko/short';
-import { hashTargetReveal } from '../../../protocol/htlc/target-reveal';
+import { ladderHashForPull } from '../../../protocol/htlc/registry-slot';
 import type { HashLadderRegistration } from '../../../jurisdiction/machine/batch';
 import { ERC20Mock__factory } from '../../../../jurisdictions/typechain-types';
 
@@ -63,83 +53,30 @@ const makeReplica = (entityId: string, signerId: string): EntityReplica =>
   }) as EntityReplica;
 
 describe('BrowserVM JAdapter boundary', () => {
-  test('mined Target receipt survives committed submitted result, shallow reorg and restart before D_target=1233', async () => {
+  test('anyone writes a reveal while its slot is open, and the slot names the block that holds the witness', async () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
     try {
-      const signer = new ethers.Wallet(`0x${'51'.repeat(32)}`);
-      const entityId = lazySingleSignerEntityId(signer.address);
+      const { depository, provider, addresses } = adapter;
+      const stranger = ethers.getBytes(`0x${'51'.repeat(32)}`);
       const fullSecret = `0x${'22'.repeat(32)}`;
       const registration: HashLadderRegistration = {
-        counterpartyEntity: `0x${'33'.repeat(32)}`, targetRole: true,
-        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash,
+        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash, deadline: 1233,
         witness: { fillRatio: 65535, fullSecret,
           reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash] },
       };
-      const revealHash = hashTargetReveal(31337, adapter.addresses.depository, entityId, registration);
-      const tx = { type: 'hashLadderReveal' as const, entityId, timestamp: 1149000,
-        data: { registration, revealHash, signerId: signer.address.toLowerCase(),
-          hankoSignature: buildSingleSignerHanko(entityId, revealHash, signer.privateKey) } };
-      const env = createEmptyEnv('browservm-target-reveal');
-      env.scenarioMode = true;
-      env.state.timestamp = 1_173_000;
-      registerSignerKey(env, signer.address.toLowerCase(), ethers.getBytes(signer.privateKey));
-      await bindScenarioJReplica(env, createJReplica(env, 'Target', adapter.addresses.depository), adapter);
-      const nonce = await adapter.depository.entityNonces(entityId);
-      await pinScenarioJurisdictionUnix(env, adapter, 1173);
-      const beforeReveal = await adapter.snapshot();
-      const durable = splitJOutboxForDurableSubmit([{ jurisdictionName: 'Target', jTxs: [tx] }]).durable;
-      registerPendingCommittedJOutbox(env, durable);
-      const queued: RuntimeTx[] = [];
-      const deps = { enqueueRuntimeInputs: (target: RuntimeReplica, _inputs: unknown, txs: RuntimeTx[] = []) => {
-        queued.push(...txs);
-        requireRuntimeMempool(target).runtimeTxs.push(...txs);
-      } };
-      await submitRuntimeJOutbox(env, env.infrastructure!.pendingCommittedJOutbox!, deps);
-      await submitRuntimeJOutbox(env, env.infrastructure!.pendingCommittedJOutbox!, deps);
-      expect(queued).toHaveLength(1);
-      requireRuntimeMempool(env).runtimeTxs = [];
-      const submitted = queued.shift();
-      if (submitted?.type !== 'recordGovernanceJSubmitResult') throw new Error('TEST_REVEAL_SUBMITTED_RESULT_MISSING');
-      expect(submitted.data.outcome).toBe('submitted');
-      expect(submitted.data.txHash).toMatch(/^0x[0-9a-f]{64}$/);
-      await applyRuntimeTx(env, submitted, { isReplay: false });
-      const committed = buildDurableRuntimeMachineSnapshot(env);
-      const read = () => adapter.depository.getHashLadderReveal(entityId, registration.counterpartyEntity,
-        ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['bytes32', 'bytes32'],
-          [registration.fullHash, registration.partialRoot])), true);
-      const record = await read();
-      expect(record[0]).toBe(65535n);
-      expect(record[1]).toBe(1173n);
-      await adapter.revert(beforeReveal);
-      expect((await read())[0]).toBe(0n);
-      detachLiveJAdapter(env, 'Target', adapter);
-      const recovered = createEmptyEnv('target-reorg-restart');
-      restoreDurableRuntimeSnapshot(recovered, committed);
-      recovered.scenarioMode = true;
-      registerSignerKey(recovered, signer.address.toLowerCase(), ethers.getBytes(signer.privateKey));
-      await bindScenarioJReplica(recovered, recovered.state.jReplicas.get('Target')!, adapter);
-      expect(recovered.infrastructure!.pendingCommittedJOutbox).toHaveLength(1);
-      const dueAt = getNextGovernanceSubmitTimestamp(recovered);
-      expect(dueAt).not.toBeNull();
-      expect(dueAt!).toBeLessThan(1_233_000);
-      recovered.state.timestamp = dueAt!;
-      expect(hasReadyCommittedJOutbox(recovered)).toBe(true);
-      await submitRuntimeJOutbox(recovered, recovered.infrastructure!.pendingCommittedJOutbox!, deps);
-      expect((await read())[0]).toBe(65535n);
-      expect((await read())[1]).toBe(BigInt(dueAt! / 1000));
-      const republished = await read();
-      requireRuntimeMempool(recovered).runtimeTxs = [];
-      const retryResult = queued.shift();
-      if (retryResult?.type !== 'recordGovernanceJSubmitResult') throw new Error('TEST_REVEAL_RETRY_RESULT_MISSING');
-      expect(retryResult.data.outcome).toBe('submitted');
-      await applyRuntimeTx(recovered, retryResult, { isReplay: false });
-      // A second receipt still cannot retire the witness without authenticated finality.
-      expect(recovered.infrastructure!.pendingCommittedJOutbox).toHaveLength(1);
-      expect((await adapter.submitTx(tx, { env })).success).toBe(true);
-      expect(await read()).toEqual(republished);
-      expect(await adapter.depository.entityNonces(entityId)).toBe(nonce);
-      const forged = { ...tx, data: { ...tx.data, registration: { ...registration, counterpartyEntity: `0x${'44'.repeat(32)}` } } };
-      expect((await adapter.submitTx(forged, { env })).success).toBe(false);
+      adapter.setBlockTimestamp!(registration.deadline * 1_000 + 999);
+      await expect(adapter.registerHashLadderReveal(stranger, { ...registration, fullHash: `0x${'55'.repeat(32)}` }))
+        .rejects.toThrow('HASH_LADDER_REVEAL_FAILED');
+      const txHash = await adapter.registerHashLadderReveal(stranger, registration);
+      const slot = [ladderHashForPull(registration), registration.deadline] as const;
+      expect(await depository.hashLadderReveals(...slot)).toBe(65535n);
+      const block = Number(await depository.hashLadderRevealBlock(...slot));
+      const logs = await provider.getLogs({ address: addresses.depository, fromBlock: block, toBlock: block,
+        topics: depository.interface.encodeFilterTopics('HashLadderRevealRegistered', [...slot]) });
+      expect(logs.map(log => log.transactionHash)).toEqual([txHash]);
+      adapter.setBlockTimestamp!((registration.deadline + 1) * 1_000);
+      await expect(adapter.registerHashLadderReveal(stranger, { ...registration, partialRoot: `0x${'44'.repeat(32)}` }))
+        .rejects.toThrow('HASH_LADDER_REVEAL_FAILED');
     } finally { await adapter.close(); }
   }, 30_000);
 

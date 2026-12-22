@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ethers } from 'ethers';
-
 import { applyEntityTx } from '../../../entity/tx/apply';
 
 import { createEmptyEnv } from '../../../runtime';
@@ -12,14 +10,10 @@ import type { AccountAuthorityEntityStageCapability } from '../../../entity/runt
 import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
-import { generateLazyEntityId } from '../../../entity/factory';
 
 import {
   buildCrossJurisdictionPullBinding,
-  buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
-  deriveCrossJurisdictionPrivateSeed,
-  cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
 
 const TEST_DISPUTE_CONFIG = { leftResponseSeconds: 10, rightResponseSeconds: 10 } as const;
@@ -45,10 +39,6 @@ import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batc
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 
-import { countDeferredHashLadderReveals, flushDeferredHashLadderReveals } from '../../../entity/tx/j-events-htlc';
-
-import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
-
 import {
   addReplica,
   addr,
@@ -58,42 +48,13 @@ import {
   makeJurisdiction,
   makeState,
   openWritableEntityAccounts,
-  partialBinary,
   registerTestSigner,
+  registryRevealEvent,
   secret,
   prepareJEventInput,
 } from '../../helpers/cross-j';
 
-import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
-
-import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
-
-const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
-  ensureRuntimeInfrastructure: current => {
-    if (!current.infrastructure) throw new Error('TEST_RUNTIME_STATE_REQUIRED');
-    return current.infrastructure;
-  },
-  enqueueRuntimeInputs: () => {
-    throw new Error('TEST_UNEXPECTED_RUNTIME_REQUEUE');
-  },
-  hasLocalSignerForEntity: (current, entityId) =>
-    Array.from(current.state.eReplicas.values()).some(
-      replica => replica.entityId.toLowerCase() === entityId.toLowerCase(),
-    ),
-  hasLocalSignerForEntitySigner: (current, entityId, signerId) =>
-    Array.from(current.state.eReplicas.values()).some(
-      replica =>
-        replica.entityId.toLowerCase() === entityId.toLowerCase() &&
-        replica.signerId.toLowerCase() === signerId.toLowerCase(),
-    ),
-  resolveSoleLocalSignerForEntity: (current, entityId) => {
-    const signers = Array.from(current.state.eReplicas.values())
-      .filter(replica => replica.entityId.toLowerCase() === entityId.toLowerCase())
-      .map(replica => replica.signerId);
-    return signers.length === 1 ? signers[0]! : null;
-  },
-  getP2P: () => null,
-});
+import { applyJEventRange } from '../../helpers/j-history';
 
 describe('cross-jurisdiction hashledger swap', () => {
   const applyExactTestFill = (route: CrossJurisdictionSwapRoute, ratio: number): void => {
@@ -147,450 +108,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     return account;
   };
 
-  const makeBidirectionalSalvageRuntimeFixture = (scenario: string) => {
-    const env = createEmptyEnv(scenario);
-    env.scenarioMode = true;
-    env.state.timestamp = 30_000;
-    env.quietRuntimeLogs = true;
-    const sourceJ = makeJurisdiction('Ethereum', 1, '11', '12');
-    const targetJ = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceHub = entity('32');
-    const targetHub = entity('33');
-    const sourceSigner = registerTestSigner(env, scenario, '1');
-    const targetSigner = registerTestSigner(env, scenario, '2');
-    const alternateTargetSigner = registerTestSigner(env, scenario, '3');
-    const sourceUser = generateLazyEntityId([sourceSigner], 1n).toLowerCase();
-    const targetUser = generateLazyEntityId([targetSigner], 1n).toLowerCase();
-    const sourceState = makeState(sourceUser, sourceSigner, sourceJ, sourceHub);
-    const targetState = makeState(targetUser, targetSigner, targetJ, targetHub);
-    const alternateTargetState = makeState(targetUser, alternateTargetSigner, targetJ, targetHub);
-    sourceState.prevFrameHash = 'genesis';
-    targetState.prevFrameHash = 'genesis';
-    alternateTargetState.prevFrameHash = 'genesis';
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: `${scenario}-route`,
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        sourceSignerId: sourceSigner,
-        targetSignerId: targetSigner,
-        source: {
-          jurisdiction: jref(sourceJ),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(targetJ),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: scenario, now: env.state.timestamp },
-    );
-    const fillRatio = 0x1234;
-    route.cumulativeFillRatio = fillRatio;
-    sourceState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
-    targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
-    alternateTargetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
-    installJurisdictions(env, sourceJ, targetJ);
-    addReplica(env, sourceState, sourceSigner);
-    addReplica(env, targetState, targetSigner);
-    addReplica(env, alternateTargetState, alternateTargetSigner);
-    const binary = buildCrossJurisdictionPullReveal(
-      route,
-      fillRatio,
-      deriveCrossJurisdictionPrivateSeed(scenario, route),
-    ).binary;
-    const sourceAccount = openWritableEntityAccounts(sourceState).getForWrite(sourceHub)!;
-    sourceAccount.state.pulls = (sourceAccount.state.pulls ?? PersistentAccountStateMap.empty('pulls')).updated(route.sourcePull!.pullId, {
-      pullId: route.sourcePull!.pullId,
-      tokenId: route.sourcePull!.tokenId,
-      amount: route.sourcePull!.signedAmount,
-      fullHash: route.sourcePull!.fullHash,
-      partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-      createdHeight: 1,
-      createdTimestamp: env.state.timestamp,
-    });
-    const targetAccount = openWritableEntityAccounts(targetState).getForWrite(targetHub)!;
-    targetAccount.state.pulls = (targetAccount.state.pulls ?? PersistentAccountStateMap.empty('pulls')).updated(route.targetPull!.pullId, {
-      pullId: route.targetPull!.pullId,
-      tokenId: route.targetPull!.tokenId,
-      amount: route.targetPull!.signedAmount,
-      fullHash: route.targetPull!.fullHash,
-      partialRoot: route.targetPull!.partialRoot, deadline: route.targetPull!.deadline,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
-      createdHeight: 1,
-      createdTimestamp: env.state.timestamp,
-    });
-    const targetProof = buildAccountProofBody(targetAccount, addr('99'));
-    targetAccount.counterpartyDisputeProofBodyHash = targetProof.proofBodyHash;
-
-    // The target registry write is authorized only by the exact initial body
-    // of an observed active dispute, never by the unauthenticated route cache.
-    targetAccount.status = 'disputed';
-    targetAccount.activeDispute = {
-      startedByLeft: targetAccount.state.leftEntity !== targetUser,
-      initialProofbodyHash: targetProof.proofBodyHash,
-      initialNonce: 1,
-      // Source evidence is observed at unix 30s. With 10s/10s signed phases,
-      // opening the target dispute at 20s makes 30s the exact Target boundary.
-      disputeTimeout: 40,
-      disputeStartTimestamp: 20,
-      jNonce: 0,
-      starterInitialArguments: '0x',
-      starterCounterArguments: '0x',
-        starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
-      observedOnChain: true,
-      observedBlockNumber: 1,
-      finalizeQueued: false,
-    };
-    const buildSourceRevealRange = () => {
-      // The recovery trigger is the on-chain reveal registration itself: the
-      // hub cannot claim the source pull without publishing portable proof.
-      const reveal = buildCrossJurisdictionPullReveal(
-        route,
-        fillRatio,
-        deriveCrossJurisdictionPrivateSeed(scenario, route),
-      );
-      const event: JurisdictionEvent = {
-        type: 'HashLadderRevealRegistered',
-        data: {
-          entity: sourceHub,
-          counterpartyEntity: sourceUser,
-          ladderHash: ethers.keccak256(
-            ethers.solidityPacked(['bytes32', 'bytes32'], [route.sourcePull!.fullHash, route.sourcePull!.partialRoot]),
-          ),
-          fillRatio,
-          fullSecret: reveal.fullSecret ?? `0x${'00'.repeat(32)}`,
-          reveals: reveal.reveals ?? [
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-          ],
-          targetRole: false,
-          revealedAt: 30,
-        },
-      };
-      const range = buildJEventRangeData(
-        sourceState,
-        {
-          from: sourceSigner,
-          event,
-          observedAt: env.state.timestamp,
-          blockNumber: 1,
-          blockHash: secret('8b'),
-          transactionHash: secret('8c'),
-        },
-        env,
-      );
-      env.state.eReplicas.get(`${sourceUser}:${sourceSigner}`)!.jHistory = recordValidatorJHistory(
-        undefined,
-        {
-          jurisdictionRef: range.jurisdictionRef,
-          scannedThroughHeight: range.scannedThroughHeight,
-          tipBlockHash: range.tipBlockHash,
-          blocks: range.blocks.map(block => ({
-            jurisdictionRef: range.jurisdictionRef,
-            jHeight: block.blockNumber,
-            jBlockHash: block.blockHash,
-            eventsHash: block.eventsHash,
-            events: block.events,
-          })),
-        },
-        sourceState,
-      );
-      return range;
-    };
-    return {
-      env,
-      sourceJ,
-      sourceUser,
-      sourceHub,
-      targetUser,
-      sourceSigner,
-      targetSigner,
-      alternateTargetSigner,
-      sourceState,
-      route,
-      fillRatio,
-      binary,
-      buildSourceRevealRange,
-    };
-  };
-
-  test('crossJurisdictionSalvage certifies one standalone target-chain registry write', async () => {
-    const env = createEmptyEnv('cross-salvage-action');
-    env.scenarioMode = true;
-    env.state.timestamp = 40_000;
-    env.quietRuntimeLogs = true;
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('41');
-    const sourceHub = entity('42');
-    const sourceSigner = addr('70');
-    const targetHubSigner = registerTestSigner(env, 'cross-salvage-action-target-hub', '1');
-    const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
-    const targetUser = entity('44');
-    const signer = addr('71');
-    const state = makeState(targetUser, signer, base, targetHub);
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: 'cross-salvage-action',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        sourceSignerId: sourceSigner,
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting' as const,
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'test-seed', now: env.state.timestamp },
-    );
-    applyExactTestFill(route, 0x1234);
-    installActivePullRegistrationProof(state, targetHub, route, 'target');
-    // Target is writable from its own dispute start, including this exact
-    // runtime millisecond; there is no synthetic second-phase delay.
-    state.timestamp = state.accounts.get(targetHub)!.activeDispute!.disputeStartTimestamp! * 1_000;
-    state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const binary = buildCrossJurisdictionPullReveal(
-      route,
-      0x1234,
-      deriveCrossJurisdictionPrivateSeed('test-seed', route),
-    ).binary;
-
-    const result = await applyEntityTx(env, state, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: 10,
-      },
-    });
-
-    // Target publication is independent of every batch and its Entity nonce.
-    expect(result.outputs).toEqual([]);
-    const queued = result.jOutputs?.flatMap(input => input.jTxs)
-      .flatMap(tx => tx.type === 'hashLadderReveal' ? [tx.data.registration] : []) ?? [];
-    expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({
-      targetRole: true,
-      witness: { fillRatio: 0x1234 },
-    });
-    expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
-    expect(result.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe('target_prepared');
-
-    // An identical or lower replay never duplicates or downgrades the write.
-    const replay = await applyEntityTx(env, result.newState, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: 11,
-      },
-    });
-    expect(replay.outputs).toEqual([]);
-    expect(replay.jOutputs ?? []).toEqual([]);
-    expect(replay.newState.crossJurisdictionSwaps?.get(route.orderId)?.pendingTargetRegistryReveal?.fillRatio).toBe(0x1234);
-
-    // A different ratio cannot overwrite the immutable Source witness's port.
-    const higherRatio = 0x2345;
-    const higherBinary = buildCrossJurisdictionPullReveal(route, higherRatio,
-      deriveCrossJurisdictionPrivateSeed('test-seed', route)).binary;
-    await expect(applyEntityTx(env, replay.newState, {
-      type: 'crossJurisdictionSalvage', data: { routeId: route.orderId,
-        binary: higherBinary, fillRatio: higherRatio, sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub, observedAt: 12 },
-    })).rejects.toThrow('J_HASH_LADDER_REGISTRATION_CONFLICT');
-
-  });
-
-  test('verified target reveal publishes before a dispute and never waits for its start', async () => {
-    const env = createEmptyEnv('cross-salvage-prebinding');
-    env.scenarioMode = true;
-    env.state.timestamp = 40_000;
-    env.quietRuntimeLogs = true;
-    const sourceJ = makeJurisdiction('Ethereum', 1, '11', '12');
-    const targetJ = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('41');
-    const sourceHub = entity('42');
-    const targetHub = entity('43');
-    const targetUser = entity('44');
-    const targetSigner = registerTestSigner(env, 'cross-salvage-prebinding-target', '1');
-    const state = makeState(targetUser, targetSigner, targetJ, targetHub);
-    installJurisdictions(env, sourceJ, targetJ);
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: 'cross-salvage-prebinding',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        sourceSignerId: addr('70'),
-        source: {
-          jurisdiction: jref(sourceJ),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(targetJ),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting',
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'prebinding-seed', now: env.state.timestamp },
-    );
-    applyExactTestFill(route, 0x1234);
-    state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const binary = buildCrossJurisdictionPullReveal(
-      route,
-      0x1234,
-      deriveCrossJurisdictionPrivateSeed('prebinding-seed', route),
-    ).binary;
-
-    const buffered = await applyEntityTx(env, state, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: 1,
-      },
-    });
-    expect(buffered.jOutputs?.flatMap(input => input.jTxs).map(tx => tx.type)).toEqual(['hashLadderReveal']);
-    expect(buffered.newState.crossJurisdictionSwaps?.get(route.orderId)?.pendingTargetRegistryReveal?.fillRatio).toBe(0x1234);
-    expect(buffered.newState.jBatchState?.batch.hashLadderRegistrations ?? []).toEqual([]);
-    expect(countDeferredHashLadderReveals(buffered.newState)).toBe(0);
-    expect(flushDeferredHashLadderReveals(buffered.newState)).toBe(0);
-
-    installActivePullRegistrationProof(buffered.newState, targetHub, route, 'target');
-    expect(flushDeferredHashLadderReveals(buffered.newState)).toBe(0);
-    expect(buffered.newState.jBatchState?.batch.hashLadderRegistrations ?? []).toEqual([]);
-
-    const terminalRoute = buffered.newState.crossJurisdictionSwaps?.get(route.orderId);
-    expect(terminalRoute).toBeDefined();
-    if (!terminalRoute) throw new Error('expected buffered cross-jurisdiction route');
-    buffered.newState.crossJurisdictionSwaps?.set(route.orderId, { ...terminalRoute, status: 'settled' });
-    const delayed = await applyEntityTx(env, buffered.newState, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: 2,
-      },
-    });
-    expect(delayed.jOutputs ?? []).toEqual([]);
-  });
-
-  test('crossJurisdictionSalvage still publishes evidence after off-chain target deadline', async () => {
-    const env = createEmptyEnv('cross-salvage-past-wallclock');
-    env.scenarioMode = true;
-    env.state.timestamp = 40_000;
-    env.quietRuntimeLogs = true;
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('41');
-    const sourceHub = entity('42');
-    const sourceSigner = addr('70');
-    const targetHubSigner = registerTestSigner(env, 'cross-salvage-past-wallclock-hub', '1');
-    const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
-    const targetUser = entity('44');
-    const signer = addr('71');
-    const state = makeState(targetUser, signer, base, targetHub);
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: 'cross-salvage-past-wallclock',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        sourceSignerId: sourceSigner,
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting' as const,
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'test-seed', now: env.state.timestamp },
-    );
-    applyExactTestFill(route, 0x1234);
-    installActivePullRegistrationProof(state, targetHub, route, 'target');
-    // Wall-clock advance must not gate reveal port — L1 dispute clocks own settle.
-    env.state.timestamp = 10_000_000;
-    state.timestamp = env.state.timestamp;
-    state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const binary = buildCrossJurisdictionPullReveal(
-      route,
-      0x1234,
-      deriveCrossJurisdictionPrivateSeed('test-seed', route),
-    ).binary;
-
-    const result = await applyEntityTx(env, state, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: env.state.timestamp,
-      },
-    });
-    expect(result.jOutputs?.flatMap(input => input.jTxs).map(tx => tx.type)).toEqual(['hashLadderReveal']);
-  });
-
-  test('a self-registered reveal confirms the pending port result', async () => {
+  test('a reveal in the Target slot confirms the pending port result, whoever wrote it', async () => {
     const env = createEmptyEnv('cross-port-confirm');
     env.scenarioMode = true;
     env.state.timestamp = 41_000;
@@ -637,21 +155,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       resultsByPullId: {},
     };
 
-    const revealEvent: JurisdictionEvent = {
-      type: 'HashLadderRevealRegistered',
-      data: {
-        entity: targetUser,
-        counterpartyEntity: targetHub,
-        ladderHash: ethers.keccak256(
-          ethers.solidityPacked(['bytes32', 'bytes32'], [route.targetPull!.fullHash, route.targetPull!.partialRoot]),
-        ),
-        fillRatio: 0x1234,
-        fullSecret: `0x${'00'.repeat(32)}`,
-        reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`],
-        targetRole: true,
-        revealedAt: 41,
-      },
-    };
+    const revealEvent = registryRevealEvent(route.targetPull!, { fillRatio: 0x1234 });
     const signed = prepareJEventInput(env, targetUser, targetSigner, {
       blockNumber: 4,
       blockHash: secret('9e'),
@@ -686,66 +190,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       type: 'replaceDisputeLifecycle',
       activeDispute: { crossJurisdictionRecovery: recovery },
     }]);
-  });
-
-  test('crossJurisdictionSalvage ignores forged target pull binary', async () => {
-    const env = createEmptyEnv('cross-salvage-forged-binary');
-    env.scenarioMode = true;
-    env.state.timestamp = 41_000;
-    env.quietRuntimeLogs = true;
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('45');
-    const sourceHub = entity('46');
-    const targetHub = entity('47');
-    const targetUser = entity('48');
-    const signer = addr('72');
-    const state = makeState(targetUser, signer, base, targetHub);
-    const route = buildPreparedCrossJurisdictionRoute(
-      {
-      expiresAt: (env.state.timestamp) + 60_000,
-        orderId: 'cross-salvage-forged-binary',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 100n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 1,
-          amount: 90n,
-        },
-        status: 'resting' as const,
-        createdAt: env.state.timestamp,
-        updatedAt: env.state.timestamp,
-      },
-      { runtimeSeed: 'test-seed', now: env.state.timestamp },
-    );
-    state.crossJurisdictionSwaps?.set(route.orderId, route);
-    const forgedBinary = partialBinary(0x1234);
-    const initialStatus = route.status;
-
-    const result = await applyEntityTx(env, state, {
-      type: 'crossJurisdictionSalvage',
-      data: {
-        routeId: route.orderId,
-        binary: forgedBinary,
-        fillRatio: 0x1234,
-        sourceEntityId: sourceUser,
-        sourceCounterpartyEntityId: sourceHub,
-        observedAt: 10,
-      },
-    });
-
-    expect(result.outputs).toEqual([]);
-    expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
-    expect(result.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe(initialStatus);
   });
 
   test('target DisputeStarted attaches port-wait recovery and fans out sibling dispute', async () => {
@@ -827,10 +271,9 @@ describe('cross-jurisdiction hashledger swap', () => {
       starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     sealedBatch.hashLadderRegistrations.push({
-      counterpartyEntity: route.target.entityId,
-      targetRole: true,
       fullHash: route.targetPull!.fullHash,
       partialRoot: route.targetPull!.partialRoot,
+      deadline: route.targetPull!.deadline,
       witness: {
         fillRatio: 0x1234,
         fullSecret: secret('a1'),

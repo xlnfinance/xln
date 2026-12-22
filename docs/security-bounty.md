@@ -10,7 +10,7 @@ Before Mainnet v1 opens for user funds on Ethereum and native TRON, xln operates
    - `Depository.sol`, `DepositoryOps.sol`, & `Court.sol` — bilateral reserve/collateral accounting, `BatchScratch` netting, dispute finalization clocks, Watchtower sequence fences, senior `_enforceDebts` + FIFO `_debts` queue, and the 5,000,000-gas admission bound.
    - `ClauseEvaluator.sol` — stateless `Payment`, `Swap`, `Pull`, and `TermLoan` evaluation within sequential per-group `allowances`.
    - `HankoVerifier.sol` & `EntityRegistry.sol` — recursive weighted quorum DAG verification (`MAX_HANKO_CLAIMS = 64`, `MAX_HANKO_ENTITIES = 256`), 7-day retired-board grace verification, and Board / Control / Dividend governance checkpoints.
-   - `HashLadder.sol` & `HashLadderRegistry.sol` — base-16 nibble preimage verification and single-shot Source/Target reveal immutability.
+   - `HashLadder.sol` & `HashLadderRegistry.sol` — base-16 nibble preimage verification and open reveal slots that only rise and close at their deadline.
 2. **Canonical TypeScript Runtime & RJEA engine (`core/`):**
    - Determinism or replay splits where identical checkpoint + WAL inputs produce divergent R/E/A roots or ordered outbox digests.
    - Bilateral Account double-spend, credit-bound bypass, or stale-state finalization defeating an online funded Watchtower within its configured response window.

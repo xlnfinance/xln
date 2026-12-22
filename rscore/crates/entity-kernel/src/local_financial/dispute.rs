@@ -674,8 +674,8 @@ fn parenthesized(description: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// A verified Target witness may have arrived while the preparation ran. Its registration counts from the
-/// moment it is mined, also before the start, so it leaves in the deadline batch ahead of it.
+/// Source claims this dispute freezes. A registration counts from the moment it is
+/// mined, also before the start, so it leaves in the deadline batch ahead of it.
 fn queue_start_registrations(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -684,8 +684,6 @@ fn queue_start_registrations(
     runtime_seed: Option<&str>,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<(), EntityKernelError> {
-    const KIND: &str = "disputeStart";
-    crate::cross_j::flush_deferred_hash_ladder_reveals(state, Some(counterparty))?;
     let claims = crate::cross_j::queue_source_hub_claim_registrations(
         state,
         counterparty,
@@ -693,10 +691,6 @@ fn queue_start_registrations(
         body,
         clause_evaluator,
     )?;
-    let batch_in_flight = state
-        .j_batch_state
-        .as_ref()
-        .is_some_and(|j_state| j_state.sent_batch.is_some());
     for claim in claims {
         let route_id = claim.route_id;
         match claim.result {
@@ -707,16 +701,6 @@ fn queue_start_registrations(
                     "🌉 Cross-j claim {route_id}: source reveal leaves before the dispute start"
                 ),
             ),
-            RevealQueueResult::Deferred if batch_in_flight => status(
-                events,
-                format!("⏳ Cross-j claim {route_id}: start/reveal held behind immutable jBatch"),
-            ),
-            RevealQueueResult::Deferred => {
-                return Err(invalid(
-                    KIND,
-                    format!("DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC:{route_id}"),
-                ));
-            }
             RevealQueueResult::WindowExpired => status(
                 events,
                 format!("❌ Cross-j claim {route_id}: source reveal missed its deadline"),

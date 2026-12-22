@@ -1,4 +1,6 @@
-import { assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain } from './submission-support';
+import {
+  assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain, withWatchtowerRpcTimeout,
+} from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { disputeArgumentCommitment, encodeDisputeHash } from '../../protocol/dispute/dispute-hash';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
@@ -14,13 +16,16 @@ import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/seria
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { DISPUTE_GAS_CEILING, GAS_HEADROOM_BPS, gasLimitWithinCap, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
+import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../../jurisdiction/adapter/jurisdictions-path';
+import { decodeJurisdictionsData } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
 import { generateLazyEntityId } from '../../entity/factory';
 import { getPerfMs } from '../../support/time';
 import { createStructuredLogger } from '../../support/logger';
 import { prepareSignedBatch } from '../../hanko/batch';
-import { createEmptyBatch } from '../../jurisdiction/machine/batch';
+import { createEmptyBatch, type HashLadderRegistration } from '../../jurisdiction/machine/batch';
+import { getJurisdictionStackId, parseJurisdictionStackIdentity, type JurisdictionStackIdentity } from '../../jurisdiction/machine/jurisdiction-stack';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
 import { assertInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
@@ -33,7 +38,10 @@ import {
   computeTowerLastResortPayloadDigest,
   decryptTowerPayloadWithWatchSeed,
 } from '../storage/recovery/bundle/crypto';
-import type { LastResortTowerAppointment, WatchtowerStore, StoredTowerActionReceipt } from './store';
+import { planRevealPort, revealPortOrderKey, type RevealPortOrder, type RevealRegistry } from '../../extensions/cross-j/reveal-port';
+import { chainIdOf } from './reveal-port';
+import { countPayable, openRevealWallet, revealWalletOf, type ReadChain, type RevealRegistrar } from './reveal-port/wallet';
+import type { LastResortTowerAppointment, RevealPort, WatchtowerStore, StoredTowerActionReceipt } from './store';
 import { MAX_BOARD_EXPIRY_WINDOW_SECONDS } from './store/decode';
 
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
@@ -114,30 +122,9 @@ type WatchtowerSweepProvider = {
   getLogs?: (filter: Record<string, unknown>) => Promise<WatchtowerLog[]>;
 };
 
+const LOG_CHUNK_BLOCKS = 20_000;
 const WATCHTOWER_RPC_READ_TIMEOUT_MS = 10_000;
 const WATCHTOWER_TX_SEND_TIMEOUT_MS = 35_000;
-
-/**
- * The sweep is serial: one RPC that never answers stalled it for every other
- * appointment, so every chain call of a sweep is bounded.
- */
-const withWatchtowerRpcTimeout = async <T>(
-  promise: Promise<T>,
-  label: string,
-  timeoutMs: number,
-): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label}_TIMEOUT:${timeoutMs}`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-};
 
 const isRpcLogRangeLimitError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
@@ -155,7 +142,7 @@ const readAdaptiveWatchtowerLogs = async (
   try {
     return await withWatchtowerRpcTimeout(
       provider.getLogs(filter),
-      `WATCHTOWER_ACTIVE_DISPUTE_LOGS:${filter.fromBlock}:${filter.toBlock}`,
+      `WATCHTOWER_LOGS:${filter.fromBlock}:${filter.toBlock}`,
       timeoutMs,
     );
   } catch (error) {
@@ -457,7 +444,7 @@ type WatchtowerSweepOptions = {
     send?: (method: string, params: unknown[]) => Promise<unknown>;
   } | JsonRpcProvider;
   contractFactory?: (
-    target: TowerLastResortWatchV1 | TowerCounterDisputeRemedy,
+    target: Pick<TowerLastResortWatchV1, 'rpcUrl' | 'chainId' | 'depositoryAddress'>,
     towerWallet: Wallet,
     provider: WatchtowerSweepProvider | JsonRpcProvider,
   ) => Promise<WatchtowerDepositoryContract> | WatchtowerDepositoryContract;
@@ -519,7 +506,9 @@ type WatchtowerDepositoryContract = {
     estimateGas?: (...args: CounterArgs) => Promise<bigint>;
   };
   watchtowerStartDispute?: DisputeMethod<StartArgs>;
-};
+  hashLadderReveals: (ladderHash: string, deadline: number) => Promise<bigint>;
+  hashLadderRevealBlock: (ladderHash: string, deadline: number) => Promise<bigint>;
+} & RevealRegistrar;
 
 const DEFAULT_ALLOWED_RPC_URLS = [
   'http://127.0.0.1:8545/',
@@ -802,13 +791,12 @@ const findActiveDisputeContext = async (
   const watchedTopic = ethers.zeroPadValue(watch.watchedEntityId, 32).toLowerCase();
   const counterpartyTopic = ethers.zeroPadValue(watch.counterentity, 32).toLowerCase();
   const matching: ActiveDisputeContext[] = [];
-  const logChunkBlocks = 20_000;
   for (
     let fromBlock = firstPossibleBlock;
     fromBlock <= latestBlock && matching.length === 0;
-    fromBlock += logChunkBlocks
+    fromBlock += LOG_CHUNK_BLOCKS
   ) {
-    const toBlock = Math.min(latestBlock, fromBlock + logChunkBlocks - 1);
+    const toBlock = Math.min(latestBlock, fromBlock + LOG_CHUNK_BLOCKS - 1);
     const topicPairs = [
       [watchedTopic, counterpartyTopic],
       [counterpartyTopic, watchedTopic],
@@ -2164,21 +2152,193 @@ const processLastResortAppointment = async (
   return 'skipped';
 };
 
-export type WatchtowerSweepResult = { scanned: number; submitted: number; skipped: number; errors: number };
-
-const groupAppointmentsByChain = (
-  appointments: readonly LastResortTowerAppointment[],
-): LastResortTowerAppointment[][] => {
-  const byChain = new Map<string, LastResortTowerAppointment[]>();
-  for (const appointment of appointments) {
-    const rawChain = appointment?.lastResortPayload?.watch?.chainId;
-    const key = Number.isSafeInteger(rawChain) ? String(rawChain) : 'invalid';
-    const bucket = byChain.get(key) ?? [];
-    bucket.push(appointment);
-    byChain.set(key, bucket);
-  }
-  return [...byChain.values()];
+/**
+ * A stranger's order makes the tower pay, so it may name only the stacks in this tower's own jurisdictions.json. Any
+ * other contract could forget the reveal and be paid for again and again. The file is read again every time, because a
+ * deployment writes it while its tower already runs.
+ */
+const requireOwnStack = (
+  stackId: string,
+  allowedDepositories?: Readonly<Record<number, string>>,
+): JurisdictionStackIdentity => {
+  const { jurisdictions } = decodeJurisdictionsData(JSON.parse(readJurisdictionsText(resolveJurisdictionsJsonPath())));
+  const isOwn = Object.values(jurisdictions).some(({ chainId, contracts: { depository } }) =>
+    getJurisdictionStackId({ chainId, depositoryAddress: depository }) === stackId);
+  const stack = isOwn ? parseJurisdictionStackIdentity(stackId) : null;
+  if (!stack) throw new Error(`WATCHTOWER_STACK_NOT_SERVED:${stackId}`);
+  assertWatchtowerDepositoryAllowed(stack.chainId, stack.depositoryAddress, allowedDepositories);
+  return stack;
 };
+
+/** An order names a chain and never an address to call. The tower asks its own endpoints, and the first one on that chain serves. */
+const reachChain = async (
+  { allowedRpcUrls, providerFactory, rpcTimeoutMs }: Pick<WatchtowerSweepContext, 'allowedRpcUrls' | 'providerFactory' | 'rpcTimeoutMs'>,
+  chainId: number,
+) => {
+  const asked = [...resolveAllowedRpcUrls(allowedRpcUrls)].map(async rpcUrl => {
+    const provider = providerFactory(rpcUrl, chainId);
+    const { send } = provider as WatchtowerRpcSender;
+    const answer = send && await withWatchtowerRpcTimeout(send.call(provider, 'eth_chainId', []), 'WATCHTOWER_CHAIN_ID', rpcTimeoutMs);
+    if (Number(answer) !== chainId) throw new Error(`${rpcUrl}:chain=${String(answer)}`);
+    const read: ReadChain = (method, params = []) => withWatchtowerRpcTimeout(
+      (provider as Required<WatchtowerRpcSender>).send(method, params), `WATCHTOWER_WALLET_READ:${chainId}:${method}`, rpcTimeoutMs,
+    );
+    return { rpcUrl, provider, read };
+  });
+  try {
+    return await Promise.any(asked);
+  } catch (error) {
+    throw new Error(`WATCHTOWER_CHAIN_UNREACHABLE:${chainId}`, { cause: error });
+  }
+};
+
+/** How many orders the reveal wallet can take on the Target chain now. Refuses an order that this tower could not carry out. */
+export const countPayableReveals = async (
+  { source, target }: RevealPortOrder, revealWalletAddress: string, allowedRpcUrls?: string[],
+): Promise<number> => {
+  const access = {
+    ...(allowedRpcUrls ? { allowedRpcUrls } : {}), providerFactory: createXlnJsonRpcProvider, rpcTimeoutMs: WATCHTOWER_RPC_READ_TIMEOUT_MS,
+  };
+  const [from, to] = [requireOwnStack(source).chainId, requireOwnStack(target).chainId];
+  const [{ read }] = await Promise.all([reachChain(access, to), reachChain(access, from)]);
+  return countPayable(read, revealWalletAddress);
+};
+
+const groupBy = <T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> => {
+  const groups = new Map<K, T[]>();
+  for (const item of items) {
+    const group = groups.get(keyOf(item)) ?? [];
+    group.push(item);
+    groups.set(keyOf(item), group);
+  }
+  return groups;
+};
+
+/** Makes the value of each key once, however many ask for it. */
+const once = <K, V>(make: (key: K) => V): ((key: K) => V) => {
+  const made = new Map<K, V>();
+  return key => {
+    const value = made.get(key) ?? make(key);
+    made.set(key, value);
+    return value;
+  };
+};
+
+/** Says whether some of the budget is left, counted from now. */
+const budget = (budgetMs: number): (() => boolean) => {
+  const startedAt = getPerfMs();
+  return () => getPerfMs() - startedAt < budgetMs;
+};
+
+const REVEAL_PORT_SWEEP_MS = 30_000;
+const REVEAL_PORT_WORKERS = 4;
+
+/**
+ * Carries reveals from Source to Target for absent users. An order is due for the hour between its two deadlines: before
+ * that the Source slot may still rise, and the user or the hub may still carry the reveal at their own expense.
+ *
+ * Every Target chain is swept on its own. First the tower reads what each due order needs, and then it pays in the order
+ * of acceptance. What is already carried gets a second look, because a chain may forget a block. Each Source has its own
+ * readers and a time limit, so one that does not answer holds up only its own orders. Orders are free to send, so they
+ * may not hold up the disputes of the next sweep either: what does not fit the time waits.
+ */
+const sweepRevealPorts = async (context: WatchtowerSweepContext, now: number): Promise<WatchtowerSweepResult> => {
+  const { allowedDepositories, contractFactory, rpcTimeoutMs, signsForTron, store, towerWallet, txSendTimeoutMs } = context;
+  const nowSeconds = Math.floor(now / 1_000);
+  const maySweep = budget(REVEAL_PORT_SWEEP_MS);
+  const wallet = revealWalletOf(towerWallet);
+  const kept = await store.listRevealPorts(nowSeconds);
+  const isDue = ({ order }: RevealPort): boolean => order.sourceDeadline < nowSeconds;
+  let submitted = 0;
+  let errors = 0;
+  const fail = (order: RevealPortOrder, error: unknown): void => {
+    errors += 1;
+    revealLog.error('port.failed', { order: revealPortOrderKey(order), error: formatSweepError(error) });
+  };
+
+  const reach = once((chainId: number) => reachChain(context, chainId));
+  const open = once(async (stackId: string) => {
+    const { chainId, depositoryAddress } = requireOwnStack(stackId, allowedDepositories);
+    const { provider, rpcUrl } = await reach(chainId);
+    const depository = await contractFactory({ chainId, depositoryAddress, rpcUrl }, wallet, provider);
+    const registry: RevealRegistry = {
+      fillRatio: (ladderHash, deadline) => depository.hashLadderReveals(ladderHash, deadline),
+      raisedInBlock: (ladderHash, deadline) => depository.hashLadderRevealBlock(ladderHash, deadline),
+      logs: filter => readAdaptiveWatchtowerLogs(provider, { address: depositoryAddress, ...filter }, rpcTimeoutMs),
+    };
+    return { depository, registry };
+  });
+
+  const sweepChain = async (chainId: number, ports: readonly RevealPort[]): Promise<void> => {
+    const [waiting, settled] = [ports.filter(({ isSettled }) => !isSettled), ports.filter(({ isSettled }) => isSettled)];
+    const { provider, read } = await reach(chainId);
+    const isTron = signsForTron(chainId);
+    // For all orders, due or not, so that the operator hears early if the money is short.
+    const { line, underway, pay } = await openRevealWallet({
+      chainId, provider: provider as JsonRpcProvider, read, wallet, isTron,
+      waiting: waiting.map(({ order }) => revealPortOrderKey(order)), store, txSendTimeoutMs,
+    });
+
+    const needed: { port: RevealPort; registration: HashLadderRegistration }[] = [];
+    const mayRead = budget(rpcTimeoutMs);
+    const readNext = async (queue: RevealPort[]): Promise<void> => {
+      while (mayRead()) {
+        const port = queue.shift();
+        if (!port) return;
+        const { order, isSettled } = port;
+        const orderKey = revealPortOrderKey(order);
+        try {
+          const registration = await withWatchtowerRpcTimeout(
+            planRevealPort(order, async stackId => (await open(stackId)).registry, nowSeconds), 'WATCHTOWER_REVEAL_READ', rpcTimeoutMs,
+          );
+          await store.settleRevealPort(order, registration === null);
+          // A reveal that a chain has forgotten gets back into the line with the next sweep.
+          if (!registration || isSettled || underway.has(orderKey)) continue;
+          if (!line.has(orderKey)) throw new Error(`WATCHTOWER_REVEAL_WALLET_SHORT:${chainId}`);
+          needed.push({ port, registration });
+        } catch (error) {
+          fail(order, error);
+        }
+      }
+    };
+    const bySource = groupBy([...waiting, ...settled].filter(isDue), ({ order }) => order.source);
+    await Promise.all([...bySource.values()].flatMap(queue => Array.from({ length: REVEAL_PORT_WORKERS }, () => readNext(queue))));
+
+    needed.sort((left, right) => left.port.place - right.port.place);
+    const payNext = async (): Promise<void> => {
+      while (maySweep()) {
+        const next = needed.shift();
+        if (!next) return;
+        const { order } = next.port;
+        const orderKey = revealPortOrderKey(order);
+        try {
+          const txHash = await pay(orderKey, (await open(order.target)).depository, next.registration);
+          if (!txHash) return;
+          submitted += 1;
+          const { fillRatio } = next.registration.witness;
+          revealLog.info('port.sent', { order: orderKey, target: order.target, fillRatio, txHash });
+        } catch (error) {
+          fail(order, error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: isTron ? REVEAL_PORT_WORKERS : 1 }, payNext));
+  };
+
+  await Promise.all([...groupBy(kept, ({ order }) => chainIdOf(order.target))].map(async ([chainId, ports]) => {
+    try {
+      await sweepChain(chainId, ports);
+    } catch (error) {
+      errors += ports.filter(isDue).length;
+      revealLog.error('chain.failed', { chainId, error: formatSweepError(error) });
+    }
+  }));
+  const scanned = kept.filter(isDue).length;
+  if (!maySweep()) revealLog.warn('port.time_spent', { scanned, submitted, errors });
+  return { scanned, submitted, skipped: scanned - submitted - errors, errors };
+};
+
+export type WatchtowerSweepResult = { scanned: number; submitted: number; skipped: number; errors: number };
 
 export const runWatchtowerSweep = async (
   store: WatchtowerStore,
@@ -2245,7 +2405,8 @@ export const runWatchtowerSweep = async (
     clauseEvaluatorCache: new Map(),
   };
 
-  await Promise.all(groupAppointmentsByChain(lastResortAppointments).map(async (chainGroup) => {
+  const byChain = groupBy(lastResortAppointments, item => item?.lastResortPayload?.watch?.chainId);
+  await Promise.all([...byChain.values()].map(async (chainGroup) => {
     for (const appointment of chainGroup) {
       const createdAt = now();
       try {
@@ -2300,10 +2461,11 @@ export const runWatchtowerSweep = async (
     }
   }
 
+  const ports = await sweepRevealPorts(context, now());
   return {
-    scanned: lastResortAppointments.length + boardExpiryStarts.length,
-    submitted,
-    skipped,
-    errors,
+    scanned: lastResortAppointments.length + boardExpiryStarts.length + ports.scanned,
+    submitted: submitted + ports.submitted,
+    skipped: skipped + ports.skipped,
+    errors: errors + ports.errors,
   };
 };

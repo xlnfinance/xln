@@ -1,6 +1,8 @@
 import {
   resolveDefaultRecoveryTowerUrls,
   type RecoveryTowerConfig,
+  type RecoveryTowerSetupMode,
+  type Runtime,
 } from '#lib/stores/vault/vaultStore.ts';
 
 export type RecoveryServiceMode = 'blind_backup' | 'delayed_last_resort';
@@ -66,4 +68,17 @@ export function getManualRecoveryTowers(
   officialUrl: string | null,
 ): RecoveryTowerConfig[] {
   return normalizeRecoveryDraft(towers).filter((tower) => !isOfficialRecoveryTower(tower, officialUrl));
+}
+
+export function recoverySettingsKey(runtime: Runtime | null | undefined): string {
+  const config = runtime?.recovery;
+  return `${runtime?.id || 'none'}:${JSON.stringify(config?.towers || [])}:${config?.useDefaultTowers === true}`;
+}
+
+export function inferRecoveryMode(runtime: Runtime | null | undefined): RecoveryTowerSetupMode {
+  const url = resolveOfficialRecoveryTowerUrl();
+  const towers = normalizeRecoveryDraft(runtime?.recovery?.towers);
+  const official = towers.find(tower => isOfficialRecoveryTower(tower, url));
+  if (official) return official.towerMode === 'delayed_last_resort' ? 'official' : 'backup_only';
+  return url && towers.length === 0 ? 'official' : 'local_only';
 }

@@ -32,10 +32,10 @@ flowchart LR
 | [`EntityRegistry.sol`](../../jurisdictions/solidity/EntityRegistry.sol) | `ERC1155` contract for fixed-supply Control and Dividend shares, numbered Entity boards, and token listing |
 | [`ClauseEvaluator.sol`](../../jurisdictions/solidity/ClauseEvaluator.sol) | Stateless evaluator computing bounded `Int768[]` delta updates during dispute finalization |
 | [`HankoVerifier.sol`](../../jurisdictions/solidity/HankoVerifier.sol) | Unpacks `64N + ceil(N/8)` signature arrays (`HankoCodec`, `HankoEncoding`) and verifies `uint16`-weighted and nested board quorums |
-| [`HashLadderRegistry.sol`](../../jurisdictions/solidity/HashLadderRegistry.sol) | Verifies base-16 nibble preimage witnesses (`HashLadder.sol`) proving `uint16` cross-jurisdiction fill ratios |
+| [`HashLadderRegistry.sol`](../../jurisdictions/solidity/HashLadderRegistry.sol) | Verifies base-16 nibble preimage witnesses (`HashLadder.sol`) from any sender and keeps the highest `uint16` cross-jurisdiction fill ratio per ladder and deadline |
 | [`math/WideMath.sol`](../../jurisdictions/solidity/math/WideMath.sol) | `SignedAmount`, `Int512`, `Uint512`, `Int768`, and `Uint768` arithmetic across the `uint256` token domain |
 
-Entry points on `Depository.sol`: `processBatch` (`encodedBatch <= 256 KiB`, `hanko <= 64 KiB`), `registerTargetHashLadderReveal`, `watchtowerStartDispute`, `watchtowerCounterDispute`, and `enforceDebts`. Local test helpers `mintToReserve` and `adminRegisterExternalToken` revert outside local test chain IDs `31337` and `31338`.
+Entry points on `Depository.sol`: `processBatch` (`encodedBatch <= 256 KiB`, `hanko <= 64 KiB`), `registerHashLadderReveal`, `watchtowerStartDispute`, `watchtowerCounterDispute`, and `enforceDebts`. Local test helpers `mintToReserve` and `adminRegisterExternalToken` revert outside local test chain IDs `31337` and `31338`.
 
 Per-batch ceilings in `DepositoryOps.sol`:
 
@@ -92,7 +92,7 @@ kind: batch-scratch
 
 Once `block.timestamp >= activateAt` and `block.timestamp >= previousBoardValidUntil2`, `activateBoard(entityId)` is callable by anyone:
 
-- Incrementing `boardEpochs[entityId]` revokes the displaced board on all `currentOnly == true` paths (`Depository.processBatch`, `C2R`, cooperative `Settlement`, `watchtower` authorization, `registerTargetHashLadderReveal`, and `EntityRegistry.proposeBoard`).
+- Incrementing `boardEpochs[entityId]` revokes the displaced board on all `currentOnly == true` paths (`Depository.processBatch`, `C2R`, cooperative `Settlement`, `watchtower` authorization, and `EntityRegistry.proposeBoard`).
 - Displaced boards shift into `previousBoardHash` and `previousBoardHash2` (`validUntil = now + 7 days`) so `Court.verifyDisputeProofHanko` still accepts pre-rotation Account proofs. This is an explicit asymmetric design (`Court.sol:1728-1755`): disabling grace would let any hub repudiate 100% of user obligations in one rotation transaction, whereas retaining 7-day grace bounds exposure to a compromised retired quorum colluding with a funded counterparty inside the 7-day window.
 - **Three protocol and operational controls govern this 7-day window:**
   1. **On-chain rotation rate-limit:** After two rotations within `7` days, `activateBoard` blocks a third rotation until `previousBoardValidUntil2` expires, and executive self-rotations enforce `max(controlDelay, boardChangeDelay)`.

@@ -137,7 +137,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x9767d55fdc792d78484a099b8becbd5c1d015e084066476efb0675d3efa8ff49",
-        "outbox": "0x346c4e5625b9110d4b1fbb085eac7801ac4410964407321475cd37dd67be8778"
+        "outbox": "0x9799f7786d45913fab162f9df3a4ddefffac4e46433ac287b82b58a131c2b29f"
       },
       "effects": {
         "candidateEffects": [],
@@ -229,8 +229,7 @@
             ],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x5151515151515151515151515151515151515151",
       "tx": {
@@ -572,7 +571,7 @@
       "digests": {
         "effects": "0xecb43debe6f2930cfc7c523d1eb2c2b49641433af409be32f5ad6447dd7f6362",
         "events": "0xeb345f1ebc6c208b80e0d377d51f577f316564502d94778b521b47a998e85567",
-        "outbox": "0x89037e003e09bc095d280d1ebfcc2bf6f5e71f643e46c49819d9a2a4fa3b176f"
+        "outbox": "0xe5c8e172b8036f9767c5a1500994681231245f2468bc2281fdd70c8c46e4edac"
       },
       "effects": {
         "candidateEffects": [],
@@ -708,8 +707,7 @@
       "outbox": {
         "accountTxs": [],
         "hashesToSign": [],
-        "outputs": [],
-        "targetReveals": []
+        "outputs": []
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -1313,7 +1311,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x5afa7a2c2ac8f9cb41173b098e3b1b5e7ce8e738d16e4e1673812c7e08e2543c",
-        "outbox": "0x0a925d5ae79210901f041399bec3613cc08b6dda846eda7b23e2eef8fa4cf317"
+        "outbox": "0xef4712e954f48b39cf551211ce83c16b3fcd89ec4d305034d843a267a587b43d"
       },
       "effects": {
         "candidateEffects": [],
@@ -1450,8 +1448,7 @@
             ],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6262626262626262626262626262626262626262",
       "tx": {
@@ -2068,7 +2065,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0xa0df20d018350c876f4ef22ab58285dbb4b7c3bf0897224bd6a1918e04f23cee",
-        "outbox": "0x821514eafb4b8f92e44fc4194d8c46ddb04064001a6e39d31981fe9c068b5fa6"
+        "outbox": "0x5d1357bc788b0712ddc994913bde8f988e484c484ea8a99dbdbddbc88d861733"
       },
       "effects": {
         "candidateEffects": [],
@@ -2102,8 +2099,7 @@
             ],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -2721,7 +2717,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "outbox": "0x89037e003e09bc095d280d1ebfcc2bf6f5e71f643e46c49819d9a2a4fa3b176f"
+        "outbox": "0xe5c8e172b8036f9767c5a1500994681231245f2468bc2281fdd70c8c46e4edac"
       },
       "effects": {
         "candidateEffects": [],
@@ -2733,8 +2729,7 @@
       "outbox": {
         "accountTxs": [],
         "hashesToSign": [],
-        "outputs": [],
-        "targetReveals": []
+        "outputs": []
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -3128,7 +3123,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0xa6336b454c38f0b383eae173adb42e091394b22921f0dd756f33838a53306bd3",
-        "outbox": "0xf56e164daa23997827c464cd3fdc23cc498221060f58dac6ab002b12fd5c0f77"
+        "outbox": "0xf3064a806e6eddeafcb4b419f034024fc2700a5287b9aa3f20d7dcfde956308b"
       },
       "effects": {
         "candidateEffects": [],
@@ -3162,8 +3157,7 @@
             ],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -3463,7 +3457,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x5fa84429d3fd9ad33442df70b188da82d6834798e1d77764ada3514e082f0ec4",
-        "outbox": "0xc02ac27ee8d8f1e3574f443f7640ec30291d787eb44dd50437ea7dd6753032df"
+        "outbox": "0x5c6ca421e00c1ea3dcfa71f39e637b93c89eba2d250679d1fbd536e489d424b1"
       },
       "effects": {
         "candidateEffects": [],
@@ -3486,8 +3480,7 @@
             "entityTxs": [],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -3795,7 +3788,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x9a789c369a975670236cf31f743e587397258692cb967ea23df718595b9a1299",
-        "outbox": "0xd4440f024aa40c6bd0df5ea350a94c90233852769ca5c3c39bf0b078c19fa1ba"
+        "outbox": "0xb3418074163e7eac719077755ec9cbc0a1416f7d065aa9ead1dbfd86e4d7b0d5"
       },
       "effects": {
         "candidateEffects": [],
@@ -3999,8 +3992,7 @@
             "entityTxs": [],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -4343,7 +4335,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "outbox": "0xb402311da56f25456e64e6ed6516c1e58447916a8553c71e5b43a023f6aa6384"
+        "outbox": "0x3fd7862690aa525b597ec781fb47c7f60ce24ed844fe7bf88ac4e98e43047cd4"
       },
       "effects": {
         "candidateEffects": [],
@@ -4390,8 +4382,7 @@
             "entityTxs": [],
             "signerId": "0x6262626262626262626262626262626262626262"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6262626262626262626262626262626262626262",
       "tx": {
@@ -4820,7 +4811,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0xb23297545e31ec5728c7dcb67b4e09a457b085832de9d4a287e77e3f48ab1e37",
-        "outbox": "0x33a70a73da248e93c47f2fc8f97c20c1b59c9e031f2d580fc2f315af02138ae2"
+        "outbox": "0x9f0bd68ad4e8b6aa47cef3e6169dacecd8f5fbc7aa9b85309374e79210f76e83"
       },
       "effects": {
         "candidateEffects": [],
@@ -5014,8 +5005,7 @@
             "entityTxs": [],
             "signerId": "0x6161616161616161616161616161616161616161"
           }
-        ],
-        "targetReveals": []
+        ]
       },
       "signerId": "0x6161616161616161616161616161616161616161",
       "tx": {
@@ -5201,7 +5191,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0xf8317206c2569cfdc24e8ab902d3e5b82b992b0a234e8e7784636a85098118e3",
-        "outbox": "0x89037e003e09bc095d280d1ebfcc2bf6f5e71f643e46c49819d9a2a4fa3b176f"
+        "outbox": "0xe5c8e172b8036f9767c5a1500994681231245f2468bc2281fdd70c8c46e4edac"
       },
       "effects": {
         "candidateEffects": [],
@@ -5218,8 +5208,7 @@
       "outbox": {
         "accountTxs": [],
         "hashesToSign": [],
-        "outputs": [],
-        "targetReveals": []
+        "outputs": []
       },
       "signerId": "0x5151515151515151515151515151515151515151",
       "tx": {
@@ -5227,357 +5216,6 @@
           "orderId": "cross-j-group-d-order"
         },
         "type": "orderbookSweepCrossJurisdiction"
-      }
-    },
-    {
-      "after": {
-        "accounts": [
-          {
-            "accountId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-            "accountStateRoot": "0xffd902130e6bcc05be1bedaac084acc81970f67a996f1c7d33c7539364965646",
-            "activeDispute": null,
-            "disputePrepare": null,
-            "entityLeaf": "0xef95ba547304808bf2a5e416290e3a4f530b01b6b9f68038c32135ca05b77649",
-            "status": "active"
-          }
-        ],
-        "crossJurisdictionAuthorizations": {
-          "entries": [],
-          "root": null
-        },
-        "crossJurisdictionBookAdmissions": {
-          "entries": [],
-          "root": null
-        },
-        "crossJurisdictionSwaps": {
-          "entries": [
-            [
-              "cross-j-group-d-order",
-              {
-                "bookHubSignerId": "0x6161616161616161616161616161616161616161",
-                "bookOwnerEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                "createdAt": 10000,
-                "cumulativeFillRatio": 32768,
-                "domain": {
-                  "hashSchema": "route-domain",
-                  "protocol": "xln-cross-j",
-                  "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                  "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                  "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                  "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                },
-                "executionSourceAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "500"
-                },
-                "executionTargetAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "450"
-                },
-                "expiresAt": 70000,
-                "fillSeq": 1,
-                "hubEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                "makerEntityId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-                "orderId": "cross-j-group-d-order",
-                "pendingTargetRegistryReveal": {
-                  "fillRatio": 32768,
-                  "fullSecret": "0x0000000000000000000000000000000000000000000000000000000000000000",
-                  "reveals": [
-                    "0xf80d2fb2ed620fb45e29b04a7ed58ffd5d44772297cc45db6b24320be044a97c",
-                    "0x205260045df26e62008d91aea4f1f1c96c3b0431bca657b3fc4cff5fdecfe09c",
-                    "0x1cb310bed7486843fcdc046f77bc31426d9a27f3504b8db4e3416329cbd28f60",
-                    "0x14f6a5a2198e372104ed2c96f6563af968e1071b78f5b49b42c56c62b215f769"
-                  ]
-                },
-                "routeHash": "0x98c1dcf3d7b84b0371782c23a12a756dba9212ff6ef6c2cc176a29dfd04bae02",
-                "source": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "1000"
-                  },
-                  "counterpartyEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                  "entityId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-                  "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                  "tokenId": 1
-                },
-                "sourceDisputeConfig": {
-                  "leftResponseSeconds": 10,
-                  "rightResponseSeconds": 10
-                },
-                "sourceHubSignerId": "0x6161616161616161616161616161616161616161",
-                "sourcePull": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "1000"
-                  },
-                  "deadline": 3670,
-                  "fullHash": "0xe55d18ef5afbdc3638370c45fa3109af4fd6d89fa97629ce40122b246f899a78",
-                  "partialRoot": "0xf1b5ad59376c1bd2503e5d66f932a2d5805c1ce81860e885320b676e0c86063d",
-                  "pullId": "0x67f1f89c047866a9d0feb4fcc85f7a5e8c73d4f7ffcceed69b0264ebca5b7753",
-                  "signedAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "-1000"
-                  },
-                  "tokenId": 1
-                },
-                "sourceSignerId": "0x5151515151515151515151515151515151515151",
-                "status": "partially_filled",
-                "target": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "counterpartyEntityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-                  "entityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                  "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                  "tokenId": 1
-                },
-                "targetDisputeConfig": {
-                  "leftResponseSeconds": 10,
-                  "rightResponseSeconds": 10
-                },
-                "targetHubSignerId": "0x6262626262626262626262626262626262626262",
-                "targetPull": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "deadline": 7270,
-                  "fullHash": "0xe55d18ef5afbdc3638370c45fa3109af4fd6d89fa97629ce40122b246f899a78",
-                  "partialRoot": "0xf1b5ad59376c1bd2503e5d66f932a2d5805c1ce81860e885320b676e0c86063d",
-                  "pullId": "0x9bb92e446b6394f06c066bc0fd850fbcb88a8bac59aa6e73d7453d3a48b1a0f4",
-                  "signedAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "tokenId": 1
-                },
-                "targetSignerId": "0x5252525252525252525252525252525252525252",
-                "timePolicy": {
-                  "deadlineConversion": "floor_ms_to_unix_seconds",
-                  "finalityPolicy": "absolute_pull_deadlines",
-                  "runtimeClock": "unix_ms",
-                  "runtimeExpiresAtMs": 70000,
-                  "settlementClock": "unix_seconds"
-                },
-                "updatedAt": 10000,
-                "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-              }
-            ]
-          ],
-          "root": "0x60916ebbf3944be0c67770389e904aac51c09269a482c271264e9653f1223e62"
-        },
-        "crossJurisdictionWakes": [],
-        "entityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-        "knownAccounts": [
-          "0x4242424242424242424242424242424242424242424242424242424242424242"
-        ],
-        "timestamp": 10000
-      },
-      "authorityJurisdiction": {
-        "address": "rpc://Group D Target",
-        "blockTimeMs": 1000,
-        "chainId": 8453,
-        "depositoryAddress": "0x2121212121212121212121212121212121212121",
-        "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
-        "name": "Group D Target"
-      },
-      "before": {
-        "accounts": [
-          {
-            "accountId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-            "accountStateRoot": "0xffd902130e6bcc05be1bedaac084acc81970f67a996f1c7d33c7539364965646",
-            "activeDispute": null,
-            "disputePrepare": null,
-            "entityLeaf": "0xef95ba547304808bf2a5e416290e3a4f530b01b6b9f68038c32135ca05b77649",
-            "status": "active"
-          }
-        ],
-        "crossJurisdictionAuthorizations": {
-          "entries": [],
-          "root": null
-        },
-        "crossJurisdictionBookAdmissions": {
-          "entries": [],
-          "root": null
-        },
-        "crossJurisdictionSwaps": {
-          "entries": [
-            [
-              "cross-j-group-d-order",
-              {
-                "bookHubSignerId": "0x6161616161616161616161616161616161616161",
-                "bookOwnerEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                "createdAt": 10000,
-                "cumulativeFillRatio": 32768,
-                "domain": {
-                  "hashSchema": "route-domain",
-                  "protocol": "xln-cross-j",
-                  "sourceAssetRef": "stack:1:0x1111111111111111111111111111111111111111:1",
-                  "sourceStackId": "stack:1:0x1111111111111111111111111111111111111111",
-                  "targetAssetRef": "stack:8453:0x2121212121212121212121212121212121212121:1",
-                  "targetStackId": "stack:8453:0x2121212121212121212121212121212121212121"
-                },
-                "executionSourceAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "500"
-                },
-                "executionTargetAmount": {
-                  "__xlnType": "BigInt",
-                  "value": "450"
-                },
-                "expiresAt": 70000,
-                "fillSeq": 1,
-                "hubEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                "makerEntityId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-                "orderId": "cross-j-group-d-order",
-                "routeHash": "0x98c1dcf3d7b84b0371782c23a12a756dba9212ff6ef6c2cc176a29dfd04bae02",
-                "source": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "1000"
-                  },
-                  "counterpartyEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-                  "entityId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-                  "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
-                  "tokenId": 1
-                },
-                "sourceDisputeConfig": {
-                  "leftResponseSeconds": 10,
-                  "rightResponseSeconds": 10
-                },
-                "sourceHubSignerId": "0x6161616161616161616161616161616161616161",
-                "sourcePull": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "1000"
-                  },
-                  "deadline": 3670,
-                  "fullHash": "0xe55d18ef5afbdc3638370c45fa3109af4fd6d89fa97629ce40122b246f899a78",
-                  "partialRoot": "0xf1b5ad59376c1bd2503e5d66f932a2d5805c1ce81860e885320b676e0c86063d",
-                  "pullId": "0x67f1f89c047866a9d0feb4fcc85f7a5e8c73d4f7ffcceed69b0264ebca5b7753",
-                  "signedAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "-1000"
-                  },
-                  "tokenId": 1
-                },
-                "sourceSignerId": "0x5151515151515151515151515151515151515151",
-                "status": "partially_filled",
-                "target": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "counterpartyEntityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-                  "entityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                  "jurisdiction": "stack:8453:0x2121212121212121212121212121212121212121",
-                  "tokenId": 1
-                },
-                "targetDisputeConfig": {
-                  "leftResponseSeconds": 10,
-                  "rightResponseSeconds": 10
-                },
-                "targetHubSignerId": "0x6262626262626262626262626262626262626262",
-                "targetPull": {
-                  "amount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "deadline": 7270,
-                  "fullHash": "0xe55d18ef5afbdc3638370c45fa3109af4fd6d89fa97629ce40122b246f899a78",
-                  "partialRoot": "0xf1b5ad59376c1bd2503e5d66f932a2d5805c1ce81860e885320b676e0c86063d",
-                  "pullId": "0x9bb92e446b6394f06c066bc0fd850fbcb88a8bac59aa6e73d7453d3a48b1a0f4",
-                  "signedAmount": {
-                    "__xlnType": "BigInt",
-                    "value": "900"
-                  },
-                  "tokenId": 1
-                },
-                "targetSignerId": "0x5252525252525252525252525252525252525252",
-                "timePolicy": {
-                  "deadlineConversion": "floor_ms_to_unix_seconds",
-                  "finalityPolicy": "absolute_pull_deadlines",
-                  "runtimeClock": "unix_ms",
-                  "runtimeExpiresAtMs": 70000,
-                  "settlementClock": "unix_seconds"
-                },
-                "updatedAt": 10000,
-                "venueId": "cross:stack:1:0x1111111111111111111111111111111111111111:1/stack:8453:0x2121212121212121212121212121212121212121:1"
-              }
-            ]
-          ],
-          "root": "0x0bc558be1625e05c227c4331968df66a71c165f9da38bb4b5c090d0506559a35"
-        },
-        "crossJurisdictionWakes": [],
-        "entityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-        "knownAccounts": [
-          "0x4242424242424242424242424242424242424242424242424242424242424242"
-        ],
-        "timestamp": 10000
-      },
-      "digests": {
-        "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
-        "events": "0x4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "outbox": "0x02f6950000e012e54600923f1e9f2d2cf5d483652b50e2551f04580d9772a3da"
-      },
-      "effects": {
-        "candidateEffects": [],
-        "storageChanges": [],
-        "swapOffersCreated": []
-      },
-      "events": [],
-      "name": "crossJurisdictionSalvage",
-      "outbox": {
-        "accountTxs": [],
-        "hashesToSign": [
-          {
-            "context": "targetReveal:cross-j-group-d-order",
-            "hash": "0xcdffdd1429423db13cd8a8a92ec20d15cb292e88d41f559a60517ef59ac9afbf",
-            "type": "hashLadderReveal"
-          }
-        ],
-        "outputs": [],
-        "targetReveals": [
-          {
-            "data": {
-              "registration": {
-                "counterpartyEntity": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                "fullHash": "0xe55d18ef5afbdc3638370c45fa3109af4fd6d89fa97629ce40122b246f899a78",
-                "partialRoot": "0xf1b5ad59376c1bd2503e5d66f932a2d5805c1ce81860e885320b676e0c86063d",
-                "targetRole": true,
-                "witness": {
-                  "fillRatio": 32768,
-                  "fullSecret": "0x0000000000000000000000000000000000000000000000000000000000000000",
-                  "reveals": [
-                    "0xf80d2fb2ed620fb45e29b04a7ed58ffd5d44772297cc45db6b24320be044a97c",
-                    "0x205260045df26e62008d91aea4f1f1c96c3b0431bca657b3fc4cff5fdecfe09c",
-                    "0x1cb310bed7486843fcdc046f77bc31426d9a27f3504b8db4e3416329cbd28f60",
-                    "0x14f6a5a2198e372104ed2c96f6563af968e1071b78f5b49b42c56c62b215f769"
-                  ]
-                }
-              },
-              "revealHash": "0xcdffdd1429423db13cd8a8a92ec20d15cb292e88d41f559a60517ef59ac9afbf",
-              "signerId": "0x5252525252525252525252525252525252525252"
-            },
-            "entityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-            "jurisdictionName": "Group D Target",
-            "timestamp": 10000,
-            "type": "hashLadderReveal"
-          }
-        ]
-      },
-      "signerId": "0x5252525252525252525252525252525252525252",
-      "tx": {
-        "data": {
-          "binary": "0x8000f80d2fb2ed620fb45e29b04a7ed58ffd5d44772297cc45db6b24320be044a97c205260045df26e62008d91aea4f1f1c96c3b0431bca657b3fc4cff5fdecfe09c1cb310bed7486843fcdc046f77bc31426d9a27f3504b8db4e3416329cbd28f6014f6a5a2198e372104ed2c96f6563af968e1071b78f5b49b42c56c62b215f769",
-          "fillRatio": 32768,
-          "observedAt": 10000,
-          "routeId": "cross-j-group-d-order",
-          "sourceCounterpartyEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-          "sourceEntityId": "0x3131313131313131313131313131313131313131313131313131313131313131"
-        },
-        "type": "crossJurisdictionSalvage"
       }
     },
     {
@@ -5848,7 +5486,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x2833da1825aadef941074cd8ea21c63e0248d5a62f14e5b6da727d7e74ddb205",
-        "outbox": "0x89037e003e09bc095d280d1ebfcc2bf6f5e71f643e46c49819d9a2a4fa3b176f"
+        "outbox": "0xe5c8e172b8036f9767c5a1500994681231245f2468bc2281fdd70c8c46e4edac"
       },
       "effects": {
         "candidateEffects": [],
@@ -5869,8 +5507,7 @@
       "outbox": {
         "accountTxs": [],
         "hashesToSign": [],
-        "outputs": [],
-        "targetReveals": []
+        "outputs": []
       },
       "signerId": "0x5151515151515151515151515151515151515151",
       "tx": {

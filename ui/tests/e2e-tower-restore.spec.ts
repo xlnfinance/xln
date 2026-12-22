@@ -4,7 +4,8 @@ import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { enterStack, fundFromHub, readWalletCheckpoint, reopenStack, LOCAL_PASSWORD } from './stack';
+import { enterStack, fundFromHub, readWalletCheckpoint, reopenStack } from './stack';
+import { requestTowerRestore, saveTowerRestore } from './tower-restore';
 
 // Bundle before opening a wallet: a raw core import makes Vite optimize new
 // dependencies and reload the live page, destroying its memory-only session.
@@ -71,14 +72,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 
 		const restoredPage = await target.newPage();
 		await restoredPage.goto('/');
-		const restore = async () => {
-			await expect(restoredPage.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online');
-			await restoredPage.getByRole('button', { name: /Restore a wallet/ }).click();
-			await restoredPage.locator('textarea').fill(wallet.phrase);
-			await restoredPage.getByTestId('restore-from-tower').check();
-			await restoredPage.getByTestId('restore-tower-url').fill(tower);
-			await restoredPage.getByRole('button', { name: 'Restore wallet', exact: true }).click();
-		};
+		const restore = () => requestTowerRestore(restoredPage, wallet.phrase, tower);
 		// Automatic backup may replace the displayed snapshot before discovery.
 		// Bind expectations to the exact bundle selected by this restore request.
 		const restoreUrl = buildTowerRequestUrl(tower, '/api/tower/restore', restoredPage.url());
@@ -111,11 +105,7 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		await test.info().attach('source-frame', { body: await journal(page, before.frame.height), contentType: 'application/json' });
 		await test.info().attach('source-accounts', { body: JSON.stringify(before), contentType: 'application/json' });
 		await source.close();
-		await restoredPage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-		await restoredPage.getByLabel('Confirm password', { exact: true }).fill(LOCAL_PASSWORD);
-		await restoredPage.getByRole('button', { name: 'Save and open', exact: true }).click();
-		await expect(restoredPage.locator('[data-testid="nav-home"]:visible, .gate-error').first()).toBeVisible({ timeout: 25_000 });
-		await expect(restoredPage.locator('.gate-error')).toHaveCount(0);
+		await saveTowerRestore(restoredPage);
 		const after = await readWalletCheckpoint(restoredPage, before.frame.height);
 		await test.info().attach('restored-frame', { body: await journal(restoredPage, before.frame.height), contentType: 'application/json' });
 		await test.info().attach('restored-accounts', { body: JSON.stringify(after), contentType: 'application/json' });

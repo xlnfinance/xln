@@ -7,12 +7,11 @@ import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {HashLadderHandler} from "./handlers/HashLadderHandler.sol";
 import "../../solidity/Types.sol";
 
-/// @notice Task C4, target 5: ordered-pair hash-ladder reveal slots.
+/// @notice Task C4, target 5: permissionless hash-ladder reveal slots.
 ///
-/// The registry slot is (Hanko-authenticated revealerEntity, counterpartyEntity,
-/// ladderHash, role) and the pair is deliberately NEVER sorted — the reverse
-/// participant must not write this slot (fints hash-ladder reveal section,
-/// mirrored by HashLadderRegistry.registerReveal on Depository storage).
+/// The registry slot is (ladderHash, deadline). Anyone holding a valid witness
+/// may write it, so safety rests on two properties only: a slot never falls, and
+/// nothing changes it after its deadline.
 contract HashLadderInvariants is XlnFixture {
   HashLadderHandler internal handler;
 
@@ -22,42 +21,37 @@ contract HashLadderInvariants is XlnFixture {
     handler = new HashLadderHandler(dep, keys, address(this));
 
     targetContract(address(handler));
-    bytes4[] memory selectors = new bytes4[](5);
+    bytes4[] memory selectors = new bytes4[](4);
     selectors[0] = handler.openDispute.selector;
     selectors[1] = handler.registerReveal.selector;
     selectors[2] = handler.advance.selector;
-    selectors[3] = handler.advanceToWindow.selector;
-    selectors[4] = handler.closeDispute.selector;
+    selectors[3] = handler.closeDispute.selector;
     targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
   }
 
   // ═══════════════ invariants ═══════════════
 
-  /// @notice INVARIANT 5a (ordered pair). Every ghost slot matches the chain
-  ///         exactly, and the REVERSED slot reads empty unless the reverse
-  ///         participant itself registered it: a registration by A against B
-  ///         never leaks into (B, A, ladder, role).
-  function invariant_orderedPairSlotsAreIsolated() public view {
-    assertEq(handler.checkOrderedPairs(), 0, "reveal leaked across the ordered pair");
+  /// @notice INVARIANT 5a (max wins). Every slot holds the highest ratio anyone
+  ///         proved in time, whatever the writers, their order and retries.
+  function invariant_slotsHoldHighestTimelyRatio() public view {
+    assertEq(handler.checkSlots(), 0, "slot differs from the highest timely ratio");
+    assertEq(handler.loweredSlots(), 0, "a write lowered a slot");
   }
 
-  /// @notice INVARIANT 5b (Source single-shot). No conflicting Source retry
-  ///         (different fillRatio for the same slot) was ever accepted.
-  function invariant_sourceRevealsAreSticky() public view {
-    assertEq(handler.sourceConflictingRetryAccepted(), 0, "conflicting Source retry accepted");
+  /// @notice INVARIANT 5b (final at the deadline). Late evidence changes nothing.
+  ///         The standalone call reverts and the batch survives.
+  function invariant_lateEvidenceIsInert() public view {
+    assertEq(handler.lateWrites(), 0, "slot changed after its deadline");
+    assertEq(handler.wrongLateOutcomes(), 0, "late call succeeded or late batch reverted");
   }
 
-  /// @notice Target preserves the same immutable ratio/time policy as Source.
-  function invariant_targetRevealsAreSticky() public view {
-    assertEq(handler.targetConflictingRetryAccepted(), 0, "conflicting Target retry accepted");
+  /// @notice INVARIANT 5c. Valid timely evidence is publishable by anyone,
+  ///         independently of disputes and of what is already recorded.
+  function invariant_timelyEvidenceIsAlwaysAccepted() public view {
+    assertEq(handler.timelyRejected(), 0, "valid timely evidence rejected");
   }
 
-  /// @notice First valid evidence is publishable independently of disputes.
-  function invariant_firstWriteDoesNotNeedDispute() public view {
-    assertEq(handler.validFirstWriteRejected(), 0, "valid first evidence rejected");
-  }
-
-  /// @notice INVARIANT 5e (C4-hardening A5): the signed response windows sit
+  /// @notice INVARIANT 5d (C4-hardening A5): the signed response windows sit
   ///         on the correct AccountInfo sides for every live dispute, and no
   ///         registration with an invalid witness (E9 forgery branch) was
   ///         ever accepted.
@@ -68,120 +62,84 @@ contract HashLadderInvariants is XlnFixture {
 
   // ═══════════════ deterministic controls ═══════════════
 
-  /// @notice CONTROL (ordered pair, concrete): A registers a Target reveal vs
-  ///         B; the (B, A) slot must read zero; then B registers its own and
-  ///         only then does that slot hold a value.
-  function test_control_orderedPairIsolation() public {
-    // Target role needs no dispute/window.
-    handler.registerReveal(0, 1, 0 /*target*/, 0x0fff, 0, 1);
-    (uint16 direct, ) = dep.getHashLadderReveal(
-      handler.entityOf(0), handler.entityOf(1), _ladderOf(0, 0x0fff), true
-    );
-    (uint16 reversed, ) = dep.getHashLadderReveal(
-      handler.entityOf(1), handler.entityOf(0), _ladderOf(0, 0x0fff), true
-    );
-    assertEq(direct, 0x0fff, "direct Target write missing");
-    assertEq(reversed, 0, "write leaked into the reversed slot");
-
-    handler.registerReveal(1, 0, 0 /*target*/, 0x7fff, 0, 1);
-    (uint16 reversed2, ) = dep.getHashLadderReveal(
-      handler.entityOf(1), handler.entityOf(0), _ladderOf(0, 0x7fff), true
-    );
-    assertEq(reversed2, 0x7fff, "reverse participant cannot write its own slot");
+  function _slot(uint256 bucket, uint256 deadline) internal view returns (uint16) {
+    return dep.hashLadderReveals(handler.ladderOf(bucket), deadline);
   }
 
-  /// @notice Pre-dispute Source evidence and all retries preserve first-seen time.
-  function test_control_sourceSingleShotSemantics() public {
-    // Publish before any dispute; later starts must not invalidate evidence.
-    handler.registerReveal(0, 1, 1 /*source*/, 0x1234, 1, 3);
-    (uint16 ratio, uint256 ts) =
-      dep.getHashLadderReveal(handler.entityOf(0), handler.entityOf(1), _ladderOf(1, 0x1234), false);
-    assertEq(ratio, 0x1234, "pre-dispute Source evidence rejected");
-    assertGt(ts, 0, "missing first-seen timestamp");
-
-    // Open the dispute (starts the 50s owner window), then write inside it.
-    handler.openDispute(0, 1, 7);
-    handler.registerReveal(0, 1, 1 /*source*/, 0x1234, 1, 5 /*no warp*/);
-    (ratio, ts) = dep.getHashLadderReveal(handler.entityOf(0), handler.entityOf(1), _ladderOf(1, 0x1234), false);
-    assertEq(ratio, 0x1234, "in-window Source write rejected");
-
-    // Exact retry at a later time: sticky — revealedAt must not move.
-    handler.advance(1, 10);
-    handler.registerReveal(0, 1, 1, 0x1234, 1, 5);
-    (uint16 ratio2, uint256 ts2) =
-      dep.getHashLadderReveal(handler.entityOf(0), handler.entityOf(1), _ladderOf(1, 0x1234), false);
-    assertEq(ratio2, 0x1234, "exact retry changed the ratio");
-    assertEq(ts2, ts, "exact retry refreshed the Source timestamp");
-
-    // Conflicting retry: rejected, slot unchanged.
-    handler.registerReveal(0, 1, 1, 0x4321, 1, 5);
-    (uint16 ratio3, ) = dep.getHashLadderReveal(handler.entityOf(0), handler.entityOf(1), _ladderOf(1, 0x1234), false);
-    assertEq(ratio3, 0x1234, "conflicting Source retry replaced the record");
+  /// @notice CONTROL: a griefer who ports a lower derived ratio first cannot
+  ///         block the full fill, and one who ports it later cannot reduce it.
+  function test_control_lowerRatioNeverHurts() public {
+    uint256 deadline = vm.getBlockTimestamp() + 100;
+    handler.writeReveal(3, 0x0123, 0, deadline, true, false);
+    assertEq(_slot(0, deadline), 0x0123, "first timely write missing");
+    handler.writeReveal(1, type(uint16).max, 0, deadline, true, false);
+    assertEq(_slot(0, deadline), type(uint16).max, "a lower first write blocked the fill");
+    handler.writeReveal(3, 0x0123, 0, deadline, true, false);
+    handler.writeReveal(3, 0x0fff, 0, deadline, false, false);
+    assertEq(_slot(0, deadline), type(uint16).max, "a lower later write reduced the fill");
+    assertEq(handler.keptSlots(), 2, "control: lower retries were not accepted as no-ops");
   }
 
-  /// @notice Asymmetric starts and finality never gate registry publication.
-  function test_control_asymmetricWindowsDoNotGatePublication() public {
-    uint256 left = entity[0] < entity[1] ? 0 : 1;
-    uint256 right = entity[0] < entity[1] ? 1 : 0;
+  /// @notice CONTROL: evidence counts at the deadline itself and never after it.
+  function test_control_deadlineIsInclusiveAndFinal() public {
+    uint256 deadline = vm.getBlockTimestamp() + 100;
+    vm.warp(deadline);
+    handler.writeReveal(0, 0x1111, 1, deadline, false, false);
+    assertEq(_slot(1, deadline), 0x1111, "write at the deadline rejected");
+    vm.warp(deadline + 1);
+    handler.writeReveal(0, 0x2222, 1, deadline, false, false);
+    handler.writeReveal(0, 0x2222, 1, deadline, true, false);
+    assertEq(_slot(1, deadline), 0x1111, "late evidence replaced timely evidence");
+    assertEq(handler.lateAttempts(), 2, "control: late writes were not attempted");
+    this.invariant_lateEvidenceIsInert();
+  }
+
+  /// @notice CONTROL: the deadline separates the legs of one ladder.
+  function test_control_deadlinesAreIsolated() public {
+    uint256 source = vm.getBlockTimestamp() + 100;
+    uint256 target = source + 3600;
+    handler.writeReveal(0, 0x1234, 2, source, false, false);
+    assertEq(_slot(2, source), 0x1234, "Source slot missing");
+    assertEq(_slot(2, target), 0, "Source write leaked into the Target slot");
+  }
+
+  /// @notice CONTROL: disputes, their windows and their end never gate a reveal.
+  function test_control_disputesDoNotGatePublication() public {
+    uint256 deadline = vm.getBlockTimestamp() + 1000;
     handler.openDispute(0, 1, 7);
-    assertTrue(handler.disputesStarted() == 1, "control: dispute did not start");
+    assertEq(handler.disputesStarted(), 1, "control: dispute did not start");
     assertEq(handler.checkWindowSides(), 0, "control: windows on wrong sides");
-
     // t = S+60: inside RIGHT's 70s window, outside LEFT's 50s window.
     handler.advance(1, 60);
-
-    // RIGHT-side writer (owner window 70): accepted.
-    handler.registerReveal(right, left, 1 /*source*/, 0x1111, 0 /*bucket*/, 1 /*no warp*/);
-    (uint16 rightRatio, ) =
-      dep.getHashLadderReveal(handler.entityOf(right), handler.entityOf(left), _ladderOf(0, 0x1111), false);
-    assertEq(rightRatio, 0x1111, "RIGHT-side in-window write was rejected");
-
-    // LEFT-side writer (owner window 50): the same t=S+60 is OUT of window.
-    handler.registerReveal(left, right, 1 /*source*/, 0x2222, 1 /*bucket*/, 1 /*no warp*/);
-    (uint16 leftRatio, ) =
-      dep.getHashLadderReveal(handler.entityOf(left), handler.entityOf(right), _ladderOf(1, 0x2222), false);
-    assertEq(leftRatio, 0x2222, "relative window blocked absolute evidence");
-
-    // Closing a dispute does not consume a fresh registry slot.
+    handler.writeReveal(0, 0x1111, 0, deadline, false, false);
+    handler.writeReveal(1, 0x2222, 1, deadline, false, false);
     handler.closeDispute(0, 1);
     assertEq(handler.disputesClosed(), 1, "control: dispute did not close");
-    handler.registerReveal(right, left, 2 /*source*/, 0x3333, 2 /*bucket*/, 1 /*no warp*/);
-    (uint16 afterClose, ) =
-      dep.getHashLadderReveal(handler.entityOf(right), handler.entityOf(left), _ladderOf(2, 0x3333), false);
-    assertEq(afterClose, 0x3333, "closed dispute blocked publication");
-    assertEq(handler.validFirstWriteRejected(), 0, "oracle flagged the correct control");
+    handler.writeReveal(2, 0x3333, 2, deadline, false, false);
+    assertEq(_slot(0, deadline), 0x1111, "LEFT window blocked evidence");
+    assertEq(_slot(1, deadline), 0x2222, "RIGHT window blocked evidence");
+    assertEq(_slot(2, deadline), 0x3333, "closed dispute blocked evidence");
+    assertEq(handler.timelyRejected(), 0, "oracle flagged the correct control");
   }
 
-  /// @dev ladderHash for a handler bucket/ratio pair (same derivation as the
-  ///      handler's _ladderMaterial).
-  function _ladderOf(uint256 bucket, uint16 ratio) internal pure returns (bytes32) {
-    bytes32 fullHash = keccak256(abi.encode(keccak256(abi.encode(bucket, "full"))));
-    bytes32 partialRoot;
-    if (ratio == type(uint16).max) {
-      partialRoot = keccak256(abi.encode(bucket, "root"));
-    } else {
-      bytes32[4] memory reveals;
-      for (uint8 i = 0; i < 4; i++) {
-        bytes32 base = keccak256(abi.encode(bucket, "nib", i));
-        uint8 digit = uint8((uint256(ratio) >> ((3 - i) * 4)) & 0x0f);
-        // revealForNibble = H^(15-digit)(base)
-        reveals[i] = _hashSteps(base, 15 - digit);
-      }
-      bytes32[4] memory roots;
-      for (uint8 i = 0; i < 4; i++) {
-        uint8 digit = uint8((uint256(ratio) >> ((3 - i) * 4)) & 0x0f);
-        roots[i] = _hashSteps(reveals[i], digit);
-      }
-      partialRoot = keccak256(abi.encodePacked(roots[0], roots[1], roots[2], roots[3]));
-    }
-    return keccak256(abi.encodePacked(fullHash, partialRoot));
-  }
-
-  function _hashSteps(bytes32 node, uint8 steps) internal pure returns (bytes32 result) {
-    result = node;
-    for (uint8 i = 0; i < steps; i++) {
-      result = keccak256(abi.encodePacked(result));
-    }
+  /// @notice Rehearsal proving every oracle branch is reachable.
+  function test_rehearsalHashLadderReveal() public {
+    uint256 deadline = vm.getBlockTimestamp() + 100;
+    handler.openDispute(0, 1, 42);
+    handler.writeReveal(0, 100, 0, deadline, false, false);
+    handler.writeReveal(1, 200, 0, deadline, true, false);
+    handler.writeReveal(2, 100, 0, deadline, true, false);
+    handler.writeReveal(2, 300, 0, deadline, true, true);
+    vm.warp(deadline + 1);
+    handler.writeReveal(2, 300, 0, deadline, true, false);
+    assertEq(handler.raisedSlots(), 2, "rehearsal failed to raise a slot");
+    assertEq(handler.keptSlots(), 1, "rehearsal failed to keep a slot");
+    assertEq(handler.invalidWitnessAttempts(), 1, "rehearsal failed to forge a witness");
+    assertEq(handler.lateAttempts(), 1, "rehearsal failed to write late");
+    this.invariant_slotsHoldHighestTimelyRatio();
+    this.invariant_lateEvidenceIsInert();
+    this.invariant_timelyEvidenceIsAlwaysAccepted();
+    this.invariant_windowsAndWitnessesAreSound();
   }
 
   // ═══════════════ coverage report ═══════════════
@@ -189,27 +147,9 @@ contract HashLadderInvariants is XlnFixture {
   function invariant_callSummary() public view {
     console.log("disputes opened      ", handler.disputesStarted());
     console.log("disputes closed      ", handler.disputesClosed());
-    console.log("registrations ok     ", handler.registrationsAccepted());
-    console.log("registrations rejected", handler.registrationsRejected());
-    console.log("-- source writes     ", handler.sourceWrites());
-    console.log("-- target writes     ", handler.targetWrites());
-    console.log("-- tracked slots     ", handler.slotCount());
+    console.log("slots raised         ", handler.raisedSlots());
+    console.log("slots kept           ", handler.keptSlots());
+    console.log("-- late attempts     ", handler.lateAttempts());
     console.log("-- invalid witness   ", handler.invalidWitnessAttempts());
-    console.log("-- closed-dispute src", handler.closedDisputeSourceAttempts());
-  }
-
-  /// @notice Deterministic rehearsal proving both roles record and reject conflicting retries non-vacuously.
-  function test_rehearsalHashLadderReveal() public {
-    handler.openDispute(0, 1, 42);
-    handler.registerReveal(0, 1, 1, 100, 0, 1);
-    handler.registerReveal(1, 0, 0, 100, 0, 1);
-    handler.registerReveal(1, 0, 0, 200, 0, 1);
-    assertGt(handler.disputesStarted(), 0, "rehearsal failed to open dispute");
-    assertGt(handler.sourceWrites(), 0, "rehearsal failed to write source role");
-    assertGt(handler.targetWrites(), 0, "rehearsal failed to write target role");
-    assertGt(handler.registrationsRejected(), 0, "rehearsal failed to reject conflicting retry");
-    this.invariant_orderedPairSlotsAreIsolated();
-    this.invariant_sourceRevealsAreSticky();
-    this.invariant_targetRevealsAreSticky();
   }
 }

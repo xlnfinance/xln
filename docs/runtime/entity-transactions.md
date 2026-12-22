@@ -19,7 +19,7 @@ This folder owns entity-layer transaction application.
 - `handlers/dispute.ts`, `handlers/settle.ts`, `handlers/j-broadcast.ts`
   J-layer state transitions and settlement broadcast path.
 - `handlers/cross-j-*.ts`
-  Cross-j setup, fill, clear, salvage, sweep, and book-order coordination.
+  Cross-j setup, fill, clear, sweep, and book-order coordination.
 - `cross-jurisdiction-helpers.ts`
   Shared validation/binding helpers used by cross-j handlers.
 

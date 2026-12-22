@@ -4,7 +4,7 @@ import { rejectFailure, haltRuntimeFailure } from '../../protocol/errors/failure
 
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionRouteDomain, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus, CrossJurisdictionTimePolicy } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionRouteDomain, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus, CrossJurisdictionTimePolicy } from '../../types/cross-jurisdiction';
 import type { RuntimeReplica } from '../../runtime/types';
 import {
   buildHashLadderProof,
@@ -341,6 +341,12 @@ const cloneCrossJurisdictionSwapLeg = (value: CrossJurisdictionSwapLeg): CrossJu
   amount: BigInt(value.amount),
 });
 
+const cloneCrossJurisdictionRevealWitness = (witness: CrossJurisdictionRevealWitness): CrossJurisdictionRevealWitness => ({
+  fillRatio: witness.fillRatio,
+  fullSecret: witness.fullSecret,
+  reveals: [...witness.reveals],
+});
+
 const cloneCrossJurisdictionPullLeg = (value: CrossJurisdictionPullLeg | undefined): CrossJurisdictionPullLeg | undefined => {
   if (!value) return undefined;
   return {
@@ -505,6 +511,8 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const executionTargetAmount = optionalBigInt(route.executionTargetAmount);
   const domain = cloneCrossJurisdictionRouteDomain(route.domain);
   const timePolicy = cloneCrossJurisdictionTimePolicy(route.timePolicy);
+  const sourceRegistryFillRatio = optionalNumber(route.sourceRegistryFillRatio);
+  const targetRegistryFillRatio = optionalNumber(route.targetRegistryFillRatio);
   const expiresAt = optionalNumber(route.expiresAt);
 
   if (routeHash) clone.routeHash = routeHash;
@@ -526,32 +534,9 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (executionTargetAmount !== undefined) clone.executionTargetAmount = executionTargetAmount;
   if (domain) clone.domain = domain;
   if (timePolicy) clone.timePolicy = timePolicy;
-  if (route.sourceRegistryRecord) {
-    clone.sourceRegistryRecord = {
-      fillRatio: route.sourceRegistryRecord.fillRatio,
-      revealedAt: route.sourceRegistryRecord.revealedAt,
-    };
-  }
-  if (route.targetRegistryRecord) {
-    clone.targetRegistryRecord = {
-      fillRatio: route.targetRegistryRecord.fillRatio,
-      revealedAt: route.targetRegistryRecord.revealedAt,
-    };
-  }
-  if (route.pendingSourceRegistryReveal) {
-    clone.pendingSourceRegistryReveal = {
-      fillRatio: route.pendingSourceRegistryReveal.fillRatio,
-      fullSecret: route.pendingSourceRegistryReveal.fullSecret,
-      reveals: [...route.pendingSourceRegistryReveal.reveals] as [string, string, string, string],
-    };
-  }
-  if (route.pendingTargetRegistryReveal) {
-    clone.pendingTargetRegistryReveal = {
-      fillRatio: route.pendingTargetRegistryReveal.fillRatio,
-      fullSecret: route.pendingTargetRegistryReveal.fullSecret,
-      reveals: [...route.pendingTargetRegistryReveal.reveals] as [string, string, string, string],
-    };
-  }
+  if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
+  if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
+  if (route.sourceReveal) clone.sourceReveal = cloneCrossJurisdictionRevealWitness(route.sourceReveal);
   if (expiresAt !== undefined) clone.expiresAt = expiresAt;
   return clone;
 }

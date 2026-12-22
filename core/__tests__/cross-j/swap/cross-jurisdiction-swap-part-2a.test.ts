@@ -325,13 +325,12 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     const forgedOpeningBinding = buildCrossJurisdictionPullBinding(route, 'source');
     const revealed = { fillRatio: 1, fullSecret: `0x${'00'.repeat(32)}`, reveals: ['0x', '0x', '0x', '0x'] as [string, string, string, string] };
-    // Only this side's own chain events may write registry results: a peer's opening carries none.
+    // A peer's opening carries neither locally observed registry results nor a Source witness.
     for (const progress of [
       { cumulativeFillRatio: 1 },
-      { sourceRegistryRecord: { fillRatio: 1, revealedAt: 1 } },
-      { targetRegistryRecord: { fillRatio: 1, revealedAt: 1 } },
-      { pendingSourceRegistryReveal: revealed },
-      { pendingTargetRegistryReveal: revealed },
+      { sourceRegistryFillRatio: 1 },
+      { targetRegistryFillRatio: 1 },
+      { sourceReveal: revealed },
     ]) {
       const openingAccount = makeAccount(sourceHub, sourceUser);
       const opening = await applyAccountTx(openingAccount, {
