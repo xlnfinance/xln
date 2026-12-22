@@ -974,6 +974,11 @@ const logReplicaMetaDebug = (
 
 const bookCacheKey = (entityId: string, pairId: string): string => `${entityId}\u0000${pairId}`;
 
+const applyCacheDelta = <V>(cache: Map<string, V>, dels: Iterable<string>, puts: Iterable<readonly [string, V]>): void => {
+  for (const key of dels) cache.delete(key);
+  for (const [key, value] of puts) cache.set(key, value);
+};
+
 const prepareBookGraphWrites = async (
   prepared: PreparedStorageFrameSave,
   putsToMaterialize: readonly StorageDoc[],
@@ -984,19 +989,17 @@ const prepareBookGraphWrites = async (
   cachePuts: ReadonlyMap<string, import('../../books/swap/core').BookState>;
   cacheDels: ReadonlySet<string>;
 }>> => {
-  const cache = prepared.state.storagePersistedBooks instanceof Map
-    ? prepared.state.storagePersistedBooks as Map<string, import('../../books/swap/core').BookState>
-    : new Map<string, import('../../books/swap/core').BookState>();
+  const cache = prepared.state.storagePersistedBooks;
   const puts: Array<Readonly<{ key: Buffer; value: Buffer }>> = [];
   const dels: Buffer[] = [];
   const cachePuts = new Map<string, import('../../books/swap/core').BookState>();
   const cacheDels = new Set<string>();
   const bookPuts = putsToMaterialize
     .filter((doc): doc is Extract<StorageDoc, { family: 'book' }> => doc.family === 'book')
-    .sort((left, right) => `${left.entityId}\u0000${left.pairId}`.localeCompare(`${right.entityId}\u0000${right.pairId}`));
+    .sort((left, right) => bookCacheKey(left.entityId, left.pairId).localeCompare(bookCacheKey(right.entityId, right.pairId)));
   for (const doc of bookPuts) {
     const key = bookCacheKey(doc.entityId, doc.pairId);
-    const previous = cache.get(key);
+    const previous = cache?.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: doc.entityId,
@@ -1013,7 +1016,7 @@ const prepareBookGraphWrites = async (
     (candidate): candidate is Extract<StorageDocRef, { family: 'book' }> => candidate.family === 'book',
   )) {
     const key = bookCacheKey(ref.entityId, ref.pairId);
-    const previous = cache.get(key);
+    const previous = cache?.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: ref.entityId,
@@ -1062,10 +1065,10 @@ const prepareStorageStateCommitments = async (
         puts: materializedPuts,
         entityStates: materializedEntityStates,
         dels: materializedDels,
-        ...(state.storagePersistedAccounts instanceof Map
+        ...(state.storagePersistedAccounts
           ? { previousAccounts: state.storagePersistedAccounts }
           : {}),
-        ...(state.storagePersistedEntities instanceof Map
+        ...(state.storagePersistedEntities
           ? { previousEntities: state.storagePersistedEntities }
           : {}),
       })
@@ -1079,7 +1082,7 @@ const prepareStorageStateCommitments = async (
         puts: [],
         dels: [],
         cachePuts: new Map(),
-        cacheDels: new Set(),
+        cacheDels: new Set<string>(),
       };
   checkpoint('bookGraph');
 
@@ -1500,29 +1503,14 @@ const commitStorageFrame = async (
     currentCacheWriteMs = options.getPerfMs() - currentWriteStartedAt;
   });
   if (prepared.shouldMaterialize) {
-    options.env.infrastructure ??= {};
-    const bookCache = options.env.infrastructure.storagePersistedBooks instanceof Map
-      ? options.env.infrastructure.storagePersistedBooks
-      : new Map();
-    for (const key of commitments.bookGraphWrites.cacheDels) bookCache.delete(key);
-    for (const [key, book] of commitments.bookGraphWrites.cachePuts) bookCache.set(key, book);
-    options.env.infrastructure.storagePersistedBooks = bookCache;
-    const accountCache = options.env.infrastructure.storagePersistedAccounts instanceof Map
-      ? options.env.infrastructure.storagePersistedAccounts
-      : new Map();
-    for (const key of commitments.liveStateGraph?.accountCacheDels ?? []) accountCache.delete(key);
-    for (const [key, account] of commitments.liveStateGraph?.accountCachePuts ?? []) {
-      accountCache.set(key, account);
+    const caches = options.env.infrastructure ??= {};
+    const { bookGraphWrites, liveStateGraph } = commitments;
+    applyCacheDelta(caches.storagePersistedBooks ??= new Map(), bookGraphWrites.cacheDels, bookGraphWrites.cachePuts);
+    if (liveStateGraph) {
+      const { accountCacheDels, accountCachePuts, entityCacheDels, entityCachePuts } = liveStateGraph;
+      applyCacheDelta(caches.storagePersistedAccounts ??= new Map(), accountCacheDels, accountCachePuts);
+      applyCacheDelta(caches.storagePersistedEntities ??= new Map(), entityCacheDels, entityCachePuts);
     }
-    options.env.infrastructure.storagePersistedAccounts = accountCache;
-    const entityCache = options.env.infrastructure.storagePersistedEntities instanceof Map
-      ? options.env.infrastructure.storagePersistedEntities
-      : new Map();
-    for (const key of commitments.liveStateGraph?.entityCacheDels ?? []) entityCache.delete(key);
-    for (const [key, entity] of commitments.liveStateGraph?.entityCachePuts ?? []) {
-      entityCache.set(key, entity);
-    }
-    options.env.infrastructure.storagePersistedEntities = entityCache;
   }
   options.onPersistenceProgress?.('current-cache-write-done');
   await options.onPersistenceBoundary?.('after-current-cache-commit');
