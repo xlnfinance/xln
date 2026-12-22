@@ -495,13 +495,13 @@ fn a_proof_signed_through_a_registered_member_entity_verifies() {
             .expect("nested envelope"),
         );
         let boards = case.state.certified_board_state.as_mut().expect("boards");
-        let known = boards.resolve(&[2; 32]).expect("peer board").clone();
+        let known = *boards.resolve(&[2; 32]).expect("peer board");
         let child_board = known.board_hash;
         boards
             .put(crate::CertifiedBoardRecord {
                 board_hash: parent_board,
                 board_epoch: known.board_epoch + 1,
-                ..known.clone()
+                ..known
             })
             .expect("parent board");
         if child_known {

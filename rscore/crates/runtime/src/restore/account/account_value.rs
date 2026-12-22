@@ -199,7 +199,7 @@ pub fn hex_fixed(
     if bytes.len() != length {
         return Err(invalid(format!("HEX_FIXED:{field}:{length}")));
     }
-    Ok(xln_rscore_protocol::hex_util::encode_hex_prefixed(&bytes))
+    Ok(xln_rscore_protocol::hex_util::encode_hex_prefixed(bytes))
 }
 
 pub fn entity(value: &AbiValue, field: &'static str) -> Result<EntityId, AccountWireRestoreError> {

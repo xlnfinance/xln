@@ -654,6 +654,17 @@ impl CertifiedBoardState {
     }
 }
 
+impl crate::EntityStateSlice {
+    /// The board of a registered Entity as this Entity has it certified.
+    pub(crate) fn board_authority(
+        &self,
+        entity: &[u8; 32],
+    ) -> Option<xln_rscore_engine::CertifiedBoardAuthority> {
+        let boards = self.certified_board_state.as_ref()?;
+        boards.resolve(entity).map(CertifiedBoardRecord::authority)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -903,16 +914,5 @@ mod tests {
         assert_eq!(record.previous_board_valid_until, 107);
         assert_eq!(record.previous_board_hash_2, [0xbb; 32]);
         assert_eq!(record.previous_board_valid_until_2, 105);
-    }
-}
-
-impl crate::EntityStateSlice {
-    /// The board of a registered Entity as this Entity has it certified.
-    pub(crate) fn board_authority(
-        &self,
-        entity: &[u8; 32],
-    ) -> Option<xln_rscore_engine::CertifiedBoardAuthority> {
-        let boards = self.certified_board_state.as_ref()?;
-        boards.resolve(entity).map(CertifiedBoardRecord::authority)
     }
 }
