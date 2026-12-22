@@ -406,7 +406,12 @@ fn the_hub_never_discloses_a_second_ratio_of_one_ladder() {
     assert_eq!(queue(&mut state, 0x1000), RevealQueueResult::AlreadyQueued);
     assert!(queued_ratios(&state).is_empty());
     // Withdrawn and queued again: it is still the first witness.
-    state.j_batch_state.as_mut().unwrap().recovery_batches.clear();
+    state
+        .j_batch_state
+        .as_mut()
+        .unwrap()
+        .recovery_batches
+        .clear();
     assert!(!underway(&state));
     assert_eq!(queue(&mut state, 0x1000), RevealQueueResult::Queued);
     assert_eq!(queued_ratios(&state), [0x0fff]);

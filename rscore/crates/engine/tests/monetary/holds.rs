@@ -74,7 +74,21 @@ fn resting_swap(side: Side, amount: &BigInt) -> AccountReplica {
         0.into(),
     )
     .expect("representable delta with one collateral unit and uint256 credit");
-    let base = replica(entity(0x11), entity(0x11), entity(0x22), vec![row]);
+    // Leave one more unit inbound so the second offer reaches the hold check.
+    let wanted = Delta::new(
+        token(2),
+        1.into(),
+        u8::from(side == Side::Right).into(),
+        0.into(),
+        row.right_credit_limit().clone(),
+        row.left_credit_limit().clone(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+    )
+    .expect("room to receive the whole amount");
+    let base = replica(entity(0x11), entity(0x11), entity(0x22), vec![row, wanted]);
     let result = SequentialAccountEngine::apply_with_context(
         &base,
         side,
