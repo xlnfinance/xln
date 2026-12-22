@@ -275,7 +275,6 @@ fn assert_drain(
     // Local readiness gates incoming financial messages. It must not prevent
     // an already caught-up peer from receiving durable pre-crash messages.
     ingress.set_delivery_ready(local_ready).unwrap();
-    writer.publisher.set_delivery_ready(local_ready).unwrap();
     assert_eq!(
         writer.retry_publication().unwrap().unwrap().durable_height,
         Some(writer.store.latest_height())

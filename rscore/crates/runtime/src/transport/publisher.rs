@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::storage::native::{DurableRuntimeFrame, NativeRuntimeStore};
@@ -20,11 +20,6 @@ const DEFAULT_MAX_ENVELOPE_ROWS: usize = 10_000;
 const DEFAULT_MAX_PLAINTEXT_BYTES: usize = 256 * 1024 * 1024;
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 const TARGET_RETRY_BACKOFF: Duration = Duration::from_millis(100);
-
-fn profile_publication() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("XLN_RSCORE_PROFILE_PUBLICATION").as_deref() == Ok("1"))
-}
 
 #[derive(Clone, Debug)]
 pub struct DirectOutboxPublisherConfig {
@@ -501,10 +496,6 @@ impl DirectOutboxPublisher {
         } else {
             self.target_order.push_back(target);
         }
-    }
-
-    pub fn set_delivery_ready(&mut self, ready: bool) -> Result<(), RuntimeTransportError> {
-        self.inbound.set_delivery_ready(ready)
     }
 
     pub fn backlog(&self) -> PublicationBacklog {

@@ -90,9 +90,6 @@ fn attached_test_ingress(
     ingress
         .set_delivery_ready(true)
         .expect("fixture ingress ready");
-    processor
-        .set_delivery_ready(true)
-        .expect("fixture publisher ready");
     ingress
 }
 
@@ -1252,9 +1249,6 @@ fn two_authenticated_socket_messages_coalesce_into_one_durable_runtime_frame() {
     source_ingress
         .set_delivery_ready(true)
         .expect("source receive ready");
-    publisher
-        .set_delivery_ready(true)
-        .expect("source publisher ready");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     for durable in [&first, &second] {
         let mut report = publisher
