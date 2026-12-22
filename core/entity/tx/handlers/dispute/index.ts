@@ -260,6 +260,8 @@ export const handlePrepareDispute = async (
     );
     return { newState, outputs };
   }
+  // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
+  validateCrossJurisdictionDisputeRoute(newState, counterpartyEntityId, entityTx.data.crossJurisdictionRouteId);
   if ((visible.status ?? 'active') === 'dispute_preparing') {
     const issues = collectDisputeEvidenceReadinessIssues(newState, visible);
     if (issues.length === 0) {
@@ -282,8 +284,6 @@ export const handlePrepareDispute = async (
   if (!Number.isSafeInteger(Number(newState.timestamp ?? 0) + minCooldownMs)) {
     throw rejectFailure('PREPARE_DISPUTE_COOLDOWN_INVALID');
   }
-  // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
-  validateCrossJurisdictionDisputeRoute(newState, counterpartyEntityId, entityTx.data.crossJurisdictionRouteId);
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const recoveryPlan = planCrossJurisdictionTargetRecovery(

@@ -276,6 +276,12 @@ fn authorize_intent(
             return refuse(&format!("CROSS_J_{signer}_MISSING"));
         }
     }
+    // Opening consumed the first permission. A second one would let the same Pulls lock again
+    // after their secrets are public.
+    let opened = state.cross_jurisdiction_swaps.as_ref();
+    if opened.is_some_and(|routes| routes.get(&order_id).is_some()) {
+        return refuse("CROSS_J_USER_AUTH_ALREADY_OPENED");
+    }
     let inserted = insert_exact(
         &mut state.cross_jurisdiction_authorizations,
         &order_id,

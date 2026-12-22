@@ -103,7 +103,7 @@ const authorizeCrossJurisdictionIntent = (
   role: 'source' | 'target',
 ): CrossJSetupResult => {
   if (route.status !== 'intent' || route.sourcePull || route.targetPull) {
-    throw haltRuntimeFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
+    throw rejectFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
   }
   const expiryError = crossJExpiryError(route.expiresAt, deterministicEntityTimestamp(state, env));
   if (expiryError) throw rejectFailure('CROSS_J_USER_AUTH_EXPIRY', `CROSS_J_USER_AUTH_EXPIRY:${route.orderId}:${expiryError}`);
@@ -115,10 +115,14 @@ const authorizeCrossJurisdictionIntent = (
   const sourceHubSignerId = normalizeEntityRef(route.sourceHubSignerId || '');
   const targetHubSignerId = normalizeEntityRef(route.targetHubSignerId || '');
   const targetSignerId = normalizeEntityRef(route.targetSignerId || '');
-  if (!sourceSignerId) throw haltRuntimeFailure("CROSS_J_SOURCE_SIGNER_MISSING", `CROSS_J_SOURCE_SIGNER_MISSING:${route.orderId}`);
-  if (!sourceHubSignerId) throw haltRuntimeFailure("CROSS_J_SOURCE_HUB_SIGNER_MISSING", `CROSS_J_SOURCE_HUB_SIGNER_MISSING:${route.orderId}`);
-  if (!targetHubSignerId) throw haltRuntimeFailure("CROSS_J_TARGET_HUB_SIGNER_MISSING", `CROSS_J_TARGET_HUB_SIGNER_MISSING:${route.orderId}`);
-  if (!targetSignerId) throw haltRuntimeFailure("CROSS_J_TARGET_SIGNER_MISSING", `CROSS_J_TARGET_SIGNER_MISSING:${route.orderId}`);
+  if (!sourceSignerId) throw rejectFailure("CROSS_J_SOURCE_SIGNER_MISSING", `CROSS_J_SOURCE_SIGNER_MISSING:${route.orderId}`);
+  if (!sourceHubSignerId) throw rejectFailure("CROSS_J_SOURCE_HUB_SIGNER_MISSING", `CROSS_J_SOURCE_HUB_SIGNER_MISSING:${route.orderId}`);
+  if (!targetHubSignerId) throw rejectFailure("CROSS_J_TARGET_HUB_SIGNER_MISSING", `CROSS_J_TARGET_HUB_SIGNER_MISSING:${route.orderId}`);
+  if (!targetSignerId) throw rejectFailure("CROSS_J_TARGET_SIGNER_MISSING", `CROSS_J_TARGET_SIGNER_MISSING:${route.orderId}`);
+  // Opening consumed the first permission. A second one would let the same Pulls lock again after their secrets are public.
+  if (state.crossJurisdictionSwaps?.has(route.orderId)) {
+    throw rejectFailure('CROSS_J_USER_AUTH_ALREADY_OPENED', `CROSS_J_USER_AUTH_ALREADY_OPENED:${route.orderId}`);
+  }
   state.crossJurisdictionAuthorizations = ensureEntityCollectionCandidate(
     state.crossJurisdictionAuthorizations,
     cloneCrossJurisdictionRoute,
@@ -152,14 +156,15 @@ const authorizeCrossJurisdictionIntent = (
   return { newState: state, outputs };
 };
 
-/** Why this user's Account may not leave one more intent waiting for its Pulls, or null. */
+/** Why this user's Account may not leave one more order waiting for its Pulls, or null. */
 const waitingIntentPlaceError = (state: EntityState, route: CrossJurisdictionSwapRoute): string | null => {
   const user = normalizeEntityRef(route.source.entityId);
   const accountId = findAccountKey(state, user);
   if (!accountId || state.accounts.get(accountId)?.status !== 'active') return 'source Account is not active';
   let waiting = 0;
   for (const stored of state.crossJurisdictionSwaps?.values() ?? []) {
-    if (stored.status === 'intent' && normalizeEntityRef(stored.source.entityId) === user) waiting += 1;
+    const opens = stored.status === 'intent' || stored.status === 'target_prepared';
+    if (opens && normalizeEntityRef(stored.source.entityId) === user) waiting += 1;
   }
   return waiting >= LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS
     ? `too many waiting orders: max ${LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}`

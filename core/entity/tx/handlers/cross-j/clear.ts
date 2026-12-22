@@ -308,6 +308,7 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   return requestFilledRouteReveal(context, canonicalRoute, accountId, ratio);
 };
 
+/** The command names a step of the order: a late, repeated or wrong one is refused alone. */
 const validateClearMaterialization = (
   state: EntityState,
   entityTx: CrossJurisdictionClearMaterializationTx,
@@ -326,17 +327,17 @@ const validateClearMaterialization = (
   const storedRoute = state.crossJurisdictionSwaps?.get(orderId);
   if (!storedRoute) throw rejectFailure('CROSS_J_CLEAR_ROUTE_MISSING', `CROSS_J_CLEAR_ROUTE_MISSING:${orderId}`);
   if (storedRoute.status !== 'clear_requested') {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING", `CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING", `CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING:${orderId}`);
   }
   const route = withCanonicalCrossJurisdictionRouteHash(storedRoute);
   if (!route.sourcePull || !route.targetPull) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_PULLS_MISSING", `CROSS_J_CLEAR_MATERIALIZE_PULLS_MISSING:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_PULLS_MISSING", `CROSS_J_CLEAR_MATERIALIZE_PULLS_MISSING:${orderId}`);
   }
   if (normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(state.entityId)) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_HUB_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_HUB_MISMATCH:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_HUB_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_HUB_MISMATCH:${orderId}`);
   }
   const { fillRatio } = getCrossJurisdictionCommittedFillAmounts(route);
-  if (fillRatio <= 0) throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING:${orderId}`);
+  if (fillRatio <= 0) throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_FILL_MISSING:${orderId}`);
   let decodedRatio: number;
   try {
     decodedRatio = verifyHashLadderBinary({
@@ -344,23 +345,23 @@ const validateClearMaterialization = (
       partialRoot: route.sourcePull.partialRoot,
     }, binary).fillRatio;
   } catch (error) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID", `CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID:${orderId}:` +
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID", `CROSS_J_CLEAR_MATERIALIZE_BINARY_INVALID:${orderId}:` +
         `${error instanceof Error ? error.message : String(error)}`);
   }
   if (decodedRatio !== fillRatio) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH:${orderId}:${decodedRatio}:${fillRatio}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_RATIO_MISMATCH:${orderId}:${decodedRatio}:${fillRatio}`);
   }
   const expectedProof = buildCrossJurisdictionCloseProof(route, binary);
   if (!closeProofMatches(proof, expectedProof)) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH", `CROSS_J_CLEAR_MATERIALIZE_PROOF_MISMATCH:${orderId}`);
   }
   const accountId = findAccountKey(state, route.source.entityId);
   const account = accountId ? state.accounts.get(accountId) : undefined;
   if (!accountId || !account?.state.pulls?.has(route.sourcePull.pullId)) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING", `CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING:${orderId}`);
   }
   if (accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED", `CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED:${orderId}`);
+    throw rejectFailure("CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED", `CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED:${orderId}`);
   }
   return { route, accountId, fillRatio, proof: expectedProof };
 };

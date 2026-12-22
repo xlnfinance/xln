@@ -10,6 +10,8 @@ use crate::scheduler::{
 use crate::{CanonicalEntityTx, EntityTxKind, JBatch, JBatchState};
 
 pub const MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS: usize = 1_000;
+/// A job id is a fixed prefix before a protocol id, and a protocol id may take 256 characters.
+const MAX_SCHEDULED_WAKE_JOB_ID_LENGTH: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScheduledWakeJobKind {
@@ -262,7 +264,7 @@ pub(crate) fn validate_scheduled_wake(
     let mut unique = BTreeSet::new();
     for job in &wake.jobs {
         if job.id.is_empty()
-            || job.id.len() > 256
+            || job.id.len() > MAX_SCHEDULED_WAKE_JOB_ID_LENGTH
             || job.due_at > now
             || !unique.insert((job.kind, job.id.as_str(), job.due_at))
         {

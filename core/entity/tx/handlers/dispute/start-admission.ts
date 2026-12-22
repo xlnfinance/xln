@@ -61,6 +61,11 @@ export const validateCrossJurisdictionDisputeRoute = (
   if (!route.sourcePull || !route.targetPull) {
     throw rejectFailure("DISPUTE_START_CROSS_J_PULLS_MISSING", `DISPUTE_START_CROSS_J_PULLS_MISSING:${routeId}`);
   }
+  // Before the opening is committed the signed proof has no Pull of this order to settle.
+  const { pullId } = isSourceAccount ? route.sourcePull : route.targetPull;
+  if (!state.accounts.get(counterpartyEntityId)?.state.pulls?.has(pullId)) {
+    throw rejectFailure('DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED', `DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED:${routeId}`);
+  }
 };
 
 /**
