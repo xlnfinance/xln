@@ -20,7 +20,8 @@ async function crossEvidence(page: Page, sourceEntityId: string) {
     if (!sourceAccount || !targetAccount || !sourceDelta || !targetDelta) throw new Error('CROSS_TUTORIAL_ACCOUNT_MISSING');
     return {
       orderId: route.orderId, status: route.status, targetEntityId: route.target.counterpartyEntityId,
-      filledSource: route.filledSourceAmount, filledTarget: route.filledTargetAmount,
+      filledSource: (route.source.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n,
+      filledTarget: (route.target.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n,
       sourceProof: route.sourceCloseProof, targetProof: route.targetCloseProof,
       sourceDelta, targetDelta,
       sourceIsLeft: sourceAccount.state.leftEntity === sourceId,

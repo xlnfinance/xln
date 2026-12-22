@@ -30,6 +30,8 @@ export const runCrossProductionRecovery = async (args: WorkerArgs): Promise<void
       sourceHub.entityId,
       targetHub.entityId,
       previous.loadOrderId,
+      BigInt(previous.sourceAmount),
+      BigInt(previous.targetAmount),
     );
     const report = decodeCrossRecoveryReport({
       schema: 'xln-production-cross-swap-recovery-v1',

@@ -67,8 +67,8 @@ const readLeg = (page: Page, leg: Leg, atHeight?: number) =>
         routes: [...(core.crossJurisdictionSwaps?.values() ?? [])].map(route => ({
           orderId: route.orderId,
           status: route.status,
-          filledSource: String(route.filledSourceAmount ?? 0n),
-          filledTarget: String(route.filledTargetAmount ?? 0n),
+          filledSource: String((route.source.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n),
+          filledTarget: String((route.target.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n),
         })),
       };
     },

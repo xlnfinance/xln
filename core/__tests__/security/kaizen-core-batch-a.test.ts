@@ -8,6 +8,8 @@ import { getCreditRequestCap } from '../../account/config/defaults';
 import { requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { CROSS_J_LEG_MARGIN } from '../../extensions/cross-j/deadlines';
 import { buildCrossJurisdictionFillInstruction } from '../../extensions/cross-j/orderbook';
+import { applyCrossJurisdictionFillProgress, crossJurisdictionFillRatioAfter } from '../../extensions/cross-j';
+import { buildCrossJurisdictionFillProgressData } from '../../extensions/cross-j/fill-notice';
 import { applyCommand, createBook, crossJurisdictionExecutableQtyLotsForDimensions, ORDERBOOK_PRICE_SCALE } from '../../books/swap';
 import { LENDING_YEAR_MS } from '../../protocol/dispute/lending-covenant';
 import { demandSavingsRenewals } from '../../books/lend/renewals';
@@ -86,7 +88,7 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
       filledLots: 13_107_000n,
       weightedCost: 13_107_000n * ORDERBOOK_PRICE_SCALE,
     });
-    expect(oneShot?.fillRatio).toBe(13_107);
+    expect(crossJurisdictionFillRatioAfter(route, oneShot!.executionTargetAmount)).toBe(13_107);
 
     // Two 10% fills (6,553,500 each): first rounds to 6,554 (claiming 6,554,000),
     // second MUST accumulate from exact executionTargetAmount (6,553,500 + 6,553,500 = 13,107,000) -> 13,107, NOT 13,108.
@@ -94,20 +96,14 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,
     });
-    expect(first?.fillRatio).toBe(6_554);
-    const afterFirst = {
-      ...route,
-      fillSeq: 1,
-      fillRatio: first!.fillRatio,
-      filledAmount: (65_535_000n * BigInt(first!.fillRatio)) / 65_535n,
-      executionSourceAmount: first!.executionSourceAmount,
-      executionTargetAmount: first!.executionTargetAmount,
-    };
+    const afterFirst = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(first!), 2_000, 'TEST');
+    expect(afterFirst.cumulativeFillRatio).toBe(6_554);
     const second = buildCrossJurisdictionFillInstruction(maker, 'order-path-indep', `${maker}:order-path-indep`, makeMeta(afterFirst), {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,
     });
-    expect(second?.fillRatio).toBe(oneShot!.fillRatio);
+    expect(applyCrossJurisdictionFillProgress(afterFirst, buildCrossJurisdictionFillProgressData(second!), 3_000, 'TEST').cumulativeFillRatio)
+      .toBe(13_107);
   });
 
   test('[920/1000] cross-j executable lots honor 6-decimal TRON WTRX instead of 18-decimal global slot 2', () => {

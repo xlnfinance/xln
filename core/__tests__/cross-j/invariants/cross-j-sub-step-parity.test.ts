@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
-import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
-import { buildCrossJurisdictionFillProgressData, applyCrossJurisdictionExecutionProgress } from '../../../extensions/cross-j/fill-notice';
+import { applyCrossJurisdictionFillProgress, crossJurisdictionFillRatioAfter, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import { buildCrossJurisdictionFillProgressData } from '../../../extensions/cross-j/fill-notice';
 import {
   buildCrossJurisdictionCancelInstruction,
   buildCrossJurisdictionFillInstruction,
   buildCrossJurisdictionMarketOffer,
   getCrossJurisdictionRouteRemainingAmounts,
-  planCrossJurisdictionFillInstruction,
 } from '../../../extensions/cross-j/orderbook';
 import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
 
@@ -39,33 +38,16 @@ test('cross-j one-leg sub-step preserves progress until full fill or cancellatio
   const meta = buildCrossJurisdictionMarketOffer(offer, '0x1111111111111111111111111111111111111111111111111111111111111111');
   if (!meta) throw new Error('CROSS_J_TEST_META_MISSING');
   const orderId = '0x2222222222222222222222222222222222222222222222222222222222222222:order-1';
-  expect(buildCrossJurisdictionFillInstruction('0x2222222222222222222222222222222222222222222222222222222222222222', route.orderId, orderId, meta, {
-    filledLots: 1n, weightedCost: 20_000n,
-  })).toBeNull();
-  expect(route.cumulativeFillRatio).toBe(21_845);
-  const full = buildCrossJurisdictionFillInstruction('0x2222222222222222222222222222222222222222222222222222222222222222', route.orderId, orderId, meta, {
-    filledLots: 2n, weightedCost: 40_000n,
-  });
-  expect(full).toMatchObject({ fillRatio: 65_535, fillSeq: 2, cancelRemainder: false });
-  expect(buildCrossJurisdictionCancelInstruction('0x2222222222222222222222222222222222222222222222222222222222222222', route.orderId, orderId, route))
-    .toMatchObject({ fillRatio: 21_845, fillSeq: 1, cancelRemainder: true });
-
-  // Matcher planner records absorbed sub-step fill even on unmatchable dust remainder (`cancelRemainder: true`).
-  const dustAbsorbed = planCrossJurisdictionFillInstruction(
-    '0x2222222222222222222222222222222222222222222222222222222222222222',
-    route.orderId,
-    orderId,
-    meta,
-    { filledLots: 1n, weightedCost: 20_000n },
-  );
-  expect(dustAbsorbed.subStepAbsorbed).toBe(true);
-  expect(dustAbsorbed.instruction).toMatchObject({
-    fillRatio: 21_845,
-    fillSeq: 2,
-    cancelRemainder: true,
-    executionSourceAmount: 1n,
-    executionTargetAmount: 2n,
-  });
+  const maker = route.makerEntityId;
+  // Fill 1/2 leaves less than one lot, so the rest is cancelled with it.
+  const dust = buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, { filledLots: 1n, weightedCost: 20_000n });
+  expect(dust).toMatchObject({ fillSeq: 2, cancelRemainder: true, executionSourceAmount: 1n, executionTargetAmount: 2n });
+  expect(crossJurisdictionFillRatioAfter(route, 1n + 2n)).toBe(21_845);
+  const full = buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, { filledLots: 2n, weightedCost: 40_000n });
+  expect(full).toMatchObject({ fillSeq: 2, cancelRemainder: false });
+  expect(crossJurisdictionFillRatioAfter(route, 1n + 4n)).toBe(65_535);
+  expect(buildCrossJurisdictionCancelInstruction(maker, route.orderId, orderId, route))
+    .toMatchObject({ fillSeq: 1, cancelRemainder: true, executionSourceAmount: 0n, executionTargetAmount: 0n });
 });
 
 test('cross-j multi-lot sub-step fill persists execution progress, shrinks remaining book liquidity, blocks oversell, and crosses step', () => {
@@ -120,31 +102,16 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
   const meta = buildCrossJurisdictionMarketOffer(offer, hub)!;
   const orderId = `${maker}:${route.orderId}`;
 
-  expect(buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, {
+  const sub = buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, {
     filledLots: 500n,
     weightedCost: 5_000_000n,
-  })).toBeNull();
+  })!;
+  expect(sub).toMatchObject({ fillSeq: 2, cancelRemainder: false, executionSourceAmount: 500n, executionTargetAmount: 500n });
 
-  const plannedSub = planCrossJurisdictionFillInstruction(maker, route.orderId, orderId, meta, {
-    filledLots: 500n,
-    weightedCost: 5_000_000n,
+  const afterSub = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(sub), 2_000, 'TEST');
+  expect(afterSub).toMatchObject({
+    status: 'partially_filled', fillSeq: 2, cumulativeFillRatio: 1, executionSourceAmount: 600n, executionTargetAmount: 600n,
   });
-  expect(plannedSub.subStepAbsorbed).toBe(true);
-  expect(plannedSub.instruction).toMatchObject({
-    fillRatio: 1,
-    fillSeq: 2,
-    cancelRemainder: false,
-    executionSourceAmount: 500n,
-    executionTargetAmount: 500n,
-  });
-
-  const subProgress = buildCrossJurisdictionFillProgressData(plannedSub.instruction!);
-  const afterSub = structuredClone(route);
-  afterSub.status = 'partially_filled';
-  afterSub.fillSeq = subProgress.fillSeq;
-  applyCrossJurisdictionExecutionProgress(afterSub, subProgress);
-  expect(afterSub.executionSourceAmount).toBe(600n);
-  expect(afterSub.executionTargetAmount).toBe(600n);
   expect(getCrossJurisdictionRouteRemainingAmounts(afterSub)).toMatchObject({
     sourceRemaining: total - 1_525n,
     targetRemaining: total - 1_525n,
@@ -156,10 +123,11 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
     weightedCost: total * 10_000n,
   })).toThrow('CROSS_J_EXECUTION_EXCEEDS_ROUTE');
 
-  const stepped = planCrossJurisdictionFillInstruction(maker, route.orderId, orderId, afterSubMeta, {
+  const stepped = buildCrossJurisdictionFillInstruction(maker, route.orderId, orderId, afterSubMeta, {
     filledLots: 2_500n,
     weightedCost: 25_000_000n,
-  });
-  expect(stepped.subStepAbsorbed).toBe(false);
-  expect(stepped.instruction).toMatchObject({ fillRatio: 3, fillSeq: 3, cancelRemainder: false });
+  })!;
+  expect(stepped).toMatchObject({ fillSeq: 3, cancelRemainder: false });
+  expect(applyCrossJurisdictionFillProgress(afterSub, buildCrossJurisdictionFillProgressData(stepped), 3_000, 'TEST'))
+    .toMatchObject({ cumulativeFillRatio: 3, executionTargetAmount: 3_100n });
 });

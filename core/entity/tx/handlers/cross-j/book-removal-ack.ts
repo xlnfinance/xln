@@ -1,8 +1,7 @@
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { canonicalPeerCrossJurisdictionRoute } from './peer-route';
 import {
-  getCrossJurisdictionCommittedFillAmounts,
-  getCrossJurisdictionCommittedProofRatio,
+  getCrossJurisdictionExecutedAmounts,
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j';
 import { markCrossJurisdictionBookAdmissionClosed } from '../../../../extensions/cross-j/orderbook';
@@ -80,14 +79,13 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
   const currentSeq = Math.max(0, Math.floor(Number(currentRoute.fillSeq ?? 0) || 0));
   const carriedSeq = Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
   const progress = carriedSeq > currentSeq ? route : currentRoute;
-  const committedAmounts = getCrossJurisdictionCommittedFillAmounts(progress);
+  const executed = getCrossJurisdictionExecutedAmounts(progress);
   const applied = applySourceHubCrossJurisdictionFillProgress(env, newState, {
     orderId: route.orderId,
     ...(currentRoute.routeHash ? { routeHash: currentRoute.routeHash } : {}),
     fillSeq: carriedSeq > currentSeq ? currentSeq + 1 : currentSeq,
-    cumulativeFillRatio: getCrossJurisdictionCommittedProofRatio(progress),
-    cumulativeExecutionSourceAmount: progress.executionSourceAmount ?? committedAmounts.filledSourceAmount,
-    cumulativeExecutionTargetAmount: progress.executionTargetAmount ?? committedAmounts.filledTargetAmount,
+    cumulativeExecutionSourceAmount: executed.source,
+    cumulativeExecutionTargetAmount: executed.target,
     cancelRemainder: true,
   }, outputs, options?.storageChanges ?? []);
   addMessage(

@@ -192,6 +192,8 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
     status: 'partially_filled',
     fillSeq: 1,
     cumulativeFillRatio: ratio,
+    executionSourceAmount: 500n,
+    executionTargetAmount: 450n,
   };
 
   // The remote book already filled seq 1; its notice has not reached the source Hub yet.
@@ -233,5 +235,6 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   expect(mirror?.status).toBe('clear_requested');
   expect(mirror?.fillSeq).toBe(1);
   expect(mirror?.cumulativeFillRatio).toBe(ratio);
+  expect([mirror?.executionSourceAmount, mirror?.executionTargetAmount]).toEqual([500n, 450n]);
   expect(acked.outputs.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toEqual(['requestCrossJurisdictionClear']);
 });

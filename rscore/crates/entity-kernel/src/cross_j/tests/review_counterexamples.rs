@@ -914,10 +914,6 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
         ("routeHash", field(&next, "routeHash").unwrap().clone()),
         ("fillSeq", field(&next, "fillSeq").unwrap().clone()),
         (
-            "cumulativeFillRatio",
-            field(&next, "cumulativeFillRatio").unwrap().clone(),
-        ),
-        (
             "cumulativeExecutionSourceAmount",
             CanonicalValue::BigInt(2.into()),
         ),

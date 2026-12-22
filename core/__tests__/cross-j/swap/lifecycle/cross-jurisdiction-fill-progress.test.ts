@@ -16,6 +16,7 @@ import {
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
+  crossJurisdictionFillRatioAfter,
   deriveCrossJurisdictionPrivateSeed,
   getCrossJurisdictionCommittedFillAmounts,
 } from '../../../../extensions/cross-j/index';
@@ -190,8 +191,9 @@ describe('cross-j ratio-only fill progress', () => {
     const initialPrice = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId)?.priceTicks;
     const instruction = fillInstruction(state, route, namespacedOrderId, lots => lots / 4n);
     expect(instruction.cancelRemainder).toBe(false);
-    expect(instruction.fillRatio).toBeGreaterThan(0);
-    expect(instruction.fillRatio).toBeLessThan(65_535);
+    const ratio = crossJurisdictionFillRatioAfter(route, instruction.executionTargetAmount);
+    expect(ratio).toBeGreaterThan(0);
+    expect(ratio).toBeLessThan(65_535);
 
     const outputs: EntityInput[] = [];
     applyCrossJurisdictionOrderbookFill(env, state, instruction, outputs, []);
@@ -200,12 +202,14 @@ describe('cross-j ratio-only fill progress', () => {
     const mirror = state.crossJurisdictionSwaps?.get(route.orderId);
     expect(mirror?.status).toBe('partially_filled');
     expect(mirror?.fillSeq).toBe(1);
-    expect(mirror?.cumulativeFillRatio).toBe(instruction.fillRatio);
+    expect(mirror?.cumulativeFillRatio).toBe(ratio);
     expect(getCrossJurisdictionCommittedFillAmounts(mirror!)).toMatchObject({
+      filledSourceAmount: SOURCE_TOTAL * BigInt(ratio) / 65_535n,
+      filledTargetAmount: TARGET_TOTAL * BigInt(ratio) / 65_535n,
     });
     const admission = admissionOf(state, route.orderId);
     expect(admission?.status).toBe('admitted');
-    expect(admission?.route.cumulativeFillRatio).toBe(instruction.fillRatio);
+    expect(admission?.route.cumulativeFillRatio).toBe(ratio);
     const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId);
     expect(meta?.priceTicks, 'partial fill must preserve the signed limit price').toBe(initialPrice);
     const row = bookRow(state, meta!.pairId, `${sourceUser}:${route.orderId}`);
@@ -222,7 +226,7 @@ describe('cross-j ratio-only fill progress', () => {
     const { state, namespacedOrderId } = bookOwnerState(route, sourceHub, sourceHubSigner);
     const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId)!;
     const instruction = fillInstruction(state, route, namespacedOrderId, lots => lots);
-    expect(instruction.fillRatio).toBe(65_535);
+    expect(instruction.executionTargetAmount).toBe(TARGET_TOTAL);
     expect(instruction.cancelRemainder).toBe(false);
 
     const outputs: EntityInput[] = [];
@@ -261,7 +265,6 @@ describe('cross-j ratio-only fill progress', () => {
         orderId: route.orderId,
         routeHash: route.routeHash,
         fillSeq: 1,
-        cumulativeFillRatio: instruction.fillRatio,
         cumulativeExecutionSourceAmount: instruction.executionSourceAmount,
         cumulativeExecutionTargetAmount: instruction.executionTargetAmount,
         cancelRemainder: false,
@@ -284,7 +287,7 @@ describe('cross-j ratio-only fill progress', () => {
       namespacedOrderId,
       admissionOf(state, route.orderId)!.route,
     );
-    expect(cancel).toMatchObject({ fillSeq: 1, fillRatio: partial.fillRatio, cancelRemainder: true });
+    expect(cancel).toMatchObject({ fillSeq: 1, cancelRemainder: true });
     const outputs: EntityInput[] = [];
     applyCrossJurisdictionOrderbookFill(env, state, cancel, outputs, []);
 
@@ -294,7 +297,7 @@ describe('cross-j ratio-only fill progress', () => {
     ]);
     const mirror = state.crossJurisdictionSwaps?.get(route.orderId);
     expect(mirror?.status).toBe('clear_requested');
-    expect(mirror?.cumulativeFillRatio).toBe(partial.fillRatio);
+    expect(mirror?.cumulativeFillRatio).toBe(crossJurisdictionFillRatioAfter(route, partial.executionTargetAmount));
     expect(admissionOf(state, route.orderId)?.status).toBe('closed');
 
     // A second cancel for the same progress is a no-op on an already requested clear.
@@ -303,7 +306,7 @@ describe('cross-j ratio-only fill progress', () => {
     expect(again).toHaveLength(0);
   });
 
-  test('fill notice: same-seq divergent ratio halts, late fill after clear_requested is ignored', async () => {
+  test('fill notice: a same-seq notice with other amounts is refused, late fill after clear_requested is ignored', async () => {
     const env = createEmptyEnv('fill-progress-notice-fence');
     env.state.timestamp = NOW;
     env.quietRuntimeLogs = true;
@@ -316,10 +319,14 @@ describe('cross-j ratio-only fill progress', () => {
       cumulativeFillRatio: 32_768,
     });
 
-    await expect(applyEntityTx(env, state, {
+    const conflicting = await applyEntityTx(env, state, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1, cumulativeFillRatio: 40_000 },
-    })).rejects.toThrow(/CROSS_J_FILL_NOTICE_STALE_CONFLICT/);
+      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1,
+        cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n },
+    });
+    expect(conflicting.outputs).toHaveLength(0);
+    expect(conflicting.newState.crossJurisdictionSwaps?.get(route.orderId))
+      .toEqual(state.crossJurisdictionSwaps?.get(route.orderId));
 
     const requested = makeState(sourceHub, sourceHubSigner, eth, sourceUser);
     requested.crossJurisdictionSwaps?.set(route.orderId, {
@@ -330,7 +337,8 @@ describe('cross-j ratio-only fill progress', () => {
     });
     const late = await applyEntityTx(env, requested, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 2, cumulativeFillRatio: 65_535 },
+      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 2,
+        cumulativeExecutionSourceAmount: SOURCE_TOTAL, cumulativeExecutionTargetAmount: TARGET_TOTAL },
     });
     expect(late.outputs).toHaveLength(0);
     const after = late.newState.crossJurisdictionSwaps?.get(route.orderId);

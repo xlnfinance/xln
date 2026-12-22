@@ -88,11 +88,8 @@ pub(crate) struct CrossJurisdictionMarket {
     pub maker_id: String,
     pub source_total: BigInt,
     pub target_total: BigInt,
-    pub filled_source: BigInt,
-    pub filled_target: BigInt,
     pub executed_source: BigInt,
     pub executed_target: BigInt,
-    pub previous_fill_ratio: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -2593,17 +2590,11 @@ fn apply_book_fill_to_state(
         ));
     }
     let now = number(state.timestamp, kind, "TIMESTAMP")?;
-    let (current_ratio, _, _) = committed_fill(&route, kind)?;
     let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
     let incoming_seq =
         unsigned(data, "fillSeq").ok_or_else(|| invalid(kind, "FILL_SEQ_MISSING"))?;
-    let ratio =
-        unsigned(data, "cumulativeFillRatio").ok_or_else(|| invalid(kind, "FILL_RATIO_MISSING"))?;
     let cancel = canonical_bool(data, "cancelRemainder");
-    if current_seq == incoming_seq
-        && current_ratio == ratio
-        && committed::same_execution(&route, data, kind)?
-    {
+    if current_seq == incoming_seq && committed::same_execution(&route, data, kind)? {
         set(&mut admission, "updatedAt", now.clone())?;
         if cancel {
             mark_admission_closed(&mut admission, state.timestamp, "cancel_request", kind)?;
@@ -2646,8 +2637,6 @@ fn apply_book_fill_to_state(
     committed::with_fill_progress(
         &mut route,
         data,
-        incoming_seq,
-        ratio,
         state.timestamp,
         kind,
         "CROSS_J_BOOK_PROGRESS_INVALID",
@@ -2804,14 +2793,14 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
 }
 
 /// TS `buildCrossJurisdictionCancelInstruction`: cancel the remainder at the
-/// committed progress (same fillSeq, same ratio). The book row leaves when the
+/// committed progress (same fillSeq, same amounts). The book row leaves when the
 /// fill commits (`apply_book_fill_to_state`).
 pub(crate) fn build_cross_jurisdiction_cancel_fill(
     offer_id: &str,
     route: CanonicalValue,
 ) -> Result<CrossJurisdictionBookFill, EntityKernelError> {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    let (ratio, claimed_source, claimed_target) = committed_fill(&route, kind)?;
+    let (executed_source, executed_target) = executed_amounts(&route, kind)?;
     let mut fields = vec![("orderId".into(), string(offer_id))];
     if let Some(route_hash) = text(&route, "routeHash").filter(|value| !value.is_empty()) {
         fields.push(("routeHash".into(), string(route_hash)));
@@ -2821,23 +2810,14 @@ pub(crate) fn build_cross_jurisdiction_cancel_fill(
             "fillSeq".into(),
             number(unsigned(&route, "fillSeq").unwrap_or(0), kind, "FILL_SEQ")?,
         ),
-        (
-            "cumulativeFillRatio".into(),
-            number(ratio, kind, "FILL_RATIO")?,
-        ),
         // TS buildCrossJurisdictionFillProgressData adds zero on a cancel.
-        // Each absent execution total independently defaults to its claim.
         (
             "cumulativeExecutionSourceAmount".into(),
-            CanonicalValue::BigInt(
-                bigint(&route, "executionSourceAmount").unwrap_or(claimed_source),
-            ),
+            CanonicalValue::BigInt(executed_source),
         ),
         (
             "cumulativeExecutionTargetAmount".into(),
-            CanonicalValue::BigInt(
-                bigint(&route, "executionTargetAmount").unwrap_or(claimed_target),
-            ),
+            CanonicalValue::BigInt(executed_target),
         ),
         ("cancelRemainder".into(), CanonicalValue::Bool(true)),
     ]);
@@ -3732,7 +3712,7 @@ fn apply_book_order_removed(
     } else {
         &current
     };
-    let (ratio, _, _) = committed_fill(progress, tx.kind)?;
+    let (executed_source, executed_target) = executed_amounts(progress, tx.kind)?;
     let mut fields = vec![("orderId".into(), string(&order_id))];
     if let Some(route_hash) = text(&current, "routeHash").filter(|value| !value.is_empty()) {
         fields.push(("routeHash".into(), string(route_hash)));
@@ -3751,16 +3731,12 @@ fn apply_book_order_removed(
             )?,
         ),
         (
-            "cumulativeFillRatio".into(),
-            number(ratio, tx.kind, "FILL_RATIO")?,
-        ),
-        (
             "cumulativeExecutionSourceAmount".into(),
-            CanonicalValue::BigInt(bigint(progress, "executionSourceAmount").unwrap_or_default()),
+            CanonicalValue::BigInt(executed_source),
         ),
         (
             "cumulativeExecutionTargetAmount".into(),
-            CanonicalValue::BigInt(bigint(progress, "executionTargetAmount").unwrap_or_default()),
+            CanonicalValue::BigInt(executed_target),
         ),
         ("cancelRemainder".into(), CanonicalValue::Bool(true)),
     ]);
@@ -5085,8 +5061,6 @@ fn apply_clear_request(
                 "updatedAt",
                 number(state.timestamp, tx.kind, "TIMESTAMP")?,
             )?;
-            // TS builds the paired target close from the route before recording
-            // the local clear request policy on the stored mirror.
             let target = queue_target_close(
                 &route,
                 "0x",
@@ -5297,8 +5271,7 @@ pub(super) fn exact_fill_ratio_to_u16(numerator: &BigInt, denominator: &BigInt) 
     coarse
 }
 
-/// TS computeCrossJurisdictionFillPlan. Every execution advances the sequence.
-/// The ladder advances only when both rounded claims increase.
+/// TS buildCrossJurisdictionFillInstruction. Every execution advances the sequence.
 pub(crate) fn build_cross_jurisdiction_book_fill(
     offer_id: &str,
     route: CanonicalValue,
@@ -5328,39 +5301,17 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
             ),
         ));
     }
-    let ratio = exact_fill_ratio_to_u16(&next_target, &market.target_total);
-    let projected_source = projected_amount(&market.source_total, ratio);
-    let projected_target = projected_amount(&market.target_total, ratio);
-    let stepped = ratio > market.previous_fill_ratio
-        && projected_source > market.filled_source
-        && projected_target > market.filled_target;
-    let fill_ratio = if stepped {
-        ratio
-    } else {
-        market.previous_fill_ratio
-    };
-
-    // Dust depends on the reserved remainder (max of executed and rounded claim),
-    // matching `cross_jurisdiction_market` so no unexecutable stub stays open.
-    let (eff_source, eff_target) = if stepped {
-        (
-            (&projected_source).max(&next_source),
-            (&projected_target).max(&next_target),
-        )
-    } else {
-        (
-            (&market.filled_source).max(&next_source),
-            (&market.filled_target).max(&next_target),
-        )
-    };
-    let source_left = (&market.source_total - eff_source).max(BigInt::from(0));
-    let target_left = (&market.target_total - eff_target).max(BigInt::from(0));
+    let ratio = fill_ratio_after(&route, &next_target, kind)?;
+    let (claimed_source, claimed_target) = project_fill(&route, ratio, kind)?;
+    // The claim may be ahead of the trades by less than one ratio step.
+    let source_left = &market.source_total - claimed_source.max(next_source.clone());
+    let target_left = &market.target_total - claimed_target.max(next_target.clone());
     let (base, quote) = match market.side {
         Side::Ask => (source_left, target_left),
         Side::Bid => (target_left, source_left),
     };
     let cancel_remainder = cancel_remainder
-        || ((!stepped || ratio < 65_535)
+        || (ratio < 65_535
             && crate::swapbook::cross_executable_qty_lots(market, &base, &quote)?
                 == BigInt::from(0));
     let fill_seq = unsigned(&route, "fillSeq").unwrap_or(0).saturating_add(1);
@@ -5370,10 +5321,6 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
     }
     fields.extend([
         ("fillSeq".into(), number(fill_seq, kind, "FILL_SEQ")?),
-        (
-            "cumulativeFillRatio".into(),
-            number(fill_ratio, kind, "FILL_RATIO")?,
-        ),
         (
             "cancelRemainder".into(),
             CanonicalValue::Bool(cancel_remainder),
@@ -5420,6 +5367,38 @@ fn committed_fill(
     Ok((ratio, source, target))
 }
 
+/// What the book really traded for this order (TS
+/// `getCrossJurisdictionExecutedAmounts`). A closed order keeps only its claim.
+fn executed_amounts(
+    route: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<(BigInt, BigInt), EntityKernelError> {
+    let (_, claimed_source, claimed_target) = committed_fill(route, kind)?;
+    Ok((
+        bigint(route, "executionSourceAmount").unwrap_or(claimed_source),
+        bigint(route, "executionTargetAmount").unwrap_or(claimed_target),
+    ))
+}
+
+/// The one rule that turns traded amounts into the fill ratio (TS
+/// `crossJurisdictionFillRatioAfter`). It moves only when both claims grow, so
+/// a trade below one step leaves it.
+fn fill_ratio_after(
+    route: &CanonicalValue,
+    executed_target: &BigInt,
+    kind: EntityTxKind,
+) -> Result<u64, EntityKernelError> {
+    let (previous, previous_source, previous_target) = committed_fill(route, kind)?;
+    let (_, target_total) = project_fill(route, 65_535, kind)?;
+    let ratio = exact_fill_ratio_to_u16(executed_target, &target_total);
+    let (source, target) = project_fill(route, ratio, kind)?;
+    Ok(if source > previous_source && target > previous_target {
+        ratio
+    } else {
+        previous
+    })
+}
+
 fn ten_pow(decimals: u32) -> BigInt {
     BigInt::from(10_u8).pow(decimals)
 }
@@ -5444,13 +5423,10 @@ pub(crate) fn cross_jurisdiction_market(
         canonical_market_assets(&source_stack, source_token, &target_stack, target_token);
     let source_total = required_bigint(source, "amount", kind)?;
     let target_total = required_bigint(target, "amount", kind)?;
-    let (previous_fill_ratio, filled_source, filled_target) = committed_fill(&canonical, kind)?;
+    let (_, filled_source, filled_target) = committed_fill(&canonical, kind)?;
     // TS getCrossJurisdictionRouteRemainingAmounts reserves both executed
     // liquidity and the rounded claims. Only execution feeds the next fill.
-    let executed_source =
-        bigint(&canonical, "executionSourceAmount").unwrap_or_else(|| filled_source.clone());
-    let executed_target =
-        bigint(&canonical, "executionTargetAmount").unwrap_or_else(|| filled_target.clone());
+    let (executed_source, executed_target) = executed_amounts(&canonical, kind)?;
     let source_remaining = &source_total - (&filled_source).max(&executed_source);
     let target_remaining = &target_total - (&filled_target).max(&executed_target);
     if source_remaining <= BigInt::from(0) || target_remaining <= BigInt::from(0) {
@@ -5525,11 +5501,8 @@ pub(crate) fn cross_jurisdiction_market(
             .ok_or_else(|| invalid(kind, "MAKER_ENTITY_MISSING"))?,
         source_total,
         target_total,
-        filled_source,
-        filled_target,
         executed_source,
         executed_target,
-        previous_fill_ratio,
     })
 }
 
@@ -5606,12 +5579,10 @@ fn apply_fill_notice(
         .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?
         .to_string();
     let seq = unsigned(data, "fillSeq").ok_or_else(|| invalid(tx.kind, "FILL_SEQ_MISSING"))?;
-    let ratio = unsigned(data, "cumulativeFillRatio")
-        .ok_or_else(|| invalid(tx.kind, "FILL_RATIO_MISSING"))?;
     let applied =
         committed::apply_source_hub_fill_progress(state, Some(account_views), data, tx.kind)?;
     let message = if applied.is_some() {
-        format!("🌉 Cross-j fill notice {order_id} applied {ratio}")
+        format!("🌉 Cross-j fill notice {order_id} applied seq {seq}")
     } else {
         format!("🌉 Cross-j fill notice {order_id} duplicate seq {seq}")
     };
@@ -6924,8 +6895,6 @@ mod tests {
         committed::with_fill_progress(
             &mut prepared,
             &fill.data,
-            1,
-            u64::from(u16::MAX),
             2_000,
             EntityTxKind::CrossJurisdictionFillNotice,
             "COMMITTED_FILL",

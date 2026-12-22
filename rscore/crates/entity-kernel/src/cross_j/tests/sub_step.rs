@@ -90,6 +90,13 @@ fn reciprocal(ask: &CanonicalValue, id: &str, divisor: u64) -> CanonicalValue {
     bid
 }
 
+/// The ratio the receiver derives from the amounts in a fill.
+fn recorded_ratio(fill: &CrossJurisdictionBookFill) -> Option<u64> {
+    let kind = EntityTxKind::CrossJurisdictionFillNotice;
+    let executed = bigint(&fill.data, "cumulativeExecutionTargetAmount").unwrap();
+    fill_ratio_after(&fill.route, &executed, kind).ok()
+}
+
 fn commit_fills(owner: &mut EntityStateSlice, effects: Vec<CrossJurisdictionBookFill>) {
     for fill in effects {
         let committed =
@@ -203,7 +210,6 @@ fn equal_leg_fill(
 fn cross_j_sub_step_uses_exact_execution_instead_of_rounded_claims() {
     let fill = equal_leg_fill(equal_leg_partial_route(), 500)
         .expect("a sub-step execution still advances the sequence");
-    assert_eq!(unsigned(&fill.data, "cumulativeFillRatio"), Some(1));
     assert_eq!(unsigned(&fill.data, "fillSeq"), Some(2));
     for key in [
         "cumulativeExecutionSourceAmount",
@@ -279,11 +285,11 @@ fn cross_j_sub_step_keeps_the_ratio_and_requires_both_executions() {
         let mut invalid = fill.data.clone();
         set(&mut invalid, key, CanonicalValue::BigInt(100.into())).unwrap();
         let mut prior = ask.clone();
-        let result = committed::with_fill_progress(&mut prior, &invalid, 2, 1, 2_000, kind, "FILL");
+        let result = committed::with_fill_progress(&mut prior, &invalid, 2_000, kind, "FILL");
         assert!(result.is_err());
         assert_eq!(prior, ask);
     }
-    committed::with_fill_progress(&mut ask, &fill.data, 2, 1, 2_000, kind, "FILL").unwrap();
+    committed::with_fill_progress(&mut ask, &fill.data, 2_000, kind, "FILL").unwrap();
     assert_eq!(unsigned(&ask, "cumulativeFillRatio"), Some(1));
     assert_eq!(bigint(&ask, "executionSourceAmount"), Some(600.into()));
     assert!(equal_leg_fill(ask, 100_000_000).is_err());
@@ -330,16 +336,13 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
         .iter()
         .find(|fill| text(&fill.data, "orderId") == Some("order-1"))
         .expect("maker progress");
-    // TS computeCrossJurisdictionFillPlan: 200_004 + 399_990 projects
+    // TS buildCrossJurisdictionFillInstruction: 200_004 + 399_990 projects
     // to the full ladder step. Only an explicit taker cancel may mark it.
     assert_eq!(
         bigint(&maker_fill.data, "cumulativeExecutionTargetAmount"),
         Some(599_994.into())
     );
-    assert_eq!(
-        unsigned(&maker_fill.data, "cumulativeFillRatio"),
-        Some(65_535)
-    );
+    assert_eq!(recorded_ratio(maker_fill), Some(65_535));
     assert_eq!(
         field(&maker_fill.data, "cancelRemainder"),
         Some(&CanonicalValue::Bool(false))
@@ -364,7 +367,7 @@ fn cross_j_sub_step_unmatchable_dust_preserves_ratio_and_cancels() {
     let fill =
         build_cross_jurisdiction_book_fill("order-1", ask, &market, &1.into(), &2.into(), false)
             .unwrap();
-    assert_eq!(unsigned(&fill.data, "cumulativeFillRatio"), Some(21_845));
+    assert_eq!(recorded_ratio(&fill), Some(21_845));
     assert_eq!(unsigned(&fill.data, "fillSeq"), Some(2));
     assert_eq!(
         bigint(&fill.data, "cumulativeExecutionSourceAmount"),
@@ -534,10 +537,7 @@ fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
     );
     assert_eq!(text(&fills[0].data, "orderId"), Some("order-1"));
     assert_eq!(text(&fills[1].data, "orderId"), Some("tiny-1"));
-    assert_eq!(
-        unsigned(&fills[1].data, "cumulativeFillRatio"),
-        Some(65_535)
-    );
+    assert_eq!(recorded_ratio(&fills[1]), Some(65_535));
     commit_fills(&mut owner, fills);
     assert!(
         owner
@@ -555,7 +555,7 @@ fn cross_j_cancel_defaults_only_absent_execution_totals_to_claims() {
     let cancel = |route: &CanonicalValue| {
         let fill = build_cross_jurisdiction_cancel_fill("order-1", route.clone()).unwrap();
         assert_eq!(unsigned(&fill.data, "fillSeq"), Some(1));
-        assert_eq!(unsigned(&fill.data, "cumulativeFillRatio"), Some(21_845));
+        assert_eq!(recorded_ratio(&fill), Some(21_845));
         assert!(canonical_bool(&fill.data, "cancelRemainder"));
         (
             bigint(&fill.data, "cumulativeExecutionSourceAmount").unwrap(),
@@ -592,7 +592,6 @@ fn cross_j_sub_step_cancel_preserves_prior_claims_and_retires_the_book() {
         .unwrap()
         .clone();
     let cancel = build_cross_jurisdiction_cancel_fill("order-1", current).unwrap();
-    assert_eq!(unsigned(&cancel.data, "cumulativeFillRatio"), Some(21_846));
     assert_eq!(unsigned(&cancel.data, "fillSeq"), Some(2));
     commit_fills(&mut owner, vec![cancel]);
     let book = owner.orderbook.as_ref().unwrap();
@@ -681,50 +680,29 @@ fn cross_j_live_usdt_usdc_partial_fill_keeps_the_committed_remainder() {
     commit_fills(&mut owner, second_fills);
 }
 
+/// A fill below one ratio step that also cancels the rest is recorded in full:
+/// the source Hub and the book must agree on what was traded.
 #[test]
-fn cross_j_advancing_ratio_cannot_exceed_recorded_execution() {
-    let mut route = equal_leg_partial_route();
+fn cross_j_sub_step_with_cancel_records_the_trade() {
+    let ask = equal_leg_partial_route();
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
-    set(
-        &mut route,
-        "cumulativeFillRatio",
-        number(1, kind, "R").unwrap(),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "executionSourceAmount",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "executionTargetAmount",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    let mut source = field(&route, "source").unwrap().clone();
-    set(&mut source, "amount", CanonicalValue::BigInt(65_535.into())).unwrap();
-    set(&mut route, "source", source).unwrap();
-    let mut target = field(&route, "target").unwrap().clone();
-    set(&mut target, "amount", CanonicalValue::BigInt(65_535.into())).unwrap();
-    set(&mut route, "target", target).unwrap();
-    let mut forged = CanonicalValue::Object(Vec::new());
-    set(
-        &mut forged,
-        "cumulativeExecutionSourceAmount",
-        CanonicalValue::BigInt(2.into()),
-    )
-    .unwrap();
-    set(
-        &mut forged,
-        "cumulativeExecutionTargetAmount",
-        CanonicalValue::BigInt(2.into()),
-    )
-    .unwrap();
-    let before = route.clone();
-    let err = committed::with_fill_progress(&mut route, &forged, 2, 65_535, 2_000, kind, "FILL")
-        .expect_err("forged full ratio must be rejected");
-    assert!(err.to_string().contains("PROGRESS_INVALID"), "{err}");
-    assert_eq!(route, before);
+    let mut data = equal_leg_fill(ask.clone(), 500).unwrap().data;
+    set(&mut data, "cancelRemainder", CanonicalValue::Bool(true)).unwrap();
+    let mut state = EntityStateSlice::empty(
+        "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        2_000,
+    );
+    collection(&mut state.cross_jurisdiction_swaps)
+        .insert("order-1".into(), ask)
+        .unwrap();
+    committed::apply_source_hub_fill_progress(&mut state, None, &data, kind)
+        .unwrap()
+        .expect("the cancel requests the clear");
+    let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
+    let route = routes.get("order-1").unwrap();
+    assert_eq!(text(route, "status"), Some("clear_requested"));
+    assert_eq!(unsigned(route, "fillSeq"), Some(2));
+    assert_eq!(unsigned(route, "cumulativeFillRatio"), Some(1));
+    assert_eq!(bigint(route, "executionSourceAmount"), Some(600.into()));
+    assert_eq!(bigint(route, "executionTargetAmount"), Some(600.into()));
 }

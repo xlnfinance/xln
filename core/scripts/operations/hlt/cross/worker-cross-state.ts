@@ -95,6 +95,8 @@ export const waitForSettledCrossRoute = async (
   sourceHubEntityId: string,
   targetHubEntityId: string,
   orderId: string,
+  sourceAmount: bigint,
+  targetAmount: bigint,
 ) => {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
@@ -105,8 +107,8 @@ export const waitForSettledCrossRoute = async (
     if (
       source?.status === 'settled' &&
       target?.status === 'settled' &&
-      source.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO &&
-      target.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO
+      [source, target].every(route => route.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO &&
+        route.source.amount === sourceAmount && route.target.amount === targetAmount)
     )
       return source;
     await sleep(250);

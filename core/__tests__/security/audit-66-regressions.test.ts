@@ -58,7 +58,7 @@ import {
   enqueueJHistoryRewindForReplicaKeysWithSummary,
 } from '../../jurisdiction/adapter/events/history-rewind';
 import { auditWatcherCanonicalState } from '../../jurisdiction/adapter/rpc/watcher/rpc-watcher-canonical';
-import { applyCrossJurisdictionExecutionProgress } from '../../extensions/cross-j/fill-notice';
+import { crossJurisdictionFillProgressError } from '../../extensions/cross-j';
 import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { handleRequestCrossJurisdictionClearEntityTx } from '../../entity/tx/handlers/cross-j/clear';
 import {
@@ -1029,29 +1029,23 @@ describe('Audit 66-item closing regressions', () => {
     expect(env.runtimeMempool.runtimeTxs).toEqual([]);
   });
 
-  test('RC4: applyCrossJurisdictionExecutionProgress rejects non-advancing or out-of-range execution', () => {
+  test('RC4: a cross-j fill step must grow both traded totals inside the order', () => {
     const route = {
       orderId: 'order-rc4',
       source: { amount: 1_000n },
       target: { amount: 1_000n },
+      fillSeq: 1,
       cumulativeFillRatio: 1,
       executionSourceAmount: 10n,
       executionTargetAmount: 10n,
     } as never;
-    expect(() => applyCrossJurisdictionExecutionProgress(route, {
-      orderId: 'order-rc4',
-      fillSeq: 2,
-      cumulativeFillRatio: 1,
-      cumulativeExecutionSourceAmount: 10n,
-      cumulativeExecutionTargetAmount: 20n,
-    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc4');
-    expect(() => applyCrossJurisdictionExecutionProgress(route, {
-      orderId: 'order-rc4',
-      fillSeq: 2,
-      cumulativeFillRatio: 65_535,
-      cumulativeExecutionSourceAmount: 1_001n,
-      cumulativeExecutionTargetAmount: 20n,
-    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc4');
+    const step = (fillSeq: number, cumulativeExecutionSourceAmount: bigint, cumulativeExecutionTargetAmount: bigint) =>
+      crossJurisdictionFillProgressError(route, { fillSeq, cumulativeExecutionSourceAmount, cumulativeExecutionTargetAmount });
+    expect(step(2, 10n, 20n)).toBe('no new trade 10/20');
+    expect(step(2, 20n, 10n)).toBe('no new trade 20/10');
+    expect(step(2, 1_001n, 20n)).toBe('trade above the order 1001/20');
+    expect(step(3, 20n, 20n)).toBe('bad seq 3, expected 2');
+    expect(step(2, 11n, 11n)).toBeNull();
   });
 
   test('a solo checkpoint consumes only the first occurrence of a reused barrier', async () => {
@@ -1183,41 +1177,6 @@ describe('Audit 66-item closing regressions', () => {
     const routes = new PathFinder(graph).findRoutes(source, target, 100n, 1, 1);
     expect(routes).toHaveLength(1);
     expect(performance.now() - started).toBeLessThan(2_000);
-  });
-
-  test('RC6: applyCrossJurisdictionExecutionProgress rejects one-sided advance on cancelRemainder', () => {
-    const route = {
-      orderId: 'order-rc6',
-      source: { amount: 100_000_000n },
-      target: { amount: 100_000_000n },
-      cumulativeFillRatio: 1,
-      executionSourceAmount: 100n,
-      executionTargetAmount: 100n,
-    } as never;
-    expect(() => applyCrossJurisdictionExecutionProgress(route, {
-      orderId: 'order-rc6',
-      fillSeq: 2,
-      cumulativeFillRatio: 1,
-      cumulativeExecutionSourceAmount: 1_500n,
-      cumulativeExecutionTargetAmount: 100n,
-      cancelRemainder: true,
-    } as never)).toThrow('CROSS_J_EXECUTION_PROGRESS_INVALID:order-rc6');
-    expect(() => applyCrossJurisdictionExecutionProgress(route, {
-      orderId: 'order-rc6',
-      fillSeq: 2,
-      cumulativeFillRatio: 1,
-      cumulativeExecutionSourceAmount: 100n,
-      cumulativeExecutionTargetAmount: 100n,
-      cancelRemainder: true,
-    } as never)).not.toThrow();
-    expect(() => applyCrossJurisdictionExecutionProgress(route, {
-      orderId: 'order-rc6',
-      fillSeq: 3,
-      cumulativeFillRatio: 2,
-      cumulativeExecutionSourceAmount: 200n,
-      cumulativeExecutionTargetAmount: 200n,
-      cancelRemainder: false,
-    } as never)).not.toThrow();
   });
 
   test('RC6: PathFinder reverse-search exhaustion preserves reachable route via frontierFloor', () => {

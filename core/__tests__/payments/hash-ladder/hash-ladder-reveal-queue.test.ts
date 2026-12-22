@@ -326,8 +326,8 @@ describe('hash-ladder reveal queue (both roles single-shot)', () => {
     expect(state.jBatchState?.batch.hashLadderRegistrations).toHaveLength(2);
   });
 
-  test('own-slot latch blocks queue; foreign-looking claimedRatio alone does not', () => {
-    // claimedRatio is signed close progress; sourceRegistryFillRatio is the
+  test('own-slot latch blocks queue; the signed fill ratio of the route alone does not', () => {
+    // cumulativeFillRatio is signed fill progress; sourceRegistryFillRatio is the
     // own-slot queue latch. Confusing them is the silent target-leg-zero bug.
     const env = createEmptyEnv('reveal-queue-foreign-vs-own');
     env.scenarioMode = true;
@@ -358,7 +358,7 @@ describe('hash-ladder reveal queue (both roles single-shot)', () => {
       },
       targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       sourcePull: signedPull,
-      claimedRatio: 0x1000,
+      cumulativeFillRatio: 0x1000,
       status: 'resting',
       createdAt: 1,
       updatedAt: 1,

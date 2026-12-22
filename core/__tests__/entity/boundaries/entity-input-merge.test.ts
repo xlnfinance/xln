@@ -48,7 +48,7 @@ describe('mergeEntityInputs', () => {
       type: 'runtimeOutput', data: {
         protocol: 'cross-j', sourceEntityId: entityId('1'), sourceSignerId: base.signerId,
         targetEntityId: base.entityId,
-        entityTxs: [{ type: 'crossJurisdictionFillNotice', data: { orderId, fillSeq: 1, cumulativeFillRatio: 100 } }],
+        entityTxs: [{ type: 'crossJurisdictionFillNotice', data: { orderId, fillSeq: 1 } }],
       },
     }] });
     const first = output('first');

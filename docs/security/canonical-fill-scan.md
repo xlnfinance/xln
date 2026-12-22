@@ -20,8 +20,10 @@ the on-chain dispute. No second copy of a fill can disagree with it.
 - One function per engine turns a ratio into amounts. It rounds down exactly as
   `ClauseEvaluator` does.
 - `executionSourceAmount` and `executionTargetAmount` keep what the book really
-  traded. A trade smaller than one ratio step advances them alone, so the next
-  ratio is computed from exact amounts and the remaining order cannot be oversold.
-- A ratio outside the uint16 range, a skipped sequence number or a step that adds
-  no money stops the engine. A missing ratio means no fill.
+  traded. A fill notice carries only these amounts; one function per engine
+  derives the ratio from them, so a notice cannot name a ratio the trades do not
+  support. A trade smaller than one ratio step advances the amounts alone.
+- A ratio outside the uint16 range, a skipped sequence number, a step that adds
+  no money or a trade above the order stops the engine. A missing ratio means no
+  fill.
 - Debug/proof/gossip files use named constants instead of raw `65535` literals.

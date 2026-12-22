@@ -4,7 +4,7 @@ import { getEntityLeaderState } from '../../consensus/leader';
 import { findAccountKey, normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
-import type { CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -14,6 +14,7 @@ import {
   applyCrossJurisdictionFillProgress,
   getCrossJurisdictionCommittedProofRatio,
   getCrossJurisdictionCommittedFillAmounts,
+  getCrossJurisdictionExecutedAmounts,
   hashCrossJurisdictionCloseBinary,
   isCrossJurisdictionRouteExpired,
   isCrossJurisdictionTerminalStatus,
@@ -24,7 +25,6 @@ import {
 import { deriveCanonicalCrossJurisdictionBookOwner } from '../../../extensions/cross-j/market';
 import {
   buildCrossJurisdictionFillProgressData,
-  applyCrossJurisdictionExecutionProgress,
   type CrossJurisdictionFillProgressData,
 } from '../../../extensions/cross-j/fill-notice';
 import {
@@ -419,30 +419,6 @@ const applyCrossPullCloseFollowup = (
   return true;
 };
 
-const applyCommittedFillProgress = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  fill: CrossJurisdictionFillProgressData,
-  ratio: number,
-): CrossJurisdictionSwapStatus => {
-  const currentRatio = committedCrossJurisdictionRatio(route);
-  if (fill.cancelRemainder && ratio <= currentRatio) {
-    transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
-    return route.status;
-  }
-  const nextRoute = applyCrossJurisdictionFillProgress(route, {
-    fillSeq: fill.fillSeq,
-    cumulativeFillRatio: ratio,
-    cumulativeExecutionSourceAmount: fill.cumulativeExecutionSourceAmount,
-    cumulativeExecutionTargetAmount: fill.cumulativeExecutionTargetAmount,
-  }, state.timestamp, 'CROSS_J_FILL_PROGRESS_INVALID');
-  applyCrossJurisdictionExecutionProgress(nextRoute, fill, route);
-  transitionCrossJurisdictionRouteStatus(route, nextRoute.status, state.timestamp);
-  Object.assign(route, nextRoute);
-  if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
-  return route.status;
-};
-
 const requestClearFromSourceHub = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
@@ -482,7 +458,7 @@ export const applySourceHubCrossJurisdictionFillProgress = (
     : undefined;
   if (!route) {
     throw haltRuntimeFailure("CROSS_J_FILL_ROUTE_MISSING", `CROSS_J_FILL_ROUTE_MISSING: entity=${shortId(newState.entityId)} ` +
-      `offer=${shortOrder(fill.orderId, 12)} ratio=${fill.cumulativeFillRatio} cancel=${Boolean(fill.cancelRemainder)}`);
+      `offer=${shortOrder(fill.orderId, 12)} cancel=${Boolean(fill.cancelRemainder)}`);
   }
   if (normalizeEntityRef(newState.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) {
     throw haltRuntimeFailure("CROSS_J_FILL_SOURCE_HUB_REQUIRED", `CROSS_J_FILL_SOURCE_HUB_REQUIRED: order=${fill.orderId} entity=${newState.entityId}`);
@@ -498,45 +474,35 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   // Once the clear is requested the ladder reveal is the only remaining
   // authority: a late fill must never re-open or raise the ratio.
   if (route.status === 'clear_requested' || route.status === 'clearing') return false;
+  const currentSeq = route.fillSeq ?? 0;
+  const executed = getCrossJurisdictionExecutedAmounts(route);
   if (
-    !Number.isSafeInteger(fill.fillSeq) ||
-    !Number.isSafeInteger(fill.cumulativeFillRatio) ||
-    fill.cumulativeFillRatio < 0 ||
-    fill.cumulativeFillRatio > CROSS_J_MAX_FILL_RATIO
+    fill.fillSeq === currentSeq &&
+    (executed.source !== fill.cumulativeExecutionSourceAmount || executed.target !== fill.cumulativeExecutionTargetAmount)
   ) {
-    throw haltRuntimeFailure("CROSS_J_FILL_NOTICE_INVALID", `CROSS_J_FILL_NOTICE_INVALID: order=${fill.orderId} seq=${String(fill.fillSeq)} ratio=${String(fill.cumulativeFillRatio)}`);
+    throw rejectFailure('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${fill.fillSeq}`);
   }
-  const ratio = fill.cumulativeFillRatio;
-  const currentSeq = Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
-  const incomingSeq = fill.fillSeq;
-  const isCancel = Boolean(fill.cancelRemainder) && incomingSeq === currentSeq;
-  if (incomingSeq === currentSeq && ratio !== committedCrossJurisdictionRatio(route)) {
-    throw haltRuntimeFailure("CROSS_J_FILL_NOTICE_STALE_CONFLICT", `CROSS_J_FILL_NOTICE_STALE_CONFLICT: order=${fill.orderId} seq=${incomingSeq} ratio=${ratio}`);
-  }
-  const committedAmounts = getCrossJurisdictionCommittedFillAmounts(route);
-  if (
-    incomingSeq === currentSeq &&
-    ((route.executionSourceAmount ?? committedAmounts.filledSourceAmount) !== fill.cumulativeExecutionSourceAmount ||
-      (route.executionTargetAmount ?? committedAmounts.filledTargetAmount) !== fill.cumulativeExecutionTargetAmount)
-  ) {
-    throw rejectFailure('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${incomingSeq}`);
-  }
-  if (!isCancel && incomingSeq <= currentSeq) return false;
+  if (fill.fillSeq < currentSeq || (fill.fillSeq === currentSeq && !fill.cancelRemainder)) return false;
 
   const previousStatus = route.status;
-  const status = applyCommittedFillProgress(newState, route, fill, ratio);
-  route.updatedAt = newState.timestamp;
+  if (fill.fillSeq > currentSeq) {
+    const next = applyCrossJurisdictionFillProgress(route, fill, newState.timestamp, 'CROSS_J_FILL_PROGRESS_INVALID');
+    transitionCrossJurisdictionRouteStatus(route, next.status, newState.timestamp);
+    Object.assign(route, next);
+  }
+  if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
+  const ratio = committedCrossJurisdictionRatio(route);
   crossJFollowupLog.debug('fill.applied', {
     entity: shortId(newState.entityId),
     offer: shortOrder(fill.orderId, 12),
     previousStatus,
-    status,
+    status: route.status,
     ratio,
     fillSeq: route.fillSeq,
     cancel: fill.cancelRemainder,
   });
 
-  if (status !== 'clear_requested') return true;
+  if (!fill.cancelRemainder && ratio < CROSS_J_MAX_FILL_RATIO) return true;
   // The book owner already removed its row for a terminal progress; only a
   // local book still needs the removal and the admission close here.
   if (resolveLocalBookOwner(newState, route).isCurrent) {

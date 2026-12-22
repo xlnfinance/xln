@@ -418,12 +418,14 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
         };
       }
       const settledRound = await Promise.all(
-        volley.map(({ route }) =>
+        volley.map(({ level, route }) =>
           waitForSettledCrossRoute(
             hub,
             sourceHub.entityId,
             targetHub.entityId,
             route.orderId,
+            level.target.amount,
+            level.source.amount,
           ),
         ),
       );

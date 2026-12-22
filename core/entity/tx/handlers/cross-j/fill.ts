@@ -38,8 +38,8 @@ export const handleCrossJurisdictionFillNoticeEntityTx = (
   addMessage(
     newState,
     applied
-      ? `🌉 Cross-j fill notice ${entityTx.data.orderId} applied ${entityTx.data.cumulativeFillRatio}`
-      : `🌉 Cross-j fill notice ${entityTx.data.orderId} duplicate seq ${Math.floor(Number(entityTx.data.fillSeq))}`,
+      ? `🌉 Cross-j fill notice ${entityTx.data.orderId} applied seq ${entityTx.data.fillSeq}`
+      : `🌉 Cross-j fill notice ${entityTx.data.orderId} duplicate seq ${entityTx.data.fillSeq}`,
   );
   return { newState, outputs };
 };

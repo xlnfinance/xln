@@ -4,7 +4,7 @@ import { createStructuredLogger, shortOrder } from '../../../../../../support/lo
 import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
 import {
   buildCrossJurisdictionCancelInstruction,
-  planCrossJurisdictionFillInstruction,
+  buildCrossJurisdictionFillInstruction,
   crossJurisdictionExecutionAmounts,
   type CrossJurisdictionFillInstruction,
 } from '../../../../../../extensions/cross-j/orderbook';
@@ -30,8 +30,7 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
 
 const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruction[] => {
   const planned: CrossJurisdictionFillInstruction[] = [];
-  // Conservation is over every executed amount, including fills the Hub
-  // absorbs below one uint16 step (Rust nets the same set).
+  // Conservation is over every executed amount, also below one uint16 step (Rust nets the same set).
   const netByAsset = new Map<string, bigint>();
   // Preserve positional trade-execution insertion order rather than sorting by
   // orderId (RJEA positional-output invariant).
@@ -53,27 +52,16 @@ const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruct
       orderId,
       'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER',
     );
-    const { instruction, subStepAbsorbed } = planCrossJurisdictionFillInstruction(
+    const instruction = buildCrossJurisdictionFillInstruction(
       accountId,
       offerId,
       orderId,
       meta,
       fill,
     );
-    if (!instruction && fill.cancelRemainder) {
-      // The taker's remainder is cancelled even when its own fill is absorbed.
-      planned.push(buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route));
-      continue;
-    }
-    if (!instruction) continue;
-    if (subStepAbsorbed) {
-      orderbookCrossLog.debug('fill.sub_step_absorbed', {
-        account: shortOrder(accountId, 12),
-        offer: shortOrder(offerId, 12),
-        filledLots: String(fill.filledLots),
-      });
-    }
-    planned.push(instruction);
+    if (instruction) planned.push(instruction);
+    // The taker's remainder is cancelled even when nothing of it traded.
+    else if (fill.cancelRemainder) planned.push(buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route));
   }
   assertCrossFillConservation(netByAsset);
   return planned;
@@ -94,7 +82,7 @@ const commitCrossFill = (
     account: shortOrder(instruction.accountId, 12),
     offer: shortOrder(instruction.offerId, 12),
     cancel: instruction.cancelRemainder,
-    ratio: instruction.fillRatio,
+    seq: instruction.fillSeq,
   });
   if (instruction.cancelRemainder) {
     removeCrossBookOrderAfterFill(

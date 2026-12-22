@@ -3125,7 +3125,7 @@
       },
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
-        "events": "0x46c032bb7b77ccde79dc529d884bca131eb7d560bff301796ba5fe5f390b4bc4",
+        "events": "0xa6336b454c38f0b383eae173adb42e091394b22921f0dd756f33838a53306bd3",
         "outbox": "0xf56e164daa23997827c464cd3fdc23cc498221060f58dac6ab002b12fd5c0f77"
       },
       "effects": {
@@ -3135,7 +3135,7 @@
       },
       "events": [
         {
-          "message": "🌉 Cross-j fill notice cross-j-group-d-order applied 65535",
+          "message": "🌉 Cross-j fill notice cross-j-group-d-order applied seq 2",
           "type": "status"
         }
       ],
@@ -3174,7 +3174,6 @@
             "__xlnType": "BigInt",
             "value": "900"
           },
-          "cumulativeFillRatio": 65535,
           "fillSeq": 2,
           "orderId": "cross-j-group-d-order",
           "routeHash": "0x98c1dcf3d7b84b0371782c23a12a756dba9212ff6ef6c2cc176a29dfd04bae02"

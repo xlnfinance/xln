@@ -100,7 +100,7 @@ const malformed = (): Case[] => {
     bad('register-unknown-field', 'registerCrossJurisdictionSwap', { route: { ...baseRoute(), extra: 1 } }),
     bad('admit-negative-time', 'admitCrossJurisdictionBookOrder', { route: { ...baseRoute(), createdAt: -1 } }),
     bad('clear-bad-route', 'requestCrossJurisdictionClear', { orderId: 'a', route: {} }),
-    bad('fill-without-amounts', 'crossJurisdictionFillNotice', { orderId: 'a', fillSeq: 1, cumulativeFillRatio: 1 }),
+    bad('fill-without-amounts', 'crossJurisdictionFillNotice', { orderId: 'a', fillSeq: 1 }),
     bad('salvage-text-ratio', 'crossJurisdictionSalvage', { routeId: 'a', binary: '0x', fillRatio: '1', sourceEntityId: 'a', sourceCounterpartyEntityId: 'b' }),
     bad('remove-without-source', 'removeCrossJurisdictionBookOrder', { orderId: 'a' }),
     bad('removed-without-time', 'crossJurisdictionBookOrderRemoved', { orderId: 'a', sourceEntityId: 'a', sourceAccountId: 'a', route: baseRoute() }),

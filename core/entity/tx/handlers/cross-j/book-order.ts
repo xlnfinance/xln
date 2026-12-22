@@ -11,7 +11,7 @@ import {
   cloneCrossJurisdictionRoute,
   compareCrossJurisdictionRouteStatus,
   applyCrossJurisdictionFillProgress,
-  getCrossJurisdictionCommittedProofRatio,
+  getCrossJurisdictionExecutedAmounts,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
   withCanonicalCrossJurisdictionRouteHash,
@@ -51,25 +51,20 @@ import {
   buildCrossJurisdictionEntityOutput,
   crossJurisdictionRouteSignerHint,
 } from '../../j-events-htlc/cross-j-outputs';
-import {
-  applyCrossJurisdictionExecutionProgress,
-  type CrossJurisdictionFillProgressData,
-} from '../../../../extensions/cross-j/fill-notice';
+import type { CrossJurisdictionFillProgressData } from '../../../../extensions/cross-j/fill-notice';
 
 const stateForEntityTx = (entityState: EntityState, options?: ApplyEntityTxOptions): EntityState =>
   prepareEntityTxState(entityState, options?.mutableFrameState);
 
-type CrossJurisdictionBookProgressData = CrossJurisdictionFillProgressData;
-
 const isSameCommittedBookProgress = (
   route: ReturnType<typeof withCanonicalCrossJurisdictionRouteHash>,
-  data: CrossJurisdictionBookProgressData,
-): boolean => (
-  Math.floor(Number(route.fillSeq ?? 0)) === Math.floor(Number(data.fillSeq)) &&
-  getCrossJurisdictionCommittedProofRatio(route) === Math.floor(Number(data.cumulativeFillRatio)) &&
-  (route.executionSourceAmount ?? 0n) === data.cumulativeExecutionSourceAmount &&
-  (route.executionTargetAmount ?? 0n) === data.cumulativeExecutionTargetAmount
-);
+  data: CrossJurisdictionFillProgressData,
+): boolean => {
+  const executed = getCrossJurisdictionExecutedAmounts(route);
+  return (route.fillSeq ?? 0) === data.fillSeq
+    && executed.source === data.cumulativeExecutionSourceAmount
+    && executed.target === data.cumulativeExecutionTargetAmount;
+};
 
 const buildCommittedCrossJurisdictionOfferEvent = (
   state: EntityState,
@@ -122,24 +117,6 @@ const buildCommittedCrossJurisdictionOfferEvent = (
     ...(offer.timeInForce !== undefined ? { timeInForce: offer.timeInForce } : {}),
     crossJurisdiction: cloneCrossJurisdictionRoute(route),
   };
-};
-
-const applyNewBookProgress = (
-  route: ReturnType<typeof withCanonicalCrossJurisdictionRouteHash>,
-  data: CrossJurisdictionBookProgressData,
-  now: number,
-): ReturnType<typeof withCanonicalCrossJurisdictionRouteHash> => {
-  const next = applyCrossJurisdictionFillProgress(route, {
-    fillSeq: data.fillSeq,
-    cumulativeFillRatio: data.cumulativeFillRatio,
-    cumulativeExecutionSourceAmount: data.cumulativeExecutionSourceAmount,
-    cumulativeExecutionTargetAmount: data.cumulativeExecutionTargetAmount,
-  }, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
-  applyCrossJurisdictionExecutionProgress(next, data, route);
-  if (data.cancelRemainder) {
-    transitionCrossJurisdictionRouteStatus(next, 'clear_requested', now);
-  }
-  return next;
 };
 
 const updateBookOrderForProgress = (
@@ -297,7 +274,7 @@ export const applyCrossJurisdictionBookFillToState = (
   env: EntityRuntimeContext,
   newState: EntityState,
   sourceEntityId: string,
-  data: CrossJurisdictionBookProgressData,
+  data: CrossJurisdictionFillProgressData,
   storageChanges: RuntimeOverlayRecord[] = [],
 ): boolean => {
   const now = deterministicEntityTimestamp(newState, env);
@@ -348,7 +325,8 @@ export const applyCrossJurisdictionBookFillToState = (
     throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_STALE", `CROSS_J_BOOK_PROGRESS_STALE: order=${route.orderId} seq=${data.fillSeq} current=${currentSeq}`);
   }
 
-  const nextRoute = applyNewBookProgress(route, data, now);
+  const nextRoute = applyCrossJurisdictionFillProgress(route, data, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
+  if (data.cancelRemainder) transitionCrossJurisdictionRouteStatus(nextRoute, 'clear_requested', now);
 
   admission.route = nextRoute;
   admission.updatedAt = now;

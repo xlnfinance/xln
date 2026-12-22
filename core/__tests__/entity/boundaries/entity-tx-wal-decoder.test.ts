@@ -104,7 +104,6 @@ describe('persisted EntityTx decoder', () => {
       data: {
         orderId: 'order-1',
         fillSeq: 1,
-        cumulativeFillRatio: 32_768,
         cumulativeExecutionSourceAmount: 100n,
         cumulativeExecutionTargetAmount: 200n,
       },

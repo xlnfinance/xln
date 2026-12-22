@@ -595,7 +595,7 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     const duplicate = await applyEntityTx(env, state, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1, cumulativeFillRatio: 32_768,
+      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1,
         cumulativeExecutionSourceAmount: 500n, cumulativeExecutionTargetAmount: 450n },
     });
 
@@ -606,7 +606,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     await expect(
       applyEntityTx(env, state, {
         type: 'crossJurisdictionFillNotice',
-        data: { orderId: route.orderId, routeHash: `0x${'ee'.repeat(32)}`, fillSeq: 2, cumulativeFillRatio: 49_152,
+        data: { orderId: route.orderId, routeHash: `0x${'ee'.repeat(32)}`, fillSeq: 2,
           cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 675n },
       }),
     ).rejects.toThrow(/CROSS_J_FILL_ROUTE_HASH_MISMATCH/);
@@ -696,7 +696,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       entityTxs: [
         {
           type: 'crossJurisdictionFillNotice',
-          data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1, cumulativeFillRatio: 16_384,
+          data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1,
             cumulativeExecutionSourceAmount: sourceTotal / 4n, cumulativeExecutionTargetAmount: targetTotal / 4n },
         },
       ],

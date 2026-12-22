@@ -392,7 +392,6 @@ export async function readCrossState(
     targetCounterpartyEntityId: string;
     venueId: string;
     priceTicks: string;
-    pendingClearRequestedAt: number;
     updatedAt: number;
   }>;
   offerSummaries: Array<{
@@ -492,7 +491,6 @@ export async function readCrossState(
           targetCounterpartyEntityId: String(route?.target?.counterpartyEntityId || ''),
           venueId: String(route?.venueId || ''),
           priceTicks: String(route?.priceTicks ?? '0'),
-          pendingClearRequestedAt: Number(route?.pendingClearRequestedAt || 0),
           updatedAt: Number(route?.updatedAt || route?.createdAt || 0),
         });
       }

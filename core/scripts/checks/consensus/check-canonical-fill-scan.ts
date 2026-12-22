@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   CROSS_J_MAX_FILL_RATIO,
   crossJurisdictionFillProgressError,
+  crossJurisdictionFillRatioAfter,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionCommittedProofRatio,
 } from '../../../extensions/cross-j';
@@ -92,20 +93,22 @@ requireCondition(
   'a route without a ratio must be unfilled',
 );
 
-const step = { fillSeq: 1, cumulativeFillRatio: quarter, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
+const step = { fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
 requireCondition(crossJurisdictionFillProgressError(makeRoute(), step) === null, 'a first fill must be accepted');
+const total = makeRoute().target.amount;
+requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total / 4n) === quarter, 'the ratio must follow the traded target');
+requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total) === UINT16_MAX, 'a full trade must reach the full ratio');
 requireCondition(
-  crossJurisdictionFillProgressError(makeRoute({
-    fillSeq: 1, cumulativeFillRatio: quarter, executionSourceAmount: 1n, executionTargetAmount: 1n,
-  }), { ...step, fillSeq: 2, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 2n }) === null,
-  'a fill below one ratio step must advance the execution amounts alone',
+  crossJurisdictionFillRatioAfter(makeRoute({ cumulativeFillRatio: quarter }), total / 4n + 1n) === quarter,
+  'a trade below one ratio step must leave the ratio',
 );
 for (const bad of [
   { ...step, fillSeq: 2 },
-  { ...step, cumulativeFillRatio: UINT16_MAX + 1 },
-  { ...step, cumulativeFillRatio: 0, cumulativeExecutionSourceAmount: 0n },
+  { ...step, cumulativeExecutionSourceAmount: 0n },
+  { ...step, cumulativeExecutionTargetAmount: total + 1n },
 ]) {
-  requireCondition(crossJurisdictionFillProgressError(makeRoute(), bad) !== null, `accepted a wrong step: ${bad.fillSeq}:${bad.cumulativeFillRatio}`);
+  requireCondition(crossJurisdictionFillProgressError(makeRoute(), bad) !== null,
+    `accepted a wrong step: ${bad.fillSeq}:${bad.cumulativeExecutionSourceAmount}/${bad.cumulativeExecutionTargetAmount}`);
 }
 assertThrows(
   () => getCrossJurisdictionCommittedProofRatio({ orderId: 'out-of-range', cumulativeFillRatio: UINT16_MAX + 1 }),
@@ -120,8 +123,7 @@ for (const [path, markers] of [
   ]],
   ['core/extensions/cross-j/orderbook.ts', [
     'getCrossJurisdictionCommittedFillAmounts',
-    'exactFillRatioToUint16',
-    'single\n  // representation shared by the cooperative close, the ladder reveal and the\n  // on-chain dispute',
+    'crossJurisdictionFillRatioAfter',
   ]],
   ['core/entity/tx/handlers/account-cross-j-followups.ts', [
     'getCrossJurisdictionCommittedProofRatio',
@@ -130,7 +132,6 @@ for (const [path, markers] of [
   ]],
   ['core/entity/tx/handlers/cross-j/book-order.ts', [
     'applyCrossJurisdictionFillProgress',
-    'getCrossJurisdictionCommittedProofRatio',
   ]],
   ['core/entity/tx/handlers/cross-j/salvage.ts', [
     'verifyHashLadderBinary',

@@ -183,7 +183,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "crossJurisdictionFillNotice",
-        "orderId:string fillSeq:integer cumulativeFillRatio:integer cumulativeExecutionSourceAmount:bigint cumulativeExecutionTargetAmount:bigint routeHash?:string cancelRemainder?:boolean",
+        "orderId:string fillSeq:integer cumulativeExecutionSourceAmount:bigint cumulativeExecutionTargetAmount:bigint routeHash?:string cancelRemainder?:boolean",
     ),
     (
         "requestCrossJurisdictionClear",

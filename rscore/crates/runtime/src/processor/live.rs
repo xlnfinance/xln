@@ -2980,7 +2980,7 @@ mod tests {
                 "protocol": "cross-j", "sourceEntityId": source, "sourceSignerId": source_signer,
                 "targetEntityId": format!("0x{}", hex::encode(target.entity_id)),
                 "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "ingress-rejection", "fillSeq": 1, "cumulativeFillRatio": 100,
+                    "orderId": "ingress-rejection", "fillSeq": 1,
                             "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
                             "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
                 }}]
@@ -3230,7 +3230,7 @@ mod tests {
                 "protocol": "cross-j", "sourceEntityId": format!("0x{}", "33".repeat(32)),
                 "sourceSignerId": format!("0x{}", "44".repeat(20)), "targetEntityId": entity_id,
                 "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "ingress-rejection", "fillSeq": 1, "cumulativeFillRatio": 100,
+                    "orderId": "ingress-rejection", "fillSeq": 1,
                     "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
                     "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
                 }}]

@@ -19,7 +19,7 @@ test('replay preserves the exact WAL cross-j target without volatile profile aut
       protocol: 'cross-j', sourceEntityId: `0x${'11'.repeat(32)}`, sourceSignerId: env.runtimeId!,
       targetEntityId: `0x${'22'.repeat(32)}`,
       entityTxs: [{ type: 'crossJurisdictionFillNotice', data: {
-        orderId: 'wal-cross-route', fillSeq: 1, cumulativeFillRatio: 100,
+        orderId: 'wal-cross-route', fillSeq: 1,
       } }],
     } }],
   };

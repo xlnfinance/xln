@@ -24,7 +24,7 @@ export const assertCrossJurisdictionRouteTokensKnown = (route: CrossJurisdiction
 };
 
 /**
- * Canonicalize a route a sibling Entity sent. A hash or risk-policy mismatch
+ * Canonicalize a route a sibling Entity sent. A hash mismatch
  * there is the sender's input (typed reject of its runtimeOutput); the same
  * check on a route this Entity stored stays a halt at its own call sites.
  */

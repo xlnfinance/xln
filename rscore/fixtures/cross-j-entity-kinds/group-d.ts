@@ -213,7 +213,6 @@ const noticeData = (route: CrossJurisdictionSwapRoute) => ({
   orderId: route.orderId,
   routeHash: route.routeHash!,
   fillSeq: Math.floor(Number(route.fillSeq ?? 0)) + 1,
-  cumulativeFillRatio: 65_535,
   cumulativeExecutionSourceAmount: route.source.amount,
   cumulativeExecutionTargetAmount: route.target.amount,
 });

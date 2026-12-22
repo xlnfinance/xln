@@ -5,7 +5,6 @@
 //! frame commits: advance the one route value, update the one shared book and
 //! emit the next Entity/Account work. It never reconstructs Account history.
 
-use num_bigint::BigInt;
 use xln_rscore_engine::AccountTx;
 use xln_rscore_protocol::CanonicalValue;
 
@@ -15,10 +14,10 @@ use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind}
 
 use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
-    close_binary_hash, collection, committed_fill, field, nested_text, normalized, number,
-    project_fill, projected, required_bigint, route_book_owner, route_hash_matches,
-    route_runtime_expired, route_signer, routed, routed_for_route, set, string, terminal_route,
-    text, unsigned,
+    close_binary_hash, collection, committed_fill, executed_amounts, field, fill_ratio_after,
+    nested_text, normalized, number, project_fill, projected, required_bigint, route_book_owner,
+    route_hash_matches, route_runtime_expired, route_signer, routed, routed_for_route, set, string,
+    terminal_route, text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -504,17 +503,17 @@ fn committed_pull_close(
     }
 }
 
-/// The book and source Hub use the same TS fill-progress rule. An equal
-/// ratio may advance only when both cumulative execution amounts increase.
+/// Apply one step of order progress (TS `applyCrossJurisdictionFillProgress`).
+/// Both traded totals must grow and stay inside the order; the ratio follows.
 pub(super) fn with_fill_progress(
     route: &mut CanonicalValue,
     data: &CanonicalValue,
-    next_seq: u64,
-    ratio: u64,
     updated_at: u64,
     kind: EntityTxKind,
     prefix: &'static str,
 ) -> Result<(), EntityKernelError> {
+    let next_seq =
+        unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
     let previous_seq = unsigned(route, "fillSeq").unwrap_or(0);
     if next_seq != previous_seq.saturating_add(1) {
         return Err(committed_invalid(
@@ -522,78 +521,42 @@ pub(super) fn with_fill_progress(
             format!("FILL_SEQ:{previous_seq}:{next_seq}"),
         ));
     }
-    if ratio > MAX_FILL_RATIO {
-        return Err(committed_invalid(
-            prefix,
-            format!("FILL_RATIO_RANGE:{ratio}"),
-        ));
-    }
-    let (previous_ratio, previous_source, previous_target) = committed_fill(route, kind)?;
-    if ratio < previous_ratio {
-        return Err(committed_invalid(
-            prefix,
-            format!("FILL_RATIO:{previous_ratio}:{ratio}"),
-        ));
-    }
-    let source = required_field(route, "source", prefix)?;
-    let target = required_field(route, "target", prefix)?;
-    let source_total = required_bigint(source, "amount", kind)?;
-    let target_total = required_bigint(target, "amount", kind)?;
-    if source_total <= BigInt::from(0) || target_total <= BigInt::from(0) {
-        return Err(committed_invalid(prefix, "ROUTE_AMOUNT_NON_POSITIVE"));
-    }
     let executed_source = required_bigint(data, "cumulativeExecutionSourceAmount", kind)?;
     let executed_target = required_bigint(data, "cumulativeExecutionTargetAmount", kind)?;
-    let prior_source =
-        bigint(route, "executionSourceAmount").unwrap_or_else(|| previous_source.clone());
-    let prior_target =
-        bigint(route, "executionTargetAmount").unwrap_or_else(|| previous_target.clone());
+    let (prior_source, prior_target) = executed_amounts(route, kind)?;
+    let (source_total, target_total) = project_fill(route, MAX_FILL_RATIO, kind)?;
     if executed_source <= prior_source
         || executed_target <= prior_target
         || executed_source > source_total
         || executed_target > target_total
     {
-        return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
+        return Err(committed_invalid(
+            prefix,
+            format!("EXECUTION:{executed_source}:{executed_target}"),
+        ));
     }
-    let natural_ratio = super::exact_fill_ratio_to_u16(&executed_target, &target_total);
-    let (natural_source, natural_target) = project_fill(route, natural_ratio, kind)?;
-    let stepped = natural_ratio > previous_ratio
-        && natural_source > previous_source
-        && natural_target > previous_target;
-    let expected_ratio = if stepped {
-        natural_ratio
+    let ratio = fill_ratio_after(route, &executed_target, kind)?;
+    let status = if ratio >= MAX_FILL_RATIO {
+        "clear_requested"
     } else {
-        previous_ratio
+        "partially_filled"
     };
-    if ratio != expected_ratio {
-        return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
+    for (name, value) in [
+        ("fillSeq", number(next_seq, kind, "FILL_SEQ")?),
+        ("cumulativeFillRatio", number(ratio, kind, "FILL_RATIO")?),
+        ("status", string(status)),
+        ("updatedAt", number(updated_at, kind, "TIMESTAMP")?),
+        (
+            "executionSourceAmount",
+            CanonicalValue::BigInt(executed_source),
+        ),
+        (
+            "executionTargetAmount",
+            CanonicalValue::BigInt(executed_target),
+        ),
+    ] {
+        set(route, name, value)?;
     }
-    set(route, "fillSeq", number(next_seq, kind, "FILL_SEQ")?)?;
-    set(
-        route,
-        "cumulativeFillRatio",
-        number(ratio, kind, "FILL_RATIO")?,
-    )?;
-    set(
-        route,
-        "status",
-        string(if ratio >= MAX_FILL_RATIO {
-            "clear_requested"
-        } else {
-            "partially_filled"
-        }),
-    )?;
-    set(route, "updatedAt", number(updated_at, kind, "TIMESTAMP")?)?;
-    set(
-        route,
-        "executionSourceAmount",
-        CanonicalValue::BigInt(executed_source),
-    )?;
-    set(
-        route,
-        "executionTargetAmount",
-        CanonicalValue::BigInt(executed_target),
-    )?;
     Ok(())
 }
 
@@ -602,12 +565,10 @@ pub(super) fn same_execution(
     data: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<bool, EntityKernelError> {
-    let (_, claimed_source, claimed_target) = committed_fill(route, kind)?;
+    let (source, target) = executed_amounts(route, kind)?;
     Ok(
-        Some(bigint(route, "executionSourceAmount").unwrap_or(claimed_source))
-            == bigint(data, "cumulativeExecutionSourceAmount")
-            && Some(bigint(route, "executionTargetAmount").unwrap_or(claimed_target))
-                == bigint(data, "cumulativeExecutionTargetAmount"),
+        Some(source) == bigint(data, "cumulativeExecutionSourceAmount")
+            && Some(target) == bigint(data, "cumulativeExecutionTargetAmount"),
     )
 }
 
@@ -660,54 +621,40 @@ pub(super) fn apply_source_hub_fill_progress(
     if matches!(text(&route, "status"), Some("clear_requested" | "clearing")) {
         return Ok(None);
     }
-    let ratio = unsigned(data, "cumulativeFillRatio").unwrap_or(0);
     let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
     let incoming_seq =
         unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
     let cancel = canonical_bool(data, "cancelRemainder");
-    let is_cancel = cancel && incoming_seq == current_seq;
-    let (current_ratio, _, _) = committed_fill(&route, kind)?;
-    if incoming_seq == current_seq && ratio != current_ratio {
-        return Err(committed_invalid(
-            prefix,
-            format!("CROSS_J_FILL_NOTICE_STALE_CONFLICT:{order_id}:{incoming_seq}:{ratio}"),
-        ));
-    }
-    // Equal sequence authenticates the same execution amounts, not just the
-    // coarse ladder ratio. A conflicting peer retry is a typed rejection.
+    // Equal sequence authenticates the same execution amounts. A conflicting
+    // retry is a typed rejection.
     if incoming_seq == current_seq && !same_execution(&route, data, kind)? {
         return Err(super::rejected(
             kind,
             format!("CROSS_J_EXECUTION_NOTICE_CONFLICT:{order_id}:{incoming_seq}"),
         ));
     }
-    if !is_cancel && incoming_seq <= current_seq {
+    if incoming_seq < current_seq || (incoming_seq == current_seq && !cancel) {
         return Ok(None);
     }
-    let terminal = if cancel && ratio <= current_ratio {
-        set(&mut route, "status", string("clear_requested"))?;
-        true
-    } else {
+    if incoming_seq > current_seq {
         with_fill_progress(
             &mut route,
             data,
-            incoming_seq,
-            ratio,
             state.timestamp,
             kind,
             "CROSS_J_FILL_PROGRESS_INVALID",
         )?;
-        let terminal = cancel || ratio >= MAX_FILL_RATIO;
-        if terminal {
-            set(&mut route, "status", string("clear_requested"))?;
-        }
-        terminal
-    };
-    set(
-        &mut route,
-        "updatedAt",
-        number(state.timestamp, kind, "TIMESTAMP")?,
-    )?;
+    }
+    if cancel {
+        set(&mut route, "status", string("clear_requested"))?;
+        set(
+            &mut route,
+            "updatedAt",
+            number(state.timestamp, kind, "TIMESTAMP")?,
+        )?;
+    }
+    let (ratio, _, _) = committed_fill(&route, kind)?;
+    let terminal = text(&route, "status") == Some("clear_requested");
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
     let mut result = CrossJurisdictionApplyResult::default();
     if !terminal {

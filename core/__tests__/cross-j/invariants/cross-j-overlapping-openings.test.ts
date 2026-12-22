@@ -441,7 +441,7 @@ const statusOf = (env: RuntimeReplica, orderId: string) => [...env.state.eReplic
 const accountStatuses = (env: RuntimeReplica) => [...env.state.eReplicas.values()].flatMap(({ state }) =>
   [...state.accounts.values()].map(({ status }) => status ?? 'active'));
 const fillHalf = (orderId: string): EntityTx => ({ type: 'crossJurisdictionFillNotice', data: {
-  orderId, fillSeq: 1, cumulativeFillRatio: 32_768,
+  orderId, fillSeq: 1,
   cumulativeExecutionSourceAmount: AMOUNT * 32_768n / 65_535n, cumulativeExecutionTargetAmount: AMOUNT * 32_768n / 65_535n,
 } });
 

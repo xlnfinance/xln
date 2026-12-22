@@ -16,6 +16,7 @@ import {
   deriveCanonicalCrossJurisdictionMarket,
   deriveCanonicalCrossJurisdictionVenueId,
 } from './market';
+import { deriveCanonicalSwapFillRatio } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
@@ -108,7 +109,6 @@ export function isCrossJurisdictionRouteExpired(route: CrossJurisdictionSwapRout
 
 export type CrossJurisdictionFillProgressInput = {
   fillSeq: number;
-  cumulativeFillRatio: number;
   cumulativeExecutionSourceAmount: bigint;
   cumulativeExecutionTargetAmount: bigint;
 };
@@ -219,6 +219,28 @@ function withCrossJurisdictionPolicyDefaults(
   };
 }
 
+/** What the book really traded for this order. A closed order keeps only its claim. */
+export function getCrossJurisdictionExecutedAmounts(route: CrossJurisdictionSwapRoute): { source: bigint; target: bigint } {
+  const claimed = getCrossJurisdictionCommittedFillAmounts(route);
+  return {
+    source: route.executionSourceAmount ?? claimed.filledSourceAmount,
+    target: route.executionTargetAmount ?? claimed.filledTargetAmount,
+  };
+}
+
+/**
+ * The one rule that turns traded amounts into the fill ratio: the first ratio whose target claim
+ * covers the traded target. It moves only when both claims grow, so a trade below one step leaves it.
+ */
+export function crossJurisdictionFillRatioAfter(route: CrossJurisdictionSwapRoute, executedTarget: bigint): number {
+  const previous = getCrossJurisdictionCommittedFillAmounts(route);
+  const ratio = deriveCanonicalSwapFillRatio(previous.targetTotal, executedTarget);
+  return projectFill(previous.sourceTotal, ratio) > previous.filledSourceAmount
+    && projectFill(previous.targetTotal, ratio) > previous.filledTargetAmount
+    ? ratio
+    : previous.fillRatio;
+}
+
 /** Name the broken rule, or return null when the step may be applied. */
 export function crossJurisdictionFillProgressError(
   route: CrossJurisdictionSwapRoute,
@@ -226,26 +248,10 @@ export function crossJurisdictionFillProgressError(
 ): string | null {
   const expectedSeq = (route.fillSeq ?? 0) + 1;
   if (input.fillSeq !== expectedSeq) return `bad seq ${input.fillSeq}, expected ${expectedSeq}`;
-  if (!isFillRatio(input.cumulativeFillRatio)) return `ratio out of range ${input.cumulativeFillRatio}`;
-  const previous = getCrossJurisdictionCommittedFillAmounts(route);
-  if (previous.sourceTotal <= 0n || previous.targetTotal <= 0n) return 'invalid route amount';
-  if (input.cumulativeFillRatio === previous.fillRatio) {
-    // A fill smaller than one ratio step still spends money: it advances the
-    // execution amounts alone. Refusing it would stop the hub on an honest trade.
-    const executionAdvanced =
-      input.cumulativeExecutionSourceAmount > (route.executionSourceAmount ?? 0n) &&
-      input.cumulativeExecutionTargetAmount > (route.executionTargetAmount ?? 0n) &&
-      input.cumulativeExecutionSourceAmount <= previous.sourceTotal &&
-      input.cumulativeExecutionTargetAmount <= previous.targetTotal;
-    if (executionAdvanced) return null;
-  }
-  if (input.cumulativeFillRatio <= previous.fillRatio) {
-    return `non-monotonic ratio ${input.cumulativeFillRatio} <= ${previous.fillRatio}`;
-  }
-  if (
-    projectFill(previous.sourceTotal, input.cumulativeFillRatio) <= previous.filledSourceAmount ||
-    projectFill(previous.targetTotal, input.cumulativeFillRatio) <= previous.filledTargetAmount
-  ) return 'no incremental amount';
+  const { cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: target } = input;
+  const executed = getCrossJurisdictionExecutedAmounts(route);
+  if (source <= executed.source || target <= executed.target) return `no new trade ${source}/${target}`;
+  if (source > BigInt(route.source.amount) || target > BigInt(route.target.amount)) return `trade above the order ${source}/${target}`;
   return null;
 }
 
@@ -257,11 +263,14 @@ export function applyCrossJurisdictionFillProgress(
 ): CrossJurisdictionSwapRoute {
   const error = crossJurisdictionFillProgressError(route, input);
   if (error) throw haltRuntimeFailure(errorPrefix, `${errorPrefix}: route=${route.orderId} ${error}`);
+  const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, input.cumulativeExecutionTargetAmount);
   return {
     ...route,
     fillSeq: input.fillSeq,
-    cumulativeFillRatio: input.cumulativeFillRatio,
-    status: input.cumulativeFillRatio >= CROSS_J_MAX_FILL_RATIO ? 'clear_requested' : 'partially_filled',
+    cumulativeFillRatio,
+    executionSourceAmount: input.cumulativeExecutionSourceAmount,
+    executionTargetAmount: input.cumulativeExecutionTargetAmount,
+    status: cumulativeFillRatio >= CROSS_J_MAX_FILL_RATIO ? 'clear_requested' : 'partially_filled',
     updatedAt,
   };
 }

@@ -542,6 +542,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     }, 3_000);
     expect(closed).toMatchObject({ cumulativeFillRatio: 16_384, updatedAt: 3_000 });
     expect(getCrossJurisdictionCommittedFillAmounts(closed)).toMatchObject({
+      filledSourceAmount: 10_000_152_590_218_966n,
+      filledTargetAmount: 25_000_381_475_547_417_410n,
     });
   });
 });

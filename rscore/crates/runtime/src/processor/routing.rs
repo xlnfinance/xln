@@ -728,7 +728,7 @@ mod tests {
                 "protocol": "cross-j", "sourceEntityId": source,
                 "sourceSignerId": signer, "targetEntityId": entity("ab"),
                 "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "pinned-source", "fillSeq": 1, "cumulativeFillRatio": 100,
+                    "orderId": "pinned-source", "fillSeq": 1,
                             "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
                             "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
                 }}]

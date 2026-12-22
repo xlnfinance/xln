@@ -31,8 +31,7 @@ async function readOppositeMarket(parties: Pick<CrossParties, 'sourceHubId' | 't
     priceTicks: route.priceTicks,
     source: route.source,
     target: route.target,
-    filledSource: route.filledSourceAmount,
-    filledTarget: route.filledTargetAmount,
+    cumulativeFillRatio: route.cumulativeFillRatio,
     remaining: getCrossJurisdictionRouteRemainingAmounts(route),
   }));
 }
@@ -77,8 +76,8 @@ const readCross = (page: Page, parties: CrossParties, atHeight?: number) =>
           .map(route => ({
             orderId: route.orderId,
             status: route.status,
-            filledSource: String(route.filledSourceAmount ?? 0n),
-            filledTarget: String(route.filledTargetAmount ?? 0n),
+            filledSource: String((route.source.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n),
+            filledTarget: String((route.target.amount * BigInt(route.cumulativeFillRatio ?? 0)) / 65_535n),
           }));
         return {
           height: account.currentHeight,

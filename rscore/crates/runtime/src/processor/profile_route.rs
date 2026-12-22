@@ -424,7 +424,7 @@ mod tests {
                         "targetEntityId": target_entity,
                         "entityTxs": [{
                             "type": "crossJurisdictionFillNotice",
-                            "data": {"orderId": "route-auth", "fillSeq": 1, "cumulativeFillRatio": 100,
+                            "data": {"orderId": "route-auth", "fillSeq": 1,
                             "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
                             "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}}
                         }]
