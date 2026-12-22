@@ -46,6 +46,7 @@ import { readSnapshotBookGraph, readStorageBookGraph } from './book-graph';
 import { readRuntimeOutputRows } from '../wal/outbox-payload';
 import { readEntityContextPayloads } from '../wal/entity-context-payload';
 import { readRuntimeMachineGraph } from '../wal/runtime-machine-graph';
+import type { DurableRuntimeMachineSnapshot } from '../wal/runtime-machine-schema';
 import type {
   RuntimeDbLike,
   RuntimeFrame,
@@ -324,7 +325,7 @@ export const readStorageFramePayloads = async (
   const entityContexts = frame.entityContextRefs?.size
     ? await readEntityContextPayloads(db, targetHeight, frame.entityContextRefs)
     : new Map();
-  let runtimeMachine: Record<string, unknown> | undefined;
+  let runtimeMachine: DurableRuntimeMachineSnapshot | undefined;
   if (options?.includeRuntimeMachine !== false && frame.runtimeMachineRoot) {
     const head = await readStorageHead(db);
     if (!head) throw new Error('STORAGE_RUNTIME_MACHINE_HEAD_MISSING');

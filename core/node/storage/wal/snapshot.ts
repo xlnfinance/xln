@@ -22,7 +22,7 @@ import {
   getAccountJClaimNodeStore,
   getLiveAccountJClaimAccumulatorStates,
 } from '../../../entity/account/account-j-claim-node-store';
-import { decodeRuntimeConfig } from './runtime-machine-schema';
+import { decodeRuntimeConfig, type DurableRuntimeMachineSnapshot } from './runtime-machine-schema';
 import {
   projectCommittedJPrefixRound,
   projectEntityCoreDoc,
@@ -295,7 +295,7 @@ const durableJReplicaEntries = (env: RuntimeReplica): Array<[string, JReplica]> 
 
 export const buildDurableRuntimeMachineSnapshot = (
   env: RuntimeReplica,
-): Record<string, unknown> => {
+): DurableRuntimeMachineSnapshot => {
   const browserVMState = env.browserVMState;
   const infrastructure = buildDurableRuntimeStateSnapshot(env);
   return {
@@ -317,7 +317,7 @@ export const buildDurableRuntimeMachineSnapshot = (
  */
 export const buildStorageRuntimeMachineSnapshot = (
   env: RuntimeReplica,
-): Record<string, unknown> => {
+): DurableRuntimeMachineSnapshot => {
   // canonicalizeBinaryPayload may reuse an already-canonical nested object.
   // Clone first so the hash and graph own the same immutable-by-ownership
   // value. Canonicalization immediately removes clone reference identity, so
@@ -449,7 +449,7 @@ export const buildRuntimeRecoveryCheckpointSnapshot = (env: RuntimeReplica): Rec
 
 export const restoreDurableRuntimeSnapshot = (
   env: RuntimeReplica,
-  snapshot: Record<string, unknown>,
+  snapshot: DurableRuntimeMachineSnapshot,
 ): void => {
   if (env.infrastructure?.processingPromise) {
     throw new Error('RUNTIME_SNAPSHOT_RESTORE_DURING_ACTIVE_FRAME');
@@ -466,39 +466,13 @@ export const restoreDurableRuntimeSnapshot = (
     snapshot['runtimeConfig'],
     'RUNTIME_SNAPSHOT_RUNTIME_CONFIG',
   );
-  const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' && value !== null && !Array.isArray(value);
-  const isSnapshotJReplica = (value: unknown): value is JReplica =>
-    isPlainRecord(value) && typeof value['name'] === 'string' && Array.isArray(value['mempool']);
   const retainedRuntimeState = { ...(env.infrastructure ?? {}) };
   for (const key of DURABLE_RUNTIME_STATE_KEYS) delete retainedRuntimeState[key];
-  if (snapshot['infrastructure'] !== undefined && !isPlainRecord(snapshot['infrastructure'])) {
-    throw new Error('RUNTIME_SNAPSHOT_INFRASTRUCTURE_INVALID');
-  }
-  const restoredRuntimeState = snapshot['infrastructure']
-    ? (snapshot['infrastructure'] as NonNullable<RuntimeReplica['infrastructure']>)
-    : {};
-  env.infrastructure = { ...retainedRuntimeState, ...restoredRuntimeState };
+  env.infrastructure = { ...retainedRuntimeState, ...snapshot.infrastructure };
   // The transport queue is replica-envelope RAM. Recovery republishes the
   // committed flat outbox from RuntimeFrame.runtimeOutputs separately.
   env.pendingNetworkOutputs = [];
-  if (snapshot['jReplicas'] !== undefined) {
-    if (!Array.isArray(snapshot['jReplicas'])) {
-      throw new Error('RUNTIME_MACHINE_J_REPLICAS_INVALID');
-    }
-    env.state.jReplicas = new Map(snapshot['jReplicas'].map((entry) => {
-      if (
-        !Array.isArray(entry) ||
-        entry.length !== 2 ||
-        typeof entry[0] !== 'string' ||
-        !entry[0] ||
-        !isSnapshotJReplica(entry[1])
-      ) {
-        throw new Error('RUNTIME_MACHINE_J_REPLICA_ENTRY_INVALID');
-      }
-      return [entry[0], entry[1]];
-    }));
-  }
+  env.state.jReplicas = new Map(snapshot.jReplicas);
 };
 
 export const buildCanonicalEnvSnapshot = (

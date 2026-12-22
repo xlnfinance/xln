@@ -1,4 +1,5 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
+import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { toRuntimeId } from '../../../../protocol/identity';
 import { validateBrowserVmState } from '../../../../runtime/decode/browser';
 import { validateJReplicas } from './j';
@@ -59,10 +60,16 @@ export const decodeRuntimeConfig = (
   return structuredClone(config) as RuntimeReplica['runtimeConfig'];
 };
 
+/** Checked by `validateDurableRuntimeMachineSnapshot` whenever the bytes come from a file or a peer. */
+export type DurableRuntimeMachineSnapshot = Record<string, unknown> & Readonly<{
+  jReplicas: Array<[string, JReplica]>;
+  infrastructure?: NonNullable<RuntimeReplica['infrastructure']>;
+}>;
+
 export const validateDurableRuntimeMachineSnapshot = (
   value: unknown,
   code: string,
-): Record<string, unknown> => {
+): DurableRuntimeMachineSnapshot => {
   const snapshot = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(snapshot, ['runtimeConfig', 'jReplicas'], [
     'runtimeId', 'activeJurisdiction', 'browserVMState', 'infrastructure',
@@ -75,5 +82,5 @@ export const validateDurableRuntimeMachineSnapshot = (
   decodeRuntimeConfig(snapshot['runtimeConfig'], `${code}_RUNTIME_CONFIG`);
   if (snapshot['infrastructure'] !== undefined) validateDurableRuntimeState(snapshot['infrastructure'], `${code}_RUNTIME_STATE`);
   validateJReplicas(snapshot['jReplicas'], `${code}_J_REPLICAS`);
-  return snapshot;
+  return snapshot as DurableRuntimeMachineSnapshot;
 };

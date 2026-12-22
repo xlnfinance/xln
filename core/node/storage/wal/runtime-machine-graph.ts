@@ -45,7 +45,7 @@ import type {
   RuntimeDbLike,
   RuntimeMachineGraphRoot,
 } from '../types';
-import { validateDurableRuntimeMachineSnapshot } from './runtime-machine-schema';
+import { validateDurableRuntimeMachineSnapshot, type DurableRuntimeMachineSnapshot } from './runtime-machine-schema';
 
 /** Rows are bounded on disk; one logical row may not exceed a whole frame. */
 const MAX_RUNTIME_MACHINE_GRAPH_ROW_BYTES = LIMITS.MAX_FRAME_SIZE_BYTES;
@@ -89,7 +89,7 @@ const decodeSegment = (value: unknown, code: string): StorageValueGraphPathSegme
     }
     return { kind, name: source['name'] };
   }
-  if (kind === 'array') {
+  if (kind === 'array' || kind === 'set') {
     exactKeys(source, ['kind', 'index'], code);
     return { kind, index: index(source['index'], `${code}_INDEX`) };
   }
@@ -97,10 +97,6 @@ const decodeSegment = (value: unknown, code: string): StorageValueGraphPathSegme
     exactKeys(source, ['kind', 'index', 'key'], code);
     validateStorageSafeValue(source['key'], `${code}_KEY`);
     return { kind, index: index(source['index'], `${code}_INDEX`), key: source['key'] };
-  }
-  if (kind === 'set') {
-    exactKeys(source, ['kind', 'index'], code);
-    return { kind, index: index(source['index'], `${code}_INDEX`) };
   }
   throw new Error(`${code}_KIND`);
 };
@@ -131,26 +127,19 @@ const decodeStorageValueGraphValue = (value: unknown, code: string): StorageValu
   throw new Error(`${code}_KIND`);
 };
 
-/**
- * The decoders already validate shape and return fresh frozen segments/atoms;
- * a msgpack round trip on every leaf key and value only repeated that copy at
- * ~10x the cost, once per atom of every materialized Account and Runtime doc.
- */
-const cloneDecoded = <T>(value: T, decoder: (raw: unknown, code: string) => T, code: string): T =>
-  decoder(value, code);
-
 const storageValueGraphPathBytes = (path: StorageValueGraphPath): Uint8Array =>
   encodeBuffer(path, { omitSymbolKeys: true });
 
+// The decoders return fresh frozen values, so they also give the graph its own copy.
 const STORAGE_VALUE_GRAPH_OPTIONS = Object.freeze({
   radix: 16 as const,
   ownKey: (path: StorageValueGraphPath): StorageValueGraphPath =>
-    cloneDecoded(path, decodeStorageValueGraphPath, 'STORAGE_VALUE_GRAPH_PATH'),
+    decodeStorageValueGraphPath(path, 'STORAGE_VALUE_GRAPH_PATH'),
   keyBytes: storageValueGraphPathBytes,
   valueHash: (value: StorageValueGraphValue): string =>
     computeIntegrityDigest(encodeBuffer(value, { omitSymbolKeys: true })).toLowerCase(),
   ownValue: (value: StorageValueGraphValue): StorageValueGraphValue =>
-    cloneDecoded(value, decodeStorageValueGraphValue, 'STORAGE_VALUE_GRAPH_VALUE'),
+    decodeStorageValueGraphValue(value, 'STORAGE_VALUE_GRAPH_VALUE'),
 });
 
 const isPlainObject = (value: object): boolean => {
@@ -436,6 +425,8 @@ const readGraphRecords = async (
 const pathId = (path: StorageValueGraphPath): string =>
   Buffer.from(storageValueGraphPathBytes(path)).toString('hex');
 
+const CONTAINER_CHILD_KIND = { object: 'property', array: 'array', map: 'map', set: 'set' } as const;
+
 const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
   const values = new Map<string, Readonly<{ path: StorageValueGraphPath; value: StorageValueGraphValue }>>();
   const children = new Map<string, StorageValueGraphPath[]>();
@@ -474,43 +465,25 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
       }
       return leftSegment.index - rightSegment.index;
     });
-    if (entry.value.container === 'object') {
-      // fromEntries defines own fields, so names such as `constructor` or
-      // `__proto__` round-trip. Distinct paths already make every name unique.
-      return Object.fromEntries(ordered.map(child => {
-        const segment = lastSegment(child);
-        if (segment.kind !== 'property') throw new Error('STORAGE_RUNTIME_MACHINE_OBJECT_CHILD_INVALID');
-        return [segment.name, build(child)];
-      }));
-    }
-    if (entry.value.container === 'array') {
-      return ordered.map((child, expectedIndex) => {
-        const segment = lastSegment(child);
-        if (segment.kind !== 'array' || segment.index !== expectedIndex) {
-          throw new Error('STORAGE_RUNTIME_MACHINE_ARRAY_CHILD_INVALID');
-        }
-        return build(child);
-      });
-    }
-    if (entry.value.container === 'map') {
-      const output = new Map<unknown, unknown>();
-      ordered.forEach((child, expectedIndex) => {
-        const segment = lastSegment(child);
-        if (segment.kind !== 'map' || segment.index !== expectedIndex || output.has(segment.key)) {
-          throw new Error('STORAGE_RUNTIME_MACHINE_MAP_CHILD_INVALID');
-        }
-        output.set(segment.key, build(child));
-      });
-      return output;
-    }
-    const output = new Set<unknown>();
-    ordered.forEach((child, expectedIndex) => {
+    const { container } = entry.value;
+    const segments = ordered.map((child, expectedIndex) => {
       const segment = lastSegment(child);
-      if (segment.kind !== 'set' || segment.index !== expectedIndex) {
-        throw new Error('STORAGE_RUNTIME_MACHINE_SET_CHILD_INVALID');
+      if (segment.kind !== CONTAINER_CHILD_KIND[container] ||
+          (segment.kind !== 'property' && segment.index !== expectedIndex)) {
+        throw new Error(`STORAGE_RUNTIME_MACHINE_${container.toUpperCase()}_CHILD_INVALID`);
       }
-      output.add(build(child));
+      return segment;
     });
+    const items = ordered.map(build);
+    if (container === 'array') return items;
+    if (container === 'set') return new Set(items);
+    const entries = segments.map((segment, offset) =>
+      [segment.kind === 'property' ? segment.name : segment.kind === 'map' ? segment.key : offset, items[offset]] as const);
+    // fromEntries defines own fields, so names such as `constructor` or
+    // `__proto__` round-trip. Distinct paths already make every name unique.
+    if (container === 'object') return Object.fromEntries(entries);
+    const output = new Map<unknown, unknown>(entries);
+    if (output.size !== entries.length) throw new Error('STORAGE_RUNTIME_MACHINE_MAP_CHILD_INVALID');
     return output;
   };
   return build([]);
@@ -519,7 +492,7 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
 const validateRuntimeMachineGraph = (
   graph: StorageValueGraph,
   expected: RuntimeMachineGraphRoot,
-): Record<string, unknown> => {
+): DurableRuntimeMachineSnapshot => {
   if (graph.rootHash() !== expected.rootHash || graph.size !== expected.leafCount) {
     throw new Error(
       `STORAGE_RUNTIME_MACHINE_GRAPH_ROOT_MISMATCH:` +
@@ -539,7 +512,7 @@ const validateRuntimeMachineGraph = (
 export const decodeRuntimeMachineGraphLeaves = (
   rows: readonly Readonly<{ pathBytes: Uint8Array; valueBytes: Uint8Array }>[],
   expected: RuntimeMachineGraphRoot,
-): Record<string, unknown> => {
+): DurableRuntimeMachineSnapshot => {
   const entries = rows.map(row =>
     decodeStorageValueGraphLeaf(row.pathBytes, decodeBuffer(Buffer.from(row.valueBytes))));
   const graph = PersistentRadixValueMap.fromMap(entries, STORAGE_VALUE_GRAPH_OPTIONS);
@@ -549,7 +522,7 @@ export const decodeRuntimeMachineGraphLeaves = (
 export const readRuntimeMachineGraph = async (
   db: RuntimeDbLike,
   expected: RuntimeMachineGraphRoot,
-): Promise<Record<string, unknown>> => {
+): Promise<DurableRuntimeMachineSnapshot> => {
   const records = await readGraphRecords(db);
   const graph = PersistentRadixValueMap.fromNodeRecords(records, STORAGE_VALUE_GRAPH_OPTIONS);
   return validateRuntimeMachineGraph(graph, expected);

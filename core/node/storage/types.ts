@@ -4,6 +4,7 @@ import type { JBatchState } from '../../jurisdiction/machine/batch';
 import type { AccountReplica } from '../../types/account';
 import type { ConsensusConfig, EntityReplica, EntityState, EntitySwapPair, Proposal } from '../../entity/types';
 import type { RoutedEntityInput, RuntimeInput } from '../../runtime/types';
+import type { DurableRuntimeMachineSnapshot } from './wal/runtime-machine-schema';
 import type { DebtEntry } from '../../types/finance/debt';
 import type { FrameLogEntry } from '../../types/logging';
 import type { HubRebalanceConfig } from '../../types/finance/rebalance';
@@ -185,7 +186,7 @@ export type StorageRscoreCheckpointRef = Readonly<{
 /** Bodies addressed by one RuntimeFrame. They are never fields of the frame itself. */
 export type RuntimeFramePayloads = {
   entityContexts: Map<string, EntityInfraContext>;
-  runtimeMachine?: Record<string, unknown>;
+  runtimeMachine?: DurableRuntimeMachineSnapshot;
   runtimeOutputs?: RoutedEntityInput[];
 };
 
