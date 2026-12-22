@@ -3,6 +3,7 @@ import { Wallet } from 'ethers';
 import { registerSignerKey } from '../../../../account/crypto';
 import { proposeAccountFrame } from '../../../../account/consensus';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
+import { canonicalAccountJClaimTx } from '../../../../account/j-claims/pending';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
@@ -30,9 +31,10 @@ import { swapResolveTx } from '../../../helpers/consensus/swap-resolve';
 // silent and the hub starts a dispute on N (proof 7). Bob may answer with 7 and the start arguments,
 // or with a newer proof that the hub signed itself: 8 is N+1, 9 is a refusal that signs N again.
 // The fill must survive every answer, and it must count once.
-type Fill = 'behind the frame' | 'inside the frame' | 'during preparation' | 'one of two equal orders';
+type Fill = 'behind the frame' | 'behind a one-sided J claim' | 'inside the frame' | 'during preparation' | 'one of two equal orders';
 test.each<[number, Fill]>([
   [7, 'behind the frame'], [8, 'behind the frame'], [9, 'behind the frame'],
+  [7, 'behind a one-sided J claim'], [8, 'behind a one-sided J claim'],
   [7, 'inside the frame'], [8, 'inside the frame'],
   [7, 'during preparation'], [8, 'during preparation'],
   [7, 'one of two equal orders'], [8, 'one of two equal orders'],
@@ -93,11 +95,18 @@ test.each<[number, Fill]>([
     account.mempool = [{ type: 'direct_payment', data: {
       tokenId: 1, amount: 1n, route: [bob.id], fromEntityId: hub.id, toEntityId: bob.id, deliveryMode: 'direct',
     } }];
+    const claims = fill === 'behind a one-sided J claim';
+    if (claims) account.mempool = [canonicalAccountJClaimTx({ type: 'j_event_claim', data: {
+      jHeight: 10, jBlockHash: `0x${'10'.repeat(32)}`, events: [{ type: 'AccountSettled', data: {
+        leftEntity: hub.id, rightEntity: bob.id, tokenId: 1, leftReserve: '0', rightReserve: '0',
+        collateral: '100', ondelta: '0', nonce: 0,
+      } }],
+    } })];
     if (fill === 'inside the frame') account.mempool.push(resolve);
     await proposeAccountFrame(createAccountConsensusContext(env), account, state.timestamp);
     const sent = account.pendingAccountInput!.proposal.disputeHanko!;
     expect(sent.proofNonce).toBe(8);
-    const signedNext = buildAccountProofBodyFromJurisdictions(env.state, (await accountAfterOwnProposal(account))!);
+    const signedNext = buildAccountProofBodyFromJurisdictions(env.state, (await accountAfterOwnProposal(account, createAccountConsensusContext(env)))!);
     expect(signedNext.proofBodyHash).toBe(sent.proofBodyHash);
     const waits = fill === 'during preparation';
     if (!waits && fill !== 'inside the frame') account.mempool.push(resolve);
@@ -162,7 +171,7 @@ test.each<[number, Fill]>([
     const closed = await submit(bob, exit, 1n);
     vm.endJurisdictionBlock();
     expect(closed.events.some(event => event.name === 'DisputeFinalized')).toBe(true);
-    const paid = next ? 1n : 0n;
+    const paid = next && !claims ? 1n : 0n;
     expect(await adapter.getReserves(hub.id, 1)).toBe(50n - paid);
     expect(await adapter.getReserves(hub.id, 2)).toBe(40n);
     expect(await adapter.getReserves(bob.id, 2)).toBe(60n);

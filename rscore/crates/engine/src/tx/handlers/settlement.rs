@@ -596,6 +596,27 @@ fn apply_hanko(
     ))
 }
 
+impl crate::SettlementExecutionContext {
+    /// Signing our proposal moved the proof cursors past the nonce its settlement Hanko used, and a
+    /// refusal may have moved them again. A replay of the signed proposal starts below that nonce.
+    /// Parity: TS `rewindOwnProposalProofCursors`.
+    pub(crate) fn before_own_proposal(mut self, txs: &[crate::AccountTx]) -> Self {
+        let signed = txs.iter().find_map(|tx| match tx {
+            crate::AccountTx::SettleTransition {
+                data: CanonicalValue::Object(fields),
+            } => positive_safe_number(field(fields, "settlementNonce")?, "").ok(),
+            _ => None,
+        });
+        if let Some(nonce) = signed {
+            self.next_proof_nonce = self.next_proof_nonce.min(nonce);
+            self.current_dispute_proof_nonce = self
+                .current_dispute_proof_nonce
+                .map(|current| current.min(nonce - 1));
+        }
+        self
+    }
+}
+
 fn assert_settlement_nonce(
     account: &AccountReplica,
     workspace: &WorkspaceView<'_>,

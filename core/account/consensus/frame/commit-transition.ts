@@ -8,6 +8,7 @@ import type {
   AccountFrame,
   AccountOutput,
   AccountReplica,
+  AccountTx,
 } from '../../../types/account';
 import type { AccountDraftReplica } from '../../state/account-state-draft';
 import type { StateHash } from '../../../protocol/hashes';
@@ -41,44 +42,36 @@ type CommitAccountFrameTransitionOptions = Readonly<{
   htlcEnforcementClock?: HtlcEnforcementClock;
 }>;
 
-type RewoundProposalProofCursors = Readonly<{
+type ProposalProofCursors = Readonly<{
   currentDisputeProofNonce: number | undefined;
-  nextProofNonce: number | undefined;
+  nextProofNonce: number;
 }>;
 
-// Proposal finalization advances currentDisputeProofNonce=N and nextProofNonce=N+1
-// immediately after tx validation; worker/WAL replay without preparedCommitCache
-// must see the pre-finalization floor N so the frame's own settle_transition passes.
-const rewindOwnProposalProofCursors = (
-  account: AccountReplica,
-  draft: AccountDraftReplica,
-  role: CommitAccountFrameTransitionOptions['role'],
-  settlementNonce: number,
-): RewoundProposalProofCursors | undefined => {
-  if (role !== 'proposer/commit') return undefined;
-  const pendingNonce = account.pendingAccountInput?.proposal?.disputeHanko?.proofNonce;
-  if (
-    typeof pendingNonce !== 'number'
-    || !Number.isSafeInteger(pendingNonce)
-    || pendingNonce <= 0
-    || settlementNonce !== pendingNonce
-    || draft.currentDisputeProofNonce !== pendingNonce
-    || draft.proofHeader.nextProofNonce !== pendingNonce + 1
-  ) {
-    return undefined;
-  }
-  const saved: RewoundProposalProofCursors = {
-    currentDisputeProofNonce: draft.currentDisputeProofNonce,
-    nextProofNonce: draft.proofHeader.nextProofNonce,
+/**
+ * Signing our proposal moved the proof cursors past the nonce its settlement Hanko used, and a
+ * refusal may have moved them again. A replay of the signed proposal starts below that nonce.
+ * Parity: Rust `before_own_proposal`.
+ */
+export const rewindOwnProposalProofCursors = (
+  account: AccountReplica | AccountDraftReplica,
+  tx: AccountTx,
+): ProposalProofCursors | undefined => {
+  if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return undefined;
+  const { settlementNonce } = tx.data;
+  const saved = {
+    currentDisputeProofNonce: account.currentDisputeProofNonce,
+    nextProofNonce: account.proofHeader.nextProofNonce,
   };
-  draft.currentDisputeProofNonce = pendingNonce - 1;
-  draft.proofHeader.nextProofNonce = pendingNonce;
+  if (saved.currentDisputeProofNonce !== undefined) {
+    account.currentDisputeProofNonce = Math.min(saved.currentDisputeProofNonce, settlementNonce - 1);
+  }
+  account.proofHeader.nextProofNonce = Math.min(saved.nextProofNonce, settlementNonce);
   return saved;
 };
 
 const restoreOwnProposalProofCursors = (
   draft: AccountDraftReplica,
-  saved: RewoundProposalProofCursors | undefined,
+  saved: ProposalProofCursors | undefined,
 ): void => {
   if (!saved) return;
   if (saved.currentDisputeProofNonce !== undefined) {
@@ -87,12 +80,7 @@ const restoreOwnProposalProofCursors = (
       saved.currentDisputeProofNonce,
     );
   }
-  if (saved.nextProofNonce !== undefined) {
-    draft.proofHeader.nextProofNonce = Math.max(
-      Number(draft.proofHeader.nextProofNonce ?? 0),
-      saved.nextProofNonce,
-    );
-  }
+  draft.proofHeader.nextProofNonce = Math.max(draft.proofHeader.nextProofNonce, saved.nextProofNonce);
 };
 
 /**
@@ -116,8 +104,8 @@ export const commitAccountFrameTransition = async (
   try {
     await timePerfPhase('account.commit.applyTxs', async () => {
       for (const tx of frame.accountTxs) {
-        const savedProofCursors = tx.type === 'settle_transition' && tx.data.kind === 'hanko'
-          ? rewindOwnProposalProofCursors(account, draft, options.role, tx.data.settlementNonce)
+        const savedProofCursors = options.role === 'proposer/commit'
+          ? rewindOwnProposalProofCursors(draft, tx)
           : undefined;
         let result: Awaited<ReturnType<typeof applyAccountTx>>;
         try {

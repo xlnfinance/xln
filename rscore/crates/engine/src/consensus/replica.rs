@@ -1729,7 +1729,9 @@ impl AccountConsensus {
             }
             // The replay reproduces the effects too, so a restart does not lose
             // what the pending frame will release when it is acked.
-            let settlement = account.settlement_execution_context(None);
+            let settlement = account
+                .settlement_execution_context(None)
+                .before_own_proposal(&pending.frame.txs);
             let PendingReplay {
                 candidate,
                 outputs_by_tx,

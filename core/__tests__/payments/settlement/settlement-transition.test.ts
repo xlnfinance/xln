@@ -27,6 +27,7 @@ import {
 import { buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
+import { accountAfterOwnProposal } from '../../../entity/dispute-secret-arguments';
 import {
   attachHankoWitnessesToState,
   type HankoWitnessEntry,
@@ -2751,6 +2752,17 @@ describe('atomic settlement Account transition', () => {
     expect(liveRight.currentDisputeProofNonce).toBe(23);
     expect(liveRight.proofHeader.nextProofNonce).toBe(24);
     expect(liveRight.pendingAccountInput?.proposal?.disputeHanko?.proofNonce).toBe(23);
+
+    // A dispute rebuilds the state of the unanswered proposal, also after a refusal signed above it.
+    const refused = forkAccountReplicaShell(liveRight);
+    refused.currentDisputeProofNonce = 24;
+    refused.proofHeader.nextProofNonce = 25;
+    for (const frozen of [liveRight, refused]) {
+      const rebuilt = await accountAfterOwnProposal(frozen, rightCtx);
+      expect(rebuilt?.state.settlementWorkspace?.nonceAtSign).toBe(23);
+      expect(computeAccountStateRoot(rebuilt!.state)).toBe(liveRight.pendingFrame!.accountStateRoot);
+    }
+    expect(liveRight.proofHeader.nextProofNonce).toBe(24);
 
     // Negative check: receiver/collision-commit (without proposer/commit cursor rewind) still rejects 23 vs 24.
     await expect(commitAccountFrameTransition({

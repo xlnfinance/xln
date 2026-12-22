@@ -2136,6 +2136,42 @@ fn own_settlement_proof(party: &Party) -> AccountTx {
         .expect("signed settlement step")
 }
 
+/// Signing a proposal moves our proof nonce past the one its settlement Hanko used. The checkpoint
+/// holds the moved nonce, and the replay after a restart must still accept that Hanko.
+#[test]
+fn a_restart_replays_a_pending_settlement_hanko() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    certified_recovery_round(&mut left, &mut right, settlement_upsert());
+    let before = left.account.next_proof_nonce();
+    let signed = own_settlement_proof(&left);
+    left.account
+        .admit_txs(vec![signed], "test")
+        .expect("queue Hanko");
+    let ProposalOutcome::Proposed(proposed) = propose_account_frame(
+        &mut left.account,
+        &left.identity,
+        CLOCK.entity_timestamp,
+        CLOCK.finalized_j_height,
+        &market(),
+    )
+    .expect("propose") else {
+        panic!("expected a proposal");
+    };
+    assert!(left.account.next_proof_nonce() > before);
+
+    let restored = AccountConsensus::restore_from_checkpoint(
+        left.account.replica().clone(),
+        left.account.consensus_snapshot(),
+        &market(),
+    )
+    .expect("a sound checkpoint restores");
+    assert_eq!(
+        restored.pending().expect("pending").state_hash,
+        proposed.state_hash
+    );
+    assert_eq!(restored.next_proof_nonce(), left.account.next_proof_nonce());
+}
+
 /// A frame that commits while our Hanko waits moves the proof nonce past it.
 /// Our side signs the same workspace again; a peer that still sends the old one
 /// loses only that frame, never the Account.

@@ -847,7 +847,9 @@ const initializeStartedDispute = async (
   const callerIsLeft = account.state.leftEntity.toLowerCase() === entityIdNorm;
   const preFreezeSwapFills = weAreStarter
     ? []
-    : await captureDisputeStartedPreFreezeSwapFills(account, callerIsLeft, ownPendingSelected);
+    : await captureDisputeStartedPreFreezeSwapFills(
+      account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
+    );
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
   await applyStartedDisputeAccountInput(context, account, entityIdNorm, senderStr, counterpartyId, data);
 

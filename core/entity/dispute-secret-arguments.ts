@@ -12,6 +12,8 @@ import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
 import { forkAccountReplicaShell } from '../account/state/account-replica-shell';
 import { applyAccountTxToMutableReplica } from '../account/tx/apply';
+import type { AccountConsensusContext } from '../account/consensus/context';
+import { rewindOwnProposalProofCursors } from '../account/consensus/frame/commit-transition';
 import type { AccountReplica, SwapOffer } from '../types/account';
 import type { PaybookEntry } from './types';
 
@@ -114,7 +116,10 @@ export const capturePreFreezeSwapFills = (
 };
 
 /** The Account as our unanswered proposal leaves it: the state of the proof that proposal carries. */
-export const accountAfterOwnProposal = async (account: AccountReplica): Promise<AccountReplica | undefined> => {
+export const accountAfterOwnProposal = async (
+  account: AccountReplica,
+  context: AccountConsensusContext,
+): Promise<AccountReplica | undefined> => {
   const pendingFrame = account.pendingFrame;
   const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
   if (!pendingFrame || !pendingDispute || pendingFrame.jHeight === undefined) return undefined;
@@ -125,8 +130,9 @@ export const accountAfterOwnProposal = async (account: AccountReplica): Promise<
   candidate.status = 'active';
   candidate.mempool = [...account.mempool];
   for (const tx of pendingFrame.accountTxs) {
+    rewindOwnProposalProofCursors(candidate, tx);
     const applied = await applyAccountTxToMutableReplica(
-      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false,
+      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false, context,
     );
     if (!applied.ok) return undefined;
   }
@@ -142,11 +148,12 @@ export const captureDisputeStartedPreFreezeSwapFills = async (
   account: AccountReplica,
   callerIsLeft: boolean,
   ownPendingSelected: boolean,
+  context: AccountConsensusContext,
 ): Promise<PreFreezeSwapCandidate[]> => {
   if (!ownPendingSelected) {
     return capturePreFreezeSwapFills(account, callerIsLeft);
   }
-  const candidate = await accountAfterOwnProposal(account);
+  const candidate = await accountAfterOwnProposal(account, context);
   if (!candidate) return [];
   return capturePreFreezeSwapFills(candidate, callerIsLeft);
 };

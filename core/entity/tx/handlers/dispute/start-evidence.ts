@@ -16,6 +16,7 @@ import { counterProofCommitment } from '../../../../protocol/dispute/dispute-has
 import { beatsDisputeProof } from '../../../../account/consensus/dispute/hanko';
 import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { accountAfterOwnProposal } from '../../../dispute-secret-arguments';
+import { createAccountConsensusContext } from '../../../account/account-consensus-context';
 import {
   buildAccountProofBodyFromJurisdictions,
   type AccountJurisdictionView,
@@ -220,7 +221,7 @@ const buildCounterEvidence = async (
   const commitment = counterProofCommitment(proof.nonce, proof.proposerIsLeft, proof.proofBodyHash);
   const signedHash = proof.proofBodyHash.toLowerCase();
   // A refusal signs the committed state again, so the initial arguments fit it.
-  const next = proposed ? await accountAfterOwnProposal(account) : undefined;
+  const next = proposed ? await accountAfterOwnProposal(account, createAccountConsensusContext(env, state)) : undefined;
   const rebuiltHash = proposed
     ? next && buildAccountProofBodyFromJurisdictions(env.state, next).proofBodyHash.toLowerCase()
     : initial.proofBodyHash.toLowerCase();
