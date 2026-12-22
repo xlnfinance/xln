@@ -2,7 +2,7 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { toRuntimeId } from '../../../../protocol/identity';
 import { validateBrowserVmState } from '../../../../runtime/decode/browser';
-import { validateJReplicas } from './j';
+import { validateJReplicas } from '../../../../runtime/decode/j-schema';
 import { validateDurableRuntimeState } from './runtime-state';
 import {
   requireBoolean,

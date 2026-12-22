@@ -25,7 +25,6 @@ import {
 } from './source';
 import { restoreAndAssertLocalEntityCryptoKeys } from './machine';
 
-export { restoreEntityKeysFromAuthoritativeSnapshot } from './machine';
 
 export type LoadedRuntimeStorage = {
   env: RuntimeReplica;

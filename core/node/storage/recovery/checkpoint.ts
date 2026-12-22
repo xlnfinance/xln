@@ -190,8 +190,7 @@ export const decodeCheckpointSnapshot = async (
   // signed bundle object: callers may verify or export those exact bytes again.
   const checkpoint = structuredClone(snapshot);
 
-  const snapshotSeed = typeof checkpoint['runtimeSeed'] === 'string' ? checkpoint['runtimeSeed'] : null;
-  const env = deps.createEmptyEnv(options.runtimeSeed === undefined ? snapshotSeed : options.runtimeSeed);
+  const env = deps.createEmptyEnv(options.runtimeSeed ?? null);
   const runtimeId = normalizeRuntimeId(
     options.runtimeId ?? String(checkpoint['runtimeId'] || env.runtimeId || ''),
   );

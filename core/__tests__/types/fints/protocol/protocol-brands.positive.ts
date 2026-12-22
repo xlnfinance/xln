@@ -14,7 +14,7 @@ import {
 
 import type { DecodedRuntimeEntityInputsEnvelope } from '../../../../node/network/p2p/auth/entity-input-envelope';
 import type { DecodedRuntimeInput } from '../../../../runtime/decode';
-import type { DecodedJInput, DecodedJTx } from '../../../../node/storage/wal/runtime-machine-schema/j';
+import type { DecodedJInput, DecodedJTx } from '../../../../runtime/decode/j-schema';
 import {
   parseSnapshotEntityKey,
 } from '../../../../node/storage/keys';

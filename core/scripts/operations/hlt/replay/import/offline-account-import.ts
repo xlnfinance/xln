@@ -45,7 +45,7 @@ import {
 } from '../../../../../node/storage/schema/rscore/checkpoint';
 import type { RuntimeDbLike } from '../../../../../node/storage/types';
 import { decodeRuntimeMachineGraphLeaves } from '../../../../../node/storage/wal/runtime-machine-graph';
-import { validateJReplicas } from '../../../../../node/storage/wal/runtime-machine-schema/j';
+import { validateJReplicas } from '../../../../../runtime/decode/j-schema';
 import type { AccountReplica } from '../../../../../types/account';
 
 type ImportOptions = Readonly<{

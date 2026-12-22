@@ -7,7 +7,7 @@ import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal/snapshot';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type {
   RuntimeRecoveryBundleV1,

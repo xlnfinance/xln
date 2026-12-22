@@ -7,7 +7,7 @@ import { pinScenarioJurisdictionUnix } from '../../../scenarios/harness/helpers'
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
 import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
-import { validateJInputs } from '../../../node/storage/wal/runtime-machine-schema/j';
+import { validateJInputs } from '../../../runtime/decode/j-schema';
 import { applyGovernanceSubmitResultRuntimeTx, makeGovernanceSubmitResultRuntimeTx, requireCanonicalGovernanceAttempt } from '../../../runtime/registration/governance-submit-state';
 import { describe, expect, test } from 'bun:test';
 import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';

@@ -56,7 +56,6 @@ const CORE_CRITICAL_RUNTIME_FILES = [
   'runtime/mempool/input-queue.ts',
   'node/storage/index.ts',
   'node/storage/commit/commit.ts',
-  'node/storage/wal/index.ts',
   'node/storage/hashes.ts',
   'node/storage/wal/snapshot.ts',
   'node/storage/recovery/load.ts',

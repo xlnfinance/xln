@@ -29,7 +29,7 @@ import {
 import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { resolveDbPath } from '../../../node/storage/runtime-db-path';
-import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal';
+import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
 import { handleRecoveryDiscover, handleTowerAppointment, handleTowerRestore } from '../../../node/watchtower/http';
 import type { JurisdictionConfig } from '../../../entity/types';

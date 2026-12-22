@@ -9,7 +9,7 @@ import { deriveMeshChildSeed } from '../../../node/orchestrator/mesh/mesh-seeds'
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
-import { restoreEntityKeysFromAuthoritativeSnapshot } from '../../../node/storage/recovery/load';
+import { restoreEntityKeysFromAuthoritativeSnapshot } from '../../../node/storage/recovery/machine';
 import { requireEntityEncryptionPrivateKey } from '../../../entity/auth/crypto';
 import {
   buildDurableRuntimeMachineSnapshot,
