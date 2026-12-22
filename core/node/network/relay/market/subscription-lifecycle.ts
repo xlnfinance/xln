@@ -92,6 +92,13 @@ export const clearSubscriptions = <WS extends MarketSocket>(
   context.publisherInFlight = false;
 };
 
+export const connectedHubIds = <WS extends MarketSocket>(context: MarketSubscriptionContext<WS>): string[] =>
+  Array.from(new Set(
+    context.options.getConnectedHubEntityIds()
+      .map(normalizeMarketEntityId)
+      .filter((value): value is string => value !== null),
+  )).sort();
+
 export const sendSnapshot = async <WS extends MarketSocket>(
   context: MarketSubscriptionContext<WS>,
   ws: WS,
@@ -100,15 +107,11 @@ export const sendSnapshot = async <WS extends MarketSocket>(
 ): Promise<boolean> => {
   let sentAny = false;
   const pairIds = Array.from(subscription.pairIds).sort();
-  const connectedHubIds = Array.from(new Set(
-    context.options.getConnectedHubEntityIds()
-      .map(normalizeMarketEntityId)
-      .filter((value): value is string => value !== null),
-  )).sort();
-  if (subscription.followsConnectedHubs) subscription.hubIds = new Set(connectedHubIds);
+  const connected = connectedHubIds(context);
+  if (subscription.followsConnectedHubs) subscription.hubIds = new Set(connected);
   const subscribedHubIds = subscription.followsConnectedHubs
-    ? connectedHubIds
-    : Array.from(subscription.hubIds).filter(hubEntityId => connectedHubIds.includes(hubEntityId));
+    ? connected
+    : Array.from(subscription.hubIds).filter(hubEntityId => connected.includes(hubEntityId));
   const pairsCacheKey = pairIds.join(',');
   const snapshots: MarketSnapshotPayload[] = (await Promise.all(
     subscribedHubIds.map(hubEntityId => {
