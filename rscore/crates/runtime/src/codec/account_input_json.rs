@@ -1236,7 +1236,12 @@ fn optional_metadata_hex(
 ) -> Result<Option<[u8; 32]>, AccountInputJsonError> {
     value
         .get(name)
-        .map(|value| fixed_hex(value, operation_index, &format!("{path}.{name}")))
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(decode_canonical_hex_array)
+                .ok_or_else(|| invalid(operation_index, format!("{path}.{name}"), "HEX_INVALID"))
+        })
         .transpose()
 }
 
@@ -2539,6 +2544,41 @@ mod tests {
         ] {
             let error = decode_account_tx_json(&tx, 0).expect_err("malformed claim decoded");
             assert!(error.to_string().contains(field), "{error}");
+        }
+        for (field, value) in [
+            ("nonce", json!("7")),
+            ("nonce", json!(-1)),
+            ("tokenId", json!("1")),
+            ("tokenId", json!(1.5)),
+            ("collateral", json!(30)),
+            ("collateral", json!("030")),
+            ("ondelta", json!("-0")),
+            ("ondelta", json!(" 0")),
+            ("leftEntity", json!(format!("0x{}", "AB".repeat(32)))),
+            ("leftEntity", json!("left")),
+            ("extra", json!(1)),
+        ] {
+            let mut changed = event.clone();
+            changed["data"][field] = value;
+            assert!(
+                decode_account_tx_json(&claim(5, json!([changed])), 0).is_err(),
+                "{field}"
+            );
+        }
+        for (field, value) in [
+            ("logIndex", json!("2")),
+            ("blockNumber", json!(1.5)),
+            ("blockHash", json!(format!("0x{}", "AB".repeat(32)))),
+            ("transactionHash", json!("0x")),
+            ("type", json!("ReserveUpdated")),
+            ("extra", json!(1)),
+        ] {
+            let mut changed = event.clone();
+            changed[field] = value;
+            assert!(
+                decode_account_tx_json(&claim(5, json!([changed])), 0).is_err(),
+                "{field}"
+            );
         }
     }
 }

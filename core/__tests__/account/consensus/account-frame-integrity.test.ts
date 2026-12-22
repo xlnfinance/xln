@@ -56,8 +56,8 @@ const settledEvent = (left: string, right: string) => ({
   logIndex: 0,
   type: 'AccountSettled' as const,
   data: {
-    leftEntity: left, rightEntity: right, tokenId: 1, leftReserve: 0n, rightReserve: 0n,
-    collateral: 1n, ondelta: 0n, nonce: 1,
+    leftEntity: left, rightEntity: right, tokenId: 1, leftReserve: '0', rightReserve: '0',
+    collateral: '1', ondelta: '-5', nonce: 1,
   },
 });
 
@@ -73,6 +73,22 @@ test('malformed peer j_event_claim shapes fail at the decoder', () => {
   expect(() => decodeAccountTx(claim({ jHeight: 0 }), 'PEER')).toThrow('PEER_DATA_JHEIGHT');
   for (const jBlockHash of ['0x1234', `0x${'AB'.repeat(32)}`]) {
     expect(() => decodeAccountTx(claim({ jBlockHash }), 'PEER')).toThrow('PEER_DATA_JBLOCKHASH');
+  }
+  // One event has one spelling. The frame hash reads each of these like the original, and the
+  // finalizing claim stopped the Runtime on the text. Rust twin: j_event_claim_rejects_malformed_shapes_at_decode.
+  for (const change of [
+    { nonce: '1' }, { nonce: -1 }, { tokenId: '1' }, { tokenId: 1.5 }, { collateral: 1n }, { collateral: 1 },
+    { collateral: '01' }, { ondelta: '-0' }, { ondelta: ' 0' }, { leftEntity: `0x${'AB'.repeat(32)}` },
+    { leftEntity: 'left' }, { extra: 1 },
+  ]) {
+    const events = [{ ...event, data: { ...event.data, ...change } }];
+    expect(() => decodeAccountTx(claim({ events }), 'PEER')).toThrow('PEER_DATA_EVENT_0');
+  }
+  for (const change of [
+    { logIndex: '0' }, { blockNumber: 1.5 }, { blockHash: `0x${'AB'.repeat(32)}` }, { transactionHash: '0x' }, { extra: 1 },
+    { type: 'ReserveUpdated', data: { entity: entity('11'), tokenId: 1, newBalance: '100' } },
+  ]) {
+    expect(() => decodeAccountTx(claim({ events: [{ ...event, ...change }] }), 'PEER')).toThrow('PEER_DATA_EVENT_0');
   }
   expect(() => decodeAccountTx(claim({ leftProof: { version: 1, nodes: [] } }), 'PEER')).toThrow('PEER_DATA');
 });

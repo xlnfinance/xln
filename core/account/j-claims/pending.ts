@@ -7,6 +7,7 @@ import {
   compareCanonicalJurisdictionEvents,
   requireCanonicalJurisdictionEvents,
 } from '../../jurisdiction/machine/events/event-normalization';
+import { safeStringify } from '../../protocol/serialization';
 import type { AccountCollectionDraft } from '../state/account-overlay-map';
 
 export type AccountJClaimTx = Extract<AccountTx, { type: 'j_event_claim' }>;
@@ -33,10 +34,9 @@ export const canonicalAccountJClaimTx = (tx: AccountJClaimTx): AccountJClaimTx =
 /** The signed frame carries the canonical spelling, or the claim is refused. */
 export const isCanonicalAccountJClaimTx = (tx: AccountJClaimTx): boolean => {
   const canonical = canonicalAccountJClaimTx(tx);
-  return tx.data.jBlockHash === canonical.data.jBlockHash && canonical.data.events.every((event, index) => {
-    const given = requireCanonicalJurisdictionEvents([tx.data.events[index]])[0];
-    return given !== undefined && canonicalJurisdictionEventKey(given) === canonicalJurisdictionEventKey(event);
-  });
+  return tx.data.jBlockHash === canonical.data.jBlockHash &&
+    safeStringify(tx.data.events.map(canonicalJurisdictionEventKey)) ===
+    safeStringify(canonical.data.events.map(canonicalJurisdictionEventKey));
 };
 
 const claimOf = (tx: AccountJClaimTx, claimedByLeft: boolean): PendingAccountJClaim => ({

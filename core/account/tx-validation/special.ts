@@ -1,7 +1,5 @@
-import {
-  canonicalJurisdictionEventKey,
-  normalizeJurisdictionEvent,
-} from '../../jurisdiction/machine/events/event-normalization';
+import { canonicalJurisdictionEventKey } from '../../jurisdiction/machine/events/event-normalization';
+import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 import { assertOpaqueHtlcCiphertext } from '../../protocol/htlc/multi-recipient';
 import {
   requireBoundaryInteger,
@@ -148,6 +146,38 @@ const validateSettlementTransition = (value: unknown, code: string): void => {
   validatePostProof(data['postProof'], `${code}_POST_PROOF`);
 };
 
+const BYTES32 = /^0x[0-9a-f]{64}$/;
+const DECIMAL = /^(?:0|-?[1-9][0-9]*)$/;
+
+/**
+ * INVARIANT: the peer signs the event that both engines apply, so it has one spelling. The frame hash
+ * reads `"5"` and `5` alike, and only the finalizing claim would meet the text and stop the Runtime.
+ * Parity: Rust `decode_account_settled_event`.
+ */
+function assertAccountSettledEvent(value: unknown, code: string): asserts value is JurisdictionEvent {
+  const event = requireBoundaryRecord(value, code);
+  requireExactBoundaryKeys(
+    event, ['type', 'data'], ['blockNumber', 'blockHash', 'transactionHash', 'logIndex', 'eventIndex'], code,
+  );
+  if (event['type'] !== 'AccountSettled') throw new Error(`${code}_TYPE`);
+  for (const field of ['blockNumber', 'logIndex', 'eventIndex']) {
+    if (Object.hasOwn(event, field)) requireBoundaryInteger(event[field], `${code}_${field}`);
+  }
+  const data = requireBoundaryRecord(event['data'], code);
+  requireExactBoundaryKeys(data, [
+    'leftEntity', 'rightEntity', 'tokenId', 'leftReserve', 'rightReserve', 'collateral', 'ondelta', 'nonce',
+  ], [], code);
+  const requireText = (record: Record<string, unknown>, field: string, spelling: RegExp): void => {
+    const text = record[field];
+    if (typeof text !== 'string' || !spelling.test(text)) throw new Error(`${code}_${field}`);
+  };
+  for (const field of ['blockHash', 'transactionHash']) if (Object.hasOwn(event, field)) requireText(event, field, BYTES32);
+  for (const field of ['leftEntity', 'rightEntity']) requireText(data, field, BYTES32);
+  for (const field of ['leftReserve', 'rightReserve', 'collateral', 'ondelta']) requireText(data, field, DECIMAL);
+  assertSettlementTokenId(data['tokenId'], code);
+  requireBoundaryInteger(data['nonce'], `${code}_nonce`);
+}
+
 const validateJEventClaim = (value: unknown, code: string): void => {
   const data = validateAccountTxDataFields(value, {
     required: { jHeight: 'integer', jBlockHash: 'string', events: 'array' },
@@ -155,14 +185,13 @@ const validateJEventClaim = (value: unknown, code: string): void => {
   // The claim handler throws on each of these shapes, so a peer's claim is
   // refused here, before the Account transition. Rust: account_input_json.rs.
   if (requireBoundaryInteger(data['jHeight'], `${code}_JHEIGHT`) < 1) throw new Error(`${code}_JHEIGHT`);
-  if (!/^0x[0-9a-f]{64}$/.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
+  if (!BYTES32.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
   const events = data['events'];
   if (!Array.isArray(events) || events.length === 0) throw new Error(`${code}_EVENTS`);
   const keys = new Set<string>();
   for (const [index, event] of events.entries()) {
-    const normalized = normalizeJurisdictionEvent(event);
-    if (!normalized) throw new Error(`${code}_EVENT_${index}`);
-    const key = canonicalJurisdictionEventKey(normalized);
+    assertAccountSettledEvent(event, `${code}_EVENT_${index}`);
+    const key = canonicalJurisdictionEventKey(event);
     if (keys.has(key)) throw new Error(`${code}_EVENT_DUPLICATE_${index}`);
     keys.add(key);
   }
