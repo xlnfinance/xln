@@ -1,6 +1,5 @@
 import { getPerfMs } from '../../../support/time';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { evaluateStorageProgressDeadline } from './progress-deadline';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 
 const monotonicNowMs = (): number => Math.floor(getPerfMs());
@@ -11,7 +10,8 @@ export type RuntimeProcessGlobal = {
 };
 
 export class RuntimeStorageWriteTimeoutError extends Error {
-  operationStillRunning?: boolean;
+  /** A finished operation settles first, so a timeout always leaves it running. */
+  readonly operationStillRunning = true;
   constructor(
     readonly timeoutMs: number,
     readonly frameHeight: number,
@@ -89,7 +89,6 @@ export const withStorageWriteDeadline = async <T>(
   return await new Promise<T>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
-    let operationStillRunning = true;
     let lastProgressAtMs = monotonicNowMs();
     let lastProgressStep = 'start';
 
@@ -101,46 +100,18 @@ export const withStorageWriteDeadline = async <T>(
       clearTimer();
       timer = setTimeout(() => {
         if (settled) return;
-        let deadline: ReturnType<typeof evaluateStorageProgressDeadline>;
-        try {
-          const nowMs = Math.max(lastProgressAtMs, monotonicNowMs());
-          deadline = evaluateStorageProgressDeadline(
-            lastProgressAtMs,
-            nowMs,
-            timeoutMs,
-          );
-        } catch (error) {
-          settled = true;
-          if (operationStillRunning) {
-            if (error && typeof error === 'object' && Object.isExtensible(error)) {
-              (error as { operationStillRunning?: boolean }).operationStillRunning = true;
-              reject(error);
-            } else {
-              const wrapped = new Error(
-                error instanceof Error ? error.message : String(error),
-                { cause: error },
-              );
-              (wrapped as Error & { operationStillRunning?: boolean }).operationStillRunning = true;
-              reject(wrapped);
-            }
-            return;
-          }
-          reject(error);
-          return;
-        }
-        if (!deadline.stalled) {
-          schedule(deadline.remainingMs);
+        const idleMs = Math.max(0, monotonicNowMs() - lastProgressAtMs);
+        if (idleMs < timeoutMs) {
+          schedule(timeoutMs - idleMs);
           return;
         }
         settled = true;
-        const timeoutError = new RuntimeStorageWriteTimeoutError(
+        reject(new RuntimeStorageWriteTimeoutError(
           timeoutMs,
           env.state.height,
           String(env.runtimeId || ''),
           lastProgressStep,
-        );
-        if (operationStillRunning) timeoutError.operationStillRunning = true;
-        reject(timeoutError);
+        ));
       }, delayMs);
     };
     const markProgress = (step: string): void => {
@@ -156,14 +127,12 @@ export const withStorageWriteDeadline = async <T>(
       .then(() => operation(markProgress))
       .then(
         value => {
-          operationStillRunning = false;
           if (settled) return;
           settled = true;
           clearTimer();
           resolve(value);
         },
         (error: unknown) => {
-          operationStillRunning = false;
           if (settled) return;
           settled = true;
           clearTimer();
