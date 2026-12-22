@@ -28,13 +28,13 @@ import {
   keyLiveAccountTreePrefix,
 } from '../keys';
 import {
-  decodeTaggedManifest,
+  readTaggedManifest,
   encodeTaggedField,
   readTaggedField,
   taggedLayoutChanges,
   taggedLayoutKeys,
   type TaggedLayoutChanges,
-} from './tagged-field-layout';
+} from './nodes/tagged-field-layout';
 
 const LAYOUT = { label: 'ACCOUNT', version: { version: 4 } } as const;
 
@@ -95,11 +95,11 @@ const encodedAccountFields = (entityId: string, counterpartyId: string, doc: Sto
     .sort((left, right) => left.descriptor.tag - right.descriptor.tag);
 };
 
-export const decodeAccountGraphManifest = (value: Buffer) => decodeTaggedManifest(value, {
+export const decodeAccountGraphManifest = (value: Buffer) => readTaggedManifest(value, {
   ...LAYOUT,
-  isScalarTag: tag => {
+  scalarField: tag => {
     const field = STORAGE_ACCOUNT_FIELD_BY_TAG.get(tag);
-    return field !== undefined && !TREE_FIELDS.has(field);
+    return field === undefined || TREE_FIELDS.has(field) ? undefined : field;
   },
   namespaces: ACCOUNT_STATE_MAP_NAMESPACES,
 });
@@ -176,8 +176,7 @@ export const readAccountStorageLayout = async (
     Promise.all(manifest.fields.map(descriptor => readTaggedField(db, LAYOUT.label, keys, descriptor))),
     accountTreeCodec.hydrate(db, [entityId, counterpartyId], manifest.trees),
   ]);
-  manifest.fields.forEach(({ tag }, index) => {
-    const field = STORAGE_ACCOUNT_FIELD_BY_TAG.get(tag)!;
+  manifest.fields.forEach(({ field }, index) => {
     if (isStateField(field)) state[stateFieldName(field)] = values[index];
     else replica[field] = values[index];
   });

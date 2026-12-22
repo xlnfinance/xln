@@ -256,14 +256,13 @@ export const ownedTreeCodec = <
       owner: Owner,
       descriptors: readonly OwnedTreeDescriptor<Namespace>[],
     ): Promise<Array<readonly [Namespace, Tree]>> => {
-      const loaded = await Promise.all(descriptors.map(({ namespace }) => readRecords(db, owner, namespace)));
-      return descriptors.map(({ namespace, rootHash, leafCount }, index) => {
-        const tree = family.relink(namespace, loaded[index]!);
+      return await Promise.all(descriptors.map(async ({ namespace, rootHash, leafCount }) => {
+        const tree = family.relink(namespace, await readRecords(db, owner, namespace));
         if (tree.rootHash() !== rootHash || tree.size !== leafCount) {
           throw new Error(`${code}_TREE_ROOT_MISMATCH:${namespace}`);
         }
         return [namespace, tree] as const;
-      });
+      }));
     },
   };
 };

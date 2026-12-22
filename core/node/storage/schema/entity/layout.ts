@@ -26,15 +26,14 @@ import {
   STORAGE_ENTITY_FIELD_TAG,
   type StorageEntityField,
 } from './field-tags';
-
 import {
-  decodeTaggedManifest,
+  readTaggedManifest,
   encodeTaggedField,
   readTaggedField,
   taggedLayoutChanges,
   taggedLayoutKeys,
   type TaggedLayoutChanges,
-} from '../tagged-field-layout';
+} from '../nodes/tagged-field-layout';
 
 const LAYOUT = { label: 'ENTITY', version: { schemaVersion: STORAGE_SCHEMA_VERSION } } as const;
 
@@ -54,11 +53,11 @@ const encodedEntityFields = (entityId: string, state: EntityState) => {
     .sort((left, right) => left.descriptor.tag - right.descriptor.tag);
 };
 
-export const decodeEntityGraphManifest = (value: Buffer) => decodeTaggedManifest(value, {
+export const decodeEntityGraphManifest = (value: Buffer) => readTaggedManifest(value, {
   ...LAYOUT,
-  isScalarTag: tag => {
+  scalarField: tag => {
     const field = STORAGE_ENTITY_FIELD_BY_TAG.get(tag);
-    return field !== undefined && !TREE_FIELDS.has(field);
+    return field === undefined || TREE_FIELDS.has(field) ? undefined : field;
   },
   namespaces: ENTITY_COLLECTION_NAMESPACES,
 });
@@ -96,8 +95,8 @@ export const readEntityStorageLayout = async (
     Promise.all(manifest.fields.map(descriptor => readTaggedField(db, LAYOUT.label, keys, descriptor))),
     entityTreeCodec.hydrate(db, [entityId], manifest.trees),
   ]);
-  manifest.fields.forEach(({ tag }, index) => {
-    raw[STORAGE_ENTITY_FIELD_BY_TAG.get(tag)!] = values[index];
+  manifest.fields.forEach(({ field }, index) => {
+    raw[field] = values[index];
   });
   for (const [namespace, tree] of trees) {
     if (namespace === 'paybookEntries') {

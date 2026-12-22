@@ -10,6 +10,7 @@ import type { EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
 import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { normalizeEntityRef } from '../../support/boundary-guards';
+import { Buffer } from '../../support/platform-crypto';
 import type { StorageFrameEntityHash, StorageReplicaLookup } from './types';
 
 const VOLATILE_FIELDS = new Set([

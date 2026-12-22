@@ -3,17 +3,17 @@
  * scalar fields at permanent tagged keys (large values in fixed chunks) and
  * the rows of the in-memory Patricia trees.
  */
-import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
-import { exactKeys, record } from '../../../support/boundary-guards';
-import { decodeBuffer, encodeBuffer } from '../codec/codec';
-import { iterateKeys, readRawOrNull } from '../database/level';
-import type { RuntimeDbLike } from '../types';
+import { computeIntegrityDigest } from '../../../../support/bytes/integrity-checksum';
+import { exactKeys, record } from '../../../../support/boundary-guards';
+import { decodeBuffer, encodeBuffer } from '../../codec/codec';
+import { iterateKeys, readRawOrNull } from '../../database/level';
+import type { RuntimeDbLike } from '../../types';
 import {
   MAX_STORAGE_TREE_ROW_BYTES,
   type OwnedTreeDescriptor,
   type OwnedTreeLabel,
   type RadixStorageRow,
-} from './radix-graph-codec';
+} from '../radix-graph-codec';
 
 const CHUNK_BYTES = MAX_STORAGE_TREE_ROW_BYTES - 1;
 
@@ -105,12 +105,12 @@ const decodeCount = (value: unknown, minimum: number, code: string): number => {
 };
 
 /** Strict boundary decoder shared by recovery and snapshot graph verification. */
-export const decodeTaggedManifest = <Namespace extends string>(value: Buffer, options: Readonly<{
+export const readTaggedManifest = <Field extends string, Namespace extends string>(value: Buffer, options: Readonly<{
   label: OwnedTreeLabel;
   version: Readonly<Record<string, number>>;
-  isScalarTag: (tag: number) => boolean;
+  scalarField: (tag: number) => Field | undefined;
   namespaces: readonly Namespace[];
-}>): Readonly<{ fields: TaggedFieldDescriptor[]; trees: OwnedTreeDescriptor<Namespace>[] }> => {
+}>): Readonly<{ fields: Array<TaggedFieldDescriptor & Readonly<{ field: Field }>>; trees: OwnedTreeDescriptor<Namespace>[] }> => {
   const code = `STORAGE_${options.label}_MANIFEST`;
   const manifest = record(decodeBuffer(value), `${code}_INVALID`);
   exactKeys(manifest, [...Object.keys(options.version), 'fields', 'trees'], code);
@@ -118,21 +118,22 @@ export const decodeTaggedManifest = <Namespace extends string>(value: Buffer, op
     throw new Error(`${code}_VERSION`);
   }
   if (!Array.isArray(manifest['fields']) || !Array.isArray(manifest['trees'])) throw new Error(`${code}_ARRAYS`);
+  let previousTag = 0;
   const fields = manifest['fields'].map((raw, index) => {
-    const field = record(raw, `${code}_FIELD_${index}`);
-    exactKeys(field, ['tag', 'valueHash', 'byteLength', 'chunkCount'], `${code}_FIELD_${index}`);
-    const tag = decodeCount(field['tag'], 1, `${code}_FIELD_TAG`);
-    if (!options.isScalarTag(tag)) throw new Error(`${code}_FIELD_TAG:${tag}`);
-    const byteLength = decodeCount(field['byteLength'], 1, `${code}_FIELD_BYTES`);
-    const chunkCount = decodeCount(field['chunkCount'], 0, `${code}_FIELD_CHUNKS`);
+    const row = record(raw, `${code}_FIELD_${index}`);
+    exactKeys(row, ['tag', 'valueHash', 'byteLength', 'chunkCount'], `${code}_FIELD_${index}`);
+    const tag = decodeCount(row['tag'], 1, `${code}_FIELD_TAG`);
+    const field = options.scalarField(tag);
+    if (field === undefined) throw new Error(`${code}_FIELD_TAG:${tag}`);
+    if (tag <= previousTag) throw new Error(`${code}_FIELD_ORDER`);
+    previousTag = tag;
+    const byteLength = decodeCount(row['byteLength'], 1, `${code}_FIELD_BYTES`);
+    const chunkCount = decodeCount(row['chunkCount'], 0, `${code}_FIELD_CHUNKS`);
     if (chunkCount !== chunkCountFor(byteLength)) {
       throw new Error(`${code}_FIELD_LAYOUT:${byteLength}:${chunkCount}`);
     }
-    return { tag, valueHash: decodeHash(field['valueHash'], `${code}_FIELD_HASH`), byteLength, chunkCount };
+    return { field, tag, valueHash: decodeHash(row['valueHash'], `${code}_FIELD_HASH`), byteLength, chunkCount };
   });
-  if (fields.some((field, index) => index > 0 && fields[index - 1]!.tag >= field.tag)) {
-    throw new Error(`${code}_FIELD_ORDER`);
-  }
   const trees = manifest['trees'].map((raw, index) => {
     const tree = record(raw, `${code}_TREE_${index}`);
     exactKeys(tree, ['namespace', 'rootHash', 'leafCount'], `${code}_TREE_${index}`);
@@ -158,7 +159,7 @@ export const readTaggedField = async (
     : Array.from({ length: chunkCount }, (_, index) => readRawOrNull(db, keys.chunk(tag, index))));
   const present = rows.filter(row => row !== null);
   if (present.length !== rows.length) throw new Error(`${code}_ROW_MISSING:${tag}:${rows.indexOf(null)}`);
-  const value = chunkCount === 0 ? present[0]! : Buffer.concat(present);
+  const value = Buffer.concat(present);
   if (value.byteLength !== byteLength) {
     throw new Error(`${code}_BYTES_MISMATCH:${tag}:${byteLength}:${value.byteLength}`);
   }

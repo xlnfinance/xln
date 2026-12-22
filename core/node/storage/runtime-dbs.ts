@@ -53,15 +53,13 @@ const closeRuntimeDbHandle = async (
   env: RuntimeReplica,
   role: RuntimeDbHandleRole,
   db: Level<Buffer, Buffer>,
-  event: string,
-  detail: Record<string, unknown> = {},
 ): Promise<void> => {
   const key = runtimeDbHandleKey(env, role);
   closingRuntimeDbHandles.add(key);
   try {
     await db.close();
   } catch (error) {
-    storageLog.warn(`${event}.close_failed`, { ...detail, error: formatStorageError(error) });
+    storageLog.warn('storage_db.close_failed', { role, error: formatStorageError(error) });
     throw error;
   } finally {
     closingRuntimeDbHandles.delete(key);
@@ -71,10 +69,9 @@ const closeRuntimeDbHandle = async (
 /** Every caller awaits one opening. A browser that blocks storage answers false; any other failure may be retried. */
 const openRuntimeDbHandleOnce = async (
   state: RuntimeLifecycleState,
+  role: RuntimeDbHandleRole,
   field: 'storageDbOpenPromise' | 'storagePreviousDbOpenPromise' | 'runtimeWalDbOpenPromise',
   open: () => Promise<void>,
-  event: string,
-  detail: Record<string, unknown> = {},
 ): Promise<boolean> => {
   state[field] ??= (async () => {
     try {
@@ -82,7 +79,7 @@ const openRuntimeDbHandleOnce = async (
       return true;
     } catch (error) {
       if (error instanceof Error && (error.name === 'SecurityError' || error.name === 'InvalidStateError')) {
-        storageLog.warn(`${event}.blocked`, { ...detail, error: formatStorageError(error) });
+        storageLog.warn('storage_db.blocked', { role, error: formatStorageError(error) });
         return false;
       }
       state[field] = null;
@@ -92,7 +89,7 @@ const openRuntimeDbHandleOnce = async (
   try {
     return await state[field];
   } catch (error) {
-    storageLog.error(`${event}.open_failed`, { ...detail, error: formatStorageError(error) });
+    storageLog.error('storage_db.open_failed', { role, error: formatStorageError(error) });
     throw error;
   }
 };
@@ -716,7 +713,7 @@ export const closeStorageDb = async (
   state[fields.dbField] = null;
   state[fields.openField] = null;
   delete state[fields.openedField];
-  await closeRuntimeDbHandle(env, `storage-${role}`, db, 'storage_db', { role });
+  await closeRuntimeDbHandle(env, `storage-${role}`, db);
 };
 
 const storagePathExists = async (path: string): Promise<boolean> => {
@@ -885,13 +882,13 @@ export const tryOpenStorageDb = async (
   if (role === 'previous' && !(await storagePathExists(resolveStorageDbPath(env, role)))) {
     return false;
   }
-  const opened = await openRuntimeDbHandleOnce(state, fields.openField, async () => {
+  const opened = await openRuntimeDbHandleOnce(state, `storage-${role}`, fields.openField, async () => {
     const db = getStorageDb(env, deps, role);
     await db.open();
     assertStorageSafetyOverridesAllowed();
     // Reading the head validates it, so a damaged previous epoch fails here.
     if (role === 'previous') await readStorageHead(db);
-  }, 'storage_db', { role });
+  });
   if (opened) state[fields.openedField] = true;
   return opened;
 };
@@ -994,7 +991,7 @@ export const closeRuntimeWalDb = async (env: RuntimeReplica): Promise<void> => {
   }
   state.runtimeWalDb = null;
   state.runtimeWalDbOpenPromise = null;
-  await closeRuntimeDbHandle(env, 'runtime-wal', db, 'runtime_wal');
+  await closeRuntimeDbHandle(env, 'runtime-wal', db);
 };
 
 /**
@@ -1028,7 +1025,7 @@ export const closeInfraDb = async (env: RuntimeReplica): Promise<void> => {
   const db = state.infraDb;
   state.infraDb = null;
   state.infraDbOpenPromise = null;
-  await closeRuntimeDbHandle(env, 'infra', db, 'infra_db');
+  await closeRuntimeDbHandle(env, 'infra', db);
 };
 
 export async function tryOpenRuntimeWalDb(
@@ -1036,7 +1033,7 @@ export async function tryOpenRuntimeWalDb(
   deps: RuntimeStorageDbDeps,
 ): Promise<boolean> {
   const state = deps.ensureRuntimeInfrastructure(env);
-  return await openRuntimeDbHandleOnce(state, 'runtimeWalDbOpenPromise', async () => {
+  return await openRuntimeDbHandleOnce(state, 'runtime-wal', 'runtimeWalDbOpenPromise', async () => {
     const db = getRuntimeWalDb(env, deps);
     await db.open();
     // The WAL is this device's own committed state. Restore checks the
@@ -1044,5 +1041,5 @@ export async function tryOpenRuntimeWalDb(
     // frames against their recorded roots; a full re-verification on
     // every open only re-hashed bytes that those checks already bind.
     await assertTypeScriptStorageNamespaces(db);
-  }, 'runtime_wal');
+  });
 }
