@@ -6,15 +6,12 @@ import {
   type RuntimeFrame,
   type RuntimeFramePayloads,
 } from '..';
-import type {
-  PersistedStorageHandle,
-  PersistedStorageReadApi,
-} from '../read/persisted-read';
+import type { PersistedStorageReadApi } from '../read/persisted-read';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 
 export type PersistedRestoreSource = {
-  persistedHandles: PersistedStorageHandle[];
   latestHeight: number;
+  latestMaterializedHeight: number;
   targetHeight: number;
   frame: RuntimeFrame;
   payloads: RuntimeFramePayloads;
@@ -34,27 +31,18 @@ export const resolvePersistedRestoreSource = async (
   targetHeightOverride?: number,
   options: { prunedTargetReturnsNull?: boolean } = {},
 ): Promise<PersistedRestoreSource | null> => {
-  const persistedHandles = await reads.listPersistedStorageHandles(env);
-  const latestHeight = persistedHandles.reduce(
-    (max, handle) => Math.max(max, handle.latestHeight),
-    0,
-  );
-  if (latestHeight <= 0) return null;
+  const persisted = await reads.openPersistedStorage(env);
+  if (!persisted) return null;
+  const { db, head } = persisted;
+  const { latestHeight, latestMaterializedHeight } = head;
 
   const targetHeight = clampRestoreHeight(latestHeight, targetHeightOverride);
   const frame = await reads.readPersistedStorageFrameRecord(env, targetHeight);
   if (!frame) {
-    const latestSnapshotHeight = persistedHandles.reduce(
-      (max, handle) => Math.max(max, handle.latestSnapshotHeight),
-      0,
-    );
-    const retainedCheckpoint = persistedHandles.some(handle =>
-      handle.snapshotHeights.includes(targetHeight),
-    );
     if (
       options.prunedTargetReturnsNull &&
-      targetHeight < latestSnapshotHeight &&
-      !retainedCheckpoint
+      targetHeight < head.latestSnapshotHeight &&
+      await reads.resolvePersistedSnapshotHeight(env, targetHeight) !== targetHeight
     ) {
       return null;
     }
@@ -66,26 +54,11 @@ export const resolvePersistedRestoreSource = async (
     env,
     targetHeight,
   );
-  const usesLiveMaterializedCheckpoint = persistedHandles.some(handle =>
-    handle.latestMaterializedHeight === targetHeight,
-  );
+  const usesLiveMaterializedCheckpoint = latestMaterializedHeight === targetHeight;
   // A restore from the live materialized graph never reads the snapshot; only
   // a snapshot-sourced restore authenticates the snapshot it loads.
   if (selectedSnapshotHeight > 0 && !usesLiveMaterializedCheckpoint) {
-    const snapshotHandle = persistedHandles.find(handle =>
-      handle.snapshotHeights.includes(selectedSnapshotHeight),
-    );
-    if (!snapshotHandle) {
-      throw new Error(
-        `STORAGE_RESTORE_SNAPSHOT_HANDLE_MISSING:` +
-        `height=${selectedSnapshotHeight}`,
-      );
-    }
-    await verifyStorageSnapshotAtHeight(
-      snapshotHandle.db,
-      snapshotHandle.head,
-      selectedSnapshotHeight,
-    );
+    await verifyStorageSnapshotAtHeight(db, head, selectedSnapshotHeight);
   }
 
   const restoredStates = await loadEntityStatesAtHeightFromStorage({
@@ -95,8 +68,8 @@ export const resolvePersistedRestoreSource = async (
     height: targetHeight,
   });
   return {
-    persistedHandles,
     latestHeight,
+    latestMaterializedHeight,
     targetHeight,
     frame,
     payloads,

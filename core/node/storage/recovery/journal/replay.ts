@@ -41,15 +41,12 @@ const resolveReplayTarget = async (
   // Unsafe restore switches are rejected even for an empty database. Otherwise
   // a daemon could silently boot a fresh Runtime under an unsafe configuration.
   assertStorageSafetyOverridesAllowed();
-  const latestHeight = await reads.resolvePersistedLatestHeight(env);
-  if (latestHeight <= 0) return null;
+  const persisted = await reads.openPersistedStorage(env);
+  if (!persisted) return null;
+  const { latestHeight, latestMaterializedHeight } = persisted.head;
   const targetHeight = clampRestoreHeight(latestHeight, targetHeightOverride);
   const selectedSnapshotHeight = await reads.resolvePersistedSnapshotHeight(env, targetHeight);
-  const selectedMaterializedHeight = (await reads.listPersistedStorageHandles(env)).reduce(
-    (highest, handle) =>
-      handle.latestMaterializedHeight <= targetHeight ? Math.max(highest, handle.latestMaterializedHeight) : highest,
-    0,
-  );
+  const selectedMaterializedHeight = latestMaterializedHeight <= targetHeight ? latestMaterializedHeight : 0;
   const selectedCheckpointHeight = Math.max(selectedSnapshotHeight, selectedMaterializedHeight);
   if (selectedCheckpointHeight > 0) {
     return {
