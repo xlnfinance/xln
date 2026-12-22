@@ -2,12 +2,15 @@
 //! text of every refusal a peer can sign into the Account leaf, and who may
 //! sign what while a settlement is released.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 use serde_json::Value;
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, AccountExecutionContext, AccountIdentity, AccountReplica,
     AccountState, AccountVerdict, Delta, DepositoryAddress, EntityId, SequentialAccountEngine,
-    SettlementExecutionContext, Side, TokenId, WatchSeed, build_settlement_hanko_draft,
+    SettlementExecutionContext, Side, SwapMarketPolicy, SwapToken, TokenId, WatchSeed,
+    build_settlement_hanko_draft,
 };
 use xln_rscore_runtime::decode_account_tx_json;
 
@@ -115,6 +118,16 @@ fn replica(parties: &Parties, side: Side) -> AccountReplica {
     replica
 }
 
+fn market() -> Arc<SwapMarketPolicy> {
+    let token = |token_id, decimals, liquid| SwapToken {
+        token_id,
+        decimals,
+        liquid,
+    };
+    let tokens = vec![token(1, 6, true), token(2, 18, false), token(3, 6, true)];
+    Arc::new(SwapMarketPolicy::new(tokens, Vec::new()))
+}
+
 /// What this side would sign next, or why it may not.
 fn next_signatures(replica: &AccountReplica) -> Value {
     match build_settlement_hanko_draft(replica, &SETTLEMENT) {
@@ -152,7 +165,8 @@ fn peer_refusals_and_settlement_release_order_match_typescript() {
             } else {
                 Side::Right
             };
-            let context = AccountExecutionContext::new(step.timestamp, step.timestamp, 10, 0, 10)
+            let now = step.timestamp;
+            let context = AccountExecutionContext::with_market(now, now, 10, 0, 10, market())
                 .with_settlement(SETTLEMENT);
             for side in &mut sides {
                 let applied =
