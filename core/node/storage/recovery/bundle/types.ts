@@ -69,10 +69,9 @@ export type TowerModeV1 =
   | 'delayed_last_resort';
 
 export const normalizeTowerModeV1 = (mode: unknown): TowerModeV1 => {
-  const rawMode = String(mode || '').trim();
-  if (!rawMode || rawMode === 'blind_backup') return 'blind_backup';
-  if (rawMode === 'delayed_last_resort') return 'delayed_last_resort';
-  throw new Error(`TOWER_MODE_INVALID:${rawMode}`);
+  if (mode === undefined) return 'blind_backup';
+  if (mode === 'blind_backup' || mode === 'delayed_last_resort') return mode;
+  throw new Error(`TOWER_MODE_INVALID:${String(mode)}`);
 };
 
 type TowerActionKindV1 = 'counter_dispute_only';

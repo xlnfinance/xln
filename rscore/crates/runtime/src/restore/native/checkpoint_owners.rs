@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use xln_rscore_crypto::{address_of_private_key, derive_signer_key};
 
-use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
 
 use super::{
-    ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, RuntimeDurableEnvelope, digest,
+    ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, RuntimeDurableEnvelope,
     exact_fields, hex_bytes, invalid, object,
 };
 
@@ -32,8 +32,14 @@ pub(in crate::restore) fn entity_roots(
         {
             return Err(invalid("CANONICAL_ENTITY_CELL_COUNT"));
         }
-        let owner = digest(&row["entityId"], "canonicalEntityHashes.entityId")?;
-        let root = digest(&row["hash"], "canonicalEntityHashes.hash")?;
+        // The frame hash covers the written text, so a digest has one spelling (TS requireStorageHash).
+        let digest = |field: &str| {
+            row[field]
+                .as_str()
+                .and_then(decode_canonical_hex_array::<32>)
+                .ok_or_else(|| invalid(format!("canonicalEntityHashes.{field}")))
+        };
+        let (owner, root) = (digest("entityId")?, digest("hash")?);
         if roots.insert(owner, root).is_some() {
             return Err(invalid(format!(
                 "CANONICAL_ENTITY_DUPLICATE:{}",
@@ -151,12 +157,17 @@ mod tests {
                 "cellCount": 1,
             })
         };
-        let mut rows = serde_json::json!([row("11", "aa"), row("22", "BB")]);
+        let mut rows = serde_json::json!([row("11", "aa"), row("22", "bb")]);
         let roots = super::entity_roots(&rows).unwrap();
         assert_eq!(
             roots.into_iter().collect::<Vec<_>>(),
             [([0x11; 32], [0xaa; 32]), ([0x22; 32], [0xbb; 32])]
         );
+        for (field, code) in [("entityId", "CC"), ("hash", "BB")] {
+            let mut spelled = rows.clone();
+            spelled[1][field] = format!("0x{}", code.repeat(32)).into();
+            assert!(super::entity_roots(&spelled).is_err(), "{field}");
+        }
         rows[1]["entityId"] = rows[0]["entityId"].clone();
         let error = super::entity_roots(&rows).unwrap_err().to_string();
         assert!(error.contains("CANONICAL_ENTITY_DUPLICATE"), "{error}");

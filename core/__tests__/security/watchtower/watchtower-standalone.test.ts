@@ -18,6 +18,7 @@ import {
 } from '../../../node/storage/recovery/bundle/crypto';
 import { serializeTaggedJson, safeStringify } from '../../../protocol/serialization';
 import type { JurisdictionConfig, TowerAppointmentV1 } from '../../../node/api/public/runtime-module';
+import { normalizeRecoveryTowerConfigs } from '../../../node/storage/recovery/discovery/types';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
 import { decodeStoredLookupDoc } from '../../../node/watchtower/store/decode';
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
@@ -663,6 +664,16 @@ describe('standalone watchtower service', () => {
       ...appointment,
       towerMode: 'invalid_mode',
     } as TowerAppointmentV1)).rejects.toThrow('TOWER_MODE_INVALID:invalid_mode');
+  });
+
+  test('a tower mode is one of two exact words, or absent', () => {
+    const modeOf = (towerMode: unknown) =>
+      normalizeRecoveryTowerConfigs([{ url: 'https://tower.example', towerMode } as never])[0]?.towerMode;
+    expect(modeOf(undefined)).toBe('blind_backup');
+    expect(modeOf('delayed_last_resort')).toBe('delayed_last_resort');
+    for (const wrong of [['delayed_last_resort'], '', ' blind_backup', false, null]) {
+      expect(() => modeOf(wrong)).toThrow('TOWER_MODE_INVALID');
+    }
   });
 
   test('rejects oversized JSON bodies before request handling', async () => {

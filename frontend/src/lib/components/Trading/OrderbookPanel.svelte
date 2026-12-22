@@ -579,7 +579,7 @@
     }
     const bestBid = bids[0];
     const bestAsk = asks[0];
-    if (bestBid && bestAsk) {
+    if (bestBid && bestAsk && bestAsk.price >= bestBid.price) {
       spread = bestAsk.price - bestBid.price;
       spreadPercent = formatPercent3(spread, bestAsk.price);
     } else {

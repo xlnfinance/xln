@@ -599,15 +599,14 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     expect(workerRes).toEqual({ valid: true, entityId: parentEntityId });
     expect(workerRes).toEqual(inlineRes);
 
-    const upperNestedHanko = `0X${nestedHanko.slice(2)}`;
-    const workerUpperRes = await workerCtx.verifyHanko(upperNestedHanko, digestHex, parentEntityId, {
-      registeredBoardHash: parentBoardHash,
-      allowPreviousBoard: false,
-    });
-    expect(workerUpperRes).toEqual({ valid: true, entityId: parentEntityId });
-    const { readFileSync } = await import('node:fs');
-    const providerSrc = readFileSync('core/runtime/workers/account/provider.ts', 'utf8');
-    expect(providerSrc).toContain("!value.startsWith('0x') && !value.startsWith('0X')");
+    // Digits may be written in either case; the prefix has one spelling, as in Rust.
+    const digits = nestedHanko.slice(2).toUpperCase();
+    for (const [written, valid] of [[`0x${digits}`, true], [`0X${digits}`, false]] as const) {
+      expect((await workerCtx.verifyHanko(written, digestHex, parentEntityId, {
+        registeredBoardHash: parentBoardHash,
+        allowPreviousBoard: false,
+      })).valid).toBe(valid);
+    }
   });
 
   test('sequential baseline admits the local admission fixtures', async () => {
