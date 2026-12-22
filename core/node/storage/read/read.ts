@@ -1,3 +1,4 @@
+import { walkBinaryPatricia, type BinaryPatriciaNode, type BinaryPatriciaPath } from '../../../protocol/state/binary-patricia';
 import { toEntityId, toSignerId } from '../../../protocol/identity';
 import { assertTypeScriptStorageFrame } from './integrity/native-authority';
 import type { BookState } from '../../../books/swap';
@@ -73,16 +74,13 @@ export type StorageEntityViewPage = {
   books: StorageBookDocPage;
 };
 
-type StoredBinaryPatriciaNode =
-  Readonly<{ type: 'leaf'; key: string }> | Readonly<{ type: 'branch'; bit: number; left: string; right: string }>;
-
-type PathNodeGroup<TNode extends StoredBinaryPatriciaNode> = Readonly<{
+type PathNodeGroup<TNode extends BinaryPatriciaNode> = Readonly<{
   scope: Buffer;
   nodes: Map<string, TNode>;
   keys: Map<string, Buffer>;
 }>;
 
-const readPathNodeGroups = async <TNode extends StoredBinaryPatriciaNode>(options: {
+const readPathNodeGroups = async <TNode extends BinaryPatriciaNode>(options: {
   db: RuntimeDbLike;
   livePrefix: Buffer;
   scopeBytes: number;
@@ -120,64 +118,35 @@ const readPathNodeGroups = async <TNode extends StoredBinaryPatriciaNode>(option
   return [...groups.values()].sort((left, right) => Buffer.compare(left.scope, right.scope));
 };
 
-const hydratePathNodeRoot = <TNode extends StoredBinaryPatriciaNode>(options: {
+const hydratePathNodeRoot = <TNode extends BinaryPatriciaNode>(options: {
   groups: readonly PathNodeGroup<TNode>[];
   root: string;
   target: Map<string, TNode>;
-  keyForPath: (
-    scope: Buffer,
-    path: Readonly<{ kind: 'leaf'; key: string } | { kind: 'branch'; bit: number; representativeKey: string }>,
-  ) => Buffer;
+  keyForPath: (scope: Buffer, path: BinaryPatriciaPath) => Buffer;
   hashNode: (node: TNode) => string;
   code: string;
 }): void => {
   const group = options.groups.find(candidate => candidate.nodes.has(options.root));
   if (!group) throw new Error(`${options.code}_MISSING:${options.root}`);
-  const stack = new Set<string>();
   const reached = new Set<string>();
-  const visit = (hash: string, previousBit: number): string => {
-    if (stack.has(hash)) throw new Error(`${options.code}_CYCLE:${hash}`);
-    const node = group.nodes.get(hash);
-    if (!node) throw new Error(`${options.code}_MISSING:${hash}`);
-    const actual = options.hashNode(node);
-    if (actual !== hash) throw new Error(`${options.code}_CORRUPT:${hash}:${actual}`);
-    reached.add(hash);
-    stack.add(hash);
-    try {
-      const visited =
-        node.type === 'leaf'
-          ? { path: { kind: 'leaf' as const, key: node.key }, key: node.key }
-          : (() => {
-              if (!Number.isSafeInteger(node.bit) || node.bit <= previousBit || node.bit > 255) {
-                throw new Error(`${options.code}_BRANCH_ORDER_INVALID:${previousBit}:${String(node.bit)}`);
-              }
-              const leftKey = visit(node.left, node.bit);
-              const rightKey = visit(node.right, node.bit);
-              const bitAt = (key: string): number => {
-                const offset = 2 + Math.floor(node.bit / 8) * 2;
-                const byte = Number.parseInt(key.slice(offset, offset + 2), 16);
-                return (byte >> (7 - (node.bit % 8))) & 1;
-              };
-              if (bitAt(leftKey) !== 0 || bitAt(rightKey) !== 1) {
-                throw new Error(`${options.code}_BRANCH_DIRECTION_INVALID:${node.bit}`);
-              }
-              return { path: { kind: 'branch' as const, bit: node.bit, representativeKey: leftKey }, key: leftKey };
-            })();
+  walkBinaryPatricia({
+    root: options.root,
+    nodes: group.nodes,
+    hashNode: options.hashNode,
+    code: options.code,
+    onNode: (hash, node, path) => {
       const storedKey = group.keys.get(hash);
-      const expectedKey = options.keyForPath(group.scope, visited.path);
+      const expectedKey = options.keyForPath(group.scope, path);
       if (!storedKey?.equals(expectedKey)) {
         throw new Error(
           `${options.code}_PATH_MISMATCH:${hash}:` +
             `stored=${storedKey?.toString('hex') ?? 'missing'}:expected=${expectedKey.toString('hex')}`,
         );
       }
+      reached.add(hash);
       options.target.set(hash, node);
-      return visited.key;
-    } finally {
-      stack.delete(hash);
-    }
-  };
-  visit(options.root, -1);
+    },
+  });
   if (reached.size !== group.nodes.size) {
     throw new Error(`${options.code}_UNREACHABLE:${group.nodes.size - reached.size}`);
   }

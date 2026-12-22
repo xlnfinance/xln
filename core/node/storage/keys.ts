@@ -1,3 +1,4 @@
+import type { BinaryPatriciaPath } from '../../protocol/state/binary-patricia';
 import { packRadixMerklePath, unpackRadixMerklePath, type RadixMerkleRadix } from '../../protocol/state/radix-merkle';
 import { toEntityId, type EntityId } from '../../protocol/identity';
 import { toRuntimeHeight, type RuntimeHeight } from '../../protocol/units';
@@ -385,7 +386,7 @@ export const keyRscoreAccountJClaimPathNode = (
   ownerEntityId: string,
   accountId: string,
   side: 0 | 1,
-  path: BinaryPatriciaStoragePath,
+  path: BinaryPatriciaPath,
 ): Buffer => {
   const encodedPath = keyBinaryPatriciaStoragePath(path);
   const kind = encodedPath[0];
@@ -642,11 +643,7 @@ export const keyLiveReplicaMeta = (entityId: string, signerId: string): Buffer =
  * key prefix before its discriminating bit; a leaf is identified by its full
  * protocol key. Updating a node therefore overwrites one bounded row.
  */
-export type BinaryPatriciaStoragePath =
-  | Readonly<{ kind: 'branch'; bit: number; representativeKey: string }>
-  | Readonly<{ kind: 'leaf'; key: string }>;
-
-const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaStoragePath): Buffer => {
+const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaPath): Buffer => {
   if (path.kind === 'leaf') {
     return Buffer.concat([Buffer.from([1]), hexBytes(path.key)]);
   }
@@ -674,13 +671,13 @@ const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaStoragePath): Buffer =
 const parseBinaryPatriciaStoragePath = (
   payload: Buffer,
   code: string,
-): BinaryPatriciaStoragePath => {
+): BinaryPatriciaPath => {
   const kind = payload[0];
   if (kind === 1 && payload.byteLength === 33) {
     return { kind: 'leaf', key: `0x${payload.subarray(1).toString('hex')}` };
   }
   if (kind !== 0 || payload.byteLength !== 35) throw new Error(`${code}_PATH_INVALID`);
-  const path: BinaryPatriciaStoragePath = {
+  const path: BinaryPatriciaPath = {
     kind: 'branch',
     bit: payload.readUInt16BE(1),
     representativeKey: `0x${payload.subarray(3).toString('hex')}`,
@@ -720,7 +717,7 @@ export const keyCertifiedBoardNodePrefix = (ownerEntityId?: string): Buffer =>
 
 export const keyCertifiedBoardPathNode = (
   ownerEntityId: string,
-  path: BinaryPatriciaStoragePath,
+  path: BinaryPatriciaPath,
 ): Buffer => Buffer.concat([
   keyCertifiedBoardNodePrefix(ownerEntityId),
   keyBinaryPatriciaStoragePath(path),
@@ -759,7 +756,7 @@ export const keyAccountJClaimPathNode = (
   ownerEntityId: string,
   counterpartyId: string,
   side: 0 | 1,
-  path: BinaryPatriciaStoragePath,
+  path: BinaryPatriciaPath,
 ): Buffer => Buffer.concat([
   keyAccountJClaimNodePrefix(ownerEntityId, counterpartyId, side),
   keyBinaryPatriciaStoragePath(path),
