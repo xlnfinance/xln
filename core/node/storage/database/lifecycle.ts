@@ -220,7 +220,9 @@ const pruneUnpublishedSnapshots = async (
     if (height > latestHeight) {
       throw new Error(`STORAGE_SNAPSHOT_MANIFEST_AFTER_HEAD: snapshot=${height} latest=${latestHeight}`);
     }
-    await readSnapshotManifest(db, height);
+    if (!await readSnapshotManifest(db, height)) {
+      throw new Error(`STORAGE_VERIFY_SNAPSHOT_MANIFEST_MISSING: height=${height}`);
+    }
   }
   if (publishedHeight > 0 && !manifestSet.has(publishedHeight)) {
     throw new Error(`STORAGE_VERIFY_SNAPSHOT_MANIFEST_MISSING: height=${publishedHeight}`);
