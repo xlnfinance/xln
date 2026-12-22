@@ -994,6 +994,36 @@ fn a_misaligned_non_ascii_digest_is_rejected_without_a_panic() {
 }
 
 #[test]
+fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
+    let commit = canonical_only_frame(2, [0x44; 32]);
+    let frame = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
+    let refused = |frame: &Value| {
+        let bytes = crate::transport::msgpack::encode_framed_runtime_frame(frame).expect("encode");
+        validate_runtime_frame(&bytes).expect_err("a second spelling must be refused")
+    };
+    let mut upper = frame.clone();
+    upper["canonicalStateHash"] = json!(format!("0x{}", "AB".repeat(32)));
+    assert!(matches!(
+        refused(&upper),
+        RuntimeFrameCodecError::Field("canonicalStateHash")
+    ));
+    let (low, high) = (
+        format!("0x{}", "ab".repeat(32)),
+        format!("0x{}", "AB".repeat(32)),
+    );
+    for (entity_id, hash, field) in [
+        (&high, &low, "canonicalEntityHashes.entityId"),
+        (&low, &high, "canonicalEntityHashes.hash"),
+        (&low, &"0x12".to_owned(), "canonicalEntityHashes.hash"),
+    ] {
+        let mut upper = frame.clone();
+        upper["canonicalEntityHashes"] =
+            json!([{ "entityId": entity_id, "hash": hash, "cellCount": 1 }]);
+        assert!(matches!(refused(&upper), RuntimeFrameCodecError::Field(name) if name == field));
+    }
+}
+
+#[test]
 fn canonical_only_frame_has_no_checkpoint_graph_or_runtime_machine_root() {
     let commit = canonical_only_frame(2, [0x44; 32]);
     assert!(commit.checkpoint.is_none());

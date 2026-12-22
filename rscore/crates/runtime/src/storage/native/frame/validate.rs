@@ -5,6 +5,7 @@ use std::cell::Cell;
 
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 use crate::decode_storage_payload;
 
@@ -79,10 +80,11 @@ fn unsigned(
         .ok_or(RuntimeFrameCodecError::Field(name))
 }
 
+/// The frame hash covers the written text, so a digest has one spelling (TS requireStorageHash).
 fn digest(value: &Value, field: &'static str) -> Result<Digest, RuntimeFrameCodecError> {
     value
         .as_str()
-        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
+        .and_then(decode_canonical_hex_array::<32>)
         .ok_or(RuntimeFrameCodecError::Field(field))
 }
 
@@ -171,22 +173,18 @@ fn runtime_machine_root(
     }))
 }
 
-fn normalized_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
+fn sorted_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
     let Some(Value::Array(rows)) = frame.get_mut("canonicalEntityHashes") else {
         return Ok(());
     };
-    for row in rows.iter_mut() {
-        let row = row
-            .as_object_mut()
-            .ok_or(RuntimeFrameCodecError::Field("canonicalEntityHashes"))?;
-        let entity_id = row
-            .get("entityId")
-            .and_then(Value::as_str)
-            .ok_or(RuntimeFrameCodecError::Field(
-                "canonicalEntityHashes.entityId",
-            ))?
-            .to_lowercase();
-        row.insert("entityId".into(), Value::String(entity_id));
+    for row in rows.iter() {
+        let row = object(row, "canonicalEntityHashes")?;
+        for (name, path) in [
+            ("entityId", "canonicalEntityHashes.entityId"),
+            ("hash", "canonicalEntityHashes.hash"),
+        ] {
+            digest(field(row, name)?, path)?;
+        }
     }
     rows.sort_by(|left, right| {
         left["entityId"]
@@ -200,7 +198,7 @@ fn normalized_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), Runtim
 fn recompute_frame_hash(frame: &Map<String, Value>) -> Result<Digest, RuntimeFrameCodecError> {
     let mut base = frame.clone();
     base.remove("frameHash");
-    normalized_entity_hashes(&mut base)?;
+    sorted_entity_hashes(&mut base)?;
     base.insert("kind".into(), Value::String(FRAME_DOMAIN.into()));
     base.entry("canonicalEntityHashes")
         .or_insert_with(|| Value::Array(vec![]));

@@ -63,7 +63,7 @@ const validateFrameEntityHashes = (value: unknown, code: string): StorageFrameEn
     const itemCode = `${code}_${index}`;
     const item = requireBoundaryRecord(raw, itemCode);
     requireExactBoundaryKeys(item, ['entityId', 'hash', 'cellCount'], [], `${itemCode}_FIELDS`);
-    requireStorageString(item['entityId'], `${itemCode}_ENTITY_ID`);
+    requireStorageHash(item['entityId'], `${itemCode}_ENTITY_ID`);
     requireStorageHash(item['hash'], `${itemCode}_HASH`);
     requireBoundaryInteger(item['cellCount'], `${itemCode}_CELL_COUNT`);
     return item as StorageFrameEntityHash;

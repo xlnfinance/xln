@@ -189,6 +189,31 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
     })).toThrow('STORAGE_FRAME_INVALID_FIELDS');
   });
 
+  test('names every Entity of a frame by one lower-case id and hash', () => {
+    const upper = `0x${'AB'.repeat(32)}`;
+    const read = (entityId: string, entityHash: string) => () => validateStorageFrameRecordValue({
+      height: 1,
+      timestamp: 1,
+      prevFrameHash: hash,
+      frameHash: hash,
+      replicaMetaDigest: hash,
+      postStateHash: hash,
+      materializedState: false,
+      canonicalStateHash: hash,
+      canonicalEntityHashes: [{ entityId, hash: entityHash, cellCount: 1 }],
+      runtimeInput: { runtimeTxs: [], entityInputs: [] },
+      runtimeOutputCount: 0,
+      runtimeOutputsDigest: hash,
+      touchedEntities: [],
+      touchedAccounts: [],
+      touchedBookEntities: [],
+    });
+    expect(read(hash, hash)).not.toThrow();
+    expect(read(upper, hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
+    expect(read('0x12', hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
+    expect(read(hash, upper)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_HASH');
+  });
+
   test('rejects materialization overlays inside a Runtime WAL frame', () => {
     const frame = {
       height: 1,
