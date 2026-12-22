@@ -744,7 +744,7 @@ mod tests {
                 canonical_state: Some(crate::storage::native::CanonicalStateCommitment {
                     state_hash: [2; 32],
                     entity_hashes: vec![crate::storage::native::RuntimeFrameEntityHash {
-                        entity_id: format!("0x{}", "11".repeat(32)),
+                        entity_id: [0x11; 32],
                         hash: [3; 32],
                         cell_count: 1,
                     }],

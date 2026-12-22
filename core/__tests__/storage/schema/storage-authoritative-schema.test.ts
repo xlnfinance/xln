@@ -191,7 +191,7 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
 
   test('names every Entity of a frame by one lower-case id and hash', () => {
     const upper = `0x${'AB'.repeat(32)}`;
-    const read = (entityId: string, entityHash: string) => () => validateStorageFrameRecordValue({
+    const read = (entityId: string, entityHash: string, frame: Record<string, unknown> = {}) => () => validateStorageFrameRecordValue({
       height: 1,
       timestamp: 1,
       prevFrameHash: hash,
@@ -207,11 +207,21 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
       touchedEntities: [],
       touchedAccounts: [],
       touchedBookEntities: [],
+      ...frame,
     });
     expect(read(hash, hash)).not.toThrow();
     expect(read(upper, hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
     expect(read('0x12', hash)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_ENTITY_ID');
     expect(read(hash, upper)).toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_0_HASH');
+    const row = { entityId: hash, hash, cellCount: 1 };
+    expect(read(hash, hash, { canonicalEntityHashes: [row, row] }))
+      .toThrow('STORAGE_FRAME_INVALID_CANONICAL_ENTITIES_1_ENTITY_DUPLICATE');
+    const root = (rootHash: string) => ({ materializedState: true, runtimeMachineRoot: { rootHash, leafCount: 1 } });
+    expect(read(hash, hash, root(hash))).not.toThrow();
+    expect(read(hash, hash, root(upper))).toThrow('_ROOT_HASH');
+    const refs = (digest: string) => ({ entityContextRefs: new Map([[`${hash}:0x${'11'.repeat(20)}`, digest]]) });
+    expect(read(hash, hash, refs(hash))).not.toThrow();
+    expect(read(hash, hash, refs(upper))).toThrow(':ENTRY');
   });
 
   test('rejects materialization overlays inside a Runtime WAL frame', () => {

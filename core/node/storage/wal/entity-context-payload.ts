@@ -29,6 +29,7 @@ import {
 } from '../../../protocol/hashes';
 import { encodeBuffer } from '../codec/codec';
 import { prepareBoundedStorageValueRows, readBoundedDecodedValue } from '../codec/bounded-value';
+import { requireStorageHash } from '../schema/schema-primitives';
 import { LIMITS } from '../../../config/constants';
 import {
   keyEntityContextPayload,
@@ -294,11 +295,9 @@ export const decodeEntityContextPayloadRefs = (
   if (!(value instanceof Map) || value.size > 10_000) throw new Error(code);
   const refs = new Map<string, EntityContextPayloadHash>();
   for (const [replicaId, rawHash] of value) {
-    if (typeof replicaId !== 'string' || typeof rawHash !== 'string') {
-      throw new Error(`${code}:ENTRY`);
-    }
+    if (typeof replicaId !== 'string') throw new Error(`${code}:ENTRY`);
     assertReplicaId(replicaId, `${code}:REPLICA_ID`);
-    refs.set(replicaId, toEntityContextPayloadHash(rawHash.toLowerCase()));
+    refs.set(replicaId, toEntityContextPayloadHash(requireStorageHash(rawHash, `${code}:ENTRY`)));
   }
   return refs;
 };
@@ -333,10 +332,7 @@ const readVerifiedPayload = async (
 
 const decodeDigestList = (value: unknown, code: string): EntityContextPayloadHash[] => {
   if (!Array.isArray(value)) throw new Error(code);
-  return value.map(entry => {
-    if (typeof entry !== 'string') throw new Error(`${code}:ENTRY`);
-    return toEntityContextPayloadHash(entry.toLowerCase());
-  });
+  return value.map(entry => toEntityContextPayloadHash(requireStorageHash(entry, `${code}:ENTRY`)));
 };
 
 const SINGLE_LEAVES = {

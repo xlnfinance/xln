@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 use std::cell::Cell;
 
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
-use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
 
 use crate::decode_storage_payload;
 
@@ -173,25 +173,39 @@ fn runtime_machine_root(
     }))
 }
 
-fn sorted_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
-    let Some(Value::Array(rows)) = frame.get_mut("canonicalEntityHashes") else {
-        return Ok(());
-    };
-    for row in rows.iter() {
+/// The certified Entity roots one frame names: exact rows, one per Entity.
+pub(crate) fn canonical_entity_roots(
+    value: &Value,
+) -> Result<BTreeMap<Digest, Digest>, RuntimeFrameCodecError> {
+    let rows = value
+        .as_array()
+        .ok_or(RuntimeFrameCodecError::Field("canonicalEntityHashes"))?;
+    let mut roots = BTreeMap::new();
+    for row in rows {
         let row = object(row, "canonicalEntityHashes")?;
-        for (name, path) in [
-            ("entityId", "canonicalEntityHashes.entityId"),
-            ("hash", "canonicalEntityHashes.hash"),
-        ] {
-            digest(field(row, name)?, path)?;
+        if row.len() != 3 {
+            return Err(RuntimeFrameCodecError::Field("canonicalEntityHashes"));
+        }
+        unsigned(row, "cellCount")?;
+        let entity_id = digest(field(row, "entityId")?, "canonicalEntityHashes.entityId")?;
+        let hash = digest(field(row, "hash")?, "canonicalEntityHashes.hash")?;
+        if roots.insert(entity_id, hash).is_some() {
+            return Err(RuntimeFrameCodecError::DuplicateEntity(
+                encode_hex_prefixed(&entity_id),
+            ));
         }
     }
-    rows.sort_by(|left, right| {
-        left["entityId"]
-            .as_str()
-            .unwrap_or_default()
-            .cmp(right["entityId"].as_str().unwrap_or_default())
-    });
+    Ok(roots)
+}
+
+fn sorted_entity_hashes(frame: &mut Map<String, Value>) -> Result<(), RuntimeFrameCodecError> {
+    let Some(value) = frame.get_mut("canonicalEntityHashes") else {
+        return Ok(());
+    };
+    canonical_entity_roots(value)?;
+    if let Value::Array(rows) = value {
+        rows.sort_by(|left, right| left["entityId"].as_str().cmp(&right["entityId"].as_str()));
+    }
     Ok(())
 }
 

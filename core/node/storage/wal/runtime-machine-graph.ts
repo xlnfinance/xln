@@ -29,6 +29,7 @@ import {
 import { validateStorageSafeValue } from '../../../protocol/boundary-validation';
 import { decodeBuffer, encodeBuffer } from '../codec/codec';
 import { prepareBoundedStorageValueRows, readBoundedDecodedValue } from '../codec/bounded-value';
+import { requireStorageHash } from '../schema/schema-primitives';
 import { iterateKeys } from '../database/level';
 import { LIMITS } from '../../../config/constants';
 import {
@@ -323,7 +324,7 @@ export const decodeRuntimeMachineGraphRoot = (
   const source = record(value, code);
   exactKeys(source, ['rootHash', 'leafCount'], code);
   return Object.freeze({
-    rootHash: toRuntimeMachineRootHash(String(source['rootHash'])),
+    rootHash: toRuntimeMachineRootHash(requireStorageHash(source['rootHash'], `${code}_ROOT_HASH`)),
     leafCount: index(source['leafCount'], `${code}_LEAF_COUNT`),
   });
 };

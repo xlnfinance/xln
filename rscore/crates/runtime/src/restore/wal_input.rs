@@ -5,12 +5,12 @@ use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
 use crate::json_read::{InvalidJson, object};
+use crate::storage::native::canonical_entity_roots;
 use crate::{
     FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
     RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
 };
 
-use super::decode_checkpoint::entity_roots;
 use super::{ConcreteWalSource, DecodedRuntimeWalFrame};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -509,7 +509,7 @@ pub fn decode_concrete_runtime_wal_frame(
         },
         expected_entity_roots: object(frame, "frame")?
             .get("canonicalEntityHashes")
-            .map(entity_roots)
+            .map(canonical_entity_roots)
             .transpose()
             .map_err(|error| invalid(error.to_string()))?,
         expected_previous_frame_hash: validated.prev_frame_hash,

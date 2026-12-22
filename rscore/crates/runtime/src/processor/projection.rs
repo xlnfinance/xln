@@ -1469,7 +1469,7 @@ pub(super) fn canonical_state(
             cell_count: 1,
         });
         stored_entity_hashes.push(RuntimeFrameEntityHash {
-            entity_id,
+            entity_id: parse_digest(&entity_id)?,
             hash: parse_digest(&state_root)?,
             cell_count: 1,
         });

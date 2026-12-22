@@ -1,54 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
 use xln_rscore_crypto::{address_of_private_key, derive_signer_key};
-
-use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::{
     ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, RuntimeDurableEnvelope,
-    exact_fields, hex_bytes, invalid, object,
+    hex_bytes, invalid,
 };
 
 pub(in crate::restore) type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
 type StateRows = BTreeMap<Vec<u8>, Vec<u8>>;
-
-/// The certified Entity roots of one frame, a checkpoint or a WAL frame.
-pub(in crate::restore) fn entity_roots(
-    value: &Value,
-) -> Result<EntityRoots, ConcreteCheckpointDecodeError> {
-    let rows = value
-        .as_array()
-        .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?;
-    let mut roots = BTreeMap::new();
-    for (index, row) in rows.iter().enumerate() {
-        let path = format!("canonicalEntityHashes[{index}]");
-        let row = object(row, &path)?;
-        exact_fields(row, &["entityId", "hash", "cellCount"], &path)?;
-        if row["cellCount"]
-            .as_u64()
-            .filter(|value| *value <= 9_007_199_254_740_991)
-            .is_none()
-        {
-            return Err(invalid("CANONICAL_ENTITY_CELL_COUNT"));
-        }
-        // The frame hash covers the written text, so a digest has one spelling (TS requireStorageHash).
-        let digest = |field: &str| {
-            row[field]
-                .as_str()
-                .and_then(decode_canonical_hex_array::<32>)
-                .ok_or_else(|| invalid(format!("canonicalEntityHashes.{field}")))
-        };
-        let (owner, root) = (digest("entityId")?, digest("hash")?);
-        if roots.insert(owner, root).is_some() {
-            return Err(invalid(format!(
-                "CANONICAL_ENTITY_DUPLICATE:{}",
-                encode_hex_prefixed(&owner)
-            )));
-        }
-    }
-    Ok(roots)
-}
 
 /// The complete signed owner set is checked before any per-owner reader sees
 /// a slice. Every row is assigned exactly once; existing readers still enforce
@@ -136,16 +97,18 @@ pub(super) fn signer_keyring(
 
 #[cfg(test)]
 mod tests {
+    use crate::storage::native::canonical_entity_roots;
+
     #[test]
     fn empty_checkpoint_owner_set_is_explicit_and_has_no_rows() {
-        let roots = super::entity_roots(&serde_json::json!([])).unwrap();
+        let roots = canonical_entity_roots(&serde_json::json!([])).unwrap();
         assert!(roots.is_empty());
         assert!(
             super::partition_state_rows(std::collections::BTreeMap::new(), &roots)
                 .unwrap()
                 .is_empty()
         );
-        assert!(super::entity_roots(&serde_json::Value::Null).is_err());
+        assert!(canonical_entity_roots(&serde_json::Value::Null).is_err());
     }
 
     #[test]
@@ -158,7 +121,7 @@ mod tests {
             })
         };
         let mut rows = serde_json::json!([row("11", "aa"), row("22", "bb")]);
-        let roots = super::entity_roots(&rows).unwrap();
+        let roots = canonical_entity_roots(&rows).unwrap();
         assert_eq!(
             roots.into_iter().collect::<Vec<_>>(),
             [([0x11; 32], [0xaa; 32]), ([0x22; 32], [0xbb; 32])]
@@ -166,11 +129,11 @@ mod tests {
         for (field, code) in [("entityId", "CC"), ("hash", "BB")] {
             let mut spelled = rows.clone();
             spelled[1][field] = format!("0x{}", code.repeat(32)).into();
-            assert!(super::entity_roots(&spelled).is_err(), "{field}");
+            assert!(canonical_entity_roots(&spelled).is_err(), "{field}");
         }
         rows[1]["entityId"] = rows[0]["entityId"].clone();
-        let error = super::entity_roots(&rows).unwrap_err().to_string();
-        assert!(error.contains("CANONICAL_ENTITY_DUPLICATE"), "{error}");
+        let error = canonical_entity_roots(&rows).unwrap_err().to_string();
+        assert!(error.contains("DUPLICATE_ENTITY"), "{error}");
     }
 
     use super::*;

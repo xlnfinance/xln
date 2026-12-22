@@ -9,7 +9,7 @@ pub type Digest = [u8; 32];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeFrameEntityHash {
-    pub entity_id: String,
+    pub entity_id: Digest,
     pub hash: Digest,
     pub cell_count: u64,
 }
@@ -110,8 +110,8 @@ pub enum RuntimeFrameCodecError {
     CheckpointRevision(String),
     #[error("RRS_RUNTIME_FRAME_CHECKPOINT_ACCOUNT_COUNT:{0}")]
     CheckpointAccountCount(u64),
-    #[error("RRS_RUNTIME_FRAME_ENTITY_HASH_ORDER")]
-    EntityHashOrder,
+    #[error("RRS_RUNTIME_FRAME_DUPLICATE_ENTITY:{0}")]
+    DuplicateEntity(String),
     #[error("RRS_RUNTIME_FRAME_DUPLICATE_CONTEXT:{0}")]
     DuplicateContext(String),
     #[error("RRS_RUNTIME_FRAME_FIELD:{0}")]

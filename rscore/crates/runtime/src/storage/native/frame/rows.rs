@@ -10,18 +10,20 @@ use super::value::{number, object, text};
 pub(super) fn canonical_entity_hashes(
     rows: &[RuntimeFrameEntityHash],
 ) -> Result<Value, RuntimeFrameCodecError> {
-    let mut rows = rows.to_vec();
-    rows.sort_by(|left, right| left.entity_id.cmp(&right.entity_id));
-    if rows
+    let mut rows = rows.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.entity_id);
+    if let Some(pair) = rows
         .windows(2)
-        .any(|pair| pair[0].entity_id == pair[1].entity_id)
+        .find(|pair| pair[0].entity_id == pair[1].entity_id)
     {
-        return Err(RuntimeFrameCodecError::EntityHashOrder);
+        return Err(RuntimeFrameCodecError::DuplicateEntity(
+            encode_hex_prefixed(&pair[0].entity_id),
+        ));
     }
     rows.into_iter()
         .map(|row| {
             Ok(object(vec![
-                ("entityId", text(row.entity_id.to_lowercase())),
+                ("entityId", text(encode_hex_prefixed(&row.entity_id))),
                 ("hash", text(encode_hex_prefixed(&row.hash))),
                 (
                     "cellCount",

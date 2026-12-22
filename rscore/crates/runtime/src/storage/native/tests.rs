@@ -1021,6 +1021,17 @@ fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
             json!([{ "entityId": entity_id, "hash": hash, "cellCount": 1 }]);
         assert!(matches!(refused(&upper), RuntimeFrameCodecError::Field(name) if name == field));
     }
+    // What restore refuses is refused before it is stored.
+    let row = json!({ "entityId": low, "hash": low, "cellCount": 1 });
+    let short = json!({ "entityId": low, "hash": low });
+    for rows in [Value::Null, json!([short]), json!([row, row])] {
+        let mut broken = frame.clone();
+        broken["canonicalEntityHashes"] = rows;
+        assert!(matches!(
+            refused(&broken),
+            RuntimeFrameCodecError::Field(_) | RuntimeFrameCodecError::DuplicateEntity(_)
+        ));
+    }
 }
 
 #[test]

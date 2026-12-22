@@ -58,16 +58,20 @@ export const validateStorageHeadValue = (value: unknown): StorageHead => {
   return head as StorageHead;
 };
 
-const validateFrameEntityHashes = (value: unknown, code: string): StorageFrameEntityHash[] =>
-  requireStorageArray(value, code).map((raw, index) => {
+const validateFrameEntityHashes = (value: unknown, code: string): StorageFrameEntityHash[] => {
+  const entityIds = new Set<string>();
+  return requireStorageArray(value, code).map((raw, index) => {
     const itemCode = `${code}_${index}`;
     const item = requireBoundaryRecord(raw, itemCode);
     requireExactBoundaryKeys(item, ['entityId', 'hash', 'cellCount'], [], `${itemCode}_FIELDS`);
-    requireStorageHash(item['entityId'], `${itemCode}_ENTITY_ID`);
+    const entityId = requireStorageHash(item['entityId'], `${itemCode}_ENTITY_ID`);
+    if (entityIds.has(entityId)) throw new Error(`${itemCode}_ENTITY_DUPLICATE`);
+    entityIds.add(entityId);
     requireStorageHash(item['hash'], `${itemCode}_HASH`);
     requireBoundaryInteger(item['cellCount'], `${itemCode}_CELL_COUNT`);
     return item as StorageFrameEntityHash;
   });
+};
 
 const validateRscoreCheckpointRefs = (
   value: unknown,

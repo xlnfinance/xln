@@ -299,7 +299,7 @@ mod tests {
                     state_hash: [2; 32],
                     entity_hashes: if include_entity {
                         vec![crate::storage::native::RuntimeFrameEntityHash {
-                            entity_id: format!("0x{}", "11".repeat(32)),
+                            entity_id: [0x11; 32],
                             hash: [3; 32],
                             cell_count: 1,
                         }]
