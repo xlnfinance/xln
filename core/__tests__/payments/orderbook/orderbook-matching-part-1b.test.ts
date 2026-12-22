@@ -1532,7 +1532,8 @@ describe('orderbook matching execution mapping', () => {
       tif: 0,
       postOnly: false,
       priceTicks: 25_000_000n,
-      qtyLots: 30_000n,
+      // 16384/65535 reserves a little more than the executed quarter, so one lot fewer rests.
+      qtyLots: 29_999n,
     }).state;
 
     const route = {
@@ -1557,13 +1558,6 @@ describe('orderbook matching execution mapping', () => {
       },
       fillSeq: 1,
       cumulativeFillRatio: 16_384,
-      claimedRatio: 16_384,
-      fillNumerator: 1n,
-      fillDenominator: 4n,
-      filledSourceAmount,
-      filledTargetAmount,
-      sourceClaimed: filledSourceAmount,
-      targetClaimed: filledTargetAmount,
       status: 'partially_filled',
       createdAt: 1,
       updatedAt: 2,
@@ -1615,150 +1609,7 @@ describe('orderbook matching execution mapping', () => {
     const result = processCommittedOrderbookSwaps(entityState, [offer] as any);
 
     expect(result.bookUpdates).toEqual([]);
-    expect(getBookOrder(staleBook, namespacedOrderId)?.qtyLots).toBe(30_000n);
-  });
-
-  test('fails fast when prior cross-j progress lacks an exact ratio', () => {
-    const lot = SWAP_LOT_SCALE;
-    const sourceTotal = 1_000_000n * lot;
-    const targetTotal = quoteAmountAtPrice(2, 1, sourceTotal, ORDERBOOK_PRICE_SCALE);
-    const previousRatio = 1_000n;
-    const makerQtyLots = sourceTotal / lot;
-    const fillSource = lot;
-    const fillTarget = quoteAmountAtPrice(2, 1, fillSource, ORDERBOOK_PRICE_SCALE);
-    const pairId = CROSS_WETH_USDC_PAIR;
-    const makerOrderId = orderKey(MAKER_ACCOUNT, 'maker-cross-tiny-fill');
-    let book = createBook({
-      bucketWidthTicks: 10_000n,
-      maxOrders: 10_000_000,
-      stpPolicy: 1,
-    });
-    book = applyCommand(book, {
-      kind: 0,
-      ownerId: MAKER_ENTITY,
-      orderId: makerOrderId,
-      side: 1,
-      tif: 0,
-      postOnly: false,
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-      qtyLots: makerQtyLots,
-    }).state;
-
-    const makerRoute = {
-      orderId: 'maker-cross-tiny-fill',
-      bookOwnerEntityId: HUB_ENTITY,
-      venueId: pairId,
-      makerEntityId: MAKER_ENTITY,
-      hubEntityId: HUB_ENTITY,
-      source: {
-        jurisdiction: TESTNET_STACK,
-        entityId: MAKER_ENTITY,
-        counterpartyEntityId: HUB_ENTITY,
-        tokenId: 2,
-        amount: sourceTotal,
-      },
-      target: {
-        jurisdiction: TRON_STACK,
-        entityId: MAKER_ENTITY,
-        counterpartyEntityId: HUB_ENTITY,
-        tokenId: 1,
-        amount: targetTotal,
-      },
-      status: 'partially_filled',
-      cumulativeFillRatio: Number(previousRatio),
-      filledSourceAmount: 0n,
-      filledTargetAmount: 0n,
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    const takerRoute = {
-      ...makerRoute,
-      orderId: 'taker-cross-tiny-fill',
-      makerEntityId: TAKER_ENTITY,
-      source: {
-        jurisdiction: TRON_STACK,
-        entityId: TAKER_ENTITY,
-        counterpartyEntityId: HUB_ENTITY,
-        tokenId: 1,
-        amount: fillTarget,
-      },
-      target: {
-        jurisdiction: TESTNET_STACK,
-        entityId: TAKER_ENTITY,
-        counterpartyEntityId: HUB_ENTITY,
-        tokenId: 2,
-        amount: fillSource,
-      },
-      status: 'resting',
-      cumulativeFillRatio: undefined,
-    };
-    const makerOffer = {
-      offerId: 'maker-cross-tiny-fill',
-      makerIsLeft: false,
-      fromEntity: HUB_ENTITY,
-      toEntity: MAKER_ENTITY,
-      accountId: MAKER_ACCOUNT,
-      createdHeight: 1,
-      giveTokenId: 2,
-      giveAmount: sourceTotal,
-      quantizedGive: sourceTotal,
-      wantTokenId: 1,
-      wantAmount: targetTotal,
-      quantizedWant: targetTotal,
-      timeInForce: 0,
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-      crossJurisdiction: makerRoute,
-    };
-    const takerOffer = {
-      offerId: 'taker-cross-tiny-fill',
-      makerIsLeft: false,
-      fromEntity: HUB_ENTITY,
-      toEntity: TAKER_ENTITY,
-      accountId: TAKER_ACCOUNT,
-      createdHeight: 1,
-      giveTokenId: 1,
-      giveAmount: fillTarget,
-      quantizedGive: fillTarget,
-      wantTokenId: 2,
-      wantAmount: fillSource,
-      quantizedWant: fillSource,
-      timeInForce: 0,
-      priceTicks: ORDERBOOK_PRICE_SCALE,
-      crossJurisdiction: takerRoute,
-    };
-    const entityState = {
-      config: catalogAnchoredConfig,
-      entityId: HUB_ENTITY,
-      accounts: new Map([
-        [MAKER_ACCOUNT, makeAccountMachine([makerOffer])],
-        [TAKER_ACCOUNT, makeAccountMachine([takerOffer])],
-      ]),
-      orderbookExt: {
-        hubProfile: {
-          entityId: HUB_ENTITY,
-          name: 'Hub',
-          minTradeSize: 0n,
-          spreadDistribution: {
-            makerBps: 0,
-            takerBps: 10_000,
-            hubBps: 0,
-            makerReferrerBps: 0,
-            takerReferrerBps: 0,
-          },
-          referenceTokenId: 1,
-          supportedPairs: [pairId],
-        },
-        books: new Map([[pairId, book]]),
-        orderPairs: new Map(),
-        pairDimensions: new Map(),
-        referrals: new Map(),
-      } as any,
-    } as any;
-
-    expect(() => processCommittedOrderbookSwaps(entityState, [makerOffer, takerOffer] as any)).toThrow(
-      'CROSS_J_EXACT_FILL_RATIO_REQUIRED',
-    );
-    expect(getBookOrder(book, makerOrderId)?.qtyLots).toBe(makerQtyLots);
+    expect(getBookOrder(staleBook, namespacedOrderId)?.qtyLots).toBe(29_999n);
   });
 
   test('removes non-working cross-j committed routes before matching new takers', () => {

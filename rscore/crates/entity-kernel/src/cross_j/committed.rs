@@ -16,9 +16,9 @@ use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind}
 use super::{
     CrossJurisdictionApplyResult, apply_close_proof_fields, bigint, canonical_bool,
     close_binary_hash, collection, committed_fill, field, nested_text, normalized, number,
-    projected, required_bigint, route_book_owner, route_hash_matches, route_runtime_expired,
-    route_signer, routed, routed_for_route, scaled_amount, set, string, terminal_route, text,
-    unsigned,
+    project_fill, projected, required_bigint, route_book_owner, route_hash_matches,
+    route_runtime_expired, route_signer, routed, routed_for_route, set, string, terminal_route,
+    text, unsigned,
 };
 
 const MAX_FILL_RATIO: u64 = 65_535;
@@ -441,19 +441,10 @@ fn committed_pull_close(
     // ONE economics rule (TS = Rust): both cumulative amounts are the proof
     // ratio projected onto the route totals; the ratio never rolls back.
     let (committed_ratio, _, _) = committed_fill(&route, EntityTxKind::CrossPullClose)?;
-    let numerator = BigInt::from(ratio);
-    let denominator = BigInt::from(MAX_FILL_RATIO);
-    let project = |leg: &'static str| -> Result<BigInt, EntityKernelError> {
-        let total = required_bigint(
-            required_field(&route, leg, kind)?,
-            "amount",
-            EntityTxKind::CrossPullClose,
-        )?;
-        Ok(scaled_amount(&total, &numerator, &denominator))
-    };
+    let (source, target) = project_fill(&route, ratio, EntityTxKind::CrossPullClose)?;
     if ratio < committed_ratio
-        || bigint(proof, "cumulativeSourceAmount") != Some(project("source")?)
-        || bigint(proof, "cumulativeTargetAmount") != Some(project("target")?)
+        || bigint(proof, "cumulativeSourceAmount") != Some(source)
+        || bigint(proof, "cumulativeTargetAmount") != Some(target)
     {
         return Err(refuse(format!("ECONOMICS_MISMATCH:{order_id}")));
     }
@@ -504,13 +495,6 @@ fn committed_pull_close(
         "updatedAt",
         number(state.timestamp, EntityTxKind::CrossPullClose, "TIMESTAMP")?,
     )?;
-    if terminal == "settled" {
-        set(
-            &mut route,
-            "settledAt",
-            number(state.timestamp, EntityTxKind::CrossPullClose, "TIMESTAMP")?,
-        )?;
-    }
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
     cancel_route_expiry(state, &order_id)?;
     if source_hub_committed {
@@ -544,8 +528,7 @@ pub(super) fn with_fill_progress(
             format!("FILL_RATIO_RANGE:{ratio}"),
         ));
     }
-    let (previous_ratio, previous_source, previous_target) =
-        super::committed_fill_amounts(route, kind)?;
+    let (previous_ratio, previous_source, previous_target) = committed_fill(route, kind)?;
     if ratio < previous_ratio {
         return Err(committed_invalid(
             prefix,
@@ -573,11 +556,10 @@ pub(super) fn with_fill_progress(
         return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
     }
     let natural_ratio = super::exact_fill_ratio_to_u16(&executed_target, &target_total);
-    let natural_num = BigInt::from(natural_ratio);
-    let natural_den = BigInt::from(MAX_FILL_RATIO);
+    let (natural_source, natural_target) = project_fill(route, natural_ratio, kind)?;
     let stepped = natural_ratio > previous_ratio
-        && scaled_amount(&source_total, &natural_num, &natural_den) > previous_source
-        && scaled_amount(&target_total, &natural_num, &natural_den) > previous_target;
+        && natural_source > previous_source
+        && natural_target > previous_target;
     let expected_ratio = if stepped {
         natural_ratio
     } else {
@@ -586,50 +568,11 @@ pub(super) fn with_fill_progress(
     if ratio != expected_ratio {
         return Err(committed_invalid("cross_j_execution", "PROGRESS_INVALID"));
     }
-    let sub_step = ratio == previous_ratio;
-    // An existing exact fraction need not equal its uint16 projection.
-    let (numerator, denominator) = if sub_step && field(route, "fillNumerator").is_some() {
-        (
-            required_bigint(route, "fillNumerator", kind)?,
-            required_bigint(route, "fillDenominator", kind)?,
-        )
-    } else {
-        (BigInt::from(ratio), BigInt::from(MAX_FILL_RATIO))
-    };
-    let cumulative_source = scaled_amount(&source_total, &numerator, &denominator);
-    let cumulative_target = scaled_amount(&target_total, &numerator, &denominator);
-    if !sub_step && (cumulative_source <= previous_source || cumulative_target <= previous_target) {
-        return Err(committed_invalid(prefix, "NO_INCREMENTAL_AMOUNT"));
-    }
-    let ratio_number = number(ratio, kind, "FILL_RATIO")?;
     set(route, "fillSeq", number(next_seq, kind, "FILL_SEQ")?)?;
-    set(route, "cumulativeFillRatio", ratio_number.clone())?;
-    set(route, "fillNumerator", CanonicalValue::BigInt(numerator))?;
     set(
         route,
-        "fillDenominator",
-        CanonicalValue::BigInt(denominator),
-    )?;
-    set(route, "claimedRatio", ratio_number)?;
-    set(
-        route,
-        "filledSourceAmount",
-        CanonicalValue::BigInt(cumulative_source.clone()),
-    )?;
-    set(
-        route,
-        "filledTargetAmount",
-        CanonicalValue::BigInt(cumulative_target.clone()),
-    )?;
-    set(
-        route,
-        "sourceClaimed",
-        CanonicalValue::BigInt(cumulative_source),
-    )?;
-    set(
-        route,
-        "targetClaimed",
-        CanonicalValue::BigInt(cumulative_target),
+        "cumulativeFillRatio",
+        number(ratio, kind, "FILL_RATIO")?,
     )?;
     set(
         route,
@@ -659,7 +602,7 @@ pub(super) fn same_execution(
     data: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<bool, EntityKernelError> {
-    let (_, claimed_source, claimed_target) = super::committed_fill_amounts(route, kind)?;
+    let (_, claimed_source, claimed_target) = committed_fill(route, kind)?;
     Ok(
         Some(bigint(route, "executionSourceAmount").unwrap_or(claimed_source))
             == bigint(data, "cumulativeExecutionSourceAmount")
@@ -717,9 +660,7 @@ pub(super) fn apply_source_hub_fill_progress(
     if matches!(text(&route, "status"), Some("clear_requested" | "clearing")) {
         return Ok(None);
     }
-    let ratio = unsigned(data, "cumulativeFillRatio")
-        .unwrap_or(0)
-        .min(MAX_FILL_RATIO);
+    let ratio = unsigned(data, "cumulativeFillRatio").unwrap_or(0);
     let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
     let incoming_seq =
         unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
@@ -745,7 +686,6 @@ pub(super) fn apply_source_hub_fill_progress(
     }
     let terminal = if cancel && ratio <= current_ratio {
         set(&mut route, "status", string("clear_requested"))?;
-        set(&mut route, "clearingPolicy", string("cancel_and_clear"))?;
         true
     } else {
         with_fill_progress(
@@ -757,26 +697,9 @@ pub(super) fn apply_source_hub_fill_progress(
             kind,
             "CROSS_J_FILL_PROGRESS_INVALID",
         )?;
-        let (_, filled_source, filled_target) = super::committed_fill_amounts(&route, kind)?;
-        let source_total =
-            required_bigint(required_field(&route, "source", prefix)?, "amount", kind)?;
-        let target_total =
-            required_bigint(required_field(&route, "target", prefix)?, "amount", kind)?;
-        let terminal = ratio >= MAX_FILL_RATIO
-            || filled_source >= source_total
-            || filled_target >= target_total
-            || cancel;
+        let terminal = cancel || ratio >= MAX_FILL_RATIO;
         if terminal {
             set(&mut route, "status", string("clear_requested"))?;
-            set(
-                &mut route,
-                "clearingPolicy",
-                string(if cancel || ratio < MAX_FILL_RATIO {
-                    "cancel_and_clear"
-                } else {
-                    "full_fill"
-                }),
-            )?;
         }
         terminal
     };

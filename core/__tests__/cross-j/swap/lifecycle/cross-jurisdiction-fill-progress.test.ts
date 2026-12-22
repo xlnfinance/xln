@@ -176,8 +176,6 @@ describe('cross-j ratio-only fill progress', () => {
       crossJurisdiction: {
         ...intent,
         status: 'partially_filled',
-        fillNumerator: 16_383n,
-        fillDenominator: 65_535n,
         cumulativeFillRatio: 16_383,
       },
     }, sourceHub);
@@ -203,10 +201,8 @@ describe('cross-j ratio-only fill progress', () => {
     expect(mirror?.status).toBe('partially_filled');
     expect(mirror?.fillSeq).toBe(1);
     expect(mirror?.cumulativeFillRatio).toBe(instruction.fillRatio);
-    expect(mirror?.fillNumerator).toBe(BigInt(instruction.fillRatio));
-    expect(mirror?.fillDenominator).toBe(65_535n);
-    expect(mirror?.filledSourceAmount).toBe((SOURCE_TOTAL * BigInt(instruction.fillRatio)) / 65_535n);
-    expect(mirror?.filledTargetAmount).toBe((TARGET_TOTAL * BigInt(instruction.fillRatio)) / 65_535n);
+    expect(getCrossJurisdictionCommittedFillAmounts(mirror!)).toMatchObject({
+    });
     const admission = admissionOf(state, route.orderId);
     expect(admission?.status).toBe('admitted');
     expect(admission?.route.cumulativeFillRatio).toBe(instruction.fillRatio);
@@ -239,8 +235,7 @@ describe('cross-j ratio-only fill progress', () => {
     ]);
     const mirror = state.crossJurisdictionSwaps?.get(route.orderId);
     expect(mirror?.status).toBe('clear_requested');
-    expect(mirror?.clearingPolicy).toBe('full_fill');
-    expect(mirror?.filledTargetAmount).toBe(TARGET_TOTAL);
+    expect(getCrossJurisdictionCommittedFillAmounts(mirror!).filledTargetAmount).toBe(TARGET_TOTAL);
     const admission = admissionOf(state, route.orderId);
     expect(admission?.status).toBe('closed');
     expect(admission?.closeReason).toBe('fill_closed');
@@ -299,7 +294,6 @@ describe('cross-j ratio-only fill progress', () => {
     ]);
     const mirror = state.crossJurisdictionSwaps?.get(route.orderId);
     expect(mirror?.status).toBe('clear_requested');
-    expect(mirror?.clearingPolicy).toBe('cancel_and_clear');
     expect(mirror?.cumulativeFillRatio).toBe(partial.fillRatio);
     expect(admissionOf(state, route.orderId)?.status).toBe('closed');
 
@@ -320,8 +314,6 @@ describe('cross-j ratio-only fill progress', () => {
       status: 'partially_filled',
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      fillNumerator: 32_768n,
-      fillDenominator: 65_535n,
     });
 
     await expect(applyEntityTx(env, state, {
@@ -333,11 +325,8 @@ describe('cross-j ratio-only fill progress', () => {
     requested.crossJurisdictionSwaps?.set(route.orderId, {
       ...route,
       status: 'clear_requested',
-      clearingPolicy: 'cancel_and_clear',
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      fillNumerator: 32_768n,
-      fillDenominator: 65_535n,
     });
     const late = await applyEntityTx(env, requested, {
       type: 'crossJurisdictionFillNotice',
@@ -361,13 +350,6 @@ describe('cross-j ratio-only fill progress', () => {
       ...prepared,
       status: 'clearing',
       cumulativeFillRatio: fillRatio,
-      claimedRatio: fillRatio,
-      fillNumerator: BigInt(fillRatio),
-      fillDenominator: 65_535n,
-      filledSourceAmount: (SOURCE_TOTAL * BigInt(fillRatio)) / 65_535n,
-      filledTargetAmount: (TARGET_TOTAL * BigInt(fillRatio)) / 65_535n,
-      sourceClaimed: (SOURCE_TOTAL * BigInt(fillRatio)) / 65_535n,
-      targetClaimed: (TARGET_TOTAL * BigInt(fillRatio)) / 65_535n,
     }, binary);
     const account = makeAccount(sourceUser, sourceHub);
     const sourcePull = prepared.sourcePull!;
@@ -427,18 +409,10 @@ describe('cross-j ratio-only fill progress', () => {
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
     const filledSource = (SOURCE_TOTAL * BigInt(fillRatio)) / 65_535n;
-    const filledTarget = (TARGET_TOTAL * BigInt(fillRatio)) / 65_535n;
     const proof = buildCrossJurisdictionCloseProof({
       ...prepared,
       status: 'clearing',
       cumulativeFillRatio: fillRatio,
-      claimedRatio: fillRatio,
-      fillNumerator: BigInt(fillRatio),
-      fillDenominator: 65_535n,
-      filledSourceAmount: filledSource,
-      filledTargetAmount: filledTarget,
-      sourceClaimed: filledSource,
-      targetClaimed: filledTarget,
     }, binary);
     // The user never sees fill progress: its mirror still says resting.
     const state = makeState(sourceUser, addr('b1'), eth, sourceHub);

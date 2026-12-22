@@ -27,7 +27,7 @@ test('cross-j one-leg sub-step preserves progress until full fill or cancellatio
     sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
     targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
     status: 'partially_filled', createdAt: 1_000, updatedAt: 1_000, expiresAt: 61_000,
-    fillSeq: 1, fillNumerator: 21_845n, fillDenominator: 65_535n, cumulativeFillRatio: 21_845,
+    fillSeq: 1, cumulativeFillRatio: 21_845,
   });
   const offer = normalizeSwapOfferForOrderbook({
     offerId: route.orderId, fromEntity: '0x2222222222222222222222222222222222222222222222222222222222222222', toEntity: '0x1111111111111111111111111111111111111111111111111111111111111111',
@@ -98,8 +98,6 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
     expiresAt: 61_000,
     fillSeq: 1,
     cumulativeFillRatio: 1,
-    fillNumerator: 1n,
-    fillDenominator: 65_535n,
     executionSourceAmount: 100n,
     executionTargetAmount: 100n,
   });

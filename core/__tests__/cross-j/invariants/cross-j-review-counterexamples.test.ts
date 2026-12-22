@@ -411,7 +411,7 @@ test('review 10: materialization absorbs exact intent cancelled earlier in the f
 
 test('review 11: equal sequence and ratio with different amounts is a typed reject', () => {
   const { state, env } = context('sourceHub');
-  const route = { ...resting(), fillSeq: 1, cumulativeFillRatio: 100, fillNumerator: 100n, fillDenominator: 65535n, executionSourceAmount: 1n, executionTargetAmount: 1n };
+  const route = { ...resting(), fillSeq: 1, cumulativeFillRatio: 100, executionSourceAmount: 1n, executionTargetAmount: 1n };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   let caught: unknown;
   try { applySourceHubCrossJurisdictionFillProgress(env, state, { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 1, cumulativeFillRatio: 100, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 1n }, [], []); } catch (error) { caught = error; }

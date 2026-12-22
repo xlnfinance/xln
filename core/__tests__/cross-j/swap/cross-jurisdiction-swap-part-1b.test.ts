@@ -612,14 +612,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'clear_requested' as const,
       fillSeq: 1,
       cumulativeFillRatio: 65_535,
-      claimedRatio: 65_535,
-      fillNumerator: 1n,
-      fillDenominator: 1n,
-      filledSourceAmount: BigInt(preparedRoute.source.amount),
-      filledTargetAmount: BigInt(preparedRoute.target.amount),
-      sourceClaimed: BigInt(preparedRoute.source.amount),
-      targetClaimed: BigInt(preparedRoute.target.amount),
-      clearingPolicy: 'cancel_and_clear' as const,
     };
     clearingHubState.crossJurisdictionSwaps?.set(clearingRoute.orderId, clearingRoute);
     const sourceAccount = getEntityAccountForWrite(clearingHubState.accounts, sourceUser);

@@ -9,6 +9,7 @@ import type {
 	RuntimeAdapterEntitySummary,
 	RuntimeAdapterViewFrame,
 } from '@xln/core/node/api/public/runtime-module';
+import { getCrossJurisdictionCommittedFillAmounts } from '@xln/core/extensions/cross-j';
 import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/swap-cmd/swap-command-plan';
 
@@ -286,7 +287,7 @@ export function liveCrossOrders(frame: RuntimeAdapterViewFrame | null, entityId:
 			targetAmount: route.target?.amount ?? 0n,
 			sourceJurisdiction: String(route.source?.jurisdiction ?? ''),
 			targetJurisdiction: String(route.target?.jurisdiction ?? ''),
-			filledSourceAmount: route.filledSourceAmount ?? 0n,
+			filledSourceAmount: getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount,
 			clearRequested: status === 'clear_requested' || status === 'clearing',
 		});
 	}

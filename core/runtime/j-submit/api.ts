@@ -43,8 +43,6 @@ export type CrossJurisdictionSwapSubmitParams = {
   bookHubSignerId?: string;
   expiresInMs?: number;
   priceTicks?: bigint;
-  riskMode?: CrossJurisdictionSwapRoute['riskMode'];
-  memo?: string;
 };
 
 export type CrossJurisdictionSwapSubmitResult = {
@@ -254,13 +252,11 @@ export function buildCrossJurisdictionSwapSubmission(
       sourceAssetRef: `${context.sourceStackId}:${Number(params.sourceTokenId)}`,
       targetAssetRef: `${context.targetStackId}:${Number(params.targetTokenId)}`,
     },
-    riskMode: params.riskMode || 'fully_collateralized',
     ...(params.priceTicks !== undefined ? { priceTicks: params.priceTicks } : {}),
     status: 'intent',
     createdAt: context.now,
     updatedAt: context.now,
     expiresAt: context.now + expiresInMs,
-    ...(params.memo ? { memo: params.memo } : {}),
   });
 
   return {

@@ -16,7 +16,6 @@ import {
   deriveCanonicalCrossJurisdictionMarket,
   deriveCanonicalCrossJurisdictionVenueId,
 } from './market';
-import { exactFillRatioToUint16 } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
@@ -108,97 +107,29 @@ export function isCrossJurisdictionRouteExpired(route: CrossJurisdictionSwapRout
 }
 
 export type CrossJurisdictionFillProgressInput = {
-  fillSeq?: number | undefined;
-  cumulativeFillRatio: number;
-  fillNumerator?: bigint | undefined;
-  fillDenominator?: bigint | undefined;
-  incrementalSourceAmount?: bigint | undefined;
-  incrementalTargetAmount?: bigint | undefined;
-  cumulativeSourceAmount?: bigint | undefined;
-  cumulativeTargetAmount?: bigint | undefined;
-  cumulativeExecutionSourceAmount?: bigint | undefined;
-  cumulativeExecutionTargetAmount?: bigint | undefined;
-};
-
-export type CrossJurisdictionFillProgress = {
   fillSeq: number;
-  previousRatio: number;
-  nextRatio: number;
-  fillNumerator: bigint;
-  fillDenominator: bigint;
-  previousSourceAmount: bigint;
-  previousTargetAmount: bigint;
-  cumulativeSourceAmount: bigint;
-  cumulativeTargetAmount: bigint;
-  incrementalSourceAmount: bigint;
-  incrementalTargetAmount: bigint;
+  cumulativeFillRatio: number;
+  cumulativeExecutionSourceAmount: bigint;
+  cumulativeExecutionTargetAmount: bigint;
 };
 
-const clampFillRatio = (value: unknown): number =>
-  Math.max(0, Math.min(CROSS_J_MAX_FILL_RATIO, Math.floor(Number(value) || 0)));
+const isFillRatio = (value: number): boolean =>
+  Number.isSafeInteger(value) && value >= 0 && value <= CROSS_J_MAX_FILL_RATIO;
 
-const scaleByExactRatio = (total: bigint, numerator: bigint, denominator: bigint): bigint =>
-  numerator >= denominator ? total : (total * numerator) / denominator;
-
-type CrossJurisdictionExactFillRatioInput = {
-  fillNumerator?: bigint | undefined;
-  fillDenominator?: bigint | undefined;
-  orderId?: string | undefined;
-};
-
-type CrossJurisdictionExactFillRatio = {
-  numerator: bigint;
-  denominator: bigint;
-};
-
-const readCrossJurisdictionExactFillRatio = (
-  input: CrossJurisdictionExactFillRatioInput,
-  defaultOrderId: string,
-): CrossJurisdictionExactFillRatio | undefined => {
-  const hasExactFillRatio = input.fillNumerator !== undefined || input.fillDenominator !== undefined;
-  if (!hasExactFillRatio) return undefined;
-  const orderId = input.orderId || defaultOrderId;
-  if (input.fillNumerator === undefined || input.fillDenominator === undefined) {
-    throw haltRuntimeFailure("CROSS_J_EXACT_FILL_RATIO_INCOMPLETE", `CROSS_J_EXACT_FILL_RATIO_INCOMPLETE:${orderId}`);
+export function getCrossJurisdictionCommittedProofRatio(
+  route: Pick<CrossJurisdictionSwapRoute, 'orderId' | 'cumulativeFillRatio'>,
+): number {
+  const ratio = route.cumulativeFillRatio ?? 0;
+  if (!isFillRatio(ratio)) {
+    throw haltRuntimeFailure('CROSS_J_FILL_RATIO_INVALID', `CROSS_J_FILL_RATIO_INVALID:${route.orderId}:${String(ratio)}`);
   }
-  if (input.fillDenominator <= 0n || input.fillNumerator < 0n || input.fillNumerator > input.fillDenominator) {
-    throw haltRuntimeFailure("CROSS_J_EXACT_FILL_RATIO_INVALID", `CROSS_J_EXACT_FILL_RATIO_INVALID:${orderId}:${input.fillNumerator}/${input.fillDenominator}`);
-  }
-  return {
-    numerator: input.fillNumerator,
-    denominator: input.fillDenominator,
-  };
-};
-
-type CrossJurisdictionCommittedProofRatioInput = {
-  cumulativeFillRatio?: number | undefined;
-  claimedRatio?: number | undefined;
-  fillNumerator?: bigint | undefined;
-  fillDenominator?: bigint | undefined;
-  orderId?: string | undefined;
-};
-
-export function getCrossJurisdictionCommittedProofRatio(input: CrossJurisdictionCommittedProofRatioInput): number {
-  const exactFillRatio = readCrossJurisdictionExactFillRatio(input, 'unknown');
-  if (!exactFillRatio) {
-    const coarseFillRatio = Math.max(clampFillRatio(input.cumulativeFillRatio), clampFillRatio(input.claimedRatio));
-    if (coarseFillRatio > 0) {
-      throw haltRuntimeFailure("CROSS_J_EXACT_FILL_RATIO_REQUIRED", `CROSS_J_EXACT_FILL_RATIO_REQUIRED:${input.orderId || 'unknown'}`);
-    }
-    return 0;
-  }
-  const derivedRatio = exactFillRatioToUint16(exactFillRatio);
-  for (const [label, value] of [
-    ['cumulativeFillRatio', input.cumulativeFillRatio],
-    ['claimedRatio', input.claimedRatio],
-  ] as const) {
-    if (value !== undefined && clampFillRatio(value) !== derivedRatio) {
-      throw haltRuntimeFailure("CROSS_J_COARSE_EXACT_RATIO_MISMATCH", `CROSS_J_COARSE_EXACT_RATIO_MISMATCH:${input.orderId || 'unknown'}:${label}:${value}:${derivedRatio}`);
-    }
-  }
-  return derivedRatio;
+  return ratio;
 }
 
+const projectFill = (total: bigint, ratio: number): bigint =>
+  (total * BigInt(ratio)) / BigInt(CROSS_J_MAX_FILL_RATIO);
+
+/** The one place where a fill ratio becomes money. ClauseEvaluator.applyPull rounds the same way. */
 export function getCrossJurisdictionCommittedFillAmounts(route: CrossJurisdictionSwapRoute): {
   sourceTotal: bigint;
   targetTotal: bigint;
@@ -208,58 +139,15 @@ export function getCrossJurisdictionCommittedFillAmounts(route: CrossJurisdictio
 } {
   const sourceTotal = BigInt(route.source.amount);
   const targetTotal = BigInt(route.target.amount);
-  const exactFillRatio = readCrossJurisdictionExactFillRatio(route, route.orderId);
-  const explicitAmounts = [
-    route.filledSourceAmount,
-    route.filledTargetAmount,
-    route.sourceClaimed,
-    route.targetClaimed,
-  ].filter((amount): amount is bigint => amount !== undefined);
-  if (!exactFillRatio && explicitAmounts.some(amount => amount !== 0n)) {
-    throw haltRuntimeFailure("CROSS_J_EXACT_FILL_RATIO_REQUIRED", `CROSS_J_EXACT_FILL_RATIO_REQUIRED:${route.orderId}`);
-  }
-  const exactSourceAmount = exactFillRatio
-    ? scaleByExactRatio(sourceTotal, exactFillRatio.numerator, exactFillRatio.denominator)
-    : 0n;
-  const exactTargetAmount = exactFillRatio
-    ? scaleByExactRatio(targetTotal, exactFillRatio.numerator, exactFillRatio.denominator)
-    : 0n;
   const fillRatio = getCrossJurisdictionCommittedProofRatio(route);
-  for (const [label, actual, expected] of [
-    ['filledSourceAmount', route.filledSourceAmount, exactSourceAmount],
-    ['filledTargetAmount', route.filledTargetAmount, exactTargetAmount],
-    ['sourceClaimed', route.sourceClaimed, exactSourceAmount],
-    ['targetClaimed', route.targetClaimed, exactTargetAmount],
-  ] as const) {
-    if (actual !== undefined && actual !== expected) {
-      throw haltRuntimeFailure("CROSS_J_COMMITTED_AMOUNT_MISMATCH", `CROSS_J_COMMITTED_AMOUNT_MISMATCH:${route.orderId}:${label}:${actual}:${expected}`);
-    }
-  }
   return {
     sourceTotal,
     targetTotal,
-    filledSourceAmount: exactSourceAmount,
-    filledTargetAmount: exactTargetAmount,
+    filledSourceAmount: projectFill(sourceTotal, fillRatio),
+    filledTargetAmount: projectFill(targetTotal, fillRatio),
     fillRatio,
   };
 }
-
-/** Terminal test for Hub-internal fill progress, shared by book owner and source Hub. */
-export const isCrossJurisdictionFillTerminal = (
-  route: CrossJurisdictionSwapRoute,
-  input: {
-    nextRatio: number;
-    cancelRemainder?: boolean | undefined;
-  },
-): boolean => {
-  const committed = getCrossJurisdictionCommittedFillAmounts(route);
-  return (
-    input.nextRatio >= CROSS_J_MAX_FILL_RATIO ||
-    committed.filledSourceAmount >= BigInt(route.source.amount) ||
-    committed.filledTargetAmount >= BigInt(route.target.amount) ||
-    Boolean(input.cancelRemainder)
-  );
-};
 
 const normalizeOptionalAddress = (value: unknown): string | undefined => {
   if (value === undefined) return undefined;
@@ -326,149 +214,39 @@ function withCrossJurisdictionPolicyDefaults(
     ...route,
     sourceDisputeConfig,
     targetDisputeConfig,
-    riskMode: route.riskMode || 'fully_collateralized',
     domain: normalizeCrossJurisdictionRouteDomain(route),
     timePolicy: normalizeCrossJurisdictionTimePolicy(route),
   };
 }
 
-function assertCrossJurisdictionRiskPolicy(route: CrossJurisdictionSwapRoute): void {
-  const riskMode = route.riskMode || 'fully_collateralized';
-  if (riskMode !== 'fully_collateralized') {
-    throw haltRuntimeFailure("CROSS_J_RISK_MODE_UNSUPPORTED", `CROSS_J_RISK_MODE_UNSUPPORTED:${route.orderId}:${riskMode}`);
-  }
-}
-
-export function validateCrossJurisdictionFillProgress(
+/** Name the broken rule, or return null when the step may be applied. */
+export function crossJurisdictionFillProgressError(
   route: CrossJurisdictionSwapRoute,
   input: CrossJurisdictionFillProgressInput,
-): { ok: true; value: CrossJurisdictionFillProgress } | { ok: false; error: string } {
-  const previousSeq = Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
-  const nextSeq = input.fillSeq === undefined ? previousSeq + 1 : Math.floor(Number(input.fillSeq));
-  if (!Number.isInteger(nextSeq) || nextSeq !== previousSeq + 1) {
-    return { ok: false, error: `bad seq ${input.fillSeq}, expected ${previousSeq + 1}` };
+): string | null {
+  const expectedSeq = (route.fillSeq ?? 0) + 1;
+  if (input.fillSeq !== expectedSeq) return `bad seq ${input.fillSeq}, expected ${expectedSeq}`;
+  if (!isFillRatio(input.cumulativeFillRatio)) return `ratio out of range ${input.cumulativeFillRatio}`;
+  const previous = getCrossJurisdictionCommittedFillAmounts(route);
+  if (previous.sourceTotal <= 0n || previous.targetTotal <= 0n) return 'invalid route amount';
+  if (input.cumulativeFillRatio === previous.fillRatio) {
+    // A fill smaller than one ratio step still spends money: it advances the
+    // execution amounts alone. Refusing it would stop the hub on an honest trade.
+    const executionAdvanced =
+      input.cumulativeExecutionSourceAmount > (route.executionSourceAmount ?? 0n) &&
+      input.cumulativeExecutionTargetAmount > (route.executionTargetAmount ?? 0n) &&
+      input.cumulativeExecutionSourceAmount <= previous.sourceTotal &&
+      input.cumulativeExecutionTargetAmount <= previous.targetTotal;
+    if (executionAdvanced) return null;
   }
-
-  let exactFillRatio: CrossJurisdictionExactFillRatio | undefined;
-  try {
-    exactFillRatio = readCrossJurisdictionExactFillRatio(input, route.orderId);
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  if (input.cumulativeFillRatio <= previous.fillRatio) {
+    return `non-monotonic ratio ${input.cumulativeFillRatio} <= ${previous.fillRatio}`;
   }
-  if (!exactFillRatio) {
-    return { ok: false, error: `CROSS_J_EXACT_FILL_RATIO_REQUIRED:${route.orderId}` };
-  }
-  const previousExact = readCrossJurisdictionExactFillRatio(route, route.orderId);
-  const previousRatio = getCrossJurisdictionCommittedProofRatio(route);
-  const nextRatio = getCrossJurisdictionCommittedProofRatio({
-    orderId: route.orderId,
-    cumulativeFillRatio: input.cumulativeFillRatio,
-    fillNumerator: input.fillNumerator,
-    fillDenominator: input.fillDenominator,
-  });
-  const executionAdvanced =
-    input.cumulativeExecutionSourceAmount !== undefined &&
-    input.cumulativeExecutionTargetAmount !== undefined &&
-    input.cumulativeExecutionSourceAmount > (route.executionSourceAmount ?? 0n) &&
-    input.cumulativeExecutionTargetAmount > (route.executionTargetAmount ?? 0n) &&
-    input.cumulativeExecutionSourceAmount <= BigInt(route.source.amount) &&
-    input.cumulativeExecutionTargetAmount <= BigInt(route.target.amount);
-  const subStepAdvance =
-    nextRatio === previousRatio &&
-    executionAdvanced &&
-    (previousExact
-      ? exactFillRatio.numerator * previousExact.denominator === previousExact.numerator * exactFillRatio.denominator
-      : nextRatio === 0);
-  if (nextRatio <= previousRatio && !subStepAdvance) {
-    return { ok: false, error: `non-monotonic ratio ${nextRatio} <= ${previousRatio}` };
-  }
-
-  const sourceTotal = BigInt(route.source.amount);
-  const targetTotal = BigInt(route.target.amount);
-  if (sourceTotal <= 0n || targetTotal <= 0n) {
-    return { ok: false, error: 'invalid route amount' };
-  }
-
-  const committedFill = getCrossJurisdictionCommittedFillAmounts(route);
-  const previousSourceAmount = committedFill.filledSourceAmount;
-  const previousTargetAmount = committedFill.filledTargetAmount;
-  // Runtime order progress is exact. `cumulativeFillRatio` is the coarse
-  // uint16 projection used by hash-ladder/dispute plumbing; it must not round
-  // economic amounts inside the committed orderbook path.
-  const cumulativeSourceAmount = scaleByExactRatio(sourceTotal, exactFillRatio.numerator, exactFillRatio.denominator);
-  const cumulativeTargetAmount = scaleByExactRatio(targetTotal, exactFillRatio.numerator, exactFillRatio.denominator);
-  const incrementalSourceAmount = cumulativeSourceAmount - previousSourceAmount;
-  const incrementalTargetAmount = cumulativeTargetAmount - previousTargetAmount;
-  if (!subStepAdvance && (incrementalSourceAmount <= 0n || incrementalTargetAmount <= 0n)) {
-    return { ok: false, error: 'no incremental amount' };
-  }
-
-  if (input.cumulativeSourceAmount !== undefined && input.cumulativeSourceAmount !== cumulativeSourceAmount) {
-    return {
-      ok: false,
-      error: `cumulative source mismatch: expected ${cumulativeSourceAmount}, got ${input.cumulativeSourceAmount} ` +
-        `(previous=${previousSourceAmount}, total=${sourceTotal}, ratio=${nextRatio}, ` +
-        `exact=${exactFillRatio ? `${exactFillRatio.numerator}/${exactFillRatio.denominator}` : 'none'})`,
-    };
-  }
-  if (input.cumulativeTargetAmount !== undefined && input.cumulativeTargetAmount !== cumulativeTargetAmount) {
-    return { ok: false, error: `cumulative target mismatch: expected ${cumulativeTargetAmount}, got ${input.cumulativeTargetAmount}` };
-  }
-  if (input.incrementalSourceAmount !== undefined && input.incrementalSourceAmount !== incrementalSourceAmount) {
-    return { ok: false, error: `incremental source mismatch: expected ${incrementalSourceAmount}, got ${input.incrementalSourceAmount}` };
-  }
-  if (input.incrementalTargetAmount !== undefined && input.incrementalTargetAmount !== incrementalTargetAmount) {
-    return { ok: false, error: `incremental target mismatch: expected ${incrementalTargetAmount}, got ${input.incrementalTargetAmount}` };
-  }
-  return {
-    ok: true,
-    value: {
-      fillSeq: nextSeq,
-      previousRatio,
-      nextRatio,
-      fillNumerator: exactFillRatio.numerator,
-      fillDenominator: exactFillRatio.denominator,
-      previousSourceAmount,
-      previousTargetAmount,
-      cumulativeSourceAmount,
-      cumulativeTargetAmount,
-      incrementalSourceAmount,
-      incrementalTargetAmount,
-    },
-  };
-}
-
-function withCrossJurisdictionFillProgress(
-  route: CrossJurisdictionSwapRoute,
-  fill: CrossJurisdictionFillProgress,
-  updatedAt: number,
-): CrossJurisdictionSwapRoute {
-  return {
-    ...route,
-    fillSeq: fill.fillSeq,
-    cumulativeFillRatio: fill.nextRatio,
-    fillNumerator: fill.fillNumerator,
-    fillDenominator: fill.fillDenominator,
-    claimedRatio: fill.nextRatio,
-    filledSourceAmount: fill.cumulativeSourceAmount,
-    filledTargetAmount: fill.cumulativeTargetAmount,
-    sourceClaimed: fill.cumulativeSourceAmount,
-    targetClaimed: fill.cumulativeTargetAmount,
-    status: fill.nextRatio >= CROSS_J_MAX_FILL_RATIO ? 'clear_requested' : 'partially_filled',
-    updatedAt,
-  };
-}
-
-function requireCrossJurisdictionFillProgress(
-  route: CrossJurisdictionSwapRoute,
-  input: CrossJurisdictionFillProgressInput,
-  errorPrefix: string,
-): CrossJurisdictionFillProgress {
-  const validatedFill = validateCrossJurisdictionFillProgress(route, input);
-  if (!validatedFill.ok) {
-    throw haltRuntimeFailure(errorPrefix, `${errorPrefix}: route=${route.orderId} ${validatedFill.error}`);
-  }
-  return validatedFill.value;
+  if (
+    projectFill(previous.sourceTotal, input.cumulativeFillRatio) <= previous.filledSourceAmount ||
+    projectFill(previous.targetTotal, input.cumulativeFillRatio) <= previous.filledTargetAmount
+  ) return 'no incremental amount';
+  return null;
 }
 
 export function applyCrossJurisdictionFillProgress(
@@ -477,11 +255,15 @@ export function applyCrossJurisdictionFillProgress(
   updatedAt: number,
   errorPrefix: string,
 ): CrossJurisdictionSwapRoute {
-  return withCrossJurisdictionFillProgress(
-    route,
-    requireCrossJurisdictionFillProgress(route, input, errorPrefix),
+  const error = crossJurisdictionFillProgressError(route, input);
+  if (error) throw haltRuntimeFailure(errorPrefix, `${errorPrefix}: route=${route.orderId} ${error}`);
+  return {
+    ...route,
+    fillSeq: input.fillSeq,
+    cumulativeFillRatio: input.cumulativeFillRatio,
+    status: input.cumulativeFillRatio >= CROSS_J_MAX_FILL_RATIO ? 'clear_requested' : 'partially_filled',
     updatedAt,
-  );
+  };
 }
 
 const normalizeJurisdiction = (value: string): string => String(value || '').trim().toLowerCase();
@@ -509,7 +291,6 @@ const ROUTE_HASH_ABI_TYPES = [
   'bool',
   'int256',
   'uint256',
-  'string',
   'string',
   'string',
   'string',
@@ -622,18 +403,7 @@ export function withCrossJurisdictionCloseProofProgress(
   proof: CrossJurisdictionCloseProof,
   updatedAt: number,
 ): CrossJurisdictionSwapRoute {
-  return {
-    ...route,
-    cumulativeFillRatio: proof.fillRatio,
-    fillNumerator: BigInt(proof.fillRatio),
-    fillDenominator: BigInt(CROSS_J_MAX_FILL_RATIO),
-    claimedRatio: proof.fillRatio,
-    filledSourceAmount: proof.cumulativeSourceAmount,
-    filledTargetAmount: proof.cumulativeTargetAmount,
-    sourceClaimed: proof.cumulativeSourceAmount,
-    targetClaimed: proof.cumulativeTargetAmount,
-    updatedAt,
-  };
+  return { ...route, cumulativeFillRatio: proof.fillRatio, updatedAt };
 }
 
 export function buildCrossJurisdictionCloseProof(
@@ -742,22 +512,13 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const priceTicks = optionalBigInt(route.priceTicks);
   const fillSeq = optionalNumber(route.fillSeq);
   const cumulativeFillRatio = optionalNumber(route.cumulativeFillRatio);
-  const fillNumerator = optionalBigInt(route.fillNumerator);
-  const fillDenominator = optionalBigInt(route.fillDenominator);
-  const filledSourceAmount = optionalBigInt(route.filledSourceAmount);
-  const filledTargetAmount = optionalBigInt(route.filledTargetAmount);
   const executionSourceAmount = optionalBigInt(route.executionSourceAmount);
   const executionTargetAmount = optionalBigInt(route.executionTargetAmount);
-  const pendingClearRequestedAt = optionalNumber(route.pendingClearRequestedAt);
   const domain = cloneCrossJurisdictionRouteDomain(route.domain);
   const timePolicy = cloneCrossJurisdictionTimePolicy(route.timePolicy);
-  const claimedRatio = optionalNumber(route.claimedRatio);
   const sourceRegistryFillRatio = optionalNumber(route.sourceRegistryFillRatio);
   const targetRegistryFillRatio = optionalNumber(route.targetRegistryFillRatio);
-  const sourceClaimed = optionalBigInt(route.sourceClaimed);
-  const targetClaimed = optionalBigInt(route.targetClaimed);
   const expiresAt = optionalNumber(route.expiresAt);
-  const settledAt = optionalNumber(route.settledAt);
 
   if (routeHash) clone.routeHash = routeHash;
   if (bookOwnerEntityId) clone.bookOwnerEntityId = bookOwnerEntityId;
@@ -774,18 +535,10 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (priceTicks !== undefined) clone.priceTicks = priceTicks;
   if (fillSeq !== undefined) clone.fillSeq = fillSeq;
   if (cumulativeFillRatio !== undefined) clone.cumulativeFillRatio = cumulativeFillRatio;
-  if (fillNumerator !== undefined) clone.fillNumerator = fillNumerator;
-  if (fillDenominator !== undefined) clone.fillDenominator = fillDenominator;
-  if (filledSourceAmount !== undefined) clone.filledSourceAmount = filledSourceAmount;
-  if (filledTargetAmount !== undefined) clone.filledTargetAmount = filledTargetAmount;
   if (executionSourceAmount !== undefined) clone.executionSourceAmount = executionSourceAmount;
   if (executionTargetAmount !== undefined) clone.executionTargetAmount = executionTargetAmount;
-  if (pendingClearRequestedAt !== undefined) clone.pendingClearRequestedAt = pendingClearRequestedAt;
   if (domain) clone.domain = domain;
   if (timePolicy) clone.timePolicy = timePolicy;
-  if (route.clearingPolicy) clone.clearingPolicy = route.clearingPolicy;
-  if (route.riskMode) clone.riskMode = route.riskMode;
-  if (claimedRatio !== undefined) clone.claimedRatio = claimedRatio;
   if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
   if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
   if (route.sourceRegistryRecord) {
@@ -814,12 +567,7 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
       reveals: [...route.pendingTargetRegistryReveal.reveals] as [string, string, string, string],
     };
   }
-  if (sourceClaimed !== undefined) clone.sourceClaimed = sourceClaimed;
-  if (targetClaimed !== undefined) clone.targetClaimed = targetClaimed;
   if (expiresAt !== undefined) clone.expiresAt = expiresAt;
-  if (settledAt !== undefined) clone.settledAt = settledAt;
-  if (route.error) clone.error = route.error;
-  if (route.memo) clone.memo = route.memo;
   return clone;
 }
 
@@ -902,7 +650,6 @@ export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRou
       policyRoute.priceTicks !== undefined,
       BigInt(policyRoute.priceTicks ?? 0n),
       BigInt(Math.floor(Number(policyRoute.expiresAt ?? 0))),
-      String(policyRoute.riskMode || ''),
       domain.protocol,
       domain.hashSchema,
       domain.sourceStackId,
@@ -926,7 +673,7 @@ export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRou
   ));
 }
 
-/** Non-throwing 42-field opening route-hash check for replay admission. */
+/** Non-throwing opening route-hash check for replay admission. */
 export function verifyCrossJurisdictionRouteHashMatches(
   route: CrossJurisdictionSwapRoute | undefined,
   expectedRouteHash: string,
@@ -954,7 +701,6 @@ function withCrossJurisdictionVenueDefaults(route: CrossJurisdictionSwapRoute): 
 
 export function withCanonicalCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   const withDefaults = withCrossJurisdictionPolicyDefaults(withCrossJurisdictionVenueDefaults(route));
-  assertCrossJurisdictionRiskPolicy(withDefaults);
   assertCrossJDeadlines(withDefaults);
   const routeHash = deriveCrossJurisdictionRouteHash(withDefaults);
   if (withDefaults.routeHash && String(withDefaults.routeHash).toLowerCase() !== routeHash.toLowerCase()) {

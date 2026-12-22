@@ -102,15 +102,8 @@ export const filledRoute = (): CrossJurisdictionSwapRoute => ({
   status: 'partially_filled',
   fillSeq: 1,
   cumulativeFillRatio: 32_768,
-  claimedRatio: 32_768,
-  fillNumerator: 1n,
-  fillDenominator: 2n,
-  filledSourceAmount: 500n,
-  filledTargetAmount: 450n,
   executionSourceAmount: 500n,
   executionTargetAmount: 450n,
-  sourceClaimed: 500n,
-  targetClaimed: 450n,
 });
 
 export const state = (owner: string, signer: string, peer: string, route?: CrossJurisdictionSwapRoute): EntityState => {

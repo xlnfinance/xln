@@ -4,7 +4,7 @@ import { getEntityLeaderState } from '../../consensus/leader';
 import { findAccountKey, normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -15,7 +15,6 @@ import {
   getCrossJurisdictionCommittedProofRatio,
   getCrossJurisdictionCommittedFillAmounts,
   hashCrossJurisdictionCloseBinary,
-  isCrossJurisdictionFillTerminal,
   isCrossJurisdictionRouteExpired,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
@@ -160,7 +159,6 @@ export const transitionTargetLegTerminal = (
       ? 'expired'
       : 'cancelled';
   transitionCrossJurisdictionRouteStatus(route, terminal, updatedAt);
-  if (terminal === 'settled') route.settledAt = updatedAt;
   return terminal;
 };
 
@@ -426,31 +424,23 @@ const applyCommittedFillProgress = (
   route: CrossJurisdictionSwapRoute,
   fill: CrossJurisdictionFillProgressData,
   ratio: number,
-): void => {
+): CrossJurisdictionSwapStatus => {
   const currentRatio = committedCrossJurisdictionRatio(route);
   if (fill.cancelRemainder && ratio <= currentRatio) {
     transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
-    route.clearingPolicy = 'cancel_and_clear';
-    return;
+    return route.status;
   }
-  const preserveExact = ratio === currentRatio && route.fillNumerator !== undefined && route.fillDenominator !== undefined;
   const nextRoute = applyCrossJurisdictionFillProgress(route, {
     fillSeq: fill.fillSeq,
     cumulativeFillRatio: ratio,
-    fillNumerator: preserveExact ? route.fillNumerator : BigInt(ratio),
-    fillDenominator: preserveExact ? route.fillDenominator : BigInt(CROSS_J_MAX_FILL_RATIO),
     cumulativeExecutionSourceAmount: fill.cumulativeExecutionSourceAmount,
     cumulativeExecutionTargetAmount: fill.cumulativeExecutionTargetAmount,
   }, state.timestamp, 'CROSS_J_FILL_PROGRESS_INVALID');
   applyCrossJurisdictionExecutionProgress(nextRoute, fill, route);
   transitionCrossJurisdictionRouteStatus(route, nextRoute.status, state.timestamp);
   Object.assign(route, nextRoute);
-  if (isCrossJurisdictionFillTerminal(route, { nextRatio: ratio, cancelRemainder: fill.cancelRemainder })) {
-    transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
-    route.clearingPolicy = fill.cancelRemainder || ratio < CROSS_J_MAX_FILL_RATIO
-      ? 'cancel_and_clear'
-      : 'full_fill';
-  }
+  if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
+  return route.status;
 };
 
 const requestClearFromSourceHub = (
@@ -534,19 +524,19 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   if (!isCancel && incomingSeq <= currentSeq) return false;
 
   const previousStatus = route.status;
-  applyCommittedFillProgress(newState, route, fill, ratio);
+  const status = applyCommittedFillProgress(newState, route, fill, ratio);
   route.updatedAt = newState.timestamp;
   crossJFollowupLog.debug('fill.applied', {
     entity: shortId(newState.entityId),
     offer: shortOrder(fill.orderId, 12),
     previousStatus,
-    status: route.status,
+    status,
     ratio,
     fillSeq: route.fillSeq,
     cancel: fill.cancelRemainder,
   });
 
-  if (!isCrossJurisdictionFillTerminal(route, { nextRatio: ratio, cancelRemainder: fill.cancelRemainder })) return true;
+  if (status !== 'clear_requested') return true;
   // The book owner already removed its row for a terminal progress; only a
   // local book still needs the removal and the admission close here.
   if (resolveLocalBookOwner(newState, route).isCurrent) {

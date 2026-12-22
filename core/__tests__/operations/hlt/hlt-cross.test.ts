@@ -83,7 +83,6 @@ const route = (orderId: string, sourceHub: string, targetHub: string) =>
     sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
     targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
     priceTicks: 25_000_000n,
-    riskMode: 'fully_collateralized',
     status: 'resting',
     createdAt: 1_000,
     updatedAt: 1_000,

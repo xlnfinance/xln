@@ -146,10 +146,6 @@ const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
 describe('cross-jurisdiction hashledger swap', () => {
   const applyExactTestFill = (route: CrossJurisdictionSwapRoute, ratio: number): void => {
     route.cumulativeFillRatio = ratio;
-    route.fillNumerator = BigInt(ratio);
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * BigInt(ratio)) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * BigInt(ratio)) / 65_535n;
   };
 
   /**
@@ -250,10 +246,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
     const fillRatio = 0x1234;
     route.cumulativeFillRatio = fillRatio;
-    route.fillNumerator = BigInt(fillRatio);
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * BigInt(fillRatio)) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * BigInt(fillRatio)) / 65_535n;
     sourceState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
     targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
     alternateTargetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
@@ -596,12 +588,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
       executionSourceAmount: 500n,
       executionTargetAmount: 450n,
     };
@@ -615,7 +601,7 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     expect(duplicate.accountTxs ?? []).toHaveLength(0);
     expect(duplicate.newState.crossJurisdictionSwaps?.get(route.orderId)?.fillSeq).toBe(1);
-    expect(duplicate.newState.crossJurisdictionSwaps?.get(route.orderId)?.filledSourceAmount).toBe(500n);
+    expect(duplicate.newState.crossJurisdictionSwaps?.get(route.orderId)?.cumulativeFillRatio).toBe(32_768);
 
     await expect(
       applyEntityTx(env, state, {
@@ -729,10 +715,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(updatedRoute?.fillSeq).toBe(1);
     expect(updatedRoute?.executionSourceAmount).toBe(sourceTotal / 4n);
     expect(updatedRoute?.executionTargetAmount).toBe(targetTotal / 4n);
-    expect(updatedRoute?.filledSourceAmount).toBe((sourceTotal * 16_384n) / 65_535n);
-    expect(updatedRoute?.filledTargetAmount).toBe((targetTotal * 16_384n) / 65_535n);
-    expect(updatedRoute?.fillNumerator).toBe(16_384n);
-    expect(updatedRoute?.fillDenominator).toBe(65_535n);
   });
 
   test('submitCrossJurisdictionSwap rejects missing target receiving account', async () => {
@@ -1399,7 +1381,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     // (shared ladderHash would make target salvage return already-queued).
     const sourceRoute = committedSource.crossJurisdictionSwaps?.get(route.orderId);
     expect(sourceRoute?.sourceRegistryFillRatio).toBeUndefined();
-    expect(sourceRoute?.claimedRatio).toBeUndefined();
     expect(sourceRoute?.sourceRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
     // The source mirror is not touched by a port at all.
     expect(sourceRoute?.status).toBe('target_prepared');

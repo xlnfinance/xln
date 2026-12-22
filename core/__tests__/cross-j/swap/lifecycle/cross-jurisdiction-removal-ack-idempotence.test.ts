@@ -93,7 +93,6 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   const clearingRoute: CrossJurisdictionSwapRoute = {
     ...route,
     status: 'clearing',
-    clearingPolicy: 'cancel_and_clear',
   };
   sourceState.crossJurisdictionSwaps?.set(route.orderId, clearingRoute);
   mergeCrossJurisdictionBookAdmission(sourceState, clearingRoute, NOW).status = 'resolving';
@@ -193,13 +192,6 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
     status: 'partially_filled',
     fillSeq: 1,
     cumulativeFillRatio: ratio,
-    claimedRatio: ratio,
-    fillNumerator: BigInt(ratio),
-    fillDenominator: 65_535n,
-    filledSourceAmount: (1_000n * BigInt(ratio)) / 65_535n,
-    filledTargetAmount: (900n * BigInt(ratio)) / 65_535n,
-    sourceClaimed: (1_000n * BigInt(ratio)) / 65_535n,
-    targetClaimed: (900n * BigInt(ratio)) / 65_535n,
   };
 
   // The remote book already filled seq 1; its notice has not reached the source Hub yet.
@@ -241,6 +233,5 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   expect(mirror?.status).toBe('clear_requested');
   expect(mirror?.fillSeq).toBe(1);
   expect(mirror?.cumulativeFillRatio).toBe(ratio);
-  expect(mirror?.clearingPolicy).toBe('cancel_and_clear');
   expect(acked.outputs.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toEqual(['requestCrossJurisdictionClear']);
 });

@@ -18,13 +18,10 @@ const OPTIONAL = [
   'routeHash', 'bookOwnerEntityId', 'venueId', 'sourceSignerId', 'sourceHubSignerId',
   'targetHubSignerId', 'targetSignerId', 'bookHubSignerId', 'sourcePull', 'targetPull',
   'sourceCloseProof', 'targetCloseProof', 'priceTicks', 'fillSeq', 'cumulativeFillRatio',
-  'fillNumerator', 'fillDenominator', 'filledSourceAmount', 'filledTargetAmount',
-  'executionSourceAmount', 'executionTargetAmount',
-  'pendingClearRequestedAt', 'domain',
-  'timePolicy', 'clearingPolicy', 'riskMode', 'claimedRatio',
+  'executionSourceAmount', 'executionTargetAmount', 'domain', 'timePolicy',
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceRegistryRecord',
   'targetRegistryRecord', 'pendingSourceRegistryReveal', 'pendingTargetRegistryReveal',
-  'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
+  'expiresAt',
 ] as const;
 
 const identityFields = [
@@ -33,24 +30,20 @@ const identityFields = [
   'bookHubSignerId',
 ] as const;
 const integerFields = [
-  'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio', 'pendingClearRequestedAt',
-  'claimedRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'expiresAt', 'settledAt',
+  'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'expiresAt',
 ] as const;
 const bigintFields = [
-  'priceTicks', 'fillNumerator', 'fillDenominator', 'filledSourceAmount',
-  'filledTargetAmount', 'sourceClaimed', 'targetClaimed',
-  'executionSourceAmount', 'executionTargetAmount',
+  'priceTicks', 'executionSourceAmount', 'executionTargetAmount',
 ] as const;
 
 // An intent states opening terms only. The route hash does not cover these
 // fields, and a stored claim of progress stopped the hub at its expiry sweep.
 const PROGRESS = [
-  'fillSeq', 'cumulativeFillRatio', 'fillNumerator', 'fillDenominator',
-  'filledSourceAmount', 'filledTargetAmount', 'executionSourceAmount', 'executionTargetAmount',
-  'claimedRatio', 'sourceClaimed', 'targetClaimed', 'sourceCloseProof', 'targetCloseProof',
-  'pendingClearRequestedAt', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
+  'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
+  'sourceCloseProof', 'targetCloseProof', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
   'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
-  'pendingTargetRegistryReveal', 'settledAt',
+  'pendingTargetRegistryReveal',
 ] as const;
 
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
@@ -172,8 +165,8 @@ export function assertCrossJurisdictionSwapRoute(
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
   for (const field of identityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
-  for (const field of ['error', 'memo']) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
   for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
+  if (Number(route['cumulativeFillRatio'] ?? 0) > 0xffff) throw new Error(`${code}_cumulativeFillRatio`);
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
   validateLeg(route['source'], `${code}_SOURCE`);
   validateLeg(route['target'], `${code}_TARGET`);
@@ -195,10 +188,6 @@ export function assertCrossJurisdictionSwapRoute(
     'intent', 'target_prepared', 'resting', 'partially_filled', 'clear_requested',
     'clearing', 'settled', 'cancelled', 'expired',
   ], `${code}_STATUS`);
-  if (route['clearingPolicy'] !== undefined) requireLiteral(route['clearingPolicy'], ['manual', 'full_fill', 'cancel_and_clear'], `${code}_CLEARING`);
-  if (route['riskMode'] !== undefined) requireLiteral(route['riskMode'], [
-    'fully_collateralized', 'partially_collateralized', 'credit_line', 'unsecured_internalized',
-  ], `${code}_RISK`);
   if (route['status'] === 'intent') {
     for (const field of PROGRESS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
   }

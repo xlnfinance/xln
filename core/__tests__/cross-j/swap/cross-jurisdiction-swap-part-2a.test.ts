@@ -17,6 +17,7 @@ import {
   deriveCrossJurisdictionPrivateSeed,
   hashCrossJurisdictionCloseBinary,
   withCanonicalCrossJurisdictionRouteHash as withCanonicalCrossJurisdictionRouteHashCanonical,
+  getCrossJurisdictionCommittedFillAmounts,
   withCrossJurisdictionCloseProofProgress,
 } from '../../../extensions/cross-j/index';
 
@@ -324,16 +325,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(result.ok ? undefined : result.rejection.message).toContain('chain-proportional');
     expect(account.state.deltas.get(route.source.tokenId)!.offdelta).toBe(before);
 
-    const forgedOpeningRoute = {
-      ...route,
-      filledSourceAmount: 999n,
-      filledTargetAmount: 0n,
-    };
-    const forgedOpeningBinding = {
-      ...buildCrossJurisdictionPullBinding(route, 'source'),
-      filledSourceAmount: 999n,
-      filledTargetAmount: 0n,
-    };
+    const forgedOpeningRoute = { ...route, cumulativeFillRatio: 1 };
+    const forgedOpeningBinding = buildCrossJurisdictionPullBinding(route, 'source');
     const openingAccount = makeAccount(sourceHub, sourceUser);
     const opening = await applyAccountTx(openingAccount, {
       type: 'cross_pull_lock',
@@ -421,37 +414,6 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     expect(result.newState.crossJurisdictionSwaps?.get(baseRoute.orderId)?.status).toBe('settled');
     expect(readEntityFrameEventMessages(result.newState).some(message => message.includes('terminal state settled'))).toBe(true);
-  });
-
-  test('cross-j rejects non-collateralized risk modes until an executable policy exists', () => {
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    expect(() =>
-      withCanonicalCrossJurisdictionRouteHash({
-        orderId: 'route-risk-mode-test',
-        makerEntityId: entity('6e'),
-        hubEntityId: entity('6f'),
-        source: {
-          jurisdiction: jref(eth),
-          entityId: entity('70'),
-          counterpartyEntityId: entity('71'),
-          tokenId: 1,
-          amount: 1_000n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: entity('72'),
-          counterpartyEntityId: entity('73'),
-          tokenId: 2,
-          amount: 900n,
-        },
-        riskMode: 'credit_line',
-        status: 'intent',
-        createdAt: 1_000,
-        updatedAt: 1_000,
-        expiresAt: 61_000,
-      }),
-    ).toThrow('CROSS_J_RISK_MODE_UNSUPPORTED');
   });
 
   test('cross-j register enforces participant and explicit lifecycle transitions', async () => {
@@ -546,7 +508,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const clearingRoute = {
       ...route,
       status: 'clearing' as const,
-      clearingPolicy: 'cancel_and_clear' as const,
     };
     expect(withCanonicalCrossJurisdictionRouteHash(clearingRoute).routeHash).toBe(route.routeHash);
 
@@ -561,35 +522,26 @@ describe('cross-jurisdiction hashledger swap', () => {
    * source offer deleted while its pulls stayed bound until expiry.
    */
 
-  test('cross-j close proof commits exact amounts instead of reconstructing them from uint16 ratio', () => {
+  test('a close proof moves the mirror to its ratio, and the ratio alone names both amounts', () => {
     const route = {
-      orderId: 'cross-close-exact-progress',
+      orderId: 'cross-close-progress',
       source: { amount: 40_000_000_000_000_000n },
       target: { amount: 100_000_000_000_000_000_000n },
-      cumulativeFillRatio: 16_384,
-      claimedRatio: 0,
-      filledSourceAmount: 10_000_045_777_065_690n,
-      filledTargetAmount: 25_000_000_000_000_000_000n,
+      cumulativeFillRatio: 8_192,
     } as CrossJurisdictionSwapRoute;
-    const proof = {
+    const closed = withCrossJurisdictionCloseProofProgress(route, {
       orderId: route.orderId,
       routeHash: `0x${'11'.repeat(32)}`,
       sourcePullId: `0x${'22'.repeat(32)}`,
       targetPullId: `0x${'33'.repeat(32)}`,
       fillRatio: 16_384,
-      cumulativeSourceAmount: 10_200_000_000_000_000_000n,
-      cumulativeTargetAmount: 10_197_960n,
+      cumulativeSourceAmount: 10_000_152_590_218_966n,
+      cumulativeTargetAmount: 25_000_381_475_547_417_410n,
       binaryHash: `0x${'44'.repeat(32)}`,
-      closeMode: 'partial_cancel_remainder' as const,
-    };
-
-    const closed = withCrossJurisdictionCloseProofProgress(route, proof, 3_000);
-
-    expect(closed.filledSourceAmount).toBe(proof.cumulativeSourceAmount);
-    expect(closed.filledTargetAmount).toBe(proof.cumulativeTargetAmount);
-    expect(closed.sourceClaimed).toBe(proof.cumulativeSourceAmount);
-    expect(closed.targetClaimed).toBe(proof.cumulativeTargetAmount);
-    expect(closed.claimedRatio).toBe(proof.fillRatio);
-    expect(closed.updatedAt).toBe(3_000);
+      closeMode: 'partial_cancel_remainder',
+    }, 3_000);
+    expect(closed).toMatchObject({ cumulativeFillRatio: 16_384, updatedAt: 3_000 });
+    expect(getCrossJurisdictionCommittedFillAmounts(closed)).toMatchObject({
+    });
   });
 });

@@ -1311,13 +1311,6 @@ describe('audit fail-fast regressions', () => {
     );
     route.fillSeq = 1;
     route.cumulativeFillRatio = 0x1234;
-    route.claimedRatio = 0x1234;
-    route.fillNumerator = 0x1234n;
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * 0x1234n) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * 0x1234n) / 65_535n;
-    route.sourceClaimed = route.filledSourceAmount;
-    route.targetClaimed = route.filledTargetAmount;
     route.status = 'partially_filled';
     sourceState.crossJurisdictionSwaps.set(route.orderId, route);
 

@@ -35,7 +35,6 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     const route: CrossJurisdictionSwapRoute = {
       orderId: 'order-path-indep',
       status: 'resting',
-      clearingPolicy: 'keep_resting',
       expiresAt: 100_000,
       fillSeq: 0,
       fillRatio: 0,

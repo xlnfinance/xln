@@ -1169,7 +1169,7 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
 });
 
-// Adversarial control isolating swap_offer decimals, 42-field routeHash, and two-way pull binding (re-signed with real Hub key).
+// Adversarial control isolating swap_offer decimals, routeHash, and two-way pull binding (re-signed with real Hub key).
 test.each(['giveAmount', 'giveTokenDecimals', 'wantTokenDecimals', 'nestedDisputeConfig', 'nestedSourcePullDeadline'] as const)(
   'a replayed ancestor opening pair with a mutated swap_offer %s still raises a structural mismatch incident',
   async field => {

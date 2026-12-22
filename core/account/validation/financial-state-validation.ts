@@ -87,12 +87,6 @@ const validatePullBinding = (value: unknown, context: string): void => {
   validateString(binding['orderId'], `${context}.orderId`);
   requireHash(binding['routeHash'], `${context}.routeHash`);
   if (binding['leg'] !== 'source' && binding['leg'] !== 'target') corrupt(context, 'leg is invalid');
-  for (const name of ['cumulativeFillRatio', 'fillSeq', 'claimedRatio']) {
-    if (binding[name] !== undefined) requireBoundaryInteger(binding[name], `${context}.${name}`);
-  }
-  for (const name of ['fillNumerator', 'fillDenominator', 'filledSourceAmount', 'filledTargetAmount', 'sourceClaimed', 'targetClaimed']) {
-    if (binding[name] !== undefined) requireAmount(binding[name], `${context}.${name}`, true);
-  }
 };
 
 const PULL_OPTIONAL = new Set(['claimedRatio', 'claimedAmount']);

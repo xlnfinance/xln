@@ -32,16 +32,20 @@ const route = (): CrossJurisdictionSwapRoute => ({
 
 const SOURCE = 'stack:999:0x9999999999999999999999999999999999999999';
 const TARGET = 'stack:888:0x8888888888888888888888888888888888888888';
-const HASH = '0x791d0fcfccc414f5d5d28d129fb1a0573243e72cfb5ca69829f92b4c3c081069';
+const HASH = '0xf3dab781879e165b10e713922037603a08a085e09a1f06872b11c25e3628a947';
 
-test('market requires exact progress for each nonzero claim', () => {
+test('one ratio names the whole fill and an impossible ratio stops the engine', () => {
   const resting = { ...route(), status: 'resting' as const };
-  for (const name of ['claimedRatio', 'cumulativeFillRatio', 'filledSourceAmount', 'filledTargetAmount', 'sourceClaimed', 'targetClaimed']) {
-    const ratio = name.endsWith('Ratio');
-    expect(getCrossJurisdictionRouteRemainingAmounts({ ...resting, [name]: ratio ? 0 : 0n }).fillRatio).toBe(0);
-    expect(() => getCrossJurisdictionRouteRemainingAmounts({ ...resting, [name]: ratio ? 1 : 1n }))
-      .toThrow('CROSS_J_EXACT_FILL_RATIO_REQUIRED');
+  const total = resting.source.amount;
+  for (const [ratio, filled] of [[undefined, 0n], [0, 0n], [1, total / 65_535n], [65_535, total]] as const) {
+    expect(getCrossJurisdictionRouteRemainingAmounts({ ...resting, ...(ratio === undefined ? {} : { cumulativeFillRatio: ratio }) }))
+      .toMatchObject({ fillRatio: ratio ?? 0, filledSourceAmount: filled, sourceRemaining: total - filled });
   }
+  for (const cumulativeFillRatio of [-1, 1.5, 65_536]) {
+    expect(() => getCrossJurisdictionRouteRemainingAmounts({ ...resting, cumulativeFillRatio })).toThrow('CROSS_J_FILL_RATIO_INVALID');
+  }
+  expect(() => assertCrossJurisdictionSwapRoute({ ...complete(), status: 'settled', cumulativeFillRatio: 65_536 }, 'TEST_ROUTE'))
+    .toThrow('TEST_ROUTE_cumulativeFillRatio');
 });
 
 test('committed cross-j routes retain exact execution amounts at the boundary', () => {
@@ -58,7 +62,7 @@ test('committed cross-j routes retain exact execution amounts at the boundary', 
 
 test('cross-j domain overrides preserve the TS/Rust signed route hash', () => {
   const baseline = withCanonicalCrossJurisdictionRouteHash(route());
-  expect(baseline.routeHash).toBe('0x64af903419431eedc0dcba34221c1f60cdb004beba15f258c50f4c9a96eb7538');
+  expect(baseline.routeHash).toBe('0x5a5fca210f865d4a61b46cd11a8145a248a4714321361bdccbb85909ffe1cfc9');
   const domain = {
     protocol: 'xln-cross-j' as const, hashSchema: 'route-domain' as const,
     sourceStackId: SOURCE, targetStackId: TARGET,
@@ -165,14 +169,11 @@ test('route identities are visible ASCII, so both engines trim and fold them ali
   }
 });
 
-test('a route has one expiry and keeps its memo as written', () => {
+test('a route has one expiry', () => {
   for (const runtimeExpiresAtMs of [0, 60_999, 61_001]) {
     expect(() => assertCrossJurisdictionSwapRoute(
       { ...complete(), timePolicy: { ...timePolicy, runtimeExpiresAtMs } }, 'TEST_ROUTE',
     )).toThrow('TEST_ROUTE_TIME_EXPIRES');
-  }
-  for (const memo of [' rent', ' ']) {
-    expect(cloneCrossJurisdictionRoute({ ...complete(), memo, error: memo })).toMatchObject({ memo, error: memo });
   }
 });
 
@@ -186,12 +187,10 @@ const record = { fillRatio: 1, revealedAt: 1 };
 test('an intent states opening terms only', () => {
   // The route hash covers none of these, and a stored one stopped the hub at its expiry sweep.
   const progress = {
-    fillSeq: 0, cumulativeFillRatio: 1, fillNumerator: 1n, fillDenominator: 1n, filledSourceAmount: 1n,
-    filledTargetAmount: 1n, executionSourceAmount: 1n, executionTargetAmount: 1n, claimedRatio: 1,
-    sourceClaimed: 1n, targetClaimed: 1n, sourceCloseProof: closeProof, targetCloseProof: closeProof,
-    pendingClearRequestedAt: 1, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
+    fillSeq: 0, cumulativeFillRatio: 1, executionSourceAmount: 1n, executionTargetAmount: 1n,
+    sourceCloseProof: closeProof, targetCloseProof: closeProof, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
     sourceRegistryRecord: record, targetRegistryRecord: record, pendingSourceRegistryReveal: reveal,
-    pendingTargetRegistryReveal: reveal, settledAt: 1,
+    pendingTargetRegistryReveal: reveal,
   };
   for (const [field, value] of Object.entries(progress)) {
     const supplied = { ...complete(), [field]: value };

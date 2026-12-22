@@ -1001,7 +1001,6 @@ test('market maker advances only the cross quote slot that committed a close', (
     ...closed.crossJurisdiction!,
     status: 'settled',
     updatedAt: env.state.timestamp + 7,
-    settledAt: env.state.timestamp + 7,
   }]]));
 
   const replenished = build();
@@ -1040,7 +1039,6 @@ test('market maker does not reuse a terminal cross route after bounded close his
     ...terminal.crossJurisdiction!,
     status: 'settled',
     updatedAt: env.state.timestamp + 7,
-    settledAt: env.state.timestamp + 7,
   }]]));
 
   const replenished = build();

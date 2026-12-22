@@ -3,32 +3,13 @@
 
 use std::collections::BTreeSet;
 
-use num_bigint::Sign;
 use xln_rscore_batch::ResidentConsensusEngine;
 use xln_rscore_engine::cross_j_route::source_claim_at_ms;
 use xln_rscore_protocol::CanonicalValue;
 
 use crate::consensus::compare_utf16;
 use crate::resident::account_id;
-use crate::{EntityKernelError, EntityStateSlice, EntityTxKind, ResidentEntityError};
-
-/// No Account visit for a provably empty fill. Defer inconsistent evidence to
-/// the live-pull check, since TS never reads fill data for a closed pull.
-fn may_have_fill(route: &CanonicalValue) -> bool {
-    if ["cumulativeFillRatio", "claimedRatio"]
-        .iter()
-        .any(|field| route.u64_field(field).is_some_and(|ratio| ratio > 0))
-    {
-        return true;
-    }
-    match (route.field("fillNumerator"), route.field("fillDenominator")) {
-        (None, None) => false,
-        (Some(CanonicalValue::BigInt(n)), Some(CanonicalValue::BigInt(d))) => {
-            n.sign() != Sign::NoSign || d.sign() != Sign::Plus
-        }
-        _ => true,
-    }
-}
+use crate::{EntityKernelError, EntityStateSlice, ResidentEntityError};
 
 fn invalid(detail: &str) -> EntityKernelError {
     EntityKernelError::SnapshotInvalid {
@@ -36,23 +17,10 @@ fn invalid(detail: &str) -> EntityKernelError {
     }
 }
 
-/// Like TS getCrossJurisdictionCommittedProofRatio, check the exact fraction
-/// and both coarse projections without requiring the settlement amounts.
-fn has_fill(route: &CanonicalValue) -> Result<bool, EntityKernelError> {
-    if !may_have_fill(route) {
-        return Ok(false);
-    }
-    if route.field("fillNumerator").is_none() && route.field("fillDenominator").is_none() {
-        return Err(invalid("CROSS_J_EXACT_FILL_RATIO_REQUIRED"));
-    }
-    let (_, _, ratio) = crate::cross_j::exact_fill(route, EntityTxKind::DisputeStart)?;
-    if route
-        .u64_field("claimedRatio")
-        .is_some_and(|claimed| claimed.min(u64::from(u16::MAX)) != ratio)
-    {
-        return Err(invalid("CROSS_J_COARSE_EXACT_RATIO_MISMATCH:claimedRatio"));
-    }
-    Ok(ratio != 0)
+fn has_fill(route: &CanonicalValue) -> bool {
+    route
+        .u64_field("cumulativeFillRatio")
+        .is_some_and(|ratio| ratio > 0)
 }
 
 fn local_source<'a>(route: &'a CanonicalValue, owner: &str) -> Option<&'a CanonicalValue> {
@@ -81,7 +49,7 @@ pub fn source_claims_due(
         let Some(source) = local_source(route, &state.entity_id) else {
             continue;
         };
-        if !may_have_fill(route) {
+        if !has_fill(route) {
             continue;
         }
         let user = source
@@ -107,7 +75,7 @@ pub fn source_claims_due(
             let Some(route) = binding.text_field("orderId").and_then(|id| routes.get(id)) else {
                 continue;
             };
-            if local_source(route, &state.entity_id).is_none() || !has_fill(route)? {
+            if local_source(route, &state.entity_id).is_none() || !has_fill(route) {
                 continue;
             }
             let deadline = pull
@@ -134,7 +102,7 @@ pub fn source_claims_due(
 mod tests {
     use super::*;
     use crate::EntityCanonicalCollection;
-    use CanonicalValue::{BigInt, Number, Object, String as Text};
+    use CanonicalValue::{Number, Object, String as Text};
     use std::sync::Arc;
     use xln_rscore_batch::{
         AccountEnvelopeUpdate, AccountInputBoardAuthority, AccountSeed, EngineGeneration,
@@ -149,20 +117,6 @@ mod tests {
 
     fn number(n: u64) -> CanonicalValue {
         Number(CanonicalNumber::try_from_u64(n).unwrap())
-    }
-
-    #[test]
-    fn source_claim_requires_exact_fill_and_matching_coarse_progress() {
-        let mut route = vec![("claimedRatio".into(), number(1))];
-        assert!(has_fill(&Object(route.clone())).is_err());
-        route.push(("fillNumerator".into(), BigInt(1.into())));
-        assert!(has_fill(&Object(route.clone())).is_err());
-        route.push(("fillDenominator".into(), BigInt(2.into())));
-        assert!(has_fill(&Object(route.clone())).is_err());
-        route[0].1 = number(32_768);
-        assert!(has_fill(&Object(route.clone())).unwrap());
-        route.push(("cumulativeFillRatio".into(), number(1)));
-        assert!(has_fill(&Object(route)).is_err());
     }
 
     #[test]
@@ -254,8 +208,7 @@ mod tests {
                 Object(vec![
                     ("orderId".into(), Text(id.into())),
                     ("source".into(), source),
-                    ("fillNumerator".into(), BigInt(n.into())),
-                    ("fillDenominator".into(), BigInt(2.into())),
+                    ("cumulativeFillRatio".into(), number(n.into())),
                 ]),
             )
         };

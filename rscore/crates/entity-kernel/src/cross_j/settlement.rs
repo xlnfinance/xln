@@ -164,13 +164,6 @@ pub(crate) fn terminalize_finalized_routes(
             "updatedAt",
             number(state.timestamp, kind, "TIMESTAMP")?,
         )?;
-        if terminal == "settled" {
-            set(
-                &mut route,
-                "settledAt",
-                number(state.timestamp, kind, "TIMESTAMP")?,
-            )?;
-        }
         collection(&mut state.cross_jurisdiction_swaps).insert(id.clone(), route)?;
         events.push(EntityFrameEvent::Status {
             message: if raw_intent {

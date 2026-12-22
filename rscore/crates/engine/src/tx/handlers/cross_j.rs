@@ -387,17 +387,8 @@ fn validate_pull_route(
         "targetCloseProof",
         "fillSeq",
         "cumulativeFillRatio",
-        "fillNumerator",
-        "fillDenominator",
-        "filledSourceAmount",
-        "filledTargetAmount",
         "executionSourceAmount",
         "executionTargetAmount",
-        "pendingClearRequestedAt",
-        "claimedRatio",
-        "sourceClaimed",
-        "targetClaimed",
-        "settledAt",
     ] {
         if get(route, key).is_some() {
             return Err("Cross-j pull opening must be a zero-progress resting route".into());

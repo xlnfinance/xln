@@ -78,13 +78,6 @@ describe('crossPullClose sealed Patricia leaf', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: fillRatio,
-      claimedRatio: fillRatio,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
     };
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, route);
     const reveal = buildCrossJurisdictionPullReveal(route, fillRatio, privateSeed);

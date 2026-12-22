@@ -237,7 +237,7 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
           amount: (entry.level.target.amount * 101n + 99n) / 100n },
         sourceDisputeConfig: { ...entry.sourceAccount.state.disputeConfig },
         targetDisputeConfig: { ...entry.targetAccount.state.disputeConfig },
-        riskMode: 'fully_collateralized', status: 'intent', createdAt: now, updatedAt: now, expiresAt: now + 600_000,
+        status: 'intent', createdAt: now, updatedAt: now, expiresAt: now + 600_000,
       });
       await sendObserved(load, resting.orderId, { runtimeTxs: [], entityInputs:
         [entry.cohort.target, entry.cohort.source].map(identity => ({ entityId: identity.entityId,
@@ -293,7 +293,6 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
         sourceDisputeConfig: { ...targetAccount.state.disputeConfig },
         targetDisputeConfig: { ...sourceAccount.state.disputeConfig },
         ...(level.priceTicks !== undefined ? { priceTicks: level.priceTicks } : {}),
-        riskMode: 'fully_collateralized',
         status: 'intent',
         createdAt: now,
         updatedAt: now,
@@ -419,14 +418,12 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
         };
       }
       const settledRound = await Promise.all(
-        volley.map(({ level, route }) =>
+        volley.map(({ route }) =>
           waitForSettledCrossRoute(
             hub,
             sourceHub.entityId,
             targetHub.entityId,
             route.orderId,
-            level.target.amount,
-            level.source.amount,
           ),
         ),
       );
@@ -451,8 +448,8 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
       completionAuthority: 'committed_cross_route_full_fill',
       marketMakerOrderId: marketMakerRoute.orderId,
       loadOrderId,
-      sourceAmount: settled.filledSourceAmount!.toString(),
-      targetAmount: settled.filledTargetAmount!.toString(),
+      sourceAmount: settled.source.amount.toString(),
+      targetAmount: settled.target.amount.toString(),
       routeStatus: 'settled',
       enqueueAckElapsedMs: observed.enqueueAckElapsedMs,
       commandObservedElapsedMs: observed.commandObservedElapsedMs,

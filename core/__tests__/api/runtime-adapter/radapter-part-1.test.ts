@@ -2809,11 +2809,7 @@ const makeCrossOrderReadFixture = () => {
     status: 'settled',
     createdAt: 100,
     updatedAt: 700,
-    fillNumerator: 1n,
-    fillDenominator: 2n,
     cumulativeFillRatio: 32768,
-    filledSourceAmount: 25_000_000n,
-    filledTargetAmount: 1_000_000_000_000_000_000n,
   };
   replica.state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
   const path = `entity/${entityId}/cross-order/${encodeURIComponent(route.orderId)}`;
@@ -2868,7 +2864,7 @@ test('cross-order does not promote positive fill, stored close proofs, or an unc
     accountTxs: [{ type: 'cross_pull_close', data: { pullId: 'source', binary: '0x', proof } }],
   };
   expect((await read()).status).toBe('clearing');
-  expect(route.filledSourceAmount).toBe(25_000_000n);
+  expect(route.cumulativeFillRatio).toBe(32768);
   expect(account.currentHeight).toBe(1);
 });
 

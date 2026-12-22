@@ -410,7 +410,6 @@ pub fn route_hash(route: &CanonicalValue) -> Result<String, String> {
         Token::Bool(field(route, "priceTicks").is_some()),
         Token::Int(signed_u256(&price_ticks, "PRICE_TICKS")?),
         Token::Uint(U256::from(expires_at)),
-        raw(text(route, "riskMode")),
         raw(text(domain, "protocol")),
         raw(text(domain, "hashSchema")),
         raw(text(domain, "sourceStackId")),
@@ -556,11 +555,6 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
         ]),
     )?;
     let order_id = text(route, "orderId").unwrap_or_default();
-    let risk = text(&canonical, "riskMode").unwrap_or("fully_collateralized");
-    if risk != "fully_collateralized" {
-        return Err(format!("CROSS_J_RISK_MODE_UNSUPPORTED:{order_id}:{risk}"));
-    }
-    set(&mut canonical, "riskMode", string("fully_collateralized"))?;
     validate_deadlines(route)?;
     let expected = route_hash(&canonical)?;
     if let Some(actual) = text(route, "routeHash")

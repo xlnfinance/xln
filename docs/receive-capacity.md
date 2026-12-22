@@ -176,8 +176,7 @@ The basis of the economic model and the value of the +5% margin, griefing protec
 Reference operations: [swap.ts:121](../ui/src/runtime/financial/swap.ts#L121), [Lending.tsx:69](../ui/src/screens/Lending.tsx#L69),
 [move.ts:209](../ui/src/runtime/financial/move.ts#L209), [Home.tsx:435](../ui/src/screens/Home.tsx#L435).
 The direction of collateral sets the allocation: [Depository.sol:774](../jurisdictions/solidity/Depository.sol#L774), [utils.ts:26](../core/account/utils.ts#L26); R→C by itself does not mean readiness to receive.
-The cross-j slider does not change `route.riskMode`: this is a different protocol parameter, where currently only
-`fully_collateralized` is allowed, although Account admission checks total capacity including credit: [cross-j/index.ts:325](../core/extensions/cross-j/index.ts#L325).
+The cross-j slider changes no protocol term: Account admission checks total capacity including credit.
 
 ## interaction and states
 

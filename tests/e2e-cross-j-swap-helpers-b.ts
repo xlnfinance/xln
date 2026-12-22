@@ -470,16 +470,17 @@ export async function readCrossState(
       for (const route of state?.crossJurisdictionSwaps?.values?.() || []) {
         const status = String(route?.status || '');
         const orderId = String(route?.orderId || '');
-        const filledTargetAmount = BigInt(route?.filledTargetAmount ?? route?.targetClaimed ?? 0n);
+        const cumulativeFillRatio = Number(route?.cumulativeFillRatio || 0);
+        const filled = (total: unknown): string => String((BigInt(String(total ?? 0)) * BigInt(cumulativeFillRatio)) / 65_535n);
         if (status === 'settled') settledRoutes += 1;
         if (status === 'settled') claimedRoutes += 1;
         routeSummaries.push({
           orderId,
           status,
           fillSeq: Number(route?.fillSeq || 0),
-          cumulativeFillRatio: Number(route?.cumulativeFillRatio || route?.claimedRatio || 0),
-          filledSourceAmount: String(route?.filledSourceAmount ?? route?.sourceClaimed ?? '0'),
-          filledTargetAmount: String(filledTargetAmount),
+          cumulativeFillRatio,
+          filledSourceAmount: filled(route?.source?.amount),
+          filledTargetAmount: filled(route?.target?.amount),
           sourcePull: Boolean(route?.sourcePull),
           targetPull: Boolean(route?.targetPull),
           sourcePullId: String(route?.sourcePull?.pullId || ''),

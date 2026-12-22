@@ -7,7 +7,7 @@ mod objects;
 mod primitives;
 
 use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
-use primitives::{bigint, get, identity, integer, literal, shape, string};
+use primitives::{bigint, get, identity, integer, literal, shape};
 const REQUIRED: &[&str] = &[
     "orderId",
     "makerEntityId",
@@ -36,30 +36,17 @@ const OPTIONAL: &[&str] = &[
     "priceTicks",
     "fillSeq",
     "cumulativeFillRatio",
-    "fillNumerator",
-    "fillDenominator",
-    "filledSourceAmount",
-    "filledTargetAmount",
     "executionSourceAmount",
     "executionTargetAmount",
-    "pendingClearRequestedAt",
     "domain",
     "timePolicy",
-    "clearingPolicy",
-    "riskMode",
-    "claimedRatio",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceRegistryRecord",
     "targetRegistryRecord",
     "pendingSourceRegistryReveal",
     "pendingTargetRegistryReveal",
-    "sourceClaimed",
-    "targetClaimed",
     "expiresAt",
-    "settledAt",
-    "error",
-    "memo",
 ];
 const IDENTITIES: &[&str] = &[
     "orderId",
@@ -79,46 +66,28 @@ const IDENTITIES: &[&str] = &[
 const PROGRESS: &[&str] = &[
     "fillSeq",
     "cumulativeFillRatio",
-    "fillNumerator",
-    "fillDenominator",
-    "filledSourceAmount",
-    "filledTargetAmount",
     "executionSourceAmount",
     "executionTargetAmount",
-    "claimedRatio",
-    "sourceClaimed",
-    "targetClaimed",
     "sourceCloseProof",
     "targetCloseProof",
-    "pendingClearRequestedAt",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "sourceRegistryRecord",
     "targetRegistryRecord",
     "pendingSourceRegistryReveal",
     "pendingTargetRegistryReveal",
-    "settledAt",
 ];
 const INTEGERS: &[&str] = &[
     "createdAt",
     "updatedAt",
     "fillSeq",
     "cumulativeFillRatio",
-    "pendingClearRequestedAt",
-    "claimedRatio",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
     "expiresAt",
-    "settledAt",
 ];
 const BIGINTS: &[&str] = &[
     "priceTicks",
-    "fillNumerator",
-    "fillDenominator",
-    "filledSourceAmount",
-    "filledTargetAmount",
-    "sourceClaimed",
-    "targetClaimed",
     "executionSourceAmount",
     "executionTargetAmount",
 ];
@@ -141,15 +110,15 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
             identity(Some(value), &format!("{code}_{key}"))?;
         }
     }
-    for key in ["error", "memo"] {
-        if let Some(value) = get(fields, key) {
-            string(Some(value), &format!("{code}_{key}"))?;
-        }
-    }
     for key in INTEGERS {
         if let Some(value) = get(fields, key) {
             integer(Some(value), &format!("{code}_{key}"), 0)?;
         }
+    }
+    if let Some(ratio) = get(fields, "cumulativeFillRatio").and_then(number_text)
+        && ratio.parse::<u16>().is_err()
+    {
+        return Err(format!("{code}_cumulativeFillRatio"));
     }
     for key in BIGINTS {
         if let Some(value) = get(fields, key) {
@@ -213,25 +182,6 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
         ],
         &format!("{code}_STATUS"),
     )?;
-    if let Some(value) = get(fields, "clearingPolicy") {
-        literal(
-            Some(value),
-            &["manual", "full_fill", "cancel_and_clear"],
-            &format!("{code}_CLEARING"),
-        )?;
-    }
-    if let Some(value) = get(fields, "riskMode") {
-        literal(
-            Some(value),
-            &[
-                "fully_collateralized",
-                "partially_collateralized",
-                "credit_line",
-                "unsecured_internalized",
-            ],
-            &format!("{code}_RISK"),
-        )?;
-    }
     if matches!(get(fields, "status"), Some(CanonicalValue::String(status)) if status == "intent")
         && let Some(key) = PROGRESS.iter().find(|key| get(fields, key).is_some())
     {

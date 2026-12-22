@@ -390,28 +390,8 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         .get("order-1")
         .unwrap()
         .clone();
-    for (key, value) in [
-        (
-            "cumulativeFillRatio",
-            number(65535, command.kind, "RATIO").unwrap(),
-        ),
-        ("fillNumerator", CanonicalValue::BigInt(65535.into())),
-        ("fillDenominator", CanonicalValue::BigInt(65535.into())),
-        (
-            "filledSourceAmount",
-            field(field(&route, "source").unwrap(), "amount")
-                .unwrap()
-                .clone(),
-        ),
-        (
-            "filledTargetAmount",
-            field(field(&route, "target").unwrap(), "amount")
-                .unwrap()
-                .clone(),
-        ),
-    ] {
-        set(&mut route, key, value).unwrap();
-    }
+    let full_ratio = number(65535, command.kind, "RATIO").unwrap();
+    set(&mut route, "cumulativeFillRatio", full_ratio).unwrap();
     let proof = build_close_proof(&route, binary, EntityTxKind::CrossPullClose).unwrap();
     let hub = nested_text(&route, "target", "entityId")
         .unwrap()
@@ -924,8 +904,6 @@ fn review_11_same_sequence_different_execution_amounts_is_typed_reject() {
             "cumulativeFillRatio",
             number(100, EntityTxKind::CrossJurisdictionFillNotice, "RATIO").unwrap(),
         ),
-        ("fillNumerator", CanonicalValue::BigInt(100.into())),
-        ("fillDenominator", CanonicalValue::BigInt(65535.into())),
         ("executionSourceAmount", CanonicalValue::BigInt(1.into())),
         ("executionTargetAmount", CanonicalValue::BigInt(1.into())),
     ] {

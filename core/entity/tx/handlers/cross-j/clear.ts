@@ -105,8 +105,6 @@ const requestClearThroughSourceAccount = (
   });
   const requestedAt = deterministicEntityTimestamp(newState, env);
   transitionCrossJurisdictionRouteStatus(route, 'clear_requested', requestedAt);
-  route.pendingClearRequestedAt = requestedAt;
-  route.clearingPolicy = cancelRemainder ? 'cancel_and_clear' : 'manual';
   newState.crossJurisdictionSwaps?.set(orderId, route);
   addMessage(newState, `🌉 Cross-j clear ${orderId} queued through source Account`);
   return { newState, outputs, accountTxs };
@@ -165,8 +163,6 @@ const requestPureCancel = (
   );
   route.sourceCloseProof = cloneCrossJurisdictionCloseProof(proof);
   transitionCrossJurisdictionRouteStatus(route, 'clearing', requestedAt);
-  route.pendingClearRequestedAt = requestedAt;
-  route.clearingPolicy = 'cancel_and_clear';
   newState.crossJurisdictionSwaps?.set(orderId, route);
   const firstValidator = entityState.config.validators[0];
   if (firstValidator) outputs.push({ entityId: newState.entityId, signerId: firstValidator, entityTxs: [] });
@@ -180,7 +176,7 @@ const requestFilledRouteReveal = (
   accountId: string | null,
   ratio: number,
 ): CrossJurisdictionClearResult => {
-  const { env, entityState, newState, outputs, accountTxs, orderId, cancelRemainder } = context;
+  const { env, entityState, newState, outputs, accountTxs, orderId } = context;
   const account = accountId ? newState.accounts.get(accountId) : undefined;
   if (!accountId || !account) {
     addMessage(newState, `❌ Cross-j clear ${orderId} blocked: no source account with ${route.source.entityId}`);
@@ -209,8 +205,6 @@ const requestFilledRouteReveal = (
 
   const requestedAt = deterministicEntityTimestamp(newState, env);
   transitionCrossJurisdictionRouteStatus(route, 'clear_requested', requestedAt);
-  route.pendingClearRequestedAt = requestedAt;
-  route.clearingPolicy = cancelRemainder || ratio < CROSS_J_MAX_FILL_RATIO ? 'cancel_and_clear' : 'full_fill';
   newState.crossJurisdictionSwaps?.set(orderId, route);
   const firstValidator = entityState.config.validators[0];
   if (firstValidator) outputs.push({ entityId: newState.entityId, signerId: firstValidator, entityTxs: [] });

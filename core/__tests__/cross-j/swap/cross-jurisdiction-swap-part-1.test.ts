@@ -673,10 +673,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         status: 'partially_filled' as const,
         fillSeq: 1,
         cumulativeFillRatio: 32_768,
-        fillNumerator: 1n,
-        fillDenominator: 2n,
-        filledSourceAmount: 500_000n,
-        filledTargetAmount: 450_000_000_000_000_000n,
         executionSourceAmount: 500_000n,
         executionTargetAmount: 450_000_000_000_000_000n,
       };

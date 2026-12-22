@@ -194,7 +194,7 @@ fn typescript_route_hash_vector_is_materialized_before_state_commit() {
     assert_eq!(
         hash,
         Some(&string(
-            "0x64af903419431eedc0dcba34221c1f60cdb004beba15f258c50f4c9a96eb7538"
+            "0x5a5fca210f865d4a61b46cd11a8145a248a4714321361bdccbb85909ffe1cfc9"
         ))
     );
     assert_eq!(
@@ -206,13 +206,13 @@ fn typescript_route_hash_vector_is_materialized_before_state_commit() {
                 .expect("authorization map")
                 .root_hash())
         ),
-        "0xbc7346f0d9b1605bdd52b1879fe576bb58bc1bdde6bf7d415db24f39a38b2207"
+        "0xf620aa9ee1073ad52ff0ebe3310b104976a2cbffe12702836b73c00ffdb00b8f"
     );
 }
 
 #[test]
 fn cross_j_domain_override_preserves_typescript_authorization_and_rejects_substitution() {
-    let signed_hash = "0x791d0fcfccc414f5d5d28d129fb1a0573243e72cfb5ca69829f92b4c3c081069";
+    let signed_hash = "0xf3dab781879e165b10e713922037603a08a085e09a1f06872b11c25e3628a947";
     let mut supplied = route(Some(signed_hash));
     let CanonicalValue::Object(fields) = &mut supplied else {
         panic!("route object")
@@ -556,25 +556,16 @@ fn an_intent_states_opening_terms_only() {
     for (name, value) in [
         ("fillSeq", one()),
         ("cumulativeFillRatio", one()),
-        ("fillNumerator", amount()),
-        ("fillDenominator", amount()),
-        ("filledSourceAmount", amount()),
-        ("filledTargetAmount", amount()),
         ("executionSourceAmount", amount()),
         ("executionTargetAmount", amount()),
-        ("claimedRatio", one()),
-        ("sourceClaimed", amount()),
-        ("targetClaimed", amount()),
         ("sourceCloseProof", close_proof(1)),
         ("targetCloseProof", close_proof(1)),
-        ("pendingClearRequestedAt", one()),
         ("sourceRegistryFillRatio", one()),
         ("targetRegistryFillRatio", one()),
         ("sourceRegistryRecord", record()),
         ("targetRegistryRecord", record()),
         ("pendingSourceRegistryReveal", reveal()),
         ("pendingTargetRegistryReveal", reveal()),
-        ("settledAt", one()),
     ] {
         let mut supplied = canonical.clone();
         put(&mut supplied, name, value);

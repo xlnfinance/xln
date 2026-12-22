@@ -138,8 +138,6 @@ describe('cross-jurisdiction security invariants', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      filledSourceAmount: 500_000_000_000_000_000n,
-      filledTargetAmount: 450_000_000_000_000_000n,
     };
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     const account = getTestAccountForWrite(state, sourceUser);
@@ -218,8 +216,6 @@ describe('cross-jurisdiction security invariants', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      filledSourceAmount: 500_000_000_000_000_000n,
-      filledTargetAmount: 450_000_000_000_000_000n,
     } as any;
     delete route.sourcePull;
     state.crossJurisdictionSwaps?.set(route.orderId, route);

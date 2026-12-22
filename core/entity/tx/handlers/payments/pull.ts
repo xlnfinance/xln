@@ -25,7 +25,6 @@ import type { AccountTxTarget } from '../account';
 type CrossPullCloseTx = Extract<EntityTx, { type: 'crossPullClose' }>;
 type PullResult = { newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] };
 
-const now = (state: EntityState, env: EntityRuntimeContext): number => Number(state.timestamp || env.state.timestamp || 0);
 const createResult = (state: EntityState, options?: ApplyEntityTxOptions): PullResult => ({
   newState: prepareEntityTxState(state, options?.mutableFrameState),
   outputs: [],
@@ -157,8 +156,6 @@ export const handleCrossPullCloseEntityTx = (env: EntityRuntimeContext, state: E
   route.sourceCloseProof = cloneCrossJurisdictionCloseProof(proof);
   if (leg === 'target') {
     Object.assign(route, withCrossJurisdictionCloseProofProgress(route, proof, route.updatedAt));
-    route.clearingPolicy = 'cancel_and_clear';
-    route.pendingClearRequestedAt ||= now(result.newState, env);
     transitionCrossJurisdictionRouteStatus(route, 'clearing', result.newState.timestamp || env.state.timestamp);
   }
   routes.set(route.orderId, route);

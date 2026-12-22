@@ -1114,8 +1114,7 @@ pub fn build_proposer_materializations(
         {
             continue;
         }
-        let (ratio, _, _) =
-            committed_fill_amounts(route, EntityTxKind::MaterializeCrossJurisdictionClear)?;
+        let (ratio, _, _) = committed_fill(route, EntityTxKind::MaterializeCrossJurisdictionClear)?;
         if ratio == 0 {
             continue;
         }
@@ -1895,7 +1894,7 @@ fn apply_materialize_clear(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid(tx.kind, "SOURCE_PULL_ID_MISSING"))?
         .to_string();
-    let (ratio, _, _) = committed_fill_amounts(&route, tx.kind)?;
+    let (ratio, _, _) = committed_fill(&route, tx.kind)?;
     if ratio == 0 {
         return Err(invalid(tx.kind, format!("FILL_MISSING:{order_id}")));
     }
@@ -2630,7 +2629,6 @@ fn apply_book_fill_to_state(
             )
         {
             set(&mut mirror, "status", string("clear_requested"))?;
-            set(&mut mirror, "clearingPolicy", string("cancel_and_clear"))?;
             set(&mut mirror, "updatedAt", now)?;
             collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), mirror)?;
         }
@@ -2657,7 +2655,6 @@ fn apply_book_fill_to_state(
     if cancel {
         set(&mut route, "status", string("clear_requested"))?;
         set(&mut route, "updatedAt", now.clone())?;
-        set(&mut route, "clearingPolicy", string("cancel_and_clear"))?;
     }
     set(&mut admission, "route", route.clone())?;
     set(&mut admission, "updatedAt", now)?;
@@ -2814,7 +2811,7 @@ pub(crate) fn build_cross_jurisdiction_cancel_fill(
     route: CanonicalValue,
 ) -> Result<CrossJurisdictionBookFill, EntityKernelError> {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    let (ratio, claimed_source, claimed_target) = committed_fill_amounts(&route, kind)?;
+    let (ratio, claimed_source, claimed_target) = committed_fill(&route, kind)?;
     let mut fields = vec![("orderId".into(), string(offer_id))];
     if let Some(route_hash) = text(&route, "routeHash").filter(|value| !value.is_empty()) {
         fields.push(("routeHash".into(), string(route_hash)));
@@ -3367,10 +3364,6 @@ fn merge_admission_route(
         kept.extend([
             "fillSeq",
             "cumulativeFillRatio",
-            "fillNumerator",
-            "fillDenominator",
-            "filledSourceAmount",
-            "filledTargetAmount",
             "executionSourceAmount",
             "executionTargetAmount",
         ]);
@@ -3799,42 +3792,17 @@ fn close_binary_hash(binary: &str, kind: EntityTxKind) -> Result<String, EntityK
     Ok(format!("0x{}", hex(&Keccak256::digest(bytes))))
 }
 
-/// TS `withCrossJurisdictionCloseProofProgress`: the proof ratio and amounts
-/// become the mirror's committed progress, with the exact fraction.
+/// TS `withCrossJurisdictionCloseProofProgress`: the proof ratio becomes the
+/// mirror's committed progress.
 pub(super) fn apply_close_proof_fields(
     route: &mut CanonicalValue,
     proof: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<(), EntityKernelError> {
-    let ratio = unsigned(proof, "fillRatio")
+    let ratio = field(proof, "fillRatio")
+        .cloned()
         .ok_or_else(|| invalid(kind, "PROOF_FIELD_MISSING:fillRatio"))?;
-    for (target, source) in [
-        ("cumulativeFillRatio", "fillRatio"),
-        ("claimedRatio", "fillRatio"),
-        ("filledSourceAmount", "cumulativeSourceAmount"),
-        ("filledTargetAmount", "cumulativeTargetAmount"),
-        ("sourceClaimed", "cumulativeSourceAmount"),
-        ("targetClaimed", "cumulativeTargetAmount"),
-    ] {
-        set(
-            route,
-            target,
-            field(proof, source)
-                .cloned()
-                .ok_or_else(|| invalid(kind, format!("PROOF_FIELD_MISSING:{source}")))?,
-        )?;
-    }
-    set(
-        route,
-        "fillNumerator",
-        CanonicalValue::BigInt(BigInt::from(ratio)),
-    )?;
-    set(
-        route,
-        "fillDenominator",
-        CanonicalValue::BigInt(BigInt::from(65_535u64)),
-    )?;
-    Ok(())
+    set(route, "cumulativeFillRatio", ratio)
 }
 
 fn close_proofs_match(left: &CanonicalValue, right: &CanonicalValue) -> bool {
@@ -3875,7 +3843,7 @@ fn build_close_proof(
     let target_pull_id = text(target_pull, "pullId")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid(kind, "TARGET_PULL_ID_MISSING"))?;
-    let (fill_ratio, source_amount, target_amount) = committed_fill_amounts(route, kind)?;
+    let (fill_ratio, source_amount, target_amount) = committed_fill(route, kind)?;
     let close_mode = if fill_ratio >= 65_535 {
         "full"
     } else if fill_ratio == 0 {
@@ -4044,14 +4012,6 @@ fn apply_cross_pull_close(
     set(&mut route, "sourceCloseProof", proof.clone())?;
     if target_role {
         apply_close_proof_fields(&mut route, proof, tx.kind)?;
-        set(&mut route, "clearingPolicy", string("cancel_and_clear"))?;
-        if field(&route, "pendingClearRequestedAt").is_none() {
-            set(
-                &mut route,
-                "pendingClearRequestedAt",
-                number(state.timestamp, tx.kind, "TIMESTAMP")?,
-            )?;
-        }
         set(&mut route, "status", string("clearing"))?;
         set(
             &mut route,
@@ -5020,7 +4980,7 @@ fn apply_clear_request(
         {
             return Err(invalid(tx.kind, format!("SOURCE_OFFER_MISSING:{order_id}")));
         }
-        if !cancel_remainder && committed_fill_amounts(&route, tx.kind)?.0 == 0 {
+        if !cancel_remainder && committed_fill(&route, tx.kind)?.0 == 0 {
             return Ok(status_only(format!(
                 "🌉 Cross-j clear {order_id} ignored: no pending fill"
             )));
@@ -5030,20 +4990,6 @@ fn apply_clear_request(
             &mut route,
             "updatedAt",
             number(state.timestamp, tx.kind, "TIMESTAMP")?,
-        )?;
-        set(
-            &mut route,
-            "pendingClearRequestedAt",
-            number(state.timestamp, tx.kind, "TIMESTAMP")?,
-        )?;
-        set(
-            &mut route,
-            "clearingPolicy",
-            string(if cancel_remainder {
-                "cancel_and_clear"
-            } else {
-                "manual"
-            }),
         )?;
         collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route)?;
         return Ok(CrossJurisdictionApplyResult {
@@ -5084,7 +5030,7 @@ fn apply_clear_request(
             ..CrossJurisdictionApplyResult::default()
         });
     }
-    let (ratio, _, _) = committed_fill_amounts(&route, tx.kind)?;
+    let (ratio, _, _) = committed_fill(&route, tx.kind)?;
     let view = account_views.get(&source_user);
     // The user-side Account offer stays open until the pull close deletes it;
     // only a still-resting local book row has to leave before the reveal.
@@ -5148,12 +5094,6 @@ fn apply_clear_request(
                 format!("Cross-j {order_id} paired pure-cancel target close"),
                 tx.kind,
             )?;
-            set(
-                &mut route,
-                "pendingClearRequestedAt",
-                number(state.timestamp, tx.kind, "TIMESTAMP")?,
-            )?;
-            set(&mut route, "clearingPolicy", string("cancel_and_clear"))?;
             collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route)?;
             return Ok(CrossJurisdictionApplyResult {
                 outputs: vec![target, LocalEntityOutput::non_mutating_wake(local)],
@@ -5223,20 +5163,6 @@ fn apply_clear_request(
             &mut route,
             "updatedAt",
             number(state.timestamp, tx.kind, "TIMESTAMP")?,
-        )?;
-        set(
-            &mut route,
-            "pendingClearRequestedAt",
-            number(state.timestamp, tx.kind, "TIMESTAMP")?,
-        )?;
-        set(
-            &mut route,
-            "clearingPolicy",
-            string(if cancel_remainder || ratio < 65_535 {
-                "cancel_and_clear"
-            } else {
-                "full_fill"
-            }),
         )?;
         collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route)?;
         Ok(CrossJurisdictionApplyResult {
@@ -5343,46 +5269,8 @@ fn apply_orderbook_sweep(
     Ok(combined)
 }
 
-pub(crate) fn exact_fill(
-    value: &CanonicalValue,
-    kind: EntityTxKind,
-) -> Result<(BigInt, BigInt, u64), EntityKernelError> {
-    let numerator = bigint(value, "fillNumerator")
-        .ok_or_else(|| invalid(kind, "EXACT_FILL_NUMERATOR_MISSING"))?;
-    let denominator = bigint(value, "fillDenominator")
-        .ok_or_else(|| invalid(kind, "EXACT_FILL_DENOMINATOR_MISSING"))?;
-    if numerator.sign() == Sign::Minus || denominator <= BigInt::from(0) || numerator > denominator
-    {
-        return Err(invalid(
-            kind,
-            format!("EXACT_FILL_RATIO_INVALID:{numerator}:{denominator}"),
-        ));
-    }
-    let ratio_big = if numerator == BigInt::from(0) {
-        BigInt::from(0)
-    } else if numerator >= denominator {
-        BigInt::from(65_535_u32)
-    } else {
-        (&numerator * BigInt::from(65_535_u32) + &denominator - BigInt::from(1)) / &denominator
-    };
-    let ratio = u64::try_from(ratio_big).map_err(|_| invalid(kind, "EXACT_FILL_RATIO_U16"))?;
-    if let Some(coarse) = unsigned(value, "cumulativeFillRatio")
-        && coarse.min(65_535) != ratio
-    {
-        return Err(invalid(
-            kind,
-            format!("COARSE_EXACT_RATIO_MISMATCH:{coarse}:{ratio}"),
-        ));
-    }
-    Ok((numerator, denominator, ratio))
-}
-
-fn scaled_amount(total: &BigInt, numerator: &BigInt, denominator: &BigInt) -> BigInt {
-    if numerator >= denominator {
-        total.clone()
-    } else {
-        total * numerator / denominator
-    }
+fn projected_amount(total: &BigInt, ratio: u64) -> BigInt {
+    total * BigInt::from(ratio) / BigInt::from(65_535_u32)
 }
 
 /// TS `exactFillRatioToUint16`: the smallest uint16 whose floor projection of
@@ -5441,11 +5329,11 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
         ));
     }
     let ratio = exact_fill_ratio_to_u16(&next_target, &market.target_total);
-    let numerator = BigInt::from(ratio);
-    let denominator = BigInt::from(65_535u64);
+    let projected_source = projected_amount(&market.source_total, ratio);
+    let projected_target = projected_amount(&market.target_total, ratio);
     let stepped = ratio > market.previous_fill_ratio
-        && scaled_amount(&market.source_total, &numerator, &denominator) > market.filled_source
-        && scaled_amount(&market.target_total, &numerator, &denominator) > market.filled_target;
+        && projected_source > market.filled_source
+        && projected_target > market.filled_target;
     let fill_ratio = if stepped {
         ratio
     } else {
@@ -5454,8 +5342,6 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
 
     // Dust depends on the reserved remainder (max of executed and rounded claim),
     // matching `cross_jurisdiction_market` so no unexecutable stub stays open.
-    let projected_source = scaled_amount(&market.source_total, &numerator, &denominator);
-    let projected_target = scaled_amount(&market.target_total, &numerator, &denominator);
     let (eff_source, eff_target) = if stepped {
         (
             (&projected_source).max(&next_source),
@@ -5507,75 +5393,31 @@ pub(crate) fn build_cross_jurisdiction_book_fill(
     })
 }
 
-/// TS getCrossJurisdictionCommittedFillAmounts checks explicit claims even
-/// when the proof ratio alone would default to zero.
-fn committed_fill_amounts(
+/// TS `getCrossJurisdictionCommittedFillAmounts`: the one place where a fill
+/// ratio becomes money.
+fn project_fill(
     route: &CanonicalValue,
+    ratio: u64,
     kind: EntityTxKind,
-) -> Result<(u64, BigInt, BigInt), EntityKernelError> {
-    let fill = committed_fill(route, kind)?;
-    if field(route, "fillNumerator").is_none() {
-        for name in [
-            "filledSourceAmount",
-            "filledTargetAmount",
-            "sourceClaimed",
-            "targetClaimed",
-        ] {
-            if bigint(route, name).is_some_and(|amount| amount.sign() != Sign::NoSign) {
-                return Err(invalid(kind, "EXACT_FILL_RATIO_REQUIRED"));
-            }
-        }
-    }
-    Ok(fill)
+) -> Result<(BigInt, BigInt), EntityKernelError> {
+    let source = field(route, "source").ok_or_else(|| invalid(kind, "SOURCE_MISSING"))?;
+    let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
+    Ok((
+        projected_amount(&required_bigint(source, "amount", kind)?, ratio),
+        projected_amount(&required_bigint(target, "amount", kind)?, ratio),
+    ))
 }
 
 fn committed_fill(
     route: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<(u64, BigInt, BigInt), EntityKernelError> {
-    let has_numerator = field(route, "fillNumerator").is_some();
-    let has_denominator = field(route, "fillDenominator").is_some();
-    if !has_numerator && !has_denominator {
-        if unsigned(route, "cumulativeFillRatio").unwrap_or(0) > 0
-            || unsigned(route, "claimedRatio").unwrap_or(0) > 0
-        {
-            return Err(invalid(kind, "EXACT_FILL_RATIO_REQUIRED"));
-        }
-        return Ok((0, BigInt::from(0), BigInt::from(0)));
+    let ratio = unsigned(route, "cumulativeFillRatio").unwrap_or(0);
+    if ratio > 65_535 {
+        return Err(invalid(kind, format!("CROSS_J_FILL_RATIO_INVALID:{ratio}")));
     }
-    let (numerator, denominator, ratio) = exact_fill(route, kind)?;
-    for name in ["cumulativeFillRatio", "claimedRatio"] {
-        if let Some(coarse) = unsigned(route, name)
-            && coarse.min(65_535) != ratio
-        {
-            return Err(invalid(
-                kind,
-                format!("COARSE_EXACT_RATIO_MISMATCH:{name}:{coarse}:{ratio}"),
-            ));
-        }
-    }
-    let source = field(route, "source").ok_or_else(|| invalid(kind, "SOURCE_MISSING"))?;
-    let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
-    let source_amount = required_bigint(source, "amount", kind)?;
-    let target_amount = required_bigint(target, "amount", kind)?;
-    let filled_source = scaled_amount(&source_amount, &numerator, &denominator);
-    let filled_target = scaled_amount(&target_amount, &numerator, &denominator);
-    for (name, expected) in [
-        ("filledSourceAmount", &filled_source),
-        ("sourceClaimed", &filled_source),
-        ("filledTargetAmount", &filled_target),
-        ("targetClaimed", &filled_target),
-    ] {
-        if let Some(actual) = bigint(route, name)
-            && &actual != expected
-        {
-            return Err(invalid(
-                kind,
-                format!("COMMITTED_AMOUNT_MISMATCH:{name}:{actual}:{expected}"),
-            ));
-        }
-    }
-    Ok((ratio, filled_source, filled_target))
+    let (source, target) = project_fill(route, ratio, kind)?;
+    Ok((ratio, source, target))
 }
 
 fn ten_pow(decimals: u32) -> BigInt {
@@ -5602,8 +5444,7 @@ pub(crate) fn cross_jurisdiction_market(
         canonical_market_assets(&source_stack, source_token, &target_stack, target_token);
     let source_total = required_bigint(source, "amount", kind)?;
     let target_total = required_bigint(target, "amount", kind)?;
-    let (previous_fill_ratio, filled_source, filled_target) =
-        committed_fill_amounts(&canonical, kind)?;
+    let (previous_fill_ratio, filled_source, filled_target) = committed_fill(&canonical, kind)?;
     // TS getCrossJurisdictionRouteRemainingAmounts reserves both executed
     // liquidity and the rounded claims. Only execution feeds the next fill.
     let executed_source =
@@ -6256,34 +6097,35 @@ mod tests {
     }
 
     #[test]
-    fn market_requires_exact_progress_for_each_nonzero_claim() {
+    fn one_ratio_names_the_whole_fill() {
         let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
-        for name in [
-            "claimedRatio",
-            "cumulativeFillRatio",
-            "filledSourceAmount",
-            "filledTargetAmount",
-            "sourceClaimed",
-            "targetClaimed",
-        ] {
-            let mut raw = route("resting", true);
-            let value = |n| {
-                if name.ends_with("Ratio") {
-                    number(n, kind, "RATIO").unwrap()
-                } else {
-                    CanonicalValue::BigInt(n.into())
-                }
-            };
-            set(&mut raw, name, value(0)).unwrap();
-            let market = cross_jurisdiction_market(&raw).unwrap();
-            assert_eq!(market.previous_fill_ratio, 0);
-            set(&mut raw, name, value(1)).unwrap();
-            assert_eq!(
-                cross_jurisdiction_market(&raw).unwrap_err(),
-                invalid(kind, "EXACT_FILL_RATIO_REQUIRED"),
-                "{name}"
-            );
+        let mut raw = route("resting", true);
+        let total = required_bigint(field(&raw, "source").unwrap(), "amount", kind).unwrap();
+        assert_eq!(
+            committed_fill(&raw, kind).unwrap().0,
+            0,
+            "no ratio, no fill"
+        );
+        for (ratio, filled) in [(0, 0.into()), (1, &total / 65_535), (65_535, total.clone())] {
+            set(
+                &mut raw,
+                "cumulativeFillRatio",
+                number(ratio, kind, "RATIO").unwrap(),
+            )
+            .unwrap();
+            let (stored, source, _) = committed_fill(&raw, kind).unwrap();
+            assert_eq!((stored, source), (ratio, filled));
         }
+        set(
+            &mut raw,
+            "cumulativeFillRatio",
+            number(65_536, kind, "RATIO").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            cross_jurisdiction_market(&raw).unwrap_err(),
+            invalid(kind, "CROSS_J_FILL_RATIO_INVALID:65536")
+        );
     }
 
     #[test]
@@ -6308,18 +6150,6 @@ mod tests {
         set(&mut raw, "target", target).unwrap();
         let initial = cross_jurisdiction_market(&raw).expect("initial market");
         set(&mut raw, "status", string("partially_filled")).unwrap();
-        set(
-            &mut raw,
-            "fillNumerator",
-            CanonicalValue::BigInt(BigInt::from(16_383)),
-        )
-        .unwrap();
-        set(
-            &mut raw,
-            "fillDenominator",
-            CanonicalValue::BigInt(BigInt::from(65_535)),
-        )
-        .unwrap();
         set(
             &mut raw,
             "cumulativeFillRatio",
@@ -6738,7 +6568,7 @@ mod tests {
             .expect("canonical route");
         assert_eq!(
             text(&canonical, "routeHash"),
-            Some("0x64af903419431eedc0dcba34221c1f60cdb004beba15f258c50f4c9a96eb7538")
+            Some("0x5a5fca210f865d4a61b46cd11a8145a248a4714321361bdccbb85909ffe1cfc9")
         );
         assert_eq!(
             text(&canonical, "bookOwnerEntityId"),
@@ -7239,20 +7069,20 @@ mod tests {
         let target_pull = field(route, "targetPull").expect("target pull");
         assert_eq!(
             text(source_pull, "pullId"),
-            Some("0x42e91ec54cc7ff00fe54225971adac86f35e887a6617753c39c2c6e17510f0ee")
+            Some("0x2410b398f039896298b72694e67cea92eddc9bf6187b3097d693821a67e1f74d")
         );
         assert_eq!(
             text(target_pull, "pullId"),
-            Some("0x392c27d2b3c807c587f3e9f62fa0e69df33c22430958d6252ba5363d118dbf6d")
+            Some("0x9679b38c2e311ddac0e26bf2bca13516bae73dd73b478ab9587e65c65cf9b4f7")
         );
         for pull in [source_pull, target_pull] {
             assert_eq!(
                 text(pull, "fullHash"),
-                Some("0x081cda0ac2489dcee6706fc183c6383ef232e1f8356dea1ce425a8fce99a12bd")
+                Some("0xbd0d52b17193e9ea45203705074ddeef21c1160b79e495a9e48ed8143be27bac")
             );
             assert_eq!(
                 text(pull, "partialRoot"),
-                Some("0x52672875d91188fdf6d2fc586ac5d537b8dacd5f0a600a0383435229c1b5a113")
+                Some("0x7b9a7cfccfcc590a8735fa86328223410fbd0712db9ad4ff83b6f5142e589532")
             );
         }
     }
@@ -7321,16 +7151,10 @@ mod tests {
             prepared_route(&canonical, "runtime-seed", 1_000).expect("prepared route");
         set(
             &mut prepared,
-            "fillNumerator",
-            CanonicalValue::BigInt(BigInt::from(1)),
+            "cumulativeFillRatio",
+            number(32_768, EntityTxKind::DisputeStart, "RATIO").expect("ratio"),
         )
-        .expect("fill numerator");
-        set(
-            &mut prepared,
-            "fillDenominator",
-            CanonicalValue::BigInt(BigInt::from(2)),
-        )
-        .expect("fill denominator");
+        .expect("fill ratio");
         let source_pull = field(&prepared, "sourcePull").expect("source pull");
         let signed_amount =
             required_bigint(source_pull, "signedAmount", EntityTxKind::DisputeStart)
@@ -7801,26 +7625,8 @@ mod tests {
         let mut prepared = route("active", true);
         set(
             &mut prepared,
-            "fillNumerator",
-            CanonicalValue::BigInt(BigInt::from(1)),
-        )
-        .unwrap();
-        set(
-            &mut prepared,
-            "fillDenominator",
-            CanonicalValue::BigInt(BigInt::from(1)),
-        )
-        .unwrap();
-        set(
-            &mut prepared,
-            "filledSourceAmount",
-            CanonicalValue::BigInt(BigInt::from(1_000_000_000_000_000_000_u64)),
-        )
-        .unwrap();
-        set(
-            &mut prepared,
-            "filledTargetAmount",
-            CanonicalValue::BigInt(BigInt::from(2_000_000_u64)),
+            "cumulativeFillRatio",
+            number(65_535, EntityTxKind::RequestCrossJurisdictionClear, "RATIO").unwrap(),
         )
         .unwrap();
         let mut source_pull = field(&prepared, "sourcePull").unwrap().clone();

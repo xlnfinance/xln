@@ -149,8 +149,6 @@ fn partial_route() -> (CanonicalValue, CanonicalValue) {
     set(&mut remaining, "target", target).unwrap();
     set(&mut remaining, "status", string("resting")).unwrap();
     for (name, value) in [
-        ("fillNumerator", CanonicalValue::BigInt(21_845_u64.into())),
-        ("fillDenominator", CanonicalValue::BigInt(65_535_u64.into())),
         (
             "cumulativeFillRatio",
             number(
@@ -181,7 +179,6 @@ fn equal_leg_partial_route() -> CanonicalValue {
         set(&mut ask, leg, value).unwrap();
     }
     for (key, amount) in [
-        ("fillNumerator", 1),
         ("executionSourceAmount", 100),
         ("executionTargetAmount", 100),
     ] {
@@ -222,8 +219,6 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
     let mut full = ask.clone();
     for key in [
         "fillSeq",
-        "fillNumerator",
-        "fillDenominator",
         "cumulativeFillRatio",
         "executionSourceAmount",
         "executionTargetAmount",
@@ -273,10 +268,8 @@ fn cross_j_sub_step_commits_to_book_and_source_before_the_next_match() {
 }
 
 #[test]
-fn cross_j_sub_step_preserves_fraction_and_requires_both_executions() {
+fn cross_j_sub_step_keeps_the_ratio_and_requires_both_executions() {
     let mut ask = equal_leg_partial_route();
-    let denominator = CanonicalValue::BigInt(100_000.into());
-    set(&mut ask, "fillDenominator", denominator.clone()).unwrap();
     let fill = equal_leg_fill(ask.clone(), 500).unwrap();
     let kind = EntityTxKind::CrossJurisdictionFillNotice;
     for key in [
@@ -291,8 +284,8 @@ fn cross_j_sub_step_preserves_fraction_and_requires_both_executions() {
         assert_eq!(prior, ask);
     }
     committed::with_fill_progress(&mut ask, &fill.data, 2, 1, 2_000, kind, "FILL").unwrap();
-    assert_eq!(field(&ask, "fillDenominator"), Some(&denominator));
-    assert_eq!(bigint(&ask, "sourceClaimed"), Some(1_000.into()));
+    assert_eq!(unsigned(&ask, "cumulativeFillRatio"), Some(1));
+    assert_eq!(bigint(&ask, "executionSourceAmount"), Some(600.into()));
     assert!(equal_leg_fill(ask, 100_000_000).is_err());
 }
 
@@ -696,43 +689,6 @@ fn cross_j_advancing_ratio_cannot_exceed_recorded_execution() {
         &mut route,
         "cumulativeFillRatio",
         number(1, kind, "R").unwrap(),
-    )
-    .unwrap();
-    set(&mut route, "claimedRatio", number(1, kind, "R").unwrap()).unwrap();
-    set(
-        &mut route,
-        "fillNumerator",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "fillDenominator",
-        CanonicalValue::BigInt(65_535.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "sourceClaimed",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "targetClaimed",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "filledSourceAmount",
-        CanonicalValue::BigInt(1.into()),
-    )
-    .unwrap();
-    set(
-        &mut route,
-        "filledTargetAmount",
-        CanonicalValue::BigInt(1.into()),
     )
     .unwrap();
     set(

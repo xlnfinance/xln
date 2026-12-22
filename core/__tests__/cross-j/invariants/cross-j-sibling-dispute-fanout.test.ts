@@ -411,8 +411,6 @@ describe('cross-j sibling dispute fanout', () => {
     intent.expiresAt = 61_000;
     const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed, now: state.timestamp });
     route.status = 'clear_requested';
-    route.fillNumerator = 1n;
-    route.fillDenominator = 1n;
     route.cumulativeFillRatio = 65_535;
     const pull = route.sourcePull;
     if (!pull) throw new Error('TEST_SOURCE_PULL_MISSING');

@@ -98,10 +98,6 @@ const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
 describe('cross-jurisdiction hashledger swap', () => {
   const applyExactTestFill = (route: CrossJurisdictionSwapRoute, ratio: number): void => {
     route.cumulativeFillRatio = ratio;
-    route.fillNumerator = BigInt(ratio);
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * BigInt(ratio)) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * BigInt(ratio)) / 65_535n;
   };
 
   /**
@@ -201,10 +197,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
     const fillRatio = 0x1234;
     route.cumulativeFillRatio = fillRatio;
-    route.fillNumerator = BigInt(fillRatio);
-    route.fillDenominator = 65_535n;
-    route.filledSourceAmount = (BigInt(route.source.amount) * BigInt(fillRatio)) / 65_535n;
-    route.filledTargetAmount = (BigInt(route.target.amount) * BigInt(fillRatio)) / 65_535n;
     sourceState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
     targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
     alternateTargetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
@@ -754,7 +746,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(result.outputs).toEqual([]);
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(result.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe(initialStatus);
-    expect(result.newState.crossJurisdictionSwaps?.get(route.orderId)?.pendingClearRequestedAt).toBeUndefined();
   });
 
   test('target DisputeStarted attaches port-wait recovery and fans out sibling dispute', async () => {

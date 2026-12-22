@@ -5,6 +5,7 @@ import { defaultAccountDisputeConfigForParties } from '../../core/account/config
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
 import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { buildCrossJurisdictionSwapSubmission } from '../../core/runtime/j-submit/api';
+import { CROSS_J_MAX_FILL_RATIO } from '../../core/extensions/cross-j';
 import { safeStringify } from '../../core/protocol/serialization';
 import { hubs, users, hubSeed, userSeed, credit, amount, replica, walletFor, waitFor, connectChains,
   createParties, enableHubs, account, accountSnapshot, allAccounts, dumpFailure, startCrossTransport } from './cross-swap-context';
@@ -103,7 +104,7 @@ try {
         Boolean(replica(hubEnv, hub).state.crossJurisdictionSwaps?.get(orderId))));
     }
     await waitFor('both orders settled', () => routes().every(entry => entry.routes.every(route =>
-      route?.status === 'settled' && route.filledSourceAmount === amount && route.filledTargetAmount === amount)), 30_000);
+      route?.status === 'settled' && route.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO)), 30_000);
     for (const env of envs) await runtime.stopJurisdictionWatchersAndWait(env);
     for (const env of envs) assert(await runtime.waitForRuntimeWorkDrained(env, 10_000), 'Pending financial work');
     for (const env of envs) assert(await runtime.stopRuntimeLoopAndWait(env, 10_000));

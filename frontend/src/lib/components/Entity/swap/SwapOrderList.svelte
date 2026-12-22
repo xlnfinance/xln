@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CrossJurisdictionSwapRoute, SwapBookEntry } from '@xln/core/node/api/public/runtime-module';
-  import { isCrossJurisdictionTerminalStatus } from '@xln/core/extensions/cross-j';
+  import { getCrossJurisdictionCommittedFillAmounts, isCrossJurisdictionTerminalStatus } from '@xln/core/extensions/cross-j';
   import { toBigIntSafe } from '../swap-formatting';
   import type { ClosedOrderStatus, ClosedOrderView, OfferLike, PairOrientation } from './swap-order-history';
 
@@ -49,6 +49,7 @@
       <p>Confirmed route status from this account's latest view. Matched amounts remain pending until settlement; a closed route releases its unfilled remainder.</p>
       {#each crossOrders as route (route.orderId)}
         {@const terminal = isCrossJurisdictionTerminalStatus(route.status)}
+        {@const filled = getCrossJurisdictionCommittedFillAmounts(route)}
         <article class="cross-route-result" data-testid="cross-swap-order" data-order-id={route.orderId} data-status={route.status}>
           <strong>{crossNetworkLabel(route.source.jurisdiction)} → {crossNetworkLabel(route.target.jurisdiction)}</strong>
           <p>Order: {formatCrossAmount(route.source.amount, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(route.target.amount, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
@@ -58,14 +59,13 @@
             {:else}Pending · {route.status.replace(/_/g, ' ')}{/if}
           </p>
           {#if route.status === 'settled'}
-            <p data-testid="cross-swap-delivery">Delivered: {formatCrossAmount(route.filledSourceAmount ?? 0n, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(route.filledTargetAmount ?? 0n, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
+            <p data-testid="cross-swap-delivery">Delivered: {formatCrossAmount(filled.filledSourceAmount, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(filled.filledTargetAmount, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
           {:else if !terminal}
-            <p>Matched, pending settlement: {formatCrossAmount(route.filledSourceAmount ?? 0n, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(route.filledTargetAmount ?? 0n, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
+            <p>Matched, pending settlement: {formatCrossAmount(filled.filledSourceAmount, route.source.tokenId, route.source.jurisdiction)} {crossTokenSymbol(route.source.tokenId, route.source.jurisdiction)} → {formatCrossAmount(filled.filledTargetAmount, route.target.tokenId, route.target.jurisdiction)} {crossTokenSymbol(route.target.tokenId, route.target.jurisdiction)}</p>
           {:else}<p>No funds delivered.</p>{/if}
           {#if !terminal && route.source.entityId.toLowerCase() === sourceEntityIdValue}
             <button class="cancel-btn" data-testid="cross-swap-clear" disabled={route.status === 'clearing' || route.status === 'clear_requested'} on:click={() => requestCrossClear(route.orderId, true)}>Clear + Close</button>
           {/if}
-          {#if route.error}<p role="alert">{route.error}</p>{/if}
           <details><summary>Order evidence</summary><code>{route.orderId}</code><p>Check the receiving account on {crossNetworkLabel(route.target.jurisdiction)} to verify its balance.</p></details>
         </article>
       {/each}

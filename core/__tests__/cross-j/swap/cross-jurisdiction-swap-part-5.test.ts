@@ -101,10 +101,6 @@ describe('cross-jurisdiction target dispute route selection', () => {
         ...(options.status === undefined || options.status === 'resting'
           ? {
               cumulativeFillRatio: 0x1234,
-              fillNumerator: 0x1234n,
-              fillDenominator: 65_535n,
-              filledSourceAmount: (100n * 0x1234n) / 65_535n,
-              filledTargetAmount: (90n * 0x1234n) / 65_535n,
             }
           : {}),
       };

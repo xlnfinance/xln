@@ -2,35 +2,35 @@
   "canonicalSource": "TypeScript applyAccountTxToMutableReplica",
   "cases": [
     {
-      "accountStateRoot": "0x1ede8e23743305bcc7e87cedd32e28ca7450683b6dc91e1583e5eda6103e49ae",
+      "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
       "input": "claimedHashChanged",
       "name": "claimedHashChanged",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x1ede8e23743305bcc7e87cedd32e28ca7450683b6dc91e1583e5eda6103e49ae",
+      "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
       "input": "hashedFieldChanged",
       "name": "hashedFieldChanged",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x1ede8e23743305bcc7e87cedd32e28ca7450683b6dc91e1583e5eda6103e49ae",
+      "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
       "input": "missingUpdatedAt",
       "name": "missingUpdatedAt",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=updatedAt:extra=none",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x1ede8e23743305bcc7e87cedd32e28ca7450683b6dc91e1583e5eda6103e49ae",
+      "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
       "input": "unknownField",
       "name": "unknownField",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x1ede8e23743305bcc7e87cedd32e28ca7450683b6dc91e1583e5eda6103e49ae",
+      "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
       "input": "malformedNestedField",
       "name": "malformedNestedField",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1",
@@ -55,7 +55,6 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
           "routeHash": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
           "source": {
             "amount": {
@@ -77,9 +76,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -107,9 +106,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"
@@ -171,8 +170,7 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "source": {
             "amount": {
               "__xlnType": "BigInt",
@@ -193,9 +191,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -223,9 +221,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"
@@ -288,8 +286,7 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "source": {
             "amount": {
               "__xlnType": "BigInt",
@@ -310,9 +307,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -340,9 +337,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"
@@ -404,8 +401,7 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "source": {
             "amount": {
               "__xlnType": "BigInt",
@@ -426,9 +422,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -456,9 +452,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"
@@ -511,7 +507,7 @@
         "crossJurisdiction": {
           "leg": "source",
           "orderId": "order-1",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "status": "resting"
         },
         "crossJurisdictionRoute": {
@@ -529,8 +525,7 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "source": {
             "amount": {
               "__xlnType": "BigInt",
@@ -551,9 +546,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -581,9 +576,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"
@@ -601,9 +596,9 @@
           "venueId": "cross:stack:31338:0x7777777777777777777777777777777777777777:2/stack:31337:0x8888888888888888888888888888888888888888:1"
         },
         "deadline": 3661,
-        "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-        "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-        "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+        "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+        "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+        "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
         "signedAmount": {
           "__xlnType": "BigInt",
           "value": "-100"
@@ -629,8 +624,7 @@
           "hubEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "makerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
           "orderId": "order-1",
-          "riskMode": "fully_collateralized",
-          "routeHash": "0xf57dc1a28a49ac0c1f358fcca4274c4d61e0dfbcdd517c5fe0480207e89ad852",
+          "routeHash": "0x18766c275d35ba5ab262a82ba029f455a88979c3b04437858dc24f6540758064",
           "source": {
             "amount": {
               "__xlnType": "BigInt",
@@ -651,9 +645,9 @@
               "value": "100"
             },
             "deadline": 3661,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x2481935139aa5754afb90a54bc099d045b4393006f14129e25790255deca635b",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0xcf725f32bb1a805ec52dc279e20090013c648352335f7f4737d7e22b74241814",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-100"
@@ -681,9 +675,9 @@
               "value": "200"
             },
             "deadline": 7261,
-            "fullHash": "0xa5917e35b78d15cce1551d0fa6c7494df4433ca3c6e9a549a3dc7ad632125ae8",
-            "partialRoot": "0xf6fd31b6d87deb3a754334cbab752923232e7cf307d8ca048f4736bde71583c4",
-            "pullId": "0x8f0453c8080e4a733c822773627c7e28140b546ce07b757fdd22d277c2e18aae",
+            "fullHash": "0x88c8eba4c6f87724bf2f39e88d083e4d4930253c17ba5601e4ef6a9c37ec349b",
+            "partialRoot": "0x8307fa57749a20c80b440536509428b0faf496244eb2e71cbb672cb7dbfc15da",
+            "pullId": "0x5a97335f37f5a89b786e70fda6dda08f5e56a4a4a0c360138c05cf8fa2b863de",
             "signedAmount": {
               "__xlnType": "BigInt",
               "value": "-200"

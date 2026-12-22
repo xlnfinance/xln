@@ -190,7 +190,8 @@ describe('orderbook matching execution mapping', () => {
       tif: 0,
       postOnly: false,
       priceTicks: 25_000_000n,
-      qtyLots: 30_000n,
+      // 16384/65535 reserves a little more than the executed quarter, so one lot fewer rests.
+      qtyLots: 29_999n,
     }).state;
 
     const route = {
@@ -217,13 +218,6 @@ describe('orderbook matching execution mapping', () => {
       },
       fillSeq: 1,
       cumulativeFillRatio: 16_384,
-      claimedRatio: 16_384,
-      fillNumerator: 1n,
-      fillDenominator: 4n,
-      filledSourceAmount,
-      filledTargetAmount,
-      sourceClaimed: filledSourceAmount,
-      targetClaimed: filledTargetAmount,
       status: 'partially_filled',
       createdAt: 1,
       updatedAt: 2,
@@ -272,7 +266,7 @@ describe('orderbook matching execution mapping', () => {
     const result = processCommittedOrderbookSwaps(entityState, [] as any);
 
     expect(result.bookUpdates).toEqual([]);
-    expect(getBookOrder(staleBook, namespacedOrderId)?.qtyLots).toBe(30_000n);
+    expect(getBookOrder(staleBook, namespacedOrderId)?.qtyLots).toBe(29_999n);
   });
 
   test('fails fast when persisted book price diverges from account offer', () => {

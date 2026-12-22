@@ -217,8 +217,7 @@ export const executeCrossJAccountSemanticVector = async () => {
   const buyerSeed = deriveCrossJurisdictionPrivateSeed('cross-j-account-semantic-v1', buyer);
   const buyerBinary = buildCrossJurisdictionPullReveal(buyer, 65_535, buyerSeed).binary;
   const buyerProof = buildCrossJurisdictionCloseProof({
-    ...buyer, status: 'clearing', fillNumerator: 65_535n,
-    fillDenominator: 65_535n, cumulativeFillRatio: 65_535, claimedRatio: 65_535,
+    ...buyer, status: 'clearing', cumulativeFillRatio: 65_535,
   }, buyerBinary);
   const txs: CrossJInputs = {
     ...inputs(prepared),

@@ -20,6 +20,7 @@ import { buildCrossJurisdictionSwapSubmission } from '../../../core/runtime/j-su
 import { createHubDirectRuntimeRoute } from '../../../core/node/orchestrator/hub/hub-runtime-transport';
 import { defaultAccountDisputeConfigForParties } from '../../../core/account/config/dispute-config';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../core/books/swap/types';
+import { CROSS_J_MAX_FILL_RATIO } from '../../../core/extensions/cross-j';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { party, walletFor, connectChains, createParties, account, accountSnapshot, credit, amount } from '../cross-swap-context';
 
@@ -152,7 +153,7 @@ try {
     await wallet.submitCrossJurisdictionIntent(submission.route);
   }
   const settled = async () => { const states = await Promise.all(hubs.map(hub => readNativeCrossState(api, hub.entityId)));
-    return states.every(state => ids.every(id => state.routes.some(route => route.orderId === id && route.status === 'settled' && route.filledSourceAmount === amount && route.filledTargetAmount === amount))); };
+    return states.every(state => ids.every(id => state.routes.some(route => route.orderId === id && route.status === 'settled' && route.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO))); };
   await wait('two native cross-J routes settled', settled);
   const verify = async () => {
     const snapshots = [];

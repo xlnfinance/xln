@@ -122,20 +122,13 @@ export interface CrossJurisdictionSwapRoute {
   targetCloseProof?: CrossJurisdictionCloseProof;
   priceTicks?: bigint;
   fillSeq?: number;
-  cumulativeFillRatio?: number; // Coarse 0-65535 ratio; this is the on-chain uint16 dispute form.
-  fillNumerator?: bigint;
-  fillDenominator?: bigint;
-  filledSourceAmount?: bigint;
-  filledTargetAmount?: bigint;
+  /** The whole fill: both legs settle floor(total * ratio / 65535), off-chain and in a dispute. */
+  cumulativeFillRatio?: number;
   /** Cumulative book execution amounts; cooperative close uses source spend. */
   executionSourceAmount?: bigint;
   executionTargetAmount?: bigint;
-  pendingClearRequestedAt?: number;
   domain?: CrossJurisdictionRouteDomain;
   timePolicy?: CrossJurisdictionTimePolicy;
-  clearingPolicy?: 'manual' | 'full_fill' | 'cancel_and_clear';
-  riskMode?: 'fully_collateralized' | 'partially_collateralized' | 'credit_line' | 'unsecured_internalized';
-  claimedRatio?: number;
   /** Sticky ratio from this entity's single-shot Source registry slot. */
   sourceRegistryFillRatio?: number;
   /** Latest ratio from this entity's replaceable Target registry slot. */
@@ -162,13 +155,8 @@ export interface CrossJurisdictionSwapRoute {
     fullSecret: string;
     reveals: [string, string, string, string];
   };
-  sourceClaimed?: bigint;
-  targetClaimed?: bigint;
   status: CrossJurisdictionSwapStatus;
   createdAt: number;
   updatedAt: number;
   expiresAt?: number;
-  settledAt?: number;
-  error?: string;
-  memo?: string;
 }

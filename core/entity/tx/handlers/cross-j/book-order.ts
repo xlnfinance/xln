@@ -8,7 +8,6 @@ import {
   getTypedCrossJurisdictionBookAdmissionFailure,
 } from '../../../../books/swap/cross-j/orderbook';
 import {
-  CROSS_J_MAX_FILL_RATIO,
   cloneCrossJurisdictionRoute,
   compareCrossJurisdictionRouteStatus,
   applyCrossJurisdictionFillProgress,
@@ -130,23 +129,15 @@ const applyNewBookProgress = (
   data: CrossJurisdictionBookProgressData,
   now: number,
 ): ReturnType<typeof withCanonicalCrossJurisdictionRouteHash> => {
-  const ratio = Math.floor(Number(data.cumulativeFillRatio));
-  const preserveExact =
-    ratio === getCrossJurisdictionCommittedProofRatio(route) &&
-    route.fillNumerator !== undefined &&
-    route.fillDenominator !== undefined;
   const next = applyCrossJurisdictionFillProgress(route, {
     fillSeq: data.fillSeq,
-    cumulativeFillRatio: ratio,
-    fillNumerator: preserveExact ? route.fillNumerator : BigInt(ratio),
-    fillDenominator: preserveExact ? route.fillDenominator : BigInt(CROSS_J_MAX_FILL_RATIO),
+    cumulativeFillRatio: data.cumulativeFillRatio,
     cumulativeExecutionSourceAmount: data.cumulativeExecutionSourceAmount,
     cumulativeExecutionTargetAmount: data.cumulativeExecutionTargetAmount,
   }, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
   applyCrossJurisdictionExecutionProgress(next, data, route);
   if (data.cancelRemainder) {
     transitionCrossJurisdictionRouteStatus(next, 'clear_requested', now);
-    next.clearingPolicy = 'cancel_and_clear';
   }
   return next;
 };
@@ -345,7 +336,6 @@ export const applyCrossJurisdictionBookFillToState = (
         mirrors.set(route.orderId, {
           ...mirror,
           status: 'clear_requested',
-          clearingPolicy: 'cancel_and_clear',
           updatedAt: now,
         });
       }

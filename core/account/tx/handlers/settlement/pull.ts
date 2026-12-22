@@ -132,17 +132,8 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
     route.targetCloseProof !== undefined ||
     route.fillSeq !== undefined ||
     route.cumulativeFillRatio !== undefined ||
-    route.fillNumerator !== undefined ||
-    route.fillDenominator !== undefined ||
-    route.filledSourceAmount !== undefined ||
-    route.filledTargetAmount !== undefined ||
     route.executionSourceAmount !== undefined ||
-    route.executionTargetAmount !== undefined ||
-    route.pendingClearRequestedAt !== undefined ||
-    route.claimedRatio !== undefined ||
-    route.sourceClaimed !== undefined ||
-    route.targetClaimed !== undefined ||
-    route.settledAt !== undefined
+    route.executionTargetAmount !== undefined
   ) {
     return 'Cross-j pull opening must be a zero-progress resting route';
   }

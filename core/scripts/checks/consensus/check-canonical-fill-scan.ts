@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 
 import {
   CROSS_J_MAX_FILL_RATIO,
+  crossJurisdictionFillProgressError,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionCommittedProofRatio,
-  validateCrossJurisdictionFillProgress,
 } from '../../../extensions/cross-j';
 import { HASHLADDER_MAX_FILL_RATIO } from '../../../protocol/htlc/hash-ladder';
 import { MAX_SWAP_FILL_RATIO, exactFillRatioToUint16 } from '../../../books/swap/swap-execution';
@@ -77,86 +77,46 @@ requireCondition(MAX_SWAP_FILL_RATIO === UINT16_MAX, 'swap fill ratio must be ui
 requireCondition(HASHLADDER_MAX_FILL_RATIO === UINT16_MAX, 'hash-ladder fill ratio must be uint16 max');
 requireCondition(CROSS_J_MAX_FILL_RATIO === UINT16_MAX, 'cross-j fill ratio must be uint16 max');
 
-const quarterProofRatio = exactFillRatioToUint16({ numerator: 1n, denominator: 4n });
-requireCondition(quarterProofRatio === 16_384, `unexpected quarter proof ratio ${quarterProofRatio}`);
+const quarter = exactFillRatioToUint16({ numerator: 1n, denominator: 4n });
+requireCondition(quarter === 16_384, `unexpected quarter ratio ${quarter}`);
 
-const exactRoute = makeRoute({
-  cumulativeFillRatio: quarterProofRatio,
-  claimedRatio: quarterProofRatio,
-  fillNumerator: 1n,
-  fillDenominator: 4n,
-});
-const committed = getCrossJurisdictionCommittedFillAmounts(exactRoute);
-requireCondition(committed.fillRatio === quarterProofRatio, 'exact route must project one proof ratio');
-requireCondition(committed.filledSourceAmount === 10_000_000_000_000_000n, 'source economics must stay exact');
-requireCondition(committed.filledTargetAmount === 25_000_000_000_000_000_000n, 'target economics must stay exact');
-requireCondition(
-  (committed.sourceTotal * BigInt(committed.fillRatio)) / BigInt(CROSS_J_MAX_FILL_RATIO) !== committed.filledSourceAmount,
-  'scan fixture must prove exact economics are not rehydrated from uint16',
-);
-
-const progress = validateCrossJurisdictionFillProgress(makeRoute(), {
-  fillSeq: 1,
-  cumulativeFillRatio: quarterProofRatio,
-  fillNumerator: 1n,
-  fillDenominator: 4n,
-  cumulativeSourceAmount: 10_000_000_000_000_000n,
-  cumulativeTargetAmount: 25_000_000_000_000_000_000n,
-});
-if (!progress.ok) {
-  throw new Error(`exact fill progress rejected: ${progress.error}`);
-}
-requireCondition(progress.value.nextRatio === quarterProofRatio, 'fill progress must derive exact proof ratio');
-requireCondition(progress.value.incrementalSourceAmount === 10_000_000_000_000_000n, 'fill progress source increment drifted');
-requireCondition(progress.value.incrementalTargetAmount === 25_000_000_000_000_000_000n, 'fill progress target increment drifted');
-
-
-const invalidProgress = validateCrossJurisdictionFillProgress(makeRoute(), {
-  fillSeq: 1,
-  cumulativeFillRatio: 0,
-  fillNumerator: 5n,
-  fillDenominator: 4n,
-});
-if (invalidProgress.ok) {
-  throw new Error('invalid exact fill progress must not be accepted');
+const committed = getCrossJurisdictionCommittedFillAmounts(makeRoute({ cumulativeFillRatio: quarter }));
+for (const [filled, total] of [
+  [committed.filledSourceAmount, committed.sourceTotal],
+  [committed.filledTargetAmount, committed.targetTotal],
+] as const) {
+  requireCondition(filled === (total * 16_384n) / 65_535n, 'a fill must round down exactly as ClauseEvaluator does');
 }
 requireCondition(
-  invalidProgress.error === 'CROSS_J_EXACT_FILL_RATIO_INVALID:canonical-fill-scan:5/4',
-  `unexpected invalid exact fill progress error: ${invalidProgress.error}`,
+  getCrossJurisdictionCommittedFillAmounts(makeRoute()).fillRatio === 0,
+  'a route without a ratio must be unfilled',
 );
 
-assertThrows(
-  () => getCrossJurisdictionCommittedProofRatio({
-    orderId: 'coarse-only',
-    cumulativeFillRatio: 1,
-  }),
-  'CROSS_J_EXACT_FILL_RATIO_REQUIRED:coarse-only',
-);
-assertThrows(
-  () => getCrossJurisdictionCommittedProofRatio({
-    orderId: 'coarse-exact-divergence',
-    cumulativeFillRatio: quarterProofRatio - 1,
-    fillNumerator: 1n,
-    fillDenominator: 4n,
-  }),
-  'CROSS_J_COARSE_EXACT_RATIO_MISMATCH:coarse-exact-divergence',
-);
-const missingExactProgress = validateCrossJurisdictionFillProgress(makeRoute(), {
-  fillSeq: 1,
-  cumulativeFillRatio: quarterProofRatio,
-});
+const step = { fillSeq: 1, cumulativeFillRatio: quarter, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
+requireCondition(crossJurisdictionFillProgressError(makeRoute(), step) === null, 'a first fill must be accepted');
 requireCondition(
-  !missingExactProgress.ok && missingExactProgress.error === 'CROSS_J_EXACT_FILL_RATIO_REQUIRED:canonical-fill-scan',
-  `coarse-only fill must fail loud: ${missingExactProgress.ok ? 'accepted' : missingExactProgress.error}`,
+  crossJurisdictionFillProgressError(makeRoute({
+    fillSeq: 1, cumulativeFillRatio: quarter, executionSourceAmount: 1n, executionTargetAmount: 1n,
+  }), { ...step, fillSeq: 2, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 2n }) === null,
+  'a fill below one ratio step must advance the execution amounts alone',
+);
+for (const bad of [
+  { ...step, fillSeq: 2 },
+  { ...step, cumulativeFillRatio: UINT16_MAX + 1 },
+  { ...step, cumulativeFillRatio: 0, cumulativeExecutionSourceAmount: 0n },
+]) {
+  requireCondition(crossJurisdictionFillProgressError(makeRoute(), bad) !== null, `accepted a wrong step: ${bad.fillSeq}:${bad.cumulativeFillRatio}`);
+}
+assertThrows(
+  () => getCrossJurisdictionCommittedProofRatio({ orderId: 'out-of-range', cumulativeFillRatio: UINT16_MAX + 1 }),
+  'CROSS_J_FILL_RATIO_INVALID:out-of-range',
 );
 
 for (const [path, markers] of [
   ['core/extensions/cross-j/index.ts', [
     'getCrossJurisdictionCommittedProofRatio',
     'getCrossJurisdictionCommittedFillAmounts',
-    'readCrossJurisdictionExactFillRatio',
-    'Runtime order progress is exact.',
-    'uint16 projection used by hash-ladder/dispute plumbing',
+    'The one place where a fill ratio becomes money.',
   ]],
   ['core/extensions/cross-j/orderbook.ts', [
     'getCrossJurisdictionCommittedFillAmounts',
@@ -195,10 +155,9 @@ const auditDocPath = 'docs/security/canonical-fill-scan.md';
 const auditDoc = readText(auditDocPath);
 for (const marker of [
   '# Canonical Fill Scan',
-  'Last refreshed: 2026-07-09',
+  'Last refreshed: 2026-12-22',
   'bun run security:canonical-fill',
-  'Exact bigint amounts are the source of truth',
-  'proof projections for hash-ladder and dispute plumbing',
+  'The ratio is the only stored fill',
 ]) {
   assertIncludes(auditDoc, marker, auditDocPath);
 }

@@ -3,6 +3,7 @@
 import type { JurisdictionConfig } from '../../../../protocol/config/jurisdiction-config';
 import { DaemonControlClient, setupCustody } from '../../../../node/orchestrator/daemon-control';
 import { crossLoadSignerLabels, deriveManagedSignerSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
+import { CROSS_J_MAX_FILL_RATIO } from '../../../../extensions/cross-j';
 import type { CrossHub } from './cross-hub';
 import { deriveAccountWatchSeed } from '../../../../protocol/identity/account-watch-seed';
 import { type ConnectedRuntime, waitForCounterpartyCredit } from '../worker-runtime';
@@ -94,8 +95,6 @@ export const waitForSettledCrossRoute = async (
   sourceHubEntityId: string,
   targetHubEntityId: string,
   orderId: string,
-  sourceAmount: bigint,
-  targetAmount: bigint,
 ) => {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
@@ -106,10 +105,8 @@ export const waitForSettledCrossRoute = async (
     if (
       source?.status === 'settled' &&
       target?.status === 'settled' &&
-      source.filledSourceAmount === sourceAmount &&
-      source.filledTargetAmount === targetAmount &&
-      target.filledSourceAmount === sourceAmount &&
-      target.filledTargetAmount === targetAmount
+      source.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO &&
+      target.cumulativeFillRatio === CROSS_J_MAX_FILL_RATIO
     )
       return source;
     await sleep(250);

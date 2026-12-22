@@ -941,8 +941,6 @@ export async function waitForOutCapAtLeast(
                             orderId: String(pull.crossJurisdiction.orderId || ''),
                             leg: String(pull.crossJurisdiction.leg || ''),
                             status: String(pull.crossJurisdiction.status || ''),
-                            cumulativeFillRatio: Number(pull.crossJurisdiction.cumulativeFillRatio || 0),
-                            claimedRatio: Number(pull.crossJurisdiction.claimedRatio || 0),
                           }
                         : null,
                     })),
@@ -972,9 +970,6 @@ export async function waitForOutCapAtLeast(
                 sourcePull: String(route?.sourcePull?.pullId || ''),
                 targetPull: String(route?.targetPull?.pullId || ''),
                 cumulativeFillRatio: Number(route?.cumulativeFillRatio || 0),
-                claimedRatio: Number(route?.claimedRatio || 0),
-                filledSourceAmount: stringifyBig(route?.filledSourceAmount),
-                filledTargetAmount: stringifyBig(route?.filledTargetAmount),
               })),
             };
           })

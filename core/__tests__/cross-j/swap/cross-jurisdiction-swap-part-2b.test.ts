@@ -241,13 +241,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      claimedRatio: 32_768,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
     };
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     targetState.crossJurisdictionSwaps?.set(route.orderId, cloneCrossJurisdictionRoute(route));
@@ -273,7 +266,7 @@ describe('cross-jurisdiction hashledger swap', () => {
           fullHash: route.sourcePull!.fullHash,
           partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
           crossJurisdiction: buildCrossJurisdictionPullBinding(
-            { ...route, status: 'clearing', clearingPolicy: 'cancel_and_clear' },
+            { ...route, status: 'clearing' },
             'source',
           ),
           createdHeight: 0,
@@ -456,25 +449,10 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'clearing' as const,
       fillSeq: 1,
       cumulativeFillRatio: highRatio,
-      claimedRatio: highRatio,
-      fillNumerator: BigInt(highRatio),
-      fillDenominator: 65_535n,
-      filledSourceAmount: (BigInt(prepared.source.amount) * BigInt(highRatio)) / 65_535n,
-      filledTargetAmount: (BigInt(prepared.target.amount) * BigInt(highRatio)) / 65_535n,
-      sourceClaimed: (BigInt(prepared.source.amount) * BigInt(highRatio)) / 65_535n,
-      targetClaimed: (BigInt(prepared.target.amount) * BigInt(highRatio)) / 65_535n,
-      clearingPolicy: 'cancel_and_clear' as const,
     };
     const lowRoute = {
       ...highRoute,
       cumulativeFillRatio: lowRatio,
-      claimedRatio: lowRatio,
-      fillNumerator: BigInt(lowRatio),
-      fillDenominator: 65_535n,
-      filledSourceAmount: (BigInt(prepared.source.amount) * BigInt(lowRatio)) / 65_535n,
-      filledTargetAmount: (BigInt(prepared.target.amount) * BigInt(lowRatio)) / 65_535n,
-      sourceClaimed: (BigInt(prepared.source.amount) * BigInt(lowRatio)) / 65_535n,
-      targetClaimed: (BigInt(prepared.target.amount) * BigInt(lowRatio)) / 65_535n,
     };
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, highRoute);
     const highBinary = buildCrossJurisdictionPullReveal(highRoute, highRatio, privateSeed).binary;
@@ -569,14 +547,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       ...prepared,
       status: 'clearing' as const,
       cumulativeFillRatio: fillRatio,
-      claimedRatio: fillRatio,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
-      clearingPolicy: 'cancel_and_clear' as const,
     };
     const privateSeed = deriveCrossJurisdictionPrivateSeed(env.runtimeSeed!, prepared);
     const binary = buildCrossJurisdictionPullReveal(prepared, fillRatio, privateSeed).binary;
@@ -673,13 +643,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       ...prepared,
       status: 'clearing',
       cumulativeFillRatio: fillRatio,
-      claimedRatio: fillRatio,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
     }, binary);
     const account = makeAccount(sourceUser, sourceHub);
     const sourcePull = prepared.sourcePull!;
@@ -731,10 +694,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         ...committedPull.crossJurisdiction!,
         status: 'clearing',
         cumulativeFillRatio: fillRatio,
-        fillNumerator: 1n,
-        fillDenominator: 2n,
-        filledSourceAmount: 500n,
-        filledTargetAmount: 450n,
       },
     });
     const committedRoot = computeAccountStateRoot(committedAccount.state);
@@ -848,13 +807,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       status: 'partially_filled' as const,
       fillSeq: 1,
       cumulativeFillRatio: 32_768,
-      claimedRatio: 32_768,
-      fillNumerator: 1n,
-      fillDenominator: 2n,
-      filledSourceAmount: 500n,
-      filledTargetAmount: 450n,
-      sourceClaimed: 500n,
-      targetClaimed: 450n,
     };
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     installSwapOffer(getTestAccountForWrite(state, sourceHub), {
