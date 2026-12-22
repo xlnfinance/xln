@@ -3447,7 +3447,7 @@ fn apply_remove_book_order(
     let data = tx
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
-    let supplied_route = field(data, "route").ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
+    let supplied_route = field(data, "route").ok_or_else(|| rejected(tx.kind, "ROUTE_MISSING"))?;
     let route = peer_route(supplied_route, tx.kind)?;
     let order_id = exact_order_id(data, tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;

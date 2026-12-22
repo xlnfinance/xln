@@ -168,6 +168,10 @@ const cases = (): Case[] => {
     { name: 'admit-after-cancel', initial: sourceHub({ ...resting(), status: 'cancelled', updatedAt: NOW + 5 }), tx: admit(resting()) },
     { name: 'admit-twice-keeps-fills', initial: withAdmission({ route: filledRoute() }, resting()), tx: admit(resting()) },
     { name: 'remove-own-order', initial: withAdmission({}, resting()), tx: remove(resting()) },
+    { name: 'remove-without-route', initial: withAdmission({}, resting()), tx: {
+      type: 'removeCrossJurisdictionBookOrder',
+      data: { orderId: resting().orderId, sourceEntityId: SOURCE_USER },
+    } },
     { name: 'remove-own-order-with-confirmation', initial: withAdmission({}, resting()), tx: remove(resting(), { sourceAccountId: SOURCE_USER }) },
     { name: 'remove-remote-order', initial: targetHub(resting(materialized(atTargetHub))), tx: remove(resting(materialized(atTargetHub)), { sourceAccountId: SOURCE_USER }) },
     { name: 'remove-unknown-order', initial: targetHub(), tx: remove({ ...resting(materialized(atTargetHub)), fillSeq: 1 }, { sourceAccountId: SOURCE_USER }) },
