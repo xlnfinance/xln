@@ -18,178 +18,79 @@ import {
   KEY_LIVE_BOOK_LEAF,
   decodeEntityId,
   keyLiveAccount,
-  keyLiveAccountField,
-  keyLiveAccountFieldChunk,
   keyLiveAccountPrefix,
   keyLiveBook,
   keyLiveBookPrefix,
   keyLiveEntity,
-  keyLiveEntityField,
-  keyLiveEntityFieldChunk,
-  parseLiveAccountBranchKey,
-  parseLiveAccountFieldKey,
   parseLiveAccountKey,
-  parseLiveAccountLeafKey,
-  parseLiveBookBranchKey,
   parseLiveBookKey,
-  parseLiveBookLeafKey,
-  parseLiveEntityBranchKey,
-  parseLiveEntityFieldKey,
-  parseLiveEntityLeafKey,
 } from '../../keys';
-import { decodeAccountGraphManifest, readAccountStorageLayout } from '../../schema/account-layout';
-import { decodeEntityGraphManifest, readEntityStorageLayout } from '../../schema/entity/layout';
-import { ACCOUNT_TREE_NAMESPACE_TAG } from '../../schema/account-graph-codec';
-import { ENTITY_COLLECTION_NAMESPACE_TAG } from '../../schema/entity/graph-codec';
+import { readAccountStorageLayout } from '../../schema/account-layout';
+import { readEntityStorageLayout } from '../../schema/entity/layout';
 import {
   assertStorageAccountDocBinding,
   assertStorageEntityDocBinding,
 } from '../../schema/authoritative-schema';
 import type { RuntimeDbLike } from '../../types';
 import { readStorageBookGraph } from '../book-graph';
+import { accountDeclaredRows, entityDeclaredRows, graphRowOwner } from './snapshot-graph';
 
-const assertExactKey = (actual: Buffer, expected: Buffer, code: string): void => {
-  if (!actual.equals(expected)) {
-    throw new Error(`${code}:actual=${actual.toString('hex')}:expected=${expected.toString('hex')}`);
-  }
-};
+const LIVE_ROOTS = { entity: keyLiveEntity, account: keyLiveAccount, book: keyLiveBook };
 
-const accountOwnerKey = (entityId: string, counterpartyId: string): string =>
-  keyLiveAccount(entityId, counterpartyId).toString('hex');
-
-const bookOwnerKey = (entityId: string, pairId: string): string =>
-  keyLiveBook(entityId, pairId).toString('hex');
+/** The families of child rows, each with the name its owner error carries. */
+const LIVE_GRAPH_ROWS = [
+  [KEY_LIVE_ACCOUNT_BRANCH, 'ACCOUNT_GRAPH'],
+  [KEY_LIVE_ACCOUNT_LEAF, 'ACCOUNT_GRAPH'],
+  [KEY_LIVE_ENTITY_BRANCH, 'ENTITY_GRAPH'],
+  [KEY_LIVE_ENTITY_LEAF, 'ENTITY_GRAPH'],
+  [KEY_LIVE_ENTITY_FIELD, 'ENTITY_FIELD'],
+  [KEY_LIVE_ACCOUNT_FIELD, 'ACCOUNT_FIELD'],
+  [KEY_LIVE_BOOK_BRANCH, 'BOOK_GRAPH'],
+  [KEY_LIVE_BOOK_LEAF, 'BOOK_GRAPH'],
+] as const;
 
 /** Verify all roots first, then reject every graph row without a typed root. */
 export const verifyLiveStorageIntegrity = async (db: RuntimeDbLike): Promise<void> => {
-  const entityOwners = new Map<string, Readonly<{
-    fieldTags: ReadonlySet<number>;
-    namespaceTags: ReadonlySet<number>;
-  }>>();
+  const owners = new Map<string, ReturnType<typeof entityDeclaredRows>>();
   for await (const key of iterateKeys(db, { prefix: Buffer.from([KEY_LIVE_ENTITY]) })) {
     if (key.length !== 33) throw new Error(`STORAGE_LIVE_ENTITY_KEY_INVALID:${key.toString('hex')}`);
     const entityId = decodeEntityId(key.subarray(1));
-    assertExactKey(key, keyLiveEntity(entityId), 'STORAGE_LIVE_ENTITY_KEY_MISMATCH');
     const stored = await readEntityStorageLayout(db, entityId, key);
     if (!stored) throw new Error(`STORAGE_LIVE_ENTITY_MISSING:${key.toString('hex')}`);
-    assertStorageEntityDocBinding(
-      stored.doc,
-      entityId,
-      'startup-integrity',
-    );
-    const manifest = decodeEntityGraphManifest(stored.rootValue);
-    entityOwners.set(key.toString('hex'), {
-      fieldTags: new Set(manifest.fields.map(field => field.tag)),
-      namespaceTags: new Set(
-        manifest.trees.map(tree => ENTITY_COLLECTION_NAMESPACE_TAG[tree.namespace]),
-      ),
-    });
+    assertStorageEntityDocBinding(stored.doc, entityId, 'startup-integrity');
+    owners.set(key.toString('hex'), entityDeclaredRows(stored.rootValue));
   }
 
-  const accountOwners = new Map<string, Readonly<{
-    fieldTags: ReadonlySet<number>;
-    namespaceTags: ReadonlySet<number>;
-  }>>();
   for await (const key of iterateKeys(db, { prefix: keyLiveAccountPrefix() })) {
-    const parsed = parseLiveAccountKey(key);
-    assertExactKey(key, keyLiveAccount(parsed.entityId, parsed.counterpartyId), 'STORAGE_LIVE_ACCOUNT_KEY_MISMATCH');
-    const stored = await readAccountStorageLayout(db, parsed.entityId, parsed.counterpartyId, key);
+    const { entityId, counterpartyId } = parseLiveAccountKey(key);
+    const stored = await readAccountStorageLayout(db, entityId, counterpartyId, key);
     if (!stored) throw new Error(`STORAGE_LIVE_ACCOUNT_MISSING:${key.toString('hex')}`);
-    assertStorageAccountDocBinding(
-      stored.doc,
-      parsed.entityId,
-      parsed.counterpartyId,
-      'startup-integrity',
-    );
-    const manifest = decodeAccountGraphManifest(stored.rootValue);
-    accountOwners.set(accountOwnerKey(parsed.entityId, parsed.counterpartyId), {
-      fieldTags: new Set(manifest.fields.map(field => field.tag)),
-      namespaceTags: new Set(
-        manifest.trees.map(tree => ACCOUNT_TREE_NAMESPACE_TAG[tree.namespace]),
-      ),
-    });
+    assertStorageAccountDocBinding(stored.doc, entityId, counterpartyId, 'startup-integrity');
+    owners.set(key.toString('hex'), accountDeclaredRows(stored.rootValue));
   }
 
-  const bookOwners = new Set<string>();
   for await (const key of iterateKeys(db, { prefix: keyLiveBookPrefix() })) {
-    const parsed = parseLiveBookKey(key);
-    assertExactKey(key, keyLiveBook(parsed.entityId, parsed.pairId), 'STORAGE_LIVE_BOOK_KEY_MISMATCH');
-    if (!await readStorageBookGraph(db, parsed.entityId, parsed.pairId)) {
-      throw new Error(`STORAGE_BOOK_GRAPH_MISSING:${parsed.entityId}:${parsed.pairId}`);
+    const { entityId, pairId } = parseLiveBookKey(key);
+    if (!await readStorageBookGraph(db, entityId, pairId)) {
+      throw new Error(`STORAGE_BOOK_GRAPH_MISSING:${entityId}:${pairId}`);
     }
-    bookOwners.add(bookOwnerKey(parsed.entityId, parsed.pairId));
+    owners.set(key.toString('hex'), {});
   }
 
-  // Verification owns a stable projection. The owner maps above contain only
+  // Verification owns a stable projection. The owner map above contains only
   // roots that were read and validated in this pass; child rows need membership
   // and declaration checks, not another DB read of that same root per child.
-  for (const tag of [KEY_LIVE_ACCOUNT_BRANCH, KEY_LIVE_ACCOUNT_LEAF] as const) {
+  for (const [tag, name] of LIVE_GRAPH_ROWS) {
     for await (const key of iterateKeys(db, { prefix: Buffer.from([tag]) })) {
-      const parsed = tag === KEY_LIVE_ACCOUNT_BRANCH
-        ? parseLiveAccountBranchKey(key)
-        : parseLiveAccountLeafKey(key);
-      const owner = accountOwnerKey(parsed.entityId, parsed.counterpartyId);
-      if (!accountOwners.get(owner)?.namespaceTags.has(parsed.namespaceTag)) {
-        throw new Error(`STORAGE_ACCOUNT_GRAPH_OWNER_MISSING:${owner}`);
-      }
-    }
-  }
-
-  for (const tag of [KEY_LIVE_ENTITY_BRANCH, KEY_LIVE_ENTITY_LEAF] as const) {
-    for await (const key of iterateKeys(db, { prefix: Buffer.from([tag]) })) {
-      const parsed = tag === KEY_LIVE_ENTITY_BRANCH
-        ? parseLiveEntityBranchKey(key)
-        : parseLiveEntityLeafKey(key);
-      const owner = keyLiveEntity(parsed.entityId).toString('hex');
-      if (!entityOwners.get(owner)?.namespaceTags.has(parsed.namespaceTag)) {
-        throw new Error(`STORAGE_ENTITY_GRAPH_OWNER_MISSING:${owner}`);
-      }
-    }
-  }
-
-  for await (const key of iterateKeys(db, { prefix: Buffer.from([KEY_LIVE_ENTITY_FIELD]) })) {
-    const parsed = parseLiveEntityFieldKey(key);
-    assertExactKey(
-      key,
-      parsed.chunkIndex === undefined
-        ? keyLiveEntityField(parsed.entityId, parsed.fieldTag)
-        : keyLiveEntityFieldChunk(parsed.entityId, parsed.fieldTag, parsed.chunkIndex),
-      'STORAGE_LIVE_ENTITY_FIELD_KEY_MISMATCH',
-    );
-    const owner = keyLiveEntity(parsed.entityId).toString('hex');
-    if (!entityOwners.get(owner)?.fieldTags.has(parsed.fieldTag)) {
-      throw new Error(`STORAGE_ENTITY_FIELD_OWNER_MISSING:${owner}`);
-    }
-  }
-
-  for await (const key of iterateKeys(db, { prefix: Buffer.from([KEY_LIVE_ACCOUNT_FIELD]) })) {
-    const parsed = parseLiveAccountFieldKey(key);
-    assertExactKey(
-      key,
-      parsed.chunkIndex === undefined
-        ? keyLiveAccountField(parsed.entityId, parsed.counterpartyId, parsed.fieldTag)
-        : keyLiveAccountFieldChunk(
-            parsed.entityId,
-            parsed.counterpartyId,
-            parsed.fieldTag,
-            parsed.chunkIndex,
-          ),
-      'STORAGE_LIVE_ACCOUNT_FIELD_KEY_MISMATCH',
-    );
-    const owner = accountOwnerKey(parsed.entityId, parsed.counterpartyId);
-    if (!accountOwners.get(owner)?.fieldTags.has(parsed.fieldTag)) {
-      throw new Error(`STORAGE_ACCOUNT_FIELD_OWNER_MISSING:${owner}`);
-    }
-  }
-
-  for (const tag of [KEY_LIVE_BOOK_BRANCH, KEY_LIVE_BOOK_LEAF] as const) {
-    for await (const key of iterateKeys(db, { prefix: Buffer.from([tag]) })) {
-      const parsed = tag === KEY_LIVE_BOOK_BRANCH
-        ? parseLiveBookBranchKey(key)
-        : parseLiveBookLeafKey(key);
-      const owner = bookOwnerKey(parsed.entityId, parsed.pairId);
-      if (!bookOwners.has(owner)) {
-        throw new Error(`STORAGE_BOOK_GRAPH_OWNER_MISSING:${owner}`);
+      const row = graphRowOwner(LIVE_ROOTS, key);
+      const owner = row.key.toString('hex');
+      const declared = owners.get(owner);
+      if (
+        !declared
+        || (row.fieldTag !== undefined && !declared.fieldTags?.has(row.fieldTag))
+        || (row.namespaceTag !== undefined && !declared.namespaceTags?.has(row.namespaceTag))
+      ) {
+        throw new Error(`STORAGE_${name}_OWNER_MISSING:${owner}`);
       }
     }
   }

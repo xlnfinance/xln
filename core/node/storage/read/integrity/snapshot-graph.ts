@@ -61,109 +61,89 @@ import { readRuntimeMachineGraph } from '../../wal/runtime-machine-graph';
 
 const ownerKey = (key: Buffer): string => key.toString('hex');
 
-type SnapshotGraphOwner = Readonly<
-  | { kind: 'account'; namespaceTags: ReadonlySet<number>; fieldTags: ReadonlySet<number> }
-  | { kind: 'entity'; namespaceTags: ReadonlySet<number>; fieldTags: ReadonlySet<number> }
-  | { kind: 'book' }
->;
+/** The child rows a root declares. A book header declares none by number. */
+type DeclaredRows = Readonly<{ fieldTags?: ReadonlySet<number>; namespaceTags?: ReadonlySet<number> }>;
+
+export const entityDeclaredRows = (rootValue: Buffer): DeclaredRows => {
+  const manifest = decodeEntityGraphManifest(rootValue);
+  return {
+    fieldTags: new Set(manifest.fields.map(field => field.tag)),
+    namespaceTags: new Set(manifest.trees.map(tree => ENTITY_COLLECTION_NAMESPACE_TAG[tree.namespace])),
+  };
+};
+
+export const accountDeclaredRows = (rootValue: Buffer): DeclaredRows => {
+  const manifest = decodeAccountGraphManifest(rootValue);
+  return {
+    fieldTags: new Set(manifest.fields.map(field => field.tag)),
+    namespaceTags: new Set(manifest.trees.map(tree => ACCOUNT_TREE_NAMESPACE_TAG[tree.namespace])),
+  };
+};
 
 const collectSnapshotOwners = async (
   db: RuntimeDbLike,
   height: number,
-): Promise<ReadonlyMap<string, SnapshotGraphOwner>> => {
-  const owners = new Map<string, SnapshotGraphOwner>();
+): Promise<ReadonlyMap<string, DeclaredRows>> => {
+  const owners = new Map<string, DeclaredRows>();
   for await (const key of iterateKeys(db, { prefix: keySnapshotEntityPrefix(height) })) {
-    const parsed = parseSnapshotEntityKey(key);
-    if (parsed.height !== height) throw new Error('STORAGE_SNAPSHOT_ENTITY_HEIGHT_MISMATCH');
-    const manifest = decodeEntityGraphManifest(await readRequiredRaw(db, key));
-    owners.set(ownerKey(key), {
-      kind: 'entity',
-      namespaceTags: new Set(manifest.trees.map(tree => ENTITY_COLLECTION_NAMESPACE_TAG[tree.namespace])),
-      fieldTags: new Set(manifest.fields.map(field => field.tag)),
-    });
+    parseSnapshotEntityKey(key);
+    owners.set(ownerKey(key), entityDeclaredRows(await readRequiredRaw(db, key)));
   }
   for await (const key of iterateKeys(db, { prefix: keySnapshotAccountPrefix(height) })) {
-    const parsed = parseSnapshotAccountKey(key);
-    if (parsed.height !== height) throw new Error('STORAGE_SNAPSHOT_ACCOUNT_HEIGHT_MISMATCH');
-    const manifest = decodeAccountGraphManifest(await readRequiredRaw(db, key));
-    owners.set(ownerKey(key), {
-      kind: 'account',
-      namespaceTags: new Set(manifest.trees.map(tree => ACCOUNT_TREE_NAMESPACE_TAG[tree.namespace])),
-      fieldTags: new Set(manifest.fields.map(field => field.tag)),
-    });
+    parseSnapshotAccountKey(key);
+    owners.set(ownerKey(key), accountDeclaredRows(await readRequiredRaw(db, key)));
   }
   for await (const key of iterateKeys(db, { prefix: keySnapshotBookPrefix(height) })) {
     parseLiveBookKey(key, 9);
     decodeValidatedBuffer(await readRequiredRaw(db, key), decodeStorageBookHeader);
-    owners.set(ownerKey(key), { kind: 'book' });
+    owners.set(ownerKey(key), {});
   }
   return owners;
 };
 
-const graphOwner = (
-  height: number,
-  liveKey: Buffer,
-): Readonly<{
-  key: Buffer;
-  namespaceTag?: number;
-  fieldTag?: number;
-  auxiliaryOwnerKind?: 'entity' | 'account';
-}> => {
+/** Root keys of the live projection or of one snapshot. Each family has its own first byte. */
+type RootKeys = Readonly<{
+  entity: (entityId: string) => Buffer;
+  account: (entityId: string, counterpartyId: string) => Buffer;
+  book: (entityId: string, pairId: string) => Buffer;
+}>;
+
+type GraphRowOwner = Readonly<{ key: Buffer; namespaceTag?: number; fieldTag?: number }>;
+
+/** The root that must declare one graph row, read from the row's own key. */
+export const graphRowOwner = (roots: RootKeys, liveKey: Buffer): GraphRowOwner => {
   switch (liveKey[0]) {
     case KEY_LIVE_ENTITY_FIELD: {
-      const owner = parseLiveEntityFieldKey(liveKey);
-      return { key: keySnapshotEntityPrefix(height, owner.entityId), fieldTag: owner.fieldTag };
+      const { entityId, fieldTag } = parseLiveEntityFieldKey(liveKey);
+      return { key: roots.entity(entityId), fieldTag };
     }
-    case KEY_LIVE_ENTITY_BRANCH: {
-      const owner = parseLiveEntityBranchKey(liveKey);
-      return { key: keySnapshotEntityPrefix(height, owner.entityId), namespaceTag: owner.namespaceTag };
-    }
+    case KEY_LIVE_ENTITY_BRANCH:
     case KEY_LIVE_ENTITY_LEAF: {
-      const owner = parseLiveEntityLeafKey(liveKey);
-      return { key: keySnapshotEntityPrefix(height, owner.entityId), namespaceTag: owner.namespaceTag };
+      const parse = liveKey[0] === KEY_LIVE_ENTITY_BRANCH ? parseLiveEntityBranchKey : parseLiveEntityLeafKey;
+      const { entityId, namespaceTag } = parse(liveKey);
+      return { key: roots.entity(entityId), namespaceTag };
     }
     case KEY_LIVE_ACCOUNT_FIELD: {
-      const owner = parseLiveAccountFieldKey(liveKey);
-      return {
-        key: keySnapshotAccount(height, owner.entityId, owner.counterpartyId),
-        fieldTag: owner.fieldTag,
-      };
+      const { entityId, counterpartyId, fieldTag } = parseLiveAccountFieldKey(liveKey);
+      return { key: roots.account(entityId, counterpartyId), fieldTag };
     }
-    case KEY_LIVE_ACCOUNT_BRANCH: {
-      const owner = parseLiveAccountBranchKey(liveKey);
-      return {
-        key: keySnapshotAccount(height, owner.entityId, owner.counterpartyId),
-        namespaceTag: owner.namespaceTag,
-      };
-    }
+    case KEY_LIVE_ACCOUNT_BRANCH:
     case KEY_LIVE_ACCOUNT_LEAF: {
-      const owner = parseLiveAccountLeafKey(liveKey);
-      return {
-        key: keySnapshotAccount(height, owner.entityId, owner.counterpartyId),
-        namespaceTag: owner.namespaceTag,
-      };
+      const parse = liveKey[0] === KEY_LIVE_ACCOUNT_BRANCH ? parseLiveAccountBranchKey : parseLiveAccountLeafKey;
+      const { entityId, counterpartyId, namespaceTag } = parse(liveKey);
+      return { key: roots.account(entityId, counterpartyId), namespaceTag };
     }
-    case KEY_LIVE_BOOK_BRANCH: {
-      const owner = parseLiveBookBranchKey(liveKey);
-      return { key: keySnapshotBook(height, owner.entityId, owner.pairId) };
-    }
+    case KEY_LIVE_BOOK_BRANCH:
     case KEY_LIVE_BOOK_LEAF: {
-      const owner = parseLiveBookLeafKey(liveKey);
-      return { key: keySnapshotBook(height, owner.entityId, owner.pairId) };
+      const parse = liveKey[0] === KEY_LIVE_BOOK_BRANCH ? parseLiveBookBranchKey : parseLiveBookLeafKey;
+      const { entityId, pairId } = parse(liveKey);
+      return { key: roots.book(entityId, pairId) };
     }
-    case KEY_CERTIFIED_BOARD_NODE: {
-      const owner = parseCertifiedBoardPathNodeKey(liveKey);
-      return {
-        key: keySnapshotEntityPrefix(height, owner.ownerEntityId),
-        auxiliaryOwnerKind: 'entity',
-      };
-    }
+    case KEY_CERTIFIED_BOARD_NODE:
+      return { key: roots.entity(parseCertifiedBoardPathNodeKey(liveKey).ownerEntityId) };
     case KEY_ACCOUNT_J_CLAIM_NODE: {
-      const owner = parseAccountJClaimPathNodeKey(liveKey);
-      return {
-        key: keySnapshotAccount(height, owner.ownerEntityId, owner.counterpartyId),
-        auxiliaryOwnerKind: 'account',
-      };
+      const { ownerEntityId, counterpartyId } = parseAccountJClaimPathNodeKey(liveKey);
+      return { key: roots.account(ownerEntityId, counterpartyId) };
     }
     default:
       throw new Error(`STORAGE_SNAPSHOT_GRAPH_TAG_INVALID:${String(liveKey[0])}`);
@@ -210,6 +190,11 @@ export const inspectSnapshotGraphRows = async (
   const machineView = createSnapshotRuntimeMachineGraphView(db, height);
   if (runtimeMachineRoot) await readRuntimeMachineGraph(machineView, runtimeMachineRoot);
   const owners = await collectSnapshotOwners(db, height);
+  const roots: RootKeys = {
+    entity: entityId => keySnapshotEntityPrefix(height, entityId),
+    account: (entityId, counterpartyId) => keySnapshotAccount(height, entityId, counterpartyId),
+    book: (entityId, pairId) => keySnapshotBook(height, entityId, pairId),
+  };
   const machineChunkCounts = new Map<string, number>();
   let count = 0;
   for await (const key of iterateKeys(db, { prefix: keySnapshotGraphPrefix(height) })) {
@@ -225,7 +210,7 @@ export const inspectSnapshotGraphRows = async (
       count += 1;
       continue;
     }
-    const ownership = graphOwner(height, parsed.liveKey);
+    const ownership = graphRowOwner(roots, parsed.liveKey);
     // Only auxiliary nodes have a value check here. Account/Entity/Book values
     // are checked by their root traversal; this pass checks every row's owner,
     // including unreachable rows, without reading unused values a second time.
@@ -236,29 +221,17 @@ export const inspectSnapshotGraphRows = async (
     if (!owner) {
       throw new Error(`STORAGE_SNAPSHOT_GRAPH_OWNER_MISSING:${ownership.key.toString('hex')}`);
     }
-    if (ownership.fieldTag !== undefined) {
-      if (owner.kind === 'book' || !owner.fieldTags.has(ownership.fieldTag)) {
-        throw new Error(
-          `STORAGE_SNAPSHOT_GRAPH_ACCOUNT_FIELD_UNDECLARED:` +
-            `owner=${ownership.key.toString('hex')}:field=${ownership.fieldTag}`,
-        );
-      }
-    } else if (ownership.namespaceTag !== undefined) {
-      if (owner.kind === 'book') {
-        throw new Error(`STORAGE_SNAPSHOT_GRAPH_OWNER_KIND_INVALID:${ownership.key.toString('hex')}`);
-      }
-      if (!owner.namespaceTags.has(ownership.namespaceTag)) {
-        throw new Error(
-          `STORAGE_SNAPSHOT_GRAPH_ACCOUNT_NAMESPACE_UNDECLARED:` +
-            `owner=${ownership.key.toString('hex')}:namespace=${ownership.namespaceTag}`,
-        );
-      }
-    } else if (ownership.auxiliaryOwnerKind !== undefined) {
-      if (owner.kind !== ownership.auxiliaryOwnerKind) {
-        throw new Error(`STORAGE_SNAPSHOT_GRAPH_OWNER_KIND_INVALID:${ownership.key.toString('hex')}`);
-      }
-    } else if (owner.kind !== 'book') {
-      throw new Error(`STORAGE_SNAPSHOT_GRAPH_OWNER_KIND_INVALID:${ownership.key.toString('hex')}`);
+    if (ownership.fieldTag !== undefined && !owner.fieldTags?.has(ownership.fieldTag)) {
+      throw new Error(
+        `STORAGE_SNAPSHOT_GRAPH_ACCOUNT_FIELD_UNDECLARED:` +
+          `owner=${ownership.key.toString('hex')}:field=${ownership.fieldTag}`,
+      );
+    }
+    if (ownership.namespaceTag !== undefined && !owner.namespaceTags?.has(ownership.namespaceTag)) {
+      throw new Error(
+        `STORAGE_SNAPSHOT_GRAPH_ACCOUNT_NAMESPACE_UNDECLARED:` +
+          `owner=${ownership.key.toString('hex')}:namespace=${ownership.namespaceTag}`,
+      );
     }
     count += 1;
   }
