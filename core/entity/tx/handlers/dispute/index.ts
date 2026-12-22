@@ -8,6 +8,7 @@ import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
  * J-batch mutations can be audited independently.
  */
 
+import { normalizeEntityRef } from '../../account-key';
 import type {
   AccountReplica,
   CrossJurisdictionDisputeRecovery,
@@ -72,6 +73,10 @@ const removeOrderbookRowForDispute = (
       ),
       remoteQueued: false,
     };
+  }
+  // Only the source Hub answers for fills, and only it gets the confirmation. A user who waited for one could not dispute.
+  if (normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(state.entityId)) {
+    return { localRemoved: false, remoteQueued: false };
   }
   outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
   return { localRemoved: false, remoteQueued: true };

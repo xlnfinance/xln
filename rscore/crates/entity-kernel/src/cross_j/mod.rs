@@ -2477,7 +2477,7 @@ pub(crate) fn plan_dispute_book_removal(
     local_entity_id: &str,
     counterparty_entity_id: &str,
     route_value: &CanonicalValue,
-) -> Result<DisputeBookRemovalPlan, EntityKernelError> {
+) -> Result<Option<DisputeBookRemovalPlan>, EntityKernelError> {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
     let route = canonical_route(route_value, kind)?;
     let book_owner = route_book_owner(&route);
@@ -2489,17 +2489,24 @@ pub(crate) fn plan_dispute_book_removal(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid(kind, "SOURCE_ENTITY_ID_MISSING"))?;
     if book_owner == normalized(local_entity_id) {
-        return Ok(DisputeBookRemovalPlan::Local { source_entity_id });
+        return Ok(Some(DisputeBookRemovalPlan::Local { source_entity_id }));
+    }
+    // Only the source Hub answers for fills, and only it gets the confirmation.
+    // A user who waited for one could not dispute.
+    if nested_text(&route, "source", "counterpartyEntityId").map(normalized)
+        != Some(normalized(local_entity_id))
+    {
+        return Ok(None);
     }
     let account_id = normalized(counterparty_entity_id);
-    Ok(DisputeBookRemovalPlan::Remote {
+    Ok(Some(DisputeBookRemovalPlan::Remote {
         output: book_removal_output(
             &route,
             &book_owner,
             Some(&account_id),
             "account_dispute_prepare",
         )?,
-    })
+    }))
 }
 
 /// Another Entity's book may still trade this order: until it confirms the removal, the traded

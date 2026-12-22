@@ -903,7 +903,8 @@ pub(crate) fn remove_resting_orders(
     for offer in &dispute.swap_offers {
         let removal_account = if let Some(route) = offer.cross_jurisdiction.as_ref() {
             match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
-                DisputeBookRemovalPlan::Local { source_entity_id } => {
+                None => continue,
+                Some(DisputeBookRemovalPlan::Local { source_entity_id }) => {
                     // The order never trades again, so nothing keeps its admission open.
                     crate::cross_j::close_admission(
                         state,
@@ -913,7 +914,7 @@ pub(crate) fn remove_resting_orders(
                     )?;
                     source_entity_id
                 }
-                DisputeBookRemovalPlan::Remote { output } => {
+                Some(DisputeBookRemovalPlan::Remote { output }) => {
                     remote.push(offer.offer_id.clone());
                     routed_outputs.push(output);
                     continue;

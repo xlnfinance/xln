@@ -481,4 +481,35 @@ describe('the life of a cross-chain order in Entity state', () => {
     }, { mutableFrameState: true });
     expect(source.crossJurisdictionSwaps?.has('one-too-many')).toBe(false);
   });
+
+  test('a user disputes at once whoever owns the book of his resting order', async () => {
+    const fixture = setup('route-lifetime-user-dispute');
+    const { env, sourceUser } = fixture;
+    const sourceHub = fixture.source.entityId;
+    for (const bookOwnerEntityId of [sourceHub, fixture.target.entityId]) {
+      const order: CrossJurisdictionSwapRoute = {
+        ...buildPreparedCrossJurisdictionRoute(
+          { ...fixture.intent('resting'), bookOwnerEntityId }, { runtimeSeed: env.runtimeSeed!, now: CREATED_AT }),
+        status: 'resting',
+      };
+      const user = makeState(sourceUser, order.sourceSignerId!, fixture.sourceJ, sourceHub);
+      user.crontabState = initCrontab();
+      user.timestamp = CREATED_AT;
+      storeCrossJurisdictionRoute(user, order);
+      const account = getTestAccountForWrite(user, sourceHub);
+      putTestAccountPull(account, order.sourcePull!.pullId, {
+        ...order.sourcePull!, amount: order.sourcePull!.signedAmount, claimedRatio: 0,
+        crossJurisdiction: buildCrossJurisdictionPullBinding(order, 'source'), createdHeight: 0, createdTimestamp: CREATED_AT,
+      });
+      putTestAccountSwapOffer(account, {
+        offerId: 'resting', makerIsLeft: true, giveTokenId: 1, giveAmount: 1n, wantTokenId: 1, wantAmount: 1n,
+        createdHeight: 0, crossJurisdiction: order,
+      } as never);
+      const { newState, outputs } = await applyEntityTx(env, user, {
+        type: 'prepareDispute', data: { counterpartyEntityId: sourceHub },
+      });
+      expect(outputs).toEqual([]);
+      expect(collectDisputeEvidenceReadinessIssues(newState, newState.accounts.get(sourceHub)!)).toEqual([]);
+    }
+  });
 });

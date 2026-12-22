@@ -378,3 +378,23 @@ fn a_dispute_names_an_order_only_while_the_account_holds_its_pull() {
     view.pull_ids = vec!["source-pull".into()];
     named(Some(&view)).expect("the Pull is in the signed proof");
 }
+
+#[test]
+fn a_user_disputes_without_waiting_for_the_book_of_a_hub() {
+    let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
+    let plan = |local, peer, owner| {
+        let mut resting =
+            prepared_route(&route("intent", false), "runtime-seed", 1_000).expect("pulls");
+        set(&mut resting, "bookOwnerEntityId", string(owner)).expect("route");
+        remove(&mut resting, "routeHash").expect("route");
+        let resting = canonical_route(&resting, kind).expect("route");
+        plan_dispute_book_removal(local, peer, &resting).expect("plan")
+    };
+    for owner in [SOURCE_HUB, TARGET_HUB] {
+        assert!(plan(SOURCE_USER, SOURCE_HUB, owner).is_none(), "{owner}");
+    }
+    assert!(matches!(
+        plan(SOURCE_HUB, SOURCE_USER, TARGET_HUB),
+        Some(DisputeBookRemovalPlan::Remote { .. })
+    ));
+}
