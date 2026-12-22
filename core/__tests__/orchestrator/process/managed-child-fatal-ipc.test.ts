@@ -61,7 +61,7 @@ test('the supervisor journals a long apply failure under the same relay incident
   tempPaths.push(root);
   const path = join(root, 'incidents.jsonl');
   const journal = openRelayIncidentJournal(path);
-  const store = createRelayStore('child-log', { incidentSink: row => journal.record(row) });
+  const store = createRelayStore('child-log', { incidentJournal: journal });
   const capture = captureRuntimeLog(store);
   const error = new RuntimeEntityInputApplyError(
     { entityId: `0x${'11'.repeat(32)}`, signerId: `0x${'22'.repeat(20)}` },
@@ -108,9 +108,7 @@ test('runtime fatal awaits parent fsync acknowledgement and isolates its loop wh
   tempPaths.push(root);
   const journalPath = join(root, 'incidents.jsonl');
   const journal = openRelayIncidentJournal(journalPath);
-  const store = createRelayStore('fatal-ipc-test', {
-    incidentSink: incident => journal.record(incident),
-  });
+  const store = createRelayStore('fatal-ipc-test', { incidentJournal: journal });
   const child = spawn('bun', [fixture], {
     cwd: join(import.meta.dir, '..', '..', '..', '..'),
     env: { ...process.env },

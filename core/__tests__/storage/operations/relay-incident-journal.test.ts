@@ -25,12 +25,7 @@ const storeFromJournal = (path: string) => {
   const journal = openRelayIncidentJournal(path);
   return {
     journal,
-    store: createRelayStore('relay-test', {
-      initialDebugId: journal.debugId,
-      initialIncidents: journal.incidents,
-      debugIdAllocator: () => journal.allocateDebugId(),
-      incidentSink: incident => journal.record(incident),
-    }),
+    store: createRelayStore('relay-test', { incidentJournal: journal }),
   };
 };
 

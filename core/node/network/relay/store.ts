@@ -30,8 +30,10 @@ import {
 } from '../../../protocol/gossip-announcement';
 import {
   MAX_CLIENT_REPORTS,
+  type ClientReportJournal,
   type ClientReportRecord,
 } from './client-reports';
+import type { RelayIncidentJournal } from './incident-journal';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -107,11 +109,10 @@ export type RelayStore = {
   debugEventBytes: number;
   debugIncidents: Map<string, RelayDebugIncident>;
   debugId: number;
-  debugIdAllocator?: (() => number) | undefined;
-  incidentSink?: ((incident: RelayDebugIncident) => void) | undefined;
+  incidentJournal?: RelayIncidentJournal | undefined;
   clientReports: ClientReportRecord[];
   clientReportSeq: number;
-  clientReportSink?: ((report: ClientReportRecord) => void) | undefined;
+  clientReportJournal?: ClientReportJournal | undefined;
   activeHubEntityIds: string[];
 };
 
@@ -123,13 +124,8 @@ const MAX_GOSSIP_PROFILES = 50_000;
 
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
-  initialDebugId?: number;
-  initialIncidents?: Iterable<RelayDebugIncident>;
-  debugIdAllocator?: () => number;
-  incidentSink?: (incident: RelayDebugIncident) => void;
-  initialClientReports?: Iterable<ClientReportRecord>;
-  initialClientReportSeq?: number;
-  clientReportSink?: (report: ClientReportRecord) => void;
+  incidentJournal?: RelayIncidentJournal;
+  clientReportJournal?: ClientReportJournal;
   officialFoundationSignerId?: string;
 };
 
@@ -138,12 +134,8 @@ export type RelayStoreOptions = {
 // ---------------------------------------------------------------------------
 
 export const createRelayStore = (serverId: string, options: RelayStoreOptions = {}): RelayStore => {
-  const initialIncidents = Array.from(options.initialIncidents ?? []);
-  const debugIncidents = new Map(initialIncidents.map(incident => [incident.fingerprint, incident]));
-  const debugId = Math.max(
-    Math.max(0, Math.floor(Number(options.initialDebugId ?? 0))),
-    ...initialIncidents.map(incident => incident.lastEventId),
-  );
+  const { incidentJournal, clientReportJournal } = options;
+  const incidents = incidentJournal?.incidents ?? [];
   return {
     serverId,
     clients: new Map(),
@@ -161,13 +153,12 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     debugEvents: [],
     debugEventByteLengths: [],
     debugEventBytes: 0,
-    debugIncidents,
-    debugId,
-    ...(options.debugIdAllocator ? { debugIdAllocator: options.debugIdAllocator } : {}),
-    ...(options.incidentSink ? { incidentSink: options.incidentSink } : {}),
-    clientReports: Array.from(options.initialClientReports ?? []).slice(-MAX_CLIENT_REPORTS),
-    clientReportSeq: Math.max(0, Math.floor(Number(options.initialClientReportSeq ?? 0))),
-    ...(options.clientReportSink ? { clientReportSink: options.clientReportSink } : {}),
+    debugIncidents: new Map(incidents.map(incident => [incident.fingerprint, incident])),
+    debugId: Math.max(incidentJournal?.debugId ?? 0, ...incidents.map(incident => incident.lastEventId)),
+    incidentJournal,
+    clientReports: (clientReportJournal?.initialReports ?? []).slice(-MAX_CLIENT_REPORTS),
+    clientReportSeq: clientReportJournal?.lastId ?? 0,
+    clientReportJournal,
     activeHubEntityIds: [],
   };
 };
@@ -186,7 +177,7 @@ export const pushClientReport = (
   if (store.clientReports.length > MAX_CLIENT_REPORTS) {
     store.clientReports.splice(0, store.clientReports.length - MAX_CLIENT_REPORTS);
   }
-  store.clientReportSink?.(record);
+  store.clientReportJournal?.record(record);
   return record;
 };
 
@@ -321,7 +312,7 @@ const updateDebugIncident = (store: RelayStore, event: RelayDebugEvent): RelayDe
       });
   trimDebugIncidents(store);
   const persisted = store.debugIncidents.get(classified.fingerprint);
-  if (persisted) store.incidentSink?.(persisted);
+  if (persisted) store.incidentJournal?.record(persisted);
   return persisted ?? null;
 };
 
@@ -355,7 +346,7 @@ export const pushDebugEvent = (
   event: Omit<RelayDebugEvent, 'id' | 'ts'>,
   options: { persistIncident?: boolean } = {},
 ): RelayDebugIncident | null => {
-  const nextDebugId = store.debugIdAllocator?.() ?? store.debugId + 1;
+  const nextDebugId = store.incidentJournal?.allocateDebugId() ?? store.debugId + 1;
   if (!Number.isSafeInteger(nextDebugId) || nextDebugId <= store.debugId) {
     throw new Error(`DEBUG_EVENT_ID_INVALID:current=${store.debugId}:next=${String(nextDebugId)}`);
   }
@@ -425,7 +416,7 @@ export const setDebugIncidentState = (
   if (!incident) throw new Error(`DEBUG_INCIDENT_NOT_FOUND:${fingerprint}`);
   const updated = { ...incident, state };
   store.debugIncidents.set(fingerprint, updated);
-  store.incidentSink?.(updated);
+  store.incidentJournal?.record(updated);
   return updated;
 };
 

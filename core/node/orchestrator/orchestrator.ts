@@ -263,13 +263,8 @@ const jurisdictionsConfig: OrchestratorJurisdictionsConfig = {
 const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
 const relayStore: RelayStore = createRelayStore('mesh-relay', {
   ...(officialFoundationSignerId ? { officialFoundationSignerId } : {}),
-  initialDebugId: debugIncidentJournal.debugId,
-  initialIncidents: debugIncidentJournal.incidents,
-  debugIdAllocator: () => debugIncidentJournal.allocateDebugId(),
-  incidentSink: incident => debugIncidentJournal.record(incident),
-  initialClientReports: clientReportJournal.initialReports,
-  initialClientReportSeq: clientReportJournal.lastId,
-  clientReportSink: report => clientReportJournal.record(report),
+  incidentJournal: debugIncidentJournal,
+  clientReportJournal,
 });
 const syncManagedRuntimeSecurityTelemetry = createManagedRuntimeSecurityTelemetrySync(relayStore);
 registerStructuredLogSink((entry) => {

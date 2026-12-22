@@ -1418,13 +1418,8 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
   const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
   relayStore = createRelayStore(options.serverId ?? DEFAULT_OPTIONS.serverId ?? 'xln-server', {
     ...(officialFoundationSignerId ? { officialFoundationSignerId } : {}),
-    initialDebugId: incidentJournal.debugId,
-    initialIncidents: incidentJournal.incidents,
-    debugIdAllocator: () => incidentJournal.allocateDebugId(),
-    incidentSink: incident => incidentJournal.record(incident),
-    initialClientReports: clientReportJournal.initialReports,
-    initialClientReportSeq: clientReportJournal.lastId,
-    clientReportSink: report => clientReportJournal.record(report),
+    incidentJournal,
+    clientReportJournal,
   });
   installProcessSafetyGuards();
   serverLog.info('start', { port: options.port, host: options.host, staticDir: options.staticDir });

@@ -44,11 +44,7 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
   tempDirs.push(dir);
   const journalPath = join(dir, 'client-reports.jsonl');
   const journal = openClientReportJournal(journalPath);
-  const store = createRelayStore('prod-relay', {
-    initialClientReports: journal.initialReports,
-    initialClientReportSeq: journal.lastId,
-    clientReportSink: report => journal.record(report),
-  });
+  const store = createRelayStore('prod-relay', { clientReportJournal: journal });
 
   const ingest = await callDebug(store, '/api/debug/events/ingest', {
     method: 'POST',
@@ -81,10 +77,7 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
   // Reload journal across restart.
   const reloaded = openClientReportJournal(journalPath);
   expect(reloaded.initialReports).toHaveLength(2);
-  const store2 = createRelayStore('prod-relay', {
-    initialClientReports: reloaded.initialReports,
-    initialClientReportSeq: reloaded.lastId,
-  });
+  const store2 = createRelayStore('prod-relay', { clientReportJournal: reloaded });
   const queried = await callDebug(store2, '/api/debug/reports?minDurationMs=1000', {}, true);
   expect(queried.status).toBe(200);
   const reports = queried.body['reports'] as Array<Record<string, unknown>>;
