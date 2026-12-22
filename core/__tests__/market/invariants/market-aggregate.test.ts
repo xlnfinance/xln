@@ -95,3 +95,10 @@ test('market limits survive aggregation per hub and malformed limits are rejecte
     expect(() => decodeMarketSnapshotPayload({ ...first, minTradeSize: invalid })).toThrow();
   }
 });
+
+test('a hub snapshot whose best bid exceeds its best ask is refused', () => {
+  const book = (bid: string, ask: string) => snapshot(hubId('1'), { bid, ask, lastTradePrice: null, tradeCount: 0 });
+  expect(() => decodeMarketSnapshotPayload(book('105', '100'))).toThrow('MARKET_WIRE_SNAPSHOT_CROSSED');
+  expect(decodeMarketSnapshotPayload(book('100', '100')).bids[0]?.price).toBe('100');
+  expect(decodeMarketSnapshotPayload({ ...book('105', '100'), asks: [] }).asks).toEqual([]);
+});

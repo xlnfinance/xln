@@ -251,7 +251,11 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
     if (payload[key].length > depth) throw new Error(`MARKET_WIRE_SNAPSHOT_${key}_INVALID`);
     payload[key].forEach(validateMarketLevel);
   }
-  return payload as MarketSnapshotPayload;
+  const snapshot = payload as MarketSnapshotPayload;
+  // One hub matches its own orders, so its best bid never exceeds its best ask.
+  const [bid, ask] = [snapshot.bids[0], snapshot.asks[0]];
+  if (bid && ask && BigInt(bid.price) > BigInt(ask.price)) throw new Error('MARKET_WIRE_SNAPSHOT_CROSSED');
+  return snapshot;
 };
 
 const validateRelayMarketSource = (value: unknown): RelayMarketSource => {
