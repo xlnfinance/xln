@@ -16,8 +16,8 @@ import {
   computeStorageFrameHash,
   computeStoragePostStateHash,
   computeRuntimePostStateComponentDigests,
-  prepareStorageCanonicalStateHashes,
 } from './hashes';
+import { computeCanonicalStateHashes } from './canonical-hash';
 import { createSnapshot, listSnapshotHeights, maybeRotateSnapshots, pruneWalBeforeHeight } from './database/lifecycle';
 import {
   buildBookDeletionsFromOverlay,
@@ -836,7 +836,7 @@ const resolveStorageAppendPosition = async (
   head: StorageHead,
 ): Promise<
   | { staleWriterStopped: true }
-  | { previousFrame: RuntimeFrame | null; prevFrameHash: string }
+  | { prevFrameHash: string }
 > => {
   if (options.stopStaleWriterOnHeadAhead) {
     if (head.latestHeight > options.env.state.height) {
@@ -858,7 +858,7 @@ const resolveStorageAppendPosition = async (
   }
   const remembered = lastWrittenFrameHash.get(walDb);
   if (remembered && remembered.height === head.latestHeight && head.latestHeight > 0) {
-    return { previousFrame: null, prevFrameHash: remembered.hash };
+    return { prevFrameHash: remembered.hash };
   }
   const previous =
     head.latestHeight > 0
@@ -867,13 +867,13 @@ const resolveStorageAppendPosition = async (
   if (head.latestHeight > 0 && !previous) {
     throw new Error(`STORAGE_PREV_FRAME_MISSING: height=${head.latestHeight}`);
   }
-  if (!previous) return { previousFrame: null, prevFrameHash: ZERO_FRAME_HASH };
+  if (!previous) return { prevFrameHash: ZERO_FRAME_HASH };
   // A new frame links to the bytes of its parent, never to a stored claim.
   const prevFrameHash = computeStorageFrameHash(previous);
   if (previous.frameHash !== prevFrameHash) {
     throw new Error(`STORAGE_PREV_FRAME_HASH_MISMATCH:height=${previous.height}:expected=${prevFrameHash}:actual=${previous.frameHash ?? 'none'}`);
   }
-  return { previousFrame: previous, prevFrameHash };
+  return { prevFrameHash };
 };
 
 const collectAuxiliaryTreeOwners = (replicas: StorageReplicaLookup): AuxiliaryTreeOwner[] =>
@@ -1040,7 +1040,6 @@ const prepareBookGraphWrites = async (
 const prepareStorageStateCommitments = async (
   options: StorageFrameSaveOptions,
   prepared: PreparedStorageFrameSave,
-  previousFrame: RuntimeFrame | null,
   checkpoint: (label: string) => void,
 ) => {
   const {
@@ -1109,12 +1108,7 @@ const prepareStorageStateCommitments = async (
     : null;
   checkpoint('runtimeMachine');
   const canonicalStateHashes = canonicalHashDue
-    ? prepareStorageCanonicalStateHashes(
-        options.env,
-        [],
-        previousFrame,
-        replicaLookup,
-      )
+    ? computeCanonicalStateHashes(options.env, replicaLookup)
     : null;
   options.onPersistenceProgress?.('canonical-hashes-built');
   checkpoint('canonicalHashes');
@@ -1719,7 +1713,7 @@ export const saveRuntimeFrameToStorage = async (
       staleWriterStopped: true,
     };
   }
-  const { previousFrame, prevFrameHash } = appendPosition;
+  const { prevFrameHash } = appendPosition;
   options.onPersistenceProgress?.('wal-head-read');
   checkpointPrepare('walHeadRead');
   const pendingNodes = await preparePathKeyedAuxiliaryPlan(
@@ -1733,7 +1727,6 @@ export const saveRuntimeFrameToStorage = async (
   const commitments = await prepareStorageStateCommitments(
     options,
     prepared,
-    previousFrame,
     checkpointPrepare,
   );
   const framePlan = buildStorageFrameRecordPlan(

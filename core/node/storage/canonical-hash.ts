@@ -10,12 +10,7 @@ import type { EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
 import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { normalizeEntityRef } from '../../support/boundary-guards';
-
-export type CanonicalFrameEntityHash = {
-  entityId: string;
-  hash: string;
-  cellCount: number;
-};
+import type { StorageFrameEntityHash, StorageReplicaLookup } from './types';
 
 const VOLATILE_FIELDS = new Set([
   'ethersProvider',
@@ -106,7 +101,7 @@ const canonicalizeStorageAuditValueAt = (value: unknown, stack: object[], path: 
 export const canonicalizeStorageAuditValue = (value: unknown): unknown =>
   canonicalizeStorageAuditValueAt(value, [], '$');
 
-export const computeCanonicalEntityStateHash = (state: EntityState): CanonicalFrameEntityHash => ({
+export const computeCanonicalEntityStateHash = (state: EntityState): StorageFrameEntityHash => ({
   entityId: normalizeEntityRef(state.entityId),
   cellCount: 1,
   // The Entity consensus root is already the bounded parent commitment over
@@ -116,21 +111,22 @@ export const computeCanonicalEntityStateHash = (state: EntityState): CanonicalFr
   hash: computeCanonicalEntityConsensusStateHash(state),
 });
 
-export const computeCanonicalEntityHash = (replica: EntityReplica): CanonicalFrameEntityHash => ({
+export const computeCanonicalEntityHash = (replica: EntityReplica): StorageFrameEntityHash => ({
   ...computeCanonicalEntityStateHash(replica.state),
   entityId: normalizeEntityRef(replica.entityId || replica.state?.entityId || ''),
 });
 
-export const computeCanonicalEntityHashesFromEnv = (env: RuntimeReplica): CanonicalFrameEntityHash[] => {
-  const headPlan = buildCertifiedEntityHeadPlan(env);
-  return Array.from(headPlan.lookup.values(), ({ replica }) => computeCanonicalEntityHash(replica))
+const computeCanonicalEntityHashes = (replicas: StorageReplicaLookup): StorageFrameEntityHash[] =>
+  Array.from(replicas.values(), ({ replica }) => computeCanonicalEntityHash(replica))
     .sort((left, right) => compareStableText(left.entityId, right.entityId));
-};
+
+export const computeCanonicalEntityHashesFromEnv = (env: RuntimeReplica): StorageFrameEntityHash[] =>
+  computeCanonicalEntityHashes(buildCertifiedEntityHeadPlan(env).lookup);
 
 export const computeCanonicalRuntimeStateHash = (
   height: number,
   timestamp: number,
-  entityHashes: CanonicalFrameEntityHash[],
+  entityHashes: StorageFrameEntityHash[],
 ): string =>
   hashCanonical({
     kind: 'xln.storage.canonicalRuntimeHash.v2',
@@ -145,10 +141,18 @@ export const computeCanonicalRuntimeStateHash = (
       .sort((left, right) => compareStableText(left.entityId, right.entityId)),
   });
 
+/** Frame coordinates plus bounded Entity roots form the canonical cadence hash. */
+export const computeCanonicalStateHashes = (
+  env: RuntimeReplica,
+  replicas: StorageReplicaLookup = buildCertifiedEntityHeadPlan(env).lookup,
+): { canonicalStateHash: string; canonicalEntityHashes: StorageFrameEntityHash[] } => {
+  const canonicalEntityHashes = computeCanonicalEntityHashes(replicas);
+  const { height, timestamp } = env.state;
+  return {
+    canonicalEntityHashes,
+    canonicalStateHash: computeCanonicalRuntimeStateHash(height, timestamp, canonicalEntityHashes),
+  };
+};
+
 export const computeCanonicalStateHashFromEnv = (env: RuntimeReplica): string =>
-  computeCanonicalRuntimeStateHash(
-    env.state.height,
-    env.state.timestamp,
-    computeCanonicalEntityHashesFromEnv(env),
-  );
-import { Buffer } from '../../support/platform-crypto';
+  computeCanonicalStateHashes(env).canonicalStateHash;
