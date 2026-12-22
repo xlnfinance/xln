@@ -249,6 +249,7 @@ fn ladder_route(
             ("jurisdiction".into(), text(&stack)),
             ("entityId".into(), text(&entity.as_hex())),
             ("counterpartyEntityId".into(), text(&counterparty.as_hex())),
+            ("amount".into(), CanonicalValue::BigInt(100.into())),
         ])
     };
     CanonicalValue::Object(vec![

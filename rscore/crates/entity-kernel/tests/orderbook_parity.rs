@@ -815,7 +815,14 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             outputs,
         ));
     }
-    let mut capacity: BTreeMap<_, _> = accounts
+    // The orders were placed with room, and then the maker lowered the credit that he gives the Hub.
+    let less = AccountTx::SetCreditLimit {
+        token_id: support::token(1),
+        amount: vector["makerCapacity"].as_str().unwrap().parse().unwrap(),
+    };
+    let (maker, _) = apply_account(&accounts[MAKER], Side::Right, &less, 4, 5);
+    accounts.insert(MAKER.to_string(), maker);
+    let capacity = accounts
         .iter()
         .flat_map(|(remote, account)| {
             [1, 2].into_iter().map(move |id| {
@@ -831,11 +838,6 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             })
         })
         .collect();
-    // Only the Hub's quote shrank after admission. Keep the actual orders and holds for settlement.
-    capacity.insert(
-        (MAKER.to_string(), 1),
-        vector["makerCapacity"].as_str().unwrap().parse().unwrap(),
-    );
     let mut state = entity_state(2_000);
     state.known_accounts = accounts.keys().cloned().collect::<BTreeSet<_>>().into();
     state.orderbook = Some(OrderbookState::empty(10_000));
