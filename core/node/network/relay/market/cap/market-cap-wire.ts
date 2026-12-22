@@ -7,7 +7,6 @@ import {
 import { toEntityId } from '../../../../../protocol/identity';
 import { compareStableText } from '../../../../../protocol/serialization';
 import { toUnixMs } from '../../../../../protocol/units';
-import { isJurisdictionStackRef } from '../../../../../jurisdiction/machine/jurisdiction-stack';
 import {
   PROFILE_ENTITY_KINDS,
   PROFILE_ENTITY_SECTORS,
@@ -22,6 +21,12 @@ import {
   type EntityMarketPrice,
   type MarketCapToken,
 } from './market-cap';
+import {
+  isCanonicalJurisdictionRef,
+  requireCanonicalJurisdictionRef,
+  requireMember,
+  requireStrictlySorted,
+} from '../wire-checks';
 
 export type MarketCapSort = 'valuation' | 'control' | 'dividend' | 'number' | 'name' | 'recent';
 export type MarketCapDirection = 'asc' | 'desc';
@@ -127,7 +132,7 @@ export const decodeMarketCapQuery = (params: URLSearchParams): MarketCapQuery =>
   const directionRaw = params.get('direction') ?? 'desc';
   if (!['all', 'fresh', 'stale', 'no-price'].includes(statusRaw)) invalidQuery('MARKET_CAP_QUERY_STATUS_INVALID');
   if (!['all', 'hub', 'non-hub'].includes(roleRaw)) invalidQuery('MARKET_CAP_QUERY_ROLE_INVALID');
-  if (jurisdictionRaw !== 'all' && (!isJurisdictionStackRef(jurisdictionRaw) || jurisdictionRaw.toLowerCase() !== jurisdictionRaw)) {
+  if (jurisdictionRaw !== 'all' && !isCanonicalJurisdictionRef(jurisdictionRaw)) {
     invalidQuery('MARKET_CAP_QUERY_JURISDICTION_INVALID');
   }
   if (!['all', 'unclassified', ...PROFILE_ENTITY_KINDS].includes(kindRaw as ProfileEntityKind)) {
@@ -273,20 +278,13 @@ const decodeMarketCapEntry = (value: unknown): EntityMarketCapEntry => {
   const status = requireString(entry['status'], 'MARKET_CAP_ENTRY_STATUS_INVALID');
   if (!['fresh', 'stale', 'no-price'].includes(status)) throw new Error('MARKET_CAP_ENTRY_STATUS_INVALID');
   if (typeof entry['isHub'] !== 'boolean' || typeof entry['online'] !== 'boolean') throw new Error('MARKET_CAP_ENTRY_FLAGS_INVALID');
-  const entityKindRaw = entry['entityKind'];
-  if (entityKindRaw !== null && (typeof entityKindRaw !== 'string' || !PROFILE_ENTITY_KINDS.includes(entityKindRaw as ProfileEntityKind))) {
-    throw new Error('MARKET_CAP_ENTRY_KIND_INVALID');
-  }
+  const entityKind = entry['entityKind'] === null
+    ? null
+    : requireMember(PROFILE_ENTITY_KINDS, entry['entityKind'], 'MARKET_CAP_ENTRY_KIND_INVALID');
   if (!Array.isArray(entry['sectors'])) throw new Error('MARKET_CAP_ENTRY_SECTORS_INVALID');
-  const sectors = entry['sectors'].map(value => {
-    if (typeof value !== 'string' || !PROFILE_ENTITY_SECTORS.includes(value as ProfileEntitySector)) {
-      throw new Error('MARKET_CAP_ENTRY_SECTOR_INVALID');
-    }
-    return value as ProfileEntitySector;
-  });
-  if (new Set(sectors).size !== sectors.length || [...sectors].sort(compareStableText).some((value, index) => value !== sectors[index])) {
-    throw new Error('MARKET_CAP_ENTRY_SECTORS_NONCANONICAL');
-  }
+  const sectors = entry['sectors'].map(value =>
+    requireMember(PROFILE_ENTITY_SECTORS, value, 'MARKET_CAP_ENTRY_SECTOR_INVALID'));
+  requireStrictlySorted(sectors, 'MARKET_CAP_ENTRY_SECTORS_NONCANONICAL');
   const control = decodeMarketPrice(entry['control'], 'CONTROL');
   const dividend = decodeMarketPrice(entry['dividend'], 'DIVIDEND');
   const cap = entry['marketCapUsdTicks'] === null ? null : requireDecimal(entry['marketCapUsdTicks'], 'MARKET_CAP_ENTRY_CAP_INVALID');
@@ -305,16 +303,13 @@ const decodeMarketCapEntry = (value: unknown): EntityMarketCapEntry => {
   const entityId = toEntityId(requireString(entry['entityId'], 'MARKET_CAP_ENTRY_ENTITY_INVALID'));
   const entityNumber = requireDecimal(entry['entityNumber'], 'MARKET_CAP_ENTRY_NUMBER_INVALID');
   if (BigInt(entityId) !== BigInt(entityNumber)) throw new Error('MARKET_CAP_ENTRY_NUMBER_MISMATCH');
-  const jurisdictionRef = requireString(entry['jurisdictionRef'], 'MARKET_CAP_ENTRY_JURISDICTION_INVALID');
-  if (!isJurisdictionStackRef(jurisdictionRef) || jurisdictionRef.toLowerCase() !== jurisdictionRef) {
-    throw new Error('MARKET_CAP_ENTRY_JURISDICTION_INVALID');
-  }
+  const jurisdictionRef = requireCanonicalJurisdictionRef(entry['jurisdictionRef'], 'MARKET_CAP_ENTRY_JURISDICTION_INVALID');
   return {
     entityId,
     entityNumber,
     name: requireString(entry['name'], 'MARKET_CAP_ENTRY_NAME_INVALID'),
     isHub: entry['isHub'],
-    entityKind: entityKindRaw as ProfileEntityKind | null,
+    entityKind,
     sectors,
     online: entry['online'],
     jurisdictionRef,
@@ -346,27 +341,14 @@ export const decodeMarketCapPublicResponse = (value: unknown): MarketCapPublicRe
   if (!Array.isArray(facetsRaw['jurisdictionRefs']) || !Array.isArray(facetsRaw['entityKinds']) || !Array.isArray(facetsRaw['sectors'])) {
     throw new Error('MARKET_CAP_RESPONSE_FACETS_LIST_INVALID');
   }
-  const jurisdictionRefs = facetsRaw['jurisdictionRefs'].map(value => {
-    const ref = requireString(value, 'MARKET_CAP_RESPONSE_FACET_JURISDICTION_INVALID');
-    if (!isJurisdictionStackRef(ref) || ref.toLowerCase() !== ref) throw new Error('MARKET_CAP_RESPONSE_FACET_JURISDICTION_INVALID');
-    return ref;
-  });
-  const entityKinds = facetsRaw['entityKinds'].map(value => {
-    if (typeof value !== 'string' || !PROFILE_ENTITY_KINDS.includes(value as ProfileEntityKind)) {
-      throw new Error('MARKET_CAP_RESPONSE_FACET_KIND_INVALID');
-    }
-    return value as ProfileEntityKind;
-  });
-  const sectors = facetsRaw['sectors'].map(value => {
-    if (typeof value !== 'string' || !PROFILE_ENTITY_SECTORS.includes(value as ProfileEntitySector)) {
-      throw new Error('MARKET_CAP_RESPONSE_FACET_SECTOR_INVALID');
-    }
-    return value as ProfileEntitySector;
-  });
+  const jurisdictionRefs = facetsRaw['jurisdictionRefs'].map(value =>
+    requireCanonicalJurisdictionRef(value, 'MARKET_CAP_RESPONSE_FACET_JURISDICTION_INVALID'));
+  const entityKinds = facetsRaw['entityKinds'].map(value =>
+    requireMember(PROFILE_ENTITY_KINDS, value, 'MARKET_CAP_RESPONSE_FACET_KIND_INVALID'));
+  const sectors = facetsRaw['sectors'].map(value =>
+    requireMember(PROFILE_ENTITY_SECTORS, value, 'MARKET_CAP_RESPONSE_FACET_SECTOR_INVALID'));
   for (const list of [jurisdictionRefs, entityKinds, sectors]) {
-    if (new Set(list).size !== list.length || [...list].sort(compareStableText).some((item, index) => item !== list[index])) {
-      throw new Error('MARKET_CAP_RESPONSE_FACETS_NONCANONICAL');
-    }
+    requireStrictlySorted(list, 'MARKET_CAP_RESPONSE_FACETS_NONCANONICAL');
   }
   if (!Array.isArray(response['jurisdictionLeaders'])) throw new Error('MARKET_CAP_RESPONSE_JURISDICTIONS_INVALID');
   const jurisdictionLeaders = response['jurisdictionLeaders'].map((value, index) => {
@@ -374,10 +356,10 @@ export const decodeMarketCapPublicResponse = (value: unknown): MarketCapPublicRe
     requireExactBoundaryKeys(rank, [
       'jurisdictionRef', 'entityCount', 'pricedEntityCount', 'freshEntityCount', 'marketCapUsdTicks',
     ], [], `MARKET_CAP_RESPONSE_JURISDICTION_FIELDS_INVALID:${index}`);
-    const jurisdictionRef = requireString(rank['jurisdictionRef'], `MARKET_CAP_RESPONSE_JURISDICTION_REF_INVALID:${index}`);
-    if (!isJurisdictionStackRef(jurisdictionRef) || jurisdictionRef.toLowerCase() !== jurisdictionRef) {
-      throw new Error(`MARKET_CAP_RESPONSE_JURISDICTION_REF_INVALID:${index}`);
-    }
+    const jurisdictionRef = requireCanonicalJurisdictionRef(
+      rank['jurisdictionRef'],
+      `MARKET_CAP_RESPONSE_JURISDICTION_REF_INVALID:${index}`,
+    );
     const entityCount = requireBoundaryInteger(rank['entityCount'], `MARKET_CAP_RESPONSE_JURISDICTION_ENTITY_COUNT_INVALID:${index}`, 0);
     const pricedEntityCount = requireBoundaryInteger(rank['pricedEntityCount'], `MARKET_CAP_RESPONSE_JURISDICTION_PRICED_COUNT_INVALID:${index}`, 0);
     const freshEntityCount = requireBoundaryInteger(rank['freshEntityCount'], `MARKET_CAP_RESPONSE_JURISDICTION_FRESH_COUNT_INVALID:${index}`, 0);
