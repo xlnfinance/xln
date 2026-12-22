@@ -124,11 +124,11 @@ const proofRouteError = (
 export const handleCrossPullCloseEntityTx = (env: EntityRuntimeContext, state: EntityState, tx: CrossPullCloseTx, options?: ApplyEntityTxOptions): PullResult => {
   const result = createResult(state, options);
   const { counterpartyEntityId, pullId, binary, proof, route: commandRoute } = tx.data;
-  const accountId = resolveCounterparty(result, counterpartyEntityId);
-  if (!accountId) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ACCOUNT_MISSING", `CROSS_J_PULL_CLOSE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const found = result.newState.crossJurisdictionSwaps?.get(proof.orderId);
   // A repeat may come after this Entity has forgotten the order.
   if (!found) throw rejectFailure('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN', `CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:${proof.orderId}`);
+  const accountId = resolveCounterparty(result, counterpartyEntityId);
+  if (!accountId) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ACCOUNT_MISSING", `CROSS_J_PULL_CLOSE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const role = crossJurisdictionPullRole(found, pullId, result.newState.entityId, counterpartyEntityId);
   if (!role?.localIsHub) {
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING:${pullId}`);

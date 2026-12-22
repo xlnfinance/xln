@@ -411,6 +411,7 @@ fn admission(
         Some(route) => crate::tx::handlers::cross_j::validate_swap_offer_route(
             replica,
             route,
+            tx.offer_id,
             tx.give_token_id,
             tx.want_token_id,
             proposer,

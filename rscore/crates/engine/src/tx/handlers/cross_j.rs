@@ -190,6 +190,7 @@ pub(crate) fn cross_market_source_is_base(
 pub(crate) fn validate_swap_offer_route(
     account: &AccountReplica,
     route_value: &CanonicalValue,
+    offer_id: &str,
     give_token_id: u32,
     want_token_id: u32,
     proposer: Side,
@@ -221,6 +222,9 @@ pub(crate) fn validate_swap_offer_route(
         && proposer_id != string(source, "counterpartyEntityId")?.to_ascii_lowercase()
     {
         return Err("Cross-j swap proposer must be the maker or source hub".into());
+    }
+    if string(route, "orderId")? != offer_id {
+        return Err("Cross-j offer id is not the route order id".into());
     }
     if uint(source, "tokenId")? != u64::from(give_token_id)
         || uint(object(route, "target")?, "tokenId")? != u64::from(want_token_id)

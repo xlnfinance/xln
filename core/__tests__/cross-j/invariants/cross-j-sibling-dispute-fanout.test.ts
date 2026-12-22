@@ -19,7 +19,7 @@ import { handleMaterializeCrossJurisdictionClearEntityTx } from '../../../entity
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityInput } from '../../../entity/types';
+import type { EntityInput, EntityState } from '../../../entity/types';
 import {
   addReplica,
   addr,
@@ -88,6 +88,16 @@ const baseRoute = (
   createdAt: 1,
   updatedAt: 1,
 });
+
+const putRoutePull = (
+  state: EntityState, counterpartyId: string, route: CrossJurisdictionSwapRoute, leg: 'source' | 'target',
+): void => {
+  const pull = leg === 'source' ? route.sourcePull! : route.targetPull!;
+  putTestAccountPull(getTestAccountForWrite(state, counterpartyId), pull.pullId, {
+    pullId: pull.pullId, tokenId: pull.tokenId, amount: pull.signedAmount, claimedRatio: 0, deadline: 61,
+    fullHash: pull.fullHash, partialRoot: pull.partialRoot, createdHeight: 0, createdTimestamp: 1,
+  });
+};
 
 describe('cross-j sibling dispute fanout', () => {
   test('dispute start cancels a touching raw intent before either Pull is locked', () => {
@@ -305,6 +315,7 @@ describe('cross-j sibling dispute fanout', () => {
       targetHubSigner,
     });
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
+    putRoutePull(state, sourceHub, route, 'source');
     // Live fanout from target-user DisputeStarted vs targetHub sends observed=targetHub.
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
       env,
@@ -345,6 +356,7 @@ describe('cross-j sibling dispute fanout', () => {
       targetHubSigner,
     });
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
+    putRoutePull(state, targetUser, route, 'target');
 
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
       env,
