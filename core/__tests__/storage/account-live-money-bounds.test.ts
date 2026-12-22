@@ -72,7 +72,7 @@ const liveBoundaryAccount = async (): Promise<AccountReplica> => {
 };
 
 const writeAccount = async (db: MemoryRuntimeDb, account: AccountReplica): Promise<void> => {
-  const layout = await prepareAccountStorageLayout(db, left, right, keyLiveAccount(left, right), account);
+  const layout = prepareAccountStorageLayout(left, right, keyLiveAccount(left, right), account);
   const batch = db.batch();
   for (const row of layout.puts) batch.put(row.key, row.value);
   await batch.write();

@@ -28,10 +28,10 @@ import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity
 import { loadEntityStatesAtHeightFromStorage } from '../../../node/storage/read/read';
 import { hydrateEntityStatesFromDocs } from '../../../node/storage/read/hydration';
 import {
-  MAX_ENTITY_STORAGE_VALUE_BYTES,
   prepareEntityStorageLayout,
   readEntityStorageLayout,
 } from '../../../node/storage/schema/entity/layout';
+import { MAX_STORAGE_TREE_ROW_BYTES } from '../../../node/storage/schema/radix-graph-codec';
 import type { StorageHead } from '../../../node/storage/types';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 
@@ -129,7 +129,7 @@ test('Entity checkpoint rows stay bounded and exact Patricia paths are dirty-onl
   const previous = state(256, 25_000);
   const initial = await install(db, previous);
   expect(Math.max(...initial.puts.map(row => row.value.byteLength)))
-    .toBeLessThan(MAX_ENTITY_STORAGE_VALUE_BYTES);
+    .toBeLessThan(MAX_STORAGE_TREE_ROW_BYTES);
   expect(initial.puts.some(row => row.key[0] === KEY_LIVE_ENTITY_FIELD && row.key.byteLength === 38))
     .toBeTrue();
 
@@ -228,7 +228,7 @@ test('growing crontab hooks persist as bounded dirty Patricia rows', async () =>
   const previous = stateWithHooks(256);
   const initial = await install(db, previous);
   expect(Math.max(...initial.puts.map(row => row.value.byteLength)))
-    .toBeLessThan(MAX_ENTITY_STORAGE_VALUE_BYTES);
+    .toBeLessThan(MAX_STORAGE_TREE_ROW_BYTES);
 
   const previousHooks = previous.crontabState?.hooks;
   if (!(previousHooks instanceof PersistentEntityCollectionMap)) {

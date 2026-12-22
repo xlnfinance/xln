@@ -29,7 +29,7 @@ const projectCrossJurisdictionRoutes = (
 ): Map<string, import('../../../types/cross-jurisdiction').CrossJurisdictionSwapRoute> =>
   new Map([...source].map(([orderId, route]) => [orderId, cloneCrossJurisdictionRoute(route)]));
 
-export type EntityStorageTreeField =
+type EntityStorageTreeField =
   | 'deferredAccountProposals'
   | 'settlementContinuations'
   | 'crossJurisdictionSwaps'

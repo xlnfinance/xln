@@ -23,10 +23,10 @@ import {
 } from '../../../node/storage/keys';
 import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
 import {
-  MAX_INLINE_STORAGE_VALUE_BYTES,
   prepareAccountStorageLayout,
   readAccountStorageLayout,
 } from '../../../node/storage/schema/account-layout';
+import { MAX_STORAGE_TREE_ROW_BYTES } from '../../../node/storage/schema/radix-graph-codec';
 import type { AccountTx } from '../../../types/account';
 import type { StorageHead } from '../../../node/storage/types';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
@@ -68,8 +68,7 @@ test('Account snapshot copies and relinks the exact Patricia graph without live 
   account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas')
     .updated(7, createDefaultDelta(7));
   const rootKey = keyLiveAccount(entityId, counterpartyId);
-  const layout = await prepareAccountStorageLayout(
-    source,
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -113,8 +112,7 @@ test('first independently materialized Account delta uses one namespace owner an
   });
   const previous = makeAccount(entityId, counterpartyId);
   previous.state.deltas = PersistentAccountStateMap.fromEntries('deltas', deltas(false));
-  const initial = await prepareAccountStorageLayout(
-    db,
+  const initial = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -129,8 +127,7 @@ test('first independently materialized Account delta uses one namespace owner an
   // share the namespace options owner required for a dirty-path diff.
   const next = makeAccount(entityId, counterpartyId);
   next.state.deltas = PersistentAccountStateMap.fromEntries('deltas', deltas(true));
-  const incremental = await prepareAccountStorageLayout(
-    db,
+  const incremental = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -159,8 +156,7 @@ test('large Account envelope fields use bounded static-key chunks and round-trip
   const account = makeAccount(entityId, counterpartyId);
   account.mempool = Array.from({ length: 1_000 }, (_, index) => payment(index));
   const rootKey = keyLiveAccount(entityId, counterpartyId);
-  const layout = await prepareAccountStorageLayout(
-    db,
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -173,7 +169,7 @@ test('large Account envelope fields use bounded static-key chunks and round-trip
   const fieldRows = layout.puts.filter(row => row.key[0] === KEY_LIVE_ACCOUNT_FIELD);
   expect(fieldRows.some(row => row.key.byteLength === 70)).toBeTrue();
   expect(Math.max(...fieldRows.map(row => row.value.byteLength)))
-    .toBeLessThan(MAX_INLINE_STORAGE_VALUE_BYTES);
+    .toBeLessThan(MAX_STORAGE_TREE_ROW_BYTES);
   expect((await readAccountStorageLayout(db, entityId, counterpartyId, rootKey))?.doc.mempool)
     .toEqual(account.mempool);
 
@@ -182,7 +178,7 @@ test('large Account envelope fields use bounded static-key chunks and round-trip
   const chunkHex = chunkRow.key.toString('hex');
   db.rows.delete(chunkHex);
   await expect(readAccountStorageLayout(db, entityId, counterpartyId, rootKey))
-    .rejects.toThrow('STORAGE_ACCOUNT_FIELD_CHUNK_MISSING');
+    .rejects.toThrow('STORAGE_ACCOUNT_FIELD_ROW_MISSING');
   const corruptChunk = Buffer.from(chunkRow.value);
   corruptChunk[0] ^= 0xff;
   db.rows.set(chunkHex, corruptChunk);
@@ -195,8 +191,7 @@ test('snapshot graph verification rejects an orphan row', async () => {
   const snapshot = new MemoryRuntimeDb();
   const account = makeAccount(entityId, counterpartyId);
   const rootKey = keyLiveAccount(entityId, counterpartyId);
-  const layout = await prepareAccountStorageLayout(
-    source,
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -234,8 +229,7 @@ test('snapshot graph verification rejects an Account namespace absent from its h
   const snapshot = new MemoryRuntimeDb();
   const account = makeAccount(entityId, counterpartyId);
   const rootKey = keyLiveAccount(entityId, counterpartyId);
-  const layout = await prepareAccountStorageLayout(
-    source,
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,
@@ -272,8 +266,7 @@ test('snapshot graph verification typeguards the owning Account header', async (
   const snapshot = new MemoryRuntimeDb();
   const account = makeAccount(entityId, counterpartyId);
   const rootKey = keyLiveAccount(entityId, counterpartyId);
-  const layout = await prepareAccountStorageLayout(
-    source,
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     rootKey,

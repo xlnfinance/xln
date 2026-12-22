@@ -1,6 +1,12 @@
 import { exactKeys, isRecord, record } from '../../../support/boundary-guards';
-import type { PersistentRadixBranchRecord } from '../../../protocol/state/persistent-radix-value-map';
-import { encodeBuffer } from '../codec/codec';
+import type {
+  PersistentRadixBranchRecord,
+  PersistentRadixNodeRecord,
+} from '../../../protocol/state/persistent-radix-value-map';
+import { radixMerklePathSlots } from '../../../protocol/state/radix-merkle';
+import { decodeBuffer, encodeBuffer } from '../codec/codec';
+import { readPrefixRows } from '../database/level';
+import type { RuntimeDbLike } from '../types';
 
 export const MAX_STORAGE_TREE_ROW_BYTES = 10_000;
 
@@ -131,13 +137,133 @@ export const decodeRadixBranchRecord = (
   return { kind: 'branch', path: [...path], children };
 };
 
-export const decodeRadixLeafEnvelope = (
-  value: unknown,
-  prefix: 'ENTITY' | 'ACCOUNT',
-): Readonly<{ key: unknown; value: unknown }> => {
-  const leaf = record(value, `STORAGE_${prefix}_LEAF_INVALID`);
-  if (Object.keys(leaf).sort().join(',') !== 'key,value') {
-    throw new Error(`STORAGE_${prefix}_LEAF_FIELDS`);
-  }
-  return { key: leaf['key'], value: leaf['value'] };
+export type OwnedTreeLabel = 'ACCOUNT' | 'ENTITY';
+
+export type OwnedTreeDescriptor<Namespace extends string> = Readonly<{
+  namespace: Namespace;
+  rootHash: string;
+  leafCount: number;
+}>;
+
+type OwnedTree<Tree, Key> = RadixTreeSource<Tree, PersistentRadixNodeRecord<Key, unknown>> & Readonly<{
+  size: number;
+  rootHash(): string;
+}>;
+
+/** Physical keys of one tree of one Account or Entity. */
+type OwnedTreeKeys = Readonly<{
+  branch: (path: readonly number[]) => Buffer;
+  leaf: (keyBytes: Uint8Array) => Buffer;
+  branchPrefix: () => Buffer;
+  leafPrefix: () => Buffer;
+}>;
+
+/**
+ * Exact LevelDB projection of the persistent maps an Account or an Entity owns.
+ * Rows are the in-memory Patricia nodes; hydration relinks them and compares the root.
+ */
+export const ownedTreeCodec = <
+  Owner extends readonly string[],
+  Namespace extends string,
+  Key,
+  Tree extends OwnedTree<Tree, Key>,
+>(family: Readonly<{
+  label: OwnedTreeLabel;
+  namespaces: readonly Namespace[];
+  tags: Readonly<Record<Namespace, number>>;
+  keys: (owner: Owner, namespaceTag: number) => OwnedTreeKeys;
+  parseBranchKey: (key: Buffer) => Readonly<{ namespaceTag: number; path: readonly number[] }>;
+  parseLeafKey: (key: Buffer) => Readonly<{ namespaceTag: number; payload: Uint8Array }>;
+  isKey: (value: unknown) => value is Key;
+  relink: (namespace: Namespace, records: readonly PersistentRadixNodeRecord<Key, unknown>[]) => Tree;
+}>) => {
+  type NodeRecord = PersistentRadixNodeRecord<Key, unknown>;
+  type TreeOf = (namespace: Namespace) => Tree | undefined;
+  const code = `STORAGE_${family.label}`;
+
+  const nodeKey = (keys: OwnedTreeKeys, node: RadixNodeRefLike): Buffer => {
+    if (node.kind === 'branch') return keys.branch(node.path);
+    if (!node.keyBytes) throw new Error(`${code}_TREE_LEAF_KEY_MISSING`);
+    return keys.leaf(node.keyBytes);
+  };
+
+  const nodeRow = (keys: OwnedTreeKeys, node: NodeRecord): RadixStorageRow => boundedStorageRow(
+    nodeKey(keys, node),
+    node.kind === 'branch' ? { children: node.children } : { key: node.key, value: node.value },
+    (bytes, keyHex) => `${code}_TREE_ROW_TOO_LARGE:${bytes}:${keyHex}`,
+  );
+
+  const decodeLeaf = (raw: unknown, keyBytes: Uint8Array): NodeRecord => {
+    const leaf = record(raw, `${code}_LEAF_INVALID`);
+    if (Object.keys(leaf).sort().join(',') !== 'key,value') throw new Error(`${code}_LEAF_FIELDS`);
+    const key = leaf['key'];
+    if (!family.isKey(key)) throw new Error(`${code}_LEAF_KEY`);
+    return {
+      kind: 'leaf',
+      path: radixMerklePathSlots(keyBytes, 16),
+      key,
+      keyBytes: Uint8Array.from(keyBytes),
+      value: leaf['value'],
+    };
+  };
+
+  const readRecords = async (db: RuntimeDbLike, owner: Owner, namespace: Namespace): Promise<NodeRecord[]> => {
+    const tag = family.tags[namespace];
+    const keys = family.keys(owner, tag);
+    const [branches, leaves] = await Promise.all([
+      readPrefixRows(db, keys.branchPrefix()),
+      readPrefixRows(db, keys.leafPrefix()),
+    ]);
+    return [
+      ...branches.map(({ key, value }): NodeRecord => {
+        const parsed = family.parseBranchKey(key);
+        if (parsed.namespaceTag !== tag) throw new Error(`${code}_BRANCH_NAMESPACE`);
+        return decodeRadixBranchRecord(
+          decodeBuffer(value), parsed.path, family.label === 'ACCOUNT' ? 'account' : 'entity',
+        );
+      }),
+      ...leaves.map(({ key, value }): NodeRecord => {
+        const parsed = family.parseLeafKey(key);
+        if (parsed.namespaceTag !== tag) throw new Error(`${code}_LEAF_NAMESPACE`);
+        return decodeLeaf(decodeBuffer(value), parsed.payload);
+      }),
+    ];
+  };
+
+  return {
+    descriptors: (treeOf: TreeOf): OwnedTreeDescriptor<Namespace>[] => family.namespaces.flatMap(namespace => {
+      const tree = treeOf(namespace);
+      return tree ? [{ namespace, rootHash: tree.rootHash(), leafCount: tree.size }] : [];
+    }),
+    changes: (owner: Owner, next: TreeOf, previous?: TreeOf): Readonly<{ puts: RadixStorageRow[]; dels: Buffer[] }> => {
+      const puts: RadixStorageRow[] = [];
+      const dels: Buffer[] = [];
+      for (const namespace of family.namespaces) {
+        const keys = family.keys(owner, family.tags[namespace]);
+        appendRadixTreeChanges<NodeRecord, Tree>({
+          puts,
+          dels,
+          nextTree: next(namespace),
+          previousTree: previous?.(namespace),
+          encodePut: node => nodeRow(keys, node),
+          encodeDelKey: ref => nodeKey(keys, ref),
+        });
+      }
+      return { puts, dels };
+    },
+    hydrate: async (
+      db: RuntimeDbLike,
+      owner: Owner,
+      descriptors: readonly OwnedTreeDescriptor<Namespace>[],
+    ): Promise<Array<readonly [Namespace, Tree]>> => {
+      const loaded = await Promise.all(descriptors.map(({ namespace }) => readRecords(db, owner, namespace)));
+      return descriptors.map(({ namespace, rootHash, leafCount }, index) => {
+        const tree = family.relink(namespace, loaded[index]!);
+        if (tree.rootHash() !== rootHash || tree.size !== leafCount) {
+          throw new Error(`${code}_TREE_ROOT_MISMATCH:${namespace}`);
+        }
+        return [namespace, tree] as const;
+      });
+    },
+  };
 };

@@ -101,7 +101,7 @@ export const verifyLiveStorageIntegrity = async (db: RuntimeDbLike): Promise<voi
       parsed.counterpartyId,
       'startup-integrity',
     );
-    const manifest = decodeAccountGraphManifest(stored.logicalValue);
+    const manifest = decodeAccountGraphManifest(stored.rootValue);
     accountOwners.set(accountOwnerKey(parsed.entityId, parsed.counterpartyId), {
       fieldTags: new Set(manifest.fields.map(field => field.tag)),
       namespaceTags: new Set(
