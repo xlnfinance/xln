@@ -4,12 +4,13 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
+use crate::json_read::{InvalidJson, object};
+use crate::storage::native::{canonical_entity_roots, parse_applied_replica_id};
 use crate::{
     FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
     RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
 };
 
-use super::concrete::ExpectedEntityRoot;
 use super::{ConcreteWalSource, DecodedRuntimeWalFrame};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -17,20 +18,11 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Debug, Error)]
 pub enum ConcreteWalDecodeError {
     #[error("RRS_RESTORE_WAL_DECODE:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteWalDecodeError {
-    ConcreteWalDecodeError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, ConcreteWalDecodeError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
+    ConcreteWalDecodeError::Invalid(InvalidJson(detail.into()))
 }
 
 fn array<'a>(value: &'a Value, path: &str) -> Result<&'a [Value], ConcreteWalDecodeError> {
@@ -62,28 +54,6 @@ fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteWalDecodeError>
         .as_str()
         .and_then(xln_rscore_protocol::hex_util::decode_canonical_hex_array)
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
-fn validate_runtime_input_fields(value: &Map<String, Value>) -> Result<(), ConcreteWalDecodeError> {
-    for name in value.keys() {
-        if !matches!(
-            name.as_str(),
-            "runtimeTxs"
-                | "entityInputs"
-                | "jInputs"
-                | "timestamp"
-                | "queuedAt"
-                | "failedEntityProposals"
-        ) {
-            return Err(invalid(format!("RUNTIME_INPUT_FIELD:{name}")));
-        }
-    }
-    for name in ["runtimeTxs", "entityInputs"] {
-        if !value.contains_key(name) {
-            return Err(invalid(format!("RUNTIME_INPUT_FIELD_MISSING:{name}")));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn decode_failed_entity_proposal(
@@ -375,32 +345,6 @@ fn decode_runtime_tx(value: &Value, index: usize) -> Result<RuntimeTx, ConcreteW
     })
 }
 
-fn expected_entity_roots(
-    frame: &Value,
-) -> Result<Option<Vec<ExpectedEntityRoot>>, ConcreteWalDecodeError> {
-    let Some(value) = object(frame, "frame")?.get("canonicalEntityHashes") else {
-        return Ok(None);
-    };
-    let rows = array(value, "frame.canonicalEntityHashes")?;
-    let mut seen = std::collections::BTreeSet::new();
-    let roots = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let path = format!("frame.canonicalEntityHashes[{index}]");
-            let entity_id = digest(field(row, "entityId", &path)?, "entityId")?;
-            if !seen.insert(entity_id) {
-                return Err(invalid(format!("ENTITY_HASH_DUPLICATE:{index}")));
-            }
-            Ok(ExpectedEntityRoot {
-                entity_id,
-                root: digest(field(row, "hash", &path)?, "entityRoot")?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(roots))
-}
-
 /// Decode one authenticated frame/context pair without consulting TypeScript
 /// or an execution oracle. Invalid Runtime/J lanes fail loudly until their
 /// native transitions exist; they are never carried through as opaque state.
@@ -412,7 +356,6 @@ pub fn decode_concrete_runtime_wal_frame(
     let timestamp = safe_unsigned(field(frame, "timestamp", "frame")?, "frame.timestamp")?;
     let runtime_input = field(frame, "runtimeInput", "frame")?;
     let runtime_input_object = object(runtime_input, "frame.runtimeInput")?;
-    validate_runtime_input_fields(runtime_input_object)?;
     let runtime_txs = array(
         field(runtime_input, "runtimeTxs", "frame.runtimeInput")?,
         "runtimeTxs",
@@ -459,30 +402,10 @@ pub fn decode_concrete_runtime_wal_frame(
         std::collections::BTreeMap::<RuntimeEntityKey, Vec<(u64, RuntimeEntityFrameContext)>>::new(
         );
     for (replica_id, context) in source.entity_contexts() {
-        // Canonical native WAL always binds one context to one exact Entity
-        // frame height. A bare `entity:signer` key collapses multiple frames
-        // and is rejected rather than treated as a compatibility format.
-        let mut replica_parts = replica_id.split(':');
-        let entity_text = replica_parts
-            .next()
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let signer_id = replica_parts
-            .next()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let entity_height = replica_parts
-            .next()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|value| *value > 0 && *value <= MAX_SAFE_INTEGER)
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        if replica_parts.next().is_some() {
-            return Err(invalid(format!(
-                "ENTITY_CONTEXT_REPLICA:{height}:{replica_id}"
-            )));
-        }
-        let entity_id = xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(entity_text)
-            .ok_or_else(|| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{replica_id}")))?;
-        let key = RuntimeEntityKey::new(entity_id, signer_id)
+        let applied = parse_applied_replica_id(replica_id)
+            .map_err(|error| invalid(format!("ENTITY_CONTEXT_REPLICA:{height}:{error}")))?;
+        let entity_height = applied.entity_height;
+        let key = RuntimeEntityKey::new(applied.entity_id, applied.signer_id)
             .map_err(|error| invalid(format!("ENTITY_CONTEXT_KEY:{height}:{error}")))?;
         let encoded_height = context
             .value
@@ -507,7 +430,7 @@ pub fn decode_concrete_runtime_wal_frame(
             .any(|(seen_height, _)| *seen_height == entity_height)
         {
             return Err(invalid(format!(
-                "ENTITY_CONTEXT_DUPLICATE:{height}:{entity_text}:{entity_height}"
+                "ENTITY_CONTEXT_DUPLICATE:{height}:{replica_id}"
             )));
         }
         contexts.push((entity_height, decoded));
@@ -532,7 +455,6 @@ pub fn decode_concrete_runtime_wal_frame(
     let validated = source.validated();
     Ok(DecodedRuntimeWalFrame {
         height,
-        timestamp,
         input: RuntimeInput {
             runtime_txs,
             entity_inputs,
@@ -542,8 +464,11 @@ pub fn decode_concrete_runtime_wal_frame(
                 failed_entity_proposals,
             },
         },
-        expected_accounts_root: None,
-        expected_entity_roots: expected_entity_roots(frame)?,
+        expected_entity_roots: object(frame, "frame")?
+            .get("canonicalEntityHashes")
+            .map(canonical_entity_roots)
+            .transpose()
+            .map_err(|error| invalid(error.to_string()))?,
         expected_previous_frame_hash: validated.prev_frame_hash,
         expected_frame_hash: validated.frame_hash,
         canonical_state_hash: validated.canonical_state_hash,
@@ -588,42 +513,6 @@ mod tests {
     use xln_rscore_protocol::CanonicalValue;
 
     use super::*;
-
-    #[test]
-    fn jurisdiction_only_wal_has_explicit_empty_entity_roots() {
-        assert_eq!(
-            expected_entity_roots(&json!({"canonicalEntityHashes": []}))
-                .unwrap()
-                .unwrap()
-                .len(),
-            0
-        );
-        assert!(expected_entity_roots(&json!({})).unwrap().is_none());
-        assert!(expected_entity_roots(&json!({"canonicalEntityHashes": null})).is_err());
-    }
-
-    #[test]
-    fn cross_j_wal_preserves_every_entity_root_and_rejects_duplicate_owners() {
-        let mut frame = json!({"canonicalEntityHashes": [
-            {"entityId": format!("0x{}", "11".repeat(32)), "hash": format!("0x{}", "aa".repeat(32))},
-            {"entityId": format!("0x{}", "22".repeat(32)), "hash": format!("0x{}", "bb".repeat(32))}
-        ]});
-        let roots = expected_entity_roots(&frame).unwrap().unwrap();
-        assert_eq!(roots.len(), 2);
-        assert_eq!(roots[0].entity_id, [0x11; 32]);
-        assert_eq!(roots[0].root, [0xaa; 32]);
-        assert_eq!(roots[1].entity_id, [0x22; 32]);
-        assert_eq!(roots[1].root, [0xbb; 32]);
-        frame["canonicalEntityHashes"][1]["entityId"] =
-            frame["canonicalEntityHashes"][0]["entityId"].clone();
-        assert!(
-            expected_entity_roots(&frame)
-                .unwrap_err()
-                .to_string()
-                .contains("ENTITY_HASH_DUPLICATE:1")
-        );
-        assert!(expected_entity_roots(&json!({})).unwrap().is_none());
-    }
 
     fn entity_input(signer_id: &str) -> RuntimeEntityInput {
         RuntimeEntityInput::decode(json!({

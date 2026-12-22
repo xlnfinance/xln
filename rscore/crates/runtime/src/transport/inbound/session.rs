@@ -16,10 +16,9 @@ use super::super::crypto::{
 };
 use super::super::entity_inputs_frame::SessionCounters;
 use super::super::wire::{
-    Socket, object, read_value, send_value, set_nonblocking, tcp_stream, unix_ms,
+    Socket, object, read_value, send_value, set_nonblocking, set_timeouts, tcp_stream, unix_ms,
 };
 use super::SharedIngress;
-use super::frame::FrameState;
 
 pub(super) struct PeerGuard {
     peer: String,
@@ -56,7 +55,7 @@ pub(super) struct AcceptedSession {
     pub audience: String,
     pub challenge: String,
     pub outbound: SessionCounters,
-    pub inbound: FrameState,
+    pub inbound: SessionCounters,
     pub side: SessionSide,
     pub peer_ready: bool,
     pub announced_ready: Option<bool>,
@@ -96,10 +95,7 @@ pub(super) fn accept(
         .set_nonblocking(false)
         .and_then(|()| stream.set_nodelay(true))
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
-    stream
-        .set_read_timeout(Some(shared.config.io_timeout))
-        .and_then(|()| stream.set_write_timeout(Some(shared.config.io_timeout)))
-        .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
+    set_timeouts(&stream, shared.config.io_timeout)?;
     // TS `LIMITS.MAX_RUNTIME_WS_PREAUTH_MESSAGE_BYTES`: until the hello is
     // verified the socket may only carry the handshake, so an unauthenticated
     // peer cannot make this process buffer a frame-sized message.
@@ -194,7 +190,7 @@ pub(super) fn accept(
     tcp_stream(&socket)?
         .set_read_timeout(None)
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
-    set_nonblocking(&mut socket, true)?;
+    set_nonblocking(&socket, true)?;
     shared
         .counters
         .authenticated_sessions
@@ -207,7 +203,7 @@ pub(super) fn accept(
         audience,
         challenge,
         outbound,
-        inbound: FrameState::default(),
+        inbound: SessionCounters::default(),
         side: SessionSide::Server,
         peer_ready: false,
         announced_ready: None,
@@ -336,7 +332,7 @@ fn register_peer(
 }
 
 pub(super) fn accept_outgoing(
-    mut session: super::super::session::DirectSession,
+    session: super::super::session::DirectSession,
     shared: &Arc<SharedIngress>,
 ) -> Result<AcceptedSession, RuntimeTransportError> {
     if session.source_runtime_id != shared.config.runtime_id
@@ -350,7 +346,7 @@ pub(super) fn accept_outgoing(
     tcp_stream(&session.socket)?
         .set_read_timeout(None)
         .map_err(|error| RuntimeTransportError::WebSocket(error.to_string()))?;
-    set_nonblocking(&mut session.socket, true)?;
+    set_nonblocking(&session.socket, true)?;
     let serial = super::listener::register_socket(shared, tcp_stream(&session.socket)?)?;
     shared
         .counters
@@ -368,10 +364,7 @@ pub(super) fn accept_outgoing(
         audience: session.audience,
         challenge: session.challenge,
         outbound: session.outbound,
-        inbound: FrameState {
-            auth_timestamp: session.inbound.auth_timestamp,
-            encryption_sequence: session.inbound.encryption_sequence,
-        },
+        inbound: session.inbound,
         side: SessionSide::Client,
         peer_ready: session.peer_ready,
         announced_ready: Some(session.local_ready),

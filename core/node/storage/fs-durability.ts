@@ -119,7 +119,12 @@ export const writeDurableFile = async (
     throw durabilityError('STORAGE_FILE_TMP_OPEN_FAILED', tmpPath, error);
   }
 
-  let renamed = false;
+  const discard = async (error: unknown, ...steps: (() => Promise<void>)[]): Promise<never> => {
+    const failures: unknown[] = [];
+    for (const step of steps) await step().catch(failure => failures.push(failure));
+    if (failures.length > 0) throw new AggregateError([error, ...failures], 'STORAGE_FILE_PERSIST_AND_CLEANUP_FAILED');
+    throw error;
+  };
   try {
     try {
       await file.writeFile(body, { encoding: 'utf8' });
@@ -135,17 +140,13 @@ export const writeDurableFile = async (
     await options.onBoundary?.('after-file-sync');
     await file.close();
   } catch (error) {
-    await file.close().catch(() => {});
-    await fs.unlink(tmpPath).catch(() => {});
-    throw error;
+    await discard(error, () => file.close(), () => fs.unlink(tmpPath));
   }
 
   try {
     await fs.rename(tmpPath, targetPath);
-    renamed = true;
   } catch (error) {
-    if (!renamed) await fs.unlink(tmpPath).catch(() => {});
-    throw durabilityError('STORAGE_FILE_RENAME_FAILED', targetPath, error);
+    await discard(durabilityError('STORAGE_FILE_RENAME_FAILED', targetPath, error), () => fs.unlink(tmpPath));
   }
   await options.onBoundary?.('after-file-rename');
   await fsyncStorageParentDirectory(targetPath, options);

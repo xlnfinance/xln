@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, object, required, text, unsigned};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
@@ -13,13 +14,12 @@ use crate::{TaggedJsonError, canonical_value_from_tagged_json};
 
 use super::entity_consensus::{EntityConsensusRestoreError, decode_entity_authority};
 
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const ECDSA_SIGNATURE_BYTES: usize = 65;
 
 #[derive(Debug, Error)]
 pub enum EntityFrameHeadRestoreError {
     #[error("RRS_RESTORE_ENTITY_HEAD:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Tagged(#[from] TaggedJsonError),
     #[error(transparent)]
@@ -27,16 +27,7 @@ pub enum EntityFrameHeadRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> EntityFrameHeadRestoreError {
-    EntityFrameHeadRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntityFrameHeadRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
+    EntityFrameHeadRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn exact_fields(
@@ -57,38 +48,12 @@ fn exact_fields(
     Ok(())
 }
 
-fn required<'a>(
-    value: &'a Map<String, Value>,
-    field: &str,
-    path: &str,
-) -> Result<&'a Value, EntityFrameHeadRestoreError> {
-    value
-        .get(field)
-        .ok_or_else(|| invalid(format!("FIELD:{path}.{field}")))
-}
-
-fn text(value: &Value, path: &str) -> Result<String, EntityFrameHeadRestoreError> {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(format!("TEXT:{path}")))
-}
-
 fn nonempty_text(value: &Value, path: &str) -> Result<String, EntityFrameHeadRestoreError> {
-    text(value, path).and_then(|value| {
-        if value.is_empty() {
-            Err(invalid(format!("TEXT_EMPTY:{path}")))
-        } else {
-            Ok(value)
-        }
-    })
-}
-
-fn safe_u64(value: &Value, path: &str) -> Result<u64, EntityFrameHeadRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= MAX_SAFE_INTEGER)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
+    let value = text(value, path)?;
+    if value.is_empty() {
+        return Err(invalid(format!("TEXT_EMPTY:{path}")));
+    }
+    Ok(value)
 }
 
 fn digest(value: &Value, path: &str) -> Result<String, EntityFrameHeadRestoreError> {
@@ -272,7 +237,7 @@ fn leader(value: &Value) -> Result<EntityFrameLeader, EntityFrameHeadRestoreErro
             "frame.leader.proposerSignerId",
         )?
         .to_lowercase(),
-        view: safe_u64(
+        view: unsigned(
             required(value, "view", "frame.leader")?,
             "frame.leader.view",
         )?,
@@ -328,14 +293,14 @@ fn frame(value: &Value) -> Result<EntityFrame, EntityFrameHeadRestoreError> {
         )?;
     }
     Ok(EntityFrame {
-        height: safe_u64(required(value, "height", "frame")?, "frame.height")?,
+        height: unsigned(required(value, "height", "frame")?, "frame.height")?,
         parent_frame_hash,
         state_root: digest(required(value, "stateRoot", "frame")?, "frame.stateRoot")?,
         authority_root: digest(
             required(value, "authorityRoot", "frame")?,
             "frame.authorityRoot",
         )?,
-        timestamp: safe_u64(required(value, "timestamp", "frame")?, "frame.timestamp")?,
+        timestamp: unsigned(required(value, "timestamp", "frame")?, "frame.timestamp")?,
         entity_context: canonical_value_from_tagged_json(required(
             value,
             "entityContext",

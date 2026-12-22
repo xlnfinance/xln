@@ -584,7 +584,12 @@ fn collect_c2r(
             continue;
         }
         if view.settlement_workspace.is_some() {
-            if c2r_workspace_executable(view, can_touch_batch) {
+            // The signed intent executes its settlement together with what depends on it.
+            let intended = state
+                .settlement_continuations
+                .as_ref()
+                .is_some_and(|rows| rows.get(&view.account_id).is_some());
+            if !intended && c2r_workspace_executable(view, can_touch_batch) {
                 executable.push(view.account_id.clone());
             }
             continue;
@@ -1295,6 +1300,85 @@ mod tests {
         );
     }
 
+    /// A signed withdrawal that the hub may execute.
+    fn ready_c2r_view() -> HubRebalanceAccountView {
+        let mut ready = r2c_view(0x33, 1, 1);
+        ready.requested_rebalance.clear();
+        ready.settlement_workspace = Some(CanonicalValue::Object(vec![
+            (
+                "ops".into(),
+                CanonicalValue::Array(vec![c2r_op(
+                    TokenId::new(1).expect("token"),
+                    BigInt::from(1_u8),
+                )]),
+            ),
+            ("lastModifiedByLeft".into(), CanonicalValue::Bool(true)),
+            ("executorIsLeft".into(), CanonicalValue::Bool(true)),
+            (
+                "status".into(),
+                CanonicalValue::String("ready_to_submit".into()),
+            ),
+            ("rightHanko".into(), CanonicalValue::String("0x12".into())),
+        ]));
+        ready
+    }
+
+    // Parity: "a deposit past one uint256 waits and an intended settlement is left alone" (TS).
+    #[test]
+    fn a_deposit_past_one_uint256_waits_and_an_intended_settlement_is_left_alone() {
+        let near = U256::MAX - U256::from(1_u8);
+        for (drafted, intended, deposited, submitted, executed) in [
+            (U256::MAX, false, U256::MAX, false, 1),
+            (near, false, U256::MAX, true, 1),
+            (U256::zero(), true, U256::from(1_u8), true, 0),
+        ] {
+            let mut state = hub_state(100);
+            state.reserves.insert(1, BigInt::from(1_u8));
+            let mut lane = JBatchState::default();
+            if drafted > U256::zero() {
+                let deposit = crate::j_batch::ExternalTokenToReserve {
+                    entity: [0x11; 32],
+                    contract_address: [0x22; 20],
+                    external_token_id: U256::zero(),
+                    token_type: 0,
+                    internal_token_id: U256::from(1_u8),
+                    amount: drafted,
+                };
+                lane.batch.external_token_to_reserve.push(deposit);
+                let collateral = crate::j_batch::ReserveToCollateral {
+                    token_id: U256::from(1_u8),
+                    receiving_entity: [0x11; 32],
+                    pairs: vec![crate::j_batch::EntityAmount {
+                        entity: [0x22; 32],
+                        amount: drafted,
+                    }],
+                };
+                lane.batch.reserve_to_collateral.push(collateral);
+            }
+            state.j_batch_state = Some(lane);
+            let ready = ready_c2r_view();
+            if intended {
+                let row = (ready.account_id.clone(), CanonicalValue::Null);
+                state.settlement_continuations = Some(
+                    crate::EntityCanonicalCollection::from_entries([row]).expect("continuation"),
+                );
+            }
+            let views = [r2c_view(0x22, 1, 1), ready];
+            let result = apply_hub_rebalance(&mut state, &views, &catalog_anchors(), false)
+                .expect("a request that does not fit never stops the wake");
+            let batch = &state.j_batch_state.as_ref().expect("batch").batch;
+            let [operation] = batch.reserve_to_collateral.as_slice() else {
+                panic!("one deposit operation");
+            };
+            assert_eq!(operation.pairs.len(), 1);
+            assert_eq!(operation.pairs[0].amount, deposited);
+            assert_eq!(result.envelope_mutations.len(), usize::from(submitted));
+            let events = result.effects.iter().map(diagnostic_event);
+            let count = events.filter(|event| *event == "c2r_settle_execute_queued");
+            assert_eq!(count.count(), executed);
+        }
+    }
+
     #[test]
     fn scheduled_work_takes_only_what_the_draft_leaves_free() {
         // (transfers in the draft, amount of each, recovered batch, request, deposit, executes, broadcast)
@@ -1327,24 +1411,7 @@ mod tests {
                 }];
             }
             state.j_batch_state = Some(lane);
-            let mut ready = r2c_view(0x33, 1, 1);
-            ready.requested_rebalance.clear();
-            ready.settlement_workspace = Some(CanonicalValue::Object(vec![
-                (
-                    "ops".into(),
-                    CanonicalValue::Array(vec![c2r_op(
-                        TokenId::new(1).expect("token"),
-                        BigInt::from(1_u8),
-                    )]),
-                ),
-                ("lastModifiedByLeft".into(), CanonicalValue::Bool(true)),
-                ("executorIsLeft".into(), CanonicalValue::Bool(true)),
-                (
-                    "status".into(),
-                    CanonicalValue::String("ready_to_submit".into()),
-                ),
-                ("rightHanko".into(), CanonicalValue::String("0x12".into())),
-            ]));
+            let ready = ready_c2r_view();
             let views = if request {
                 vec![r2c_view(0x22, 400, 1), ready]
             } else {

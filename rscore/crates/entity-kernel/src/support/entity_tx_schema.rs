@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 use crate::{CanonicalEntityTx, EntityKernelError, EntityTxKind};
 
@@ -32,16 +33,16 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "r2c",
-        "counterpartyId:string tokenId:tokenId amount:bigint receivingEntityId?:string rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
+        "counterpartyId:entityId tokenId:tokenId amount:bigint receivingEntityId?:entityId rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
     ),
     (
         "htlcPayment",
         "targetEntityId:string tokenId:integer amount:positive maxSenderDebit:positive route:stringArray deliveryMode:string description?:string startedAtMs?:integer hashlock?:string",
     ),
-    ("r2r", "toEntityId:string tokenId:tokenId amount:bigint"),
+    ("r2r", "toEntityId:entityId tokenId:tokenId amount:bigint"),
     (
         "r2e",
-        "receivingEntity:string tokenId:tokenId amount:bigint",
+        "receivingEntity:entityId tokenId:tokenId amount:bigint",
     ),
     ("j_broadcast", "hankoSignature?:string feeOverrides?:record"),
     (
@@ -66,11 +67,11 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ("j_clear_batch", "reason?:string"),
     (
         "extendCredit",
-        "counterpartyEntityId:string tokenId:tokenId amount:bigint",
+        "counterpartyEntityId:entityId tokenId:tokenId amount:bigint",
     ),
     (
         "requestCredit",
-        "counterpartyEntityId:string tokenId:tokenId amount:bigint requestId:string",
+        "counterpartyEntityId:entityId tokenId:tokenId amount:bigint requestId:string",
     ),
     (
         "lendingOffer",
@@ -98,7 +99,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "setAccountCreditPolicy",
-        "counterpartyEntityId:string usdCreditLimitMinor:nullableBigint tokenHardLimits?:record maxQuoteAgeMs?:integer maxRebalanceFeeBps?:integer observedQuotes?:record expectedPolicyFingerprint?:string",
+        "counterpartyEntityId:entityId usdCreditLimitMinor:nullableBigint tokenHardLimits?:record maxQuoteAgeMs?:integer maxRebalanceFeeBps?:integer observedQuotes?:record expectedPolicyFingerprint?:string",
     ),
     (
         "setHubConfig",
@@ -106,15 +107,15 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "setRebalancePolicy",
-        "counterpartyEntityId:string tokenId:tokenId r2cRequestSoftLimit:bigint hardLimit:bigint maxAcceptableFee:bigint",
+        "counterpartyEntityId:entityId tokenId:tokenId r2cRequestSoftLimit:bigint hardLimit:bigint maxAcceptableFee:bigint",
     ),
     (
         "placeSwapOffer",
-        "counterpartyEntityId:string offerId:string giveTokenId:tokenId giveTokenDecimals:integer giveAmount:bigint wantTokenId:tokenId wantTokenDecimals:integer wantAmount:bigint maxFee:bigint minNetReceive:bigint priceTicks?:bigint timeInForce?:integer=0|1|2",
+        "counterpartyEntityId:entityId offerId:string giveTokenId:tokenId giveTokenDecimals:integer giveAmount:bigint wantTokenId:tokenId wantTokenDecimals:integer wantAmount:bigint maxFee:bigint minNetReceive:bigint priceTicks?:bigint timeInForce?:integer=0|1|2",
     ),
     (
         "proposeCancelSwap",
-        "counterpartyEntityId:string offerId:string",
+        "counterpartyEntityId:entityId offerId:string",
     ),
     (
         "initOrderbookExt",
@@ -123,51 +124,51 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ("mintReserves", "tokenId:tokenId amount:bigint"),
     (
         "settle_propose",
-        "counterpartyEntityId:string ops:array executorIsLeft?:boolean memo?:string continuation?:record",
+        "counterpartyEntityId:entityId ops:array executorIsLeft?:boolean memo?:string continuation?:record",
     ),
     (
         "settle_update",
-        "counterpartyEntityId:string ops:array executorIsLeft?:boolean memo?:string",
+        "counterpartyEntityId:entityId ops:array executorIsLeft?:boolean memo?:string",
     ),
     (
         "settle_approve",
-        "counterpartyEntityId:string workspaceHash:string",
+        "counterpartyEntityId:entityId workspaceHash:string",
     ),
     (
         "settle_execute",
-        "counterpartyEntityId:string disableC2RShortcut?:boolean",
+        "counterpartyEntityId:entityId disableC2RShortcut?:boolean",
     ),
     (
         "settle_reject",
-        "counterpartyEntityId:string reason?:string",
+        "counterpartyEntityId:entityId reason?:string",
     ),
     (
         "directPayment",
-        "targetEntityId:string tokenId:tokenId amount:bigint route:stringArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:string",
+        "targetEntityId:entityId tokenId:tokenId amount:bigint route:entityIdArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:entityId",
     ),
     (
         "resolveHtlcLock",
-        "counterpartyEntityId:string lockId:string secret:string crossJurisdictionRouteId?:string description?:string",
+        "counterpartyEntityId:entityId lockId:string secret:string crossJurisdictionRouteId?:string description?:string",
     ),
     (
         "crossPullClose",
-        "counterpartyEntityId:string pullId:string binary:string proof:record route?:record description?:string",
+        "counterpartyEntityId:entityId pullId:string binary:string proof:record route?:record description?:string",
     ),
     (
         "requestCollateral",
-        "counterpartyEntityId:string tokenId:tokenId amount:bigint feeAmount:bigint policyVersion:integer feeTokenId?:tokenId",
+        "counterpartyEntityId:entityId tokenId:tokenId amount:bigint feeAmount:bigint policyVersion:integer feeTokenId?:tokenId",
     ),
     (
         "prepareDispute",
-        "counterpartyEntityId:string description?:string minCooldownMs?:integer crossJurisdictionRouteId?:string starterInitialArguments?:string",
+        "counterpartyEntityId:entityId description?:string minCooldownMs?:integer crossJurisdictionRouteId?:string starterInitialArguments?:string",
     ),
     (
         "disputeStart",
-        "counterpartyEntityId:string crossJurisdictionRouteId?:string starterInitialArguments?:string starterCounterArguments?:string description?:string",
+        "counterpartyEntityId:entityId crossJurisdictionRouteId?:string starterInitialArguments?:string description?:string",
     ),
     (
         "disputeFinalize",
-        "counterpartyEntityId:string description?:string",
+        "counterpartyEntityId:entityId description?:string",
     ),
     ("processHtlcTimeouts", "expiredLocks?:array"),
     ("registerCrossJurisdictionSwap", "route:record"),
@@ -236,6 +237,7 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
     };
     match (field.kind, value) {
         ("string", V::String(text)) => !text.is_empty() && literal(text),
+        ("entityId", V::String(id)) => decode_canonical_hex_array::<32>(id).is_some(),
         ("bigint", V::BigInt(amount)) => amount.bits() <= 256,
         ("positive", V::BigInt(amount)) => amount.sign() == num_bigint::Sign::Plus,
         ("nullableBigint", V::Null) => true,
@@ -248,6 +250,9 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
         ("stringArray", V::Array(items)) => items
             .iter()
             .all(|item| matches!(item, V::String(text) if !text.is_empty())),
+        ("entityIdArray", V::Array(items)) => items.iter().all(
+            |item| matches!(item, V::String(id) if decode_canonical_hex_array::<32>(id).is_some()),
+        ),
         ("boolean", V::Bool(_)) | ("record", V::Object(_)) | ("array", V::Array(_)) => true,
         _ => false,
     }

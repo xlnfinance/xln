@@ -65,7 +65,6 @@ export const startCrossTransport = (
     host: '127.0.0.1',
     port: 18987,
     serverId: 'native-cross',
-    serverRuntimeId: hubEnv.runtimeId,
   });
   const route = createHubDirectRuntimeRoute(hubEnv, hubSeed, () => true, { lastSeen: null, lastError: null });
   const direct = Bun.serve<{ type: 'direct-runtime' }>({

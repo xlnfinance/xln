@@ -5,21 +5,12 @@
  * and debug events. No WebSocket API, no crypto, no RuntimeReplica.
  */
 
-import { isRuntimeId, normalizeRuntimeId } from '../p2p/auth/runtime-id';
+import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { canonicalizeProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
 import { isRecord } from '../../../support/boundary-guards';
-import {
-  normalizeRuntimeFailureCode,
-  type RuntimeFailureCategory,
-} from '../../../protocol/errors/failure-taxonomy';
-import {
-  deliveryAccepted,
-  deliveryDeferred,
-  deliveryFailure,
-  isDeliveryDelivered,
-  type DeliveryResult,
-} from '../../../protocol/payments/delivery-result';
+import { normalizeRuntimeFailureCode } from '../../../protocol/errors/failure-taxonomy';
+import { isDeliveryDelivered, type DeliveryResult } from '../../../protocol/payments/delivery-result';
 import {
   DEFAULT_GOSSIP_BATCH_LIMIT,
   selectProfileBatch,
@@ -30,7 +21,6 @@ import {
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import type { WebSocketSendResult } from '../websocket-send-result';
 import type { RelayFlow, RelayPool } from './admission';
-import type { EntityMarketCapEntry } from './market/cap/market-cap';
 import {
   computeJurisdictionGossipHash,
   decodeJurisdictionGossipAnnouncement,
@@ -39,8 +29,10 @@ import {
 } from '../../../protocol/gossip-announcement';
 import {
   MAX_CLIENT_REPORTS,
+  type ClientReportJournal,
   type ClientReportRecord,
 } from './client-reports';
+import type { RelayIncidentJournal } from './incident-journal';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -52,15 +44,6 @@ type RelayClient = {
   lastSeen: number;
   /** Reverse index of this session's outgoing peer_ready requests. */
   waitingFor?: Set<string>;
-  /** Consecutive forwardToRemoteRuntime sends that landed in Bun's backpressure
-   *  queue (send() returned -1) while this socket still reported open. A
-   *  queued send is not a delivery failure — retrying the same envelope risks
-   *  double-sending a financial payload — but a socket that stays queued for
-   *  several sends *and* several seconds is stuck, not just slow; see
-   *  noteSendOutcome in core/node/network/p2p/direct-runtime-bun.ts. */
-  consecutiveBackpressuredSends: number;
-  /** Timestamp of the first -1 in the current streak; 0 when none. */
-  backpressureStartedAt: number;
 };
 
 export type RelaySocketLike = RelayFlow & {
@@ -68,8 +51,6 @@ export type RelaySocketLike = RelayFlow & {
   terminate?(): unknown;
   readyState?: unknown;
 };
-
-export type RelaySendResult = WebSocketSendResult;
 
 export type RelayDebugEvent = {
   id: number;
@@ -85,11 +66,14 @@ export type RelayDebugEvent = {
   encrypted?: boolean | undefined;
   size?: number | undefined;
   queueSize?: number | undefined;
-  delivery?: RelayDeliveryResult | undefined;
+  delivery?: DeliveryResult | undefined;
   details?: unknown;
 };
 
-export type RelayDebugIncidentState = 'unread' | 'acknowledged' | 'resolved';
+const RELAY_DEBUG_INCIDENT_STATES = ['unread', 'acknowledged', 'resolved'] as const;
+export type RelayDebugIncidentState = (typeof RELAY_DEBUG_INCIDENT_STATES)[number];
+export const isRelayDebugIncidentState = (value: unknown): value is RelayDebugIncidentState =>
+  RELAY_DEBUG_INCIDENT_STATES.some(state => state === value);
 
 export type RelayDebugIncident = {
   fingerprint: string;
@@ -106,8 +90,6 @@ export type RelayDebugIncident = {
   sample: RelayDebugEvent;
 };
 
-export type RelayDeliveryResult = DeliveryResult;
-
 export type RelayStore = {
   admission?: RelayPool;
   serverId: string;
@@ -120,8 +102,6 @@ export type RelayStore = {
   /** Snapshot of gossipProfiles reused across gossip requests until the map changes. */
   gossipProfilesSnapshot?: { size: number; last?: { profile: Profile; timestamp: number } | undefined; profiles: Profile[] } | undefined;
   routeGraphCache: RouteGraphCache;
-  marketCapEntries: Map<string, EntityMarketCapEntry>;
-  marketCapUpdatedAt: number;
   gossipJurisdictions: Map<string, JurisdictionGossipAnnouncement>;
   officialFoundationSignerId?: string | undefined;
   debugEvents: RelayDebugEvent[];
@@ -129,11 +109,10 @@ export type RelayStore = {
   debugEventBytes: number;
   debugIncidents: Map<string, RelayDebugIncident>;
   debugId: number;
-  debugIdAllocator?: (() => number) | undefined;
-  incidentSink?: ((incident: RelayDebugIncident) => void) | undefined;
+  incidentJournal?: RelayIncidentJournal | undefined;
   clientReports: ClientReportRecord[];
   clientReportSeq: number;
-  clientReportSink?: ((report: ClientReportRecord) => void) | undefined;
+  clientReportJournal?: ClientReportJournal | undefined;
   activeHubEntityIds: string[];
 };
 
@@ -142,43 +121,11 @@ export const MAX_DEBUG_EVENT_BYTES = 64 * 1024;
 export const MAX_DEBUG_TIMELINE_BYTES = 8 * 1024 * 1024;
 const MAX_DEBUG_INCIDENTS = 1000;
 const MAX_GOSSIP_PROFILES = 50_000;
-export const DEFAULT_GOSSIP_SYNC_LIMIT = DEFAULT_GOSSIP_BATCH_LIMIT;
-
-const DELIVERY_ACCEPTED_STATUSES = new Set([
-  'delivered',
-  'delivered-local-queued',
-  'delivered-direct-local',
-]);
-
-const DELIVERY_DEFERRED_STATUSES = new Set([
-  'queued',
-  'direct-miss-failover',
-  'stale-target',
-]);
-
-const DELIVERY_TRANSIENT_REASONS = new Set([
-  'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-  'RECOVERY_TARGET_NOT_CONNECTED',
-  'TARGET_SOCKET_NOT_OPEN',
-  'ENTITY_INPUT_RATE_LIMITED',
-]);
-
-const DELIVERY_FATAL_REASON_PARTS = [
-  'ENTITY_INPUT_MUST_BE_ENCRYPTED',
-  'NO_LOCAL_REPLICA',
-  'P2P_DECRYPT_ERROR',
-  'invalid tag',
-];
 
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
-  initialDebugId?: number;
-  initialIncidents?: Iterable<RelayDebugIncident>;
-  debugIdAllocator?: () => number;
-  incidentSink?: (incident: RelayDebugIncident) => void;
-  initialClientReports?: Iterable<ClientReportRecord>;
-  initialClientReportSeq?: number;
-  clientReportSink?: (report: ClientReportRecord) => void;
+  incidentJournal?: RelayIncidentJournal;
+  clientReportJournal?: ClientReportJournal;
   officialFoundationSignerId?: string;
 };
 
@@ -187,12 +134,8 @@ export type RelayStoreOptions = {
 // ---------------------------------------------------------------------------
 
 export const createRelayStore = (serverId: string, options: RelayStoreOptions = {}): RelayStore => {
-  const initialIncidents = Array.from(options.initialIncidents ?? []);
-  const debugIncidents = new Map(initialIncidents.map(incident => [incident.fingerprint, incident]));
-  const debugId = Math.max(
-    Math.max(0, Math.floor(Number(options.initialDebugId ?? 0))),
-    ...initialIncidents.map(incident => incident.lastEventId),
-  );
+  const { incidentJournal, clientReportJournal } = options;
+  const incidents = incidentJournal?.incidents ?? [];
   return {
     serverId,
     clients: new Map(),
@@ -201,8 +144,6 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     gossipProfiles: new Map(),
     gossipSeq: 0,
     routeGraphCache: createRouteGraphCache(),
-    marketCapEntries: new Map(),
-    marketCapUpdatedAt: 0,
     gossipJurisdictions: new Map(),
     ...(options.officialFoundationSignerId
       ? { officialFoundationSignerId: options.officialFoundationSignerId }
@@ -210,13 +151,12 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     debugEvents: [],
     debugEventByteLengths: [],
     debugEventBytes: 0,
-    debugIncidents,
-    debugId,
-    ...(options.debugIdAllocator ? { debugIdAllocator: options.debugIdAllocator } : {}),
-    ...(options.incidentSink ? { incidentSink: options.incidentSink } : {}),
-    clientReports: Array.from(options.initialClientReports ?? []).slice(-MAX_CLIENT_REPORTS),
-    clientReportSeq: Math.max(0, Math.floor(Number(options.initialClientReportSeq ?? 0))),
-    ...(options.clientReportSink ? { clientReportSink: options.clientReportSink } : {}),
+    debugIncidents: new Map(incidents.map(incident => [incident.fingerprint, incident])),
+    debugId: Math.max(incidentJournal?.debugId ?? 0, ...incidents.map(incident => incident.lastEventId)),
+    incidentJournal,
+    clientReports: (clientReportJournal?.initialReports ?? []).slice(-MAX_CLIENT_REPORTS),
+    clientReportSeq: clientReportJournal?.lastId ?? 0,
+    clientReportJournal,
     activeHubEntityIds: [],
   };
 };
@@ -235,7 +175,7 @@ export const pushClientReport = (
   if (store.clientReports.length > MAX_CLIENT_REPORTS) {
     store.clientReports.splice(0, store.clientReports.length - MAX_CLIENT_REPORTS);
   }
-  store.clientReportSink?.(record);
+  store.clientReportJournal?.record(record);
   return record;
 };
 
@@ -243,64 +183,10 @@ export const pushClientReport = (
 // Utilities
 // ---------------------------------------------------------------------------
 
-export const isCanonicalRuntimeId = isRuntimeId;
-
-export const normalizeRuntimeKey = (runtimeId: unknown): string => normalizeRuntimeId(runtimeId);
-
 const isRelaySocketOpen = (ws: unknown): boolean => {
   if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return false;
   const readyState = Number((ws as { readyState?: unknown }).readyState);
   return !Number.isFinite(readyState) || readyState === 1;
-};
-
-const deliveryCodeFor = (status: string, reason: string): string => {
-  if (reason) return normalizeRuntimeFailureCode(reason);
-  if (status === 'queued') return 'DELIVERY_QUEUED';
-  if (status === 'direct-miss-failover') return 'DELIVERY_DIRECT_MISS_FAILOVER';
-  if (status === 'stale-target') return 'DELIVERY_STALE_TARGET';
-  if (DELIVERY_ACCEPTED_STATUSES.has(status)) return 'DELIVERY_ACCEPTED';
-  return `DELIVERY_${normalizeRuntimeFailureCode(status)}`;
-};
-
-const deliveryFailureCategory = (
-  status: string,
-  code: string,
-  reason: string,
-): RuntimeFailureCategory => {
-  if (status === 'send-failed') return 'TransientRace';
-  if (status === 'local-delivery-failed') {
-    return DELIVERY_FATAL_REASON_PARTS.some((part) => reason.includes(part)) ? 'Contradiction' : 'TransientRace';
-  }
-  if (DELIVERY_TRANSIENT_REASONS.has(code)) return 'TransientRace';
-  if (code === 'DIRECT_MISS_FAILOVER' || code === 'DELIVERY_DIRECT_MISS_FAILOVER') return 'TransientRace';
-  if (code === 'DELIVERY_STALE_TARGET') return 'TransientRace';
-  return 'Contradiction';
-};
-
-export const classifyRelayDeliveryEvent = (event: {
-  status?: unknown;
-  reason?: unknown;
-}): RelayDeliveryResult | null => {
-  const status = String(event.status || '').trim();
-  if (!status) return null;
-  const reason = String(event.reason || '').trim();
-  const code = deliveryCodeFor(status, reason);
-
-  if (DELIVERY_ACCEPTED_STATUSES.has(status)) {
-    return deliveryAccepted(code);
-  }
-  if (DELIVERY_DEFERRED_STATUSES.has(status)) {
-    return deliveryDeferred({
-      outcome: status === 'queued' ? 'queued' : 'deferred',
-      code,
-    });
-  }
-
-  return deliveryFailure({
-    category: deliveryFailureCategory(status, code, reason),
-    code,
-    message: reason || status,
-  });
 };
 
 // ---------------------------------------------------------------------------
@@ -385,13 +271,16 @@ const classifyDebugIncident = (
   };
 };
 
+type RetainedIncident = Pick<RelayDebugIncident, 'state' | 'lastSeen'>;
+
+/** Incidents to keep come first: open before resolved, then the most recent. */
+export const compareIncidentRetention = (left: RetainedIncident, right: RetainedIncident): number =>
+  Number(left.state === 'resolved') - Number(right.state === 'resolved') || right.lastSeen - left.lastSeen;
+
 const trimDebugIncidents = (store: RelayStore): void => {
   if (store.debugIncidents.size <= MAX_DEBUG_INCIDENTS) return;
-  const candidates = Array.from(store.debugIncidents.values()).sort((left, right) => {
-    const leftResolved = left.state === 'resolved' ? 0 : 1;
-    const rightResolved = right.state === 'resolved' ? 0 : 1;
-    return leftResolved - rightResolved || left.lastSeen - right.lastSeen;
-  });
+  const candidates = Array.from(store.debugIncidents.values())
+    .sort((left, right) => compareIncidentRetention(right, left));
   for (const incident of candidates.slice(0, store.debugIncidents.size - MAX_DEBUG_INCIDENTS)) {
     store.debugIncidents.delete(incident.fingerprint);
   }
@@ -424,7 +313,7 @@ const updateDebugIncident = (store: RelayStore, event: RelayDebugEvent): RelayDe
       });
   trimDebugIncidents(store);
   const persisted = store.debugIncidents.get(classified.fingerprint);
-  if (persisted) store.incidentSink?.(persisted);
+  if (persisted) store.incidentJournal?.record(persisted);
   return persisted ?? null;
 };
 
@@ -458,18 +347,15 @@ export const pushDebugEvent = (
   event: Omit<RelayDebugEvent, 'id' | 'ts'>,
   options: { persistIncident?: boolean } = {},
 ): RelayDebugIncident | null => {
-  const nextDebugId = store.debugIdAllocator?.() ?? store.debugId + 1;
+  const nextDebugId = store.incidentJournal?.allocateDebugId() ?? store.debugId + 1;
   if (!Number.isSafeInteger(nextDebugId) || nextDebugId <= store.debugId) {
     throw new Error(`DEBUG_EVENT_ID_INVALID:current=${store.debugId}:next=${String(nextDebugId)}`);
   }
   const redactedEvent = redactTelemetryValue(event) as Omit<RelayDebugEvent, 'id' | 'ts'>;
-  const delivery = redactedEvent.delivery ??
-    (redactedEvent.event === 'delivery' ? classifyRelayDeliveryEvent(redactedEvent) ?? undefined : undefined);
   let storedEvent: RelayDebugEvent = {
     id: nextDebugId,
     ts: Date.now(),
     ...redactedEvent,
-    ...(delivery ? { delivery } : {}),
   };
   let eventBytes = debugEventBytes(storedEvent);
   if (eventBytes > MAX_DEBUG_EVENT_BYTES) {
@@ -487,7 +373,7 @@ export const pushDebugEvent = (
   // Drain investigations live on these events: a stuck bilateral ACK leaves
   // no other trace. Surface non-delivered outcomes at warn (rate-limited per
   // reason) so one HLT run's log answers "where did the ACK die".
-  if (storedEvent.event === 'delivery' && delivery && !isDeliveryDelivered(delivery)) {
+  if (storedEvent.event === 'delivery' && storedEvent.delivery && !isDeliveryDelivered(storedEvent.delivery)) {
     const reason = String((storedEvent as { reason?: unknown }).reason ?? 'unknown');
     const now = Date.now();
     const lastAt = relayDeliveryWarnAt.get(reason) ?? 0;
@@ -531,7 +417,7 @@ export const setDebugIncidentState = (
   if (!incident) throw new Error(`DEBUG_INCIDENT_NOT_FOUND:${fingerprint}`);
   const updated = { ...incident, state };
   store.debugIncidents.set(fingerprint, updated);
-  store.incidentSink?.(updated);
+  store.incidentJournal?.record(updated);
   return updated;
 };
 
@@ -628,7 +514,7 @@ export const getProfileBatchPage = (
       profiles: selectProfileBatch(
         getAllGossipProfiles(store),
         request,
-        DEFAULT_GOSSIP_SYNC_LIMIT,
+        DEFAULT_GOSSIP_BATCH_LIMIT,
         store.routeGraphCache,
       ),
     };
@@ -636,8 +522,8 @@ export const getProfileBatchPage = (
 
   const sinceSeq = Math.min(request.sinceSeq ?? 0, store.gossipSeq);
   const limit = Math.min(
-    DEFAULT_GOSSIP_SYNC_LIMIT,
-    Math.max(1, Math.floor(request.limit ?? DEFAULT_GOSSIP_SYNC_LIMIT)),
+    DEFAULT_GOSSIP_BATCH_LIMIT,
+    Math.max(1, Math.floor(request.limit ?? DEFAULT_GOSSIP_BATCH_LIMIT)),
   );
   const hubsOnly = request.set === 'hubs';
   const profiles: Profile[] = [];
@@ -670,7 +556,7 @@ export const unregisterClient = (store: RelayStore, key: string, ws: RelaySocket
 };
 
 export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySocketLike): boolean => {
-  const key = normalizeRuntimeKey(runtimeId);
+  const key = normalizeRuntimeId(runtimeId);
   if (!key) return false;
   const existing = store.clients.get(key);
   if (existing?.ws === ws) return true;
@@ -695,8 +581,6 @@ export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySo
     ws,
     runtimeId: key,
     lastSeen: Date.now(),
-    consecutiveBackpressuredSends: 0,
-    backpressureStartedAt: 0,
   });
   return true;
 };

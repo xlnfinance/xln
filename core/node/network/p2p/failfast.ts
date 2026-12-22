@@ -10,16 +10,16 @@ class FailFastError extends Error {
   }
 }
 
-export const failfastAssert = (
+export function failfastAssert(
   condition: unknown,
   code: string,
   message: string,
   context?: Record<string, unknown>,
-): void => {
+): asserts condition {
   if (!condition) {
     throw new FailFastError(code, message, context);
   }
-};
+}
 
 export const asFailFastPayload = (error: unknown) => {
   if (error instanceof FailFastError) {

@@ -9,16 +9,18 @@ use thiserror::Error;
 use xln_rscore_engine::{BoardDelays, SwapMarketPolicy};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex_bytes;
 
+use crate::json_read::{InvalidJson, exact_fields, object};
+use crate::storage::native::canonical_entity_roots;
 use crate::{RuntimeDurableEnvelope, RuntimeDurableEnvelopeError, RuntimeLimits};
 
-use super::concrete_source::{verified_checkpoint_frame, verify_checkpoint_source};
+use super::concrete_source::{VerifiedCheckpoint, verify_checkpoint_source};
 use super::{
     AccountWireRestoreError, CertifiedBoardRegistryRestoreError, ConcreteCheckpointSource,
     ConcreteRestoreSourceError, DecodedRuntimeCheckpoint, DecodedRuntimeEntityCheckpoint,
     EntityConsensusRestoreError, EntityGraphRestoreError, EntitySnapshotRestoreError,
     OrderbookGraphRestoreError, PathCheckpointRestoreError, decode_account_rows,
-    entity_snapshot_from_graph, hydrate_certified_board_state, hydrate_entity_consensus,
-    hydrate_entity_graph, hydrate_orderbook_graph, restore_orderbook_accounts,
+    entity_snapshot_from_graph, hydrate_entity_consensus, hydrate_entity_graph,
+    hydrate_orderbook_graph, restore_certified_board_registry, restore_orderbook_accounts,
     restore_path_checkpoint,
 };
 
@@ -54,7 +56,7 @@ pub enum MigrationOrigin {
 #[derive(Debug, Error)]
 pub enum ConcreteCheckpointDecodeError {
     #[error("RRS_RESTORE_CHECKPOINT_DECODE:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Source(#[from] ConcreteRestoreSourceError),
     #[error(transparent)]
@@ -80,53 +82,13 @@ pub enum ConcreteCheckpointDecodeError {
 }
 
 fn invalid(detail: impl Into<String>) -> ConcreteCheckpointDecodeError {
-    ConcreteCheckpointDecodeError::Invalid(detail.into())
+    ConcreteCheckpointDecodeError::Invalid(InvalidJson(detail.into()))
 }
 
 #[path = "native/checkpoint_owners.rs"]
 mod checkpoint_owners;
-use checkpoint_owners::{expected_entity_roots, partition_state_rows, signer_keyring};
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, ConcreteCheckpointDecodeError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteCheckpointDecodeError> {
-    value
-        .as_str()
-        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
-fn entity_text(owner: &[u8; 32]) -> String {
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in owner {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
-}
-
-fn exact_fields(
-    object: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), ConcreteCheckpointDecodeError> {
-    let mut actual = object.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
-}
+pub(super) use checkpoint_owners::EntityRoots;
+use checkpoint_owners::{partition_state_rows, signer_keyring};
 
 fn tagged_bigint(value: &Value, path: &str) -> Result<BigInt, ConcreteCheckpointDecodeError> {
     let value = object(value, path)?;
@@ -167,28 +129,10 @@ fn htlc_infrastructure_state(
     Ok((routing_fee_ppm, routing_base_fee))
 }
 
-fn verify_native_checkpoint_frame(
-    frame: &Map<String, Value>,
-) -> Result<(), ConcreteCheckpointDecodeError> {
-    // Account checkpoint rows are part of the one path-keyed checkpoint graph.
-    // Their reconstructed accounts root is checked again through the Entity
-    // consensus root below. A frame-level descriptor would be a second copy of
-    // the same authority and is not emitted by the canonical production path.
-    if frame.contains_key("accountAuthorityCheckpoints") {
-        Err(invalid("NATIVE_ACCOUNT_CHECKPOINT_REF_FORBIDDEN"))
-    } else {
-        Ok(())
-    }
-}
-
 fn verify_offline_import_rows(
-    frame: &Map<String, Value>,
     rows: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
     stored: &crate::StoredRscoreCheckpoint,
 ) -> Result<(), ConcreteCheckpointDecodeError> {
-    if frame.contains_key("accountAuthorityCheckpoints") {
-        return Err(invalid("OFFLINE_IMPORT_FRAME_REF_PRESENT"));
-    }
     let owner = stored.owner_entity_id;
     let rust_accounts = rows
         .keys()
@@ -246,7 +190,6 @@ enum AccountCheckpointBinding {
 #[allow(clippy::too_many_arguments)]
 fn decode_entity_checkpoint(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
-    frame: &Map<String, Value>,
     owner: [u8; 32],
     expected_entity_root: [u8; 32],
     configuration: &ConcreteCheckpointConfiguration,
@@ -254,18 +197,12 @@ fn decode_entity_checkpoint(
     keyring: &BTreeMap<String, [u8; 32]>,
 ) -> Result<DecodedRuntimeEntityCheckpoint, ConcreteCheckpointDecodeError> {
     let graph = hydrate_entity_graph(rows)?;
-    let certified_board_records = hydrate_certified_board_state(rows, &graph)?;
     if graph.entity_id != owner {
         return Err(invalid("CANONICAL_ENTITY_OWNER"));
     }
     let (stored_accounts, metadata) = restore_path_checkpoint(rows, owner)?;
-    match binding {
-        AccountCheckpointBinding::SignedRuntimeFrame => {
-            verify_native_checkpoint_frame(frame)?;
-        }
-        AccountCheckpointBinding::OfflineTsImport => {
-            verify_offline_import_rows(frame, rows, &stored_accounts)?;
-        }
+    if matches!(binding, AccountCheckpointBinding::OfflineTsImport) {
+        verify_offline_import_rows(rows, &stored_accounts)?;
     }
     let account_rows = decode_account_rows(&stored_accounts.accounts)?;
     let known_accounts = account_rows
@@ -282,11 +219,7 @@ fn decode_entity_checkpoint(
         stored_accounts.accounts_root,
         orderbook,
     )?;
-    match entity_snapshot.certified_board_state.as_mut() {
-        Some(state) => state.restore_records(certified_board_records)?,
-        None if certified_board_records.is_empty() => {}
-        None => return Err(invalid("CERTIFIED_BOARD_RECORDS_WITHOUT_STATE")),
-    }
+    restore_certified_board_registry(rows, owner, entity_snapshot.certified_board_state.as_mut())?;
     let signer_private_key = *keyring
         .get(&metadata.signer_id.to_lowercase())
         .ok_or_else(|| {
@@ -320,11 +253,19 @@ fn decode_checkpoint(
     configuration: ConcreteCheckpointConfiguration,
     binding: AccountCheckpointBinding,
 ) -> Result<DecodedRuntimeCheckpoint, ConcreteCheckpointDecodeError> {
-    let machine = verify_checkpoint_source(&source)?;
-    let (frame_value, validated_frame) = verified_checkpoint_frame(&source)?;
-    let frame = object(&frame_value, "frame")?;
+    let VerifiedCheckpoint {
+        machine,
+        frame,
+        validated: validated_frame,
+    } = verify_checkpoint_source(&source)?;
+    let frame = object(&frame, "frame")?;
     let durable_envelope = RuntimeDurableEnvelope::decode(&machine, validated_frame.frame_hash)?;
-    let roots = expected_entity_roots(frame)?;
+    let roots = canonical_entity_roots(
+        frame
+            .get("canonicalEntityHashes")
+            .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?,
+    )
+    .map_err(|error| invalid(error.to_string()))?;
     let owner_rows = partition_state_rows(source.state_rows, &roots)?;
     let keyring = signer_keyring(&configuration, &durable_envelope)?;
     let entities = owner_rows
@@ -332,7 +273,6 @@ fn decode_checkpoint(
         .map(|(owner, rows)| {
             decode_entity_checkpoint(
                 rows,
-                frame,
                 *owner,
                 roots[owner],
                 &configuration,
@@ -440,47 +380,15 @@ mod tests {
             (key(0x2f, owner, account, &[1, 0]), vec![]),
             (key(0x30, owner, account, &[1, 1]), vec![]),
         ]);
-        verify_offline_import_rows(&Map::new(), &rows, &stored)
-            .expect("one exact TS/Rust account set");
+        verify_offline_import_rows(&rows, &stored).expect("one exact TS/Rust account set");
 
         rows.insert(key(0x30, owner, [0x33; 32], &[1, 1]), vec![]);
-        let error = verify_offline_import_rows(&Map::new(), &rows, &stored)
+        let error = verify_offline_import_rows(&rows, &stored)
             .expect_err("orphan TS Account path must fail");
         assert!(
             error
                 .to_string()
                 .contains("OFFLINE_IMPORT_TS_ACCOUNT_PATH_ORPHAN")
-        );
-    }
-
-    #[test]
-    fn offline_import_never_accepts_a_signed_native_checkpoint_as_migration() {
-        let owner = [0x11; 32];
-        let account = [0x22; 32];
-        let rows = std::collections::BTreeMap::from([
-            (key(0x18, owner, account, &[]), vec![]),
-            (key(0x22, owner, account, &[]), vec![]),
-        ]);
-        let frame = Map::from_iter([("accountAuthorityCheckpoints".into(), Value::Array(vec![]))]);
-        let error = verify_offline_import_rows(&frame, &rows, &imported(owner))
-            .expect_err("signed native frame belongs to normal restore");
-        assert!(
-            error
-                .to_string()
-                .contains("OFFLINE_IMPORT_FRAME_REF_PRESENT")
-        );
-    }
-
-    #[test]
-    fn native_checkpoint_uses_only_the_path_keyed_account_graph() {
-        verify_native_checkpoint_frame(&Map::new()).expect("canonical native frame has no sidecar");
-        let frame = Map::from_iter([("accountAuthorityCheckpoints".into(), Value::Array(vec![]))]);
-        let error = verify_native_checkpoint_frame(&frame)
-            .expect_err("a second Account checkpoint descriptor is forbidden");
-        assert!(
-            error
-                .to_string()
-                .contains("NATIVE_ACCOUNT_CHECKPOINT_REF_FORBIDDEN")
         );
     }
 }

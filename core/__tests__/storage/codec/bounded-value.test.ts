@@ -3,13 +3,12 @@ import { describe, expect, test } from 'bun:test';
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
-  deleteBoundedStorageValue,
   deleteBoundedStorageValues,
   prepareBoundedStorageValueRows,
   readBoundedEncodedValue,
   readBoundedValidatedValue,
 } from '../../../node/storage/codec/bounded-value';
-import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { keyBoundedValueChunk } from '../../../node/storage/keys';
 import type { RuntimeDbLike } from '../../../node/storage/types';
 
@@ -87,12 +86,35 @@ describe('bounded physical storage values', () => {
     await expect(readBoundedEncodedValue(tampered.db, ownerKey)).rejects.toThrow('STORAGE_BOUNDED_DIGEST_MISMATCH');
   });
 
+  // Parity: a_manifest_digest_has_one_spelling (storage/native/tests.rs).
+  test('a manifest digest has the one spelling that the writer uses', async () => {
+    const ownerKey = Buffer.from([0x03, 0, 0, 0, 3]);
+    const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(20_000, 0x11) }));
+    const manifest = decodeBuffer(rows[0]!.value) as { digest: string };
+    for (const digest of [`0x${manifest.digest.slice(2).toUpperCase()}`, manifest.digest.slice(2)]) {
+      const respelled = { key: ownerKey, value: encodeBuffer({ ...manifest, digest }) };
+      await expect(readBoundedEncodedValue(makeMemoryDb([respelled, ...rows.slice(1)]).db, ownerKey))
+        .rejects.toThrow('DIGEST');
+    }
+  });
+
+  test('a manifest number is a number, as Rust reads it', async () => {
+    const ownerKey = Buffer.from([0x03, 0, 0, 0, 4]);
+    const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(20_000, 0x11) }));
+    const manifest = decodeBuffer(rows[0]!.value) as { byteLength: number; chunkCount: number };
+    for (const [field, reason] of [['byteLength', 'BYTE_LENGTH'], ['chunkCount', 'CHUNK_COUNT']] as const) {
+      const retyped = { key: ownerKey, value: encodeBuffer({ ...manifest, [field]: String(manifest[field]) }) };
+      await expect(readBoundedEncodedValue(makeMemoryDb([retyped, ...rows.slice(1)]).db, ownerKey))
+        .rejects.toThrow(reason);
+    }
+  });
+
   test('deletes the owner and every continuation in one committed batch', async () => {
     const ownerKey = Buffer.from([0x02, 0, 0, 0, 3]);
     const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(23_000, 0x22) }));
     const { db, store } = makeMemoryDb(rows);
     let committed = 0;
-    const result = await deleteBoundedStorageValue(db, ownerKey, () => {
+    const result = await deleteBoundedStorageValues(db, [ownerKey], () => {
       committed += 1;
       expect(store.size).toBe(0);
     });

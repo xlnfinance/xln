@@ -366,6 +366,8 @@ describe('j-batch contract limits', () => {
       ['R2R_RECEIVING_ENTITY_ZERO', state => batchAddReserveToReserve(state, zero, 1, 1n)],
       ['R2E_TOKEN_OR_AMOUNT_INVALID', state => batchAddReserveToExternal(state, rightEntity, 1, -1n)],
       ['R2E_RECEIVING_ENTITY_INVALID', state => batchAddReserveToExternal(state, 'nobody', 1, 1n)],
+      ['R2E_RECEIVING_ADDRESS_INVALID', state => batchAddReserveToExternal(state, `0x01${'00'.repeat(31)}`, 1, 1n)],
+      ['R2E_RECEIVING_ADDRESS_INVALID', state => batchAddReserveToExternal(state, zero, 1, 1n)],
       ['E2R_ERC721_AMOUNT_NOT_ONE', state => batchAddExternalTokenToReserve(state, leftEntity, transformer, 2n, 1, 7n)],
     ];
     for (const [reason, add] of cases) {

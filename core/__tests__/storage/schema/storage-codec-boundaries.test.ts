@@ -12,7 +12,7 @@ import {
   keyLiveEntity,
   keyLiveReplicaMeta,
   keySnapshotAccountPrefix,
-  keySnapshotEntity,
+  keySnapshotEntityPrefix,
   parseLiveAccountKey,
   parseLiveBookKey,
   parseSnapshotAccountKey,
@@ -80,7 +80,7 @@ describe('canonical binary codec', () => {
   test('all fixed-width storage key parsers reject wrong tags, truncation, and trailing bytes', () => {
     const validKeys: Array<[Buffer, (key: Buffer) => unknown]> = [
       [keyLiveAccount(entityId, counterpartyId), parseLiveAccountKey],
-      [keySnapshotEntity(8, entityId), parseSnapshotEntityKey],
+      [keySnapshotEntityPrefix(8, entityId), parseSnapshotEntityKey],
       [Buffer.concat([keySnapshotAccountPrefix(8, entityId), hexBytes(counterpartyId)]), parseSnapshotAccountKey],
     ];
     for (const [key, parse] of validKeys) {

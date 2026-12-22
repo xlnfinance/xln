@@ -1400,24 +1400,19 @@ fn require_funded_account(
     if !state.known_accounts.contains(counterparty) {
         return refuse(format!("no account with {tail}"));
     }
-    // An Account that this same frame opened has no committed row, so nobody signed it yet.
     let view = accounts.get(counterparty);
-    let account = view
-        .map(|view| {
-            view.dispute
-                .as_ref()
-                .ok_or_else(|| invalid("r2c", "ACCOUNT_VIEW_MISSING"))
-        })
-        .transpose()?;
-    if let Some(account) = account.filter(|account| account.status != "active") {
+    let (view, account) = view
+        .and_then(|view| Some((view, view.dispute.as_ref()?)))
+        .ok_or_else(|| invalid("r2c", "ACCOUNT_VIEW_MISSING"))?;
+    if account.status != "active" {
         return refuse(format!("account with {tail} is {}", account.status));
     }
-    if account.is_none_or(|account| account.current_height == 0) {
+    if account.current_height == 0 {
         return refuse(format!(
             "wait for counterparty {tail} to sign account before funding"
         ));
     }
-    let mut signed = view.iter().flat_map(|view| &view.delta_token_ids);
+    let mut signed = view.delta_token_ids.iter();
     if !signed.any(|token| u64::from(token.get()) == token_id) {
         return refuse(format!(
             "token {token_id} is not in signed account deltas with {tail}"
@@ -1434,11 +1429,13 @@ pub(crate) fn try_queue_reserve_to_collateral(
     token_id: u64,
     amount: U256,
 ) -> Result<bool, EntityKernelError> {
-    let (draft, issue) =
-        CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)?;
-    if issue.is_some() {
-        return Ok(false);
-    }
+    let draft = match CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)
+    {
+        Ok((draft, None)) => draft,
+        // Nobody sent this deposit, so a sum past one uint256 is only a request that waits.
+        Ok(_) | Err(EntityKernelError::RejectedEntityTx { .. }) => return Ok(false),
+        Err(error) => return Err(error),
+    };
     draft.queue(state)?;
     Ok(true)
 }
@@ -1671,6 +1668,11 @@ fn draft_reserve_issue(
         .iter()
         .position(|issue| issue.op_type == op_type && issue.op_index == op_index);
     Ok((!issues.is_empty()).then(|| issues.swap_remove(own.unwrap_or(0))))
+}
+
+/// The Depository pays an R2E to an address: a nonzero id with twelve leading zero bytes.
+pub(crate) fn is_external_recipient(receiving_entity: &[u8; 32]) -> bool {
+    receiving_entity[..12] == [0; 12] && *receiving_entity != [0; 32]
 }
 
 /// Reserve first, then the contract limits, as TypeScript reads them.
@@ -2490,6 +2492,12 @@ pub(crate) fn apply_control_with_paybook(
             token_id,
             amount,
         } => {
+            if !is_external_recipient(&receiving_entity) {
+                return Err(EntityKernelError::rejected(
+                    "r2e",
+                    "RECEIVING_ADDRESS_INVALID",
+                ));
+            }
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2e")?;
             let index = candidate.reserve_to_external_token.len();
             candidate

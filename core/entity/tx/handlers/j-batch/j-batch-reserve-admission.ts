@@ -1,3 +1,4 @@
+import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { EntityState } from '../../../types';
 import {
   cloneJBatch,
@@ -30,9 +31,18 @@ type ReserveCandidate =
       amount: bigint;
     };
 
+type Deposit = Extract<ReserveCandidate, { type: 'reserveToCollateral' }>;
+
+/** One pair is one uint256 on chain, so the sum of its deposits has the bound of each. */
+export const depositFitsPair = (batch: JBatch | undefined, deposit: Omit<Deposit, 'type'>): boolean => {
+  const pairs = batch?.reserveToCollateral.find(op =>
+    op.receivingEntity === deposit.receivingEntity && op.tokenId === deposit.tokenId)?.pairs;
+  return (pairs?.find(pair => pair.entity === deposit.counterparty)?.amount ?? 0n) + deposit.amount <= UINT256_MAX;
+};
+
 function appendReserveToCollateral(
   batch: JBatch,
-  candidate: Extract<ReserveCandidate, { type: 'reserveToCollateral' }>,
+  candidate: Deposit,
 ): number {
   const existingIndex = batch.reserveToCollateral.findIndex((op) =>
     op.receivingEntity === candidate.receivingEntity && op.tokenId === candidate.tokenId

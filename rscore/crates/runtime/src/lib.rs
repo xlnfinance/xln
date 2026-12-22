@@ -35,12 +35,16 @@ mod j_authority;
 mod j_import;
 pub mod j_submit;
 mod j_watcher;
+#[path = "codec/json_read.rs"]
+mod json_read;
 mod leveldb;
 mod machine;
 mod machine_graph;
 mod mesh_seed;
 mod outbox;
 pub mod processor;
+#[path = "codec/radix_branch.rs"]
+mod radix_branch;
 mod recording;
 pub mod restore;
 pub mod rheader;

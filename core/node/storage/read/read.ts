@@ -1,11 +1,11 @@
+import { walkBinaryPatricia, type BinaryPatriciaNode, type BinaryPatriciaPath } from '../../../protocol/state/binary-patricia';
 import { toEntityId, toSignerId } from '../../../protocol/identity';
-import { assertTypeScriptStorageFrame } from './integrity/native-authority';
 import type { BookState } from '../../../books/swap';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { decodeBuffer, decodeValidatedBuffer } from '../codec/codec';
 import { readBoundedValidatedValue } from '../codec/bounded-value';
-import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keyAccountJClaimNodePrefix, keyAccountJClaimPathNode, keySnapshotGraphPrefix, keySnapshotManifest, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
+import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keyAccountJClaimNodePrefix, keyAccountJClaimPathNode, keySnapshotGraphPrefix, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
 import { readAccountStorageLayout } from '../schema/account-layout';
 import { readEntityStorageLayout } from '../schema/entity/layout';
 import {
@@ -14,6 +14,7 @@ import {
   createSnapshotRuntimeMachineGraphView,
 } from '../database/snapshot-graph-view';
 import { readRequiredRaw, iterateKeys, readValidatedOrNull } from '../database/level';
+import { readSnapshotManifest } from '../database/snapshot-manifest';
 import { listSnapshotHeights, readSnapshotDocs } from '../database/lifecycle';
 import { compareAscii } from '../../../support/collections/sorted-map-index';
 import { groupDocsByEntity } from './hydration';
@@ -40,12 +41,12 @@ import {
   validatePersistedCertifiedBoardPathNode,
   validateStorageFrameRecordValue,
   validateStorageHeadValue,
-  validateStorageSnapshotManifestValue,
 } from '../schema/authoritative-schema';
 import { readSnapshotBookGraph, readStorageBookGraph } from './book-graph';
 import { readRuntimeOutputRows } from '../wal/outbox-payload';
 import { readEntityContextPayloads } from '../wal/entity-context-payload';
 import { readRuntimeMachineGraph } from '../wal/runtime-machine-graph';
+import type { DurableRuntimeMachineSnapshot } from '../wal/runtime-machine-schema';
 import type {
   RuntimeDbLike,
   RuntimeFrame,
@@ -72,16 +73,13 @@ export type StorageEntityViewPage = {
   books: StorageBookDocPage;
 };
 
-type StoredBinaryPatriciaNode =
-  Readonly<{ type: 'leaf'; key: string }> | Readonly<{ type: 'branch'; bit: number; left: string; right: string }>;
-
-type PathNodeGroup<TNode extends StoredBinaryPatriciaNode> = Readonly<{
+type PathNodeGroup<TNode extends BinaryPatriciaNode> = Readonly<{
   scope: Buffer;
   nodes: Map<string, TNode>;
   keys: Map<string, Buffer>;
 }>;
 
-const readPathNodeGroups = async <TNode extends StoredBinaryPatriciaNode>(options: {
+const readPathNodeGroups = async <TNode extends BinaryPatriciaNode>(options: {
   db: RuntimeDbLike;
   livePrefix: Buffer;
   scopeBytes: number;
@@ -119,64 +117,35 @@ const readPathNodeGroups = async <TNode extends StoredBinaryPatriciaNode>(option
   return [...groups.values()].sort((left, right) => Buffer.compare(left.scope, right.scope));
 };
 
-const hydratePathNodeRoot = <TNode extends StoredBinaryPatriciaNode>(options: {
+const hydratePathNodeRoot = <TNode extends BinaryPatriciaNode>(options: {
   groups: readonly PathNodeGroup<TNode>[];
   root: string;
   target: Map<string, TNode>;
-  keyForPath: (
-    scope: Buffer,
-    path: Readonly<{ kind: 'leaf'; key: string } | { kind: 'branch'; bit: number; representativeKey: string }>,
-  ) => Buffer;
+  keyForPath: (scope: Buffer, path: BinaryPatriciaPath) => Buffer;
   hashNode: (node: TNode) => string;
   code: string;
 }): void => {
   const group = options.groups.find(candidate => candidate.nodes.has(options.root));
   if (!group) throw new Error(`${options.code}_MISSING:${options.root}`);
-  const stack = new Set<string>();
   const reached = new Set<string>();
-  const visit = (hash: string, previousBit: number): string => {
-    if (stack.has(hash)) throw new Error(`${options.code}_CYCLE:${hash}`);
-    const node = group.nodes.get(hash);
-    if (!node) throw new Error(`${options.code}_MISSING:${hash}`);
-    const actual = options.hashNode(node);
-    if (actual !== hash) throw new Error(`${options.code}_CORRUPT:${hash}:${actual}`);
-    reached.add(hash);
-    stack.add(hash);
-    try {
-      const visited =
-        node.type === 'leaf'
-          ? { path: { kind: 'leaf' as const, key: node.key }, key: node.key }
-          : (() => {
-              if (!Number.isSafeInteger(node.bit) || node.bit <= previousBit || node.bit > 255) {
-                throw new Error(`${options.code}_BRANCH_ORDER_INVALID:${previousBit}:${String(node.bit)}`);
-              }
-              const leftKey = visit(node.left, node.bit);
-              const rightKey = visit(node.right, node.bit);
-              const bitAt = (key: string): number => {
-                const offset = 2 + Math.floor(node.bit / 8) * 2;
-                const byte = Number.parseInt(key.slice(offset, offset + 2), 16);
-                return (byte >> (7 - (node.bit % 8))) & 1;
-              };
-              if (bitAt(leftKey) !== 0 || bitAt(rightKey) !== 1) {
-                throw new Error(`${options.code}_BRANCH_DIRECTION_INVALID:${node.bit}`);
-              }
-              return { path: { kind: 'branch' as const, bit: node.bit, representativeKey: leftKey }, key: leftKey };
-            })();
+  walkBinaryPatricia({
+    root: options.root,
+    nodes: group.nodes,
+    hashNode: options.hashNode,
+    code: options.code,
+    onNode: (hash, node, path) => {
       const storedKey = group.keys.get(hash);
-      const expectedKey = options.keyForPath(group.scope, visited.path);
+      const expectedKey = options.keyForPath(group.scope, path);
       if (!storedKey?.equals(expectedKey)) {
         throw new Error(
           `${options.code}_PATH_MISMATCH:${hash}:` +
             `stored=${storedKey?.toString('hex') ?? 'missing'}:expected=${expectedKey.toString('hex')}`,
         );
       }
+      reached.add(hash);
       options.target.set(hash, node);
-      return visited.key;
-    } finally {
-      stack.delete(hash);
-    }
-  };
-  visit(options.root, -1);
+    },
+  });
   if (reached.size !== group.nodes.size) {
     throw new Error(`${options.code}_UNREACHABLE:${group.nodes.size - reached.size}`);
   }
@@ -307,7 +276,6 @@ export const readStorageFrameRecord = async (db: RuntimeDbLike, height: number):
   if (frame && frame.height !== targetHeight) {
     throw new Error(`STORAGE_FRAME_KEY_HEIGHT_MISMATCH:key=${targetHeight}:value=${frame.height}`);
   }
-  if (frame) assertTypeScriptStorageFrame(frame);
   return frame;
 };
 
@@ -324,7 +292,7 @@ export const readStorageFramePayloads = async (
   const entityContexts = frame.entityContextRefs?.size
     ? await readEntityContextPayloads(db, targetHeight, frame.entityContextRefs)
     : new Map();
-  let runtimeMachine: Record<string, unknown> | undefined;
+  let runtimeMachine: DurableRuntimeMachineSnapshot | undefined;
   if (options?.includeRuntimeMachine !== false && frame.runtimeMachineRoot) {
     const head = await readStorageHead(db);
     if (!head) throw new Error('STORAGE_RUNTIME_MACHINE_HEAD_MISSING');
@@ -332,12 +300,7 @@ export const readStorageFramePayloads = async (
     if (currentMaterializedHeight === targetHeight) {
       runtimeMachine = await readRuntimeMachineGraph(db, frame.runtimeMachineRoot);
     } else {
-      const snapshotManifest = await readValidatedOrNull(
-        db,
-        keySnapshotManifest(targetHeight),
-        validateStorageSnapshotManifestValue,
-      );
-      if (snapshotManifest?.height === targetHeight) {
+      if (await readSnapshotManifest(db, targetHeight)) {
         runtimeMachine = await readRuntimeMachineGraph(
           createSnapshotRuntimeMachineGraphView(db, targetHeight),
           frame.runtimeMachineRoot,

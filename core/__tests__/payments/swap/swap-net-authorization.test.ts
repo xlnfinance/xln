@@ -239,7 +239,7 @@ describe('swap net authorization', () => {
     const placeSwapOffer = {
       type: 'placeSwapOffer' as const,
       data: {
-        counterpartyEntityId: 'hub',
+        counterpartyEntityId: `0x${'22'.repeat(32)}`,
         offerId: 'nested-storage-offer',
         giveTokenId: 1,
         ...getStaticSwapTokenDimensions(1, 2),

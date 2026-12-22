@@ -50,10 +50,6 @@ impl PathNodeKey {
     }
 }
 
-pub(super) fn is_path_node_key(key: &[u8]) -> bool {
-    valid_path_key(key)
-}
-
 pub(crate) fn valid_path_key(key: &[u8]) -> bool {
     let Some(tag) = key.first() else {
         return false;

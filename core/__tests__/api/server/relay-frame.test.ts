@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { decodeRelaySocketFrame } from '../../../node/api/server/network/relay-frame';
 import { serializeWsMessage } from '../../../node/network/p2p/ws-protocol';
 import { encodeMarketWireMessage } from '../../../node/network/relay/market/wire';
+import { decodeRelaySocketFrame } from '../../../node/network/relay/ws-handler';
 
 test('a relay socket never decodes a binary non-peer frame as text', () => {
   const market = encodeMarketWireMessage({ type: 'market_snapshot_request', id: 'market-req-1' });
@@ -22,7 +22,7 @@ test('every relay socket server decodes frames through the one relay frame decod
   const root = join(import.meta.dir, '..', '..', '..');
   for (const path of ['node/api/server/index.ts', 'node/orchestrator/server/relay-socket.ts']) {
     const source = readFileSync(join(root, path), 'utf8');
-    expect(source, path).toContain('decodeRelaySocketFrame(');
+    expect(source, path).toContain('handleSharedRelayMessage(');
     expect(source, path).not.toContain('decodeMarketWireRequest');
   }
   const orchestrator = readFileSync(join(root, 'node/orchestrator/orchestrator.ts'), 'utf8');

@@ -10,6 +10,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use num_bigint::BigInt;
 use serde_json::{Map, Number, Value};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 const STORAGE_MAGIC: u8 = 0x03;
 const RECORD_BASE: u8 = 0x40;
@@ -43,19 +44,9 @@ const UNIT_BYTES: u64 = 32;
 /// each unit of its copied keys.
 const DEFINITION_UNITS: u64 = 1024;
 const ESCAPED_KEY_UNITS: u64 = 8;
-const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn hex_text(bytes: &[u8]) -> Option<String> {
-    if bytes.len() < HEX_BYTES_MIN_LENGTH {
-        return None;
-    }
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(HEX[usize::from(byte >> 4)]));
-        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    Some(output)
+    (bytes.len() >= HEX_BYTES_MIN_LENGTH).then(|| encode_hex_prefixed(bytes))
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -378,39 +369,18 @@ impl<'a> Decoder<'a> {
             0xc0 => Ok(Value::Null),
             0xc2 => Ok(Value::Bool(false)),
             0xc3 => Ok(Value::Bool(true)),
-            0xc4 => {
-                let length = self.length(1)?;
+            // Each family keeps one marker per length width: 1, 2 or 4 bytes.
+            0xc4..=0xc6 => {
+                let length = self.length(1 << (marker - 0xc4))?;
                 self.binary(length)
             }
-            0xc5 => {
-                let length = self.length(2)?;
-                self.binary(length)
-            }
-            0xc6 => {
-                let length = self.length(4)?;
-                self.binary(length)
-            }
-            0xc7 => {
-                let length = self.length(1)?;
-                self.extension(length, depth, false)
-            }
-            0xc8 => {
-                let length = self.length(2)?;
-                self.extension(length, depth, false)
-            }
-            0xc9 => {
-                let length = self.length(4)?;
+            0xc7..=0xc9 => {
+                let length = self.length(1 << (marker - 0xc7))?;
                 self.extension(length, depth, false)
             }
             0xca => {
-                let raw: [u8; 4] =
-                    self.take(4)?
-                        .try_into()
-                        .map_err(|_| StorageMessagePackError::Truncated {
-                            offset: self.offset,
-                            needed: 4,
-                        })?;
-                self.float(f64::from(f32::from_bits(u32::from_be_bytes(raw))).to_bits())
+                let raw = f32::from_be_bytes(self.fixed()?);
+                self.float(f64::from(raw).to_bits())
             }
             0xcb => {
                 let raw = self.fixed()?;
@@ -418,20 +388,10 @@ impl<'a> Decoder<'a> {
             }
             0xcc => Ok(Value::Number(Number::from(self.byte()?))),
             0xcd => Ok(Value::Number(Number::from(u16::from_be_bytes(
-                self.take(2)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 2,
-                    })?,
+                self.fixed()?,
             )))),
             0xce => Ok(Value::Number(Number::from(u32::from_be_bytes(
-                self.take(4)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 4,
-                    })?,
+                self.fixed()?,
             )))),
             0xcf => {
                 let raw = self.fixed()?;
@@ -441,20 +401,10 @@ impl<'a> Decoder<'a> {
                 self.byte()?
             ])))),
             0xd1 => Ok(Value::Number(Number::from(i16::from_be_bytes(
-                self.take(2)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 2,
-                    })?,
+                self.fixed()?,
             )))),
             0xd2 => Ok(Value::Number(Number::from(i32::from_be_bytes(
-                self.take(4)?
-                    .try_into()
-                    .map_err(|_| StorageMessagePackError::Truncated {
-                        offset: self.offset,
-                        needed: 4,
-                    })?,
+                self.fixed()?,
             )))),
             0xd3 => {
                 let raw = self.fixed()?;
@@ -465,32 +415,16 @@ impl<'a> Decoder<'a> {
             0xd6 => self.extension(4, depth, true),
             0xd7 => self.extension(8, depth, true),
             0xd8 => self.extension(16, depth, true),
-            0xd9 => {
-                let length = self.length(1)?;
+            0xd9..=0xdb => {
+                let length = self.length(1 << (marker - 0xd9))?;
                 self.string(length)
             }
-            0xda => {
-                let length = self.length(2)?;
-                self.string(length)
-            }
-            0xdb => {
-                let length = self.length(4)?;
-                self.string(length)
-            }
-            0xdc => {
-                let length = self.length(2)?;
+            0xdc..=0xdd => {
+                let length = self.length(2 << (marker - 0xdc))?;
                 self.array(length, depth)
             }
-            0xdd => {
-                let length = self.length(4)?;
-                self.array(length, depth)
-            }
-            0xde => {
-                let length = self.length(2)?;
-                self.map(length, depth)
-            }
-            0xdf => {
-                let length = self.length(4)?;
+            0xde..=0xdf => {
+                let length = self.length(2 << (marker - 0xde))?;
                 self.map(length, depth)
             }
             0xe0..=0xff => Ok(Value::Number(Number::from(i8::from_be_bytes([marker])))),

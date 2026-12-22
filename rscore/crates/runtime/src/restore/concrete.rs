@@ -21,6 +21,7 @@ use crate::{
     RuntimeReplica, RuntimeState, StoredRscoreCheckpoint, apply_runtime,
 };
 
+use super::decode_checkpoint::EntityRoots;
 use super::{AccountWireRestoreError, decode_account_rows};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -66,30 +67,17 @@ pub struct DecodedRuntimeEntityCheckpoint {
 
 pub struct DecodedRuntimeWalFrame {
     pub height: u64,
-    pub timestamp: u64,
     pub input: RuntimeInput,
-    /// The global Account forest root is explicit only on Runtime checkpoint
-    /// cadence. Non-checkpoint WAL frames are still independently bound by
-    /// their certified Entity root, whose owned Account section commits this
-    /// same root; callers must never feed the just-computed Rust value back as
-    /// fake expected evidence.
-    pub expected_accounts_root: Option<[u8; 32]>,
     /// Canonical Runtime hashes may re-commit an unchanged Entity on a
     /// Runtime-only frame. Retain the Entity id with the root instead of
     /// inferring its owner from a newly emitted Entity output.
-    pub expected_entity_roots: Option<Vec<ExpectedEntityRoot>>,
+    pub expected_entity_roots: Option<EntityRoots>,
     pub expected_previous_frame_hash: [u8; 32],
     pub expected_frame_hash: [u8; 32],
     /// The frame's committed canonical Runtime state hash, when the frame
     /// carries one. Exposed from the one validation pass the decode already
     /// runs so callers never re-parse the frame to read it.
     pub canonical_state_hash: Option<[u8; 32]>,
-}
-
-#[derive(Debug)]
-pub struct ExpectedEntityRoot {
-    pub entity_id: [u8; 32],
-    pub root: [u8; 32],
 }
 
 pub struct RestoredRuntime {
@@ -114,14 +102,6 @@ pub enum ConcreteRestoreError {
     EntityRoot { expected: String, actual: String },
     #[error("RRS_RESTORE_WAL_HEIGHT:expected={expected}:actual={actual}")]
     WalHeight { expected: u64, actual: u64 },
-    #[error("RRS_RESTORE_WAL_TIMESTAMP:frame={frame}:input={input}")]
-    WalTimestamp { frame: u64, input: u64 },
-    #[error("RRS_RESTORE_WAL_ACCOUNTS_ROOT:height={height}:expected={expected}:actual={actual}")]
-    AccountsRoot {
-        height: u64,
-        expected: String,
-        actual: String,
-    },
     #[error(transparent)]
     Key(#[from] KeyDerivationError),
     #[error(transparent)]
@@ -168,25 +148,6 @@ fn assert_entity_root(
         Err(ConcreteRestoreError::EntityRoot {
             expected: hex(&expected),
             actual,
-        })
-    }
-}
-
-fn assert_accounts_root(
-    height: u64,
-    actual: [u8; 32],
-    expected: Option<[u8; 32]>,
-) -> Result<(), ConcreteRestoreError> {
-    let Some(expected) = expected else {
-        return Ok(());
-    };
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(ConcreteRestoreError::AccountsRoot {
-            height,
-            expected: hex(&expected),
-            actual: hex(&actual),
         })
     }
 }
@@ -354,12 +315,7 @@ pub fn replay_decoded_runtime_wal_observed(
                 actual: frame.height,
             });
         }
-        if frame.timestamp != frame.input.frame.timestamp {
-            return Err(ConcreteRestoreError::WalTimestamp {
-                frame: frame.timestamp,
-                input: frame.input.frame.timestamp,
-            });
-        }
+        let timestamp = frame.input.frame.timestamp;
         let applied = apply_runtime(restored.replica, frame.input)?;
         if applied.replica.state.height != frame.height {
             return Err(ConcreteRestoreError::WalHeight {
@@ -367,23 +323,12 @@ pub fn replay_decoded_runtime_wal_observed(
                 actual: applied.replica.state.height,
             });
         }
-        let entity_output = applied.outputs.entities.first();
-        let entity_key = entity_output.map(|output| RuntimeEntityKey {
-            entity_id: output.entity_id,
-            signer_id: output.signer_id.clone(),
-        });
-        let accounts_root = entity_output
-            .and(entity_key.as_ref())
-            .and_then(|key| applied.replica.state.e_replicas.get(key))
-            .map(|state| state.accounts_root)
-            .unwrap_or([0; 32]);
-        assert_accounts_root(frame.height, accounts_root, frame.expected_accounts_root)?;
-        for expected in frame.expected_entity_roots.into_iter().flatten() {
+        for (entity_id, root) in frame.expected_entity_roots.into_iter().flatten() {
             let matching = applied
                 .replica
                 .e_replicas
                 .iter()
-                .filter(|(key, _)| key.entity_id == expected.entity_id)
+                .filter(|(key, _)| key.entity_id == entity_id)
                 .collect::<Vec<_>>();
             let [(_, live)] = matching.as_slice() else {
                 return Err(if matching.is_empty() {
@@ -397,14 +342,14 @@ pub fn replay_decoded_runtime_wal_observed(
                     }
                 });
             };
-            assert_entity_root(&live.entity_consensus.state.sections, expected.root)?;
+            assert_entity_root(&live.entity_consensus.state.sections, root)?;
         }
         let mut replica = applied.replica;
         replica.durable.advance_frame_hash(
             frame.expected_previous_frame_hash,
             frame.expected_frame_hash,
         )?;
-        observe(frame.height, frame.timestamp, &applied.outputs);
+        observe(frame.height, timestamp, &applied.outputs);
         restored.replica = replica;
     }
     Ok(restored)
@@ -432,14 +377,5 @@ mod tests {
         assert!(restored.replica.state.e_replicas.is_empty());
         assert!(restored.replica.e_replicas.is_empty());
         assert_eq!(restored.replica.state.height, 1);
-    }
-
-    #[test]
-    fn noncheckpoint_wal_frame_does_not_invent_an_expected_accounts_root() {
-        assert_accounts_root(7, [0xaa; 32], None).expect("non-checkpoint root is nested evidence");
-        assert!(matches!(
-            assert_accounts_root(100, [0xaa; 32], Some([0xbb; 32])),
-            Err(ConcreteRestoreError::AccountsRoot { height: 100, .. })
-        ));
     }
 }

@@ -1,32 +1,21 @@
 import { Level } from 'level';
-import { collectReachableAccountJClaimNodes } from '../../../account/j-claims/j-claim-accumulator';
-import { getAccountJClaimNodeStore, getLiveAccountJClaimAccumulatorStates } from '../../../entity/account/account-j-claim-node-store';
-import { collectReachableCertifiedBoardNodes, getCertifiedBoardNodeStore } from '../../../jurisdiction/machine/board-registry';
-import {
-  assertCertifiedJHistoryIntegrity,
-  assertValidatorJHistoryMatchesCertifiedAnchor,
-} from '../../../jurisdiction/machine/local-history';
+import { assertReplicaJHistories } from '../../../jurisdiction/machine/local-history';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { clearDatabase } from '../database/clear-database';
+import { resolveStorageRuntimeConfig } from '../database/config';
 import { computeCanonicalEntityHash, computeCanonicalRuntimeStateHash } from '../canonical-hash';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
 } from '../../../entity/consensus/certified-head-plan';
-import {
-  DEFAULT_ACCOUNT_MERKLE_RADIX,
-  DEFAULT_EPOCH_MAX_BYTES,
-  DEFAULT_RETAIN_SNAPSHOTS,
-  DEFAULT_SNAPSHOT_PERIOD_FRAMES,
-  STORAGE_SCHEMA_VERSION,
-} from '../keys';
+import { STORAGE_SCHEMA_VERSION } from '../keys';
 import { hydrateEntityStateFromStorage, projectAccountDoc, projectEntityCoreDoc } from '../read/projections';
 import { buildStorageReplicaMetaCommitment } from '../replica/replicas';
 import { replaceRestoredStorageBase } from '../index';
 import { type StorageDbRole, withStorageWriterLock } from '../runtime-dbs';
 import type { StorageDoc, StoragePersistenceBoundaryHook } from '../types';
-import { buildStorageRuntimeMachineSnapshot } from '../wal/snapshot';
+import { buildStorageRuntimeMachineSnapshot, collectRuntimeWitnessNodes } from '../wal/snapshot';
 import { seedPersistedStorageRoots } from './entities';
 import { resetRuntimeActivityViewAtFloor } from '../history/runtime-activity-view';
 
@@ -99,22 +88,12 @@ const persistRestoredRuntimeStateUnlocked = async (
   coordinates: { height: number; timestamp: number },
   options: PersistRestoredRuntimeOptions,
 ): Promise<void> => {
-  for (const replica of env.state.eReplicas.values()) {
-    assertCertifiedJHistoryIntegrity(replica.state);
-    assertValidatorJHistoryMatchesCertifiedAnchor(replica.state, replica.jHistory);
-  }
+  assertReplicaJHistories(env.state.eReplicas.values());
   const headPlan = buildCertifiedEntityHeadPlan(env);
   const materialized = collectCertifiedStorageDocs(headPlan);
-  const boardNodes = collectReachableCertifiedBoardNodes(
-    getCertifiedBoardNodeStore(env),
-    Array.from(env.state.eReplicas.values(), ({ state }) => state.certifiedBoardState?.boardRegistryRoot).filter(
-      (root): root is string => Boolean(root),
-    ),
-  );
-  const accountJClaimNodes = collectReachableAccountJClaimNodes(
-    getAccountJClaimNodeStore(env),
-    getLiveAccountJClaimAccumulatorStates(env),
-  );
+  const { certifiedBoardNodes, accountJClaimNodes } = collectRuntimeWitnessNodes(env);
+  const { snapshotPeriodFrames, retainSnapshots, epochMaxBytes, accountMerkleRadix } =
+    resolveStorageRuntimeConfig(env);
   const runtimeOutputs = env.pendingNetworkOutputs ?? [];
   const runtimeMachine = buildStorageRuntimeMachineSnapshot(env);
   const canonicalStateHash = computeCanonicalRuntimeStateHash(
@@ -136,19 +115,16 @@ const persistRestoredRuntimeStateUnlocked = async (
     replicaMetas: buildStorageReplicaMetaCommitment(env, headPlan).entries,
     headConfig: {
       schemaVersion: STORAGE_SCHEMA_VERSION,
-      snapshotPeriodFrames: Math.max(
-        1,
-        Number(env.runtimeConfig?.storage?.snapshotPeriodFrames ?? DEFAULT_SNAPSHOT_PERIOD_FRAMES),
-      ),
-      retainSnapshots: Math.max(1, Number(env.runtimeConfig?.storage?.retainSnapshots ?? DEFAULT_RETAIN_SNAPSHOTS)),
-      epochMaxBytes: Math.max(1, Number(env.runtimeConfig?.storage?.epochMaxBytes ?? DEFAULT_EPOCH_MAX_BYTES)),
-      accountMerkleRadix: env.runtimeConfig?.storage?.accountMerkleRadix === 256 ? 256 : DEFAULT_ACCOUNT_MERKLE_RADIX,
+      snapshotPeriodFrames,
+      retainSnapshots,
+      epochMaxBytes,
+      accountMerkleRadix,
     },
     canonicalEntityHashes: materialized.canonicalEntityHashes,
     canonicalStateHash,
     runtimeMachine,
     runtimeOutputs,
-    certifiedBoardNodes: Array.from(boardNodes, ([hash, node]) => ({ hash, node })),
+    certifiedBoardNodes: Array.from(certifiedBoardNodes, ([hash, node]) => ({ hash, node })),
     accountJClaimNodes: Array.from(accountJClaimNodes, ([hash, node]) => ({ hash, node })),
     ...(options.onPersistenceBoundary ? { onPersistenceBoundary: options.onPersistenceBoundary } : {}),
   });

@@ -417,7 +417,7 @@ export const validateStorageEntityCoreDocValue = (value: unknown): StorageEntity
     throw new Error(`${code}_ORDERBOOK_PAIR_DIMENSIONS_WITHOUT_PROFILE`);
   }
   validateDeferredAccountProposals(doc['deferredAccountProposals'], code);
-  validateSettlementContinuations(doc['settlementContinuations'], code);
+  validateSettlementContinuations(doc['settlementContinuations'], code, String(doc['entityId']));
   const {
     deferredAccountProposals: _splitAccountRefs,
     settlementContinuations: _splitSettlementContinuations,
@@ -514,14 +514,14 @@ const validateStorageObservedQuoteBooks = (value: unknown, code: string): void =
   }
 };
 
-const validateSettlementContinuations = (value: unknown, code: string): void => {
+const validateSettlementContinuations = (value: unknown, code: string, executor: string): void => {
   if (value === undefined) return;
   const continuations = requireStorageMap(value, `${code}_SETTLEMENT_CONTINUATIONS`);
   for (const [accountId, continuation] of continuations) {
     if (!/^0x[0-9a-f]{64}$/.test(String(accountId))) {
       throw new Error(`${code}_SETTLEMENT_CONTINUATION_ACCOUNT_ID`);
     }
-    validateSettlementContinuationValue(continuation, `${code}_SETTLEMENT_CONTINUATION`);
+    validateSettlementContinuationValue(continuation, `${code}_SETTLEMENT_CONTINUATION`, executor);
   }
 };
 const validateDeferredAccountProposals = (value: unknown, code: string): void => {

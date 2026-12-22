@@ -70,11 +70,10 @@ const buildStorageOuterPerf = (
 });
 
 const isStorageOperationStillRunning = (error: unknown): boolean =>
-  error instanceof RuntimeStorageWriteTimeoutError ||
-  (typeof error === 'object' &&
-    error !== null &&
-    'operationStillRunning' in error &&
-    Boolean((error as { operationStillRunning?: unknown }).operationStillRunning));
+  typeof error === 'object' &&
+  error !== null &&
+  'operationStillRunning' in error &&
+  Boolean(error.operationStillRunning);
 
 class RuntimeFrameStorageError extends Error {
   readonly operationStillRunning: boolean;

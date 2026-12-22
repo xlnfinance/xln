@@ -34,11 +34,21 @@ mod orderbook_metadata;
 mod path_checkpoint;
 mod wal_input;
 
+/// The one decoder of Account rows and transactions, also read by the process ABI.
+pub mod account_abi {
+    pub use super::account_checkpoint::{
+        MAX_CHECKPOINT_ACCOUNTS, account_restore, consensus, counterparty_dispute,
+    };
+    pub use super::account_tx::{
+        canonical_object, claim_accumulator, delta, lock, offer_fields, policy_snapshot,
+        transaction,
+    };
+}
+
 pub use account_checkpoint::decode_account_rows;
 pub use account_value::AccountWireRestoreError;
-pub use certified_board_registry::{
-    CertifiedBoardRegistryRestoreError, hydrate_certified_board_state,
-};
+pub use certified_board_registry::CertifiedBoardRegistryRestoreError;
+use certified_board_registry::restore_certified_board_registry;
 pub use concrete::{
     ConcreteRestoreError, DecodedRuntimeCheckpoint, DecodedRuntimeEntityCheckpoint,
     DecodedRuntimeWalFrame, RestoredRuntime, replay_decoded_runtime_wal,
@@ -46,8 +56,8 @@ pub use concrete::{
 };
 pub(crate) use concrete_source::VerifiedWalFrame;
 pub use concrete_source::{
-    ConcreteCheckpointSource, ConcreteRestoreSourceError, ConcreteWalSource, VerifiedEntityContext,
-    verify_checkpoint_source,
+    ConcreteCheckpointSource, ConcreteRestoreSourceError, ConcreteWalSource, VerifiedCheckpoint,
+    VerifiedEntityContext, verify_checkpoint_source,
 };
 pub use decode_checkpoint::{
     ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, MigrationOrigin,
@@ -68,7 +78,6 @@ pub(crate) use path_checkpoint::checkpoint_protocol_fingerprint;
 pub use path_checkpoint::{
     PathCheckpointRestoreError, RestoredReplicaMetadata, restore_path_checkpoint,
 };
-#[cfg(test)]
 pub(crate) use wal_input::decode_failed_entity_proposal;
 pub use wal_input::{
     ConcreteWalDecodeError, decode_concrete_runtime_wal_frame,

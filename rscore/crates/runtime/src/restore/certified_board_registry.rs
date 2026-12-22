@@ -1,81 +1,32 @@
 //! Exact inverse of the path-keyed certified-board registry (storage tag 0x2a).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use serde_json::{Map, Value};
-use sha3::{Digest as _, Keccak256};
+use serde_json::Value;
 use thiserror::Error;
-use xln_rscore_entity_kernel::{CertifiedBoardRecord, CertifiedBoardSource};
+use xln_rscore_entity_kernel::{
+    CertifiedBoardRecord, CertifiedBoardSource, CertifiedBoardState, EntityKernelError,
+};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
+use crate::json_read::{InvalidJson, exact_fields, object};
+use crate::processor::{CERTIFIED_BOARD_GRAPH_TAG, certified_board_rows};
 use crate::{StorageMessagePackError, decode_storage_payload};
 
-use super::HydratedEntityGraph;
-
-const CERTIFIED_BOARD_TAG: u8 = 0x2a;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Error)]
 pub enum CertifiedBoardRegistryRestoreError {
     #[error("RRS_RESTORE_CERTIFIED_BOARD:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhysicalPath {
-    Branch { bit: u16, prefix: [u8; 32] },
-    Leaf([u8; 32]),
-}
-
-#[derive(Clone, Copy, Debug)]
-enum CertifiedBoardNode {
-    Branch {
-        bit: u16,
-        left: [u8; 32],
-        right: [u8; 32],
-    },
-    Leaf {
-        key: [u8; 32],
-        record: CertifiedBoardRecord,
-    },
-}
-
-#[derive(Clone, Debug)]
-struct StoredNode {
-    physical_key: Vec<u8>,
-    path: PhysicalPath,
-    node: CertifiedBoardNode,
+    #[error(transparent)]
+    Kernel(#[from] EntityKernelError),
 }
 
 fn invalid(detail: impl Into<String>) -> CertifiedBoardRegistryRestoreError {
-    CertifiedBoardRegistryRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, CertifiedBoardRegistryRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), CertifiedBoardRegistryRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
+    CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn word(value: &Value, path: &str) -> Result<[u8; 32], CertifiedBoardRegistryRestoreError> {
@@ -90,106 +41,6 @@ fn safe_u64(value: &Value, path: &str) -> Result<u64, CertifiedBoardRegistryRest
         .as_u64()
         .filter(|value| *value <= MAX_SAFE_INTEGER)
         .ok_or_else(|| invalid(format!("SAFE_INTEGER:{path}")))
-}
-
-fn domain(label: &[u8]) -> [u8; 32] {
-    Keccak256::digest(label).into()
-}
-
-fn uint_slot(value: u64) -> [u8; 32] {
-    let mut output = [0_u8; 32];
-    output[24..].copy_from_slice(&value.to_be_bytes());
-    output
-}
-
-fn hash_slots(slots: &[[u8; 32]]) -> [u8; 32] {
-    let mut digest = Keccak256::new();
-    for slot in slots {
-        digest.update(slot);
-    }
-    digest.finalize().into()
-}
-
-fn certified_board_entity_key(stack_key: [u8; 32], entity_id: [u8; 32]) -> [u8; 32] {
-    hash_slots(&[domain(b"xln.certified-board.key.v1"), stack_key, entity_id])
-}
-
-fn node_hash(node: &CertifiedBoardNode) -> [u8; 32] {
-    match node {
-        CertifiedBoardNode::Leaf { key, record } => hash_slots(&[
-            domain(b"xln.certified-board.leaf.v1"),
-            uint_slot(1),
-            *key,
-            record.commitment_hash(),
-        ]),
-        CertifiedBoardNode::Branch { bit, left, right } => hash_slots(&[
-            domain(b"xln.certified-board.branch.v1"),
-            uint_slot(1),
-            uint_slot(u64::from(*bit)),
-            *left,
-            *right,
-        ]),
-    }
-}
-
-fn empty_root() -> [u8; 32] {
-    domain(b"xln.certified-board.empty.v1")
-}
-
-type CertifiedBoardStateRoots = ([u8; 32], [u8; 32]);
-
-fn parse_state(
-    graph: &HydratedEntityGraph,
-) -> Result<Option<CertifiedBoardStateRoots>, CertifiedBoardRegistryRestoreError> {
-    let core = object(&graph.core, "entity.core")?;
-    let Some(value) = core.get("certifiedBoardState") else {
-        return Ok(None);
-    };
-    let state = object(value, "entity.core.certifiedBoardState")?;
-    exact_fields(
-        state,
-        &[
-            "stackKey",
-            "boardRegistryRoot",
-            "finalizedJHeight",
-            "finalizedJBlockHash",
-            "eventHistoryRoot",
-        ],
-        "entity.core.certifiedBoardState",
-    )?;
-    let _ = safe_u64(&state["finalizedJHeight"], "state.finalizedJHeight")?;
-    let _ = word(&state["finalizedJBlockHash"], "state.finalizedJBlockHash")?;
-    let _ = word(&state["eventHistoryRoot"], "state.eventHistoryRoot")?;
-    Ok(Some((
-        word(&state["stackKey"], "state.stackKey")?,
-        word(&state["boardRegistryRoot"], "state.boardRegistryRoot")?,
-    )))
-}
-
-fn parse_path(
-    key: &[u8],
-    owner: &[u8; 32],
-) -> Result<PhysicalPath, CertifiedBoardRegistryRestoreError> {
-    if key.len() < 34 || key[0] != CERTIFIED_BOARD_TAG || key.get(1..33) != Some(owner) {
-        return Err(invalid("PHYSICAL_KEY_OWNER"));
-    }
-    match &key[33..] {
-        [1, leaf @ ..] if leaf.len() == 32 => Ok(PhysicalPath::Leaf(
-            leaf.try_into().map_err(|_| invalid("LEAF_PATH"))?,
-        )),
-        [0, high, low, prefix @ ..] if prefix.len() == 32 => {
-            let bit = u16::from_be_bytes([*high, *low]);
-            if bit > 255 {
-                return Err(invalid("BRANCH_PATH_BIT"));
-            }
-            let prefix: [u8; 32] = prefix.try_into().map_err(|_| invalid("BRANCH_PATH"))?;
-            if masked_prefix(prefix, bit) != prefix {
-                return Err(invalid("BRANCH_PATH_NONCANONICAL"));
-            }
-            Ok(PhysicalPath::Branch { bit, prefix })
-        }
-        _ => Err(invalid("PHYSICAL_KEY_PATH")),
-    }
 }
 
 fn parse_record(value: &Value) -> Result<CertifiedBoardRecord, CertifiedBoardRegistryRestoreError> {
@@ -242,261 +93,88 @@ fn parse_record(value: &Value) -> Result<CertifiedBoardRecord, CertifiedBoardReg
     Ok(record)
 }
 
-fn parse_node(value: &Value) -> Result<CertifiedBoardNode, CertifiedBoardRegistryRestoreError> {
-    let node = object(value, "node")?;
-    match node.get("type").and_then(Value::as_str) {
-        Some("leaf") => {
-            exact_fields(node, &["version", "type", "key", "record"], "node.leaf")?;
-            if node["version"].as_u64() != Some(1) {
-                return Err(invalid("NODE_VERSION"));
-            }
-            Ok(CertifiedBoardNode::Leaf {
-                key: word(&node["key"], "node.key")?,
-                record: parse_record(&node["record"])?,
-            })
-        }
-        Some("branch") => {
-            exact_fields(
-                node,
-                &["version", "type", "bit", "left", "right"],
-                "node.branch",
-            )?;
-            if node["version"].as_u64() != Some(1) {
-                return Err(invalid("NODE_VERSION"));
-            }
-            let bit = u16::try_from(safe_u64(&node["bit"], "node.bit")?)
-                .map_err(|_| invalid("NODE_BIT"))?;
-            if bit > 255 {
-                return Err(invalid("NODE_BIT"));
-            }
-            let left = word(&node["left"], "node.left")?;
-            let right = word(&node["right"], "node.right")?;
-            if left == right {
-                return Err(invalid("BRANCH_UNARY"));
-            }
-            Ok(CertifiedBoardNode::Branch { bit, left, right })
-        }
-        _ => Err(invalid("NODE_TYPE")),
-    }
-}
-
-fn parse_row(
-    physical_key: &[u8],
-    bytes: &[u8],
-    owner: &[u8; 32],
-) -> Result<([u8; 32], StoredNode), CertifiedBoardRegistryRestoreError> {
-    let path = parse_path(physical_key, owner)?;
-    let value = decode_storage_payload(bytes)?;
-    let row = object(&value, "row")?;
-    exact_fields(row, &["version", "hash", "node"], "row")?;
-    if row["version"].as_u64() != Some(1) {
-        return Err(invalid("ROW_VERSION"));
-    }
-    let hash = word(&row["hash"], "row.hash")?;
-    let node = parse_node(&row["node"])?;
-    if node_hash(&node) != hash {
-        return Err(invalid("ROW_HASH_MISMATCH"));
-    }
-    Ok((
-        hash,
-        StoredNode {
-            physical_key: physical_key.to_vec(),
-            path,
-            node,
-        },
-    ))
-}
-
-fn key_bit(key: &[u8; 32], bit: u16) -> u8 {
-    let bit = usize::from(bit);
-    (key[bit / 8] >> (7 - bit % 8)) & 1
-}
-
-fn masked_prefix(mut key: [u8; 32], bit: u16) -> [u8; 32] {
-    let bit = usize::from(bit);
-    let whole = bit / 8;
-    let remainder = bit % 8;
-    if remainder == 0 {
-        key[whole..].fill(0);
-    } else {
-        key[whole] &= u8::MAX << (8 - remainder);
-        key[whole + 1..].fill(0);
-    }
-    key
-}
-
-struct Walker<'a> {
-    nodes: &'a BTreeMap<[u8; 32], StoredNode>,
-    stack_key: [u8; 32],
-    active: BTreeSet<[u8; 32]>,
-    used: BTreeSet<[u8; 32]>,
-    entities: BTreeSet<[u8; 32]>,
-    records: Vec<CertifiedBoardRecord>,
-}
-
-impl Walker<'_> {
-    fn visit(
-        &mut self,
-        hash: [u8; 32],
-        previous_bit: Option<u16>,
-    ) -> Result<[u8; 32], CertifiedBoardRegistryRestoreError> {
-        if !self.active.insert(hash) {
-            return Err(invalid("NODE_CYCLE"));
-        }
-        if !self.used.insert(hash) {
-            return Err(invalid("NODE_SHARED"));
-        }
-        let stored = self
-            .nodes
-            .get(&hash)
-            .ok_or_else(|| invalid("NODE_MISSING"))?;
-        let result = match stored.node {
-            CertifiedBoardNode::Leaf { key, record } => {
-                if stored.path != PhysicalPath::Leaf(key) {
-                    return Err(invalid("LEAF_PATH_MISMATCH"));
-                }
-                if record.stack_key != self.stack_key {
-                    return Err(invalid("RECORD_STACK_MISMATCH"));
-                }
-                if certified_board_entity_key(record.stack_key, record.entity_id) != key {
-                    return Err(invalid("RECORD_KEY_MISMATCH"));
-                }
-                if !self.entities.insert(record.entity_id) {
-                    return Err(invalid("RECORD_ENTITY_DUPLICATE"));
-                }
-                self.records.push(record);
-                key
-            }
-            CertifiedBoardNode::Branch { bit, left, right } => {
-                if previous_bit.is_some_and(|previous| bit <= previous) {
-                    return Err(invalid("BRANCH_ORDER"));
-                }
-                let left_key = self.visit(left, Some(bit))?;
-                let right_key = self.visit(right, Some(bit))?;
-                if key_bit(&left_key, bit) != 0 || key_bit(&right_key, bit) != 1 {
-                    return Err(invalid("BRANCH_DIRECTION"));
-                }
-                if stored.path
-                    != (PhysicalPath::Branch {
-                        bit,
-                        prefix: masked_prefix(left_key, bit),
-                    })
-                {
-                    return Err(invalid("BRANCH_PATH_MISMATCH"));
-                }
-                left_key
-            }
-        };
-        self.active.remove(&hash);
-        Ok(result)
-    }
-}
-
-/// Authenticate the path-keyed board tree and return the Entity records it
-/// proves. Every 0x2a row must be reachable from the Entity-committed root.
-/// These records are the only board authority the process ever holds: they are
-/// restored into `EntityState.certifiedBoardState`, which both Account
-/// verification and later `BoardActivated` J events read and update. There is
-/// no second registry copy that a live rotation could leave stale.
-pub fn hydrate_certified_board_state(
+/// Restore the board records and hold every stored 0x2a row against the tree that they build.
+///
+/// Only the leaves carry records. The kernel rebuilds the tree from them and refuses another root
+/// than the one the Entity committed, so the rows that tree projects are the only valid ones.
+/// `EntityState.certifiedBoardState` is the only board authority the process ever holds: both
+/// Account verification and later `BoardActivated` J events read and update it.
+pub(super) fn restore_certified_board_registry(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
-    graph: &HydratedEntityGraph,
-) -> Result<Vec<CertifiedBoardRecord>, CertifiedBoardRegistryRestoreError> {
-    let board_rows = rows
+    owner: [u8; 32],
+    state: Option<&mut CertifiedBoardState>,
+) -> Result<(), CertifiedBoardRegistryRestoreError> {
+    let mut stored = BTreeMap::new();
+    for (key, bytes) in rows {
+        if key.first() == Some(&CERTIFIED_BOARD_GRAPH_TAG) {
+            stored.insert(key.as_slice(), decode_storage_payload(bytes)?);
+        }
+    }
+    let Some(state) = state else {
+        return if stored.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid("ROWS_WITHOUT_STATE"))
+        };
+    };
+    let records = stored
         .iter()
-        .filter(|(key, _)| key.first() == Some(&CERTIFIED_BOARD_TAG))
-        .collect::<Vec<_>>();
-    let Some((stack_key, root)) = parse_state(graph)? else {
-        if board_rows.is_empty() {
-            return Ok(Vec::new());
-        }
-        return Err(invalid("ROWS_WITHOUT_STATE"));
-    };
-    if root == empty_root() {
-        if !board_rows.is_empty() {
-            return Err(invalid("ROWS_FOR_EMPTY_ROOT"));
-        }
-        return Ok(Vec::new());
-    }
-    let mut nodes = BTreeMap::new();
-    for (key, value) in board_rows {
-        let (hash, node) = parse_row(key, value, &graph.entity_id)?;
-        if nodes.insert(hash, node).is_some() {
-            return Err(invalid("NODE_HASH_DUPLICATE"));
+        .filter(|(key, _)| key.get(33) == Some(&1))
+        .map(|(_, row)| parse_record(&row["node"]["record"]))
+        .collect::<Result<Vec<_>, _>>()?;
+    state.restore_records(records)?;
+    let expected = certified_board_rows(owner, state)
+        .map_err(|error| invalid(format!("PROJECTION:{error}")))?;
+    for (key, bytes) in &expected {
+        if stored.remove(key.as_slice()) != Some(decode_storage_payload(bytes)?) {
+            return Err(invalid(format!("ROW_MISMATCH:{}", hex(key))));
         }
     }
-    let mut walker = Walker {
-        nodes: &nodes,
-        stack_key,
-        active: BTreeSet::new(),
-        used: BTreeSet::new(),
-        entities: BTreeSet::new(),
-        records: Vec::new(),
-    };
-    walker.visit(root, None)?;
-    if walker.used.len() != nodes.len() {
-        let orphan = nodes
-            .iter()
-            .find(|(hash, _)| !walker.used.contains(*hash))
-            .map(|(_, node)| node.physical_key.as_slice())
-            .unwrap_or_default();
-        return Err(invalid(format!("NODE_ORPHAN:{}", hex(orphan))));
+    match stored.keys().next() {
+        Some(key) => Err(invalid(format!("ROW_UNREACHABLE:{}", hex(key)))),
+        None => Ok(()),
     }
-    Ok(walker.records)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use xln_rscore_batch::{AccountInputBoardAuthority, CertifiedBoardAuthorityResolver};
-    use xln_rscore_entity_kernel::CertifiedBoardState;
 
-    /// Restore the authenticated records into the one committed board tree the
-    /// process reads. There is no second registry to install beside it.
-    fn board_state_of(
-        stack_key: [u8; 32],
-        records: Vec<CertifiedBoardRecord>,
-    ) -> CertifiedBoardState {
-        let mut state = CertifiedBoardState::empty(stack_key);
+    const OWNER: [u8; 32] = [0xaa; 32];
+    const STACK: [u8; 32] = [0x11; 32];
+
+    fn record(entity_id: [u8; 32], board_hash: [u8; 32]) -> CertifiedBoardRecord {
+        CertifiedBoardRecord {
+            stack_key: STACK,
+            entity_id,
+            board_hash,
+            board_epoch: 7,
+            previous_board_hash: [0x44; 32],
+            previous_board_valid_until: 1_700_604_800,
+            previous_board_hash_2: [0x55; 32],
+            previous_board_valid_until_2: 1_700_604_700,
+            source: CertifiedBoardSource::BoardActivated,
+        }
+    }
+
+    /// The rows and the root that a checkpoint holds for these records.
+    fn stored(records: &[CertifiedBoardRecord]) -> (BTreeMap<Vec<u8>, Vec<u8>>, [u8; 32]) {
+        let mut state = CertifiedBoardState::empty(STACK);
         for record in records {
-            state.put(record).expect("restored record");
+            state.put(*record).expect("record");
         }
-        state
+        let rows = certified_board_rows(OWNER, &state).expect("rows");
+        (rows, state.board_registry_root)
     }
 
-    fn word_text(byte: u8) -> String {
-        format!("0x{}", hex(&[byte; 32]))
-    }
-
-    fn fixture_record_words(entity_id: [u8; 32], board_hash: [u8; 32]) -> Value {
-        serde_json::json!({
-            "stackKey": word_text(0x11),
-            "entityId": format!("0x{}", hex(&entity_id)),
-            "boardHash": format!("0x{}", hex(&board_hash)),
-            "boardEpoch": 7,
-            "previousBoardHash": word_text(0x44),
-            "previousBoardValidUntil": 1_700_604_800_u64,
-            "previousBoardHash2": word_text(0x55),
-            "previousBoardValidUntil2": 1_700_604_700_u64,
-            "source": "BoardActivated"
-        })
-    }
-
-    fn core(root: [u8; 32]) -> HydratedEntityGraph {
-        HydratedEntityGraph {
-            entity_id: [0xaa; 32],
-            core: serde_json::json!({
-                "certifiedBoardState": {
-                    "stackKey": word_text(0x11),
-                    "boardRegistryRoot": format!("0x{}", hex(&root)),
-                    "finalizedJHeight": 9,
-                    "finalizedJBlockHash": word_text(0x55),
-                    "eventHistoryRoot": word_text(0x77)
-                }
-            }),
-            credit: Default::default(),
-            carried_sections: Vec::new(),
-        }
+    fn restore(
+        rows: &BTreeMap<Vec<u8>, Vec<u8>>,
+        root: [u8; 32],
+    ) -> Result<CertifiedBoardState, CertifiedBoardRegistryRestoreError> {
+        let mut state = CertifiedBoardState::empty(STACK);
+        state.board_registry_root = root;
+        restore_certified_board_registry(rows, OWNER, Some(&mut state)).map(|()| state)
     }
 
     fn encode(value: &Value) -> Vec<u8> {
@@ -504,55 +182,23 @@ mod tests {
         crate::encode_storage_payload(&canonical).expect("storage fixture")
     }
 
-    fn leaf_row_words(entity_id: [u8; 32], board_hash: [u8; 32]) -> (Vec<u8>, Vec<u8>, [u8; 32]) {
-        let record_value = fixture_record_words(entity_id, board_hash);
-        let record = parse_record(&record_value).expect("record fixture");
-        let key = certified_board_entity_key(record.stack_key, record.entity_id);
-        let node = CertifiedBoardNode::Leaf { key, record };
-        let hash = node_hash(&node);
-        let mut physical_key = Vec::with_capacity(66);
-        physical_key.push(CERTIFIED_BOARD_TAG);
-        physical_key.extend_from_slice(&[0xaa; 32]);
-        physical_key.push(1);
-        physical_key.extend_from_slice(&key);
-        let value = serde_json::json!({
-            "version": 1,
-            "hash": format!("0x{}", hex(&hash)),
-            "node": {
-                "version": 1,
-                "type": "leaf",
-                "key": format!("0x{}", hex(&key)),
-                "record": record_value
-            }
-        });
-        (physical_key, encode(&value), hash)
-    }
-
-    fn leaf_row(entity_byte: u8, board_byte: u8) -> (Vec<u8>, Vec<u8>, [u8; 32]) {
-        leaf_row_words([entity_byte; 32], [board_byte; 32])
-    }
-
     #[test]
-    fn ts_leaf_vector_hydrates_one_exact_certified_authority() {
-        let (key, value, root) = leaf_row(0x22, 0x33);
+    fn ts_leaf_vector_restores_one_exact_certified_authority() {
+        let (rows, root) = stored(&[record([0x22; 32], [0x33; 32])]);
+        let key = rows.keys().next().expect("leaf row");
         assert_eq!(
-            hex(&certified_board_entity_key([0x11; 32], [0x22; 32])),
+            hex(&key[34..]),
             "c646548a89f4b9264600426c4503718f9d7abd25a12ed4681149653bbb779c27"
         );
         assert_eq!(
             hex(&root),
             "ac86d97234d88fee31437ea48b31c33ff44f99d17b335bb918185c304f6f2ff9"
         );
-        let records = hydrate_certified_board_state(&BTreeMap::from([(key, value)]), &core(root))
-            .expect("restored Entity records");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].entity_id, [0x22; 32]);
-        assert_eq!(records[0].board_hash, [0x33; 32]);
-        assert_eq!(records[0].source, CertifiedBoardSource::BoardActivated);
-        let board_state = board_state_of([0x11; 32], records);
+        let board_state = restore(&rows, root).expect("restored Entity records");
+        assert_eq!(board_state.records().count(), 1);
         assert_eq!(board_state.board_registry_root, root);
         let authority = crate::CertifiedBoardAuthorityView::new(Some(&board_state));
-        assert_eq!(authority.stack_key(), Some([0x11; 32]));
+        assert_eq!(authority.stack_key(), Some(STACK));
         assert_eq!(authority.root(), Some(root));
         assert!(matches!(
             authority
@@ -576,39 +222,68 @@ mod tests {
     }
 
     #[test]
-    fn missing_corrupt_and_orphan_registry_rows_fail_before_lookup() {
-        let mut invalid_tuple = fixture_record_words([0x22; 32], [0x33; 32]);
-        invalid_tuple["source"] = Value::String("EntityRegistered".into());
-        assert!(matches!(
-            parse_record(&invalid_tuple),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                if detail == "RECORD_ROTATION_TUPLE"
-        ));
+    fn only_the_rows_of_the_committed_tree_restore() {
+        let records = [0x22, 0x23, 0x24].map(|id| record([id; 32], [0x33; 32]));
+        let (rows, root) = stored(&records);
+        assert_eq!(rows.len(), 5, "three leaves and two branches");
+        restore(&rows, root).expect("undamaged registry");
+        assert!(restore(&rows, [0x99; 32]).is_err(), "another root");
+        assert!(restore(&BTreeMap::new(), root).is_err(), "no rows");
+        assert!(restore(&rows, stored(&[]).1).is_err(), "empty root");
+        assert!(restore_certified_board_registry(&rows, OWNER, None).is_err());
+        restore_certified_board_registry(&BTreeMap::new(), OWNER, None).expect("no registry");
 
-        let (key, value, root) = leaf_row(0x22, 0x33);
-        let rows = BTreeMap::from([(key.clone(), value.clone())]);
-        assert!(matches!(
-            hydrate_certified_board_state(&rows, &core([0x99; 32])),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                if detail == "NODE_MISSING"
-        ));
-
-        for field in ["boardHash", "previousBoardHash", "previousBoardHash2"] {
-            let mut corrupt_value = decode_storage_payload(&value).expect("decode fixture");
-            corrupt_value["node"]["record"][field] = Value::String(word_text(0x34));
-            let corrupt_rows = BTreeMap::from([(key.clone(), encode(&corrupt_value))]);
-            assert!(matches!(
-                hydrate_certified_board_state(&corrupt_rows, &core(root)),
-                Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                    if detail == "ROW_HASH_MISMATCH"
-            ));
+        for (key, bytes) in &rows {
+            let mut missing = rows.clone();
+            missing.remove(key);
+            assert!(restore(&missing, root).is_err(), "missing {}", hex(key));
+            // The same row under another owner, path kind or path.
+            for at in [1, 33, 40] {
+                let mut moved_key = key.clone();
+                moved_key[at] ^= 1;
+                let mut extra = rows.clone();
+                extra.insert(moved_key.clone(), bytes.clone());
+                assert!(restore(&extra, root).is_err(), "extra {}", hex(&moved_key));
+                let mut moved = missing.clone();
+                moved.insert(moved_key, bytes.clone());
+                assert!(restore(&moved, root).is_err(), "moved {}", hex(key));
+            }
+            let row = decode_storage_payload(bytes).expect("row");
+            let node = row["node"].as_object().expect("node");
+            let mut damaged = vec![row.clone(), row.clone(), row.clone()];
+            damaged[0]["version"] = 2.into();
+            damaged[1]["hash"] = Value::String(format!("0x{}", hex(&[0x34; 32])));
+            damaged[2]["unknown"] = true.into();
+            for field in node.keys() {
+                let mut row = row.clone();
+                row["node"][field] = Value::String(format!("0x{}", hex(&[0x34; 32])));
+                damaged.push(row);
+            }
+            for field in ["boardHash", "previousBoardHash", "previousBoardHash2"] {
+                if node.contains_key("record") {
+                    let mut row = row.clone();
+                    row["node"]["record"][field] = Value::String(format!("0x{}", hex(&[0x34; 32])));
+                    damaged.push(row);
+                }
+            }
+            for value in damaged {
+                let mut rows = rows.clone();
+                rows.insert(key.clone(), encode(&value));
+                assert!(restore(&rows, root).is_err(), "damaged {value}");
+            }
         }
-        let (orphan_key, orphan_value, _) = leaf_row(0x23, 0x35);
-        let orphan_rows = BTreeMap::from([(key, value), (orphan_key, orphan_value)]);
+    }
+
+    /// A root commits to whatever record was hashed, so the tuple rule needs its own check.
+    #[test]
+    fn a_record_that_no_event_writes_is_refused() {
+        let mut impossible = record([0x22; 32], [0x33; 32]);
+        impossible.source = CertifiedBoardSource::EntityRegistered;
+        let (rows, root) = stored(&[impossible]);
         assert!(matches!(
-            hydrate_certified_board_state(&orphan_rows, &core(root)),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                if detail.starts_with("NODE_ORPHAN:")
+            restore(&rows, root),
+            Err(CertifiedBoardRegistryRestoreError::Invalid(InvalidJson(detail)))
+                if detail == "RECORD_ROTATION_TUPLE"
         ));
     }
 
@@ -726,13 +401,8 @@ mod tests {
             frame_hanko: Some(proposed.hanko),
             dispute: None,
         };
-        let (registry_key, registry_value, registry_root) =
-            leaf_row_words(peer_entity_id, board_hash);
-        let records = hydrate_certified_board_state(
-            &BTreeMap::from([(registry_key, registry_value)]),
-            &core(registry_root),
-        )
-        .expect("checkpoint board records");
+        let (rows, root) = stored(&[record(peer_entity_id, board_hash)]);
+        let board_state = restore(&rows, root).expect("checkpoint board records");
         let entity_key = runtime
             .state
             .e_replicas
@@ -746,7 +416,7 @@ mod tests {
             .get_mut(&entity_key)
             .expect("fixture Entity state")
             .entity
-            .certified_board_state = Some(board_state_of([0x11; 32], records));
+            .certified_board_state = Some(board_state);
         let row = AccountInputRow {
             operation_index: 77,
             account_id,
@@ -811,18 +481,5 @@ mod tests {
                 .accounts_root,
             initial_root
         );
-    }
-
-    #[test]
-    fn empty_root_rejects_any_physical_board_row() {
-        let (key, value, _) = leaf_row(0x22, 0x33);
-        assert!(matches!(
-            hydrate_certified_board_state(
-                &BTreeMap::from([(key, value)]),
-                &core(empty_root()),
-            ),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                if detail == "ROWS_FOR_EMPTY_ROOT"
-        ));
     }
 }

@@ -3,17 +3,12 @@ import { safeStringify } from '../../../../protocol/serialization';
 import type { RuntimeInputApplyResult } from '../../../../runtime/frame/apply';
 import type { RuntimeReplica , RoutedEntityInput } from '../../../../runtime/types';
 import type { EntityInfraContext } from '../../../../types/entity/infra-context';
-import { computeStoragePostStateHash } from '../..';
 import { computeRuntimePostStateComponentDigests } from '../../hashes';
 import { computeCanonicalStateHashFromEnv } from '../../canonical-hash';
 import {
   applyCertifiedEntityHeadPlan,
-  buildRuntimeCheckpointHeadPlan,
 } from '../../../../entity/consensus/certified-head-plan';
 import {
-  buildStorageLiveReplicaMetaCommitment,
-  buildStorageReplicaMetaCommitmentFromCheckpointPlan,
-  inspectStorageReplicaMetaEntries,
   summarizeStorageReplicaMetaEntries,
   summarizeStorageReplicaMetaFields,
   summarizeStorageReplicaMetaHeads,
@@ -21,13 +16,13 @@ import {
 import type { PersistedFrameJournal } from '../../types';
 import {
   buildStorageRuntimeMachineSnapshot,
-  buildReplayVerifiableRuntimePostStateView,
   projectReplayVerifiableRuntimePostStateView,
 } from '../../wal/snapshot';
 import {
   assertRecoveryRuntimeMachineMatches,
   listRecoveryRuntimeMachineMismatchFields,
 } from '../machine';
+import { computeReplayedPostState } from '../verify';
 import { canonicalConsensusValuesEqual, encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
 import { accountProposalEvidenceRank, accountProposalOutputIdentity, buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
@@ -250,25 +245,14 @@ export const verifyRecoveryJournalFrame = (
     timePerfPhase('recovery.verify.runtimeMachine', () =>
       assertRecoveryRuntimeMachineMatches(env, expectedRuntimeMachine, height));
   }
-  const lineage = timePerfPhase('recovery.verify.lineage', () => frame.materializedState === true
-    ? buildRuntimeCheckpointHeadPlan(env)
-    : null);
-  const commitment = timePerfPhase('recovery.verify.replicaMeta', () => lineage
-    ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, lineage)
-    : buildStorageLiveReplicaMetaCommitment(env));
-  const debugHeight = typeof process === 'undefined'
-    ? Number.NaN
-    : Number(process.env['XLN_STORAGE_DEBUG_REPLICA_META_HEIGHT']);
-  if (debugHeight === height) {
-    console.error(`RECOVERY_REPLICA_META_DEBUG:${height}:${safeStringify({
-      digest: commitment.digest,
-      entries: inspectStorageReplicaMetaEntries(commitment.entries),
-      certifiedHeads: [...env.state.eReplicas].map(([key, replica]) => ({
-        key,
-        certifiedFrameHead: replica.certifiedFrameHead ?? null,
-      })),
-    })}`);
-  }
+  const postState = timePerfPhase('recovery.verify.postState', () => computeReplayedPostState(env, {
+    height,
+    timestamp: env.state.timestamp,
+    materializedState: frame.materializedState,
+    runtimeOutputCount: outbox.count,
+    runtimeOutputsDigest: outbox.digest,
+  }));
+  const { lineage, replicaMeta: commitment, hash: postStateHash } = postState;
   if (commitment.digest !== frame.replicaMetaDigest) {
     throw new Error(
       `RECOVERY_JOURNAL_REPLICA_META_DIGEST_MISMATCH:height=${height}:` +
@@ -279,23 +263,6 @@ export const verifyRecoveryJournalFrame = (
       `runtimeInput=${safeStringify(replicaMetaMismatchInputs(env, frame, result))}`,
     );
   }
-  const postState = timePerfPhase('recovery.verify.postState', () => {
-    const runtimeComponentDigests = computeRuntimePostStateComponentDigests(
-      buildReplayVerifiableRuntimePostStateView(env),
-    );
-    return {
-      runtimeComponentDigests,
-      hash: computeStoragePostStateHash({
-        height,
-        timestamp: env.state.timestamp,
-        replicaMetaDigest: commitment.digest,
-        runtimeComponentDigests,
-        runtimeOutputCount: outbox.count,
-        runtimeOutputsDigest: outbox.digest,
-      }),
-    };
-  });
-  const postStateHash = postState.hash;
   if (postStateHash !== frame.postStateHash) {
     // Report only fixed field names and digests. Runtime-machine components
     // include encryption seeds; neither their values nor WAL inputs may enter

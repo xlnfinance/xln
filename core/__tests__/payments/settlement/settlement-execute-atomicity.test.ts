@@ -6,11 +6,13 @@ import { advanceEntityCommandNonce, buildSignedEntityCommand } from '../../../en
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
 import { applyEntityInput } from '../../../entity/consensus';
+import { selectSettlementContinuation } from '../../../entity/consensus/account/settlement-continuation';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
-import { handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
+import { handleSettleApprove, handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
 import { applyDebtCreated } from '../../../entity/tx/j-events-observations/debt';
+import type { PendingSettlementContinuation } from '../../../types/entity-tx';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 
 test('initially ready settle_execute is idempotent within one and across two signed outer commands', async () => {
@@ -99,6 +101,39 @@ test('settle_execute skips a counterparty Hanko that no longer verifies, never a
     expect(skipped.settlementQueued).toBe(false);
     expect(skipped.newState.jBatchState?.batch.settlements ?? []).toHaveLength(0);
     expect(skipped.accountTxs).toHaveLength(0);
+  });
+});
+
+// Parity: damaged_signed_evidence_stops_the_runtime (settlement_receipt.rs).
+test('settle_execute stops the Runtime over damaged signed evidence', async () => {
+  await withReadySettlement(async (left, right) => {
+    const committed = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!.state;
+    const tx = { type: 'settle_execute' as const, data: { counterpartyEntityId: right.entityId } };
+    const wrong = `0x${'ab'.repeat(32)}`;
+    const signed = committed.accounts.get(right.entityId)!.state.settlementWorkspace!;
+    const proof = signed.postSettlementDisputeProof!;
+    for (const damage of [
+      { settlementHash: wrong },
+      { nonceAtSign: undefined },
+      { postSettlementDisputeProof: { ...proof, proofBodyHash: wrong } },
+      { postSettlementDisputeProof: { ...proof, disputeHash: wrong } },
+      { postSettlementDisputeProof: { ...proof, nonce: proof.nonce + 1 } },
+      { postSettlementDisputeProof: { ...proof, leftHanko: '0xzz' } },
+      { postSettlementDisputeProof: { ...proof, rightHanko: '0xzz' } },
+      { rightHanko: '0xzz' },
+      { rightHanko: '' },
+      // Hex, but no Hanko envelope.
+      { rightHanko: '0x11' },
+      { postSettlementDisputeProof: { ...proof, leftHanko: '0x11' } },
+      { leftHanko: '0x11' },
+    ]) {
+      const damaged = createEntityFrameCandidateState(committed);
+      const account = getEntityAccountForWrite(damaged.accounts, right.entityId)!;
+      account.state = { ...account.state, settlementWorkspace: { ...signed, ...damage } as typeof signed };
+      await expect(handleSettleExecute(damaged, tx, left.env)).rejects.toMatchObject({
+        disposition: 'halt_runtime', code: 'SETTLEMENT_WORKSPACE_CORRUPTION',
+      });
+    }
   });
 });
 
@@ -208,7 +243,7 @@ test('a continuation whose dependent step cannot run waits whole and leaves the 
     const stranger = `0x${'ee'.repeat(32)}`;
     for (const action of [
       { type: 'r2r' as const, toEntityId: right.entityId, tokenId: 2, amount: 100n },
-      { type: 'r2e' as const, receivingEntity: stranger, tokenId: 2, amount: 100n },
+      { type: 'r2e' as const, receivingEntity: `0x${'00'.repeat(12)}${'ee'.repeat(20)}`, tokenId: 2, amount: 100n },
       { type: 'r2c' as const, counterpartyId: stranger, tokenId: 1, amount: 1n },
     ]) {
       const continuation = { workspaceHash, actions: [action], broadcast: true };
@@ -226,5 +261,53 @@ test('a continuation whose dependent step cannot run waits whole and leaves the 
       expect(workingReplica.state.jBatchState?.sentBatch).toBeUndefined();
       expect(workingReplica.state.settlementContinuations?.get(right.entityId)).toEqual(continuation);
     }
+  });
+});
+
+// Parity: a_continuation_that_the_chain_refuses_in_part_waits_whole (settlement_receipt.rs).
+test('a continuation that the chain would refuse in part waits whole', async () => {
+  await withReadySettlement(async (left, right) => {
+    const { state } = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const account = state.accounts.get(right.entityId)!;
+    const workspace = account.state.settlementWorkspace!;
+    const workspaceHash = createSettlementWorkspaceHash(account.state, workspace);
+    const activeDispute = { observedOnChain: true, disputeTimeout: 9_999_999 } as NonNullable<typeof account.activeDispute>;
+    const other = `0x${'ee'.repeat(32)}`;
+    const select = (
+      changed: Partial<typeof account>,
+      actions: PendingSettlementContinuation['actions'] = [],
+      disputed: string[] = [],
+    ) => {
+      const accounts = new Map([[right.entityId, { ...account, ...changed }]]);
+      for (const peer of disputed) accounts.set(peer, { ...account, activeDispute });
+      return selectSettlementContinuation({
+        ...state,
+        accounts: accounts as never,
+        settlementContinuations: new Map([[right.entityId, { workspaceHash, actions, broadcast: true }]]),
+      }).kind;
+    };
+    const deposit = { type: 'r2c' as const, counterpartyId: other, tokenId: 1, amount: 1n };
+    const remote = { ...deposit, counterpartyId: left.entityId, receivingEntityId: other };
+    expect(select({})).toBe('execute');
+    expect(select({ state: { ...account.state, jNonce: workspace.nonceAtSign! } })).toBe('wait');
+    expect(select({ activeDispute })).toBe('wait');
+    for (const action of [deposit, remote]) {
+      expect(select({}, [action], [other])).toBe('wait');
+      expect(select({}, [action])).toBe('execute');
+    }
+    // The dispute of an Account that the intent does not touch holds nothing back.
+    expect(select({}, [], [other])).toBe('execute');
+  });
+});
+
+// Parity: a_second_approval_of_the_same_workspace_defers_nothing (settlement_receipt.rs).
+test('a second approval of the same workspace is answered and defers nothing', async () => {
+  await withReadySettlement(async (left, right) => {
+    const { state } = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const account = state.accounts.get(right.entityId)!;
+    const workspaceHash = createSettlementWorkspaceHash(account.state, account.state.settlementWorkspace!);
+    const tx = { type: 'settle_approve' as const, data: { counterpartyEntityId: right.entityId, workspaceHash } };
+    const { newState } = await handleSettleApprove(createEntityFrameCandidateState(state), tx, left.env);
+    expect(newState.deferredAccountProposals?.has(right.entityId) ?? false).toBe(false);
   });
 });

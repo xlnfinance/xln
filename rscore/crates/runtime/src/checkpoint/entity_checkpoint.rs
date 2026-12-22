@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::json_read::{InvalidJson, object, required, unsigned};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
@@ -115,38 +116,27 @@ const COLLECTION_FIELDS: &[&str] = &[
 #[derive(Debug, Error)]
 pub enum EntityCheckpointError {
     #[error("RUNTIME_ENTITY_CHECKPOINT:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Tagged(#[from] TaggedJsonError),
     #[error("RUNTIME_ENTITY_CHECKPOINT_ENCODING:{0}")]
     Encoding(String),
 }
 
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntityCheckpointError> {
-    value
-        .as_object()
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("OBJECT:{path}")))
-}
-
-fn field<'a>(value: &'a Value, name: &str, path: &str) -> Result<&'a Value, EntityCheckpointError> {
-    object(value, path)?
-        .get(name)
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("FIELD:{path}.{name}")))
+fn invalid(detail: impl Into<String>) -> EntityCheckpointError {
+    EntityCheckpointError::Invalid(InvalidJson(detail.into()))
 }
 
 fn tagged_map_rows<'a>(value: &'a Value, path: &str) -> Result<&'a [Value], EntityCheckpointError> {
     let tagged = object(value, path)?;
     if tagged.get("__xlnType").and_then(Value::as_str) != Some("Map") {
-        return Err(EntityCheckpointError::Invalid(format!("MAP:{path}")));
+        return Err(invalid(format!("MAP:{path}")));
     }
     tagged
         .get("value")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("MAP_ROWS:{path}")))
+        .ok_or_else(|| invalid(format!("MAP_ROWS:{path}")))
 }
 
 fn collection_commitment(
@@ -159,10 +149,10 @@ fn collection_commitment(
             let pair = row
                 .as_array()
                 .filter(|pair| pair.len() == 2)
-                .ok_or_else(|| EntityCheckpointError::Invalid(format!("MAP_ROW:{path}")))?;
+                .ok_or_else(|| invalid(format!("MAP_ROW:{path}")))?;
             let key = pair[0]
                 .as_str()
-                .ok_or_else(|| EntityCheckpointError::Invalid(format!("MAP_KEY:{path}")))?;
+                .ok_or_else(|| invalid(format!("MAP_KEY:{path}")))?;
             let canonical = canonical_value_from_tagged_json(&pair[1])?;
             Ok((key.to_string(), canonical))
         })
@@ -171,39 +161,32 @@ fn collection_commitment(
         .map_err(|error| EntityCheckpointError::Encoding(error.to_string()))
 }
 
+fn field<'a>(value: &'a Value, name: &str, path: &str) -> Result<&'a Value, InvalidJson> {
+    required(object(value, path)?, name, path)
+}
+
 fn string(value: &Value, path: &str) -> Result<String, EntityCheckpointError> {
     value
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("STRING:{path}")))
-}
-
-fn unsigned(value: &Value, path: &str) -> Result<u64, EntityCheckpointError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("UNSIGNED:{path}")))
+        .ok_or_else(|| invalid(format!("STRING:{path}")))
 }
 
 fn hook_kind(value: &Value, path: &str) -> Result<ScheduledHookKind, EntityCheckpointError> {
     let hook = object(value, path)?;
     let kind = field(value, "type", path)?
         .as_str()
-        .ok_or_else(|| EntityCheckpointError::Invalid(format!("STRING:{path}.type")))?;
+        .ok_or_else(|| invalid(format!("STRING:{path}.type")))?;
     let data = object(field(value, "data", path)?, &format!("{path}.data"))?;
     let text = |name: &str| {
         string(
-            data.get(name).ok_or_else(|| {
-                EntityCheckpointError::Invalid(format!("FIELD:{path}.data.{name}"))
-            })?,
+            required(data, name, &format!("{path}.data"))?,
             &format!("{path}.data.{name}"),
         )
     };
     let number = |name: &str| {
         unsigned(
-            data.get(name).ok_or_else(|| {
-                EntityCheckpointError::Invalid(format!("FIELD:{path}.data.{name}"))
-            })?,
+            required(data, name, &format!("{path}.data"))?,
             &format!("{path}.data.{name}"),
         )
     };
@@ -231,13 +214,11 @@ fn hook_kind(value: &Value, path: &str) -> Result<ScheduledHookKind, EntityCheck
             reason: text("reason")?,
         },
         _ => {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "HOOK_TYPE:{path}:{kind}"
-            )));
+            return Err(invalid(format!("HOOK_TYPE:{path}:{kind}")));
         }
     };
     if hook.len() != 4 {
-        return Err(EntityCheckpointError::Invalid(format!("HOOK_ARITY:{path}")));
+        return Err(invalid(format!("HOOK_ARITY:{path}")));
     }
     Ok(result)
 }
@@ -248,8 +229,8 @@ fn task_param(value: &Value, path: &str) -> Result<CrontabTaskParam, EntityCheck
         Value::Bool(value) => Ok(CrontabTaskParam::Bool(*value)),
         Value::Number(value) => CanonicalNumber::parse_js_canonical(&value.to_string())
             .map(CrontabTaskParam::Number)
-            .map_err(|_| EntityCheckpointError::Invalid(format!("TASK_PARAM:{path}"))),
-        _ => Err(EntityCheckpointError::Invalid(format!("TASK_PARAM:{path}"))),
+            .map_err(|_| invalid(format!("TASK_PARAM:{path}"))),
+        _ => Err(invalid(format!("TASK_PARAM:{path}"))),
     }
 }
 
@@ -277,28 +258,28 @@ pub(crate) fn crontab_from_core(
     for row in tagged_map_rows(
         crontab
             .get("tasks")
-            .ok_or_else(|| EntityCheckpointError::Invalid("FIELD:crontabState.tasks".into()))?,
+            .ok_or_else(|| invalid("FIELD:crontabState.tasks"))?,
         "crontabState.tasks",
     )? {
         let pair = row
             .as_array()
             .filter(|pair| pair.len() == 2)
-            .ok_or_else(|| EntityCheckpointError::Invalid("MAP_ROW:crontabState.tasks".into()))?;
+            .ok_or_else(|| invalid("MAP_ROW:crontabState.tasks"))?;
         let key = pair[0]
             .as_str()
-            .ok_or_else(|| EntityCheckpointError::Invalid("MAP_KEY:crontabState.tasks".into()))?;
+            .ok_or_else(|| invalid("MAP_KEY:crontabState.tasks"))?;
         if key != "hubRebalance" {
-            return Err(EntityCheckpointError::Invalid(format!("TASK_METHOD:{key}")));
+            return Err(invalid(format!("TASK_METHOD:{key}")));
         }
         let value = object(&pair[1], "crontabState.tasks.value")?;
         if value.get("method").and_then(Value::as_str) != Some(key) || value.len() != 5 {
-            return Err(EntityCheckpointError::Invalid(format!("TASK_VALUE:{key}")));
+            return Err(invalid(format!("TASK_VALUE:{key}")));
         }
         let mut params = BTreeMap::new();
         for (name, value) in object(
             value
                 .get("params")
-                .ok_or_else(|| EntityCheckpointError::Invalid("FIELD:task.params".into()))?,
+                .ok_or_else(|| invalid("FIELD:task.params"))?,
             "task.params",
         )? {
             params.insert(
@@ -309,70 +290,64 @@ pub(crate) fn crontab_from_core(
         let task = CrontabTaskState {
             method: CrontabTaskMethod::HubRebalance,
             interval_ms: unsigned(
-                value.get("intervalMs").ok_or_else(|| {
-                    EntityCheckpointError::Invalid("FIELD:task.intervalMs".into())
-                })?,
+                value
+                    .get("intervalMs")
+                    .ok_or_else(|| invalid("FIELD:task.intervalMs"))?,
                 "task.intervalMs",
             )?,
             last_run: unsigned(
                 value
                     .get("lastRun")
-                    .ok_or_else(|| EntityCheckpointError::Invalid("FIELD:task.lastRun".into()))?,
+                    .ok_or_else(|| invalid("FIELD:task.lastRun"))?,
                 "task.lastRun",
             )?,
             enabled: value
                 .get("enabled")
                 .and_then(Value::as_bool)
-                .ok_or_else(|| EntityCheckpointError::Invalid("BOOL:task.enabled".into()))?,
+                .ok_or_else(|| invalid("BOOL:task.enabled"))?,
             params,
         };
         if tasks
             .insert(CrontabTaskMethod::HubRebalance, task)
             .is_some()
         {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "TASK_DUPLICATE:{key}"
-            )));
+            return Err(invalid(format!("TASK_DUPLICATE:{key}")));
         }
     }
     let mut hooks = BTreeMap::new();
     for row in tagged_map_rows(
         crontab
             .get("hooks")
-            .ok_or_else(|| EntityCheckpointError::Invalid("FIELD:crontabState.hooks".into()))?,
+            .ok_or_else(|| invalid("FIELD:crontabState.hooks"))?,
         "crontabState.hooks",
     )? {
         let pair = row
             .as_array()
             .filter(|pair| pair.len() == 2)
-            .ok_or_else(|| EntityCheckpointError::Invalid("MAP_ROW:crontabState.hooks".into()))?;
+            .ok_or_else(|| invalid("MAP_ROW:crontabState.hooks"))?;
         let key = pair[0]
             .as_str()
-            .ok_or_else(|| EntityCheckpointError::Invalid("MAP_KEY:crontabState.hooks".into()))?;
+            .ok_or_else(|| invalid("MAP_KEY:crontabState.hooks"))?;
         let value = object(&pair[1], "crontabState.hooks.value")?;
         let id = value
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| EntityCheckpointError::Invalid("HOOK_ID".into()))?;
+            .ok_or_else(|| invalid("HOOK_ID"))?;
         if id != key {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "HOOK_KEY:{key}:{id}"
-            )));
+            return Err(invalid(format!("HOOK_KEY:{key}:{id}")));
         }
         let hook = ScheduledHook {
             id: id.to_string(),
             trigger_at: unsigned(
                 value
                     .get("triggerAt")
-                    .ok_or_else(|| EntityCheckpointError::Invalid("HOOK_TRIGGER".into()))?,
+                    .ok_or_else(|| invalid("HOOK_TRIGGER"))?,
                 "crontabState.hooks.triggerAt",
             )?,
             kind: hook_kind(&pair[1], "crontabState.hooks.value")?,
         };
         if hooks.insert(key.to_string(), hook).is_some() {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "MAP_DUPLICATE:crontabState.hooks:{key}"
-            )));
+            return Err(invalid(format!("MAP_DUPLICATE:crontabState.hooks:{key}")));
         }
     }
     let hooks = ScheduledHookMap::restore(hooks)
@@ -399,17 +374,13 @@ pub(crate) fn decode_entity_checkpoint_core(
     let mut sections = BTreeMap::<String, EntityConsensusSection>::new();
     for (name, raw) in core {
         if !STORAGE_CORE_FIELDS.contains(&name.as_str()) {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "UNKNOWN_STORAGE_FIELD:{name}"
-            )));
+            return Err(invalid(format!("UNKNOWN_STORAGE_FIELD:{name}")));
         }
         if is_entity_owned_consensus_field(name) || STORAGE_ONLY_FIELDS.contains(&name.as_str()) {
             continue;
         }
         if !CONSENSUS_FIELDS.contains(&name.as_str()) {
-            return Err(EntityCheckpointError::Invalid(format!(
-                "UNKNOWN_CONSENSUS_FIELD:{name}"
-            )));
+            return Err(invalid(format!("UNKNOWN_CONSENSUS_FIELD:{name}")));
         }
         let value = if COLLECTION_FIELDS.contains(&name.as_str()) {
             collection_commitment(raw, name)?
@@ -436,13 +407,14 @@ pub(crate) fn decode_entity_checkpoint_core(
         read("orderQuotePlacedAt")?.as_ref(),
         read("observedQuoteBooks")?.as_ref(),
     )
-    .map_err(EntityCheckpointError::Invalid)?;
+    .map_err(invalid)?;
     Ok((sections.into_values().collect(), credit))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CONSENSUS_FIELDS, EntityCheckpointError, carried_entity_checkpoint_sections};
+    use crate::json_read::InvalidJson;
     use serde_json::json;
 
     #[test]
@@ -467,7 +439,7 @@ mod tests {
         let replica = json!({"state":{"core":{"futureConsensusField":1}}});
         assert!(matches!(
             carried_entity_checkpoint_sections(&replica),
-            Err(EntityCheckpointError::Invalid(message))
+            Err(EntityCheckpointError::Invalid(InvalidJson(message)))
                 if message == "UNKNOWN_STORAGE_FIELD:futureConsensusField"
         ));
     }

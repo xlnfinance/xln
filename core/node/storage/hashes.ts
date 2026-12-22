@@ -9,44 +9,15 @@ import { toEntityId } from '../../protocol/identity';
 
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { compareStableText } from '../../protocol/serialization';
-import type { RuntimeReplica } from '../../runtime/types';
-import {
-  computeCanonicalEntityHash,
-  computeCanonicalRuntimeStateHash,
-} from './canonical-hash';
 import { encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { STORAGE_FRAME_FORMAT } from './keys';
-import { buildReplicaLookup } from './replica/replicas';
-import type { RuntimeFrame, StorageFrameEntityHash } from './types';
+import type { RuntimeFrame } from './types';
 
 const hashStable = (
   value: unknown,
   options: { omitSymbolKeys?: boolean } = {},
 ): string =>
   computeIntegrityDigest(encodeBinaryPayload(value, options));
-
-/** Frame coordinates plus bounded Entity roots form the canonical cadence hash. */
-export const prepareStorageCanonicalStateHashes = (
-  env: RuntimeReplica,
-  touchedEntities: string[],
-  previousFrame: RuntimeFrame | null,
-  replicaLookup = buildReplicaLookup(env),
-): { canonicalStateHash: string; canonicalEntityHashes: StorageFrameEntityHash[] } => {
-  void touchedEntities;
-  void previousFrame;
-  const canonicalEntityHashes = Array.from(
-    replicaLookup.values(),
-    ({ replica }) => computeCanonicalEntityHash(replica),
-  ).sort((left, right) => compareStableText(left.entityId, right.entityId));
-  return {
-    canonicalEntityHashes,
-    canonicalStateHash: computeCanonicalRuntimeStateHash(
-      env.state.height,
-      env.state.timestamp,
-      canonicalEntityHashes,
-    ),
-  };
-};
 
 /** Hash the compact WAL frame; flat payload rows remain outside the frame.
  * Stored row bytes are `{ ...frameBase, frameHash }` and are NOT this digest

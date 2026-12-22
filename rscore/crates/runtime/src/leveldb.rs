@@ -593,28 +593,18 @@ pub fn concrete_wal_source_from_raw(
         output_rows,
     } = raw;
     let verified = VerifiedWalFrame::new(height, frame_bytes)?;
-    let expected_contexts = verified.context_refs().clone();
-
     let stored_contexts = entity_context_rows_from_raw(height, &context_rows)?;
-    let stored_refs = stored_contexts
+    let commitments = stored_contexts
         .frame_refs()
         .iter()
         .cloned()
         .collect::<BTreeMap<_, _>>();
-    if stored_refs != expected_contexts {
-        return Err(RuntimeLevelDbError::Output(format!(
-            "WAL_CONTEXT_SET:expected={:?}:actual={:?}",
-            expected_contexts.keys().collect::<Vec<_>>(),
-            stored_refs.keys().collect::<Vec<_>>(),
-        )));
-    }
-
     let entity_contexts = stored_contexts
         .rebuild_contexts()
         .map_err(NativeStorageError::EntityContext)?
         .into_iter()
         .map(|(replica_id, value)| {
-            let commitment = expected_contexts[&replica_id];
+            let commitment = commitments[&replica_id];
             (replica_id, VerifiedEntityContext { commitment, value })
         })
         .collect();
@@ -744,7 +734,7 @@ mod tests {
                 canonical_state: Some(crate::storage::native::CanonicalStateCommitment {
                     state_hash: [2; 32],
                     entity_hashes: vec![crate::storage::native::RuntimeFrameEntityHash {
-                        entity_id: format!("0x{}", "11".repeat(32)),
+                        entity_id: [0x11; 32],
                         hash: [3; 32],
                         cell_count: 1,
                     }],
@@ -754,7 +744,6 @@ mod tests {
                     root_hash: radix.root_hash(),
                     leaf_count: machine_leaves.len() as u64,
                 }),
-                account_authority_checkpoints: vec![],
                 touched_entities: vec![],
                 touched_accounts: vec![],
                 touched_book_entities: vec![],
@@ -924,7 +913,6 @@ mod tests {
                 canonical_state: None,
                 runtime_input: serde_json::json!({"runtimeTxs":[],"entityInputs":[]}),
                 runtime_machine_root: None,
-                account_authority_checkpoints: vec![],
                 touched_entities: vec![],
                 touched_accounts: vec![],
                 touched_book_entities: vec![],
@@ -1197,7 +1185,10 @@ mod tests {
                 WalCorruption::WrongOutboxDigest,
                 "RUNTIME_LEVELDB_BOUNDED_DIGEST",
             ),
-            (WalCorruption::ForeignContext, "WAL_CONTEXT_SET"),
+            (
+                WalCorruption::ForeignContext,
+                "RRS_RESTORE_SOURCE:CONTEXT_SET",
+            ),
         ] {
             let (mut reader, path) = wal_reader(corruption);
             let error = match reader.concrete_wal_source(7) {

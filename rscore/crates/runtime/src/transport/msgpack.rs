@@ -6,6 +6,7 @@ use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::msgpack_wire::{MsgPackWireError, MsgPackWriter};
 
 use super::RuntimeTransportError;
+use super::crypto::hex_lower;
 
 mod tagged;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod vectors;
 const RECORD_BASE: u8 = 0x40;
 const RECORD_LIMIT: usize = 64;
 const STORAGE_MAGIC: u8 = 0x03;
+const FRAMED_CAPACITY: usize = 2048;
 
 pub(super) fn map_wire_error(error: MsgPackWireError) -> RuntimeTransportError {
     match error {
@@ -34,24 +36,16 @@ struct Encoder {
 
 impl Encoder {
     fn new() -> Self {
-        Self {
-            writer: MsgPackWriter::new(),
-            shapes: Vec::new(),
-            shape_hashes: [0; RECORD_LIMIT],
-        }
+        Self::with_writer(MsgPackWriter::new())
     }
 
-    fn new_framed() -> Self {
-        Self {
-            writer: MsgPackWriter::with_prefix_capacity(STORAGE_MAGIC, 2048),
-            shapes: Vec::new(),
-            shape_hashes: [0; RECORD_LIMIT],
-        }
+    fn new_framed(capacity: usize) -> Self {
+        Self::with_writer(MsgPackWriter::with_prefix_capacity(STORAGE_MAGIC, capacity))
     }
 
-    fn new_framed_with_capacity(capacity: usize) -> Self {
+    fn with_writer(writer: MsgPackWriter) -> Self {
         Self {
-            writer: MsgPackWriter::with_prefix_capacity(STORAGE_MAGIC, capacity),
+            writer,
             shapes: Vec::new(),
             shape_hashes: [0; RECORD_LIMIT],
         }
@@ -113,11 +107,7 @@ impl Encoder {
         object: &serde_json::Map<String, Value>,
         shape_hash: u64,
     ) -> Result<(), RuntimeTransportError> {
-        if let Some(index) = self.find_shape_str(shape_hash, object.keys().map(String::as_str)) {
-            self.writer.push(RECORD_BASE + index as u8);
-        } else {
-            self.define_object_shape(object.keys().cloned().collect(), shape_hash)?;
-        }
+        self.record_header(shape_hash, object.keys().map(String::as_str))?;
         for value in object.values() {
             self.value(value)?;
         }
@@ -128,17 +118,8 @@ impl Encoder {
         &mut self,
         ordered: &[(&String, &Value)],
     ) -> Result<(), RuntimeTransportError> {
-        let shape_hash = shape_hash(ordered.iter().map(|(key, _)| key.as_str()));
-        if let Some(index) =
-            self.find_shape_str(shape_hash, ordered.iter().map(|(key, _)| key.as_str()))
-        {
-            self.writer.push(RECORD_BASE + index as u8);
-        } else {
-            self.define_object_shape(
-                ordered.iter().map(|(key, _)| (*key).clone()).collect(),
-                shape_hash,
-            )?;
-        }
+        let keys = ordered.iter().map(|(key, _)| key.as_str());
+        self.record_header(shape_hash(keys.clone()), keys)?;
         for (_, value) in ordered {
             self.value(value)?;
         }
@@ -146,13 +127,23 @@ impl Encoder {
     }
 
     fn object_header(&mut self, keys: &[String]) -> Result<(), RuntimeTransportError> {
-        let shape_hash = shape_hash(keys.iter().map(String::as_str));
-        if let Some(index) = self.find_shape_str(shape_hash, keys.iter().map(String::as_str)) {
-            self.writer.push(RECORD_BASE + index as u8);
-        } else {
-            self.define_object_shape(keys.to_vec(), shape_hash)?;
+        let keys = keys.iter().map(String::as_str);
+        self.record_header(shape_hash(keys.clone()), keys)
+    }
+
+    /// Reuse the record of a known shape, or define the next one.
+    fn record_header<'a>(
+        &mut self,
+        shape_hash: u64,
+        keys: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<(), RuntimeTransportError> {
+        match self.find_shape_str(shape_hash, keys.clone()) {
+            Some(index) => {
+                self.writer.push(RECORD_BASE + index as u8);
+                Ok(())
+            }
+            None => self.define_object_shape(keys.map(str::to_owned).collect(), shape_hash),
         }
-        Ok(())
     }
 
     fn define_object_shape(
@@ -238,7 +229,7 @@ pub(crate) fn encode_transport(value: &Value) -> Result<Vec<u8>, RuntimeTranspor
 }
 
 pub(crate) fn encode_framed(value: &Value) -> Result<Vec<u8>, RuntimeTransportError> {
-    let mut encoder = Encoder::new_framed();
+    let mut encoder = Encoder::new_framed(FRAMED_CAPACITY);
     encoder.value(value)?;
     Ok(encoder.writer.into_bytes())
 }
@@ -261,7 +252,7 @@ pub(crate) fn encode_framed_runtime_frame(value: &Value) -> Result<Vec<u8>, Runt
         .collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
     ordered.push(frame_hash);
-    let mut encoder = Encoder::new_framed();
+    let mut encoder = Encoder::new_framed(FRAMED_CAPACITY);
     encoder.object_entries(&ordered)?;
     Ok(encoder.writer.into_bytes())
 }
@@ -293,7 +284,7 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     let estimated_bytes = 4_096 + entity_input_count.saturating_mul(3_072);
-    let mut stored = Encoder::new_framed_with_capacity(estimated_bytes);
+    let mut stored = Encoder::new_framed(estimated_bytes);
     stored.object_header(&stored_keys)?;
     let mut value_ranges = Vec::with_capacity(ordered.len());
     for (_, value) in &ordered {
@@ -348,13 +339,7 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
     }
     let frame_hash: [u8; 32] = frame_digest.finalize().into();
 
-    let mut frame_hash_text = String::with_capacity(66);
-    frame_hash_text.push_str("0x");
-    for byte in frame_hash {
-        use std::fmt::Write as _;
-        write!(&mut frame_hash_text, "{byte:02x}")
-            .expect("writing a digest into String cannot fail");
-    }
+    let frame_hash_text = format!("0x{}", hex_lower(&frame_hash));
     stored
         .writer
         .write_string_hex_aware(&frame_hash_text)

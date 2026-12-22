@@ -1,22 +1,15 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  truncateSync,
-  writeSync,
-} from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { safeStringify } from '../../../protocol/serialization';
+import {
+  appendDurableFileSync,
+  fsyncFileSync,
+  writeDurableFileSync,
+} from '../../../support/durable-file-sync';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
-import type {
-  RelayDebugEvent,
-  RelayDebugIncident,
-  RelayDebugIncidentState,
+import {
+  compareIncidentRetention,
+  isRelayDebugIncidentState,
+  type RelayDebugIncident,
 } from './store';
 
 const JOURNAL_SCHEMA = 'xln-debug-incident-v1';
@@ -46,7 +39,13 @@ export type RelayIncidentJournal = {
   record(incident: RelayDebugIncident): void;
 };
 
-const states = new Set<RelayDebugIncidentState>(['unread', 'acknowledged', 'resolved']);
+const PERSISTED_TEXT_LIMITS = {
+  fingerprint: 300,
+  source: 80,
+  code: 200,
+  message: 2_000,
+  runtimeId: 200,
+} as const;
 
 const finiteInteger = (value: unknown, label: string): number => {
   const parsed = Number(value);
@@ -56,9 +55,9 @@ const finiteInteger = (value: unknown, label: string): number => {
   return parsed;
 };
 
-const requiredText = (value: unknown, label: string, maxLength: number): string => {
-  if (typeof value !== 'string' || value.length === 0 || value.length > maxLength) {
-    throw new Error(`DEBUG_INCIDENT_JOURNAL_${label}_INVALID`);
+const requiredText = (value: unknown, field: keyof typeof PERSISTED_TEXT_LIMITS): string => {
+  if (typeof value !== 'string' || value.length === 0 || value.length > PERSISTED_TEXT_LIMITS[field]) {
+    throw new Error(`DEBUG_INCIDENT_JOURNAL_${field === 'runtimeId' ? 'RUNTIME_ID' : field.toUpperCase()}_INVALID`);
   }
   return value;
 };
@@ -68,8 +67,8 @@ const validatePersistedIncident = (value: unknown): PersistedIncident => {
     throw new Error('DEBUG_INCIDENT_JOURNAL_INCIDENT_INVALID');
   }
   const input = value as Record<string, unknown>;
-  const state = requiredText(input['state'], 'STATE', 30) as RelayDebugIncidentState;
-  if (!states.has(state)) throw new Error(`DEBUG_INCIDENT_JOURNAL_STATE_INVALID:${state}`);
+  const state = input['state'];
+  if (!isRelayDebugIncidentState(state)) throw new Error('DEBUG_INCIDENT_JOURNAL_STATE_INVALID');
   const firstSeen = finiteInteger(input['firstSeen'], 'FIRST_SEEN');
   const lastSeen = finiteInteger(input['lastSeen'], 'LAST_SEEN');
   const firstEventId = finiteInteger(input['firstEventId'], 'FIRST_EVENT_ID');
@@ -79,14 +78,14 @@ const validatePersistedIncident = (value: unknown): PersistedIncident => {
     throw new Error('DEBUG_INCIDENT_JOURNAL_ORDER_INVALID');
   }
   const runtimeId = typeof input['runtimeId'] === 'string' && input['runtimeId'].length > 0
-    ? requiredText(input['runtimeId'], 'RUNTIME_ID', 200)
+    ? requiredText(input['runtimeId'], 'runtimeId')
     : undefined;
   return {
-    fingerprint: requiredText(input['fingerprint'], 'FINGERPRINT', 300),
+    fingerprint: requiredText(input['fingerprint'], 'fingerprint'),
     state,
-    source: requiredText(input['source'], 'SOURCE', 80),
-    code: requiredText(input['code'], 'CODE', 200),
-    message: requiredText(input['message'], 'MESSAGE', 2_000),
+    source: requiredText(input['source'], 'source'),
+    code: requiredText(input['code'], 'code'),
+    message: requiredText(input['message'], 'message'),
     ...(runtimeId ? { runtimeId } : {}),
     firstSeen,
     lastSeen,
@@ -111,14 +110,6 @@ const validateRecord = (value: unknown): IncidentJournalRecord | IncidentCursorR
   return { schema: JOURNAL_SCHEMA, debugId, incident: validatePersistedIncident(input['incident']) };
 };
 
-const PERSISTED_TEXT_LIMITS = {
-  fingerprint: 300,
-  source: 80,
-  code: 200,
-  message: 2_000,
-  runtimeId: 200,
-} as const;
-
 /**
  * Redaction can lengthen text bounded upstream ("seed=[RED" becomes
  * "seed=[REDACTED]"), and restore rejects an over-limit line, so one crafted
@@ -135,58 +126,20 @@ const withoutSample = (incident: RelayDebugIncident): PersistedIncident => {
   return validatePersistedIncident(redacted);
 };
 
-const restoredSample = (incident: PersistedIncident): RelayDebugEvent => ({
-  id: incident.lastEventId,
-  ts: incident.lastSeen,
-  event: 'restored_incident',
-  runtimeId: incident.runtimeId,
-  status: incident.state,
-  reason: incident.code,
-});
-
 const restoreIncident = (incident: PersistedIncident): RelayDebugIncident => ({
   ...incident,
-  sample: restoredSample(incident),
+  sample: {
+    id: incident.lastEventId,
+    ts: incident.lastSeen,
+    event: 'restored_incident',
+    runtimeId: incident.runtimeId,
+    status: incident.state,
+    reason: incident.code,
+  },
 });
 
-const appendDurable = (path: string, payload: string): void => {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const fd = openSync(path, 'a', 0o600);
-  try {
-    writeSync(fd, payload);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-};
-
-const writeAtomicDurable = (path: string, payload: string): void => {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.tmp-${process.pid}`;
-  const fd = openSync(temporary, 'w', 0o600);
-  try {
-    writeSync(fd, payload);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(temporary, path);
-  const dirFd = openSync(dirname(path), 'r');
-  try {
-    fsyncSync(dirFd);
-  } finally {
-    closeSync(dirFd);
-  }
-};
-
 const selectRetained = (incidents: Iterable<PersistedIncident>): PersistedIncident[] =>
-  Array.from(incidents)
-    .sort((left, right) => {
-      const leftResolved = left.state === 'resolved' ? 0 : 1;
-      const rightResolved = right.state === 'resolved' ? 0 : 1;
-      return rightResolved - leftResolved || right.lastSeen - left.lastSeen;
-    })
-    .slice(0, MAX_RESTORED_INCIDENTS);
+  Array.from(incidents).sort(compareIncidentRetention).slice(0, MAX_RESTORED_INCIDENTS);
 
 const readJournal = (path: string): { debugId: number; incidents: PersistedIncident[] } => {
   if (!existsSync(path)) return { debugId: 0, incidents: [] };
@@ -194,12 +147,7 @@ const readJournal = (path: string): { debugId: number; incidents: PersistedIncid
   const finalNewline = raw.lastIndexOf(0x0a);
   if (finalNewline < raw.length - 1) {
     truncateSync(path, Math.max(0, finalNewline + 1));
-    const fd = openSync(path, 'r+');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    fsyncFileSync(path);
   }
   const latest = new Map<string, PersistedIncident>();
   let debugId = 0;
@@ -239,7 +187,7 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
         incident,
       } satisfies IncidentJournalRecord)}\n`)
       .join('');
-    writeAtomicDurable(path, payload);
+    writeDurableFileSync(path, payload);
   };
   return {
     path,
@@ -254,7 +202,7 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
           nextDebugId + DEBUG_ID_RESERVATION_SIZE - 1,
         );
         debugId = reservedThrough;
-        appendDurable(
+        appendDurableFileSync(
           path,
           `${safeStringify({
             schema: JOURNAL_SCHEMA,
@@ -269,7 +217,7 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
       const persisted = withoutSample(incident);
       debugId = Math.max(debugId, persisted.lastEventId);
       latest.set(persisted.fingerprint, persisted);
-      appendDurable(
+      appendDurableFileSync(
         path,
         `${safeStringify({
           schema: JOURNAL_SCHEMA,

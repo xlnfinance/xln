@@ -18,7 +18,8 @@ use serde_json::Value;
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_engine::{
     CounterpartyDispute, DisputeProofBody, DisputeTransformerClause, PreparedDebtForgiveness,
-    PreparedSettlementDiff, PreparedSettlementExecution, Side, TokenId,
+    PreparedPostProof, PreparedSettlementDiff, PreparedSettlementExecution,
+    SettlementExecutionError, Side, TokenId,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -141,10 +142,14 @@ fn state_for(case: &Value) -> EntityStateSlice {
     state
 }
 
-fn settlement_execution(value: &Value) -> Result<PreparedSettlementExecution, String> {
+fn settlement_execution(
+    view: &Value,
+) -> Result<PreparedSettlementExecution, SettlementExecutionError> {
+    let value = &view["settlementExecution"];
     if value.is_null() {
         return Err("fixture case has no executable settlement".into());
     }
+    let proof = &view["settlementWorkspace"]["postSettlementDisputeProof"];
     Ok(PreparedSettlementExecution {
         revision: value["revision"].as_u64().expect("revision"),
         workspace_hash: text(&value["workspaceHash"]),
@@ -175,6 +180,12 @@ fn settlement_execution(value: &Value) -> Result<PreparedSettlementExecution, St
             })
             .collect(),
         counterparty_hanko: bytes(&value["counterpartyHanko"]),
+        settlement_hash: word(&view["settlementWorkspace"]["settlementHash"]),
+        post_proof: PreparedPostProof {
+            dispute_hash: word(&proof["disputeHash"]),
+            left_hanko: bytes(&proof["leftHanko"]),
+            right_hanko: bytes(&proof["rightHanko"]),
+        },
     })
 }
 
@@ -236,7 +247,7 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
             .expect("settlementTransitionPending"),
         settlement_auto_approvable: None,
         queued_debits: BTreeMap::new(),
-        settlement_execution: settlement_execution(&view["settlementExecution"]),
+        settlement_execution: settlement_execution(view),
         auto_rebalance: Vec::new(),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
@@ -295,7 +306,6 @@ fn transaction(case: &Value) -> LocalEntityFinancialTx {
             description: data.get("description").map(text),
             cross_jurisdiction_route_id: None,
             starter_initial_arguments: None,
-            starter_counter_arguments: None,
         }),
         other => panic!("unsupported settlement fixture case {other}"),
     }
@@ -455,25 +465,29 @@ fn actual_native_withdrawal_continuation_waits_for_ack_then_derives_exact_order(
     let peer = text(&recorded["continuation"][0]);
     let continuation = canonical(&recorded["continuation"][1]);
     let state = EntityStateSlice::empty(text(&recorded["entityId"]), 1791408516239);
+    let mut recovering = state.clone();
+    recovering.j_batch_state = Some(crate::JBatchState {
+        recovery_batches: vec![crate::JBatch::default()],
+        ..Default::default()
+    });
     let mut view = account_view(case(&fixture(), "settle_execute"));
     view.settlement_workspace = Some(canonical(&recorded["workspace"]));
     view.settlement_transition_pending = false;
     let mut views = BTreeMap::from([(peer.clone(), view)]);
+    let txs = continuation_txs(&peer, &continuation, "local-validator").expect("steps");
     let choose = |views: &BTreeMap<String, LocalAccountFinancialView>, queued| {
-        select_continuation(
-            &state,
-            &peer,
-            &continuation,
-            views,
-            queued,
-            "local-validator",
-        )
+        select_continuation(&state, &peer, &continuation, views, queued, &txs)
     };
-    let ContinuationDisposition::Execute(txs) =
-        choose(&views, false).expect("ready signed withdrawal")
-    else {
-        panic!("execute")
-    };
+    assert!(matches!(
+        choose(&views, false).expect("ready signed withdrawal"),
+        ContinuationDisposition::Execute
+    ));
+    // A recovered batch leaves first and may spend the same reserve.
+    assert!(matches!(
+        select_continuation(&recovering, &peer, &continuation, &views, false, &txs)
+            .expect("recovered batch"),
+        ContinuationDisposition::Wait
+    ));
     assert_eq!(txs.len(), 3);
     assert!(
         matches!(&txs[0].tx, crate::LocalEntityTx::Financial(LocalEntityFinancialTx::SettleExecute(tx)) if tx.disable_c2r_shortcut && tx.counterparty_entity_id == peer)

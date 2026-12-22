@@ -5,7 +5,6 @@ import type {
 } from '../../../../../entity/profile';
 import { getJurisdictionStackId } from '../../../../../jurisdiction/machine/jurisdiction-stack';
 import { toEntityId, type EntityId } from '../../../../../protocol/identity';
-import { compareStableText } from '../../../../../protocol/serialization';
 import {
   toUnixMs,
   toUsdMarketCapTicks,
@@ -79,7 +78,7 @@ const toMarketCapTicks = (control: UsdPriceTicks, dividend: UsdPriceTicks): UsdM
 const pairId = (left: number, right: number): string =>
   left < right ? `${left}/${right}` : `${right}/${left}`;
 
-const numberedEntity = (profile: Profile): Readonly<{ entityId: EntityId; entityNumber: bigint }> | null => {
+export const numberedEntity = (profile: Profile): Readonly<{ entityId: EntityId; entityNumber: bigint }> | null => {
   let entityNumber: bigint;
   try {
     entityNumber = BigInt(profile.entityId);
@@ -267,12 +266,5 @@ export const buildEntityMarketCapEntries = (input: Readonly<{
       marketCapUsdTicks,
       lastTradeObservedAt,
     };
-  }).sort((left, right) => {
-    const leftCap = left.marketCapUsdTicks === null ? null : BigInt(left.marketCapUsdTicks);
-    const rightCap = right.marketCapUsdTicks === null ? null : BigInt(right.marketCapUsdTicks);
-    if (left.status === 'fresh' && right.status !== 'fresh') return -1;
-    if (right.status === 'fresh' && left.status !== 'fresh') return 1;
-    if (leftCap !== null && rightCap !== null && leftCap !== rightCap) return leftCap > rightCap ? -1 : 1;
-    return compareStableText(left.name, right.name) || compareStableText(left.entityNumber, right.entityNumber);
   });
 };

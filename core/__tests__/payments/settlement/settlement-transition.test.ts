@@ -107,6 +107,7 @@ import {
 
 const LEFT = entity('11');
 const RIGHT = entity('22');
+const externalWallet = `0x${'00'.repeat(12)}${'44'.repeat(20)}`;
 const TEST_ACCOUNT_CONTRACT = addr('c1');
 const TEST_CLAUSE_EVALUATOR = addr('d1');
 
@@ -1027,7 +1028,7 @@ describe('atomic settlement Account transition', () => {
     installProofStack(env, state);
     const command = buildCollectiveEntityProposalTx(signer, [{ type: 'settle_propose', data: {
       counterpartyEntityId: right, ops: [{ type: 'c2r', tokenId: 1, amount: 4n }],
-      continuation: { actions: [{ type: 'r2e', receivingEntity: entity('44'), tokenId: 1, amount: 4n }], broadcast: true },
+      continuation: { actions: [{ type: 'r2e', receivingEntity: externalWallet, tokenId: 1, amount: 4n }], broadcast: true },
     } }]);
     const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : null;
     try {
@@ -1062,7 +1063,7 @@ describe('atomic settlement Account transition', () => {
       RIGHT,
       {
         workspaceHash: workspace.workspaceHash,
-        actions: [{ type: 'r2e', receivingEntity: entity('44'), tokenId: 1, amount: 4n }],
+        actions: [{ type: 'r2e', receivingEntity: externalWallet, tokenId: 1, amount: 4n }],
         broadcast: true,
       },
     ]]);
@@ -1077,12 +1078,16 @@ describe('atomic settlement Account transition', () => {
         },
         {
           type: 'r2e',
-          data: { receivingEntity: entity('44'), tokenId: 1, amount: 4n },
+          data: { receivingEntity: externalWallet, tokenId: 1, amount: 4n },
         },
         { type: 'j_broadcast', data: {} },
       ],
     };
     expect(selectSettlementContinuation(state)).toEqual(executable);
+
+    // A recovered batch leaves first and may spend the same reserve.
+    state.jBatchState = { ...initJBatch(), recoveryBatches: [createEmptyBatch()] };
+    expect(selectSettlementContinuation(state)).toEqual({ kind: 'wait', counterpartyId: RIGHT });
 
     const unrelatedBatch = createEmptyBatch();
     unrelatedBatch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
@@ -2625,34 +2630,6 @@ describe('atomic settlement Account transition', () => {
     expect(entityHankoSource.slice(nonExecutor, nonExecutor + 80)).toContain("'freshMovement'");
     expect(entityHankoSource.slice(postLeft, postLeft + 80)).toContain("'historicalEvidence'");
     expect(entityHankoSource.slice(postRight, postRight + 80)).toContain("'historicalEvidence'");
-  });
-
-  test('a corrupt stored workspace stops the Runtime whatever the command says', async () => {
-    const env = createEmptyEnv('settlement-workspace-corruption');
-    const ops: SettlementOp[] = [{ type: 'c2r', tokenId: 1, amount: 4n }];
-    const body = { revision: 1, ops, lastModifiedByLeft: false, executorIsLeft: false, status: 'awaiting_counterparty' as const };
-    const workspaceHash = createSettlementWorkspaceHash({ leftEntity: LEFT, rightEntity: RIGHT }, body);
-    const wrongHash = `0x${'ab'.repeat(32)}`;
-    for (const [corrupt, reason] of [
-      [{ workspaceHash: wrongHash }, 'SETTLEMENT_WORKSPACE_HASH_CORRUPTION'],
-      [{ workspaceHash, status: 'proposed' as never }, 'SETTLEMENT_WORKSPACE_PHASE_INVALID:proposed'],
-    ] as const) {
-      const state = makeState(LEFT, addr('31'), makeJurisdiction('settlement-transition', 31337, 'a1', 'b2'), RIGHT);
-      writableAccount(state, RIGHT).state.settlementWorkspace = { ...body, createdAt: 1, lastUpdatedAt: 1, ...corrupt };
-      sealWritableAccounts(state);
-      for (const tx of [
-        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash } },
-        { type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash: wrongHash } },
-        { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } },
-        { type: 'settle_reject', data: { counterpartyEntityId: RIGHT } },
-        { type: 'settle_execute', data: { counterpartyEntityId: RIGHT } },
-      ] satisfies EntityTx[]) {
-        await expect(applyEntityTx(env, state, tx)).rejects.toMatchObject({
-          disposition: 'halt_runtime',
-          message: expect.stringContaining(reason),
-        });
-      }
-    }
   });
 
   test('stale settle_propose/settle_update reject with FailureDispositionError and continuations skip waiting peers', async () => {

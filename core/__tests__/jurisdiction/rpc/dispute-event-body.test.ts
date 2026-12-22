@@ -269,7 +269,7 @@ test('observed dispute survives watcher checkpoint/restore and finalizes without
   } })), 'TEST_CURSOR_WAL');
   if (walTx.type !== 'advanceJWatcherCursor') throw new Error('TEST_CURSOR_TYPE');
   applyWatcherJurisdictionCursor(input.env, walTx.data);
-  const { validateJReplicas } = await import('../../../node/storage/wal/runtime-machine-schema/j');
+  const { validateJReplicas } = await import('../../../runtime/decode/j-schema');
   const snapshot = structuredClone(buildCanonicalJReplicaSnapshot(input.watcherReplica));
   const restored = validateJReplicas([[snapshot.name, snapshot]], 'TEST_CHECKPOINT')[0]![1];
   const final = [...finalized]; final[1] = input.replica.entityId; final[5] = '0x';

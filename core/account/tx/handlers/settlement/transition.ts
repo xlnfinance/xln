@@ -25,7 +25,6 @@ import {
   settlementHankoNonceRejection,
 } from '../../apply-result';
 import {
-  assertSettlementWorkspacePhase,
   isUnsignedSettlementWorkspace,
   type UnsignedSettlementWorkspace,
 } from './workspace-views';
@@ -277,7 +276,6 @@ const assertCurrentWorkspace = (
   assertVersion(revision);
   const workspace = account.state.settlementWorkspace;
   if (!workspace) throw new Error('SETTLEMENT_WORKSPACE_MISSING');
-  assertSettlementWorkspacePhase(workspace, 'SETTLEMENT_WORKSPACE');
   const currentHash = assertCanonicalSettlementWorkspace(account.state, workspace);
   const requestedHash = assertWorkspaceHash(suppliedHash, 'SETTLEMENT_WORKSPACE_TARGET_HASH_INVALID');
   if (workspace.revision !== revision) {
@@ -353,6 +351,13 @@ export const nonexecutorMayRelease = (workspace: SettlementWorkspace, sourceIsLe
   Boolean(workspace.executorIsLeft
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko);
+
+/** This side has handed over every Hanko that the workspace takes from it in its current phase. */
+export const settlementSideHasSigned = (workspace: SettlementWorkspace, sideIsLeft: boolean): boolean => {
+  const proof = workspace.postSettlementDisputeProof;
+  return Boolean(sideIsLeft ? proof?.leftHanko : proof?.rightHanko)
+    && (!nonexecutorMayRelease(workspace, sideIsLeft) || Boolean(sideIsLeft ? workspace.leftHanko : workspace.rightHanko));
+};
 
 const prepareSettlementHanko = (
   draft: AccountReplica,

@@ -4,6 +4,7 @@ import {
 } from '../../protocol/boundary/validation-primitives';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { isTokenId } from '../../protocol/units';
+import { isExternalRecipient } from '../../jurisdiction/machine/batch';
 import { PersistentEntityAccountMap } from '../state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 
@@ -33,8 +34,11 @@ const continuationActionIssue = (value: unknown, executor?: string): string | nu
   if (typeof amount !== 'bigint' || amount <= 0n || amount > UINT256_MAX) return 'AMOUNT_INVALID';
   const isEntityId = (id: unknown): boolean => typeof id === 'string' && ENTITY_ID_PATTERN.test(id);
   const [recipient, optional] = recipients;
-  // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
-  if (!isEntityId(action[recipient]) || (type === 'r2r' && action[recipient] === ZERO_ENTITY_ID)) return 'ENTITY_INVALID';
+  const recipientId = action[recipient];
+  if (typeof recipientId !== 'string' || !ENTITY_ID_PATTERN.test(recipientId)) return 'ENTITY_INVALID';
+  // The Depository refuses an R2R to Entity 0 and an R2E past an address, so a signed continuation must not hold them.
+  if (type === 'r2r' && recipientId === ZERO_ENTITY_ID) return 'ENTITY_INVALID';
+  if (type === 'r2e' && !isExternalRecipient(recipientId)) return 'ENTITY_INVALID';
   if (optional && action[optional] !== undefined && !isEntityId(action[optional])) return 'ENTITY_INVALID';
   if (optional && (action[optional] ?? executor) === action[recipient]) return 'ENTITY_INVALID';
   return null;

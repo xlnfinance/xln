@@ -21,6 +21,16 @@ pub(crate) struct OutboundWork {
     pub done: SyncSender<OutboundCompletion>,
 }
 
+impl OutboundWork {
+    /// Give the envelope back to its publisher. A publisher that is gone needs no answer.
+    pub(super) fn complete(self, result: Result<(), RuntimeTransportError>) {
+        let _ = self.done.send(OutboundCompletion {
+            envelope: self.envelope,
+            result,
+        });
+    }
+}
+
 pub(crate) struct OutboundCompletion {
     pub envelope: Arc<OutboundEnvelope>,
     pub result: Result<(), RuntimeTransportError>,
@@ -87,12 +97,9 @@ impl Drop for SessionReplies {
         // item after the remaining queue is drained.
         drop(self.guard.take());
         while let Ok(work) = self.receiver.try_recv() {
-            let _ = work.done.send(OutboundCompletion {
-                envelope: work.envelope,
-                result: Err(RuntimeTransportError::Inbound(
-                    "session-closed-before-write".into(),
-                )),
-            });
+            work.complete(Err(RuntimeTransportError::Inbound(
+                "session-closed-before-write".into(),
+            )));
         }
     }
 }

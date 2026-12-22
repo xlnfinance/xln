@@ -303,7 +303,6 @@ type EntityTxPayload =
         /** Exact committed route authorizing a target user to force its source-side dispute. */
         crossJurisdictionRouteId?: string;
         starterInitialArguments?: string;
-        starterCounterArguments?: string;
         description?: string;
       };
     }

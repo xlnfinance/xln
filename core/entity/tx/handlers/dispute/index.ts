@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 /**
  * Stable dispute façade.
@@ -299,6 +299,10 @@ export const handlePrepareDispute = async (
     );
     return { newState, outputs };
   }
+  const minCooldownMs = entityTx.data.minCooldownMs ?? 0;
+  if (!Number.isSafeInteger(Number(newState.timestamp ?? 0) + minCooldownMs)) {
+    throw rejectFailure('PREPARE_DISPUTE_COOLDOWN_INVALID');
+  }
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const recoveryPlan = planCrossJurisdictionTargetRecovery(
@@ -321,7 +325,7 @@ export const handlePrepareDispute = async (
     counterpartyEntityId,
     account,
     description,
-    entityTx.data.minCooldownMs ?? 0,
+    minCooldownMs,
     removal.remoteOrderIds,
     buildDisputeStartIntent(entityTx, recovery, recoveryPlan?.representativeRouteId),
     recovery,

@@ -63,13 +63,6 @@ pub fn boolean(value: &AbiValue, field: &'static str) -> Result<bool, ProcessErr
     }
 }
 
-pub fn bytes<'a>(value: &'a AbiValue, field: &'static str) -> Result<&'a [u8], ProcessError> {
-    match value {
-        AbiValue::Bytes(bytes) => Ok(bytes),
-        _ => Err(ProcessError::Expected(field)),
-    }
-}
-
 pub fn text(value: &AbiValue) -> Result<&str, ProcessError> {
     match value {
         AbiValue::Text(value) => Ok(value),
@@ -112,16 +105,6 @@ pub fn fixed_bytes<const N: usize>(
     }
 }
 
-pub fn optional_fixed_bytes<const N: usize>(
-    value: &AbiValue,
-    field: &'static str,
-) -> Result<Option<[u8; N]>, ProcessError> {
-    match value {
-        AbiValue::Nil => Ok(None),
-        _ => Ok(Some(fixed_bytes(value, field)?)),
-    }
-}
-
 pub fn entity(value: &AbiValue, field: &'static str) -> Result<EntityId, ProcessError> {
     Ok(EntityId::parse(&hex_fixed(value, field, 32)?)?)
 }
@@ -137,13 +120,7 @@ pub fn hex_fixed(
     if bytes.len() != length {
         return Err(ProcessError::Expected(field));
     }
-    let mut output = String::with_capacity(length * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(output, "{byte:02x}").map_err(|_| ProcessError::Expected(field))?;
-    }
-    Ok(output)
+    Ok(xln_rscore_protocol::hex_util::encode_hex_prefixed(bytes))
 }
 
 pub fn exact<'a>(
@@ -159,4 +136,22 @@ pub fn exact<'a>(
         });
     }
     Ok(fields)
+}
+
+pub fn optional_bytes(
+    value: &AbiValue,
+    field: &'static str,
+) -> Result<Option<Vec<u8>>, ProcessError> {
+    match value {
+        AbiValue::Nil => Ok(None),
+        AbiValue::Bytes(value) => Ok(Some(value.clone())),
+        _ => Err(ProcessError::Expected(field)),
+    }
+}
+
+pub fn strict_boolean(value: &AbiValue, field: &'static str) -> Result<bool, ProcessError> {
+    match value {
+        AbiValue::Bool(value) => Ok(*value),
+        _ => Err(ProcessError::Expected(field)),
+    }
 }

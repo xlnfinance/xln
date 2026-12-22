@@ -1,5 +1,4 @@
 import { normalizeEntityRef } from '../../../support/boundary-guards';
-import { assertTypeScriptStorageFrame } from '../read/integrity/native-authority';
 import {
   buildRuntimeActivityEvents,
   dedupeRuntimeActivityEvents,
@@ -38,7 +37,6 @@ export const buildRecoveryJournalFromStorageFrame = (
   payloads: RuntimeFramePayloads,
   logs: FrameLogEntry[] = [],
 ): PersistedFrameJournal => {
-  assertTypeScriptStorageFrame(frame);
   return {
     height: frame.height,
     timestamp: frame.timestamp,
@@ -384,9 +382,9 @@ const readAccountSwapHistoryPage = async (
 
 const readPersistedFrameJournals = async (
   deps: PersistenceQueryDeps,
-  readOne: (env: RuntimeReplica, height: number, options?: { includeRuntimeMachine?: boolean }) => Promise<PersistedFrameJournal | null>,
+  readOne: (env: RuntimeReplica, height: number, options?: { includeRuntimeMachine?: false }) => Promise<PersistedFrameJournal | null>,
   env: RuntimeReplica,
-  opts?: { fromHeight?: number; toHeight?: number; limit?: number; includeRuntimeMachine?: boolean },
+  opts?: { fromHeight?: number; toHeight?: number; limit?: number; includeRuntimeMachine?: false },
 ): Promise<PersistedFrameJournal[]> => {
   const latest = await deps.resolvePersistedLatestHeight(env);
   if (latest <= 0) return [];
@@ -395,7 +393,7 @@ const readPersistedFrameJournals = async (
   const end = Math.min(to, from + Math.max(1, Math.min(10_000, Math.floor(opts?.limit ?? 200))) - 1);
   const frames: PersistedFrameJournal[] = [];
   for (let height = from; height <= end; height += 1) {
-    const frame = await readOne(env, height, { includeRuntimeMachine: opts?.includeRuntimeMachine !== false });
+    const frame = await readOne(env, height, opts);
     if (frame) frames.push(frame);
   }
   return frames;
@@ -424,7 +422,7 @@ export const createPersistenceHistoryQueries = (deps: PersistenceQueryDeps) => {
   const readPersistedFrameJournal = async (
     env: RuntimeReplica,
     height: number,
-    options?: { includeRuntimeMachine?: boolean },
+    options?: { includeRuntimeMachine?: false },
   ): Promise<PersistedFrameJournal | null> => {
     const frame = await deps.readPersistedStorageFrameRecord(env, height);
     if (!frame) return null;
@@ -555,7 +553,7 @@ export const createPersistenceHistoryQueries = (deps: PersistenceQueryDeps) => {
     ) => readAccountSwapHistoryPage(deps, env, entityId, counterpartyId, options),
     readPersistedFrameJournals: (
       env: RuntimeReplica,
-      opts?: { fromHeight?: number; toHeight?: number; limit?: number; includeRuntimeMachine?: boolean },
+      opts?: { fromHeight?: number; toHeight?: number; limit?: number; includeRuntimeMachine?: false },
     ) => readPersistedFrameJournals(deps, readPersistedFrameJournal, env, opts),
     readPersistedRuntimeActivityPage,
   };

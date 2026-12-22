@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 mod rebuild;
 
@@ -403,42 +404,31 @@ fn validate_replica_graph(
     let manifest_row = required_row(replica_id, rows, manifest_path)?;
     let manifest = decode_manifest(replica_id, &manifest_row.value)?;
     let mut consumed = BTreeSet::from([manifest_path]);
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.profile_pages,
-        EntityContextPayloadKind::GossipProfileDigests,
-        EntityContextPayloadKind::GossipProfile,
-        "gossipProfile",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.peer_assertion_pages,
-        EntityContextPayloadKind::PeerAssertionDigests,
-        EntityContextPayloadKind::PeerAssertions,
-        "peerAssertions",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.htlc_entry_pages,
-        EntityContextPayloadKind::HtlcEntryDigests,
-        EntityContextPayloadKind::HtlcEntry,
-        "htlcEntry",
-    )?;
-    validate_paged_rows(
-        replica_id,
-        rows,
-        &mut consumed,
-        &manifest.htlc_originated_pages,
-        EntityContextPayloadKind::HtlcOriginatedDigests,
-        EntityContextPayloadKind::HtlcOriginated,
-        "htlcOriginated",
-    )?;
+    use EntityContextPayloadKind as Kind;
+    for (pages, page_kind, leaf_kind) in [
+        (
+            &manifest.profile_pages,
+            Kind::GossipProfileDigests,
+            Kind::GossipProfile,
+        ),
+        (
+            &manifest.peer_assertion_pages,
+            Kind::PeerAssertionDigests,
+            Kind::PeerAssertions,
+        ),
+        (
+            &manifest.htlc_entry_pages,
+            Kind::HtlcEntryDigests,
+            Kind::HtlcEntry,
+        ),
+        (
+            &manifest.htlc_originated_pages,
+            Kind::HtlcOriginatedDigests,
+            Kind::HtlcOriginated,
+        ),
+    ] {
+        validate_paged_rows(replica_id, rows, &mut consumed, pages, page_kind, leaf_kind)?;
+    }
     if let Some(path) = rows.keys().find(|path| !consumed.contains(path)) {
         return Err(EntityContextPayloadError::Orphan {
             replica: replica_id.to_owned(),
@@ -449,7 +439,6 @@ fn validate_replica_graph(
     Ok(manifest_row.digest)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_paged_rows(
     replica_id: &str,
     rows: &BTreeMap<RowPath, ValidatedRow>,
@@ -457,7 +446,6 @@ fn validate_paged_rows(
     page_digests: &[EntityContextPayloadDigest],
     page_kind: EntityContextPayloadKind,
     leaf_kind: EntityContextPayloadKind,
-    child_kind: &'static str,
 ) -> Result<(), EntityContextPayloadError> {
     let mut leaf_index = 0_u32;
     for (page_index, expected_page_digest) in page_digests.iter().enumerate() {
@@ -470,7 +458,7 @@ fn validate_paged_rows(
         let page = required_row(replica_id, rows, page_path)?;
         require_digest(replica_id, page_path, &page.digest, expected_page_digest)?;
         consumed.insert(page_path);
-        let child_digests = decode_digest_page(&page.value, child_kind)?;
+        let child_digests = decode_digest_page(&page.value, leaf_kind.label())?;
         let is_last = usize::try_from(page_index)
             .ok()
             .is_some_and(|value| value + 1 == page_digests.len());
@@ -577,7 +565,6 @@ fn validate_header(
         "manifest.header.proposerReplicaId",
         None,
     )?;
-    validate_replica_id(proposer_replica)?;
     let entity_id = require_text(object, "entityId", "manifest.header.entityId", None)?;
     validate_fixed_hex(entity_id, 32, "manifest.header.entityId")?;
     let proposer_signer = require_text(
@@ -586,16 +573,14 @@ fn validate_header(
         "manifest.header.proposerSignerId",
         None,
     )?;
+    validate_fixed_hex(proposer_signer, 20, "manifest.header.proposerSignerId")?;
     if proposer_replica != format!("{entity_id}:{proposer_signer}") {
         return Err(EntityContextPayloadError::Value(
             "manifest.header.proposerReplicaId",
         ));
     }
-    let applied_entity = applied_replica_id
-        .split(':')
-        .next()
-        .ok_or(EntityContextPayloadError::Value("manifest.header.entityId"))?;
-    if applied_entity != entity_id {
+    let applied = parse_applied_replica_id(applied_replica_id)?;
+    if encode_hex_prefixed(&applied.entity_id) != entity_id {
         return Err(EntityContextPayloadError::Value(
             "manifest.header.appliedEntityId",
         ));
@@ -611,7 +596,7 @@ fn validate_header(
     }
     required(object, "height", "manifest.header.height")?
         .as_u64()
-        .filter(|height| (1..=MAX_SAFE_INTEGER).contains(height))
+        .filter(|height| *height == applied.entity_height)
         .ok_or(EntityContextPayloadError::Value("manifest.header.height"))?;
     Ok(())
 }
@@ -644,15 +629,15 @@ fn validate_leaf(
     value: &Value,
     kind: EntityContextPayloadKind,
 ) -> Result<(), EntityContextPayloadError> {
-    let (payload_field, label) = match kind {
-        EntityContextPayloadKind::GossipProfile => ("profile", "gossipProfile"),
-        EntityContextPayloadKind::HtlcEntry => ("entry", "htlcEntry"),
-        EntityContextPayloadKind::HtlcOriginated => ("originated", "htlcOriginated"),
-        EntityContextPayloadKind::PeerAssertions => ("assertions", "peerAssertions"),
+    let payload_field = match kind {
+        EntityContextPayloadKind::GossipProfile => "profile",
+        EntityContextPayloadKind::HtlcEntry => "entry",
+        EntityContextPayloadKind::HtlcOriginated => "originated",
+        EntityContextPayloadKind::PeerAssertions => "assertions",
         _ => return Err(EntityContextPayloadError::Value("leaf.kind")),
     };
     let object = exact_object(value, &["kind", "version", payload_field], "leaf")?;
-    require_text(object, "kind", "leaf.kind", Some(label))?;
+    require_text(object, "kind", "leaf.kind", Some(kind.label()))?;
     require_version(object, "leaf.version", 2)?;
     let payload = required(object, payload_field, "leaf.payload")?;
     if kind == EntityContextPayloadKind::PeerAssertions {
@@ -742,24 +727,44 @@ fn parse_digest(
         .ok_or(EntityContextPayloadError::Value(path))
 }
 
+/// Several certified Entity frames of one replica may commit in one Runtime
+/// frame, so every stored context names the exact Entity height it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppliedReplica<'a> {
+    pub(crate) entity_id: [u8; 32],
+    pub(crate) signer_id: &'a str,
+    pub(crate) entity_height: u64,
+}
+
+/// `entity:signer:height`, lowercase and without a second spelling. The one
+/// parser is shared by writing, WAL replay and direct checkpoint restore.
+pub(crate) fn parse_applied_replica_id(
+    replica_id: &str,
+) -> Result<AppliedReplica<'_>, EntityContextPayloadError> {
+    let refused = || EntityContextPayloadError::Replica(replica_id.to_owned());
+    let [entity_id, signer_id, height] = replica_id
+        .split(':')
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| refused())?;
+    if !valid_fixed_hex(signer_id, 20) {
+        return Err(refused());
+    }
+    let entity_height = height
+        .parse::<u64>()
+        .ok()
+        .filter(|value| (1..=MAX_SAFE_INTEGER).contains(value) && value.to_string() == height)
+        .ok_or_else(refused)?;
+    Ok(AppliedReplica {
+        entity_id: xln_rscore_protocol::hex_util::decode_canonical_hex_array(entity_id)
+            .ok_or_else(refused)?,
+        signer_id,
+        entity_height,
+    })
+}
+
 fn validate_replica_id(replica_id: &str) -> Result<(), EntityContextPayloadError> {
-    if replica_id != replica_id.to_lowercase() {
-        return Err(EntityContextPayloadError::Replica(replica_id.to_owned()));
-    }
-    let parts = replica_id.split(':').collect::<Vec<_>>();
-    if !(parts.len() == 2 || parts.len() == 3)
-        || !valid_fixed_hex(parts[0], 32)
-        || !valid_fixed_hex(parts[1], 20)
-        || parts.get(2).is_some_and(|cohort| {
-            let bytes = cohort.as_bytes();
-            bytes.is_empty()
-                || !matches!(bytes.first(), Some(b'1'..=b'9'))
-                || !bytes.iter().all(u8::is_ascii_digit)
-        })
-    {
-        return Err(EntityContextPayloadError::Replica(replica_id.to_owned()));
-    }
-    Ok(())
+    parse_applied_replica_id(replica_id).map(|_| ())
 }
 
 fn validate_fixed_hex(
@@ -857,11 +862,9 @@ pub(crate) fn parse_entity_context_payload_key(
     Ok((height, replica_id, kind, index))
 }
 
-pub(super) fn frame_entity_context_refs(
-    frame_bytes: &[u8],
+pub(super) fn decoded_frame_entity_context_refs(
+    frame: &Value,
 ) -> Result<Vec<(String, EntityContextPayloadDigest)>, EntityContextPayloadError> {
-    let frame = crate::decode_storage_payload(frame_bytes)
-        .map_err(|error| EntityContextPayloadError::RowCodec(error.to_string()))?;
     let object = frame
         .as_object()
         .ok_or(EntityContextPayloadError::FrameRefs)?;

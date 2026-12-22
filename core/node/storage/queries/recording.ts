@@ -2,10 +2,7 @@ import {
   buildRuntimeRecoveryBundle,
   buildRuntimeRecoveryCheckpointBundle,
 } from '../recovery/bundle';
-import {
-  buildRuntimeRecording,
-  validateRuntimeRecording,
-} from '../recovery/bundle/recording';
+import { buildRuntimeRecording } from '../recovery/bundle/recording';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../wal/snapshot';
 import { computeCanonicalStateHashFromEnv } from '../canonical-hash';
 import type { PersistedFrameJournal } from '../types';
@@ -22,14 +19,6 @@ import type { createPersistenceHistoryQueries } from './history';
 
 type EntityQueries = ReturnType<typeof createPersistenceEntityQueries>;
 type HistoryQueries = ReturnType<typeof createPersistenceHistoryQueries>;
-
-export type DetachedRuntimeRecordingAdapter = {
-  readonly runtimeId: string;
-  readonly baseHeight: number;
-  readonly targetHeight: number;
-  readAtHeight(height: number): Promise<RuntimeReplica>;
-  close(): Promise<void>;
-};
 
 const MAX_RUNTIME_RECORDING_JOURNAL_FRAMES = 10_000;
 
@@ -194,44 +183,8 @@ export const createPersistenceRecordingQueries = (
     return buildRuntimeRecording([snapshotBundle, tailBundle], createdAt);
   };
 
-  const openDetachedRuntimeRecording = (
-    recording: RuntimeRecording,
-    runtimeSeed: string,
-  ): DetachedRuntimeRecordingAdapter => {
-    const validated = validateRuntimeRecording(recording);
-    let closed = false;
-    let activeProjection: RuntimeReplica | null = null;
-    return {
-      runtimeId: validated.runtimeId,
-      baseHeight: validated.baseHeight,
-      targetHeight: validated.targetHeight,
-      async readAtHeight(height: number): Promise<RuntimeReplica> {
-        if (closed) throw new Error('RUNTIME_RECORDING_ADAPTER_CLOSED');
-        if (!Number.isSafeInteger(height) || height < validated.baseHeight || height > validated.targetHeight) {
-          throw new Error(
-            `RUNTIME_RECORDING_HEIGHT_UNAVAILABLE:height=${height}:` +
-            `range=${validated.baseHeight}-${validated.targetHeight}`,
-          );
-        }
-        activeProjection = await deps.restoreEnvFromRecoveryBundles(validated.bundles, {
-          runtimeSeed,
-          runtimeId: validated.runtimeId,
-          targetHeight: height,
-          readOnly: true,
-        });
-        return activeProjection;
-      },
-      async close(): Promise<void> {
-        if (closed) return;
-        closed = true;
-        activeProjection = null;
-      },
-    };
-  };
-
   return {
     readPersistedCheckpointSnapshot,
     buildPersistedRuntimeRecording,
-    openDetachedRuntimeRecording,
   };
 };

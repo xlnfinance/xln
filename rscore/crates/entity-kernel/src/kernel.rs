@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use num_bigint::BigInt;
 use xln_rscore_engine::{AccountOutput, AccountTx, HtlcResolveOutcome, SwapOfferSnapshot, TokenId};
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::commitment::compute_commitments;
 use crate::j_batch::broadcast::{self, Request};
@@ -939,6 +940,16 @@ impl<'a> FrameAccountViews<'a> {
         self.staged = staged.len();
     }
 
+    /// The next transactions of the command read the Account that this one opened.
+    fn open(&mut self, seed: &xln_rscore_batch::AccountSeed) -> Result<(), EntityKernelError> {
+        let view = LocalAccountFinancialView::of_opened(seed)
+            .map_err(|error| EntityKernelError::output(error.to_string()))?;
+        self.accounts
+            .to_mut()
+            .insert(encode_hex_prefixed(seed.account_id.as_bytes()), view);
+        Ok(())
+    }
+
     fn known(&mut self, account: &str) -> Option<&mut LocalAccountFinancialView> {
         self.accounts
             .contains_key(account)
@@ -1127,6 +1138,9 @@ pub(crate) fn apply_entity_transitions(
                 .map_err(|error| {
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())
                 })?;
+                for seed in &applied.account_creates {
+                    views.open(seed)?;
+                }
                 account_creates.extend(applied.account_creates);
                 local_account_txs.extend(applied.account_txs);
                 local_outputs.extend(applied.outputs);

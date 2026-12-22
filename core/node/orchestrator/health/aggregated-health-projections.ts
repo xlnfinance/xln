@@ -1,4 +1,4 @@
-import { normalizeRuntimeKey } from '../../network/relay/store';
+import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
 import { deriveHubRuntimeHealth } from './health-model';
 import type {
@@ -20,12 +20,12 @@ export const collectManagedRelayClients = (
 } => {
   const managedRuntimeIds = new Set<string>();
   for (const child of hubChildren) {
-    const runtimeId = normalizeRuntimeKey(
+    const runtimeId = normalizeRuntimeId(
       String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || ''),
     );
     if (runtimeId) managedRuntimeIds.add(runtimeId);
   }
-  const marketMakerRuntimeId = normalizeRuntimeKey(
+  const marketMakerRuntimeId = normalizeRuntimeId(
     String(
       marketMakerChild.lastInfo?.runtimeId ||
         marketMakerHealth?.runtimeId ||
@@ -54,7 +54,7 @@ export const buildAggregatedHubHealth = (
     const runtimeId = String(
       child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '',
     );
-    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     const relayOnline = normalizedRuntimeId
       ? relayClientIds.has(normalizedRuntimeId)
       : false;

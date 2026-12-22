@@ -4,6 +4,7 @@ import type { JBatchState } from '../../jurisdiction/machine/batch';
 import type { AccountReplica } from '../../types/account';
 import type { ConsensusConfig, EntityReplica, EntityState, EntitySwapPair, Proposal } from '../../entity/types';
 import type { RoutedEntityInput, RuntimeInput } from '../../runtime/types';
+import type { DurableRuntimeMachineSnapshot } from './wal/runtime-machine-schema';
 import type { DebtEntry } from '../../types/finance/debt';
 import type { FrameLogEntry } from '../../types/logging';
 import type { HubRebalanceConfig } from '../../types/finance/rebalance';
@@ -162,8 +163,6 @@ export type RuntimeFrame = {
   entityContextRefs?: Map<string, EntityContextPayloadHash>;
   /** Root of the exact typed Runtime checkpoint Patricia graph for this height. */
   runtimeMachineRoot?: RuntimeMachineGraphRoot;
-  /** Exact Rust Account-authority restore tokens made durable by this frame. */
-  accountAuthorityCheckpoints?: StorageRscoreCheckpointRef[];
   /** Count and byte-order digest of this frame's outbox; see `wal/outbox-payload.ts` for the rows. */
   runtimeOutputCount: number;
   runtimeOutputsDigest: RuntimeOutputsDigest;
@@ -185,7 +184,7 @@ export type StorageRscoreCheckpointRef = Readonly<{
 /** Bodies addressed by one RuntimeFrame. They are never fields of the frame itself. */
 export type RuntimeFramePayloads = {
   entityContexts: Map<string, EntityInfraContext>;
-  runtimeMachine?: Record<string, unknown>;
+  runtimeMachine?: DurableRuntimeMachineSnapshot;
   runtimeOutputs?: RoutedEntityInput[];
 };
 
@@ -272,22 +271,13 @@ export type StorageDebugStats = {
   frameCount: number;
   snapshotHeights: number[];
   liveEntityCount: number;
-  liveEntityFieldCount?: number;
-  liveEntityFieldBytes?: number;
   liveAccountCount: number;
   liveAccountFieldCount?: number;
   liveAccountFieldBytes?: number;
   liveBookCount: number;
-  accountGraphBranchCount?: number;
   accountGraphLeafCount?: number;
-  bookGraphBranchCount?: number;
-  bookGraphLeafCount?: number;
-  entityGraphBranchCount?: number;
-  entityGraphLeafCount?: number;
   certifiedBoardNodeCount?: number;
-  accountJClaimNodeCount?: number;
   certifiedBoardNodeBytes?: number;
-  accountJClaimNodeBytes?: number;
   frameBytes: number;
   boundedValueCount?: number;
   boundedValueBytes?: number;

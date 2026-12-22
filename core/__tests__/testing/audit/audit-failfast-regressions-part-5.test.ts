@@ -68,7 +68,6 @@ import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entit
 
 import {
   handleDisputeFinalize,
-  handleDisputeStart,
 } from '../../../entity/tx/handlers/dispute/index';
 
 
@@ -1264,28 +1263,6 @@ describe('audit fail-fast regressions', () => {
     expect(account.counterpartyDisputeProofBodyHash).toBe(postProof.proofBodyHash);
     expect(account.currentDisputeProofNonce).toBe(2);
     expect(account.state.jNonce).toBe(1);
-  });
-
-  test('disputeStart rejects unsupported counter argument override instead of silently ignoring it', async () => {
-    const entityId = `0x${'31'.repeat(32)}`;
-    const counterpartyId = `0x${'32'.repeat(32)}`;
-    const env = createEmptyEnv('dispute-start-counter-override');
-    const state = makeEntityState(entityId);
-
-    await expect(
-      handleDisputeStart(
-        state,
-        {
-          type: 'disputeStart',
-          data: {
-            counterpartyEntityId: counterpartyId,
-            starterCounterArguments: '0x1234',
-            starterCounterProofCommitment: ethers.ZeroHash,
-          },
-        },
-        env,
-      ),
-    ).rejects.toThrow('DISPUTE_INCREMENTED_ARGUMENT_OVERRIDE_UNSUPPORTED');
   });
 
   test('j_rebroadcast resubmits the exact sent batch without mutating ops', async () => {

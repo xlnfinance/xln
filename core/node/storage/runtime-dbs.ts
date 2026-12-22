@@ -33,14 +33,6 @@ const runtimeDbHandleKey = (env: RuntimeReplica, role: RuntimeDbHandleRole): str
   return resolveDbPath(env, 'infra');
 };
 
-const beginRuntimeDbClose = (env: RuntimeReplica, role: RuntimeDbHandleRole): void => {
-  closingRuntimeDbHandles.add(runtimeDbHandleKey(env, role));
-};
-
-const endRuntimeDbClose = (env: RuntimeReplica, role: RuntimeDbHandleRole): void => {
-  closingRuntimeDbHandles.delete(runtimeDbHandleKey(env, role));
-};
-
 const assertRuntimeDbNotClosing = (env: RuntimeReplica, role: RuntimeDbHandleRole): void => {
   if (closingRuntimeDbHandles.has(runtimeDbHandleKey(env, role))) {
     throw new Error(`STORAGE_HANDLE_STATUS_CONFLICT:role=${role}:status=closing`);
@@ -50,16 +42,57 @@ const assertRuntimeDbNotClosing = (env: RuntimeReplica, role: RuntimeDbHandleRol
 const formatStorageError = (error: unknown): string =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-/**
- * One logical LevelDB record is one typed RAM graph record. Byte chunking is
- * forbidden because it creates a second opaque storage layout and defeats the
- * Patricia branch/leaf boundary. Every owning codec enforces its 10 KB limit.
- */
 const createRuntimeLevel = (path: string): Level<Buffer, Buffer> =>
   new Level<Buffer, Buffer>(path, {
     valueEncoding: 'buffer',
     keyEncoding: 'binary',
   });
+
+/** The caller has already forgotten the handle, so nobody can open the path again until it is free. */
+const closeRuntimeDbHandle = async (
+  env: RuntimeReplica,
+  role: RuntimeDbHandleRole,
+  db: Level<Buffer, Buffer>,
+): Promise<void> => {
+  const key = runtimeDbHandleKey(env, role);
+  closingRuntimeDbHandles.add(key);
+  try {
+    await db.close();
+  } catch (error) {
+    storageLog.warn('storage_db.close_failed', { role, error: formatStorageError(error) });
+    throw error;
+  } finally {
+    closingRuntimeDbHandles.delete(key);
+  }
+};
+
+/** Every caller awaits one opening. A browser that blocks storage answers false; any other failure may be retried. */
+const openRuntimeDbHandleOnce = async (
+  state: RuntimeLifecycleState,
+  role: RuntimeDbHandleRole,
+  field: 'storageDbOpenPromise' | 'storagePreviousDbOpenPromise' | 'runtimeWalDbOpenPromise',
+  open: () => Promise<void>,
+): Promise<boolean> => {
+  state[field] ??= (async () => {
+    try {
+      await open();
+      return true;
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'SecurityError' || error.name === 'InvalidStateError')) {
+        storageLog.warn('storage_db.blocked', { role, error: formatStorageError(error) });
+        return false;
+      }
+      state[field] = null;
+      throw error;
+    }
+  })();
+  try {
+    return await state[field];
+  } catch (error) {
+    storageLog.error('storage_db.open_failed', { role, error: formatStorageError(error) });
+    throw error;
+  }
+};
 
 export type RuntimeStorageDbDeps = {
   ensureRuntimeInfrastructure(env: RuntimeReplica): RuntimeLifecycleState;
@@ -185,15 +218,13 @@ const parseStorageWriterLock = (raw: string): StorageWriterLockBody => {
     throw new Error('STORAGE_WRITER_LOCK_RUNTIME_ID_INVALID');
   }
   const frameHeight = body['frameHeight'];
-  const normalizedPid = pid === undefined ? undefined : pid;
-  const normalizedRuntimeId = runtimeId === undefined ? undefined : runtimeId;
   const normalizedFrameHeight = frameHeight === undefined
     ? undefined
     : requireBoundaryInteger(frameHeight, 'STORAGE_WRITER_LOCK_FRAME_HEIGHT_INVALID');
   return {
     owner,
-    ...(normalizedPid === undefined ? {} : { pid: normalizedPid }),
-    ...(normalizedRuntimeId === undefined ? {} : { runtimeId: normalizedRuntimeId }),
+    ...(pid === undefined ? {} : { pid }),
+    ...(runtimeId === undefined ? {} : { runtimeId }),
     ...(normalizedFrameHeight === undefined ? {} : { frameHeight: normalizedFrameHeight }),
     acquiredAt,
     expiresAt,
@@ -312,11 +343,12 @@ const storageWriterLockIsReclaimable = (lock: StorageWriterLockBody | null): loc
   return lock.expiresAt <= Date.now();
 };
 
-const removeStorageLockIfOwned = async (
+/** Take the lock file away if it still is the one that the caller judged. */
+const removeStorageLockIf = async (
   lockPath: string,
-  expectedOwner: string,
-  action: 'release' | 'stale',
+  action: 'release' | 'stale' | 'malformed',
   fs: typeof import('fs/promises'),
+  isExpected: (moved: StorageWriterLockBody | null) => boolean,
 ): Promise<boolean> => {
   staleStorageLockSequence += 1;
   const movedPath = `${lockPath}.${action}-${nodeProcess?.pid ?? 'unknown'}-${Date.now()}-${staleStorageLockSequence}`;
@@ -327,8 +359,8 @@ const removeStorageLockIfOwned = async (
     throw error;
   }
 
-  const moved = await readStorageWriterLock(movedPath, fs);
-  if (moved?.owner !== expectedOwner) {
+  const removed = isExpected(await readStorageWriterLock(movedPath, fs));
+  if (!removed) {
     // Another contender replaced the path after our observation. Restore its
     // inode only if the canonical path is still empty, then fail closed.
     await fs.link(movedPath, lockPath).catch((error) => {
@@ -336,32 +368,15 @@ const removeStorageLockIfOwned = async (
     });
   }
   await unlinkStorageFileIfPresent(movedPath, fs);
-  return moved?.owner === expectedOwner;
+  return removed;
 };
 
-const removeMalformedStorageLock = async (
+const removeStorageLockIfOwned = (
   lockPath: string,
+  expectedOwner: string,
+  action: 'release' | 'stale',
   fs: typeof import('fs/promises'),
-): Promise<boolean> => {
-  staleStorageLockSequence += 1;
-  const movedPath = `${lockPath}.malformed-${nodeProcess?.pid ?? 'unknown'}-${Date.now()}-${staleStorageLockSequence}`;
-  try {
-    await fs.rename(lockPath, movedPath);
-  } catch (error) {
-    if (storageWriterErrorCode(error) === 'ENOENT') return false;
-    throw error;
-  }
-  const moved = await readStorageWriterLock(movedPath, fs);
-  if (moved) {
-    await fs.link(movedPath, lockPath).catch((error) => {
-      if (storageWriterErrorCode(error) !== 'EEXIST') throw error;
-    });
-    await unlinkStorageFileIfPresent(movedPath, fs);
-    return false;
-  }
-  await unlinkStorageFileIfPresent(movedPath, fs);
-  return true;
-};
+): Promise<boolean> => removeStorageLockIf(lockPath, action, fs, moved => moved?.owner === expectedOwner);
 
 const tryReclaimExpiredStorageLock = async (
   lockPath: string,
@@ -386,7 +401,7 @@ const acquireStorageRecoveryLock = async (
       const observed = await readStorageWriterLock(recoveryPath, fs);
       const reclaimed = observed
         ? await tryReclaimExpiredStorageLock(recoveryPath, fs)
-        : await removeMalformedStorageLock(recoveryPath, fs);
+        : await removeStorageLockIf(recoveryPath, 'malformed', fs, moved => moved === null);
       if (!reclaimed) {
         throw storageWriterLockHeldError(recoveryPath, await readStorageWriterLock(recoveryPath, fs));
       }
@@ -567,7 +582,7 @@ const withStorageWriterLockMode = async <T>(
           throw storageWriterLockHeldError(recoveryPath, await readStorageWriterLock(recoveryPath, fs));
         }
         if (!existing) {
-          if (!await removeMalformedStorageLock(lockPath, fs)) {
+          if (!await removeStorageLockIf(lockPath, 'malformed', fs, moved => moved === null)) {
             throw storageWriterLockHeldError(lockPath, await readStorageWriterLock(lockPath, fs));
           }
         } else {
@@ -582,16 +597,7 @@ const withStorageWriterLockMode = async <T>(
           acquired = await tryAcquireStorageWriterLock(env, lockPath, fs, path, options);
         } catch (acquireError) {
           if (storageWriterErrorCode(acquireError) !== 'EEXIST') throw acquireError;
-          let replacementRaw = '';
-          try {
-            replacementRaw = await fs.readFile(lockPath, 'utf8');
-          } catch (readError) {
-            if (storageWriterErrorCode(readError) !== 'ENOENT') throw readError;
-          }
-          throw storageWriterLockHeldError(
-            lockPath,
-            replacementRaw ? parseStorageWriterLock(replacementRaw) : null,
-          );
+          throw storageWriterLockHeldError(lockPath, await readStorageWriterLock(lockPath, fs));
         }
       } finally {
         if (recoveryOwner) {
@@ -685,7 +691,7 @@ export const getStorageDb = (
   deps: RuntimeStorageDbDeps,
   role: StorageDbRole = 'current',
 ): Level<Buffer, Buffer> => {
-  assertRuntimeDbNotClosing(env, role === 'current' ? 'storage-current' : 'storage-previous');
+  assertRuntimeDbNotClosing(env, `storage-${role}`);
   const state = deps.ensureRuntimeInfrastructure(env);
   const fields = storageStateFields(role);
   const existing = state[fields.dbField] as Level<Buffer, Buffer> | undefined;
@@ -704,21 +710,10 @@ export const closeStorageDb = async (
   const fields = storageStateFields(role);
   const db = state[fields.dbField] as Level<Buffer, Buffer> | undefined;
   if (!db) return;
-  const handleRole = role === 'current' ? 'storage-current' : 'storage-previous';
-  beginRuntimeDbClose(env, handleRole);
   state[fields.dbField] = null;
   state[fields.openField] = null;
   delete state[fields.openedField];
-  if (role === 'previous') delete state.storageVerifiedPreviousHeight;
-  else delete state.storageCurrentProjectionVerified;
-  try {
-    await db.close();
-  } catch (error) {
-    storageLog.warn('storage_db.close_failed', { role, error: formatStorageError(error) });
-    throw error;
-  } finally {
-    endRuntimeDbClose(env, handleRole);
-  }
+  await closeRuntimeDbHandle(env, `storage-${role}`, db);
 };
 
 const storagePathExists = async (path: string): Promise<boolean> => {
@@ -733,11 +728,6 @@ const storagePathExists = async (path: string): Promise<boolean> => {
   }
 };
 
-const isFsNotFound = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false;
-  return String((error as { code?: unknown }).code ?? '') === 'ENOENT';
-};
-
 const readStorageRotationMarker = async (env: RuntimeReplica): Promise<StorageEpochRotationMarker | null> => {
   if (!nodeProcess) return null;
   const fs = await import('fs/promises');
@@ -746,7 +736,7 @@ const readStorageRotationMarker = async (env: RuntimeReplica): Promise<StorageEp
   try {
     raw = await fs.readFile(markerPath, 'utf8');
   } catch (error) {
-    if (isFsNotFound(error)) return null;
+    if (storageWriterErrorCode(error) === 'ENOENT') return null;
     throw new Error(`STORAGE_EPOCH_MARKER_READ_FAILED:path=${markerPath}`, { cause: error });
   }
 
@@ -873,23 +863,6 @@ const waitForStorageEpochRotation = async (
   if (pending) await pending;
 };
 
-const verifyOpenedStorageDb = async (
-  env: RuntimeReplica,
-  deps: RuntimeStorageDbDeps,
-  role: StorageDbRole,
-  db: Level<Buffer, Buffer>,
-): Promise<void> => {
-  assertStorageSafetyOverridesAllowed();
-  if (role === 'current') return;
-  const state = deps.ensureRuntimeInfrastructure(env);
-  const verifiedField = 'storageVerifiedPreviousHeight';
-  const previousVerifiedHeight = Number(state[verifiedField] ?? -1);
-  const head = await readStorageHead(db);
-  const verified = { latestHeight: Math.max(0, Math.floor(Number(head?.latestHeight ?? 0))) };
-  if (verified.latestHeight <= previousVerifiedHeight) return;
-  state[verifiedField] = verified.latestHeight;
-};
-
 export const tryOpenStorageDb = async (
   env: RuntimeReplica,
   deps: RuntimeStorageDbDeps,
@@ -901,44 +874,23 @@ export const tryOpenStorageDb = async (
    * inherited-rotation recovery and path probes belong to that one opening —
    * a committing frame must not pay for them, and must not even await them.
    */
-  const openedState = deps.ensureRuntimeInfrastructure(env);
-  const openedFields = storageStateFields(role);
-  if (openedState[openedFields.openedField] === true) return true;
-  await waitForStorageEpochRotation(env, deps);
-  await recoverStorageEpochRotation(env);
   const state = deps.ensureRuntimeInfrastructure(env);
   const fields = storageStateFields(role);
+  if (state[fields.openedField] === true) return true;
+  await waitForStorageEpochRotation(env, deps);
+  await recoverStorageEpochRotation(env);
   if (role === 'previous' && !(await storagePathExists(resolveStorageDbPath(env, role)))) {
     return false;
   }
-  if (!state[fields.openField]) {
+  const opened = await openRuntimeDbHandleOnce(state, `storage-${role}`, fields.openField, async () => {
     const db = getStorageDb(env, deps, role);
-    state[fields.openField] = (async () => {
-      try {
-        await db.open();
-        await verifyOpenedStorageDb(env, deps, role, db);
-        return true;
-      } catch (error) {
-        const isBlocked =
-          error instanceof Error &&
-          (error.name === 'SecurityError' || error.name === 'InvalidStateError');
-        if (isBlocked) {
-          storageLog.warn('storage_db.blocked', { role, error: formatStorageError(error) });
-          return false;
-        }
-        state[fields.openField] = null;
-        throw error;
-      }
-    })();
-  }
-  try {
-    const opened = await (state[fields.openField] as Promise<boolean>);
-    if (opened) state[fields.openedField] = true;
-    return opened;
-  } catch (error) {
-    storageLog.error('storage_db.open_failed', { role, error: formatStorageError(error) });
-    throw error;
-  }
+    await db.open();
+    assertStorageSafetyOverridesAllowed();
+    // Reading the head validates it, so a damaged previous epoch fails here.
+    if (role === 'previous') await readStorageHead(db);
+  });
+  if (opened) state[fields.openedField] = true;
+  return opened;
 };
 
 export const rotateStorageEpochDb = async (
@@ -990,8 +942,6 @@ export const rotateStorageEpochDb = async (
     await fsyncStorageParentDirectory(currentPath);
     await removeStorageRotationMarker(env);
     storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
-    delete state.storageCurrentProjectionVerified;
-    delete state.storageVerifiedPreviousHeight;
   })();
   state.storageEpochRotatePromise = rotation;
   try {
@@ -1039,17 +989,9 @@ export const closeRuntimeWalDb = async (env: RuntimeReplica): Promise<void> => {
     delete state.runtimeWalDbBorrowed;
     return;
   }
-  beginRuntimeDbClose(env, 'runtime-wal');
   state.runtimeWalDb = null;
   state.runtimeWalDbOpenPromise = null;
-  try {
-    await db.close();
-  } catch (error) {
-    storageLog.warn('runtime_wal.close_failed', { error: formatStorageError(error) });
-    throw error;
-  } finally {
-    endRuntimeDbClose(env, 'runtime-wal');
-  }
+  await closeRuntimeDbHandle(env, 'runtime-wal', db);
 };
 
 /**
@@ -1081,17 +1023,9 @@ export const closeInfraDb = async (env: RuntimeReplica): Promise<void> => {
   const state = env.infrastructure;
   if (!state?.infraDb) return;
   const db = state.infraDb;
-  beginRuntimeDbClose(env, 'infra');
   state.infraDb = null;
   state.infraDbOpenPromise = null;
-  try {
-    await db.close();
-  } catch (error) {
-    storageLog.warn('infra_db.close_failed', { error: formatStorageError(error) });
-    throw error;
-  } finally {
-    endRuntimeDbClose(env, 'infra');
-  }
+  await closeRuntimeDbHandle(env, 'infra', db);
 };
 
 export async function tryOpenRuntimeWalDb(
@@ -1099,34 +1033,13 @@ export async function tryOpenRuntimeWalDb(
   deps: RuntimeStorageDbDeps,
 ): Promise<boolean> {
   const state = deps.ensureRuntimeInfrastructure(env);
-  if (!state.runtimeWalDbOpenPromise) {
+  return await openRuntimeDbHandleOnce(state, 'runtime-wal', 'runtimeWalDbOpenPromise', async () => {
     const db = getRuntimeWalDb(env, deps);
-    state.runtimeWalDbOpenPromise = (async () => {
-      try {
-        await db.open();
-        // The WAL is this device's own committed state. Restore checks the
-        // loaded state against its frame's canonical roots and replays later
-        // frames against their recorded roots; a full re-verification on
-        // every open only re-hashed bytes that those checks already bind.
-        await assertTypeScriptStorageNamespaces(db);
-        return true;
-      } catch (error) {
-        const isBlocked =
-          error instanceof Error &&
-          (error.name === 'SecurityError' || error.name === 'InvalidStateError');
-        if (isBlocked) {
-          storageLog.warn('runtime_wal.blocked', { error: formatStorageError(error) });
-          return false;
-        }
-        state.runtimeWalDbOpenPromise = null;
-        throw error;
-      }
-    })();
-  }
-  try {
-    return await state.runtimeWalDbOpenPromise;
-  } catch (error) {
-    storageLog.error('runtime_wal.open_failed', { error: formatStorageError(error) });
-    throw error;
-  }
+    await db.open();
+    // The WAL is this device's own committed state. Restore checks the
+    // loaded state against its frame's canonical roots and replays later
+    // frames against their recorded roots; a full re-verification on
+    // every open only re-hashed bytes that those checks already bind.
+    await assertTypeScriptStorageNamespaces(db);
+  });
 }

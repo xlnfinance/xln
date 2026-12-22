@@ -2,15 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, bigint, object, required, text, unsigned};
 use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
     EntityCanonicalCollection, EntityCommandNonceRecord, EntityCommandNonceState, EntityProfile,
     EntityStateSlice, EntityStateSnapshot, LendingState, PaybookEntry, PaybookState,
-    compute_entity_owned_sections,
+    capture_entity_state,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed, is_canonical_hex};
 
 use crate::{EntityCheckpointError, canonical_value_from_tagged_json};
 
@@ -20,7 +22,7 @@ use super::orderbook_graph::HydratedOrderbook;
 #[derive(Debug, Error)]
 pub enum EntitySnapshotRestoreError {
     #[error("RRS_RESTORE_ENTITY_SNAPSHOT:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Checkpoint(#[from] EntityCheckpointError),
     #[error("RRS_RESTORE_ENTITY_SNAPSHOT_KERNEL:{0}")]
@@ -28,63 +30,17 @@ pub enum EntitySnapshotRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> EntitySnapshotRestoreError {
-    EntitySnapshotRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntitySnapshotRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn required<'a>(
-    value: &'a Map<String, Value>,
-    name: &str,
-    path: &str,
-) -> Result<&'a Value, EntitySnapshotRestoreError> {
-    value
-        .get(name)
-        .ok_or_else(|| invalid(format!("FIELD:{path}.{name}")))
-}
-
-fn text(value: &Value, path: &str) -> Result<String, EntitySnapshotRestoreError> {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(format!("TEXT:{path}")))
-}
-
-fn unsigned(value: &Value, path: &str) -> Result<u64, EntitySnapshotRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
+    EntitySnapshotRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn token(value: &Value, path: &str) -> Result<u16, EntitySnapshotRestoreError> {
     u16::try_from(unsigned(value, path)?).map_err(|_| invalid(format!("TOKEN:{path}")))
 }
 
-fn bigint(value: &Value, path: &str) -> Result<BigInt, EntitySnapshotRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
-}
-
-fn optional<T>(
+fn optional<T, E>(
     value: Option<&Value>,
-    decode: impl FnOnce(&Value) -> Result<T, EntitySnapshotRestoreError>,
-) -> Result<Option<T>, EntitySnapshotRestoreError> {
+    decode: impl FnOnce(&Value) -> Result<T, E>,
+) -> Result<Option<T>, E> {
     value.map(decode).transpose()
 }
 
@@ -162,15 +118,7 @@ fn exact_allowed(
 
 fn hex32(value: &Value, path: &str) -> Result<String, EntitySnapshotRestoreError> {
     let value = text(value, path)?;
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| invalid(format!("HEX32:{path}")))?;
-    if value != value.to_lowercase()
-        || payload
-            .bytes()
-            .any(|byte| !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte))
-    {
+    if !is_canonical_hex(&value, 32) {
         return Err(invalid(format!("HEX32:{path}")));
     }
     Ok(value)
@@ -461,6 +409,22 @@ fn entity_collection(
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))
 }
 
+fn canonical_field<T, E: std::fmt::Display>(
+    core: &Map<String, Value>,
+    name: &str,
+    code: &str,
+    decode: impl FnOnce(&CanonicalValue) -> Result<T, E>,
+) -> Result<Option<T>, EntitySnapshotRestoreError> {
+    let Some(value) = core.get(name) else {
+        return Ok(None);
+    };
+    let value = canonical_value_from_tagged_json(value)
+        .map_err(|error| invalid(format!("{code}:{error}")))?;
+    decode(&value)
+        .map(Some)
+        .map_err(|error| invalid(format!("{code}:{error}")))
+}
+
 pub fn entity_snapshot_from_graph(
     graph: &HydratedEntityGraph,
     known_accounts: BTreeSet<String>,
@@ -505,15 +469,12 @@ pub fn entity_snapshot_from_graph(
             "core.lastFinalizedJHeight",
         )?,
         reserves: reserves(required(core, "reserves", "core")?)?,
-        external_wallet: core
-            .get("externalWallet")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("EXTERNAL_WALLET:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_external_wallet)
-            .transpose()
-            .map_err(|error| invalid(format!("EXTERNAL_WALLET:{error}")))?,
+        external_wallet: canonical_field(
+            core,
+            "externalWallet",
+            "EXTERNAL_WALLET",
+            xln_rscore_entity_kernel::decode_canonical_external_wallet,
+        )?,
         deferred_account_proposals: entity_collection(
             core.get("deferredAccountProposals"),
             "deferredAccountProposals",
@@ -522,56 +483,41 @@ pub fn entity_snapshot_from_graph(
             core.get("settlementContinuations"),
             "settlementContinuations",
         )?,
-        out_debts_by_token: core
-            .get("outDebtsByToken")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("OUT_DEBTS:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_debt_ledger)
-            .transpose()
-            .map_err(|error| invalid(format!("OUT_DEBTS:{error}")))?,
-        in_debts_by_token: core
-            .get("inDebtsByToken")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("IN_DEBTS:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_debt_ledger)
-            .transpose()
-            .map_err(|error| invalid(format!("IN_DEBTS:{error}")))?,
+        out_debts_by_token: canonical_field(
+            core,
+            "outDebtsByToken",
+            "OUT_DEBTS",
+            xln_rscore_entity_kernel::decode_canonical_debt_ledger,
+        )?,
+        in_debts_by_token: canonical_field(
+            core,
+            "inDebtsByToken",
+            "IN_DEBTS",
+            xln_rscore_entity_kernel::decode_canonical_debt_ledger,
+        )?,
         entity_encryption_public_key: hex32_bytes(
             required(core, "entityEncryptionPublicKey", "core")?,
             "core.entityEncryptionPublicKey",
         )?,
         profile: profile(required(core, "profile", "core")?)?,
-        j_batch_state: core
-            .get("jBatchState")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("J_BATCH_STATE:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_j_batch_state)
-            .transpose()
-            .map_err(|error| invalid(format!("J_BATCH_STATE:{error}")))?,
-        entity_registry_action_state: core
-            .get("entityRegistryActionState")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("ENTITY_REGISTRY_ACTION_STATE:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_entity_registry_action_state)
-            .transpose()
-            .map_err(|error| invalid(format!("ENTITY_REGISTRY_ACTION_STATE:{error}")))?,
-        certified_board_state: core
-            .get("certifiedBoardState")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("CERTIFIED_BOARD_STATE:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_certified_board_state)
-            .transpose()
-            .map_err(|error| invalid(format!("CERTIFIED_BOARD_STATE:{error}")))?,
+        j_batch_state: canonical_field(
+            core,
+            "jBatchState",
+            "J_BATCH_STATE",
+            xln_rscore_entity_kernel::decode_canonical_j_batch_state,
+        )?,
+        entity_registry_action_state: canonical_field(
+            core,
+            "entityRegistryActionState",
+            "ENTITY_REGISTRY_ACTION_STATE",
+            xln_rscore_entity_kernel::decode_canonical_entity_registry_action_state,
+        )?,
+        certified_board_state: canonical_field(
+            core,
+            "certifiedBoardState",
+            "CERTIFIED_BOARD_STATE",
+            xln_rscore_entity_kernel::decode_canonical_certified_board_state,
+        )?,
         known_accounts: known_accounts.into(),
         paybook: PaybookState::from_entries(
             paybook_entries(required(paybook, "entries", "core.paybook")?)?.into_values(),
@@ -583,11 +529,12 @@ pub fn entity_snapshot_from_graph(
         .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))?,
         crontab: crate::entity_checkpoint::crontab_from_core(core)?,
         credit: graph.credit.clone(),
-        hub_rebalance_config: core
-            .get("hubRebalanceConfig")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("HUB_REBALANCE_CONFIG:{error}")))?,
+        hub_rebalance_config: canonical_field(
+            core,
+            "hubRebalanceConfig",
+            "HUB_REBALANCE_CONFIG",
+            |value: &CanonicalValue| Ok::<_, String>(value.clone()),
+        )?,
         orderbook: orderbook
             .as_ref()
             .map(|value| value.snapshot.clone())
@@ -595,15 +542,12 @@ pub fn entity_snapshot_from_graph(
             .transpose()
             .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))?,
         orderbook_metadata: orderbook.as_ref().map(|value| value.metadata.clone()),
-        swap_trading_pairs: core
-            .get("swapTradingPairs")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("SWAP_TRADING_PAIRS:{error}")))?
-            .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_swap_trading_pairs)
-            .transpose()
-            .map_err(|error| invalid(format!("SWAP_TRADING_PAIRS:{error}")))?,
+        swap_trading_pairs: canonical_field(
+            core,
+            "swapTradingPairs",
+            "SWAP_TRADING_PAIRS",
+            xln_rscore_entity_kernel::decode_canonical_swap_trading_pairs,
+        )?,
         lending: core.get("lending").map(lending_state).transpose()?,
         cross_jurisdiction_swaps: entity_collection(
             core.get("crossJurisdictionSwaps"),
@@ -614,49 +558,15 @@ pub fn entity_snapshot_from_graph(
             "crossJurisdictionAuthorizations",
         )?,
         cross_jurisdiction_book_admissions: admissions,
-        j_history_finality: core
-            .get("jHistoryFinality")
-            .map(canonical_value_from_tagged_json)
-            .transpose()
-            .map_err(|error| invalid(format!("J_HISTORY_FINALITY:{error}")))?,
+        j_history_finality: canonical_field(
+            core,
+            "jHistoryFinality",
+            "J_HISTORY_FINALITY",
+            |value: &CanonicalValue| Ok::<_, String>(value.clone()),
+        )?,
     };
-    let expected_owned_sections =
-        compute_entity_owned_sections(&state, accounts_root, state.known_accounts.len())
-            .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))?;
-    Ok(EntityStateSnapshot {
-        entity_id: state.entity_id,
-        height: state.height,
-        timestamp: state.timestamp,
-        entity_command_nonces: state.entity_command_nonces,
-        pending_self_continuations: state.pending_self_continuations,
-        proposals: state.proposals,
-        last_finalized_j_height: state.last_finalized_j_height,
-        reserves: state.reserves,
-        out_debts_by_token: state.out_debts_by_token,
-        in_debts_by_token: state.in_debts_by_token,
-        external_wallet: state.external_wallet,
-        deferred_account_proposals: state.deferred_account_proposals,
-        settlement_continuations: state.settlement_continuations,
-        entity_encryption_public_key: state.entity_encryption_public_key,
-        profile: state.profile,
-        j_batch_state: state.j_batch_state,
-        entity_registry_action_state: state.entity_registry_action_state,
-        certified_board_state: state.certified_board_state,
-        known_accounts: state.known_accounts.iter().cloned().collect(),
-        paybook: state.paybook,
-        crontab: state.crontab,
-        credit: state.credit,
-        hub_rebalance_config: state.hub_rebalance_config,
-        orderbook: orderbook.map(|value| value.snapshot),
-        orderbook_metadata: state.orderbook_metadata,
-        swap_trading_pairs: state.swap_trading_pairs,
-        lending: state.lending,
-        cross_jurisdiction_swaps: state.cross_jurisdiction_swaps,
-        cross_jurisdiction_authorizations: state.cross_jurisdiction_authorizations,
-        cross_jurisdiction_book_admissions: state.cross_jurisdiction_book_admissions,
-        j_history_finality: state.j_history_finality,
-        expected_owned_sections,
-    })
+    capture_entity_state(&state, accounts_root, state.known_accounts.len())
+        .map_err(|error| EntitySnapshotRestoreError::Kernel(error.to_string()))
 }
 
 #[cfg(test)]

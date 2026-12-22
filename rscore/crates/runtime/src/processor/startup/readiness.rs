@@ -71,7 +71,6 @@ impl ResidentRuntimeService {
         if let Some(report) = self.sync_committed()? {
             self.deferred_publication.add(report)?;
         }
-        self.processor.set_delivery_ready(true)?;
         self.ingress.set_delivery_ready(true)?;
         self.delivery_ready = true;
         Ok(())

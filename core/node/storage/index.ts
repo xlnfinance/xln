@@ -16,8 +16,8 @@ import {
   computeStorageFrameHash,
   computeStoragePostStateHash,
   computeRuntimePostStateComponentDigests,
-  prepareStorageCanonicalStateHashes,
 } from './hashes';
+import { computeCanonicalStateHashes } from './canonical-hash';
 import { createSnapshot, listSnapshotHeights, maybeRotateSnapshots, pruneWalBeforeHeight } from './database/lifecycle';
 import {
   buildBookDeletionsFromOverlay,
@@ -30,20 +30,9 @@ import { storageOverlayRecordKey } from '../../protocol/state/overlay';
 import { applyCertifiedEntityHeadPlan, buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { readStorageFrameRecord, readStorageHead } from './read/read';
 import {
+  AUXILIARY_NODE_TAGS,
   KEY_HEAD,
-  KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_LEAF,
-  KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
+  LIVE_STATE_TAGS,
   STORAGE_SCHEMA_VERSION,
   ZERO_FRAME_HASH,
   keyFrame,
@@ -152,89 +141,22 @@ const defaultStorageHead = (config: Required<StorageRuntimeConfig>): StorageHead
   retainedWalBytes: 0,
 });
 
-const readHead = async (db: RuntimeDbLike, config: Required<StorageRuntimeConfig>): Promise<StorageHead> => {
-  const head = await readStorageHead(db);
-  if (head) {
-    return {
-      ...head,
-      latestMaterializedHeight: Math.max(
-        0,
-        Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)),
-      ),
-    };
-  }
-  return defaultStorageHead(config);
-};
-
-const materializedHeightOf = (head: StorageHead): number =>
-  Math.max(0, Math.floor(Number(head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0)));
-
-const CURRENT_RECOVERY_PREFIXES = [
-  KEY_LIVE_ENTITY,
-  KEY_LIVE_ENTITY_FIELD,
-  KEY_LIVE_ENTITY_BRANCH,
-  KEY_LIVE_ENTITY_LEAF,
-  KEY_LIVE_ACCOUNT,
-  KEY_LIVE_ACCOUNT_BRANCH,
-  KEY_LIVE_ACCOUNT_FIELD,
-  KEY_LIVE_ACCOUNT_LEAF,
-  KEY_LIVE_BOOK,
-  KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
-  KEY_LIVE_BOOK_BRANCH,
-  KEY_LIVE_BOOK_LEAF,
-] as const;
+const readHead = async (db: RuntimeDbLike, config: Required<StorageRuntimeConfig>): Promise<StorageHead> =>
+  (await readStorageHead(db)) ?? defaultStorageHead(config);
 
 const clearCurrentRecoveryState = async (db: RuntimeDbLike): Promise<void> => {
   const fence = db.batch();
   fence.del(KEY_HEAD);
   await writeBatch(fence);
-  for (const prefix of CURRENT_RECOVERY_PREFIXES) {
-    await deleteKeyRange(db, { prefix: Buffer.from([prefix]) });
+  for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
+    await deleteKeyRange(db, { prefix: Buffer.from([tag]) });
   }
-};
-
-const synchronizeLiveStateProjection = async (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch: ReturnType<RuntimeDbLike['batch']>,
-): Promise<boolean> => {
-  let changed = false;
-  for (const tag of [
-    KEY_LIVE_ENTITY,
-    KEY_LIVE_ENTITY_FIELD,
-    KEY_LIVE_ENTITY_BRANCH,
-    KEY_LIVE_ENTITY_LEAF,
-    KEY_LIVE_ACCOUNT,
-    KEY_LIVE_ACCOUNT_BRANCH,
-    KEY_LIVE_ACCOUNT_FIELD,
-    KEY_LIVE_ACCOUNT_LEAF,
-    KEY_LIVE_BOOK,
-    KEY_LIVE_BOOK_BRANCH,
-    KEY_LIVE_BOOK_LEAF,
-  ] as const) {
-    const prefix = Buffer.from([tag]);
-    const authoritativeKeys = new Set<string>();
-    for await (const key of iterateKeys(walDb, { prefix })) {
-      authoritativeKeys.add(key.toString('hex'));
-      const authoritative = await readRequiredRaw(walDb, key);
-      if ((await readRawOrNull(currentDb, key))?.equals(authoritative)) continue;
-      batch.put(key, authoritative);
-      changed = true;
-    }
-    for await (const key of iterateKeys(currentDb, { prefix })) {
-      if (authoritativeKeys.has(key.toString('hex'))) continue;
-      batch.del(key);
-      changed = true;
-    }
-  }
-  return changed;
 };
 
 const storageHeadsEqual = (left: StorageHead, right: StorageHead): boolean =>
   left.schemaVersion === right.schemaVersion &&
   left.latestHeight === right.latestHeight &&
-  materializedHeightOf(left) === materializedHeightOf(right) &&
+  left.latestMaterializedHeight === right.latestMaterializedHeight &&
   left.latestSnapshotHeight === right.latestSnapshotHeight &&
   left.snapshotPeriodFrames === right.snapshotPeriodFrames &&
   left.retainSnapshots === right.retainSnapshots &&
@@ -273,23 +195,25 @@ const validateAuxiliaryPathValue = (value: Buffer, family: AuxiliaryPathFamily):
   }
 };
 
-const synchronizeAuxiliaryPathFamily = async (
+/** Makes one key prefix of the current cache equal to the WAL; without a batch it only compares. */
+const synchronizePrefix = async (
   walDb: RuntimeDbLike,
   currentDb: RuntimeDbLike,
-  family: AuxiliaryPathFamily,
+  prefix: Buffer,
   batch?: ReturnType<RuntimeDbLike['batch']>,
+  family?: AuxiliaryPathFamily,
 ): Promise<boolean> => {
   const authoritativeKeys = new Set<string>();
   let changed = false;
-  for await (const key of iterateKeys(walDb, { prefix: family.prefix })) {
+  for await (const key of iterateKeys(walDb, { prefix })) {
     const authoritative = await readRequiredRaw(walDb, key);
-    validateAuxiliaryPathValue(authoritative, family);
+    if (family) validateAuxiliaryPathValue(authoritative, family);
     authoritativeKeys.add(key.toString('hex'));
     if ((await readRawOrNull(currentDb, key))?.equals(authoritative)) continue;
     batch?.put(key, authoritative);
     changed = true;
   }
-  for await (const key of iterateKeys(currentDb, { prefix: family.prefix })) {
+  for await (const key of iterateKeys(currentDb, { prefix })) {
     if (authoritativeKeys.has(key.toString('hex'))) continue;
     batch?.del(key);
     changed = true;
@@ -297,38 +221,13 @@ const synchronizeAuxiliaryPathFamily = async (
   return changed;
 };
 
-const [CERTIFIED_BOARD_PATH_FAMILY, ACCOUNT_J_CLAIM_PATH_FAMILY] = AUXILIARY_PATH_FAMILIES;
-
-const synchronizeCertifiedBoardNodes = (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch?: ReturnType<RuntimeDbLike['batch']>,
-): Promise<boolean> => synchronizeAuxiliaryPathFamily(
-  walDb,
-  currentDb,
-  CERTIFIED_BOARD_PATH_FAMILY,
-  batch,
-);
-
-const synchronizeAccountJClaimNodes = (
-  walDb: RuntimeDbLike,
-  currentDb: RuntimeDbLike,
-  batch?: ReturnType<RuntimeDbLike['batch']>,
-  _stateDb: RuntimeDbLike = currentDb,
-): Promise<boolean> => synchronizeAuxiliaryPathFamily(
-  walDb,
-  currentDb,
-  ACCOUNT_J_CLAIM_PATH_FAMILY,
-  batch,
-);
-
 const assertCurrentProjectionIntegrity = async (
   currentDb: RuntimeDbLike,
   walDb: RuntimeDbLike,
   walHead: StorageHead,
 ): Promise<void> => {
   await verifyLiveStorageIntegrity(currentDb);
-  const materializedHeight = materializedHeightOf(walHead);
+  const materializedHeight = walHead.latestMaterializedHeight;
   if (materializedHeight > 0) {
     const frame = await readStorageFrameRecord(walDb, materializedHeight);
     if (!frame?.canonicalEntityHashes || !frame.canonicalStateHash) {
@@ -338,13 +237,10 @@ const assertCurrentProjectionIntegrity = async (
     }
   }
 
-  const boardChanged = await synchronizeCertifiedBoardNodes(walDb, currentDb);
-  const accountJClaimChanged = await synchronizeAccountJClaimNodes(walDb, currentDb);
-  if (boardChanged || accountJClaimChanged) {
-    throw new Error(
-      `STORAGE_CURRENT_NODE_PROJECTION_MISMATCH:` +
-        `board=${boardChanged}:accountJ=${accountJClaimChanged}`,
-    );
+  for (const family of AUXILIARY_PATH_FAMILIES) {
+    if (await synchronizePrefix(walDb, currentDb, family.prefix, undefined, family)) {
+      throw new Error(`STORAGE_CURRENT_NODE_PROJECTION_MISMATCH:${family.code}`);
+    }
   }
 };
 
@@ -375,7 +271,6 @@ export const recoverStorageDbFromWal = async (options: {
   walDb: RuntimeDbLike;
   config: Required<StorageRuntimeConfig>;
   onPersistenceProgress?: StoragePersistenceProgressHook;
-  verifyCurrentProjection?: boolean;
 }): Promise<{ recovered: boolean; diagnostics: StorageRecoveryDiagnostics }> => {
   await assertTypeScriptStorageNamespaces(options.walDb);
   const recoveryStages: Record<string, number> = {};
@@ -398,11 +293,11 @@ export const recoverStorageDbFromWal = async (options: {
   const walHead = await readHead(options.walDb, options.config);
   const rawCurrentHead = await readRawOrNull(options.db, KEY_HEAD);
   const currentHead = rawCurrentHead ? await readHead(options.db, options.config) : defaultStorageHead(options.config);
-  const walLatestHeight = Math.max(0, Math.floor(Number(walHead.latestHeight ?? 0)));
-  const currentLatestHeight = Math.max(0, Math.floor(Number(currentHead.latestHeight ?? 0)));
-  const walMaterializedHeight = materializedHeightOf(walHead);
-  const currentMaterializedHeight = materializedHeightOf(currentHead);
-  const walSnapshotHeight = Math.max(0, Math.floor(Number(walHead.latestSnapshotHeight ?? 0)));
+  const walLatestHeight = walHead.latestHeight;
+  const currentLatestHeight = currentHead.latestHeight;
+  const walMaterializedHeight = walHead.latestMaterializedHeight;
+  const currentMaterializedHeight = currentHead.latestMaterializedHeight;
+  const walSnapshotHeight = walHead.latestSnapshotHeight;
   options.onPersistenceProgress?.('recovery-heads-read');
   markRecoveryStage('headsRead');
 
@@ -422,9 +317,8 @@ export const recoverStorageDbFromWal = async (options: {
   }
 
   const headsMatch = Boolean(rawCurrentHead) && storageHeadsEqual(walHead, currentHead);
-  const shouldVerifyCurrent = headsMatch && options.verifyCurrentProjection !== false;
   let currentProjectionInvalid = false;
-  if (shouldVerifyCurrent) {
+  if (headsMatch) {
     try {
       await assertCurrentProjectionIntegrity(
         options.db,
@@ -460,29 +354,21 @@ export const recoverStorageDbFromWal = async (options: {
 
   const batch = options.db.batch();
   const headChanged = !rawCurrentHead || !headsMatch || currentProjectionInvalid;
-  const liveStateChanged = headChanged
-    ? await synchronizeLiveStateProjection(options.walDb, options.db, batch)
-    : false;
-  options.onPersistenceProgress?.('recovery-live-state-synchronized');
-  if (headChanged) markRecoveryStage('syncLiveState');
-  // The Runtime WAL commits before the rebuildable current projection cache. The
-  // normal append path writes both DBs; only lagging-cache recovery scans and
-  // reconciles the live owner/path rows.
-  const boardNodesChanged = headChanged
-    ? await synchronizeCertifiedBoardNodes(options.walDb, options.db, batch)
-    : false;
-  options.onPersistenceProgress?.('recovery-board-nodes-synchronized');
-  if (headChanged) markRecoveryStage('syncBoardNodes');
-  const accountJClaimNodesChanged = headChanged
-    ? await synchronizeAccountJClaimNodes(options.walDb, options.db, batch, options.walDb)
-    : false;
-  options.onPersistenceProgress?.('recovery-account-j-nodes-synchronized');
-  if (headChanged) markRecoveryStage('syncAccountJNodes');
-  if (
-    liveStateChanged ||
-    boardNodesChanged ||
-    accountJClaimNodesChanged
-  ) {
+  let projectionChanged = false;
+  if (headChanged) {
+    // The Runtime WAL commits before the rebuildable current projection cache. The
+    // normal append path writes both DBs; only lagging-cache recovery scans and
+    // reconciles the live owner/path rows.
+    for (const tag of LIVE_STATE_TAGS) {
+      if (await synchronizePrefix(options.walDb, options.db, Buffer.from([tag]), batch)) projectionChanged = true;
+    }
+    for (const family of AUXILIARY_PATH_FAMILIES) {
+      if (await synchronizePrefix(options.walDb, options.db, family.prefix, batch, family)) projectionChanged = true;
+    }
+    markRecoveryStage('syncProjection');
+  }
+  options.onPersistenceProgress?.('recovery-projection-synchronized');
+  if (projectionChanged) {
     await writeBatch(batch);
     options.onPersistenceProgress?.('recovery-current-nodes-written');
     markRecoveryStage('writeRecoveredNodes');
@@ -509,7 +395,7 @@ export const recoverStorageDbFromWal = async (options: {
   }
   return {
     recovered,
-    diagnostics: diagnosticsOf(headsMatch, headChanged, shouldVerifyCurrent || reverified),
+    diagnostics: diagnosticsOf(headsMatch, headChanged, headsMatch || reverified),
   };
 };
 
@@ -550,7 +436,6 @@ type StoragePersistencePerf = {
   open: number;
   planning: number;
   planningStages: Record<string, number>;
-  diff: number;
   prepare: number;
   prepareStages: Record<string, number>;
   authoritativeWrite: number;
@@ -639,7 +524,6 @@ const runStorageSnapshotLifecycle = async (
       db,
       walDb,
       config,
-      verifyCurrentProjection: true,
       ...(options.onPersistenceProgress
         ? { onPersistenceProgress: options.onPersistenceProgress }
         : {}),
@@ -811,12 +695,10 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
       db,
       walDb,
       config,
-      verifyCurrentProjection: state.storageCurrentProjectionVerified !== true,
       ...(options.onPersistenceProgress
         ? { onPersistenceProgress: options.onPersistenceProgress }
         : {}),
     });
-  state.storageCurrentProjectionVerified = true;
   state.storageWalRecovered = true;
   options.onPersistenceProgress?.('opened');
   const openMs = options.getPerfMs() - openStartedAt;
@@ -922,23 +804,19 @@ type PreparedStorageFrameSave = Exclude<
 const FRAME_ENCODE_SUBSTAGE_PROFILE =
   typeof process !== 'undefined' && process.env?.['XLN_STORAGE_FRAME_ENCODE_PROFILE'] === '1';
 
-// The previous frame record is read back only for its hash; the frame this
-// process just wrote is that record. Multi-megabyte Hub frames cost ~27 ms
-// per decode, so the last written (height, hash) per WAL db is remembered.
-const lastWrittenFrameHash = new Map<RuntimeDbLike, { height: number; hash: string }>();
-
-// The next frame stores only the outputs that differ from its parent's index.
-// Walking the stored deltas back on every frame would repeat that read.
-const lastWrittenOutputIndex = new Map<RuntimeDbLike, { frameHash: string; index: RuntimeOutputIndex }>();
+// The frame this process just wrote is the parent of the next one. Its hash and
+// outbox index are remembered per WAL db: decoding a multi-megabyte Hub frame
+// costs ~27 ms, and the index would otherwise be walked back on every frame.
+const lastWrittenFrame = new Map<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
 
 const resolveParentOutputIndex = async (
   walDb: RuntimeDbLike,
   height: number,
   prevFrameHash: string,
 ): Promise<RuntimeOutputIndex | null> => {
-  const remembered = lastWrittenOutputIndex.get(walDb);
-  return remembered?.frameHash === prevFrameHash && remembered.index.height === height - 1
-    ? remembered.index
+  const remembered = lastWrittenFrame.get(walDb);
+  return remembered?.hash === prevFrameHash && remembered.height === height - 1
+    ? remembered.outputIndex
     : readRuntimeOutputIndex(walDb, height - 1);
 };
 
@@ -948,7 +826,7 @@ const resolveStorageAppendPosition = async (
   head: StorageHead,
 ): Promise<
   | { staleWriterStopped: true }
-  | { previousFrame: RuntimeFrame | null; prevFrameHash: string }
+  | { prevFrameHash: string }
 > => {
   if (options.stopStaleWriterOnHeadAhead) {
     if (head.latestHeight > options.env.state.height) {
@@ -968,9 +846,9 @@ const resolveStorageAppendPosition = async (
       `${options.env.state.height} after persisted head ${head.latestHeight}`,
     );
   }
-  const remembered = lastWrittenFrameHash.get(walDb);
+  const remembered = lastWrittenFrame.get(walDb);
   if (remembered && remembered.height === head.latestHeight && head.latestHeight > 0) {
-    return { previousFrame: null, prevFrameHash: remembered.hash };
+    return { prevFrameHash: remembered.hash };
   }
   const previous =
     head.latestHeight > 0
@@ -979,13 +857,13 @@ const resolveStorageAppendPosition = async (
   if (head.latestHeight > 0 && !previous) {
     throw new Error(`STORAGE_PREV_FRAME_MISSING: height=${head.latestHeight}`);
   }
-  if (!previous) return { previousFrame: null, prevFrameHash: ZERO_FRAME_HASH };
+  if (!previous) return { prevFrameHash: ZERO_FRAME_HASH };
   // A new frame links to the bytes of its parent, never to a stored claim.
   const prevFrameHash = computeStorageFrameHash(previous);
   if (previous.frameHash !== prevFrameHash) {
     throw new Error(`STORAGE_PREV_FRAME_HASH_MISMATCH:height=${previous.height}:expected=${prevFrameHash}:actual=${previous.frameHash ?? 'none'}`);
   }
-  return { previousFrame: previous, prevFrameHash };
+  return { prevFrameHash };
 };
 
 const collectAuxiliaryTreeOwners = (replicas: StorageReplicaLookup): AuxiliaryTreeOwner[] =>
@@ -1095,6 +973,11 @@ const logReplicaMetaDebug = (
 
 const bookCacheKey = (entityId: string, pairId: string): string => `${entityId}\u0000${pairId}`;
 
+const applyCacheDelta = <V>(cache: Map<string, V>, dels: Iterable<string>, puts: Iterable<readonly [string, V]>): void => {
+  for (const key of dels) cache.delete(key);
+  for (const [key, value] of puts) cache.set(key, value);
+};
+
 const prepareBookGraphWrites = async (
   prepared: PreparedStorageFrameSave,
   putsToMaterialize: readonly StorageDoc[],
@@ -1105,19 +988,17 @@ const prepareBookGraphWrites = async (
   cachePuts: ReadonlyMap<string, import('../../books/swap/core').BookState>;
   cacheDels: ReadonlySet<string>;
 }>> => {
-  const cache = prepared.state.storagePersistedBooks instanceof Map
-    ? prepared.state.storagePersistedBooks as Map<string, import('../../books/swap/core').BookState>
-    : new Map<string, import('../../books/swap/core').BookState>();
+  const cache = prepared.state.storagePersistedBooks;
   const puts: Array<Readonly<{ key: Buffer; value: Buffer }>> = [];
   const dels: Buffer[] = [];
   const cachePuts = new Map<string, import('../../books/swap/core').BookState>();
   const cacheDels = new Set<string>();
   const bookPuts = putsToMaterialize
     .filter((doc): doc is Extract<StorageDoc, { family: 'book' }> => doc.family === 'book')
-    .sort((left, right) => `${left.entityId}\u0000${left.pairId}`.localeCompare(`${right.entityId}\u0000${right.pairId}`));
+    .sort((left, right) => bookCacheKey(left.entityId, left.pairId).localeCompare(bookCacheKey(right.entityId, right.pairId)));
   for (const doc of bookPuts) {
     const key = bookCacheKey(doc.entityId, doc.pairId);
-    const previous = cache.get(key);
+    const previous = cache?.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: doc.entityId,
@@ -1134,7 +1015,7 @@ const prepareBookGraphWrites = async (
     (candidate): candidate is Extract<StorageDocRef, { family: 'book' }> => candidate.family === 'book',
   )) {
     const key = bookCacheKey(ref.entityId, ref.pairId);
-    const previous = cache.get(key);
+    const previous = cache?.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: ref.entityId,
@@ -1152,7 +1033,6 @@ const prepareBookGraphWrites = async (
 const prepareStorageStateCommitments = async (
   options: StorageFrameSaveOptions,
   prepared: PreparedStorageFrameSave,
-  previousFrame: RuntimeFrame | null,
   checkpoint: (label: string) => void,
 ) => {
   const {
@@ -1184,10 +1064,10 @@ const prepareStorageStateCommitments = async (
         puts: materializedPuts,
         entityStates: materializedEntityStates,
         dels: materializedDels,
-        ...(state.storagePersistedAccounts instanceof Map
+        ...(state.storagePersistedAccounts
           ? { previousAccounts: state.storagePersistedAccounts }
           : {}),
-        ...(state.storagePersistedEntities instanceof Map
+        ...(state.storagePersistedEntities
           ? { previousEntities: state.storagePersistedEntities }
           : {}),
       })
@@ -1201,7 +1081,7 @@ const prepareStorageStateCommitments = async (
         puts: [],
         dels: [],
         cachePuts: new Map(),
-        cacheDels: new Set(),
+        cacheDels: new Set<string>(),
       };
   checkpoint('bookGraph');
 
@@ -1221,12 +1101,7 @@ const prepareStorageStateCommitments = async (
     : null;
   checkpoint('runtimeMachine');
   const canonicalStateHashes = canonicalHashDue
-    ? prepareStorageCanonicalStateHashes(
-        options.env,
-        [],
-        previousFrame,
-        replicaLookup,
-      )
+    ? computeCanonicalStateHashes(options.env, replicaLookup)
     : null;
   options.onPersistenceProgress?.('canonical-hashes-built');
   checkpoint('canonicalHashes');
@@ -1434,18 +1309,9 @@ const buildStorageFrameRecordPlan = (
   mark('frameEncode.frameBuffer');
   const authoritativeBaseBytes =
     boundedStorageRowsBytes(frameRows) +
-    outputPayloads.rows.reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
-    entityContextPayloads.rows.reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
-    (runtimeMachineGraph?.rows ?? []).reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
+    boundedStorageRowsBytes(outputPayloads.rows) +
+    boundedStorageRowsBytes(entityContextPayloads.rows) +
+    boundedStorageRowsBytes(runtimeMachineGraph?.rows ?? []) +
     (runtimeMachineGraph?.dels ?? []).reduce((total, key) => total + key.byteLength, 0);
   return {
     record: frameRecord,
@@ -1482,6 +1348,16 @@ const buildStorageFrameRecordPlan = (
 
 type RuntimeFramePlan = ReturnType<typeof buildStorageFrameRecordPlan>;
 
+/** Deletes go first, so a row that is both removed and rewritten stays. */
+const queueRows = (
+  batch: ReturnType<RuntimeDbLike['batch']>,
+  dels: readonly Buffer[],
+  puts: readonly Readonly<{ key: Buffer; value: Buffer }>[],
+): void => {
+  for (const key of dels) batch.del(key);
+  for (const row of puts) batch.put(row.key, row.value);
+};
+
 const buildStorageCommitBatches = async (
   options: StorageFrameSaveOptions,
   prepared: PreparedStorageFrameSave,
@@ -1490,22 +1366,12 @@ const buildStorageCommitBatches = async (
   frame: RuntimeFramePlan,
 ) => {
   const walBatch = prepared.walDb.batch();
-  for (const key of commitments.staleReplicaMetaKeys) walBatch.del(key);
-  for (const key of pendingNodes.dels) walBatch.del(key);
-  for (const entry of pendingNodes.puts) walBatch.put(entry.key, entry.value);
-  for (const row of frame.frameRows) walBatch.put(row.key, row.value);
-  for (const row of frame.outputPayloadRows) {
-    walBatch.put(row.key, row.value);
-  }
-  for (const row of frame.entityContextPayloadRows) {
-    walBatch.put(row.key, row.value);
-  }
-  for (const key of frame.runtimeMachineGraphDels) {
-    walBatch.del(key);
-  }
-  for (const row of frame.runtimeMachineGraphRows) {
-    walBatch.put(row.key, row.value);
-  }
+  queueRows(walBatch, commitments.staleReplicaMetaKeys, []);
+  queueRows(walBatch, pendingNodes.dels, pendingNodes.puts);
+  queueRows(walBatch, [], frame.frameRows);
+  queueRows(walBatch, [], frame.outputPayloadRows);
+  queueRows(walBatch, [], frame.entityContextPayloadRows);
+  queueRows(walBatch, frame.runtimeMachineGraphDels, frame.runtimeMachineGraphRows);
   // The synced WAL DB also owns the latest materialized direct state graph.
   // Mirroring the exact graph mutations here prevents a crash between the
   // authoritative commit and the disposable current-cache write from losing
@@ -1513,30 +1379,17 @@ const buildStorageCommitBatches = async (
   if (prepared.shouldMaterialize) {
     const graph = commitments.liveStateGraph;
     if (!graph) throw new Error('STORAGE_MATERIALIZED_GRAPH_MISSING');
-    for (const key of graph.dels) walBatch.del(key);
-    for (const row of graph.puts) walBatch.put(row.key, row.value);
-    for (const key of commitments.bookGraphWrites.dels) walBatch.del(key);
-    for (const row of commitments.bookGraphWrites.puts) {
-      walBatch.put(row.key, row.value);
-    }
+    queueRows(walBatch, graph.dels, graph.puts);
+    queueRows(walBatch, commitments.bookGraphWrites.dels, commitments.bookGraphWrites.puts);
   }
-  for (const entry of commitments.replicaMetaEntries) {
-    // Recovery metadata shares the authoritative batch with frame and HEAD.
-    walBatch.put(entry.key, entry.value);
-  }
+  // Recovery metadata shares the authoritative batch with frame and HEAD.
+  queueRows(walBatch, [], commitments.replicaMetaEntries);
 
   const currentBatch = prepared.db.batch();
-  for (const key of pendingNodes.dels) currentBatch.del(key);
-  for (const entry of pendingNodes.puts) currentBatch.put(entry.key, entry.value);
+  queueRows(currentBatch, pendingNodes.dels, pendingNodes.puts);
   const graph = commitments.liveStateGraph;
-  if (graph) {
-    for (const key of graph.dels) currentBatch.del(key);
-    for (const item of graph.puts) {
-      currentBatch.put(item.key, item.value);
-    }
-  }
-  for (const key of commitments.bookGraphWrites.dels) currentBatch.del(key);
-  for (const row of commitments.bookGraphWrites.puts) currentBatch.put(row.key, row.value);
+  if (graph) queueRows(currentBatch, graph.dels, graph.puts);
+  queueRows(currentBatch, commitments.bookGraphWrites.dels, commitments.bookGraphWrites.puts);
 
   const committedFrameBytes = frame.authoritativeBaseBytes;
   // Permanent checkpoint paths overwrite earlier values. Retention measures bytes
@@ -1559,10 +1412,7 @@ const buildStorageCommitBatches = async (
     latestHeight: options.env.state.height,
     latestMaterializedHeight: prepared.shouldMaterialize
       ? options.env.state.height
-      : Math.max(
-          0,
-          Math.floor(Number(prepared.head.latestMaterializedHeight ?? 0)),
-        ),
+      : prepared.head.latestMaterializedHeight,
     latestSnapshotHeight: prepared.head.latestSnapshotHeight,
     snapshotPeriodFrames: prepared.config.snapshotPeriodFrames,
     retainSnapshots: prepared.config.retainSnapshots,
@@ -1652,29 +1502,14 @@ const commitStorageFrame = async (
     currentCacheWriteMs = options.getPerfMs() - currentWriteStartedAt;
   });
   if (prepared.shouldMaterialize) {
-    options.env.infrastructure ??= {};
-    const bookCache = options.env.infrastructure.storagePersistedBooks instanceof Map
-      ? options.env.infrastructure.storagePersistedBooks
-      : new Map();
-    for (const key of commitments.bookGraphWrites.cacheDels) bookCache.delete(key);
-    for (const [key, book] of commitments.bookGraphWrites.cachePuts) bookCache.set(key, book);
-    options.env.infrastructure.storagePersistedBooks = bookCache;
-    const accountCache = options.env.infrastructure.storagePersistedAccounts instanceof Map
-      ? options.env.infrastructure.storagePersistedAccounts
-      : new Map();
-    for (const key of commitments.liveStateGraph?.accountCacheDels ?? []) accountCache.delete(key);
-    for (const [key, account] of commitments.liveStateGraph?.accountCachePuts ?? []) {
-      accountCache.set(key, account);
+    const caches = options.env.infrastructure ??= {};
+    const { bookGraphWrites, liveStateGraph } = commitments;
+    applyCacheDelta(caches.storagePersistedBooks ??= new Map(), bookGraphWrites.cacheDels, bookGraphWrites.cachePuts);
+    if (liveStateGraph) {
+      const { accountCacheDels, accountCachePuts, entityCacheDels, entityCachePuts } = liveStateGraph;
+      applyCacheDelta(caches.storagePersistedAccounts ??= new Map(), accountCacheDels, accountCachePuts);
+      applyCacheDelta(caches.storagePersistedEntities ??= new Map(), entityCacheDels, entityCachePuts);
     }
-    options.env.infrastructure.storagePersistedAccounts = accountCache;
-    const entityCache = options.env.infrastructure.storagePersistedEntities instanceof Map
-      ? options.env.infrastructure.storagePersistedEntities
-      : new Map();
-    for (const key of commitments.liveStateGraph?.entityCacheDels ?? []) entityCache.delete(key);
-    for (const [key, entity] of commitments.liveStateGraph?.entityCachePuts ?? []) {
-      entityCache.set(key, entity);
-    }
-    options.env.infrastructure.storagePersistedEntities = entityCache;
   }
   options.onPersistenceProgress?.('current-cache-write-done');
   await options.onPersistenceBoundary?.('after-current-cache-commit');
@@ -1726,7 +1561,6 @@ const finishStorageFrameSave = (
     openDecision: prepared.openDecision,
     planning: prepared.planningMs,
     planningStages: prepared.planningStages,
-    diff: 0,
     prepare: committed.prepareMs,
     prepareStages: committed.prepareStages,
     authoritativeWrite: committed.authoritativeWriteMs,
@@ -1736,6 +1570,8 @@ const finishStorageFrameSave = (
     total: options.getPerfMs() - prepared.openStartedAt,
   };
   if (prepared.overlayStats) {
+    const formatStages = (stages: Record<string, number>) =>
+      Object.fromEntries(Object.entries(stages).map(([stage, duration]) => [stage, options.formatPerfMs(duration)]));
     storageLog.info('persist.frame', {
       runtimeId: String(options.env.runtimeId || '').slice(0, 12),
       frame: options.env.state.height,
@@ -1756,24 +1592,9 @@ const finishStorageFrameSave = (
       perfMs: {
         open: options.formatPerfMs(persistencePerfMs.open),
         planning: options.formatPerfMs(persistencePerfMs.planning),
-        planningStages: Object.fromEntries(
-          Object.entries(persistencePerfMs.planningStages).map(
-            ([stage, duration]) => [
-              stage,
-              options.formatPerfMs(duration),
-            ],
-          ),
-        ),
-        diff: options.formatPerfMs(persistencePerfMs.diff),
+        planningStages: formatStages(persistencePerfMs.planningStages),
         prepare: options.formatPerfMs(persistencePerfMs.prepare),
-        prepareStages: Object.fromEntries(
-          Object.entries(persistencePerfMs.prepareStages).map(
-            ([stage, duration]) => [
-              stage,
-              options.formatPerfMs(duration),
-            ],
-          ),
-        ),
+        prepareStages: formatStages(persistencePerfMs.prepareStages),
         authoritativeWrite: options.formatPerfMs(
           persistencePerfMs.authoritativeWrite,
         ),
@@ -1834,7 +1655,7 @@ export const saveRuntimeFrameToStorage = async (
       staleWriterStopped: true,
     };
   }
-  const { previousFrame, prevFrameHash } = appendPosition;
+  const { prevFrameHash } = appendPosition;
   options.onPersistenceProgress?.('wal-head-read');
   checkpointPrepare('walHeadRead');
   const pendingNodes = await preparePathKeyedAuxiliaryPlan(
@@ -1848,7 +1669,6 @@ export const saveRuntimeFrameToStorage = async (
   const commitments = await prepareStorageStateCommitments(
     options,
     prepared,
-    previousFrame,
     checkpointPrepare,
   );
   const framePlan = buildStorageFrameRecordPlan(
@@ -1880,8 +1700,9 @@ export const saveRuntimeFrameToStorage = async (
     writeStartedAt,
     prepareMarks,
   );
-  lastWrittenFrameHash.set(walDb, { height: options.env.state.height, hash: framePlan.frameHash });
-  lastWrittenOutputIndex.set(walDb, { frameHash: framePlan.frameHash, index: framePlan.outputIndex });
+  lastWrittenFrame.set(walDb, {
+    height: options.env.state.height, hash: framePlan.frameHash, outputIndex: framePlan.outputIndex,
+  });
   if (prepared.shouldMaterialize && pendingNodes.auxiliaryRootsFingerprint !== undefined) {
     options.env.infrastructure ??= {};
     options.env.infrastructure.storageAuxiliaryRootsState = {

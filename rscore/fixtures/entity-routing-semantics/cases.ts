@@ -24,6 +24,8 @@ import { installJurisdictions, makeJurisdiction, makeState, registerTestSigner }
 const HUB = `0x${'11'.repeat(32)}`;
 const PEER = `0x${'22'.repeat(32)}`;
 const EXTERNAL = `0x${'33'.repeat(32)}`;
+/** The Depository pays an R2E to an address, so the id is one address with leading zero bytes. */
+const EXTERNAL_ADDRESS = `0x${'00'.repeat(12)}${'33'.repeat(20)}`;
 const CONTRACT = `0x${'44'.repeat(20)}`;
 
 const digest = (value: unknown): string =>
@@ -135,7 +137,7 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
   },
   {
     name: 'r2e-queues-external-withdrawal',
-    tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 1, amount: 8n } },
+    tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 1, amount: 8n } },
   },
   {
     name: 'r2r-queues-reserve-transfer',
@@ -162,32 +164,23 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
 ];
 
 // A refused transfer leaves no trace: both engines reject this one transaction by the same reason.
-const WRONG_ID = `0x${'AB'.repeat(32)}`;
 const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
   { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
-  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
-  { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2c', data: { counterpartyId: PEER, receivingEntityId: PEER, tokenId: 1, amount: 1n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 0n } }, reason: 'AMOUNT_INVALID' },
-  { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_ZERO' },
   { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
-  { tx: { type: 'r2e', data: { receivingEntity: '0x33', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
-  { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  { tx: { type: 'r2c', data: { counterpartyId: EXTERNAL, receivingEntityId: '0x22', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  {
-    tx: { type: 'r2c', data: { counterpartyId: '0x33', tokenId: 1, amount: 5n, rebalanceQuoteId: 1 } },
-    reason: 'RECEIVING_ENTITY_INVALID',
-  },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ADDRESS_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ADDRESS_INVALID' },
   {
     tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 101n } },
     reason: '❌ Insufficient spendable reserve: have 100, need 101 token 1 (reserveToReserve[0])',
   },
   {
-    tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 2, amount: 5n } },
+    tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 2, amount: 5n } },
     reason: '❌ Insufficient spendable reserve: have 0, need 5 token 2 (reserveToExternalToken[0])',
   },
   { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 0, amount: 5n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
@@ -234,6 +227,12 @@ const admissionVectors = () => {
     { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: 1n << 256n, amount: 1n } },
     { type: 'e2r', data: { contractAddress: CONTRACT, amount: 1n << 256n } },
     { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } },
+    ...[`0x${'AB'.repeat(32)}`, `0x${'é'.repeat(32)}`, '0x33'].flatMap(id => [
+      { type: 'r2r', data: { toEntityId: id, tokenId: 1, amount: 5n } },
+      { type: 'r2e', data: { receivingEntity: id, tokenId: 1, amount: 5n } },
+      { type: 'r2c', data: { counterpartyId: id, tokenId: 1, amount: 5n } },
+      { type: 'r2c', data: { counterpartyId: EXTERNAL, receivingEntityId: id, tokenId: 1, amount: 5n } },
+    ]),
     ...[-1, 1, 65535, 65536].map(tokenId => ({
       type: 'r2r', data: { toEntityId: PEER, tokenId, amount: 1n },
     })),

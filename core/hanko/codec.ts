@@ -69,12 +69,12 @@ export function invalidHanko(message: string): never {
 // here, so lowercasing the validated input is the same normalisation without
 // a bytes round-trip (hexlify(string) parses to bytes and re-formats).
 const asHex = (value: string, label: string): HankoHex => {
-  if (typeof value !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(value)) invalidHanko(`HANKO_${label}_HEX_INVALID`);
+  if (typeof value !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(value)) invalidHanko(`HANKO_${label}_HEX_INVALID`);
   return value.toLowerCase() as HankoHex;
 };
 
 export const asHankoBytes32 = (value: string, label: string): HankoHex => {
-  if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/i.test(value)) invalidHanko(`HANKO_${label}_BYTES32_INVALID`);
+  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value)) invalidHanko(`HANKO_${label}_BYTES32_INVALID`);
   return value.toLowerCase() as HankoHex;
 };
 

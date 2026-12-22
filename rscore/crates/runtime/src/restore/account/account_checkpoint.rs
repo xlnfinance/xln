@@ -16,10 +16,10 @@ use super::account_tx::{
 };
 use super::account_value::{
     AccountWireRestoreError, abi, bigint, boolean, bytes, entity, exact, fixed_bytes, hex_fixed,
-    integer, invalid, js_number, strict_boolean, text, token, tuple,
+    integer, invalid, js_number, text, token, tuple,
 };
 
-const MAX_CHECKPOINT_ACCOUNTS: usize = 65_536;
+pub const MAX_CHECKPOINT_ACCOUNTS: usize = 65_536;
 
 fn optional_bytes(
     value: &AbiValue,
@@ -66,7 +66,7 @@ fn outbound_ack(
     }))
 }
 
-fn counterparty_dispute(
+pub fn counterparty_dispute(
     value: &AbiValue,
 ) -> Result<Option<xln_rscore_engine::CounterpartyDispute>, AccountWireRestoreError> {
     if matches!(value, AbiValue::Nil) {
@@ -78,7 +78,7 @@ fn counterparty_dispute(
         hash: fixed_bytes(&row[1], "counterpartyDisputeHash")?,
         proof_body_hash: fixed_bytes(&row[2], "counterpartyDisputeProofBodyHash")?,
         nonce: js_number(&row[3], "counterpartyDisputeProofNonce")?,
-        proposer_is_left: strict_boolean(&row[4], "counterpartyDisputeProposerIsLeft")?,
+        proposer_is_left: boolean(&row[4], "counterpartyDisputeProposerIsLeft")?,
     }))
 }
 
@@ -122,7 +122,7 @@ fn pending(value: &AbiValue) -> Result<Option<PendingFrameSnapshot>, AccountWire
     }))
 }
 
-fn consensus(value: &AbiValue) -> Result<ConsensusSnapshot, AccountWireRestoreError> {
+pub fn consensus(value: &AbiValue) -> Result<ConsensusSnapshot, AccountWireRestoreError> {
     let fields = exact(tuple(value)?, 11, "consensusSnapshot")?;
     Ok(ConsensusSnapshot {
         mempool: tuple(&fields[0])?
@@ -204,7 +204,7 @@ fn requested_rebalance_fee_entry(
             requested_amount: bigint(&value[3], "requestedAmount")?,
             policy_version: js_number(&value[4], "policyVersion")?,
             requested_at: js_number(&value[5], "requestedAt")?,
-            requested_by_left: strict_boolean(&value[6], "requestedByLeft")?,
+            requested_by_left: boolean(&value[6], "requestedByLeft")?,
             refund,
         },
     ))
@@ -233,6 +233,16 @@ fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, AccountWireRestor
         js_number(&dispute[1], "rightResponseSeconds")?,
     )
     .map_err(|error| invalid(format!("DISPUTE_CONFIG:{error}")))?;
+    let settlement_workspace = match &fields[9] {
+        AbiValue::Nil => None,
+        value => {
+            let workspace = super::account_canonical::value(value)?;
+            let (left, right) = (identity.left().to_string(), identity.right().to_string());
+            xln_rscore_engine::verify_stored_settlement_workspace(&left, &right, &workspace)
+                .map_err(invalid)?;
+            Some(workspace)
+        }
+    };
     Ok(AccountCheckpointHeader {
         owner: entity(&fields[0], "owner")?,
         signer_id: text(&fields[1])?.to_owned(),
@@ -256,14 +266,11 @@ fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, AccountWireRestor
             AbiValue::Nil => None,
             value => Some(fixed_bytes(value, "clauseEvaluator")?),
         },
-        settlement_workspace: match &fields[9] {
-            AbiValue::Nil => None,
-            value => Some(super::account_canonical::value(value)?),
-        },
+        settlement_workspace,
     })
 }
 
-fn account_restore(value: &AbiValue) -> Result<AccountRestore, AccountWireRestoreError> {
+pub fn account_restore(value: &AbiValue) -> Result<AccountRestore, AccountWireRestoreError> {
     let fields = exact(tuple(value)?, 14, "accountRestore")?;
     let account_id = AccountId::from_bytes(fixed_bytes(&fields[0], "accountId")?);
     let account_leaf = fixed_bytes(&fields[1], "accountLeaf")?;
@@ -391,9 +398,7 @@ fn pull_entry(
     Ok((pull_id, pull))
 }
 
-/// Decode exactly the persisted thirteen-field rows accepted by the process
-/// `RestoreExact` operation. This is the same positional ABI, not a second
-/// semantic checkpoint shape.
+/// Decode the persisted fourteen-field rows of the process `RestoreExact` operation.
 pub fn decode_account_rows(rows: &[Value]) -> Result<Vec<AccountRestore>, AccountWireRestoreError> {
     if rows.len() > MAX_CHECKPOINT_ACCOUNTS {
         return Err(invalid(format!("ACCOUNT_COUNT:{}", rows.len())));
@@ -402,4 +407,43 @@ pub fn decode_account_rows(rows: &[Value]) -> Result<Vec<AccountRestore>, Accoun
         .map(abi)
         .map(|value| value.and_then(|value| account_restore(&value)))
         .collect()
+}
+
+#[cfg(test)]
+mod intent_tag_tests {
+    use super::*;
+    use xln_rscore_abi::BodyTuple;
+
+    /// Every writer of these rows, in both engines, puts a boolean as a boolean.
+    #[test]
+    fn a_number_is_not_a_boolean() {
+        assert!(boolean(&AbiValue::Bool(true), "flag").expect("written form"));
+        for number in [0, 1] {
+            assert!(boolean(&AbiValue::Integer(number), "flag").is_err());
+        }
+    }
+
+    #[test]
+    fn current_intent_tags_decode_without_colliding() {
+        for (tag, expected) in [
+            (7, LendingIntentKind::Disburse),
+            (8, LendingIntentKind::CreditRequest),
+            (9, LendingIntentKind::CloseEarly),
+            (10, LendingIntentKind::CloseMature),
+            (11, LendingIntentKind::DisputeClose),
+        ] {
+            let row = AbiValue::Tuple(BodyTuple::from_vec(vec![
+                AbiValue::Text("intent".into()),
+                AbiValue::Integer(tag),
+            ]));
+            assert_eq!(lending_entry(&row).expect("current intent").1, expected);
+        }
+        for tag in [3, 4, 12] {
+            let row = AbiValue::Tuple(BodyTuple::from_vec(vec![
+                AbiValue::Text("obsolete".into()),
+                AbiValue::Integer(tag),
+            ]));
+            assert!(lending_entry(&row).is_err());
+        }
+    }
 }

@@ -313,7 +313,7 @@ export function useOrderbook(input: {
       minTradeSize: policy.data?.orderbookHubProfile?.minTradeSize ?? null,
       bids,
       asks,
-      spreadTicks: bestBid !== null && bestAsk !== null ? bestAsk - bestBid : null,
+      spreadTicks: bestBid !== null && bestAsk !== null && bestAsk >= bestBid ? bestAsk - bestBid : null,
       lastTradeTicks: book && book.tradeCount > 0 && book.lastTradePriceTicks > 0n ? book.lastTradePriceTicks : null,
       status: hosted.loading && !hosted.data ? 'syncing' : hosted.error ? 'unavailable' : 'live',
       source: 'hosted',

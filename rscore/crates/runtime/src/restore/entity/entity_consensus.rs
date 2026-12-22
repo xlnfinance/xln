@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use num_bigint::BigInt;
+use crate::json_read::{InvalidJson, bigint, object, required, unsigned};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_engine::BoardDelays;
@@ -19,7 +19,7 @@ use super::{HydratedEntityGraph, RestoredReplicaMetadata, decode_certified_entit
 #[derive(Debug, Error)]
 pub enum EntityConsensusRestoreError {
     #[error("RRS_RESTORE_ENTITY_CONSENSUS:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Tagged(#[from] TaggedJsonError),
     #[error("RRS_RESTORE_ENTITY_SIGNER:{0}")]
@@ -27,26 +27,7 @@ pub enum EntityConsensusRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> EntityConsensusRestoreError {
-    EntityConsensusRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, EntityConsensusRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn required<'a>(
-    value: &'a Map<String, Value>,
-    name: &str,
-    path: &str,
-) -> Result<&'a Value, EntityConsensusRestoreError> {
-    value
-        .get(name)
-        .ok_or_else(|| invalid(format!("FIELD:{path}.{name}")))
+    EntityConsensusRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn text(value: &Value, path: &str) -> Result<String, EntityConsensusRestoreError> {
@@ -55,26 +36,6 @@ fn text(value: &Value, path: &str) -> Result<String, EntityConsensusRestoreError
         .map(|value| value.trim().to_lowercase())
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid(format!("TEXT:{path}")))
-}
-
-fn safe_u64(value: &Value, path: &str) -> Result<u64, EntityConsensusRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
-fn bigint(value: &Value, path: &str) -> Result<BigInt, EntityConsensusRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
 }
 
 fn positive_u16(value: &Value, path: &str) -> Result<u16, EntityConsensusRestoreError> {
@@ -138,8 +99,8 @@ pub(crate) fn decode_entity_authority(
                     required(value, "activeValidatorId", "leaderState")?,
                     "leaderState.activeValidatorId",
                 )?,
-                view: safe_u64(required(value, "view", "leaderState")?, "leaderState.view")?,
-                changed_at_height: safe_u64(
+                view: unsigned(required(value, "view", "leaderState")?, "leaderState.view")?,
+                changed_at_height: unsigned(
                     required(value, "changedAtHeight", "leaderState")?,
                     "leaderState.changedAtHeight",
                 )?,

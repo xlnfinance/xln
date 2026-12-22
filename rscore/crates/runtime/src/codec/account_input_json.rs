@@ -18,7 +18,7 @@ use xln_rscore_engine::{
     JEventMetadata, JurisdictionEvent, LendingTermId, OpaqueHtlcCiphertext, RebalanceRefundReason,
     TokenId, WatchSeed,
 };
-use xln_rscore_protocol::hex_util::hex_nibble_ascii as hex_nibble;
+use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_ascii};
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
@@ -227,15 +227,7 @@ fn fixed_hex<const N: usize>(
     if payload.len() != N * 2 {
         return Err(invalid(operation_index, path, "HEX_LENGTH_INVALID"));
     }
-    let mut output = [0_u8; N];
-    for (index, pair) in payload.as_bytes().chunks_exact(2).enumerate() {
-        let high =
-            hex_nibble(pair[0]).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))?;
-        let low =
-            hex_nibble(pair[1]).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))?;
-        output[index] = (high << 4) | low;
-    }
-    Ok(output)
+    decode_hex_array_ascii(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
 }
 
 fn hex_bytes(
@@ -250,15 +242,7 @@ fn hex_bytes(
     if payload.is_empty() || payload.len() % 2 != 0 {
         return Err(invalid(operation_index, path, "HEX_LENGTH_INVALID"));
     }
-    let mut output = Vec::with_capacity(payload.len() / 2);
-    for pair in payload.as_bytes().chunks_exact(2) {
-        let high =
-            hex_nibble(pair[0]).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))?;
-        let low =
-            hex_nibble(pair[1]).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))?;
-        output.push((high << 4) | low);
-    }
-    Ok(output)
+    decode_hex_bytes_ascii(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
 }
 
 fn token_id(

@@ -38,7 +38,9 @@ pub use error::ProcessError;
 pub fn decode_account_tx(
     value: &xln_rscore_abi::AbiValue,
 ) -> Result<xln_rscore_engine::AccountTx, ProcessError> {
-    wire_decode::decode_tx(value)
+    Ok(xln_rscore_runtime::restore::account_abi::transaction(
+        value,
+    )?)
 }
 
 pub fn encode_account_tx(

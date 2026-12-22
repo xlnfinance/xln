@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import {
   MAX_DEBUG_EVENT_BYTES,
   MAX_DEBUG_TIMELINE_BYTES,
-  classifyRelayDeliveryEvent,
   clearDebugTimeline,
   createRelayStore,
   pushDebugEvent,
@@ -145,63 +144,6 @@ const makeProfile = (suffix: string, updatedAt = 1): Profile => {
   });
   return certifySingleSignerProfileFixture(profile, signingSeed);
 };
-
-test('relay delivery events expose typed retry and fatal semantics', () => {
-  expect(classifyRelayDeliveryEvent({ status: 'delivered' })).toMatchObject({
-    outcome: 'delivered',
-    code: 'DELIVERY_ACCEPTED',
-    retryable: false,
-    fatal: false,
-    terminal: true,
-  });
-  expect(classifyRelayDeliveryEvent({ status: 'queued' })).toMatchObject({
-    outcome: 'queued',
-    code: 'DELIVERY_QUEUED',
-    retryable: true,
-    fatal: false,
-    terminal: false,
-  });
-  expect(classifyRelayDeliveryEvent({
-    status: 'rejected',
-    reason: 'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-  })).toMatchObject({
-    outcome: 'failed',
-    code: 'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-    retryable: true,
-    fatal: false,
-    terminal: false,
-    failure: {
-      category: 'TransientRace',
-      code: 'ENTITY_INPUT_TARGET_NOT_CONNECTED',
-    },
-  });
-  expect(classifyRelayDeliveryEvent({
-    status: 'local-delivery-failed',
-    reason: 'NO_LOCAL_REPLICA: entityId=0xabc',
-  })).toMatchObject({
-    outcome: 'failed',
-    code: 'NO_LOCAL_REPLICA',
-    retryable: false,
-    fatal: true,
-    terminal: true,
-    failure: {
-      category: 'Contradiction',
-      code: 'NO_LOCAL_REPLICA',
-    },
-  });
-
-  const store = createRelayStore('relay-test');
-  pushDebugEvent(store, {
-    event: 'delivery',
-    status: 'direct-miss-failover',
-  });
-  expect(store.debugEvents.at(-1)?.delivery).toMatchObject({
-    outcome: 'deferred',
-    code: 'DELIVERY_DIRECT_MISS_FAILOVER',
-    retryable: true,
-    fatal: false,
-  });
-});
 
 test('relay gossip profile cap rejects new profiles without evicting existing ones', () => {
   const store = createRelayStore('relay-test', { maxGossipProfiles: 2 });

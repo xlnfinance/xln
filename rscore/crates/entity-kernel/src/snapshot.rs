@@ -215,83 +215,8 @@ fn collection_text_key(key: &[u8], field: &str) -> Result<String, EntityKernelEr
     String::from_utf8(payload.to_vec()).map_err(|_| invalid(format!("{field}:KEY_UTF8")))
 }
 
-fn object_fields<'a>(
-    value: &'a CanonicalValue,
-    expected: &[&str],
-    field: &str,
-) -> Result<BTreeMap<&'a str, &'a CanonicalValue>, EntityKernelError> {
-    let CanonicalValue::Object(rows) = value else {
-        return Err(invalid(format!("{field}:OBJECT")));
-    };
-    let fields = rows
-        .iter()
-        .map(|(key, value)| (key.as_str(), value))
-        .collect::<BTreeMap<_, _>>();
-    let actual = fields.keys().copied().collect::<Vec<_>>();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual != expected || fields.len() != rows.len() {
-        return Err(invalid(format!("{field}:FIELDS")));
-    }
-    Ok(fields)
-}
-
-fn validate_settlement_action(value: &CanonicalValue) -> Result<(), EntityKernelError> {
-    let CanonicalValue::Object(rows) = value else {
-        return Err(invalid("SETTLEMENT_CONTINUATION_ACTION:OBJECT"));
-    };
-    let action_type = rows
-        .iter()
-        .find(|(key, _)| key == "type")
-        .and_then(|(_, value)| match value {
-            CanonicalValue::String(value) => Some(value.as_str()),
-            _ => None,
-        })
-        .ok_or_else(|| invalid("SETTLEMENT_CONTINUATION_ACTION:TYPE"))?;
-    let expected = match action_type {
-        "r2r" => vec!["amount", "toEntityId", "tokenId", "type"],
-        "r2e" => vec!["amount", "receivingEntity", "tokenId", "type"],
-        "r2c" if rows.iter().any(|(key, _)| key == "receivingEntityId") => vec![
-            "amount",
-            "counterpartyId",
-            "receivingEntityId",
-            "tokenId",
-            "type",
-        ],
-        "r2c" => vec!["amount", "counterpartyId", "tokenId", "type"],
-        _ => return Err(invalid("SETTLEMENT_CONTINUATION_ACTION:TYPE")),
-    };
-    let fields = object_fields(value, &expected, "SETTLEMENT_CONTINUATION_ACTION")?;
-    let CanonicalValue::Number(token_id) = fields["tokenId"] else {
-        return Err(invalid("SETTLEMENT_CONTINUATION_ACTION:TOKEN"));
-    };
-    token_id
-        .as_str()
-        .parse::<u64>()
-        .ok()
-        .filter(|value| *value <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
-        .ok_or_else(|| invalid("SETTLEMENT_CONTINUATION_ACTION:TOKEN"))?;
-    if !matches!(fields["amount"], CanonicalValue::BigInt(value) if value > &BigInt::from(0)) {
-        return Err(invalid("SETTLEMENT_CONTINUATION_ACTION:AMOUNT"));
-    }
-    for key in match action_type {
-        "r2r" => vec!["toEntityId"],
-        "r2e" => vec!["receivingEntity"],
-        "r2c" if fields.contains_key("receivingEntityId") => {
-            vec!["counterpartyId", "receivingEntityId"]
-        }
-        "r2c" => vec!["counterpartyId"],
-        _ => unreachable!(),
-    } {
-        let CanonicalValue::String(entity) = fields[key] else {
-            return Err(invalid("SETTLEMENT_CONTINUATION_ACTION:ENTITY"));
-        };
-        require_entity(entity, "SETTLEMENT_CONTINUATION_ACTION_ENTITY")?;
-    }
-    Ok(())
-}
-
 fn validate_settlement_collections(
+    entity_id: &str,
     deferred: Option<&EntityCanonicalCollection>,
     continuations: Option<&EntityCanonicalCollection>,
     known_accounts: &BTreeSet<String>,
@@ -319,27 +244,20 @@ fn validate_settlement_collections(
         if !known_accounts.contains(&account_id) {
             return Err(invalid("SETTLEMENT_CONTINUATIONS:ACCOUNT_MISSING"));
         }
-        let fields = object_fields(
-            value,
-            &["actions", "broadcast", "workspaceHash"],
-            "SETTLEMENT_CONTINUATION",
-        )?;
-        let CanonicalValue::String(workspace_hash) = fields["workspaceHash"] else {
+        let CanonicalValue::Object(rows) = value else {
+            return Err(invalid("SETTLEMENT_CONTINUATION:OBJECT"));
+        };
+        let (pinned, proposed): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .cloned()
+            .partition(|(name, _)| name == "workspaceHash");
+        let [(_, CanonicalValue::String(workspace_hash))] = pinned.as_slice() else {
             return Err(invalid("SETTLEMENT_CONTINUATION:WORKSPACE_HASH"));
         };
         require_hex32(workspace_hash, "SETTLEMENT_CONTINUATION_WORKSPACE_HASH")?;
-        if !matches!(fields["broadcast"], CanonicalValue::Bool(_)) {
-            return Err(invalid("SETTLEMENT_CONTINUATION:BROADCAST"));
-        }
-        let CanonicalValue::Array(actions) = fields["actions"] else {
-            return Err(invalid("SETTLEMENT_CONTINUATION:ACTIONS"));
-        };
-        if actions.len() > 1 {
-            return Err(invalid("SETTLEMENT_CONTINUATION:ACTIONS_LIMIT"));
-        }
-        for action in actions {
-            validate_settlement_action(action)?;
-        }
+        // The stored continuation is the proposed one next to the hash of its workspace.
+        crate::local_financial::check_continuation(&CanonicalValue::Object(proposed), entity_id)
+            .map_err(invalid)?;
     }
     Ok(())
 }
@@ -479,6 +397,7 @@ pub fn restore_entity_state(
         require_entity(account_id, "KNOWN_ACCOUNT")?;
     }
     validate_settlement_collections(
+        &snapshot.entity_id,
         snapshot.deferred_account_proposals.as_ref(),
         snapshot.settlement_continuations.as_ref(),
         &snapshot.known_accounts,
@@ -666,23 +585,53 @@ mod tests {
             state.settlement_continuations
         );
 
-        let mut malformed = snapshot;
-        malformed.settlement_continuations = Some(
-            EntityCanonicalCollection::from_entries([(
-                account_id,
-                CanonicalValue::Object(vec![
-                    ("actions".into(), CanonicalValue::Array(Vec::new())),
-                    ("broadcast".into(), CanonicalValue::String("true".into())),
-                    (
-                        "workspaceHash".into(),
-                        CanonicalValue::String(format!("0x{}", "44".repeat(32))),
-                    ),
-                ]),
-            )])
-            .expect("malformed continuation collection"),
-        );
-        let error = restore_entity_state(malformed, [0x55; 32], 1)
-            .expect_err("non-boolean broadcast must fail");
-        assert!(format!("{error:?}").contains("SETTLEMENT_CONTINUATION:BROADCAST"));
+        // A stored continuation obeys the rules of a proposed one: a later frame runs its steps.
+        let step = |kind: &str, target: &str, id: &str, token: u32, amount: num_bigint::BigInt| {
+            CanonicalValue::Array(vec![CanonicalValue::Object(vec![
+                ("type".into(), CanonicalValue::String(kind.into())),
+                (
+                    target.into(),
+                    CanonicalValue::String(format!("0x{}", id.repeat(32))),
+                ),
+                (
+                    "tokenId".into(),
+                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::from_u32(token)),
+                ),
+                ("amount".into(), CanonicalValue::BigInt(amount)),
+            ])])
+        };
+        let peer = |token, amount| step("r2r", "toEntityId", "22", token, amount);
+        let too_much = num_bigint::BigInt::from(1) << 256;
+        let none = CanonicalValue::Array(Vec::new());
+        for (actions, broadcast, reason) in [
+            (none, CanonicalValue::String("true".into()), "BROADCAST"),
+            (peer(0, 1.into()), CanonicalValue::Bool(true), "TOKEN"),
+            (peer(65_536, 1.into()), CanonicalValue::Bool(true), "TOKEN"),
+            (peer(1, too_much), CanonicalValue::Bool(true), "AMOUNT"),
+            (
+                step("r2r", "toEntityId", "00", 1, 1.into()),
+                CanonicalValue::Bool(true),
+                "ENTITY",
+            ),
+        ] {
+            let mut malformed = snapshot.clone();
+            malformed.settlement_continuations = Some(
+                EntityCanonicalCollection::from_entries([(
+                    account_id.clone(),
+                    CanonicalValue::Object(vec![
+                        ("actions".into(), actions),
+                        ("broadcast".into(), broadcast),
+                        (
+                            "workspaceHash".into(),
+                            CanonicalValue::String(format!("0x{}", "44".repeat(32))),
+                        ),
+                    ]),
+                )])
+                .expect("malformed continuation collection"),
+            );
+            let error = restore_entity_state(malformed, [0x55; 32], 1).expect_err(reason);
+            let expected = format!("SETTLEMENT_CONTINUATION_{reason}_INVALID");
+            assert!(format!("{error:?}").contains(&expected), "{error:?}");
+        }
     }
 }

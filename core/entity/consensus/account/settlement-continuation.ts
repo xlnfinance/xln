@@ -4,6 +4,7 @@ import type { EntityTx, PendingSettlementContinuation } from '../../../types/ent
 import type { EntityState } from '../../types';
 import { getAccountPerspective } from '../../../account/state/perspective';
 import { compareStableText } from '../../../protocol/serialization';
+import { chainRefusesSettlement } from '../../tx/dispute-finalize-guards';
 
 export type SettlementContinuationDisposition =
   | { kind: 'none' }
@@ -59,8 +60,10 @@ export const selectSettlementContinuation = (
   const entries = [...(state.settlementContinuations?.entries() ?? [])]
     .sort(([left], [right]) => compareStableText(left, right));
   if (entries.length === 0) return { kind: 'none' };
+  // A recovered batch leaves first and spends reserve that this simulation cannot see.
   const jBatchBusy = Boolean(
     state.jBatchState?.sentBatch ||
+    state.jBatchState?.recoveryBatches?.length ||
     (state.jBatchState && !isBatchEmpty(state.jBatchState.batch)),
   );
   let firstWaiting: string | undefined;
@@ -96,7 +99,11 @@ export const selectSettlementContinuation = (
     if (workspace.executorIsLeft !== getAccountPerspective(account.state, state.entityId).iAmLeft) {
       throw new Error(`SETTLEMENT_CONTINUATION_EXECUTOR_MISMATCH:${counterpartyId}`);
     }
-    if (jBatchBusy) {
+    // A signed workspace without its nonce is damaged; `settle_execute` stops over it.
+    const refused = workspace.nonceAtSign !== undefined && chainRefusesSettlement(
+      state, counterpartyId, workspace.nonceAtSign, continuation.actions.find(action => action.type === 'r2c'),
+    );
+    if (jBatchBusy || refused) {
       firstWaiting ??= counterpartyId;
       continue;
     }

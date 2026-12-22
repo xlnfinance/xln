@@ -11,14 +11,10 @@ use std::time::{Duration, Instant};
 use rusty_leveldb::{DB, LdbIterator, Options, WriteBatch};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
-use super::bounded::{
-    logical_length, physical_keys_for_length, physical_keys_for_value, physical_rows,
-    previous_physical_keys,
-};
+use super::bounded::{logical_length, physical_keys_for_length, physical_rows};
 use super::codec::{
     decode_head, encode_checkpoint, encode_head, output_digest, validate_storage_row,
 };
-use super::entity_context::frame_entity_context_refs;
 use super::frame::{EncodedRuntimeFrame, ValidatedRuntimeFrame, validate_runtime_frame};
 use super::fsync::{DurableEnv, sync_database_directory};
 use super::keys::{KEY_HEAD, KEY_NATIVE_CHECKPOINT, frame_key};
@@ -61,6 +57,7 @@ struct PreparedRuntimeFrame {
     timestamp: u64,
     digest: [u8; 32],
     materialized_state: bool,
+    certifies_entities: bool,
     next_head: StorageHead,
 }
 
@@ -237,6 +234,7 @@ impl NativeRuntimeStore {
                 frame,
                 digest: envelope.output_digest,
                 materialized_state: true,
+                certifies_entities: envelope.canonical_entity_count > 0,
                 next_head,
             },
             false,
@@ -314,6 +312,7 @@ impl NativeRuntimeStore {
             frame,
             digest: envelope.output_digest,
             materialized_state: envelope.materialized_state,
+            certifies_entities: envelope.canonical_entity_count > 0,
             next_head,
         })
     }
@@ -370,6 +369,23 @@ impl NativeRuntimeStore {
         Ok(())
     }
 
+    /// Restore refuses a checkpoint that certifies Entities but stores no state.
+    fn leaves_state_rows(&self, checkpoint: Option<&super::types::CheckpointGraph>) -> bool {
+        let Some(checkpoint) = checkpoint else {
+            return false;
+        };
+        let changes = &checkpoint.node_changes;
+        if changes.iter().any(|change| change.value.is_some()) {
+            return true;
+        }
+        let deleted: BTreeSet<_> = changes.iter().map(|change| change.key.as_bytes()).collect();
+        !checkpoint.full
+            && self
+                .checkpoint_path_nodes
+                .as_ref()
+                .is_some_and(|rows| rows.keys().any(|key| !deleted.contains(key.as_slice())))
+    }
+
     fn persist_frame(
         &mut self,
         mut prepared: PreparedRuntimeFrame,
@@ -378,14 +394,24 @@ impl NativeRuntimeStore {
         if prepared.materialized_state && self.runtime_machine_keys.is_none() {
             self.runtime_machine_keys = Some(runtime_machine_keys(&mut self.database)?);
         }
+        let full = (prepared.frame.checkpoint.as_ref()).map(|checkpoint| checkpoint.full);
+        if prepared.materialized_state
+            && full == Some(false)
+            && self.checkpoint_path_nodes.is_none()
+        {
+            self.checkpoint_path_nodes = Some(self.path_node_rows()?.into_iter().collect());
+        }
+        if prepared.materialized_state
+            && prepared.certifies_entities
+            && !self.leaves_state_rows(prepared.frame.checkpoint.as_ref())
+        {
+            return Err(NativeStorageError::Checkpoint(
+                "entities-without-state-rows",
+            ));
+        }
         let batch_started = profile.then(Instant::now);
         let mut batch = WriteBatch::default();
-        if prepared
-            .frame
-            .checkpoint
-            .as_ref()
-            .is_some_and(|checkpoint| checkpoint.full)
-        {
+        if full == Some(true) {
             for key in self.path_node_keys()? {
                 batch.delete(&key);
             }
@@ -417,12 +443,12 @@ impl NativeRuntimeStore {
                     .as_ref()
                     .expect("loaded for a materialized checkpoint"),
             )?;
+            let prior = self.checkpoint_path_nodes.as_ref();
             put_checkpoint_rows(
-                &mut self.database,
                 &mut batch,
                 prepared.frame.height,
                 checkpoint,
-                self.checkpoint_path_nodes.as_ref(),
+                prior.filter(|_| !checkpoint.full),
             )?;
             Some(next)
         } else {
@@ -539,15 +565,27 @@ impl NativeRuntimeStore {
     }
 }
 
-fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, NativeStorageError> {
+fn check_frame_sizes(frame: &RuntimeFrameCommit) -> Result<(), NativeStorageError> {
     if frame.frame_bytes.len() > MAX_FRAME_BYTES {
         return Err(NativeStorageError::FrameBytes(frame.frame_bytes.len()));
     }
     if frame.outputs.len() > MAX_OUTPUT_ROWS {
         return Err(NativeStorageError::OutputCount(frame.outputs.len()));
     }
+    match frame
+        .outputs
+        .iter()
+        .find(|row| row.len() > MAX_OUTPUT_BYTES)
+    {
+        Some(row) => Err(NativeStorageError::OutputBytes(row.len())),
+        None => Ok(()),
+    }
+}
+
+fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, NativeStorageError> {
+    check_frame_sizes(frame)?;
     let validated = validate_runtime_frame(&frame.frame_bytes)?;
-    if frame_entity_context_refs(&frame.frame_bytes)? != frame.entity_contexts.frame_refs() {
+    if validated.entity_context_refs != frame.entity_contexts.frame_refs() {
         return Err(NativeStorageError::EntityContext(
             super::EntityContextPayloadError::FrameRefs,
         ));
@@ -565,9 +603,6 @@ fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, N
         });
     }
     for output in &frame.outputs {
-        if output.len() > MAX_OUTPUT_BYTES {
-            return Err(NativeStorageError::OutputBytes(output.len()));
-        }
         validate_storage_row(output)?;
     }
     let digest = output_digest(&frame.outputs)?;
@@ -604,9 +639,11 @@ impl EncodedRuntimeFrame {
 fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeStorageError> {
     let frame = &encoded.commit;
     let validated = &encoded.validated;
-    if frame.frame_bytes.len() > MAX_FRAME_BYTES {
-        return Err(NativeStorageError::FrameBytes(frame.frame_bytes.len()));
-    }
+    // Rows were built by this process's own frame builder and are bound by the
+    // validated output digest checked below; size is the only durable-side
+    // constraint left. Decoding each row again re-parsed bytes this process
+    // just constructed (the import path keeps full validation).
+    check_frame_sizes(frame)?;
     if frame.height != validated.height {
         return Err(NativeStorageError::FrameHeight {
             key: frame.height,
@@ -619,21 +656,7 @@ fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeSto
     {
         return Err(NativeStorageError::DurableToken(frame.height));
     }
-    encoded.validate_resident_values()?;
-    if frame.outputs.len() > MAX_OUTPUT_ROWS {
-        return Err(NativeStorageError::OutputCount(frame.outputs.len()));
-    }
-    // Rows were built by this process's own frame builder and are already
-    // bound by the validated output digest checked above; size is the only
-    // durable-side constraint left. Decoding each row again here re-parsed
-    // bytes this process just constructed (the import path keeps full
-    // validation in validate_frame).
-    for output in &frame.outputs {
-        if output.len() > MAX_OUTPUT_BYTES {
-            return Err(NativeStorageError::OutputBytes(output.len()));
-        }
-    }
-    Ok(())
+    encoded.validate_resident_values()
 }
 
 /// Frame and Entity-context bytes. `put_frame_rows` reports the outbox rows,
@@ -678,25 +701,18 @@ fn put_frame_rows(
     Ok((planned.index, output_bytes as u64))
 }
 
+/// `prior` is the checkpoint that an incremental one changes. A full one has already deleted it.
 fn put_checkpoint_rows(
-    database: &mut DB,
     batch: &mut WriteBatch,
     height: u64,
     checkpoint: &super::types::CheckpointGraph,
     prior: Option<&BTreeMap<Vec<u8>, Vec<u8>>>,
 ) -> Result<(), NativeStorageError> {
     for PathNodeChange { key, value } in &checkpoint.node_changes {
-        let previous_keys = if checkpoint.full {
-            Vec::new()
-        } else if let Some(prior) = prior {
-            prior.get(key.as_bytes()).map_or(Ok(Vec::new()), |value| {
-                physical_keys_for_value(key.as_bytes(), value)
-            })?
-        } else {
-            previous_physical_keys(database, key.as_bytes())?
-        };
-        for physical_key in previous_keys {
-            batch.delete(&physical_key);
+        if let Some(previous) = prior.and_then(|prior| prior.get(key.as_bytes())) {
+            for physical_key in physical_keys_for_length(key.as_bytes(), previous.len())? {
+                batch.delete(&physical_key);
+            }
         }
         if let Some(value) = value {
             for (physical_key, physical_value) in physical_rows(key.as_bytes(), value)? {

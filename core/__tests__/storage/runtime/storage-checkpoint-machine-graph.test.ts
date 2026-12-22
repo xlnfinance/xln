@@ -18,6 +18,7 @@ import {
   KEY_RUNTIME_MACHINE_BRANCH,
   KEY_RUNTIME_MACHINE_LEAF,
   keyRuntimeMachineTreePrefix,
+  keySnapshotManifest,
 } from '../../../node/storage/keys';
 import {
   readStorageFramePayloads,
@@ -174,6 +175,11 @@ test('canonical frames materialize the Runtime-machine graph only at a barrier',
       materialized,
       { includeRuntimeMachine: true },
     )).rejects.toThrow('STORAGE_RUNTIME_MACHINE_NOT_CURRENT:requested=3:current=4');
+    // A manifest that names another height is damage, not a frame without a snapshot.
+    await getRuntimeWalDb(env).put(keySnapshotManifest(3), encodeBuffer({ height: 4, createdAt: 1_000, docCount: 0 }));
+    await expect(readStorageFramePayloads(getRuntimeWalDb(env), materialized))
+      .rejects.toThrow('STORAGE_VERIFY_SNAPSHOT_MANIFEST_HEIGHT_MISMATCH: key=3 manifest=4');
+    await getRuntimeWalDb(env).del(keySnapshotManifest(3));
 
     const current = await readStorageFrameRecord(getRuntimeWalDb(env), 4);
     if (!current) throw new Error('TEST_CURRENT_MATERIALIZED_FRAME_MISSING');

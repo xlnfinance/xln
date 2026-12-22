@@ -108,7 +108,6 @@ fn encoded_frame(
             canonical_state,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],
@@ -217,7 +216,6 @@ fn canonical_only_frame(height: u64, state_root: [u8; 32]) -> RuntimeFrameCommit
             }),
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],
@@ -247,7 +245,7 @@ fn decode_hex(value: &str) -> Vec<u8> {
 fn typescript_entity_context_rows() -> EntityContextPayloadRows {
     let entity = format!("0x{}", "11".repeat(32));
     let signer = format!("0x{}", "22".repeat(20));
-    let replica = format!("{entity}:{signer}");
+    let replica = format!("{entity}:{signer}:2");
     let fixtures = [
         (
             EntityContextPayloadKind::GossipProfile,
@@ -308,7 +306,6 @@ fn frame_with_contexts(height: u64, contexts: EntityContextPayloadRows) -> Runti
             canonical_state: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],
@@ -355,7 +352,7 @@ fn all_nine_typescript_context_paths_validate_and_bind_the_frame_ref() {
     let key = manifest.key(17).expect("path key");
     assert_eq!(key[0], 0x14);
     assert_eq!(&key[1..9], &17_u64.to_be_bytes());
-    assert_eq!(&key[9..11], &109_u16.to_be_bytes());
+    assert_eq!(&key[9..11], &111_u16.to_be_bytes());
     assert_eq!(key[key.len() - 5], EntityContextPayloadKind::Manifest as u8);
     assert_eq!(&key[key.len() - 4..], &0_u32.to_be_bytes());
 }
@@ -444,7 +441,12 @@ fn cross_j_r7_h29_context_refs_recover_canonical_map_order_across_height_widths(
     refs.push(refs[0].clone());
     let duplicate =
         crate::transport::msgpack::encode_framed(&duplicate).expect("duplicate ref bytes");
-    assert!(super::entity_context::frame_entity_context_refs(&duplicate).is_err());
+    assert!(matches!(
+        validate_runtime_frame(&duplicate),
+        Err(RuntimeFrameCodecError::EntityContext(
+            EntityContextPayloadError::FrameRefs
+        )),
+    ));
 
     // A valid but altered manifest keeps its child graph intact. Recovery must
     // still reject the changed manifest digest bound by the original frame.
@@ -760,7 +762,7 @@ fn missing_and_orphan_context_paths_are_rejected() {
 
 #[test]
 fn context_rows_require_canonical_framed_msgpack_below_the_frame_bound() {
-    let replica = format!("0x{}:0x{}", "11".repeat(32), "22".repeat(20));
+    let replica = format!("0x{}:0x{}:2", "11".repeat(32), "22".repeat(20));
     assert!(matches!(
         EntityContextPayloadRow::new(
             &replica,
@@ -908,7 +910,6 @@ fn runtime_frame_bytes_and_hash_match_the_typescript_canonical_golden() {
             canonical_state: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],
@@ -994,6 +995,47 @@ fn a_misaligned_non_ascii_digest_is_rejected_without_a_panic() {
 }
 
 #[test]
+fn a_frame_names_every_digest_in_lower_case_before_it_is_stored() {
+    let commit = canonical_only_frame(2, [0x44; 32]);
+    let frame = crate::decode_storage_payload(&commit.frame_bytes).expect("decode frame");
+    let refused = |frame: &Value| {
+        let bytes = crate::transport::msgpack::encode_framed_runtime_frame(frame).expect("encode");
+        validate_runtime_frame(&bytes).expect_err("a second spelling must be refused")
+    };
+    let mut upper = frame.clone();
+    upper["canonicalStateHash"] = json!(format!("0x{}", "AB".repeat(32)));
+    assert!(matches!(
+        refused(&upper),
+        RuntimeFrameCodecError::Field("canonicalStateHash")
+    ));
+    let (low, high) = (
+        format!("0x{}", "ab".repeat(32)),
+        format!("0x{}", "AB".repeat(32)),
+    );
+    for (entity_id, hash, field) in [
+        (&high, &low, "canonicalEntityHashes.entityId"),
+        (&low, &high, "canonicalEntityHashes.hash"),
+        (&low, &"0x12".to_owned(), "canonicalEntityHashes.hash"),
+    ] {
+        let mut upper = frame.clone();
+        upper["canonicalEntityHashes"] =
+            json!([{ "entityId": entity_id, "hash": hash, "cellCount": 1 }]);
+        assert!(matches!(refused(&upper), RuntimeFrameCodecError::Field(name) if name == field));
+    }
+    // What restore refuses is refused before it is stored.
+    let row = json!({ "entityId": low, "hash": low, "cellCount": 1 });
+    let short = json!({ "entityId": low, "hash": low });
+    for rows in [Value::Null, json!([short]), json!([row, row])] {
+        let mut broken = frame.clone();
+        broken["canonicalEntityHashes"] = rows;
+        assert!(matches!(
+            refused(&broken),
+            RuntimeFrameCodecError::Field(_) | RuntimeFrameCodecError::DuplicateEntity(_)
+        ));
+    }
+}
+
+#[test]
 fn canonical_only_frame_has_no_checkpoint_graph_or_runtime_machine_root() {
     let commit = canonical_only_frame(2, [0x44; 32]);
     assert!(commit.checkpoint.is_none());
@@ -1037,7 +1079,6 @@ fn encoder_rejects_checkpoint_graph_fields_on_nonmaterialized_frames() {
             root_hash: [0x55; 32],
             leaf_count: 1,
         }),
-        account_authority_checkpoints: vec![],
         touched_entities: vec![],
         touched_accounts: vec![],
         touched_book_entities: vec![],
@@ -1510,6 +1551,67 @@ fn account_checkpoint_meta_requires_the_exact_owner_path() {
     ));
 }
 
+/// A cut or misplaced key under a path tag is damage. It used to be skipped, so its node was lost.
+#[test]
+fn a_damaged_path_key_stops_the_read() {
+    for key in [&[0x23][..], &[0x2d], &[0x2e]] {
+        let path = temporary_path("path-key");
+        cleanup(&path);
+        let mut store =
+            NativeRuntimeStore::open(&path, NativeStorageConfig::default()).expect("open");
+        assert!(store.path_node_rows().expect("healthy keys").is_empty());
+        store.database.put(key, &[0xff]).expect("damaged row");
+        match store.path_node_rows() {
+            Err(NativeStorageError::PathKey(damaged)) => assert_eq!(damaged, key),
+            other => panic!("{key:?}: {other:?}"),
+        }
+        drop(store);
+        cleanup(&path);
+    }
+}
+
+fn manifest(byte_length: usize, digest: String) -> Vec<u8> {
+    let number = |value: usize| {
+        CanonicalValue::Number(
+            xln_rscore_protocol::CanonicalNumber::try_from_u64(value as u64).expect("safe"),
+        )
+    };
+    let chunks = byte_length.div_ceil(super::bounded::CHUNK_PAYLOAD_BYTES);
+    crate::encode_storage_payload(&CanonicalValue::Object(vec![
+        ("kind".into(), CanonicalValue::String("boundedValue".into())),
+        ("version".into(), number(1)),
+        ("byteLength".into(), number(byte_length)),
+        ("chunkCount".into(), number(chunks)),
+        ("digest".into(), CanonicalValue::String(digest)),
+    ]))
+    .expect("manifest")
+}
+
+/// The reader reserves the length a manifest names, so a length no chunk key can index is damage.
+#[test]
+fn a_manifest_longer_than_its_chunk_keys_is_refused_before_it_is_read() {
+    let largest = u32::MAX as usize * super::bounded::CHUNK_PAYLOAD_BYTES;
+    let digest = format!("0x{}", "11".repeat(32));
+    let length = |bytes| super::bounded::logical_length(&manifest(bytes, digest.clone()));
+    assert_eq!(length(largest).expect("every chunk has a key"), largest);
+    for bytes in [largest + 1, 9_000_000_000_000_000] {
+        let refused = length(bytes).expect_err("no such chunk key").to_string();
+        assert!(refused.contains("CHUNK_COUNT"), "{refused}");
+    }
+}
+
+/// Parity: "a manifest digest has the one spelling that the writer uses" (bounded-value.test.ts).
+#[test]
+fn a_manifest_digest_has_one_spelling() {
+    let length = |digest| super::bounded::logical_length(&manifest(20_000, digest));
+    let digits = "ab".repeat(32);
+    assert_eq!(length(format!("0x{digits}")).expect("written form"), 20_000);
+    for digest in [format!("0x{}", digits.to_uppercase()), digits] {
+        let refused = length(digest).expect_err("another spelling").to_string();
+        assert!(refused.contains("DIGEST_FORMAT"), "{refused}");
+    }
+}
+
 #[test]
 fn missing_due_checkpoint_is_rejected_before_any_database_write() {
     let path = temporary_path("cadence");
@@ -1581,7 +1683,6 @@ fn storage_wall_decomposition_is_gated_and_does_not_change_wal_rows() {
                 canonical_state: None,
                 runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
                 runtime_machine_root: None,
-                account_authority_checkpoints: vec![],
                 touched_entities: vec![],
                 touched_accounts: vec![],
                 touched_book_entities: vec![],
@@ -1681,4 +1782,169 @@ fn current_typescript_storage_schema_head_round_trip() {
         String::from_utf8(output.stdout).unwrap().trim(),
         "TS_CURRENT_HEAD_ACCEPTED"
     );
+}
+
+/// A frame that restore refuses must be refused before it is written.
+#[test]
+fn a_frame_field_restore_refuses_is_refused_by_the_shared_decoder() {
+    let contexts = typescript_entity_context_rows();
+    let commit = frame_with_contexts(1, contexts);
+    let frame = crate::decode_storage_payload(&commit.frame_bytes).expect("frame");
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut value = frame.clone();
+        change(&mut value);
+        let fields = value.as_object_mut().expect("fields");
+        fields.remove("frameHash");
+        let (_, bytes) = crate::transport::msgpack::encode_and_hash_framed_runtime_frame(
+            fields,
+            "xln.storage.frame",
+        )
+        .expect("a frame with its own valid hash");
+        validate_runtime_frame(&bytes).expect_err("restore refuses this frame")
+    };
+    let key = frame["entityContextRefs"]["value"][0][0].as_str().unwrap();
+    let bare = key.rsplit_once(':').unwrap().0;
+    for replica in [
+        bare.to_owned(),
+        format!("{bare}:0"),
+        format!("{bare}:02"),
+        format!("{bare}:+2"),
+        format!("{bare}:9007199254740992"),
+        format!("{key}:1"),
+        key.replacen("0x11", "0X11", 1),
+    ] {
+        let error = refused(&|frame| frame["entityContextRefs"]["value"][0][0] = json!(replica));
+        assert!(
+            matches!(
+                error,
+                RuntimeFrameCodecError::EntityContext(EntityContextPayloadError::Replica(_))
+            ),
+            "{replica}: {error}"
+        );
+    }
+    let error = refused(&|frame| {
+        frame["entityContextRefs"]["value"][0][1] = json!(format!("0x{}", "AB".repeat(32)));
+    });
+    assert!(matches!(
+        error,
+        RuntimeFrameCodecError::EntityContext(EntityContextPayloadError::Value(_))
+    ));
+    for (name, value) in [
+        ("failedEntityProposals", Value::Null),
+        ("failedEntityProposals", json!([{ "entityId": "0x11" }])),
+        ("jInputs", Value::Null),
+        ("timestamp", json!(-1)),
+        ("queuedAt", json!("1")),
+        ("unknown", json!([])),
+    ] {
+        let error = refused(&|frame| frame["runtimeInput"][name] = value.clone());
+        assert!(
+            matches!(error, RuntimeFrameCodecError::Field(_)),
+            "{name}: {error}"
+        );
+    }
+    assert!(matches!(
+        refused(&|frame| frame["accountAuthorityCheckpoints"] = json!([])),
+        RuntimeFrameCodecError::Fields
+    ));
+}
+
+#[test]
+fn a_context_manifest_belongs_to_the_exact_entity_height_of_its_key() {
+    let rows = typescript_entity_context_rows();
+    let moved = rows
+        .rows()
+        .iter()
+        .map(|row| {
+            let (proposer, _) = row.replica_id().rsplit_once(':').expect("height");
+            EntityContextPayloadRow::new(
+                format!("{proposer}:3"),
+                row.kind(),
+                row.index(),
+                row.value().to_vec(),
+            )
+            .expect("row")
+        })
+        .collect();
+    assert!(matches!(
+        EntityContextPayloadRows::validate(moved),
+        Err(EntityContextPayloadError::Value("manifest.header.height"))
+    ));
+}
+
+/// Restore answers `CHECKPOINT_STATE_ROWS_EMPTY` for this checkpoint.
+#[test]
+fn a_checkpoint_that_certifies_entities_must_leave_their_state_rows() {
+    let (_, leaves) = runtime_machine_fixture();
+    let checkpoint = |height: u64, full: bool, node_changes: Vec<PathNodeChange>| {
+        let graph = PersistentRadixMap::empty()
+            .updated(
+                leaves[0].path_bytes.clone(),
+                crate::decode_storage_payload(&leaves[0].value_bytes).unwrap(),
+                Sha256::digest(&leaves[0].value_bytes).into(),
+            )
+            .unwrap();
+        build_runtime_frame_commit(
+            CanonicalRuntimeFrameDraft {
+                height,
+                timestamp: height,
+                prev_frame_hash: [0; 32],
+                replica_meta_digest: [0x11; 32],
+                runtime_component_digests: vec![],
+                materialized_state: true,
+                canonical_state: Some(CanonicalStateCommitment {
+                    state_hash: [0x44; 32],
+                    entity_hashes: vec![RuntimeFrameEntityHash {
+                        entity_id: [0x11; 32],
+                        hash: [0x22; 32],
+                        cell_count: 1,
+                    }],
+                }),
+                runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
+                runtime_machine_root: Some(RuntimeMachineGraphRoot {
+                    root_hash: graph.root_hash(),
+                    leaf_count: 1,
+                }),
+                touched_entities: vec![],
+                touched_accounts: vec![],
+                touched_book_entities: vec![],
+            },
+            EntityContextPayloadRows::empty(),
+            vec![],
+            Some(CheckpointGraph {
+                state_root: [0x44; 32],
+                full,
+                node_changes,
+                runtime_machine_leaves: leaves.clone(),
+            }),
+        )
+        .expect("frame")
+        .commit
+    };
+    let path = temporary_path("entities-without-state-rows");
+    cleanup(&path);
+    let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default()).unwrap();
+    for full in [true, false] {
+        assert!(matches!(
+            store.append_frame(checkpoint(1, full, vec![])),
+            Err(NativeStorageError::Checkpoint(
+                "entities-without-state-rows"
+            ))
+        ));
+    }
+    let row = |value: Option<Vec<u8>>| PathNodeChange {
+        key: PathNodeKey::new([vec![0x17], vec![0x11; 32]].concat()).unwrap(),
+        value,
+    };
+    let stored = vec![row(Some(output("account-meta")))];
+    store.append_frame(checkpoint(1, true, stored)).unwrap();
+    store.append_frame(checkpoint(2, false, vec![])).unwrap();
+    assert!(matches!(
+        store.append_frame(checkpoint(3, false, vec![row(None)])),
+        Err(NativeStorageError::Checkpoint(
+            "entities-without-state-rows"
+        ))
+    ));
+    drop(store);
+    cleanup(&path);
 }

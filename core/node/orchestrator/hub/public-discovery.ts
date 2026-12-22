@@ -1,4 +1,5 @@
-import { normalizeRuntimeKey, type RelayStore } from '../../network/relay/store';
+import { type RelayStore } from '../../network/relay/store';
+import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
 import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-config';
@@ -78,7 +79,7 @@ const collectOperatorHubs = (
   hubChildren.flatMap((child) => {
     const entityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim();
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '').trim();
-    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
     const apiReachable = Boolean(child.lastInfo || child.lastHealth);
     const online =
@@ -143,7 +144,7 @@ const attachOfflineHubRouting = (
     const normalizedJurisdiction = buildJurisdictionMetadata(profile.metadata?.jurisdiction as RawHubJurisdiction | undefined).jurisdiction;
     const stack = hubStackId(normalizedJurisdiction);
     const expectedRuntime = stack ? operatorRuntimeByStackKey.get(`${id}@${stack}`) : undefined;
-    return Boolean(expectedRuntime && normalizeRuntimeKey(profile.runtimeId) === expectedRuntime);
+    return Boolean(expectedRuntime && normalizeRuntimeId(profile.runtimeId) === expectedRuntime);
   });
   const reach = hubReach(profiles, online, HUB_MESH_TOKEN_ID, operatorIds);
   for (const hub of hubsByKey.values()) {
@@ -202,7 +203,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
   for (const hub of operatorHubs) {
     const id = hub.entityId.trim().toLowerCase();
     const stack = hubStackId(hub.metadata.jurisdiction);
-    const runtime = normalizeRuntimeKey(hub.runtimeId);
+    const runtime = normalizeRuntimeId(hub.runtimeId);
     if (id && stack) operatorRuntimeByStackKey.set(`${id}@${stack}`, runtime);
     else if (id) operatorStacklessIds.add(id);
   }
@@ -214,7 +215,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
     if (profile?.metadata?.isHub !== true) continue;
     const profileId = String(profile.entityId || '').trim().toLowerCase();
     if (!profileId) continue;
-    const runtimeId = normalizeRuntimeKey(profile.runtimeId);
+    const runtimeId = normalizeRuntimeId(profile.runtimeId);
     const online = Boolean(runtimeId && relayStore.clients.has(runtimeId));
     const jurisdiction = profile.metadata?.jurisdiction as RawHubJurisdiction | undefined;
     addHub({
@@ -315,7 +316,7 @@ export const getDebugEntityEntries = (input: {
   for (const [entityId, entry] of relayStore.gossipProfiles.entries()) {
     const profile = entry.profile || {};
     const runtimeId = typeof profile.runtimeId === 'string' ? profile.runtimeId : undefined;
-    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     const metadata =
       profile?.metadata && typeof profile.metadata === 'object'
         ? profile.metadata as Record<string, unknown>
@@ -348,7 +349,7 @@ export const getDebugEntityEntries = (input: {
         name: child.name,
       }];
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
-    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     const online = child.proc?.exitCode === null && Boolean(child.lastHealth);
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();

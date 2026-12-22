@@ -188,7 +188,7 @@ const fatalIncidentRoutes = [
         ],
       ],
       ['core/node/network/relay/debug-http.ts', ["event: 'browser_error'", "source: 'browser'"]],
-      ['core/node/orchestrator/orchestrator.ts', ['incidentSink: incident => debugIncidentJournal.record(incident)']],
+      ['core/node/orchestrator/orchestrator.ts', ['incidentJournal: debugIncidentJournal,']],
     ],
   },
   {
@@ -206,7 +206,7 @@ const fatalIncidentRoutes = [
         [
           'attachManagedChildFatalIpc(',
           'persistManagedChildFatalReport(',
-          'incidentSink: incident => debugIncidentJournal.record(incident)',
+          'incidentJournal: debugIncidentJournal,',
         ],
       ],
     ],
@@ -218,7 +218,8 @@ const fatalIncidentRoutes = [
         'core/node/api/server/index.ts',
         [
           "process.env['XLN_SERVER_DEBUG_INCIDENT_JOURNAL_PATH'] || `${dbRootPath}.debug-incidents.jsonl`",
-          'incidentSink: incident => incidentJournal.record(incident)',
+          'const incidentJournal = openRelayIncidentJournal(incidentJournalPath);',
+          '    incidentJournal,\n',
           'startRuntimeLoop(env, {',
           'onFatal: async payload => {',
           "serverLog.error('runtime.loop_fatal'",
@@ -234,7 +235,7 @@ const fatalIncidentRoutes = [
         [
           'pushManagedChildIncident(',
           'persistOrchestratorFailure(',
-          'incidentSink: incident => debugIncidentJournal.record(incident)',
+          'incidentJournal: debugIncidentJournal,',
         ],
       ],
     ],

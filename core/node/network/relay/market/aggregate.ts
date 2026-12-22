@@ -135,7 +135,7 @@ const mergeLevels = (
 };
 
 const percent = (spread: bigint, ask: bigint): string => {
-  if (spread < 0n || ask <= 0n) return '-';
+  if (ask <= 0n) return '-';
   const scaled = (spread * 100_000n) / ask;
   return `${(scaled / 1_000n).toString()}.${(scaled % 1_000n).toString().padStart(3, '0')}`;
 };
@@ -165,7 +165,9 @@ export const aggregateMarketSnapshots = (
   const asks = mergeLevels(snapshots, 'asks', cappedDepth);
   const bestBid = bids[0] ? BigInt(bids[0].price) : null;
   const bestAsk = asks[0] ? BigInt(asks[0].price) : null;
-  const spread = bestBid !== null && bestAsk !== null ? bestAsk - bestBid : null;
+  // Bids and asks of different hubs may cross, and so may those of one hub while its matched
+  // orders wait for the peer's ACK. A crossed book has no spread.
+  const spread = bestBid !== null && bestAsk !== null && bestAsk >= bestBid ? bestAsk - bestBid : null;
   const trades = snapshots.flatMap(snapshot => {
     const observation = observeTrade(observations, snapshot, observedAt);
     return observation ? [{ hubEntityId: snapshot.hubEntityId, ...observation }] : [];

@@ -4,6 +4,7 @@ import type {
   TowerModeV1,
   TowerReceiptV1,
 } from '../bundle/types';
+import { normalizeTowerModeV1 } from '../bundle/types';
 
 /**
  * Wallet-independent shapes for finding an encrypted Runtime backup again.
@@ -107,9 +108,6 @@ export const normalizeTowerBaseUrl = (url: string): string =>
     .trim()
     .replace(/\/+$/, '');
 
-export const normalizeRecoveryTowerMode = (mode: unknown): TowerModeV1 =>
-  mode === 'delayed_last_resort' ? mode : 'blind_backup';
-
 export const normalizeRecoveryTowerConfigs = (
   towers: readonly RecoveryTowerConfig[] | undefined,
 ): RecoveryTowerConfig[] => {
@@ -121,7 +119,7 @@ export const normalizeRecoveryTowerConfigs = (
       ...tower,
       id: tower.id || `tower-${deduped.size + 1}`,
       url,
-      towerMode: normalizeRecoveryTowerMode(tower.towerMode),
+      towerMode: normalizeTowerModeV1(tower.towerMode),
       enabled: true,
     });
   }

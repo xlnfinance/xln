@@ -77,8 +77,7 @@ export const prepareLiveStateGraph = async (options: {
       throw new Error(`STORAGE_ENTITY_DOC_BLOB_FORBIDDEN:${doc.entityId}`);
     }
     const cacheKey = accountCacheKey(doc.entityId, doc.counterpartyId);
-    const layout = await prepareAccountStorageLayout(
-      options.db,
+    const layout = prepareAccountStorageLayout(
       doc.entityId,
       doc.counterpartyId,
       liveKeyForRef(doc),

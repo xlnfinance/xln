@@ -3,7 +3,7 @@ import { decryptRuntimeRecoveryBundle } from '../bundle/crypto';
 import { deriveSignerAddressSync } from '../../../../account/crypto';
 import { normalizeRuntimeId } from '../bundle/seed-identity';
 import { isRecord } from '../../../../support/boundary-guards';
-import type { EncryptedRuntimeRecoveryBundleV1, RuntimeRecoveryBundleV1, TowerReceiptV1 } from '../bundle/types';
+import type { EncryptedRuntimeRecoveryBundleV1, RuntimeRecoveryBundleV1 } from '../bundle/types';
 import type {
   RuntimeRecoveryCandidate,
   RuntimeRecoveryCandidateSource,
@@ -86,7 +86,6 @@ type RuntimeRecoveryCandidateInput = {
   crypto?: RuntimeRecoveryCryptoPort | undefined;
   towerUrl?: string | undefined;
   peerId?: string | undefined;
-  receipt?: TowerReceiptV1 | undefined;
   onInvalid?: (message: string) => void;
 };
 
@@ -100,19 +99,11 @@ const analyzeConnectedRecoveryBundles = (
     throw new Error('RECOVERY_CANDIDATE_SNAPSHOT_MISSING');
   }
   const tails = bundles.filter(bundle => bundle.kind === 'journal_tail');
-  const rootByBundle = new Map<RuntimeRecoveryBundleV1, RuntimeRecoveryBundleV1>();
-  const frontier: RuntimeRecoveryBundleV1[] = [];
-  for (const snapshot of snapshots) {
-    rootByBundle.set(snapshot, snapshot);
-    frontier.push(snapshot);
-  }
-  while (frontier.length > 0) {
-    const parent = frontier.shift();
-    if (!parent) break;
+  // Breadth first: the loop below also visits the tails that it adds to the map.
+  const rootByBundle = new Map(snapshots.map(snapshot => [snapshot, snapshot] as const));
+  for (const [parent, rootSnapshot] of rootByBundle) {
     const parentHash = parent.checkpointHash ? String(parent.checkpointHash).trim().toLowerCase() : '';
     if (!parentHash) continue;
-    const rootSnapshot = rootByBundle.get(parent);
-    if (!rootSnapshot) continue;
     for (const tail of tails) {
       if (rootByBundle.has(tail)) continue;
       if (
@@ -121,7 +112,6 @@ const analyzeConnectedRecoveryBundles = (
         String(tail.baseCheckpointHash || '').trim().toLowerCase() === parentHash
       ) {
         rootByBundle.set(tail, rootSnapshot);
-        frontier.push(tail);
       }
     }
   }
@@ -152,9 +142,7 @@ export const buildRuntimeRecoveryCandidate = async (
   const rejected: unknown[] = [];
   for (const encrypted of input.encryptedBundles) {
     try {
-      const bundle = decryptOptions === undefined
-        ? await decrypt(encrypted, input.seed)
-        : await decrypt(encrypted, input.seed, decryptOptions);
+      const bundle = await decrypt(encrypted, input.seed, decryptOptions);
       const runtimeId = normalizeRuntimeId(bundle.runtimeId);
       if (!runtimeId || runtimeId !== input.expectedRuntimeId) {
         throw new Error(
@@ -190,7 +178,6 @@ export const buildRuntimeRecoveryCandidate = async (
     sourceLabel: input.sourceLabel,
     ...(input.towerUrl ? { towerUrl: input.towerUrl } : {}),
     ...(input.peerId ? { peerId: input.peerId } : {}),
-    ...(input.receipt ? { receipt: input.receipt } : {}),
     encryptedBundles: encryptedConnected,
     bundles: connected,
     tipBundle,

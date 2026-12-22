@@ -27,14 +27,14 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     },
   },
   r2c: {
-    required: { counterpartyId: 'string', tokenId: 'tokenId', amount: 'bigint' },
+    required: { counterpartyId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
     optional: {
-      receivingEntityId: 'string', rebalanceQuoteId: 'integer',
+      receivingEntityId: 'entityId', rebalanceQuoteId: 'integer',
       rebalanceFeeTokenId: 'tokenId', rebalanceFeeAmount: 'bigint',
     },
   },
-  r2r: { required: { toEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' } },
-  r2e: { required: { receivingEntity: 'string', tokenId: 'tokenId', amount: 'bigint' } },
+  r2r: { required: { toEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
+  r2e: { required: { receivingEntity: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
   j_broadcast: { optional: { hankoSignature: 'string', feeOverrides: 'record' } },
   entityRegistryTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
   entityRegistryReleaseControlShares: {
@@ -53,11 +53,11 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   j_abort_sent_batch: { optional: { reason: 'string', requeueToCurrent: 'boolean' } },
   j_clear_batch: { optional: { reason: 'string' } },
   extendCredit: {
-    required: { counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' },
+    required: { counterpartyEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
   },
   requestCredit: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint', requestId: 'string',
+      counterpartyEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint', requestId: 'string',
     },
   },
   lendingOffer: {
@@ -94,7 +94,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   lendingClosePosition: { required: { hubEntityId: 'string', positionId: 'string' } },
   setAccountCreditPolicy: {
     required: {
-      counterpartyEntityId: 'string',
+      counterpartyEntityId: 'entityId',
       usdCreditLimitMinor: 'nullableBigint',
     },
     optional: {
@@ -122,13 +122,13 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   },
   setRebalancePolicy: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'tokenId', r2cRequestSoftLimit: 'bigint',
+      counterpartyEntityId: 'entityId', tokenId: 'tokenId', r2cRequestSoftLimit: 'bigint',
       hardLimit: 'bigint', maxAcceptableFee: 'bigint',
     },
   },
   placeSwapOffer: {
     required: {
-      counterpartyEntityId: 'string', offerId: 'string', giveTokenId: 'tokenId',
+      counterpartyEntityId: 'entityId', offerId: 'string', giveTokenId: 'tokenId',
       giveTokenDecimals: 'integer', giveAmount: 'bigint', wantTokenId: 'tokenId',
       wantTokenDecimals: 'integer', wantAmount: 'bigint',
       maxFee: 'bigint', minNetReceive: 'bigint',
@@ -136,7 +136,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     optional: { priceTicks: 'bigint', timeInForce: 'integer' },
     literals: { timeInForce: [0, 1, 2] },
   },
-  proposeCancelSwap: { required: { counterpartyEntityId: 'string', offerId: 'string' } },
+  proposeCancelSwap: { required: { counterpartyEntityId: 'entityId', offerId: 'string' } },
   initOrderbookExt: {
     required: {
       name: 'string', spreadDistribution: 'record', referenceTokenId: 'tokenId',
@@ -145,20 +145,20 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   },
   mintReserves: { required: { tokenId: 'tokenId', amount: 'bigint' } },
   settle_propose: {
-    required: { counterpartyEntityId: 'string', ops: 'array' },
+    required: { counterpartyEntityId: 'entityId', ops: 'array' },
     optional: { executorIsLeft: 'boolean', memo: 'string', continuation: 'record' },
   },
   settle_update: {
-    required: { counterpartyEntityId: 'string', ops: 'array' },
+    required: { counterpartyEntityId: 'entityId', ops: 'array' },
     optional: { executorIsLeft: 'boolean', memo: 'string' },
   },
-  settle_approve: { required: { counterpartyEntityId: 'string', workspaceHash: 'string' } },
+  settle_approve: { required: { counterpartyEntityId: 'entityId', workspaceHash: 'string' } },
   settle_execute: {
-    required: { counterpartyEntityId: 'string' },
+    required: { counterpartyEntityId: 'entityId' },
     optional: { disableC2RShortcut: 'boolean' },
   },
   settle_reject: {
-    required: { counterpartyEntityId: 'string' },
+    required: { counterpartyEntityId: 'entityId' },
     optional: { reason: 'string' },
   },
 } as const satisfies Readonly<Record<string, EntityTxDataSchema>>;

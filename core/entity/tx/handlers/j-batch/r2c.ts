@@ -5,13 +5,12 @@
  * Reference: 2019src.txt lines 233-239 (reserveToCollateral batchAdd)
  * Reference: Depository.sol reserveToCollateral() (line 1035)
  *
- * Enhanced: optional rebalance fee collection (atomic with deposit)
- * See docs/rebalance.md for fee flow spec
+ * A deposit may answer an accepted fee quote. See docs/rebalance.md for the fee flow.
  *
  * Flow:
  * 1. Entity validates sufficient reserve
  * 2. Add R→C operation to jBatch
- * 3. If rebalanceQuoteId present: validate + collect fee via bilateral offdelta shift
+ * 3. If rebalanceQuoteId present: check the quote and spend it, without moving the fee here
  * 4. Wait for jBatch crontab to broadcast
  * 5. On-chain event triggers bilateral account state update
  */
@@ -25,7 +24,7 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { batchAddReserveToCollateral, initJBatch, reserveSpendIssue } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, formatAmount, shortId } from '../../../../support/logger';
-import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { depositFitsPair, describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
@@ -172,8 +171,8 @@ export async function handleR2C(
   accountTxs?: never[];
 }> {
   const { counterpartyId, receivingEntityId, tokenId, amount, rebalanceQuoteId } = entityTx.data;
-  const receivingEntity = String(receivingEntityId || entityState.entityId || '').trim().toLowerCase();
-  const isLocalReceivingEntity = receivingEntity === String(entityState.entityId || '').trim().toLowerCase();
+  const receivingEntity = receivingEntityId ?? entityState.entityId;
+  const isLocalReceivingEntity = receivingEntity === entityState.entityId;
   r2cLog.debug('start', {
     entity: shortId(entityState.entityId),
     counterparty: shortId(counterpartyId),
@@ -189,14 +188,13 @@ export async function handleR2C(
   const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
   if (admissionIssue) throw new MalformedEntityFrameInputError('r2c', admissionIssue);
 
+  const deposit = { receivingEntity, counterparty: counterpartyId, tokenId, amount };
+  if (!depositFitsPair(entityState.jBatchState?.batch, deposit)) {
+    throw new MalformedEntityFrameInputError('r2c', 'AMOUNT_OVERFLOW');
+  }
+
   // Validate: Do we have enough reserve?
-  const reserveIssue = getReserveCandidateIssue(entityState, {
-    type: 'reserveToCollateral',
-    receivingEntity,
-    counterparty: counterpartyId,
-    tokenId,
-    amount,
-  });
+  const reserveIssue = getReserveCandidateIssue(entityState, { type: 'reserveToCollateral', ...deposit });
   if (reserveIssue) {
     r2cLog.debug('reserve.admission_failed', {
       entity: shortId(entityState.entityId),

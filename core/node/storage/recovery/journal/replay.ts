@@ -9,6 +9,7 @@ import { buildRecoveryJournalFromStorageFrame } from '../../queries';
 import type { RuntimeStorageApiDeps } from '../../runtime-storage-deps';
 import { assertStorageSafetyOverridesAllowed } from '../../commit/safety';
 import type { LoadedRuntimeStorage } from '../load';
+import { clampRestoreHeight } from '../source';
 import { assertFrameRecordLinked, verifyPersistedFrameState } from '../verify';
 import { borrowOpenRuntimeWalDb } from '../../runtime-dbs';
 
@@ -40,21 +41,12 @@ const resolveReplayTarget = async (
   // Unsafe restore switches are rejected even for an empty database. Otherwise
   // a daemon could silently boot a fresh Runtime under an unsafe configuration.
   assertStorageSafetyOverridesAllowed();
-  const latestHeight = await reads.resolvePersistedLatestHeight(env);
-  if (latestHeight <= 0) return null;
-  const targetHeight = Math.max(
-    1,
-    Math.min(
-      latestHeight,
-      Number.isFinite(Number(targetHeightOverride)) ? Math.floor(Number(targetHeightOverride)) : latestHeight,
-    ),
-  );
+  const persisted = await reads.openPersistedStorage(env);
+  if (!persisted) return null;
+  const { latestHeight, latestMaterializedHeight } = persisted.head;
+  const targetHeight = clampRestoreHeight(latestHeight, targetHeightOverride);
   const selectedSnapshotHeight = await reads.resolvePersistedSnapshotHeight(env, targetHeight);
-  const selectedMaterializedHeight = (await reads.listPersistedStorageHandles(env)).reduce(
-    (highest, handle) =>
-      handle.latestMaterializedHeight <= targetHeight ? Math.max(highest, handle.latestMaterializedHeight) : highest,
-    0,
-  );
+  const selectedMaterializedHeight = latestMaterializedHeight <= targetHeight ? latestMaterializedHeight : 0;
   const selectedCheckpointHeight = Math.max(selectedSnapshotHeight, selectedMaterializedHeight);
   if (selectedCheckpointHeight > 0) {
     return {
@@ -93,16 +85,6 @@ const assertReplayedFrameMatches = (env: RuntimeReplica, frame: RuntimeFrame): v
   );
 };
 
-const restoreReplayOverlay = async (
-  reads: PersistedStorageReadApi,
-  env: RuntimeReplica,
-  targetHeight: number,
-): Promise<void> => {
-  // The dirty overlay is derived from replayed Runtime inputs. There is no
-  // separately persisted activity or frame-history sidecar.
-  await reads.restoreOverlayFromFrameLog(env, targetHeight);
-};
-
 const finalizeReplay = async (
   reads: PersistedStorageReadApi,
   restored: LoadedRuntimeStorage,
@@ -110,7 +92,9 @@ const finalizeReplay = async (
   frame: RuntimeFrame,
 ): Promise<void> => {
   assertReplayedFrameMatches(restored.env, frame);
-  await restoreReplayOverlay(reads, restored.env, target.targetHeight);
+  // The dirty overlay is derived from replayed Runtime inputs. There is no
+  // separately persisted activity or frame-history sidecar.
+  await reads.restoreOverlayFromFrameLog(restored.env, target.targetHeight);
   await assertCertifiedRegistrationEvidenceStore(restored.env);
   writeRuntimeMetadata(restored.env, '__replayMeta', {
     checkpointHeight: target.selectedCheckpointHeight,

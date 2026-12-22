@@ -189,7 +189,6 @@ impl Case {
             description: None,
             cross_jurisdiction_route_id: route_id.map(str::to_string),
             starter_initial_arguments: None,
-            starter_counter_arguments: None,
         };
         apply_start(
             &mut self.state,
@@ -203,6 +202,10 @@ impl Case {
     }
 
     fn prepare(&mut self, min_cooldown_ms: u64) {
+        self.try_prepare(min_cooldown_ms).expect("prepare");
+    }
+
+    fn try_prepare(&mut self, min_cooldown_ms: u64) -> Result<(), EntityKernelError> {
         let views = self.views();
         apply_prepare(
             &mut self.state,
@@ -220,7 +223,6 @@ impl Case {
             &mut self.events,
             &mut Vec::new(),
         )
-        .expect("prepare");
     }
 
     fn finalize(&mut self) -> Result<(), EntityKernelError> {
@@ -426,6 +428,107 @@ fn prepare_without_cooldown_queues_one_start() {
     );
 }
 
+/// Parity: "a cooldown past the last safe timestamp refuses only the command" (TS).
+#[test]
+fn a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command() {
+    let last = xln_rscore_protocol::JS_MAX_SAFE_INTEGER - 1_000;
+    for cooldown in [last + 1, u64::MAX] {
+        let mut case = Case::new(1_000).peer_signed(1, false);
+        let before = case.state.clone();
+        let refused = case.try_prepare(cooldown);
+        assert!(
+            matches!(&refused, Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                if detail == "PREPARE_DISPUTE_COOLDOWN_INVALID"),
+            "{refused:?}"
+        );
+        assert_eq!(case.state, before);
+        assert!(case.mutations.is_empty() && case.events.is_empty());
+    }
+    Case::new(1_000).peer_signed(1, false).prepare(last);
+}
+
+/// The peer's board needs its signer and another registered Entity, which signs through its
+/// own board.
+/// Parity: `verifyHankoForHash` with `observerState`.
+#[test]
+fn a_proof_signed_through_a_registered_member_entity_verifies() {
+    use xln_rscore_hanko::abi::word_from_usize as word;
+    use xln_rscore_hanko::codec::{
+        WireClaim, pack_hanko_signatures, recover_hanko_signatures, unpack_hanko_signatures,
+    };
+    use xln_rscore_hanko::{
+        BoardMember, HankoEnvelope, SemanticClaim, decode_hanko_envelope, encode_hanko_envelope,
+        hash_hanko_board_claim,
+    };
+    const CHILD: [u8; 32] = [3; 32];
+    let delays = BoardDelays::default();
+    let seat = |entity_id| BoardMember {
+        entity_id,
+        weight: 1,
+    };
+    let claim = |entity_id, members: &[usize]| WireClaim {
+        entity_id,
+        entity_indexes: members.iter().copied().map(word).collect(),
+        weights: vec![word(1); members.len()],
+        threshold: word(members.len()),
+        board_change_delay: delays.board_change_delay,
+        control_change_delay: delays.control_change_delay,
+        dividend_change_delay: delays.dividend_change_delay,
+    };
+    for child_known in [true, false] {
+        let mut case = Case::new(1_000).peer_signed(3, false).preparing(ready());
+        let proof = case.view.counterparty_dispute.as_mut().expect("proof");
+        // The same key signs; only the claims around its signature differ.
+        let single = decode_hanko_envelope(proof.hanko.as_ref().expect("Hanko")).expect("envelope");
+        let signatures = unpack_hanko_signatures(&single.packed_signatures).expect("signature");
+        let signer = recover_hanko_signatures(&proof.hash, &single.packed_signatures)
+            .expect("signer")[0]
+            .signer_entity_id;
+        let parent_board = hash_hanko_board_claim(&SemanticClaim {
+            entity_id: [2; 32],
+            members: vec![seat(signer), seat(CHILD)],
+            threshold: 2,
+            delays,
+        });
+        proof.hanko = Some(
+            encode_hanko_envelope(&HankoEnvelope {
+                placeholders: vec![],
+                packed_signatures: pack_hanko_signatures(&signatures).expect("packed"),
+                // Index 0 is the signer, 1 the first claim.
+                claims: vec![claim(CHILD, &[0]), claim([2; 32], &[0, 1])],
+                member_signatures: vec![],
+            })
+            .expect("nested envelope"),
+        );
+        let boards = case.state.certified_board_state.as_mut().expect("boards");
+        let known = *boards.resolve(&[2; 32]).expect("peer board");
+        let child_board = known.board_hash;
+        boards
+            .put(crate::CertifiedBoardRecord {
+                board_hash: parent_board,
+                board_epoch: known.board_epoch + 1,
+                ..known
+            })
+            .expect("parent board");
+        if child_known {
+            boards
+                .put(crate::CertifiedBoardRecord {
+                    entity_id: CHILD,
+                    board_hash: child_board,
+                    ..known
+                })
+                .expect("child board");
+        }
+        case.start().expect("answered");
+        assert_eq!(
+            case.batch().dispute_starts.len(),
+            usize::from(child_known),
+            "{:?}",
+            case.messages()
+        );
+    }
+}
+
 #[test]
 fn start_never_binds_our_own_draft_as_counter_evidence() {
     let mut case = Case::new(1_000).peer_signed(97, false);
@@ -536,7 +639,6 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
             description: None,
             cross_jurisdiction_route_id: None,
             starter_initial_arguments: None,
-            starter_counter_arguments: None,
         }),
     ));
     let broadcast = admitted(LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {

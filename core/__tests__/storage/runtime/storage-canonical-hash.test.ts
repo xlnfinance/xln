@@ -27,7 +27,6 @@ import type { EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
   projectReplayVerifiableRuntimePostStateView,
-  buildReplayVerifiableRuntimeMachineSnapshot,
   buildDurableRuntimeMachineSnapshot,
   buildStorageRuntimeMachineSnapshot,
   projectReplayVerifiableRuntimeMachine,
@@ -37,6 +36,9 @@ import { computeEntityAccountValueHash } from '../../../entity/consensus/state-r
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { prepareRuntimeMachineGraphRows } from '../../../node/storage/wal/runtime-machine-graph';
 import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
+
+const replayVerifiableMachine = (env: RuntimeReplica): Record<string, unknown> =>
+  projectReplayVerifiableRuntimeMachine(buildDurableRuntimeMachineSnapshot(env));
 
 const signerIds = [`0x${'11'.repeat(20)}`, `0x${'12'.repeat(20)}`];
 const consensusConfig = {
@@ -340,8 +342,8 @@ test('replay oracle canonicalizes empty optional Runtime input queues', () => {
     },
   } as RuntimeReplica;
 
-  expect(buildReplayVerifiableRuntimeMachineSnapshot(withEmptyOptionals))
-    .toEqual(buildReplayVerifiableRuntimeMachineSnapshot(base));
+  expect(replayVerifiableMachine(withEmptyOptionals))
+    .toEqual(replayVerifiableMachine(base));
 });
 
 test('replay oracle excludes process-local Runtime lifecycle failures', () => {
@@ -357,10 +359,10 @@ test('replay oracle excludes process-local Runtime lifecycle failures', () => {
   const running = { ...base, infrastructure: { halted: false } } as RuntimeReplica;
   const halted = { ...base, infrastructure: { halted: true } } as RuntimeReplica;
 
-  expect(buildReplayVerifiableRuntimeMachineSnapshot(running))
-    .toEqual(buildReplayVerifiableRuntimeMachineSnapshot(base));
-  expect(buildReplayVerifiableRuntimeMachineSnapshot(halted))
-    .toEqual(buildReplayVerifiableRuntimeMachineSnapshot(base));
+  expect(replayVerifiableMachine(running))
+    .toEqual(replayVerifiableMachine(base));
+  expect(replayVerifiableMachine(halted))
+    .toEqual(replayVerifiableMachine(base));
 });
 
 test('canonical storage hash is deterministic across orderbook pair index insertion order', () => {

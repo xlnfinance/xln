@@ -12,7 +12,6 @@ import {
   closeRuntimeDb,
   createEmptyEnv,
   enqueueRuntimeInput,
-  openDetachedRuntimeRecording,
   processRuntime,
   restoreEnvFromCheckpointSnapshot,
   restoreEnvFromRecoveryBundles,
@@ -30,7 +29,7 @@ import {
 import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { resolveDbPath } from '../../../node/storage/runtime-db-path';
-import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal';
+import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
 import { handleRecoveryDiscover, handleTowerAppointment, handleTowerRestore } from '../../../node/watchtower/http';
 import type { JurisdictionConfig } from '../../../entity/types';
@@ -668,14 +667,16 @@ describe('runtime recovery tower', () => {
       { ...recording, untrustedExtra: true }]) {
       expect(() => validateRuntimeRecording(invalid)).toThrow();
     }
-    const detached = openDetachedRuntimeRecording(recording, runtimeSeed);
-    const baseProjection = await detached.readAtHeight(baseHeight);
-    expect(baseProjection.state.height).toBe(baseHeight);
-    const targetProjection = await detached.readAtHeight(env.state.height);
-    expect(targetProjection.state.height).toBe(env.state.height);
-    expect(computeCanonicalStateHashFromEnv(targetProjection)).toBe(originalPersistedHash);
-    await detached.close();
-    await expect(detached.readAtHeight(baseHeight)).rejects.toThrow('RUNTIME_RECORDING_ADAPTER_CLOSED');
+    const { bundles } = validateRuntimeRecording(recording);
+    for (const targetHeight of [baseHeight, env.state.height]) {
+      const projection = trackRuntimeEnv(
+        await restoreEnvFromRecoveryBundles(bundles, { runtimeSeed, runtimeId, targetHeight, readOnly: true }),
+      );
+      expect(projection.state.height).toBe(targetHeight);
+      if (targetHeight === env.state.height) {
+        expect(computeCanonicalStateHashFromEnv(projection)).toBe(originalPersistedHash);
+      }
+    }
 
     const persistedRecording = await buildPersistedRuntimeRecording(env, {
       signers,

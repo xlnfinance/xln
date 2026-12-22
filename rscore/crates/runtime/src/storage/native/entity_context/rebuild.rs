@@ -135,10 +135,11 @@ mod tests {
     fn verified_path_rows_rebuild_the_exact_logical_context() {
         let entity = format!("0x{}", "11".repeat(32));
         let signer = format!("0x{}", "22".repeat(20));
-        let replica = format!("{entity}:{signer}");
+        let proposer = format!("{entity}:{signer}");
+        let replica = format!("{proposer}:1");
         let header = json!({
             "version": 1,
-            "proposerReplicaId": replica,
+            "proposerReplicaId": proposer,
             "entityId": entity,
             "proposerSignerId": signer,
             "parentFrameHash": "genesis",
@@ -169,7 +170,7 @@ mod tests {
             rows.rebuild_contexts().expect("rebuilt")[&replica],
             json!({
                 "version": 1,
-                "proposerReplicaId": replica,
+                "proposerReplicaId": proposer,
                 "entityId": entity,
                 "proposerSignerId": signer,
                 "parentFrameHash": "genesis",

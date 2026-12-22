@@ -2,17 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::json_read::{InvalidJson, bigint, exact_fields, object, unsigned, unsigned_usize};
 use num_bigint::{BigInt, Sign};
-use serde_json::{Map, Number, Value};
-use sha2::{Digest as _, Sha256};
+use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
     BookPricePageEntrySnapshot, BookPricePageSnapshot, BookStateSnapshot,
     OrderbookConsensusMetadata, OrderbookStateSnapshot,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
-use xln_rscore_protocol::{PersistentNodeRecord, PersistentRadixMap, pack_path16};
+use xln_rscore_protocol::PersistentRadixMap;
+use xln_rscore_protocol::hex_util::is_canonical_hex;
 
+use crate::radix_branch::verify_radix_branches;
 use crate::{StorageMessagePackError, decode_storage_payload};
 
 use super::orderbook_accounts::RestoredOrderbookAccounts;
@@ -27,7 +28,7 @@ const MAX_ORDERS_PER_PAIR: usize = 10_000;
 #[derive(Debug, Error)]
 pub enum OrderbookGraphRestoreError {
     #[error("RRS_RESTORE_ORDERBOOK_GRAPH:{0}")]
-    Invalid(String),
+    Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Storage(#[from] StorageMessagePackError),
     #[error(transparent)]
@@ -37,60 +38,7 @@ pub enum OrderbookGraphRestoreError {
 }
 
 fn invalid(detail: impl Into<String>) -> OrderbookGraphRestoreError {
-    OrderbookGraphRestoreError::Invalid(detail.into())
-}
-
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<&'a Map<String, Value>, OrderbookGraphRestoreError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("OBJECT:{path}")))
-}
-
-fn exact_fields(
-    value: &Map<String, Value>,
-    expected: &[&str],
-    path: &str,
-) -> Result<(), OrderbookGraphRestoreError> {
-    let mut actual = value.keys().map(String::as_str).collect::<Vec<_>>();
-    actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(invalid(format!("FIELDS:{path}:{}", actual.join(","))))
-    }
-}
-
-fn safe_usize(value: &Value, path: &str) -> Result<usize, OrderbookGraphRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
-fn safe_u64(value: &Value, path: &str) -> Result<u64, OrderbookGraphRestoreError> {
-    value
-        .as_u64()
-        .filter(|value| *value <= 9_007_199_254_740_991)
-        .ok_or_else(|| invalid(format!("UNSIGNED:{path}")))
-}
-
-fn bigint(value: &Value, path: &str) -> Result<BigInt, OrderbookGraphRestoreError> {
-    let value = object(value, path)?;
-    if value.len() != 2 || value.get("__xlnType").and_then(Value::as_str) != Some("BigInt") {
-        return Err(invalid(format!("BIGINT:{path}")));
-    }
-    value
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid(format!("BIGINT:{path}")))?
-        .parse()
-        .map_err(|_| invalid(format!("BIGINT:{path}")))
+    OrderbookGraphRestoreError::Invalid(InvalidJson(detail.into()))
 }
 
 fn digest_text(
@@ -100,13 +48,7 @@ fn digest_text(
 ) -> Result<String, OrderbookGraphRestoreError> {
     let value = value
         .as_str()
-        .filter(|value| value.len() == bytes.saturating_mul(2).saturating_add(2))
-        .filter(|value| value.starts_with("0x"))
-        .filter(|value| {
-            value[2..]
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
+        .filter(|value| is_canonical_hex(value, bytes))
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))?;
     Ok(value.to_owned())
 }
@@ -202,7 +144,7 @@ fn page_entry(
         order_id,
         owner_id,
         qty_lots: bigint(&value["qtyLots"], "page.qtyLots")?,
-        seq: safe_u64(&value["seq"], "page.seq")?,
+        seq: unsigned(&value["seq"], "page.seq")?,
     }))
 }
 
@@ -228,85 +170,12 @@ fn page_snapshot(
     Ok(BookPricePageSnapshot {
         price_ticks,
         page_sequence,
-        head_slot: safe_usize(&value["headSlot"], "page.headSlot")?,
-        next_slot: safe_usize(&value["nextSlot"], "page.nextSlot")?,
-        live_count: safe_usize(&value["liveCount"], "page.liveCount")?,
+        head_slot: unsigned_usize(&value["headSlot"], "page.headSlot")?,
+        next_slot: unsigned_usize(&value["nextSlot"], "page.nextSlot")?,
+        live_count: unsigned_usize(&value["liveCount"], "page.liveCount")?,
         total_qty_lots: bigint(&value["totalQtyLots"], "page.totalQtyLots")?,
         slots,
     })
-}
-
-fn unsigned_bytes(value: &BigInt) -> Result<Vec<u8>, OrderbookGraphRestoreError> {
-    let (sign, mut bytes) = value.to_bytes_be();
-    if sign == Sign::Minus {
-        return Err(invalid("PAGE_NEGATIVE"));
-    }
-    if bytes.is_empty() {
-        bytes.push(0);
-    }
-    Ok(bytes)
-}
-
-fn framed(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), OrderbookGraphRestoreError> {
-    let length = u16::try_from(bytes.len()).map_err(|_| invalid("PAGE_FIELD_LENGTH"))?;
-    output.extend_from_slice(&length.to_be_bytes());
-    output.extend_from_slice(bytes);
-    Ok(())
-}
-
-fn page_digest(page: &BookPricePageSnapshot) -> Result<[u8; 32], OrderbookGraphRestoreError> {
-    let mut encoded = Vec::new();
-    for value in [page.head_slot, page.next_slot, page.live_count] {
-        encoded.extend_from_slice(
-            &u16::try_from(value)
-                .map_err(|_| invalid("PAGE_COUNTER"))?
-                .to_be_bytes(),
-        );
-    }
-    framed(&mut encoded, &unsigned_bytes(&page.total_qty_lots)?)?;
-    for entry in &page.slots {
-        let Some(entry) = entry else {
-            encoded.push(0);
-            continue;
-        };
-        encoded.push(1);
-        framed(&mut encoded, entry.order_id.as_bytes())?;
-        framed(&mut encoded, entry.owner_id.as_bytes())?;
-        framed(&mut encoded, &unsigned_bytes(&entry.qty_lots)?)?;
-        framed(&mut encoded, &unsigned_bytes(&BigInt::from(entry.seq))?)?;
-    }
-    Ok(Sha256::digest(encoded).into())
-}
-
-fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {
-    let PersistentNodeRecord::Branch { children, .. } = record else {
-        return None;
-    };
-    Some(Value::Object(Map::from_iter([(
-        "children".into(),
-        Value::Array(
-            children
-                .iter()
-                .map(|child| {
-                    Value::Object(Map::from_iter([
-                        ("slot".into(), Value::Number(Number::from(child.slot))),
-                        ("kind".into(), Value::String(child.kind.into())),
-                        (
-                            "path".into(),
-                            Value::Array(
-                                child
-                                    .path
-                                    .iter()
-                                    .map(|slot| Value::Number(Number::from(*slot)))
-                                    .collect(),
-                            ),
-                        ),
-                        ("edgeHash".into(), Value::String(hex(&child.edge_hash))),
-                    ]))
-                })
-                .collect(),
-        ),
-    )])))
 }
 
 fn restore_page_tree(
@@ -332,7 +201,11 @@ fn restore_page_tree(
         let value = decode_storage_payload(bytes)?;
         let page = page_snapshot(&value, key)?;
         tree = tree
-            .updated(key.to_vec(), value, page_digest(&page)?)
+            .updated(
+                key.to_vec(),
+                (),
+                page.digest().map_err(|error| invalid(error.to_string()))?,
+            )
             .map_err(|error| OrderbookGraphRestoreError::Radix(error.to_string()))?;
         leaves.push(page);
         used.insert(storage_key.clone());
@@ -342,31 +215,7 @@ fn restore_page_tree(
         return Err(invalid(format!("TREE_ROOT:{pair}:{side}")));
     }
     let branch_prefix = owner_prefix(BRANCH_TAG, owner, pair, side)?;
-    let mut expected_keys = BTreeSet::new();
-    for record in tree.node_records() {
-        let PersistentNodeRecord::Branch { path, .. } = &record else {
-            continue;
-        };
-        let mut key = branch_prefix.clone();
-        key.extend(
-            pack_path16(path)
-                .map_err(|error| OrderbookGraphRestoreError::Radix(error.to_string()))?,
-        );
-        let stored = rows.get(&key).ok_or_else(|| invalid("BRANCH_MISSING"))?;
-        if branch_value(&record).as_ref() != Some(&decode_storage_payload(stored)?) {
-            return Err(invalid(format!("BRANCH_VALUE:{}", hex(&key))));
-        }
-        expected_keys.insert(key.clone());
-        used.insert(key);
-    }
-    let actual_keys = rows
-        .range(branch_prefix.clone()..)
-        .take_while(|(key, _)| key.starts_with(&branch_prefix))
-        .map(|(key, _)| key.clone())
-        .collect::<BTreeSet<_>>();
-    if actual_keys != expected_keys {
-        return Err(invalid(format!("BRANCH_SET:{pair}:{side}")));
-    }
+    verify_radix_branches(rows, &branch_prefix, &tree, used).map_err(invalid)?;
     Ok(leaves)
 }
 
@@ -398,21 +247,21 @@ fn header(
         &["bucketWidthTicks", "maxOrders", "stpPolicy"],
         "header.params",
     )?;
-    let stp_policy = safe_u64(&params["stpPolicy"], "header.stpPolicy")?;
+    let stp_policy = unsigned(&params["stpPolicy"], "header.stpPolicy")?;
     if stp_policy > 1 {
         return Err(invalid("HEADER_STP_POLICY"));
     }
     let bid_root = digest_text(&value["bidRootHash"], 32, "header.bidRootHash")?;
     let ask_root = digest_text(&value["askRootHash"], 32, "header.askRootHash")?;
-    let bid_count = safe_usize(&value["bidLeafCount"], "header.bidLeafCount")?;
-    let ask_count = safe_usize(&value["askLeafCount"], "header.askLeafCount")?;
+    let bid_count = unsigned_usize(&value["bidLeafCount"], "header.bidLeafCount")?;
+    let ask_count = unsigned_usize(&value["askLeafCount"], "header.askLeafCount")?;
     Ok((
         BookStateSnapshot {
             bucket_width_ticks: bigint(&params["bucketWidthTicks"], "header.bucketWidthTicks")?,
             stp_policy: u8::try_from(stp_policy).map_err(|_| invalid("HEADER_STP_POLICY"))?,
-            max_orders: safe_usize(&params["maxOrders"], "header.maxOrders")?,
-            next_seq: safe_u64(&value["nextSeq"], "header.nextSeq")?,
-            trade_count: safe_u64(&value["tradeCount"], "header.tradeCount")?,
+            max_orders: unsigned_usize(&params["maxOrders"], "header.maxOrders")?,
+            next_seq: unsigned(&value["nextSeq"], "header.nextSeq")?,
+            trade_count: unsigned(&value["tradeCount"], "header.tradeCount")?,
             trade_qty_sum: bigint(&value["tradeQtySum"], "header.tradeQtySum")?,
             last_trade_price_ticks: bigint(
                 &value["lastTradePriceTicks"],
@@ -538,6 +387,7 @@ pub fn hydrate_orderbook_graph(
 #[cfg(test)]
 mod tests {
     use xln_rscore_entity_kernel::BookState;
+    use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
     use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
     use super::*;

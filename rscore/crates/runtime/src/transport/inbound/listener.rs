@@ -86,7 +86,7 @@ pub(super) fn run(listener: TcpListener, shared: Arc<SharedIngress>, reactors: V
         let now = Instant::now();
         if now >= sweep {
             let Ok(mut sockets) = shared.sockets.lock() else {
-                set_fatal(&shared, "socket-lock");
+                shared.set_fatal("socket-lock");
                 break;
             };
             let expired = sockets.expire(now);
@@ -114,7 +114,7 @@ pub(super) fn run(listener: TcpListener, shared: Arc<SharedIngress>, reactors: V
                     }
                     Err(_) if shared.stop.load(Ordering::Acquire) => break,
                     Err(error) => {
-                        set_fatal(&shared, &error.to_string());
+                        shared.set_fatal(&error.to_string());
                         break;
                     }
                 }
@@ -137,7 +137,7 @@ pub(super) fn run(listener: TcpListener, shared: Arc<SharedIngress>, reactors: V
                 thread::sleep(Duration::from_millis(10));
             }
             Err(error) => {
-                set_fatal(&shared, &format!("accept:{error}"));
+                shared.set_fatal(&format!("accept:{error}"));
                 break;
             }
         }
@@ -146,7 +146,7 @@ pub(super) fn run(listener: TcpListener, shared: Arc<SharedIngress>, reactors: V
     drop(handshake_tx);
     for worker in handshakes {
         if worker.join().is_err() {
-            set_fatal(&shared, "handshake-worker-panicked");
+            shared.set_fatal("handshake-worker-panicked");
         }
     }
     for reactor in &reactors {
@@ -154,7 +154,7 @@ pub(super) fn run(listener: TcpListener, shared: Arc<SharedIngress>, reactors: V
     }
     for reactor in reactors {
         if let Err(error) = reactor.join() {
-            set_fatal(&shared, &error.to_string());
+            shared.set_fatal(&error.to_string());
         }
     }
 }
@@ -185,7 +185,7 @@ pub(super) fn start_reactors(shared: &Arc<SharedIngress>) -> Option<Vec<ReactorH
         match ReactorHandle::spawn(index, Arc::clone(shared)) {
             Ok(reactor) => reactors.push(reactor),
             Err(error) => {
-                set_fatal(shared, &error.to_string());
+                shared.set_fatal(&error.to_string());
                 for reactor in &reactors {
                     reactor.ingress.wake();
                 }
@@ -223,7 +223,7 @@ fn start_handshake_workers(
                                 Err(_) => return,
                             },
                             Err(_) => {
-                                set_fatal(&worker_shared, "handshake-queue-lock");
+                                worker_shared.set_fatal("handshake-queue-lock");
                                 return;
                             }
                         };
@@ -255,7 +255,7 @@ fn start_handshake_workers(
                 }) {
                 Ok(worker) => Some(worker),
                 Err(error) => {
-                    set_fatal(&shared, &format!("handshake-worker-spawn:{error}"));
+                    shared.set_fatal(&format!("handshake-worker-spawn:{error}"));
                     None
                 }
             }
@@ -350,15 +350,6 @@ pub(super) fn close_registered_sockets(shared: &SharedIngress) {
         // Workers stop without draining queued serials on shutdown.
         sockets.handshakes.clear();
         sockets.streams.clear();
-    }
-}
-
-fn set_fatal(shared: &SharedIngress, error: &str) {
-    shared.stop.store(true, Ordering::Release);
-    if let Ok(mut slot) = shared.fatal_error.lock()
-        && slot.is_none()
-    {
-        *slot = Some(error.into());
     }
 }
 

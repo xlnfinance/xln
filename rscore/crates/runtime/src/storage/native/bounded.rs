@@ -3,7 +3,7 @@
 use rusty_leveldb::DB;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed, is_canonical_hex};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::NativeStorageError;
@@ -87,42 +87,9 @@ pub(crate) fn physical_rows(
     Ok(rows)
 }
 
-pub(super) fn previous_physical_keys(
-    database: &mut DB,
-    owner_key: &[u8],
-) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-    let Some(owner_value) = database.get(owner_key).map(|value| value.to_vec()) else {
-        return Ok(Vec::new());
-    };
-    let mut keys = Vec::new();
-    if let Some(manifest) = owner_manifest(owner_key, &owner_value)? {
-        for index in 0..manifest.chunk_count {
-            let key = chunk_key(owner_key, index)?;
-            if database.get(&key).is_none() {
-                return Err(NativeStorageError::BoundedValue(format!(
-                    "CHUNK_MISSING:{index}",
-                )));
-            }
-            keys.push(key);
-        }
-    }
-    keys.push(owner_key.to_vec());
-    Ok(keys)
-}
-
-/// Derive the exact physical keys from the already-verified logical value in
-/// the resident checkpoint cache. The hot checkpoint path must not re-read
-/// every owner row (and every chunk) from LevelDB before overwriting it.
-pub(crate) fn physical_keys_for_value(
-    owner_key: &[u8],
-    encoded: &[u8],
-) -> Result<Vec<Vec<u8>>, NativeStorageError> {
-    physical_keys_for_length(owner_key, encoded.len())
-}
-
-/// Same derivation from the logical byte length alone, for RAM mirrors that
-/// keep only the length of each durable value.
-pub(super) fn physical_keys_for_length(
+/// The exact physical keys of a value with this logical byte length. The hot checkpoint path
+/// must not re-read every owner row and chunk from LevelDB before overwriting it.
+pub(crate) fn physical_keys_for_length(
     owner_key: &[u8],
     logical_length: usize,
 ) -> Result<Vec<Vec<u8>>, NativeStorageError> {
@@ -227,15 +194,18 @@ fn decode_manifest(encoded: &[u8]) -> Result<Option<Manifest>, NativeStorageErro
     let chunk_count = object
         .get("chunkCount")
         .and_then(Value::as_u64)
+        // A chunk key holds a u32 index, and the reader reserves the whole length up front.
+        .filter(|value| u32::try_from(*value).is_ok())
         .and_then(|value| usize::try_from(value).ok())
         .filter(|value| *value == byte_length.div_ceil(CHUNK_PAYLOAD_BYTES))
         .ok_or_else(|| NativeStorageError::BoundedValue("CHUNK_COUNT".into()))?;
     let digest = object
         .get("digest")
         .and_then(Value::as_str)
-        .filter(|value| valid_digest(value))
+        // The writer knows one spelling, so any other is damage. TS `validateManifest`.
+        .filter(|value| is_canonical_hex(value, 32))
         .ok_or_else(|| NativeStorageError::BoundedValue("DIGEST_FORMAT".into()))?
-        .to_ascii_lowercase();
+        .to_owned();
     Ok(Some(Manifest {
         byte_length,
         chunk_count,
@@ -261,12 +231,4 @@ fn number(value: usize, field: &'static str) -> Result<CanonicalNumber, NativeSt
         .map_err(|_| NativeStorageError::BoundedValue(format!("{field}:RANGE")))?;
     CanonicalNumber::try_from_u64(value)
         .map_err(|_| NativeStorageError::BoundedValue(format!("{field}:SAFE_INTEGER")))
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 66
-        && value.starts_with("0x")
-        && value.as_bytes()[2..]
-            .iter()
-            .all(|byte| byte.is_ascii_hexdigit())
 }

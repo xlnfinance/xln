@@ -7,7 +7,7 @@ import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal/snapshot';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type {
   RuntimeRecoveryBundleV1,
@@ -88,20 +88,17 @@ const normalizeAndValidateBundleFields = (
   bundle: unknown,
 ): UnsignedRuntimeRecoveryBundleV1 => {
   assertRuntimeRecoveryBundleBoundary(bundle);
-  if (!bundle || bundle.version !== RECOVERY_BUNDLE_VERSION) {
-    throw new Error(`RECOVERY_BUNDLE_VERSION_UNSUPPORTED: ${String(bundle?.version ?? 'unknown')}`);
+  if (bundle.version !== RECOVERY_BUNDLE_VERSION) {
+    throw new Error(`RECOVERY_BUNDLE_VERSION_UNSUPPORTED: ${String(bundle.version)}`);
   }
   const runtimeId = normalizeEntityRef(bundle.runtimeId);
   if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) {
     throw new Error('RECOVERY_BUNDLE_RUNTIME_ID_REQUIRED');
   }
-  if (!Array.isArray(bundle.signers) || bundle.signers.length === 0) {
+  if (bundle.signers.length === 0) {
     throw new Error('RECOVERY_BUNDLE_SIGNERS_REQUIRED');
   }
   const kind = bundle.kind ?? 'snapshot';
-  if (kind !== 'snapshot' && kind !== 'journal_tail') {
-    throw new Error(`RECOVERY_BUNDLE_KIND_UNSUPPORTED: ${String(kind)}`);
-  }
   const runtimeHeight = Math.max(0, Math.floor(Number(bundle.runtimeHeight || 0)));
   if (kind === 'snapshot') {
     const checkpoint = bundle.checkpoint;

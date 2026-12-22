@@ -134,11 +134,12 @@ test('each payment operation retains one explicit canonical transaction path', (
 });
 
 test('four payment modes stay distinct while retired swap alternatives fail loud', () => {
+  const [sender, hub, recipient] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`);
   const direct = {
     type: 'directPayment',
     data: {
-      targetEntityId: 'recipient', tokenId: 1, amount: 1n,
-      route: ['sender', 'recipient'],
+      targetEntityId: recipient, tokenId: 1, amount: 1n,
+      route: [sender, recipient],
       deliveryMode: 'direct',
     },
   };
@@ -152,22 +153,21 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
     data: {
       ...direct.data,
       deliveryMode: 'trusted',
-      route: ['sender', 'hub', 'recipient'],
-      trustedGatewayEntityId: 'hub',
+      route: [sender, hub, recipient],
+      trustedGatewayEntityId: hub,
     },
   }, 'CANONICAL_DIRECT').type).toBe('directPayment');
 
   const retiredResolveType = ['resolve', 'Swap'].join('');
   expect(() => validateEntityTx({ type: retiredResolveType, data: {} }, 'CANONICAL_SWAP'))
     .toThrow('CANONICAL_SWAP_TYPE_UNKNOWN');
-  expect(() => validateEntityTx({
-    type: 'placeSwapOffer',
-    data: {
-      counterpartyEntityId: 'hub', offerId: 'order', giveTokenId: 1,
-      giveAmount: 1n, wantTokenId: 2, wantAmount: 1n,
-      crossJurisdiction: {},
-    },
-  }, 'CANONICAL_SWAP')).toThrow();
+  const offer = {
+    counterpartyEntityId: hub, offerId: 'order', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 1n,
+    wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1n, maxFee: 0n, minNetReceive: 1n,
+  };
+  expect(validateEntityTx({ type: 'placeSwapOffer', data: offer }, 'CANONICAL_SWAP').type).toBe('placeSwapOffer');
+  expect(() => validateEntityTx({ type: 'placeSwapOffer', data: { ...offer, crossJurisdiction: {} } }, 'CANONICAL_SWAP'))
+    .toThrow();
 
   const paymentPanel = source('frontend/src/lib/components/Entity/payments/PaymentPanel.svelte');
   for (const mode of ['direct', 'instant', 'async', 'trusted']) {

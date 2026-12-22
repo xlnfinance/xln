@@ -25,7 +25,7 @@ fn publisher_ingress(seed: &str, signer: &str) -> super::DirectRuntimeIngress {
 
 #[test]
 fn delivery_readiness_requires_current_session_mac_boolean_route_and_monotone_auth() {
-    use super::entity_inputs_frame::{ReadinessFrameContext, decode_delivery_ready};
+    use super::entity_inputs_frame::{SessionCounters, SessionFrameContext, decode_delivery_ready};
     let from = format!("0x{}", "11".repeat(20));
     let to = format!("0x{}", "22".repeat(20));
     let public_key = static_public_hex(&encryption_identity("readiness-peer"));
@@ -43,18 +43,24 @@ fn delivery_readiness_requires_current_session_mac_boolean_route_and_monotone_au
         value
     };
     let decode = |value: Value, last: &mut u64| {
-        decode_delivery_ready(
+        let mut counters = SessionCounters {
+            auth_timestamp: *last,
+            ..SessionCounters::default()
+        };
+        let ready = decode_delivery_ready(
             value,
-            &mut ReadinessFrameContext {
+            &mut SessionFrameContext {
                 key: &key,
                 from: &from,
                 to: &to,
                 encryption_public_hex: &public_key,
                 audience: &audience,
                 challenge: "current-hello",
-                auth_timestamp: last,
+                counters: &mut counters,
             },
-        )
+        );
+        *last = counters.auth_timestamp;
+        ready
     };
     let mut last = 1;
     assert!(

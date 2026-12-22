@@ -32,34 +32,20 @@ const inspectRuntimeStorage = async (deps: PersistenceQueryDeps, env: RuntimeRep
   });
   if (!current && !wal) return null;
 
-  const epochDbs = [
-    current
-      ? {
-          role: 'current' as const,
-          path: resolveStorageDbPath(env, 'current'),
-          latestHeight: current.head?.latestHeight ?? 0,
-          latestSnapshotHeight: current.head?.latestSnapshotHeight ?? 0,
-          frameCount: current.frameCount,
-          snapshotCount: current.snapshotHeights.length,
-          liveBytes: current.liveBytes,
-          walBytes: current.walBytes,
-          totalBytes: current.totalBytes,
-        }
-      : null,
-    wal
-      ? {
-          role: 'wal' as const,
-          path: resolveRuntimeWalDbPath(env),
-          latestHeight: wal.head?.latestHeight ?? 0,
-          latestSnapshotHeight: wal.head?.latestSnapshotHeight ?? 0,
-          frameCount: wal.frameCount,
-          snapshotCount: wal.snapshotHeights.length,
-          liveBytes: wal.liveBytes,
-          walBytes: wal.walBytes,
-          totalBytes: wal.totalBytes,
-        }
-      : null,
-  ].filter(Boolean);
+  const epochDbs = ([
+    ['current', resolveStorageDbPath(env, 'current'), current],
+    ['wal', resolveRuntimeWalDbPath(env), wal],
+  ] as const).flatMap(([role, path, stats]) => stats ? [{
+    role,
+    path,
+    latestHeight: stats.head?.latestHeight ?? 0,
+    latestSnapshotHeight: stats.head?.latestSnapshotHeight ?? 0,
+    frameCount: stats.frameCount,
+    snapshotCount: stats.snapshotHeights.length,
+    liveBytes: stats.liveBytes,
+    walBytes: stats.walBytes,
+    totalBytes: stats.totalBytes,
+  }] : []);
 
   return {
     head: wal?.head ?? current?.head ?? null,

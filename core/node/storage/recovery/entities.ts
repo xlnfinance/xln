@@ -6,12 +6,8 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
 import { restoreJPrefixRound } from '../../../jurisdiction/machine/history/j-prefix-consensus';
-import {
-  cloneEntityBftQC,
-  cloneEntityBftVotedViews,
-  verifyRestoredEntityLockedQC,
-} from '../../../entity/consensus/leader/bft-votes';
-import type { EntityReplica, EntityState } from '../../../entity/types';
+import { verifyRestoredEntityLockedQC } from '../../../entity/consensus/leader/bft-votes';
+import type { EntityState } from '../../../entity/types';
 import type { AccountReplica } from '../../../types/account';
 import type { BookState } from '../../../books/swap/core';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -21,6 +17,8 @@ import {
 } from '../../../entity/consensus/certified-head-plan';
 import { computeCanonicalEntityHash } from '../canonical-hash';
 import type { PersistedStorageReadApi } from '../read/persisted-read';
+import { hydratePersistedEntityReplicaSnapshot } from '../wal/snapshot';
+import type { StorageReplicaMeta } from '../types';
 import { assertPersistedJurisdictionsAvailable, resolvePersistedReplicaIdentity } from './identity';
 import { assertCrossJLocalCohorts } from '../../../runtime/delivery/topology/cross-j-topology';
 
@@ -33,10 +31,25 @@ const installPersistedEntityReplicas = async (
   selectedSnapshotHeight: number,
   usesLiveMaterializedCheckpoint: boolean,
 ): Promise<void> => {
+  const isLatestRestore = targetHeight === latestHeight;
+  const requiresExactReplica =
+    isLatestRestore || usesLiveMaterializedCheckpoint || targetHeight === selectedSnapshotHeight;
   env.state.eReplicas = new Map();
   for (const [entityId, state] of restoredStates.entries()) {
+    // A materialized checkpoint is emitted only when every local validator
+    // replica for this Entity shares this exact committed state. Transient
+    // validator lag lives in subsequent Runtime inputs and is reconstructed
+    // by WAL replay; replica metadata must never embed another Entity graph.
+    const stateEntityId = String(state.entityId || '').toLowerCase();
+    if (stateEntityId !== entityId.toLowerCase()) {
+      throw new Error(
+        `STORAGE_RESTORE_REPLICA_STATE_ENTITY_MISMATCH: ` +
+        `expected=${entityId.toLowerCase()} actual=${stateEntityId}`,
+      );
+    }
+    assertCertifiedJHistoryIntegrity(state);
     const persistedMetas =
-      targetHeight === latestHeight || usesLiveMaterializedCheckpoint
+      isLatestRestore || usesLiveMaterializedCheckpoint
         ? await reads.readPersistedStorageReplicaMetas(env, entityId, state)
         : targetHeight === selectedSnapshotHeight
           ? await reads.readPersistedStorageSnapshotReplicaMetas(
@@ -48,10 +61,6 @@ const installPersistedEntityReplicas = async (
           : [];
     const metas = persistedMetas.length > 0 ? persistedMetas : [null];
     for (const meta of metas) {
-      const isLatestRestore = targetHeight === latestHeight;
-      const isCheckpointRestore =
-        targetHeight === selectedSnapshotHeight || usesLiveMaterializedCheckpoint;
-      const requiresExactReplica = isLatestRestore || isCheckpointRestore;
       if (requiresExactReplica && !meta) {
         throw new Error(
           `STORAGE_RESTORE_REPLICA_META_REQUIRED:entity=${entityId}:` +
@@ -59,35 +68,19 @@ const installPersistedEntityReplicas = async (
           `source=${isLatestRestore ? 'head' : 'checkpoint'}`,
         );
       }
-      // A materialized checkpoint is emitted only when every local validator
-      // replica for this Entity shares this exact committed state. Transient
-      // validator lag lives in subsequent Runtime inputs and is reconstructed
-      // by WAL replay; replica metadata must never embed another Entity graph.
-      const persistedReplicaState = state;
-      if (
-        String(persistedReplicaState.entityId || '').toLowerCase() !==
-        entityId.toLowerCase()
-      ) {
-        throw new Error(
-          `STORAGE_RESTORE_REPLICA_STATE_ENTITY_MISMATCH: ` +
-          `expected=${entityId.toLowerCase()} ` +
-          `actual=${String(persistedReplicaState.entityId || '').toLowerCase()}`,
-        );
-      }
-      assertCertifiedJHistoryIntegrity(persistedReplicaState);
       const { signerId, isProposer } = resolvePersistedReplicaIdentity(
         entityId,
-        persistedReplicaState,
+        state,
         meta,
         targetHeight,
         latestHeight,
       );
       const validatorJHistory = pruneFinalizedValidatorJHistory(
         meta?.jHistory,
-        persistedReplicaState.lastFinalizedJHeight,
+        state.lastFinalizedJHeight,
       );
       try {
-        assertValidatorJHistoryIntegrity(persistedReplicaState, validatorJHistory);
+        assertValidatorJHistoryIntegrity(state, validatorJHistory);
       } catch (cause) {
         throw new Error(
           `STORAGE_RESTORE_VALIDATOR_J_HISTORY_INVALID:${entityId}:${meta?.signerId ?? 'unknown'}:` +
@@ -99,64 +92,26 @@ const installPersistedEntityReplicas = async (
       // validator replicas share that immutable committed root; speculative
       // work belongs in their overlays/candidates and must never clone the
       // unbounded Account or orderbook collections during recovery.
-      const replicaState = persistedReplicaState;
-      if (meta?.lockedQC && meta.lockedQC.height > replicaState.height && !verifyRestoredEntityLockedQC(env, replicaState, meta.lockedQC)) {
+      if (meta?.lockedQC && meta.lockedQC.height > state.height && !verifyRestoredEntityLockedQC(env, state, meta.lockedQC)) {
         throw new Error(`STORAGE_RESTORE_LOCKED_QC_INVALID:${entityId}:${signerId}`);
       }
       // Process-local private keys are rederived from the authoritative
       // Runtime snapshot seed map after all persisted replicas are installed,
       // then asserted before the recovered Runtime can be returned or used.
-      const restoredReplica: EntityReplica = {
+      const { jHistory: _unpruned, jPrefixRound, ...persisted }: Partial<StorageReplicaMeta> = meta ?? {};
+      const restoredReplica = hydratePersistedEntityReplicaSnapshot({
+        ...persisted,
         entityId,
         signerId,
-        state: replicaState,
-        // Replica-envelope work is never durable. Accepted work is replayed
-        // from Runtime WAL; unaccepted work is best-effort resent by peers.
-        mempool: [],
         isProposer,
-        // Absence and an empty witness map are different canonical envelope
-        // bytes. Recovery must reproduce the persisted replica exactly; the
-        // consensus path creates this optional map only when it stores the
-        // first locally generated witness.
-        ...(meta?.hankoWitness ? { hankoWitness: meta.hankoWitness } : {}),
-        ...(meta?.certifiedFrameHead
-          ? { certifiedFrameHead: meta.certifiedFrameHead }
-          : {}),
-        ...(meta?.position ? { position: meta.position } : {}),
+        state,
         ...(validatorJHistory ? { jHistory: validatorJHistory } : {}),
-        ...(meta?.jSubmitState ? { jSubmitState: meta.jSubmitState } : {}),
-        ...(meta?.entityRegistryActionSubmitState
-          ? {
-              entityRegistryActionSubmitState:
-                meta.entityRegistryActionSubmitState,
-            }
-          : {}),
-        ...(meta?.leaderVotes ? { leaderVotes: meta.leaderVotes } : {}),
-        ...(meta?.pendingLeaderCertificate
-          ? { pendingLeaderCertificate: meta.pendingLeaderCertificate }
-          : {}),
-        ...(meta?.lastConsensusProgressAt !== undefined
-          ? { lastConsensusProgressAt: meta.lastConsensusProgressAt }
-          : {}),
-        ...(meta?.lockedQC && meta.lockedQC.height > replicaState.height
-          ? { lockedQC: cloneEntityBftQC(meta.lockedQC) }
-          : {}),
-        ...(meta?.bftVotedViews && meta.bftVotedViews.height > replicaState.height
-          ? { bftVotedViews: cloneEntityBftVotedViews(meta.bftVotedViews) }
-          : {}),
-      };
-      if (
-        meta?.jPrefixRound &&
-        meta.jPrefixRound.targetEntityHeight > replicaState.height
-      ) {
+      });
+      if (jPrefixRound && jPrefixRound.targetEntityHeight > state.height) {
         // A lagging validator may persist a round that the shared certified
         // Entity root has already passed. It has no authority after that root
         // is installed; only the exact next-height round may be restored.
-        restoredReplica.jPrefixRound = restoreJPrefixRound(
-          env,
-          replicaState,
-          meta.jPrefixRound,
-        );
+        restoredReplica.jPrefixRound = restoreJPrefixRound(env, state, jPrefixRound);
       }
       env.state.eReplicas.set(
         formatReplicaKey(createReplicaKey(entityId, signerId)),

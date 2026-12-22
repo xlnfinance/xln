@@ -80,7 +80,6 @@ fn frame_with_outputs(
             canonical_state,
             runtime_input: json!({"runtimeTxs":[], "entityInputs":[]}),
             runtime_machine_root,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],
@@ -275,7 +274,6 @@ fn assert_drain(
     // Local readiness gates incoming financial messages. It must not prevent
     // an already caught-up peer from receiving durable pre-crash messages.
     ingress.set_delivery_ready(local_ready).unwrap();
-    writer.publisher.set_delivery_ready(local_ready).unwrap();
     assert_eq!(
         writer.retry_publication().unwrap().unwrap().durable_height,
         Some(writer.store.latest_height())

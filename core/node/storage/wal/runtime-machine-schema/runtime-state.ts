@@ -1,4 +1,4 @@
-import { validateJInputs } from './j';
+import { validateJInputs } from '../../../../runtime/decode/j-schema';
 import {
   validateNumberedRecord,
   validatePendingImport,

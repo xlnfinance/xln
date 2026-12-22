@@ -235,7 +235,6 @@ enum CommitterCommand {
     PendingPublicationRows(Sender<Result<Vec<Value>, DurableRuntimeProcessorError>>),
     Backlog(Sender<(PublicationBacklog, u64)>),
     AttachInboundSessions(InboundSessionTable),
-    SetDeliveryReady(bool, Sender<Result<(), RuntimeTransportError>>),
     PrepareProjection(
         u64,
         Sender<Result<ProjectionInputs, DurableRuntimeProcessorError>>,
@@ -362,14 +361,6 @@ impl Committer {
                 CommitterCommand::AttachInboundSessions(sessions) => {
                     self.publisher.attach_inbound_sessions(sessions);
                 }
-                CommitterCommand::SetDeliveryReady(ready, reply) => {
-                    let result = if self.failed {
-                        Err(RuntimeTransportError::Config("committer-poisoned"))
-                    } else {
-                        self.publisher.set_delivery_ready(ready)
-                    };
-                    let _ = reply.send(result);
-                }
                 CommitterCommand::PrepareProjection(height, reply) => {
                     let result = self.prepare_projection(height);
                     if result.is_err() {
@@ -479,7 +470,6 @@ impl Committer {
                     &mut self.store,
                     &durable,
                     batch,
-                    preparation_elapsed,
                     true,
                 )?)
             }
@@ -899,17 +889,6 @@ impl DurableRuntimeProcessor {
             .committer
             .commands
             .send(CommitterCommand::AttachInboundSessions(sessions));
-    }
-
-    pub fn set_delivery_ready(&mut self, ready: bool) -> Result<(), RuntimeTransportError> {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.committer
-            .commands
-            .send(CommitterCommand::SetDeliveryReady(ready, sender))
-            .map_err(|_| RuntimeTransportError::Config("committer-closed"))?;
-        receiver
-            .recv()
-            .map_err(|_| RuntimeTransportError::Config("committer-closed"))?
     }
 
     /// Admit one route only from an authenticated Runtime session and the

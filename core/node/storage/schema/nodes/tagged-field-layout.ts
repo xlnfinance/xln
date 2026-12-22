@@ -1,0 +1,183 @@
+/**
+ * The storage layout shared by Account and Entity roots: a small manifest,
+ * scalar fields at permanent tagged keys (large values in fixed chunks) and
+ * the rows of the in-memory Patricia trees.
+ */
+import { computeIntegrityDigest } from '../../../../support/bytes/integrity-checksum';
+import { exactKeys, record } from '../../../../support/boundary-guards';
+import { decodeBuffer, encodeBuffer } from '../../codec/codec';
+import { iterateKeys, readRawOrNull } from '../../database/level';
+import type { RuntimeDbLike } from '../../types';
+import {
+  MAX_STORAGE_TREE_ROW_BYTES,
+  type OwnedTreeDescriptor,
+  type OwnedTreeLabel,
+  type RadixStorageRow,
+} from '../radix-graph-codec';
+
+const CHUNK_BYTES = MAX_STORAGE_TREE_ROW_BYTES - 1;
+
+type FieldKeys = Readonly<{
+  field: (tag: number) => Buffer;
+  chunk: (tag: number, index: number) => Buffer;
+}>;
+
+type TaggedFieldDescriptor = Readonly<{
+  tag: number;
+  valueHash: string;
+  byteLength: number;
+  chunkCount: number;
+}>;
+
+type TaggedField = Readonly<{ descriptor: TaggedFieldDescriptor; rows: readonly RadixStorageRow[] }>;
+
+export type TaggedLayoutChanges = Readonly<{
+  rootValue: Buffer;
+  puts: readonly RadixStorageRow[];
+  dels: readonly Buffer[];
+}>;
+
+/** Zero chunks means that the value is stored whole under its field key. */
+const chunkCountFor = (byteLength: number): number =>
+  byteLength < MAX_STORAGE_TREE_ROW_BYTES ? 0 : Math.ceil(byteLength / CHUNK_BYTES);
+
+export const encodeTaggedField = (keys: FieldKeys, tag: number, fieldValue: unknown): TaggedField => {
+  const value = encodeBuffer(fieldValue);
+  const chunkCount = chunkCountFor(value.byteLength);
+  return {
+    descriptor: { tag, valueHash: computeIntegrityDigest(value), byteLength: value.byteLength, chunkCount },
+    rows: chunkCount === 0
+      ? [{ key: keys.field(tag), value }]
+      : Array.from({ length: chunkCount }, (_, index) => ({
+          key: keys.chunk(tag, index),
+          value: value.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES),
+        })),
+  };
+};
+
+/** Rows that turn the previous layout into the next one. Fields must come in tag order. */
+export const taggedLayoutChanges = (options: Readonly<{
+  label: OwnedTreeLabel;
+  version: Readonly<Record<string, number>>;
+  rootKey: Buffer;
+  fields: readonly TaggedField[];
+  priorFields: readonly TaggedField[];
+  trees: readonly OwnedTreeDescriptor<string>[];
+  treeChanges: Readonly<{ puts: readonly RadixStorageRow[]; dels: readonly Buffer[] }>;
+}>): TaggedLayoutChanges => {
+  const { fields, priorFields, treeChanges } = options;
+  const rootValue = encodeBuffer({
+    ...options.version,
+    fields: fields.map(field => field.descriptor),
+    trees: options.trees,
+  });
+  if (rootValue.byteLength >= MAX_STORAGE_TREE_ROW_BYTES) {
+    throw new Error(`STORAGE_${options.label}_MANIFEST_TOO_LARGE:${rootValue.byteLength}`);
+  }
+  const priorHash = new Map(priorFields.map(({ descriptor }) => [descriptor.tag, descriptor.valueHash]));
+  const nextTags = new Set(fields.map(field => field.descriptor.tag));
+  const changed = fields.filter(({ descriptor }) => priorHash.get(descriptor.tag) !== descriptor.valueHash);
+  const changedTags = new Set(changed.map(field => field.descriptor.tag));
+  const written = new Set(changed.flatMap(field => field.rows.map(row => row.key.toString('hex'))));
+  return {
+    rootValue,
+    puts: [{ key: options.rootKey, value: rootValue }, ...changed.flatMap(field => field.rows), ...treeChanges.puts],
+    dels: [
+      ...priorFields
+        .filter(({ descriptor: { tag } }) => !nextTags.has(tag) || changedTags.has(tag))
+        .flatMap(field => field.rows.map(row => row.key))
+        .filter(key => !written.has(key.toString('hex'))),
+      ...treeChanges.dels,
+    ],
+  };
+};
+
+const decodeHash = (value: unknown, code: string): string => {
+  if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/.test(value)) throw new Error(code);
+  return value;
+};
+
+const decodeCount = (value: unknown, minimum: number, code: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
+    throw new Error(`${code}:${String(value)}`);
+  }
+  return value;
+};
+
+/** Strict boundary decoder shared by recovery and snapshot graph verification. */
+export const readTaggedManifest = <Field extends string, Namespace extends string>(value: Buffer, options: Readonly<{
+  label: OwnedTreeLabel;
+  version: Readonly<Record<string, number>>;
+  scalarField: (tag: number) => Field | undefined;
+  namespaces: readonly Namespace[];
+}>): Readonly<{ fields: Array<TaggedFieldDescriptor & Readonly<{ field: Field }>>; trees: OwnedTreeDescriptor<Namespace>[] }> => {
+  const code = `STORAGE_${options.label}_MANIFEST`;
+  const manifest = record(decodeBuffer(value), `${code}_INVALID`);
+  exactKeys(manifest, [...Object.keys(options.version), 'fields', 'trees'], code);
+  if (Object.entries(options.version).some(([key, version]) => manifest[key] !== version)) {
+    throw new Error(`${code}_VERSION`);
+  }
+  if (!Array.isArray(manifest['fields']) || !Array.isArray(manifest['trees'])) throw new Error(`${code}_ARRAYS`);
+  let previousTag = 0;
+  const fields = manifest['fields'].map((raw, index) => {
+    const row = record(raw, `${code}_FIELD_${index}`);
+    exactKeys(row, ['tag', 'valueHash', 'byteLength', 'chunkCount'], `${code}_FIELD_${index}`);
+    const tag = decodeCount(row['tag'], 1, `${code}_FIELD_TAG`);
+    const field = options.scalarField(tag);
+    if (field === undefined) throw new Error(`${code}_FIELD_TAG:${tag}`);
+    if (tag <= previousTag) throw new Error(`${code}_FIELD_ORDER`);
+    previousTag = tag;
+    const byteLength = decodeCount(row['byteLength'], 1, `${code}_FIELD_BYTES`);
+    const chunkCount = decodeCount(row['chunkCount'], 0, `${code}_FIELD_CHUNKS`);
+    if (chunkCount !== chunkCountFor(byteLength)) {
+      throw new Error(`${code}_FIELD_LAYOUT:${byteLength}:${chunkCount}`);
+    }
+    return { field, tag, valueHash: decodeHash(row['valueHash'], `${code}_FIELD_HASH`), byteLength, chunkCount };
+  });
+  const trees = manifest['trees'].map((raw, index) => {
+    const tree = record(raw, `${code}_TREE_${index}`);
+    exactKeys(tree, ['namespace', 'rootHash', 'leafCount'], `${code}_TREE_${index}`);
+    const namespace = options.namespaces.find(candidate => candidate === tree['namespace']);
+    if (namespace === undefined) throw new Error(`${code}_TREE_NAMESPACE:${String(tree['namespace'])}`);
+    const leafCount = decodeCount(tree['leafCount'], 0, `${code}_TREE_COUNT`);
+    return { namespace, rootHash: decodeHash(tree['rootHash'], `${code}_TREE_ROOT`), leafCount };
+  });
+  if (new Set(trees.map(tree => tree.namespace)).size !== trees.length) throw new Error(`${code}_TREE_DUPLICATE`);
+  return { fields, trees };
+};
+
+/** Read one field, check it against its descriptor and decode it. */
+export const readTaggedField = async (
+  db: RuntimeDbLike,
+  label: OwnedTreeLabel,
+  keys: FieldKeys,
+  { tag, valueHash, byteLength, chunkCount }: TaggedFieldDescriptor,
+): Promise<unknown> => {
+  const code = `STORAGE_${label}_FIELD`;
+  const rows = await Promise.all(chunkCount === 0
+    ? [readRawOrNull(db, keys.field(tag))]
+    : Array.from({ length: chunkCount }, (_, index) => readRawOrNull(db, keys.chunk(tag, index))));
+  const present = rows.filter(row => row !== null);
+  if (present.length !== rows.length) throw new Error(`${code}_ROW_MISSING:${tag}:${rows.indexOf(null)}`);
+  const value = Buffer.concat(present);
+  if (value.byteLength !== byteLength) {
+    throw new Error(`${code}_BYTES_MISMATCH:${tag}:${byteLength}:${value.byteLength}`);
+  }
+  if (computeIntegrityDigest(value) !== valueHash) throw new Error(`${code}_HASH_MISMATCH:${tag}`);
+  return decodeBuffer(value);
+};
+
+/** Every key of a stored layout; none when its root is absent. */
+export const taggedLayoutKeys = async (
+  db: RuntimeDbLike,
+  rootKey: Buffer,
+  checkRoot: (root: Buffer) => unknown,
+  prefixes: readonly Buffer[],
+): Promise<Buffer[]> => {
+  const root = await readRawOrNull(db, rootKey);
+  if (!root) return [];
+  checkRoot(root);
+  const keys = [rootKey];
+  for (const prefix of prefixes) for await (const key of iterateKeys(db, { prefix })) keys.push(key);
+  return keys;
+};

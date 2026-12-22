@@ -1,8 +1,11 @@
 #[path = "payments/settlement_continuation.rs"]
 mod continuation;
-pub(crate) use continuation::{ContinuationDisposition, continuation_probe, select_continuation};
+pub(crate) use continuation::{ContinuationDisposition, continuation_txs, select_continuation};
 use ethabi::ethereum_types::U256;
-use xln_rscore_engine::{AccountTx, settlement_workspace_body_hash, validate_settlement_ops};
+use xln_rscore_engine::{
+    AccountTx, SettlementExecutionError, Side, settlement_side_has_signed,
+    settlement_workspace_body_hash, validate_settlement_ops,
+};
 use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -117,13 +120,10 @@ fn number(
         .ok_or_else(|| invalid(kind, detail))
 }
 
-/// The proposer's own continuation. It is read before any state changes, so a wrong one rejects
-/// this transaction; the reasons are the TypeScript ones (`settlementContinuationIssue`).
-fn validate_continuation(value: &CanonicalValue, executor: &str) -> Result<(), EntityKernelError> {
-    const KIND: &str = "settle_propose";
-    let refuse = |detail: String| {
-        EntityKernelError::rejected(KIND, format!("SETTLEMENT_CONTINUATION_{detail}"))
-    };
+/// Why a continuation cannot run later: a proposer is refused with it, and a stored one is corrupt.
+/// The reasons are the TypeScript ones (`settlementContinuationIssue`).
+pub(crate) fn check_continuation(value: &CanonicalValue, executor: &str) -> Result<(), String> {
+    let refuse = |detail: String| format!("SETTLEMENT_CONTINUATION_{detail}");
     let CanonicalValue::Object(fields) = value else {
         return Err(refuse("FIELDS_INVALID".into()));
     };
@@ -160,7 +160,7 @@ fn validate_continuation(value: &CanonicalValue, executor: &str) -> Result<(), E
         }) {
             return Err(refuse("ACTION_INVALID"));
         }
-        let token = field(action, "tokenId").and_then(|token| number(token, KIND, "").ok());
+        let token = field(action, "tokenId").and_then(|token| number(token, "", "").ok());
         if token.is_none_or(|token| !(1..=u64::from(u16::MAX)).contains(&token)) {
             return Err(refuse("TOKEN_INVALID"));
         }
@@ -173,10 +173,13 @@ fn validate_continuation(value: &CanonicalValue, executor: &str) -> Result<(), E
             CanonicalValue::String(id) => decode_canonical_hex_array::<32>(id),
             _ => None,
         };
-        // The Depository refuses an R2R to Entity 0, so a signed continuation must not hold it.
+        // The Depository refuses an R2R to Entity 0 and an R2E past an address, so a signed continuation must not hold them.
         let recipient_id = field(action, recipient).and_then(entity);
-        let recipient_holds =
-            recipient_id.is_some_and(|id| recipient != "toEntityId" || id != [0; 32]);
+        let recipient_holds = recipient_id.is_some_and(|id| match recipient {
+            "toEntityId" => id != [0; 32],
+            "receivingEntity" => crate::local_control::is_external_recipient(&id),
+            _ => true,
+        });
         let optional_holds = optional.is_none_or(|name| {
             let receiving = match field(action, name) {
                 Some(value) => entity(value),
@@ -203,22 +206,29 @@ fn pending(view: &LocalAccountFinancialView, kind: &'static str) -> Result<(), E
     }
 }
 
+/// A stored workspace next to its canonical hash, which every request and pinned intent names.
+struct StoredWorkspace<'a> {
+    fields: &'a [(String, CanonicalValue)],
+    hash: String,
+}
+
 /// The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the
 /// request says. TS `committedWorkspace`.
-pub(super) fn workspace_fields<'a>(
+fn stored_workspace<'a>(
     state: &EntityStateSlice,
     peer: &str,
     view: &'a LocalAccountFinancialView,
     kind: &'static str,
-) -> Result<Option<&'a [(String, CanonicalValue)]>, EntityKernelError> {
+) -> Result<Option<StoredWorkspace<'a>>, EntityKernelError> {
     let Some(value) = view.settlement_workspace.as_ref() else {
         return Ok(None);
     };
     let own = state.entity_id.as_str();
     let (left, right) = if own < peer { (own, peer) } else { (peer, own) };
-    xln_rscore_engine::verify_settlement_workspace(left, right, value)
+    let hash = xln_rscore_engine::verify_settlement_workspace(left, right, value)
         .map_err(|detail| invalid(kind, detail))?;
-    object(value, kind, "SETTLEMENT_WORKSPACE_OBJECT_REQUIRED").map(Some)
+    let fields = object(value, kind, "SETTLEMENT_WORKSPACE_OBJECT_REQUIRED")?;
+    Ok(Some(StoredWorkspace { fields, hash }))
 }
 
 fn number_value(value: u64, kind: &'static str) -> Result<CanonicalValue, EntityKernelError> {
@@ -252,7 +262,10 @@ pub(crate) fn apply_committed_settlement_followup(
     let workspace_value = view.settlement_workspace.as_ref();
     let workspace_value =
         workspace_value.ok_or_else(|| invalid(KIND, "COMMITTED_WORKSPACE_MISSING"))?;
-    let workspace = workspace_fields(state, counterparty, view, KIND)?.expect("present above");
+    let StoredWorkspace {
+        fields: workspace,
+        hash: workspace_hash,
+    } = stored_workspace(state, counterparty, view, KIND)?.expect("present above");
     let revision = number(required(workspace, "revision", KIND)?, KIND, "REVISION")?;
     let transition_revision = number(
         required(transition, "revision", KIND)?,
@@ -311,11 +324,6 @@ pub(crate) fn apply_committed_settlement_followup(
     if !release_due && !locally_authored && !auto_approvable {
         return Ok(true);
     }
-    let workspace_hash = string(
-        required(workspace, "workspaceHash", KIND)?,
-        KIND,
-        "WORKSPACE_HASH",
-    )?;
     let deferred = state
         .deferred_account_proposals
         .get_or_insert_with(EntityCanonicalCollection::empty);
@@ -324,7 +332,7 @@ pub(crate) fn apply_committed_settlement_followup(
     // old one; erroring here failed the frame after the peer's commit.
     deferred.insert(
         counterparty.to_string(),
-        CanonicalValue::String(workspace_hash.into()),
+        CanonicalValue::String(workspace_hash),
     )?;
     Ok(true)
 }
@@ -341,8 +349,8 @@ pub(super) fn apply_propose(
         return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    if let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? {
-        let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?;
+    if let Some(stored) = stored_workspace(state, &tx.counterparty_entity_id, account, KIND)? {
+        let revision = number(required(stored.fields, "revision", KIND)?, KIND, "REVISION")?;
         events.push(EntityFrameEvent::Status {
             message: format!(
                 "⏭️ Settlement propose skipped: workspace already exists (v{revision})"
@@ -355,7 +363,7 @@ pub(super) fn apply_propose(
     validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
     let executor_is_left = tx.executor_is_left.unwrap_or(proposer_is_left);
     if let Some(continuation) = tx.continuation.as_ref() {
-        validate_continuation(continuation, &state.entity_id)?;
+        check_continuation(continuation, &state.entity_id).map_err(|issue| refused(KIND, issue))?;
         if executor_is_left != proposer_is_left {
             return Err(refused(
                 KIND,
@@ -436,8 +444,9 @@ pub(super) fn apply_update(
         return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let fields = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)?
-        .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
+    let StoredWorkspace { fields, hash } =
+        stored_workspace(state, &tx.counterparty_entity_id, account, KIND)?
+            .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
     pending(account, KIND)?;
     if !is_unsigned_workspace(fields) {
         return Err(refused(KIND, "SETTLEMENT_WORKSPACE_ALREADY_SIGNED"));
@@ -447,11 +456,6 @@ pub(super) fn apply_update(
     let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?
         .checked_add(1)
         .ok_or_else(|| invalid(KIND, "REVISION_OVERFLOW"))?;
-    let previous_hash = string(
-        required(fields, "workspaceHash", KIND)?,
-        KIND,
-        "WORKSPACE_HASH",
-    )?;
     let executor = tx.executor_is_left.unwrap_or(boolean(
         required(fields, "executorIsLeft", KIND)?,
         KIND,
@@ -466,10 +470,7 @@ pub(super) fn apply_update(
     let mut data = vec![
         ("kind".into(), CanonicalValue::String("upsert".into())),
         ("revision".into(), number_value(revision, KIND)?),
-        (
-            "previousWorkspaceHash".into(),
-            CanonicalValue::String(previous_hash.into()),
-        ),
+        ("previousWorkspaceHash".into(), CanonicalValue::String(hash)),
         ("ops".into(), CanonicalValue::Array(tx.ops)),
         ("executorIsLeft".into(), CanonicalValue::Bool(executor)),
     ];
@@ -499,8 +500,9 @@ pub(super) fn apply_approve(
         return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let fields = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)?
-        .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
+    let StoredWorkspace { fields, hash } =
+        stored_workspace(state, &tx.counterparty_entity_id, account, KIND)?
+            .ok_or_else(|| refused(KIND, "SETTLEMENT_WORKSPACE_MISSING"))?;
     pending(account, KIND)?;
     if string(required(fields, "status", KIND)?, KIND, "WORKSPACE_STATUS")? == "submitted" {
         events.push(EntityFrameEvent::Status {
@@ -508,29 +510,34 @@ pub(super) fn apply_approve(
         });
         return Ok(());
     }
-    let canonical_hash = string(
-        required(fields, "workspaceHash", KIND)?,
-        KIND,
-        "WORKSPACE_HASH",
-    )?;
-    if canonical_hash != tx.workspace_hash {
+    if hash != tx.workspace_hash {
         return Err(refused(
             KIND,
             format!(
                 "SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:{}:{}",
-                tx.workspace_hash, canonical_hash
+                tx.workspace_hash, hash
             ),
         ));
+    }
+    let side = if local_is_left(state, &tx.counterparty_entity_id) {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    let workspace = account.settlement_workspace.as_ref();
+    let signed = workspace.map(|workspace| settlement_side_has_signed(workspace, side));
+    if signed.transpose().map_err(|detail| invalid(KIND, detail))? == Some(true) {
+        events.push(EntityFrameEvent::Status {
+            message: "⏭️ settle_approve skipped: this side has already signed".into(),
+        });
+        return Ok(());
     }
     let deferred = state
         .deferred_account_proposals
         .get_or_insert_with(EntityCanonicalCollection::empty);
     // The requested hash equals the current workspace; any other deferred hash
     // names a replaced workspace. Parity target: settle.ts settle_approve.
-    deferred.insert(
-        tx.counterparty_entity_id,
-        CanonicalValue::String(canonical_hash.into()),
-    )?;
+    deferred.insert(tx.counterparty_entity_id, CanonicalValue::String(hash))?;
     events.push(EntityFrameEvent::Status {
         message: "⚖️ Settlement approval accepted; waiting for prior Account work".into(),
     });
@@ -549,7 +556,9 @@ pub(super) fn apply_reject(
         return Err(refused(KIND, "SETTLEMENT_ACCOUNT_MISSING"));
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? else {
+    let Some(StoredWorkspace { fields, hash }) =
+        stored_workspace(state, &tx.counterparty_entity_id, account, KIND)?
+    else {
         return Ok(());
     };
     pending(account, KIND)?;
@@ -565,21 +574,13 @@ pub(super) fn apply_reject(
         return Err(refused(KIND, "SETTLEMENT_REJECT_SIGNED_FORBIDDEN"));
     }
     let revision = number(required(fields, "revision", KIND)?, KIND, "REVISION")?;
-    let workspace_hash = string(
-        required(fields, "workspaceHash", KIND)?,
-        KIND,
-        "WORKSPACE_HASH",
-    )?;
     account_txs.push((
         tx.counterparty_entity_id,
         AccountTx::SettleTransition {
             data: CanonicalValue::Object(vec![
                 ("kind".into(), CanonicalValue::String("clear".into())),
                 ("revision".into(), number_value(revision, KIND)?),
-                (
-                    "workspaceHash".into(),
-                    CanonicalValue::String(workspace_hash.into()),
-                ),
+                ("workspaceHash".into(), CanonicalValue::String(hash)),
             ]),
         },
     ));
@@ -751,6 +752,46 @@ fn add_settlement_to_batch(
     Ok(true)
 }
 
+/// Every Hanko was verified when the workspace took it, but a board rotation since then retires it
+/// and the chain would refuse the batch. The settlement itself moves money now, so only the current
+/// board may release it; the proof after it is evidence, so a retired board still holds within its
+/// grace. A skip leaves no trace. TS `areSettlementExecutionHankosCurrent`.
+fn execution_hankos_are_current(
+    state: &EntityStateSlice,
+    counterparty: &str,
+    prepared: &xln_rscore_engine::PreparedSettlementExecution,
+) -> Result<bool, EntityKernelError> {
+    const KIND: &str = "settle_execute";
+    let board = |entity: &[u8; 32]| state.board_authority(entity);
+    let holds = |entity: &str, hanko: &[u8], digest: &[u8; 32], allow_previous_board: bool| {
+        let entity = entity_word(entity, KIND)?;
+        Ok::<_, EntityKernelError>(
+            xln_rscore_engine::verify_hanko_with_boards(
+                hanko,
+                digest,
+                &entity,
+                &board,
+                state.timestamp,
+                allow_previous_board,
+            )
+            .is_ok(),
+        )
+    };
+    let (left, right) = if local_is_left(state, counterparty) {
+        (state.entity_id.as_str(), counterparty)
+    } else {
+        (counterparty, state.entity_id.as_str())
+    };
+    let (settlement, proof) = (&prepared.settlement_hash, &prepared.post_proof);
+    Ok(holds(
+        counterparty,
+        &prepared.counterparty_hanko,
+        settlement,
+        false,
+    )? && holds(left, &proof.left_hanko, &proof.dispute_hash, true)?
+        && holds(right, &proof.right_hanko, &proof.dispute_hash, true)?)
+}
+
 pub(super) fn apply_execute(
     state: &mut EntityStateSlice,
     tx: SettleExecuteEntityTx,
@@ -769,7 +810,9 @@ pub(super) fn apply_execute(
         return Ok(());
     }
     let account = view(views, &tx.counterparty_entity_id, KIND)?;
-    let Some(fields) = workspace_fields(state, &tx.counterparty_entity_id, account, KIND)? else {
+    let Some(StoredWorkspace { fields, hash }) =
+        stored_workspace(state, &tx.counterparty_entity_id, account, KIND)?
+    else {
         events.push(EntityFrameEvent::Status {
             message: format!(
                 "⏭️ settle_execute skipped: no workspace with {}",
@@ -782,11 +825,6 @@ pub(super) fn apply_execute(
     // ready_to_submit. Reject before touching the batch or signed workspace;
     // an ordinary duplicate request has no authority to halt the Runtime.
     pending(account, KIND)?;
-    let workspace_hash = string(
-        required(fields, "workspaceHash", KIND)?,
-        KIND,
-        "WORKSPACE_HASH",
-    )?;
     if string(required(fields, "status", KIND)?, KIND, "WORKSPACE_STATUS")? == "submitted" {
         events.push(EntityFrameEvent::Status {
             message: "⏭️ settle_execute skipped: settlement already submitted".into(),
@@ -820,7 +858,13 @@ pub(super) fn apply_execute(
     let prepared = account
         .settlement_execution
         .as_ref()
-        .map_err(|detail| invalid(KIND, detail.clone()))?;
+        .map_err(|error| match error {
+            SettlementExecutionError::NotReady(detail) => refused(KIND, detail),
+            SettlementExecutionError::Corrupt(detail) => invalid(KIND, detail),
+        })?;
+    if !execution_hankos_are_current(state, &tx.counterparty_entity_id, prepared)? {
+        return Ok(());
+    }
     if !add_settlement_to_batch(
         state,
         &tx.counterparty_entity_id,
@@ -838,10 +882,7 @@ pub(super) fn apply_execute(
             data: CanonicalValue::Object(vec![
                 ("kind".into(), CanonicalValue::String("submit".into())),
                 ("revision".into(), number_value(prepared.revision, KIND)?),
-                (
-                    "workspaceHash".into(),
-                    CanonicalValue::String(workspace_hash.into()),
-                ),
+                ("workspaceHash".into(), CanonicalValue::String(hash)),
             ]),
         },
     ));
@@ -867,8 +908,7 @@ mod committed_tests {
     #[test]
     fn a_wrong_continuation_rejects_the_proposal_with_the_typescript_reason() {
         let executor = format!("0x{}", "11".repeat(32));
-        let validate_continuation =
-            |plan: &CanonicalValue| super::validate_continuation(plan, &executor);
+        let check_continuation = |plan: &CanonicalValue| super::check_continuation(plan, &executor);
         let text = |value: &str| CanonicalValue::String(value.into());
         let continuation = |fields: Vec<(&str, CanonicalValue)>| {
             let mut action = vec![
@@ -897,22 +937,22 @@ mod committed_tests {
             ("r2c", "counterpartyId"),
         ] {
             let with = |value| continuation(vec![("type", text(kind)), (name, value)]);
-            assert!(validate_continuation(&with(id("22"))).is_ok());
+            let address = text(&format!("0x{}{}", "00".repeat(12), "22".repeat(20)));
+            assert_eq!(check_continuation(&with(address)), Ok(()));
+            // Only an R2E pays an address; the others name an Entity.
+            let entity = check_continuation(&with(id("22")));
+            assert_eq!(entity.is_ok(), kind != "r2e");
             for wrong in [id("AB"), id("é"), text("0x22"), n(1)] {
-                assert!(matches!(
-                    validate_continuation(&with(wrong)),
-                    Err(EntityKernelError::RejectedEntityTx { detail, .. })
-                        if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
-                ));
+                assert_eq!(
+                    check_continuation(&with(wrong)),
+                    Err("SETTLEMENT_CONTINUATION_ENTITY_INVALID:0".into())
+                );
             }
         }
         let local = |peer| continuation(vec![("type", text("r2c")), ("counterpartyId", peer)]);
-        assert!(validate_continuation(&local(id("22"))).is_ok());
-        assert!(matches!(
-            validate_continuation(&local(id("11"))),
-            Err(EntityKernelError::RejectedEntityTx { detail, .. })
-                if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
-        ));
+        let same_entity = Err("SETTLEMENT_CONTINUATION_ENTITY_INVALID:0".into());
+        assert_eq!(check_continuation(&local(id("22"))), Ok(()));
+        assert_eq!(check_continuation(&local(id("11"))), same_entity);
         let deposit = |recipient| {
             continuation(vec![
                 ("type", text("r2c")),
@@ -920,12 +960,8 @@ mod committed_tests {
                 ("receivingEntityId", recipient),
             ])
         };
-        assert!(validate_continuation(&deposit(id("33"))).is_ok());
-        assert!(matches!(
-            validate_continuation(&deposit(id("22"))),
-            Err(EntityKernelError::RejectedEntityTx { detail, .. })
-                if detail == "SETTLEMENT_CONTINUATION_ENTITY_INVALID:0"
-        ));
+        assert_eq!(check_continuation(&deposit(id("33"))), Ok(()));
+        assert_eq!(check_continuation(&deposit(id("22"))), same_entity);
         for (field, value, reason) in [
             ("toEntityId", id("00"), "ENTITY_INVALID:0"),
             ("tokenId", text("1"), "TOKEN_INVALID:0"),
@@ -945,11 +981,8 @@ mod committed_tests {
         ] {
             let mut fields = vec![("type", text("r2r")), ("toEntityId", id("22"))];
             fields.push((field, value));
-            assert!(matches!(
-                validate_continuation(&continuation(fields)),
-                Err(EntityKernelError::RejectedEntityTx { detail, .. })
-                    if detail == format!("SETTLEMENT_CONTINUATION_{reason}")
-            ));
+            let refused = check_continuation(&continuation(fields));
+            assert_eq!(refused, Err(format!("SETTLEMENT_CONTINUATION_{reason}")));
         }
     }
 

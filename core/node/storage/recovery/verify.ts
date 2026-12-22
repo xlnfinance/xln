@@ -50,6 +50,32 @@ export const assertFrameRecordLinked = (frame: RuntimeFrame, parentHash: string 
   return actualHash;
 };
 
+/** Rebuild every value that a frame's post-state hash commits from the replayed Runtime. */
+export const computeReplayedPostState = (
+  env: RuntimeReplica,
+  frame: Pick<RuntimeFrame,
+    'height' | 'timestamp' | 'materializedState' | 'runtimeOutputCount' | 'runtimeOutputsDigest'>,
+) => {
+  const lineage = frame.materializedState === true
+    ? buildRuntimeCheckpointHeadPlan(env)
+    : null;
+  const replicaMeta = lineage
+    ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, lineage)
+    : buildStorageLiveReplicaMetaCommitment(env);
+  const runtimeComponentDigests = computeRuntimePostStateComponentDigests(
+    buildReplayVerifiableRuntimePostStateView(env),
+  );
+  const hash = computeStoragePostStateHash({
+    height: frame.height,
+    timestamp: frame.timestamp,
+    replicaMetaDigest: replicaMeta.digest,
+    runtimeComponentDigests,
+    runtimeOutputCount: frame.runtimeOutputCount,
+    runtimeOutputsDigest: frame.runtimeOutputsDigest,
+  });
+  return { lineage, replicaMeta, runtimeComponentDigests, hash };
+};
+
 export const verifyPersistedFrameState = (
   env: RuntimeReplica,
   frame: Pick<RuntimeFrame,
@@ -57,22 +83,7 @@ export const verifyPersistedFrameState = (
     'runtimeOutputsDigest' | 'canonicalStateHash'>,
 ): PersistedFrameVerification => {
   const expectedStateHash = frame.postStateHash;
-  const lineage = frame.materializedState === true
-    ? buildRuntimeCheckpointHeadPlan(env)
-    : null;
-  const replicaMetaDigest = lineage
-    ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, lineage).digest
-    : buildStorageLiveReplicaMetaCommitment(env).digest;
-  const actualStateHash = computeStoragePostStateHash({
-    height: frame.height,
-    timestamp: frame.timestamp,
-    replicaMetaDigest,
-    runtimeComponentDigests: computeRuntimePostStateComponentDigests(
-      buildReplayVerifiableRuntimePostStateView(env),
-    ),
-    runtimeOutputCount: frame.runtimeOutputCount,
-    runtimeOutputsDigest: frame.runtimeOutputsDigest,
-  });
+  const actualStateHash = computeReplayedPostState(env, frame).hash;
   const expectedCanonicalStateHash = String(frame.canonicalStateHash || '');
   const actualCanonicalStateHash = expectedCanonicalStateHash
     ? computeCanonicalStateHashFromEnv(env)

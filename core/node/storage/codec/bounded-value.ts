@@ -26,20 +26,19 @@ const validateManifest = (value: unknown): BoundedValueManifest => {
   if (manifest['kind'] !== 'boundedValue' || manifest['version'] !== 1) {
     throw new Error('STORAGE_BOUNDED_MANIFEST_VERSION_INVALID');
   }
-  const byteLength = Number(manifest['byteLength']);
-  const chunkCount = Number(manifest['chunkCount']);
-  if (!Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(manifest['byteLength'])}`);
+  const { byteLength, chunkCount, digest } = manifest;
+  if (typeof byteLength !== 'number' || !Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(byteLength)}`);
   }
   const expectedChunks = Math.ceil(byteLength / BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES);
-  if (!Number.isSafeInteger(chunkCount) || chunkCount !== expectedChunks) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${chunkCount}:${expectedChunks}`);
+  if (chunkCount !== expectedChunks) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${String(chunkCount)}:${expectedChunks}`);
   }
-  const digest = String(manifest['digest'] || '').toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(digest)) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${digest}`);
+  // The writer knows one spelling, so any other is damage. Rust `decode_manifest`.
+  if (typeof digest !== 'string' || !/^0x[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${String(digest)}`);
   }
-  return { kind: 'boundedValue', version: 1, byteLength, chunkCount, digest };
+  return { kind: 'boundedValue', version: 1, byteLength, chunkCount: expectedChunks, digest };
 };
 
 const maybeManifest = (value: unknown): BoundedValueManifest | null => {
@@ -119,58 +118,48 @@ const readManifestValue = async (
   return encoded;
 };
 
-const readEncodedValue = async (
-  db: Pick<RuntimeDbLike, 'get'>,
-  ownerKey: Buffer,
-): Promise<Buffer | null> => {
+type StorageReader = Pick<RuntimeDbLike, 'get'>;
+
+/** The owner row, its decoded value, and the manifest when the value is chunked. */
+const readOwnerRow = async (db: StorageReader, ownerKey: Buffer) => {
   const raw = await readRawOrNull(db, ownerKey);
   if (!raw) return null;
-  const manifest = maybeManifest(decodeBuffer(raw));
-  return manifest ? readManifestValue(db, ownerKey, manifest) : raw;
+  const decoded = decodeBuffer(raw);
+  return { raw, decoded, manifest: maybeManifest(decoded) };
 };
 
-export const readBoundedEncodedValue = (
-  db: Pick<RuntimeDbLike, 'get'>,
-  ownerKey: Buffer,
-): Promise<Buffer | null> => readEncodedValue(db, ownerKey);
+export const readBoundedEncodedValue = async (db: StorageReader, ownerKey: Buffer): Promise<Buffer | null> => {
+  const row = await readOwnerRow(db, ownerKey);
+  return row?.manifest ? readManifestValue(db, ownerKey, row.manifest) : row?.raw ?? null;
+};
 
 /**
  * Logical bytes plus their decoded value. A single-row value is read and
  * decoded once; a chunked value decodes once after its digest is verified.
  */
 export const readBoundedDecodedValue = async (
-  db: Pick<RuntimeDbLike, 'get'>,
+  db: StorageReader,
   ownerKey: Buffer,
 ): Promise<Readonly<{ encoded: Buffer; decoded: unknown }> | null> => {
-  const raw = await readRawOrNull(db, ownerKey);
-  if (!raw) return null;
-  const decoded = decodeBuffer(raw);
-  const manifest = maybeManifest(decoded);
-  if (!manifest) return { encoded: raw, decoded };
-  const encoded = await readManifestValue(db, ownerKey, manifest);
+  const row = await readOwnerRow(db, ownerKey);
+  if (!row?.manifest) return row && { encoded: row.raw, decoded: row.decoded };
+  const encoded = await readManifestValue(db, ownerKey, row.manifest);
   return { encoded, decoded: decodeBuffer(encoded) };
 };
 
 /** Continuation rows the owner row names; zero for a single-row or absent value. */
-export const readBoundedChunkCount = async (
-  db: Pick<RuntimeDbLike, 'get'>,
-  ownerKey: Buffer,
-): Promise<number> => {
-  const raw = await readRawOrNull(db, ownerKey);
-  return raw ? maybeManifest(decodeBuffer(raw))?.chunkCount ?? 0 : 0;
-};
+export const readBoundedChunkCount = async (db: StorageReader, ownerKey: Buffer): Promise<number> =>
+  (await readOwnerRow(db, ownerKey))?.manifest?.chunkCount ?? 0;
 
 export const readBoundedValidatedValue = async <T>(
   db: RuntimeDbLike,
   ownerKey: Buffer,
   validator: (value: unknown) => T,
 ): Promise<T | null> => {
-  const raw = await readRawOrNull(db, ownerKey);
-  if (!raw) return null;
-  const decoded = decodeBuffer(raw);
-  const manifest = maybeManifest(decoded);
-  if (!manifest) return validator(decoded);
-  return decodeValidatedBuffer(await readManifestValue(db, ownerKey, manifest), validator);
+  const row = await readOwnerRow(db, ownerKey);
+  if (!row) return null;
+  if (!row.manifest) return validator(row.decoded);
+  return decodeValidatedBuffer(await readManifestValue(db, ownerKey, row.manifest), validator);
 };
 
 type BoundedStorageDeletePlan = Readonly<{
@@ -182,22 +171,14 @@ const prepareBoundedStorageDelete = async (
   db: RuntimeDbLike,
   ownerKey: Buffer,
 ): Promise<BoundedStorageDeletePlan | null> => {
-  const ownerValue = await readRawOrNull(db, ownerKey);
-  if (!ownerValue) return null;
-  const manifest = maybeManifest(decodeBuffer(ownerValue));
-  const chunkKeys = manifest
-    ? Array.from({ length: manifest.chunkCount }, (_, index) => keyBoundedValueChunk(ownerKey, index))
-    : [];
+  const owner = await readOwnerRow(db, ownerKey);
+  if (!owner) return null;
+  const chunkKeys = Array.from({ length: owner.manifest?.chunkCount ?? 0 }, (_, index) => keyBoundedValueChunk(ownerKey, index));
   const chunkValues = await Promise.all(chunkKeys.map(key => readRawOrNull(db, key)));
-  const missingIndex = chunkValues.findIndex(value => value === null);
-  if (missingIndex >= 0) {
-    throw new Error(`STORAGE_BOUNDED_CHUNK_MISSING_ON_DELETE:${ownerKey.toString('hex')}:${missingIndex}`);
-  }
-  let removedBytes = ownerKey.byteLength + ownerValue.byteLength;
-  for (const [index, key] of chunkKeys.entries()) {
-    const value = chunkValues[index];
+  let removedBytes = chunkKeys.reduce((total, key) => total + key.byteLength, ownerKey.byteLength + owner.raw.byteLength);
+  for (const [index, value] of chunkValues.entries()) {
     if (!value) throw new Error(`STORAGE_BOUNDED_CHUNK_MISSING_ON_DELETE:${ownerKey.toString('hex')}:${index}`);
-    removedBytes += key.byteLength + value.byteLength;
+    removedBytes += value.byteLength;
   }
   return { keys: [...chunkKeys, ownerKey], removedBytes };
 };
@@ -251,13 +232,4 @@ export const deleteBoundedStorageValues = async (
     await onCommitted?.();
   }
   return { removedBytes, removedKeys };
-};
-
-/** Delete one logical value and every continuation in one LevelDB batch. */
-export const deleteBoundedStorageValue = (
-  db: RuntimeDbLike,
-  ownerKey: Buffer,
-  onCommitted?: () => void | Promise<void>,
-): Promise<{ removedBytes: number; removedKeys: number }> => {
-  return deleteBoundedStorageValues(db, [ownerKey], onCommitted);
 };

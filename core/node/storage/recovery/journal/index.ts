@@ -1,4 +1,3 @@
-import { nodeProcess } from '../../../../support/process/runtime-process';
 import { requireBoundaryInteger } from '../../../../protocol/boundary-validation';
 import {
   deleteRuntimeMetadata,
@@ -134,11 +133,6 @@ const replayOneFrame = async (
   env.infrastructure.replayEntityContexts = new Map(frame.entityContexts ?? new Map());
   writeRuntimeMetadata(env, APPLY_ALLOWED, true);
   try {
-    if (nodeProcess?.env?.['XLN_STORAGE_DEBUG_REPLICA_META'] === '1') {
-      runtimeLog.info('recovery.replica_meta.pre', {
-        height,
-      });
-    }
     const result = await timePerfPhase('recovery.frame.applyRuntimeInput', () =>
       deps.applyRuntimeInput(
         env,

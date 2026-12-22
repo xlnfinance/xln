@@ -8,6 +8,7 @@ import {
   isSubmittedSettlementWorkspace,
   isUnsignedSettlementWorkspace,
 } from '../../../account/tx/handlers/settlement/workspace-views';
+import { hankoEnvelope } from '../../helpers/consensus/hanko-envelope';
 
 const unsigned = (): SettlementWorkspace => ({
   workspaceHash: `0x${'11'.repeat(32)}`,
@@ -31,7 +32,7 @@ const pinned = (): SettlementWorkspace => ({
     proofBodyHash: `0x${'44'.repeat(32)}`,
     nonce: 2,
     proposerIsLeft: true,
-    leftHanko: 'left-post',
+    leftHanko: hankoEnvelope('11'),
   },
 });
 
@@ -39,10 +40,10 @@ const ready = (executorIsLeft: boolean): SettlementWorkspace => ({
   ...pinned(),
   status: 'ready_to_submit',
   executorIsLeft,
-  ...(executorIsLeft ? { rightHanko: 'right-settlement' } : { leftHanko: 'left-settlement' }),
+  ...(executorIsLeft ? { rightHanko: hankoEnvelope('33') } : { leftHanko: hankoEnvelope('44') }),
   postSettlementDisputeProof: {
     ...pinned().postSettlementDisputeProof!,
-    rightHanko: 'right-post',
+    rightHanko: hankoEnvelope('22'),
   },
 });
 
@@ -140,5 +141,33 @@ describe('FinTS settlement workspace phases', () => {
     expect(() => assertSettlementWorkspacePhase(impossible, 'TEST')).toThrow(
       'TEST_PHASE_INVALID:ready_to_submit',
     );
+    // No settlement Hanko waits: the executor sends none, and the peer's makes the workspace ready.
+    for (const executorIsLeft of [true, false]) {
+      const { leftHanko: _left, rightHanko: _right, ...proven } = ready(executorIsLeft);
+      const waiting = { ...proven, status: 'awaiting_counterparty' as const };
+      expect(assertSettlementWorkspacePhase(waiting, 'TEST')).toBe(waiting);
+      for (const side of ['leftHanko', 'rightHanko']) {
+        for (const base of [waiting, { ...pinned(), executorIsLeft }]) {
+          expect(() => assertSettlementWorkspacePhase(replace(base, { [side]: hankoEnvelope('33') }), 'TEST'))
+            .toThrow('TEST_PHASE_INVALID:awaiting_counterparty');
+        }
+      }
+    }
+  });
+
+  // Parity: a_stored_hanko_that_does_not_decode_is_damage (settlement_receipt.rs).
+  test('refuses a stored Hanko that does not decode, wherever the workspace holds one', () => {
+    const envelope = hankoEnvelope('55');
+    const damage = ['', '0x', '0x1', '0xzz', '0x11', envelope.replace('0x', '0X'), `${envelope}00`, null, 7, {}];
+    for (const workspace of [pinned(), ready(true), ready(false), { ...ready(true), status: 'submitted' as const }]) {
+      for (const hanko of damage) {
+        for (const side of ['leftHanko', 'rightHanko'] as const) {
+          const proof = { ...workspace.postSettlementDisputeProof!, [side]: hanko };
+          for (const patch of [{ [side]: hanko }, { postSettlementDisputeProof: proof }]) {
+            expect(() => assertSettlementWorkspacePhase(replace(workspace, patch), 'TEST'), `${side}:${String(hanko)}`).toThrow('HANKO_');
+          }
+        }
+      }
+    }
   });
 });

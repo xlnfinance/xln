@@ -1550,8 +1550,7 @@ describe('production startup wiring', () => {
     expect(orchestrator).toContain('websocket: createOrchestratorRelaySocketHandlers({');
     const socket = relaySocket.slice(relaySocket.indexOf('export const createOrchestratorRelaySocketHandlers'));
     expect(socket).toContain('handleSharedRelayMessage(');
-    expect(socket).toContain("encodeMarketWireMessage({ type: 'error', error: message })");
-    expect(wsHandler).toContain("market.encodeError('Market handler exception')");
+    expect(wsHandler).toContain("encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' })");
     expect(wsHandler).toContain("serializeWsMessage({ type: 'error', error: 'Relay handler exception' })");
     expect(socket).not.toContain("type: 'error', error: reason }");
     expect(wsHandler).not.toContain("type: 'error', error: reason }");

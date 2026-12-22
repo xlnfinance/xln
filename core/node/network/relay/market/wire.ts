@@ -4,9 +4,8 @@ import {
   requireExactBoundaryKeys,
   requireString,
 } from '../../../../protocol/boundary-validation';
-import { compareStableText, deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
+import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import { XLN_PROTOCOL_VERSION, type XlnProtocolVersion } from '../../../../protocol/version';
-import { isJurisdictionStackRef } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import {
   RPC_MARKET_MAX_DEPTH,
   type MarketPairCatalogPayload,
@@ -15,6 +14,7 @@ import {
 } from './snapshot';
 import type { RelayMarketSnapshotPayload, RelayMarketSource } from './aggregate';
 import { normalizeMarketEntityId, normalizeMarketPairId } from './identifiers';
+import { requireCanonicalJurisdictionRef, requireNullableStateHash, requireStrictlySorted } from './wire-checks';
 
 type MarketMessageType =
   | 'market_subscribe'
@@ -89,18 +89,24 @@ const requireStringArray = (value: unknown, code: string): string[] => {
   return value;
 };
 
+const requireLastTradePrice = (price: unknown, tradeCount: number, code: string): void => {
+  if ((price === null) !== (tradeCount === 0)) throw new Error(code);
+  if (price !== null) requireUnsignedDecimal(price, code, false);
+};
+
+const requireSpreadPercent = (value: unknown, code: string): void => {
+  const text = requireString(value, code);
+  if (text !== '-' && !/^(0|[1-9]\d*)(\.\d+)?$/.test(text)) throw new Error(code);
+};
+
 const validateHubSelector = (message: Record<string, unknown>): void => {
   if (message['hubEntityIds'] !== undefined) {
     const hubEntityIds = requireStringArray(message['hubEntityIds'], 'MARKET_WIRE_HUB_IDS_INVALID');
     if (
       hubEntityIds.length === 0
       || hubEntityIds.some(hubEntityId => normalizeMarketEntityId(hubEntityId) !== hubEntityId)
-      || new Set(hubEntityIds).size !== hubEntityIds.length
-      || hubEntityIds.some((hubEntityId, index) => {
-        const previous = hubEntityIds[index - 1];
-        return index > 0 && previous !== undefined && previous >= hubEntityId;
-      })
     ) throw new Error('MARKET_WIRE_HUB_IDS_INVALID');
+    requireStrictlySorted(hubEntityIds, 'MARKET_WIRE_HUB_IDS_INVALID');
   }
 };
 
@@ -183,27 +189,14 @@ export const decodeMarketPairCatalogPayload = (value: unknown): MarketPairCatalo
   ], [], 'MARKET_PAIR_CATALOG_FIELDS_INVALID');
   if (payload['format'] !== 'market-pair-catalog') throw new Error('MARKET_PAIR_CATALOG_FORMAT_INVALID');
   requireCanonicalMarketId(payload['hubEntityId'], normalizeMarketEntityId, 'MARKET_PAIR_CATALOG_HUB_INVALID');
-  if (!isJurisdictionStackRef(payload['jurisdictionRef']) || String(payload['jurisdictionRef']).toLowerCase() !== payload['jurisdictionRef']) {
-    throw new Error('MARKET_PAIR_CATALOG_JURISDICTION_INVALID');
-  }
+  requireCanonicalJurisdictionRef(payload['jurisdictionRef'], 'MARKET_PAIR_CATALOG_JURISDICTION_INVALID');
   const pairIds = requireStringArray(payload['pairIds'], 'MARKET_PAIR_CATALOG_PAIRS_INVALID');
-  if (
-    pairIds.some(pair => normalizeMarketPairId(pair) !== pair)
-    || new Set(pairIds).size !== pairIds.length
-    || pairIds.some((pair, index) => {
-      const previous = pairIds[index - 1];
-      return index > 0 && previous !== undefined && previous >= pair;
-    })
-  ) {
-    throw new Error('MARKET_PAIR_CATALOG_PAIRS_INVALID');
-  }
+  if (pairIds.some(pair => normalizeMarketPairId(pair) !== pair)) throw new Error('MARKET_PAIR_CATALOG_PAIRS_INVALID');
+  requireStrictlySorted(pairIds, 'MARKET_PAIR_CATALOG_PAIRS_INVALID');
   for (const key of ['entityHeight', 'updatedAt'] as const) {
     requireBoundaryInteger(payload[key], `MARKET_PAIR_CATALOG_${key}_INVALID`, 0);
   }
-  if (
-    payload['entityStateHash'] !== null
-    && !/^0x[0-9a-f]{64}$/.test(requireString(payload['entityStateHash'], 'MARKET_PAIR_CATALOG_HASH_INVALID'))
-  ) throw new Error('MARKET_PAIR_CATALOG_HASH_INVALID');
+  requireNullableStateHash(payload['entityStateHash'], 'MARKET_PAIR_CATALOG_HASH_INVALID');
   return payload as MarketPairCatalogPayload;
 };
 
@@ -217,12 +210,9 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
     'depth',
     'displayDecimals',
     'priceScale',
-    'bucketWidthTicks',
     'minTradeSize',
     'bids',
     'asks',
-    'spread',
-    'spreadPercent',
     'lastTradePrice',
     'tradeCount',
     'source',
@@ -238,9 +228,7 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
     normalizeMarketEntityId,
     'MARKET_WIRE_SNAPSHOT_hubEntityId_INVALID',
   );
-  if (!isJurisdictionStackRef(payload['jurisdictionRef']) || String(payload['jurisdictionRef']).toLowerCase() !== payload['jurisdictionRef']) {
-    throw new Error('MARKET_WIRE_SNAPSHOT_jurisdictionRef_INVALID');
-  }
+  requireCanonicalJurisdictionRef(payload['jurisdictionRef'], 'MARKET_WIRE_SNAPSHOT_jurisdictionRef_INVALID');
   requireCanonicalMarketId(
     payload['pairId'],
     normalizeMarketPairId,
@@ -250,33 +238,14 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
   if (payload['minTradeSize'] !== null) {
     requireUnsignedDecimal(payload['minTradeSize'], 'MARKET_WIRE_SNAPSHOT_minTradeSize_INVALID', true);
   }
-  const spreadPercent = requireString(payload['spreadPercent'], 'MARKET_WIRE_SNAPSHOT_spreadPercent_INVALID');
-  if (spreadPercent !== '-' && !/^(0|[1-9]\d*)(\.\d+)?$/.test(spreadPercent)) {
-    throw new Error('MARKET_WIRE_SNAPSHOT_spreadPercent_INVALID');
-  }
   for (const key of ['displayDecimals', 'entityHeight', 'hubUpdatedAt', 'updatedAt'] as const) {
     requireBoundaryInteger(payload[key], `MARKET_WIRE_SNAPSHOT_${key}_INVALID`, 0);
   }
   const tradeCount = requireBoundaryInteger(payload['tradeCount'], 'MARKET_WIRE_SNAPSHOT_tradeCount_INVALID', 0);
-  if (payload['lastTradePrice'] === null) {
-    if (tradeCount !== 0) throw new Error('MARKET_WIRE_SNAPSHOT_lastTradePrice_INVALID');
-  } else {
-    requireUnsignedDecimal(payload['lastTradePrice'], 'MARKET_WIRE_SNAPSHOT_lastTradePrice_INVALID', false);
-    if (tradeCount === 0) throw new Error('MARKET_WIRE_SNAPSHOT_lastTradePrice_INVALID');
-  }
+  requireLastTradePrice(payload['lastTradePrice'], tradeCount, 'MARKET_WIRE_SNAPSHOT_lastTradePrice_INVALID');
   const depth = requireBoundaryInteger(payload['depth'], 'MARKET_WIRE_SNAPSHOT_depth_INVALID', 1);
   if (depth > RPC_MARKET_MAX_DEPTH) throw new Error('MARKET_WIRE_SNAPSHOT_depth_INVALID');
-  for (const key of ['bucketWidthTicks', 'spread'] as const) {
-    if (payload[key] !== null) {
-      requireUnsignedDecimal(payload[key], `MARKET_WIRE_SNAPSHOT_${key}_INVALID`, key === 'spread');
-    }
-  }
-  if (
-    payload['entityStateHash'] !== null
-    && !/^0x[0-9a-f]{64}$/.test(requireString(payload['entityStateHash'], 'MARKET_WIRE_SNAPSHOT_entityStateHash_INVALID'))
-  ) {
-    throw new Error('MARKET_WIRE_SNAPSHOT_entityStateHash_INVALID');
-  }
+  requireNullableStateHash(payload['entityStateHash'], 'MARKET_WIRE_SNAPSHOT_entityStateHash_INVALID');
   for (const key of ['bids', 'asks'] as const) {
     if (!Array.isArray(payload[key])) throw new Error(`MARKET_WIRE_SNAPSHOT_${key}_INVALID`);
     if (payload[key].length > depth) throw new Error(`MARKET_WIRE_SNAPSHOT_${key}_INVALID`);
@@ -299,26 +268,19 @@ const validateRelayMarketSource = (value: unknown): RelayMarketSource => {
     'lastTradePrice',
   ], [], 'MARKET_WIRE_AGGREGATE_SOURCE_FIELDS_INVALID');
   requireCanonicalMarketId(source['hubEntityId'], normalizeMarketEntityId, 'MARKET_WIRE_AGGREGATE_SOURCE_HUB_INVALID');
-  if (!isJurisdictionStackRef(source['jurisdictionRef']) || String(source['jurisdictionRef']).toLowerCase() !== source['jurisdictionRef']) {
-    throw new Error('MARKET_WIRE_AGGREGATE_SOURCE_JURISDICTION_INVALID');
-  }
+  requireCanonicalJurisdictionRef(source['jurisdictionRef'], 'MARKET_WIRE_AGGREGATE_SOURCE_JURISDICTION_INVALID');
   for (const key of ['entityHeight', 'hubUpdatedAt', 'snapshotUpdatedAt', 'tradeCount'] as const) {
     requireBoundaryInteger(source[key], `MARKET_WIRE_AGGREGATE_SOURCE_${key}_INVALID`, 0);
   }
-  if (
-    source['entityStateHash'] !== null
-    && !/^0x[0-9a-f]{64}$/.test(requireString(source['entityStateHash'], 'MARKET_WIRE_AGGREGATE_SOURCE_HASH_INVALID'))
-  ) throw new Error('MARKET_WIRE_AGGREGATE_SOURCE_HASH_INVALID');
-  const tradeCount = Number(source['tradeCount']);
+  requireNullableStateHash(source['entityStateHash'], 'MARKET_WIRE_AGGREGATE_SOURCE_HASH_INVALID');
   if (source['minTradeSize'] !== null) {
     requireUnsignedDecimal(source['minTradeSize'], 'MARKET_WIRE_AGGREGATE_SOURCE_MIN_TRADE_INVALID', true);
   }
-  if (source['lastTradePrice'] === null) {
-    if (tradeCount !== 0) throw new Error('MARKET_WIRE_AGGREGATE_SOURCE_LAST_TRADE_INVALID');
-  } else {
-    requireUnsignedDecimal(source['lastTradePrice'], 'MARKET_WIRE_AGGREGATE_SOURCE_LAST_TRADE_INVALID', false);
-    if (tradeCount === 0) throw new Error('MARKET_WIRE_AGGREGATE_SOURCE_LAST_TRADE_INVALID');
-  }
+  requireLastTradePrice(
+    source['lastTradePrice'],
+    Number(source['tradeCount']),
+    'MARKET_WIRE_AGGREGATE_SOURCE_LAST_TRADE_INVALID',
+  );
   return source as RelayMarketSource;
 };
 
@@ -346,9 +308,7 @@ const validateRelayMarketSnapshot = (value: unknown): RelayMarketSnapshotPayload
   if (payload['format'] !== 'exact-price-levels') throw new Error('MARKET_WIRE_AGGREGATE_FORMAT_INVALID');
   if (payload['source'] !== 'relayAggregate') throw new Error('MARKET_WIRE_AGGREGATE_KIND_INVALID');
   requireCanonicalMarketId(payload['pairId'], normalizeMarketPairId, 'MARKET_WIRE_AGGREGATE_PAIR_INVALID');
-  if (!isJurisdictionStackRef(payload['jurisdictionRef']) || String(payload['jurisdictionRef']).toLowerCase() !== payload['jurisdictionRef']) {
-    throw new Error('MARKET_WIRE_AGGREGATE_JURISDICTION_INVALID');
-  }
+  requireCanonicalJurisdictionRef(payload['jurisdictionRef'], 'MARKET_WIRE_AGGREGATE_JURISDICTION_INVALID');
   requireUnsignedDecimal(payload['priceScale'], 'MARKET_WIRE_AGGREGATE_SCALE_INVALID', false);
   const depth = requireBoundaryInteger(payload['depth'], 'MARKET_WIRE_AGGREGATE_DEPTH_INVALID', 1);
   if (depth > RPC_MARKET_MAX_DEPTH) throw new Error('MARKET_WIRE_AGGREGATE_DEPTH_INVALID');
@@ -361,12 +321,7 @@ const validateRelayMarketSnapshot = (value: unknown): RelayMarketSnapshotPayload
   }
   const decodedSources = payload['sources'].map(validateRelayMarketSource);
   const aggregateSourceIds = decodedSources.map(source => source.hubEntityId);
-  if (
-    new Set(aggregateSourceIds).size !== aggregateSourceIds.length
-    || [...aggregateSourceIds].sort(compareStableText).some((sourceId, index) => sourceId !== aggregateSourceIds[index])
-  ) {
-    throw new Error('MARKET_WIRE_AGGREGATE_SOURCES_NONCANONICAL');
-  }
+  requireStrictlySorted(aggregateSourceIds, 'MARKET_WIRE_AGGREGATE_SOURCES_NONCANONICAL');
   if (decodedSources.some(source => source.jurisdictionRef !== payload['jurisdictionRef'])) {
     throw new Error('MARKET_WIRE_AGGREGATE_SOURCE_JURISDICTION_MISMATCH');
   }
@@ -381,10 +336,7 @@ const validateRelayMarketSnapshot = (value: unknown): RelayMarketSnapshotPayload
     )) throw new Error('MARKET_WIRE_AGGREGATE_LEVEL_SOURCES_INVALID');
   }
   if (payload['spread'] !== null) requireUnsignedDecimal(payload['spread'], 'MARKET_WIRE_AGGREGATE_SPREAD_INVALID', true);
-  const spreadPercent = requireString(payload['spreadPercent'], 'MARKET_WIRE_AGGREGATE_SPREAD_PERCENT_INVALID');
-  if (spreadPercent !== '-' && !/^(0|[1-9]\d*)(\.\d+)?$/.test(spreadPercent)) {
-    throw new Error('MARKET_WIRE_AGGREGATE_SPREAD_PERCENT_INVALID');
-  }
+  requireSpreadPercent(payload['spreadPercent'], 'MARKET_WIRE_AGGREGATE_SPREAD_PERCENT_INVALID');
   const nullableTrade = [payload['lastTradePrice'], payload['lastTradeObservedAt'], payload['lastTradeHubEntityId']];
   if (nullableTrade.every(entry => entry === null)) {
     if (decodedSources.some(source => source.lastTradePrice !== null)) {

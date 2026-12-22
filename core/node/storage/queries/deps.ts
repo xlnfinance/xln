@@ -19,7 +19,7 @@ export type PersistenceQueryDeps = {
   readPersistedStorageFramePayloads(
     env: RuntimeReplica,
     frame: RuntimeFrame,
-    options?: { includeRuntimeMachine?: boolean },
+    options?: { includeRuntimeMachine?: false },
   ): Promise<RuntimeFramePayloads>;
   loadEnvFromStorageByReplay(
     runtimeId?: string | null,

@@ -19,6 +19,16 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 const PEER: [u8; 32] = [0x22; 32];
 const EXTERNAL: [u8; 32] = [0x33; 32];
+/// The Depository pays an R2E to an address, so the id is one address with leading zero bytes.
+const EXTERNAL_ADDRESS: [u8; 32] = {
+    let mut id = [0x33; 32];
+    let mut index = 0;
+    while index < 12 {
+        id[index] = 0;
+        index += 1;
+    }
+    id
+};
 
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
@@ -154,7 +164,7 @@ fn reserve_and_j_batch_control_reducers_match_typescript_roots_events_effects_an
     assert_case(
         "r2e-queues-external-withdrawal",
         LocalEntityControlTx::R2e {
-            receiving_entity: EXTERNAL,
+            receiving_entity: EXTERNAL_ADDRESS,
             token_id: 1,
             amount: U256::from(8),
         },
@@ -252,6 +262,39 @@ fn a_refused_transfer_decodes_and_is_rejected_alone_with_the_typescript_reason()
         assert_eq!(state, before);
         assert!(events.is_empty());
     }
+}
+
+/// One pair of one deposit is one uint256 on chain.
+/// Parity: "two deposits of one pair keep the bound of one uint256" (TS).
+#[test]
+fn two_deposits_of_one_pair_keep_the_bound_of_one_uint256() {
+    let mut state = entity_state(2_000);
+    let all = (BigInt::from(1) << 256) - 1;
+    state.reserves.insert(1, all);
+    let mut deposit = |amount| {
+        let control = LocalEntityControlTx::R2c {
+            receiving_entity: Some(PEER),
+            counterparty: EXTERNAL,
+            token_id: 1,
+            amount,
+        };
+        let applied = apply_local_entity_control_tx(
+            &mut state,
+            control,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &BTreeMap::new(),
+        );
+        applied.map(|_| ())
+    };
+    deposit(U256::MAX).expect("the whole reserve");
+    let refused = deposit(U256::one());
+    assert!(
+        matches!(&refused, Err(EntityKernelError::RejectedEntityTx { detail, .. })
+            if detail == "AMOUNT_OVERFLOW"),
+        "{refused:?}"
+    );
 }
 
 fn nested_abort(reason: &str) -> CanonicalEntityTx {

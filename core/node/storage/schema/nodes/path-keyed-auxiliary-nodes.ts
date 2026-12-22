@@ -8,16 +8,16 @@ import {
   EMPTY_ACCOUNT_J_CLAIM_ROOT,
   hashAccountJClaimNode,
 } from '../../../../account/j-claims/j-claim-accumulator';
+import {
+  walkBinaryPatricia,
+  type BinaryPatriciaNode,
+  type BinaryPatriciaPath,
+} from '../../../../protocol/state/binary-patricia';
 import { encodeBuffer } from '../../codec/codec';
 import {
   keyAccountJClaimPathNode,
   keyCertifiedBoardPathNode,
-  type BinaryPatriciaStoragePath,
 } from '../../keys';
-
-type BinaryPatriciaNode =
-  | Readonly<{ type: 'leaf'; key: string }>
-  | Readonly<{ type: 'branch'; bit: number; left: string; right: string }>;
 
 export type PersistedPathNode<T> = Readonly<{
   version: 1;
@@ -40,12 +40,6 @@ export type PathKeyedAuxiliaryRows = Readonly<{
   accountJClaimNodes: readonly Readonly<{ key: Buffer; value: Buffer }>[];
 }>;
 
-const keyBit = (key: string, bit: number): 0 | 1 => {
-  const offset = 2 + Math.floor(bit / 8) * 2;
-  const byte = Number.parseInt(key.slice(offset, offset + 2), 16);
-  return ((byte >> (7 - (bit % 8))) & 1) as 0 | 1;
-};
-
 const putUnique = (
   rows: Map<string, Readonly<{ key: Buffer; value: Buffer }>>,
   key: Buffer,
@@ -64,57 +58,22 @@ const projectTree = <TNode extends BinaryPatriciaNode>(options: {
   root: string;
   store: ReadonlyMap<string, TNode>;
   hashNode: (node: TNode) => string;
-  keyForPath: (path: BinaryPatriciaStoragePath) => Buffer;
+  keyForPath: (path: BinaryPatriciaPath) => Buffer;
   rows: Map<string, Readonly<{ key: Buffer; value: Buffer }>>;
   reached: Set<string>;
   code: string;
 }): void => {
-  const stack = new Set<string>();
-  const visit = (hash: string, previousBit: number): string => {
-    if (stack.has(hash)) throw new Error(`${options.code}_CYCLE:${hash}`);
-    const node = options.store.get(hash);
-    if (!node) throw new Error(`${options.code}_MISSING:${hash}`);
-    const actual = options.hashNode(node);
-    if (actual !== hash) throw new Error(`${options.code}_CORRUPT:${hash}:${actual}`);
-    options.reached.add(hash);
-    stack.add(hash);
-    try {
-      if (node.type === 'leaf') {
-        const path = { kind: 'leaf' as const, key: node.key };
-        putUnique(
-          options.rows,
-          options.keyForPath(path),
-          encodeBuffer({ version: 1, hash, node } satisfies PersistedPathNode<TNode>),
-          options.code,
-        );
-        return node.key;
-      }
-      if (!Number.isSafeInteger(node.bit) || node.bit <= previousBit || node.bit > 255) {
-        throw new Error(`${options.code}_BRANCH_ORDER_INVALID:${previousBit}:${String(node.bit)}`);
-      }
-      if (node.left === node.right) throw new Error(`${options.code}_BRANCH_UNARY:${node.left}`);
-      const leftKey = visit(node.left, node.bit);
-      const rightKey = visit(node.right, node.bit);
-      if (keyBit(leftKey, node.bit) !== 0 || keyBit(rightKey, node.bit) !== 1) {
-        throw new Error(`${options.code}_BRANCH_DIRECTION_INVALID:${node.bit}`);
-      }
-      const path = {
-        kind: 'branch' as const,
-        bit: node.bit,
-        representativeKey: leftKey,
-      };
-      putUnique(
-        options.rows,
-        options.keyForPath(path),
-        encodeBuffer({ version: 1, hash, node } satisfies PersistedPathNode<TNode>),
-        options.code,
-      );
-      return leftKey;
-    } finally {
-      stack.delete(hash);
-    }
-  };
-  visit(options.root, -1);
+  walkBinaryPatricia({
+    root: options.root,
+    nodes: options.store,
+    hashNode: options.hashNode,
+    code: options.code,
+    onNode: (hash, node, path) => {
+      options.reached.add(hash);
+      const value = encodeBuffer({ version: 1, hash, node } satisfies PersistedPathNode<TNode>);
+      putUnique(options.rows, options.keyForPath(path), value, options.code);
+    },
+  });
 };
 
 const registerRoot = (

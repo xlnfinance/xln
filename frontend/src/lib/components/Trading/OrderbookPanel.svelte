@@ -579,7 +579,7 @@
     }
     const bestBid = bids[0];
     const bestAsk = asks[0];
-    if (bestBid && bestAsk) {
+    if (bestBid && bestAsk && bestAsk.price >= bestBid.price) {
       spread = bestAsk.price - bestBid.price;
       spreadPercent = formatPercent3(spread, bestAsk.price);
     } else {
@@ -727,8 +727,9 @@
     });
   }
 
+  $: preferredLevel = preferredClickSide === 'bid' ? bids[0] : asks[0];
+
   function emitMidPriceClick() {
-    const preferredLevel = preferredClickSide === 'bid' ? bids[0] : asks[0];
     if (!preferredLevel) return;
     dispatch('levelclick', {
       side: preferredClickSide === 'bid' ? 'bid' : 'ask',
@@ -1103,7 +1104,7 @@
     <div
       class="spread-indicator"
       data-testid="orderbook-mid-row"
-      class:clickable={Boolean((preferredClickSide === 'bid' ? bids[0] : asks[0]))}
+      class:clickable={Boolean(preferredLevel)}
       role="button"
       tabindex="0"
       on:click={emitMidPriceClick}
@@ -1114,8 +1115,8 @@
         }
       }}
     >
-      {#if spread !== null}
-        <span class="mid-price">{formatPrice((preferredClickSide === 'bid' ? bids[0]?.price : asks[0]?.price) || 0n)}</span>
+      {#if preferredLevel}
+        <span class="mid-price">{formatPrice(preferredLevel.price)}</span>
       {/if}
     </div>
 

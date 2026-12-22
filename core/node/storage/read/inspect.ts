@@ -31,7 +31,7 @@ import {
 import { readRequiredRaw, iterateKeys, measurePrefixBytes } from '../database/level';
 import { listSnapshotHeights } from '../database/lifecycle';
 import { readStorageHead } from './read';
-import type { RuntimeDbLike, StorageDebugStats } from '../types';
+import type { NamespaceBytes, RuntimeDbLike, StorageDebugStats } from '../types';
 import { requireStorageDbOpen } from '../commit/availability';
 
 const measureBoundedValueChunks = async (db: RuntimeDbLike) => {
@@ -45,52 +45,51 @@ const measureBoundedValueChunks = async (db: RuntimeDbLike) => {
   return total;
 };
 
-const maxNamespaceValueBytes = (
-  ...stats: ReadonlyArray<Readonly<{ maxValueBytes: number }>>
-): number => Math.max(0, ...stats.map(value => value.maxValueBytes));
+/** Every measured namespace once, grouped by the byte total it counts towards. */
+const PREFIX_GROUPS = {
+  live: {
+    entity: KEY_LIVE_ENTITY,
+    entityField: KEY_LIVE_ENTITY_FIELD,
+    entityBranch: KEY_LIVE_ENTITY_BRANCH,
+    entityLeaf: KEY_LIVE_ENTITY_LEAF,
+    account: KEY_LIVE_ACCOUNT,
+    accountField: KEY_LIVE_ACCOUNT_FIELD,
+    accountBranch: KEY_LIVE_ACCOUNT_BRANCH,
+    accountLeaf: KEY_LIVE_ACCOUNT_LEAF,
+    book: KEY_LIVE_BOOK,
+    bookBranch: KEY_LIVE_BOOK_BRANCH,
+    bookLeaf: KEY_LIVE_BOOK_LEAF,
+    replicaMeta: KEY_LIVE_REPLICA_META,
+  },
+  snapshot: {
+    manifest: KEY_SNAPSHOT_MANIFEST,
+    entity: KEY_SNAPSHOT_ENTITY,
+    account: KEY_SNAPSHOT_ACCOUNT,
+    book: KEY_SNAPSHOT_BOOK,
+    replicaMeta: KEY_SNAPSHOT_REPLICA_META,
+    graph: KEY_SNAPSHOT_GRAPH,
+  },
+  wal: {
+    frame: KEY_FRAME,
+    outputIndex: KEY_RUNTIME_OUTPUT_INDEX,
+    outputBody: KEY_RUNTIME_OUTPUT_BODY,
+    entityContext: KEY_ENTITY_CONTEXT_PAYLOAD,
+    machineBranch: KEY_RUNTIME_MACHINE_BRANCH,
+    machineLeaf: KEY_RUNTIME_MACHINE_LEAF,
+    certifiedBoardNode: KEY_CERTIFIED_BOARD_NODE,
+    accountJClaimNode: KEY_ACCOUNT_J_CLAIM_NODE,
+  },
+} as const;
 
-/** Frame indexes plus the bodies they reference. */
-const measureRuntimeOutputBytes = async (db: RuntimeDbLike) => {
-  const [indexes, bodies] = await Promise.all([
-    measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_OUTPUT_INDEX])),
-    measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_OUTPUT_BODY])),
-  ]);
+const measureGroup = async <Name extends string>(db: RuntimeDbLike, prefixes: Readonly<Record<Name, number>>) => {
+  const names = Object.keys(prefixes) as Name[];
+  const measured = await Promise.all(names.map(name => measurePrefixBytes(db, Buffer.from([prefixes[name]]))));
   return {
-    count: indexes.count + bodies.count,
-    bytes: indexes.bytes + bodies.bytes,
-    maxValueBytes: Math.max(indexes.maxValueBytes, bodies.maxValueBytes),
+    of: Object.fromEntries(names.map((name, index) => [name, measured[index]])) as Record<Name, NamespaceBytes>,
+    bytes: measured.reduce((total, stats) => total + stats.bytes, 0),
+    maxValueBytes: Math.max(...measured.map(stats => stats.maxValueBytes)),
   };
 };
-
-const measureStorageNamespaces = (db: RuntimeDbLike) => Promise.all([
-  measurePrefixBytes(db, Buffer.from([KEY_FRAME])),
-  measureBoundedValueChunks(db),
-  measureRuntimeOutputBytes(db),
-  measurePrefixBytes(db, Buffer.from([KEY_ENTITY_CONTEXT_PAYLOAD])),
-  measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_MACHINE_BRANCH])),
-  measurePrefixBytes(db, Buffer.from([KEY_RUNTIME_MACHINE_LEAF])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_MANIFEST])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_ENTITY])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_ACCOUNT])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_BOOK])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_REPLICA_META])),
-  measurePrefixBytes(db, Buffer.from([KEY_SNAPSHOT_GRAPH])),
-  listSnapshotHeights(db),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ENTITY])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ENTITY_FIELD])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ACCOUNT])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ACCOUNT_FIELD])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_BOOK])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_REPLICA_META])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ACCOUNT_BRANCH])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ACCOUNT_LEAF])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_BOOK_BRANCH])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_BOOK_LEAF])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ENTITY_BRANCH])),
-  measurePrefixBytes(db, Buffer.from([KEY_LIVE_ENTITY_LEAF])),
-  measurePrefixBytes(db, Buffer.from([KEY_CERTIFIED_BOARD_NODE])),
-  measurePrefixBytes(db, Buffer.from([KEY_ACCOUNT_J_CLAIM_NODE])),
-] as const);
 
 export const inspectStorage = async (options: {
   env: RuntimeReplica;
@@ -104,113 +103,38 @@ export const inspectStorage = async (options: {
   const db = options.getRuntimeDb(options.env);
   // Reject incompatible durable bytes before scanning any storage namespace.
   const head = await readStorageHead(db);
-  const [
-    frameStats,
-    boundedValueChunks,
-    runtimeOutputPayloadStats,
-    entityContextPayloadStats,
-    runtimeMachineBranchStats,
-    runtimeMachineLeafStats,
-    snapshotManifestStats,
-    snapshotEntityStats,
-    snapshotAccountStats,
-    snapshotBookStats,
-    snapshotReplicaMetaStats,
-    snapshotGraphStats,
-    snapshotHeights,
-    liveEntityStats,
-    liveEntityFieldStats,
-    liveAccountStats,
-    liveAccountFieldStats,
-    liveBookStats,
-    liveReplicaMetaStats,
-    accountGraphBranchStats,
-    accountGraphLeafStats,
-    bookGraphBranchStats,
-    bookGraphLeafStats,
-    entityGraphBranchStats,
-    entityGraphLeafStats,
-    certifiedBoardNodeStats,
-    accountJClaimNodeStats,
-  ] = await measureStorageNamespaces(db);
-
-  const snapshotBytes =
-    snapshotManifestStats.bytes +
-    snapshotEntityStats.bytes +
-    snapshotAccountStats.bytes +
-    snapshotBookStats.bytes +
-    snapshotReplicaMetaStats.bytes +
-    snapshotGraphStats.bytes;
-  const liveBytes =
-    liveEntityStats.bytes +
-    liveEntityFieldStats.bytes +
-    liveAccountStats.bytes +
-    liveAccountFieldStats.bytes +
-    liveBookStats.bytes +
-    liveReplicaMetaStats.bytes +
-    accountGraphBranchStats.bytes +
-    accountGraphLeafStats.bytes +
-    bookGraphBranchStats.bytes +
-    bookGraphLeafStats.bytes +
-    entityGraphBranchStats.bytes +
-    entityGraphLeafStats.bytes;
-  const immutableBytes =
-    runtimeOutputPayloadStats.bytes +
-    entityContextPayloadStats.bytes +
-    runtimeMachineBranchStats.bytes +
-    runtimeMachineLeafStats.bytes +
-    certifiedBoardNodeStats.bytes +
-    accountJClaimNodeStats.bytes;
-  const walBytes =
-    frameStats.bytes + boundedValueChunks.bytes + snapshotBytes + immutableBytes;
-  const totalBytes = walBytes + liveBytes;
+  const [live, snapshot, wal, chunks, snapshotHeights] = await Promise.all([
+    measureGroup(db, PREFIX_GROUPS.live),
+    measureGroup(db, PREFIX_GROUPS.snapshot),
+    measureGroup(db, PREFIX_GROUPS.wal),
+    measureBoundedValueChunks(db),
+    listSnapshotHeights(db),
+  ]);
+  const walBytes = wal.bytes + chunks.bytes + snapshot.bytes;
 
   return {
     head,
-    frameCount: frameStats.count,
+    frameCount: wal.of.frame.count,
     snapshotHeights,
-    liveEntityCount: liveEntityStats.count,
-    liveEntityFieldCount: liveEntityFieldStats.count,
-    liveEntityFieldBytes: liveEntityFieldStats.bytes,
-    liveAccountCount: liveAccountStats.count,
-    liveAccountFieldCount: liveAccountFieldStats.count,
-    liveAccountFieldBytes: liveAccountFieldStats.bytes,
-    liveBookCount: liveBookStats.count,
-    accountGraphBranchCount: accountGraphBranchStats.count,
-    accountGraphLeafCount: accountGraphLeafStats.count,
-    bookGraphBranchCount: bookGraphBranchStats.count,
-    bookGraphLeafCount: bookGraphLeafStats.count,
-    entityGraphBranchCount: entityGraphBranchStats.count,
-    entityGraphLeafCount: entityGraphLeafStats.count,
-    certifiedBoardNodeCount: certifiedBoardNodeStats.count,
-    accountJClaimNodeCount: accountJClaimNodeStats.count,
-    certifiedBoardNodeBytes: certifiedBoardNodeStats.bytes,
-    accountJClaimNodeBytes: accountJClaimNodeStats.bytes,
-    frameBytes: frameStats.bytes,
-    boundedValueCount: boundedValueChunks.count,
-    boundedValueBytes: boundedValueChunks.bytes,
-    snapshotBytes,
-    liveBytes,
+    liveEntityCount: live.of.entity.count,
+    liveAccountCount: live.of.account.count,
+    liveAccountFieldCount: live.of.accountField.count,
+    liveAccountFieldBytes: live.of.accountField.bytes,
+    liveBookCount: live.of.book.count,
+    accountGraphLeafCount: live.of.accountLeaf.count,
+    certifiedBoardNodeCount: wal.of.certifiedBoardNode.count,
+    certifiedBoardNodeBytes: wal.of.certifiedBoardNode.bytes,
+    frameBytes: wal.of.frame.bytes,
+    boundedValueCount: chunks.count,
+    boundedValueBytes: chunks.bytes,
+    snapshotBytes: snapshot.bytes,
+    liveBytes: live.bytes,
     walBytes,
-    totalBytes,
-    maxFrameBytes: frameStats.maxValueBytes,
-    maxPhysicalValueBytes: maxNamespaceValueBytes(
-      frameStats, boundedValueChunks, snapshotManifestStats, snapshotEntityStats,
-      snapshotAccountStats, snapshotBookStats, snapshotReplicaMetaStats, snapshotGraphStats,
-      liveEntityStats, liveEntityFieldStats, liveAccountStats, liveAccountFieldStats,
-      liveBookStats, liveReplicaMetaStats, accountGraphBranchStats, accountGraphLeafStats,
-      bookGraphBranchStats, bookGraphLeafStats, entityGraphBranchStats, entityGraphLeafStats,
-      runtimeOutputPayloadStats, entityContextPayloadStats, runtimeMachineBranchStats,
-      runtimeMachineLeafStats, certifiedBoardNodeStats, accountJClaimNodeStats,
+    totalBytes: walBytes + live.bytes,
+    maxFrameBytes: wal.of.frame.maxValueBytes,
+    maxPhysicalValueBytes: Math.max(
+      live.maxValueBytes, snapshot.maxValueBytes, wal.maxValueBytes, chunks.maxValueBytes,
     ),
-    maxSnapshotBytes: Math.max(
-      snapshotManifestStats.maxValueBytes,
-      snapshotEntityStats.maxValueBytes,
-      snapshotAccountStats.maxValueBytes,
-      snapshotBookStats.maxValueBytes,
-      snapshotReplicaMetaStats.maxValueBytes,
-      snapshotGraphStats.maxValueBytes,
-    ),
+    maxSnapshotBytes: snapshot.maxValueBytes,
   };
 };
-import { Buffer } from '../../../support/platform-crypto';

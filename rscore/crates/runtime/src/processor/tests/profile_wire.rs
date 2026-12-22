@@ -93,7 +93,9 @@ fn signed_profiles_precede_durable_entity_inputs_and_reconnect_refreshes() {
         let durable = store
             .append_frame(frame(revision, vec![output_row(&client_id, revision)]))
             .unwrap();
-        publisher.publish_durable(&mut store, &durable).unwrap();
+        publisher
+            .install_snapshot(&mut store, &durable, true)
+            .unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(
             output.status.success(),
@@ -193,7 +195,6 @@ fn frame(height: u64, outputs: Vec<Vec<u8>>) -> RuntimeFrameCommit {
             canonical_state: None,
             runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
             runtime_machine_root: None,
-            account_authority_checkpoints: vec![],
             touched_entities: vec![],
             touched_accounts: vec![],
             touched_book_entities: vec![],

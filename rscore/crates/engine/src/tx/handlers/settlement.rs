@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::{encode_hex_prefixed as hex_bytes, hex_nibble_ascii};
+use xln_rscore_protocol::hex_util::{decode_hex_bytes_ascii, encode_hex_prefixed as hex_bytes};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
 use crate::tx::apply_types::MutationDecision;
@@ -189,7 +189,7 @@ pub(crate) fn stale_queued_hanko(
         && queued
             .iter()
             .any(|tx| is_stale_hanko(tx, &workspace, minimum_nonce)))
-    .then(|| workspace.workspace_hash.to_owned())
+    .then(|| workspace.workspace_hash.to_ascii_lowercase())
 }
 
 fn is_stale_hanko(tx: &AccountTx, workspace: &WorkspaceView<'_>, minimum_nonce: u64) -> bool {
@@ -669,6 +669,26 @@ fn post_proof_hanko<'a>(
     )
 }
 
+/// Every Hanko was verified when it came in. One that is present and no longer decodes is damage,
+/// not a retired board; whether one may be absent is for the phase to say.
+/// TS `assertSettlementHankosDecode`.
+fn assert_hankos_decode(workspace: &WorkspaceView<'_>) -> Result<(), String> {
+    let proof = match field(workspace.fields, "postSettlementDisputeProof") {
+        Some(proof) => object(proof, "POST_SETTLEMENT_PROOF_INVALID")?,
+        None => &[],
+    };
+    for fields in [workspace.fields, proof] {
+        for side in [Side::Left, Side::Right] {
+            let text = optional_string_ref(fields, side_hanko(side), "SETTLEMENT_HANKO_INVALID")?;
+            if let Some(text) = text {
+                xln_rscore_hanko::decode_hanko_envelope(&decode_hex_bytes(text)?)
+                    .map_err(|error| format!("SETTLEMENT_HANKO_INVALID:{error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The executor can broadcast as soon as it holds the peer's settlement Hanko,
 /// and the settlement voids every older dispute proof. The peer therefore hands
 /// it over only after Account consensus pinned the executor's new proof;
@@ -679,6 +699,18 @@ fn post_proof_hanko<'a>(
 fn nonexecutor_may_release(workspace: &WorkspaceView<'_>, source: Side) -> Result<bool, String> {
     let executor = workspace.executor();
     Ok(source != executor && post_proof_hanko(workspace, executor)?.is_some())
+}
+
+/// This side has handed over every Hanko that the workspace takes from it in its current phase.
+/// TS `settlementSideHasSigned`.
+fn side_has_signed(workspace: &WorkspaceView<'_>, side: Side) -> Result<bool, String> {
+    Ok(post_proof_hanko(workspace, side)?.is_some()
+        && (!nonexecutor_may_release(workspace, side)?
+            || optional_nonempty_string(workspace.fields, side_hanko(side)).is_some()))
+}
+
+pub fn settlement_side_has_signed(workspace: &CanonicalValue, side: Side) -> Result<bool, String> {
+    side_has_signed(&workspace_view(workspace)?, side)
 }
 
 /// Our own proof already approved this exact frozen workspace; the executor's
@@ -1007,20 +1039,9 @@ fn exact_hanko_text<'a>(
 }
 
 fn decode_hex_bytes(value: &str) -> Result<Vec<u8>, String> {
-    let body = value
-        .strip_prefix("0x")
-        .ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-    if body.is_empty() || body.len() % 2 != 0 {
-        return Err("SETTLEMENT_HANKO_HEX_INVALID".into());
-    }
-    body.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let high = hex_nibble_ascii(pair[0]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-            let low = hex_nibble_ascii(pair[1]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-            Ok((high << 4) | low)
-        })
-        .collect()
+    decode_hex_bytes_ascii(value)
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or_else(|| "SETTLEMENT_HANKO_HEX_INVALID".into())
 }
 
 fn decode_hash(value: &str) -> Result<[u8; 32], String> {
@@ -1297,12 +1318,13 @@ fn workspace_view(value: &CanonicalValue) -> Result<WorkspaceView<'_>, String> {
 }
 
 /// Only this Runtime writes the stored workspace, so a broken one is a local fault and never a
-/// wrong request. TS `assertCanonicalSettlementWorkspace`.
+/// wrong request. Returns the canonical hash, which every later comparison uses instead of the
+/// stored text. TS `assertCanonicalSettlementWorkspace`.
 pub fn verify_settlement_workspace(
     left_entity: &str,
     right_entity: &str,
     workspace: &CanonicalValue,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let view = workspace_view(workspace)?;
     let stored = hex32(view.workspace_hash, "SETTLEMENT_WORKSPACE_HASH_INVALID")?;
     let expected = settlement_workspace_body_hash(
@@ -1319,7 +1341,59 @@ pub fn verify_settlement_workspace(
             "SETTLEMENT_WORKSPACE_HASH_CORRUPTION:{stored}:{expected}"
         ));
     }
-    Ok(())
+    Ok(expected)
+}
+
+/// A workspace read back from storage also holds every field that its phase pins, so a restored
+/// Account never lacks evidence that a live one has. TS `assertSettlementWorkspacePhase`.
+pub fn verify_stored_settlement_workspace(
+    left_entity: &str,
+    right_entity: &str,
+    workspace: &CanonicalValue,
+) -> Result<(), String> {
+    verify_settlement_workspace(left_entity, right_entity, workspace)?;
+    let view = workspace_view(workspace)?;
+    let holds = |name: &str| field(view.fields, name).is_some();
+    let text = |name: &str| optional_nonempty_string(view.fields, name).is_some();
+    let rows = |name: &str| matches!(field(view.fields, name), Some(CanonicalValue::Array(_)));
+    let pinned = rows("compiledDiffs")
+        && rows("compiledForgiveDebts")
+        && text("settlementHash")
+        && number_u64(view.fields, "nonceAtSign").is_some_and(|nonce| nonce > 0)
+        && holds("postSettlementDisputeProof");
+    assert_hankos_decode(&view)?;
+    let left_proof = post_proof_hanko(&view, Side::Left)?.is_some();
+    let right_proof = post_proof_hanko(&view, Side::Right)?.is_some();
+    // The executor never sends a settlement Hanko. The peer's comes last, and with it the workspace
+    // becomes ready in the same transition.
+    let peer_signed = holds(side_hanko(view.executor().opposite()));
+    let executor_signed = holds(side_hanko(view.executor()));
+    let unsigned = [
+        "compiledDiffs",
+        "compiledForgiveDebts",
+        "leftHanko",
+        "rightHanko",
+        "settlementHash",
+        "nonceAtSign",
+        "postSettlementDisputeProof",
+    ]
+    .iter()
+    .all(|name| !holds(name));
+    let complete = match view.status {
+        "draft" => unsigned,
+        "awaiting_counterparty" => {
+            unsigned || (pinned && (left_proof || right_proof) && !peer_signed && !executor_signed)
+        }
+        _ => pinned && left_proof && right_proof && peer_signed && !executor_signed,
+    };
+    if complete {
+        Ok(())
+    } else {
+        Err(format!(
+            "SETTLEMENT_WORKSPACE_PHASE_INVALID:{}",
+            view.status
+        ))
+    }
 }
 
 fn assert_workspace_hash(
@@ -1667,6 +1741,31 @@ pub struct PreparedSettlementExecution {
     pub diffs: Vec<PreparedSettlementDiff>,
     pub forgive_debts: Vec<PreparedDebtForgiveness>,
     pub counterparty_hanko: Vec<u8>,
+    pub settlement_hash: [u8; 32],
+    pub post_proof: PreparedPostProof,
+}
+
+/// The dispute proof of the state after the settlement, signed by both sides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedPostProof {
+    pub dispute_hash: [u8; 32],
+    pub left_hanko: Vec<u8>,
+    pub right_hanko: Vec<u8>,
+}
+
+/// Why a stored workspace cannot be submitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettlementExecutionError {
+    /// A signature is still missing: only the request is wrong.
+    NotReady(String),
+    /// The signed evidence contradicts its own workspace: a local fault.
+    Corrupt(String),
+}
+
+impl<T: Into<String>> From<T> for SettlementExecutionError {
+    fn from(detail: T) -> Self {
+        Self::Corrupt(detail.into())
+    }
 }
 
 pub fn attach_settlement_hanko_witnesses(
@@ -1722,10 +1821,7 @@ pub fn build_settlement_hanko_draft(
     let local_side = account.owner_side();
     let existing_hanko = post_proof_hanko(&workspace, local_side)?;
     let releases = nonexecutor_may_release(&workspace, local_side)?;
-    if existing_hanko.is_some()
-        && (!releases
-            || optional_nonempty_string(workspace.fields, side_hanko(local_side)).is_some())
-    {
+    if side_has_signed(&workspace, local_side)? {
         return Err("SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED".into());
     }
     let workspace_hash = assert_workspace_hash(account, &workspace)?;
@@ -1812,39 +1908,39 @@ pub fn build_settlement_hanko_draft(
 
 pub fn prepare_settlement_execution(
     account: &AccountReplica,
-) -> Result<PreparedSettlementExecution, String> {
+) -> Result<PreparedSettlementExecution, SettlementExecutionError> {
     let stored = account
         .state()
         .settlement_workspace()
         .ok_or("SETTLEMENT_WORKSPACE_MISSING")?;
     let workspace = workspace_view(stored)?;
     let workspace_hash = assert_workspace_hash(account, &workspace)?;
-    if workspace.status != "ready_to_submit" {
-        return Err(format!("SETTLEMENT_HANKOS_INCOMPLETE:{}", workspace.status));
-    }
-    if workspace.executor_is_left != (account.owner_side() == Side::Left) {
-        return Err(format!(
-            "SETTLEMENT_EXECUTOR_MISMATCH:expected={}",
-            if workspace.executor_is_left {
-                "left"
-            } else {
-                "right"
-            }
-        ));
+    let compiled = compile_ops(workspace.ops, workspace.last_modified_by_left)?;
+    if let Some(cached) = field(workspace.fields, "compiledDiffs") {
+        assert_compiled_diffs(
+            array(cached, "SETTLEMENT_COMPILED_DIFFS_INVALID")?,
+            &compiled,
+        )?;
     }
     let nonce = positive_safe_number(
         required(workspace.fields, "nonceAtSign")?,
         "SETTLEMENT_SIGNED_NONCE_MISSING",
     )?;
-    let compiled = compile_ops(workspace.ops, workspace.last_modified_by_left)?;
     let expected_hash = settlement_hash(account, &compiled, nonce)?;
     let stored_hash = optional_nonempty_string(workspace.fields, "settlementHash")
         .ok_or("SETTLEMENT_SIGNED_HASH_MISSING")?;
     if stored_hash.to_ascii_lowercase() != expected_hash {
-        return Err(format!(
-            "SETTLEMENT_SIGNED_HASH_MISMATCH:{stored_hash}:{expected_hash}"
-        ));
+        return Err(
+            format!("SETTLEMENT_SIGNED_HASH_MISMATCH:{stored_hash}:{expected_hash}").into(),
+        );
     }
+    if workspace.status != "ready_to_submit" {
+        return Err(SettlementExecutionError::NotReady(format!(
+            "SETTLEMENT_HANKOS_INCOMPLETE:{}",
+            workspace.status
+        )));
+    }
+    assert_hankos_decode(&workspace)?;
     let counterparty_hanko_field = if account.owner_side() == Side::Left {
         "rightHanko"
     } else {
@@ -1867,10 +1963,17 @@ pub fn prepare_settlement_execution(
         return Err(format!(
             "POST_SETTLEMENT_PROOF_NONCE_MISMATCH:{post_nonce}:{}",
             nonce.saturating_add(1)
-        ));
+        )
+        .into());
     }
-    exact_hanko_text(post, "leftHanko", "POST_SETTLEMENT_PROOF_HANKO_MISSING")?;
-    exact_hanko_text(post, "rightHanko", "POST_SETTLEMENT_PROOF_HANKO_MISSING")?;
+    let post_hanko = |side| {
+        decode_hex_bytes(exact_hanko_text(
+            post,
+            side,
+            "POST_SETTLEMENT_PROOF_HANKO_MISSING",
+        )?)
+    };
+    let (left_hanko, right_hanko) = (post_hanko("leftHanko")?, post_hanko("rightHanko")?);
     let expected_body = projected_proof_body_hash(account, &compiled)?;
     let stored_body = decode_hash(
         optional_nonempty_string(post, "proofBodyHash")
@@ -1918,7 +2021,36 @@ pub fn prepare_settlement_execution(
             .collect(),
         forgive_debts: compiled.forgive,
         counterparty_hanko,
+        settlement_hash: decode_hash(&expected_hash)?,
+        post_proof: PreparedPostProof {
+            dispute_hash: expected_dispute,
+            left_hanko,
+            right_hanko,
+        },
     })
+}
+
+/// The diffs that were cached at signing are the ones that the operations compile to now.
+fn assert_compiled_diffs(cached: &[CanonicalValue], compiled: &CompiledOps) -> Result<(), String> {
+    let (next, previous) = (compiled.diffs.len(), cached.len());
+    if next != previous {
+        return Err(format!(
+            "Recompiled diffs length mismatch: {next} vs {previous}"
+        ));
+    }
+    for (index, (next, previous)) in compiled.diffs.iter().zip(cached).enumerate() {
+        let CanonicalValue::Object(next) = canonical_diff(next)? else {
+            unreachable!("a diff is an object")
+        };
+        let previous = object(previous, "SETTLEMENT_COMPILED_DIFFS_INVALID")?;
+        if next
+            .iter()
+            .any(|(name, value)| field(previous, name) != Some(value))
+        {
+            return Err(format!("Recompiled diff mismatch at index {index}"));
+        }
+    }
+    Ok(())
 }
 
 fn op_token(fields: &[(String, CanonicalValue)], index: usize) -> Result<TokenId, String> {

@@ -137,6 +137,18 @@ pub(super) struct SharedIngress {
     counters: IngressCounters,
 }
 
+impl SharedIngress {
+    /// Stop the ingress and keep the first reason.
+    fn set_fatal(&self, error: &str) {
+        self.stop.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.fatal_error.lock()
+            && slot.is_none()
+        {
+            *slot = Some(error.into());
+        }
+    }
+}
+
 pub struct DirectRuntimeIngress {
     local_address: SocketAddr,
     runtime_id: String,
@@ -382,112 +394,69 @@ fn validate_config(config: &DirectRuntimeIngressConfig) -> Result<(), RuntimeTra
     Ok(())
 }
 
-fn enqueue_batch(
+/// Waits for room in the writer queue. The ingress counters describe financial batches only.
+fn enqueue(
     shared: &SharedIngress,
-    mut batch: InboundEntityInputs,
+    mut event: InboundRuntimeEvent,
 ) -> Result<(), RuntimeTransportError> {
-    let input_count = u64::try_from(batch.entity_inputs.len())
-        .map_err(|_| RuntimeTransportError::Inbound("input-count".into()))?;
+    let input_count = match &event {
+        InboundRuntimeEvent::EntityInputs(batch) => Some(
+            u64::try_from(batch.entity_inputs.len())
+                .map_err(|_| RuntimeTransportError::Inbound("input-count".into()))?,
+        ),
+        InboundRuntimeEvent::GossipAnnouncement(_) => None,
+    };
+    let counters = &shared.counters;
     let pending = shared.pending_batches.reserve();
-    shared
-        .counters
+    counters
         .pending_batches_high_water
         .fetch_max(pending, Ordering::Relaxed);
     let mut blocked_at: Option<Instant> = None;
     loop {
-        match shared
-            .sender
-            .try_send(InboundRuntimeEvent::EntityInputs(batch))
-        {
-            Ok(()) => {
-                if let Some(blocked_at) = blocked_at {
-                    let waited =
-                        u64::try_from(blocked_at.elapsed().as_micros()).unwrap_or(u64::MAX);
-                    shared
-                        .counters
-                        .backpressure_wait_micros
-                        .fetch_add(waited, Ordering::Relaxed);
-                    shared
-                        .counters
-                        .backpressure_wait_max_micros
-                        .fetch_max(waited, Ordering::Relaxed);
-                }
-                shared
-                    .counters
-                    .accepted_batches
-                    .fetch_add(1, Ordering::Relaxed);
-                shared
-                    .counters
-                    .accepted_entity_inputs
-                    .fetch_add(input_count, Ordering::Relaxed);
-                return Ok(());
-            }
-            Err(TrySendError::Full(InboundRuntimeEvent::EntityInputs(returned))) => {
+        match shared.sender.try_send(event) {
+            Ok(()) => break,
+            Err(TrySendError::Full(returned)) => {
                 if blocked_at.is_none() {
                     blocked_at = Some(Instant::now());
-                    shared
-                        .counters
-                        .backpressure_events
-                        .fetch_add(1, Ordering::Relaxed);
+                    if input_count.is_some() {
+                        counters.backpressure_events.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 if shared.stop.load(Ordering::Acquire) {
                     shared.pending_batches.release();
                     return Err(RuntimeTransportError::Inbound("writer-stopped".into()));
                 }
-                batch = returned;
+                event = returned;
                 thread::sleep(Duration::from_micros(100));
-            }
-            Err(TrySendError::Full(InboundRuntimeEvent::GossipAnnouncement(_))) => {
-                unreachable!("batch enqueue returns its own event")
             }
             Err(TrySendError::Disconnected(_)) => {
                 shared.pending_batches.release();
-                shared
-                    .counters
-                    .queue_rejections
-                    .fetch_add(1, Ordering::Relaxed);
+                if input_count.is_some() {
+                    counters.queue_rejections.fetch_add(1, Ordering::Relaxed);
+                }
                 return Err(RuntimeTransportError::Inbound(
                     "writer-channel-disconnected".into(),
                 ));
             }
         }
     }
-}
-
-fn enqueue_gossip(
-    shared: &SharedIngress,
-    mut gossip: InboundGossipAnnouncement,
-) -> Result<(), RuntimeTransportError> {
-    let pending = shared.pending_batches.reserve();
-    shared
-        .counters
-        .pending_batches_high_water
-        .fetch_max(pending, Ordering::Relaxed);
-    loop {
-        match shared
-            .sender
-            .try_send(InboundRuntimeEvent::GossipAnnouncement(gossip))
-        {
-            Ok(()) => return Ok(()),
-            Err(TrySendError::Full(InboundRuntimeEvent::GossipAnnouncement(returned))) => {
-                if shared.stop.load(Ordering::Acquire) {
-                    shared.pending_batches.release();
-                    return Err(RuntimeTransportError::Inbound("writer-stopped".into()));
-                }
-                gossip = returned;
-                thread::sleep(Duration::from_micros(100));
-            }
-            Err(TrySendError::Full(InboundRuntimeEvent::EntityInputs(_))) => {
-                unreachable!("gossip enqueue returns its own event")
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                shared.pending_batches.release();
-                return Err(RuntimeTransportError::Inbound(
-                    "writer-channel-disconnected".into(),
-                ));
-            }
-        }
+    let Some(input_count) = input_count else {
+        return Ok(());
+    };
+    if let Some(blocked_at) = blocked_at {
+        let waited = u64::try_from(blocked_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+        counters
+            .backpressure_wait_micros
+            .fetch_add(waited, Ordering::Relaxed);
+        counters
+            .backpressure_wait_max_micros
+            .fetch_max(waited, Ordering::Relaxed);
     }
+    counters.accepted_batches.fetch_add(1, Ordering::Relaxed);
+    counters
+        .accepted_entity_inputs
+        .fetch_add(input_count, Ordering::Relaxed);
+    Ok(())
 }
 
 fn session_failed(shared: &SharedIngress, error: &RuntimeTransportError) {

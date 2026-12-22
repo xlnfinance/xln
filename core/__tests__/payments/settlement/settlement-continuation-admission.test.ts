@@ -88,6 +88,7 @@ describe('settlement continuation admission', () => {
       [one({ ...r2r, amount: 0n }), 'AMOUNT_INVALID:0'],
       [one({ ...r2r, amount: 1n << 256n }), 'AMOUNT_INVALID:0'],
       [one({ ...r2r, toEntityId: entity('00') }), 'ENTITY_INVALID:0'],
+      [one({ type: 'r2e', receivingEntity: entity('33'), tokenId: 1, amount: 4n }), 'ENTITY_INVALID:0'],
       [one({ ...r2c, receivingEntityId: RIGHT }), 'ENTITY_INVALID:0'],
       [one({ ...r2c, counterpartyId: LEFT }), 'ENTITY_INVALID:0'],
       [one({ ...r2c, receivingEntityId: [LEFT] }), 'ENTITY_INVALID:0'],

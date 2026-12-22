@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::storage::native::{DurableRuntimeFrame, NativeRuntimeStore};
@@ -9,8 +9,8 @@ use super::RuntimeTransportError;
 use super::crypto::{EncryptionIdentity, derive_local_runtime_id, encryption_identity};
 use super::inbound::{InboundSessionTable, OutboundCompletion, QueueOwnedResult};
 use super::routing::{
-    DirectRouteTable, OutboundEnvelope, PreparedEnvelopeBatch, normalize_entity_id,
-    prepare_envelopes, prepare_envelopes_from_values,
+    DirectRouteTable, OutboundEnvelope, PreparedEnvelopeBatch, decode_rows, normalize_entity_id,
+    prepare_envelopes_from_values,
 };
 use super::session::{DirectSession, SessionConfig};
 
@@ -20,11 +20,6 @@ const DEFAULT_MAX_ENVELOPE_ROWS: usize = 10_000;
 const DEFAULT_MAX_PLAINTEXT_BYTES: usize = 256 * 1024 * 1024;
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 const TARGET_RETRY_BACKOFF: Duration = Duration::from_millis(100);
-
-fn profile_publication() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("XLN_RSCORE_PROFILE_PUBLICATION").as_deref() == Ok("1"))
-}
 
 #[derive(Clone, Debug)]
 pub struct DirectOutboxPublisherConfig {
@@ -215,44 +210,6 @@ impl DirectOutboxPublisher {
         self.inbound = inbound;
     }
 
-    /// Publish only rows proven durable by the exact token returned after
-    /// LevelDB sync and directory fsync. A successful WebSocket write retires
-    /// the envelope in memory; the transport has deliberately no positive ACK.
-    pub fn publish_durable(
-        &mut self,
-        store: &mut NativeRuntimeStore,
-        durable: &DurableRuntimeFrame,
-    ) -> Result<PublicationReport, RuntimeTransportError> {
-        if self
-            .last_staged_height
-            .is_some_and(|h| durable.height() <= h)
-        {
-            let mut report = PublicationReport {
-                durable_height: durable.height(),
-                ..PublicationReport::default()
-            };
-            self.flush_pending(&mut report)?;
-            return Ok(report);
-        }
-        let prepared = self.prepare_durable(store, durable)?;
-        // This standalone API has no next-frame reducer to carry a lone half.
-        if let Some(index) = prepared.held.first() {
-            return Err(RuntimeTransportError::Outbox(format!(
-                "cross-j-held-without-carry:{index}"
-            )));
-        }
-        self.ensure_queue_capacity(&prepared)?;
-        let mut report = PublicationReport {
-            durable_height: durable.height(),
-            durable_bytes: prepared.bytes,
-            ..PublicationReport::default()
-        };
-        self.stage(prepared)?;
-        self.last_staged_height = Some(durable.height());
-        self.flush_pending(&mut report)?;
-        Ok(report)
-    }
-
     /// Replay-only terminal for the production durable path. It re-reads the
     /// fsynced rows and performs the identical decode, local signer binding
     /// and queue budgeting, then deliberately performs no socket I/O.
@@ -293,47 +250,22 @@ impl DirectOutboxPublisher {
         rows: &[Vec<u8>],
         values: Option<Vec<serde_json::Value>>,
     ) -> Result<PreparedEnvelopeBatch, RuntimeTransportError> {
-        let prepared = match values {
-            Some(values) => prepare_envelopes_from_values(
-                &self.source_runtime_id,
-                rows,
-                values,
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config
-                    .max_plaintext_bytes
-                    .min(self.config.max_queue_bytes),
-            )?,
-            None => prepare_envelopes(
-                &self.source_runtime_id,
-                rows,
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config
-                    .max_plaintext_bytes
-                    .min(self.config.max_queue_bytes),
-            )?,
+        let values = match values {
+            Some(values) => values,
+            None => decode_rows(rows)?,
         };
+        let prepared = prepare_envelopes_from_values(
+            &self.source_runtime_id,
+            rows,
+            values,
+            &self.config.local_entity_signers,
+            self.config.max_envelope_rows,
+            self.config
+                .max_plaintext_bytes
+                .min(self.config.max_queue_bytes),
+        )?;
         self.check_envelopes(&prepared)?;
         Ok(prepared)
-    }
-
-    fn ensure_queue_capacity(
-        &self,
-        prepared: &PreparedEnvelopeBatch,
-    ) -> Result<(), RuntimeTransportError> {
-        let rows = self
-            .pending_rows
-            .checked_add(prepared.row_count)
-            .ok_or(RuntimeTransportError::Config("queue-row-overflow"))?;
-        let bytes = self
-            .pending_bytes
-            .checked_add(prepared.bytes)
-            .ok_or(RuntimeTransportError::Config("queue-byte-overflow"))?;
-        if rows > self.config.max_queue_rows || bytes > self.config.max_queue_bytes {
-            return Err(RuntimeTransportError::Queue { rows, bytes });
-        }
-        Ok(())
     }
 
     fn stage(&mut self, prepared: PreparedEnvelopeBatch) -> Result<(), RuntimeTransportError> {
@@ -564,10 +496,6 @@ impl DirectOutboxPublisher {
         } else {
             self.target_order.push_back(target);
         }
-    }
-
-    pub fn set_delivery_ready(&mut self, ready: bool) -> Result<(), RuntimeTransportError> {
-        self.inbound.set_delivery_ready(ready)
     }
 
     pub fn backlog(&self) -> PublicationBacklog {

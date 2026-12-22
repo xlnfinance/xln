@@ -22,7 +22,7 @@ pub(crate) use bounded::collapse_owner;
 #[cfg(test)]
 pub(crate) use bounded::{
     CHUNK_PAYLOAD_BYTES, MAX_PHYSICAL_VALUE_BYTES, chunk_key, logical_length, owner_manifest,
-    physical_keys_for_value, physical_rows,
+    physical_keys_for_length, physical_rows,
 };
 #[cfg(test)]
 pub(crate) use codec::validate_checkpoint_rows;
@@ -32,13 +32,15 @@ pub use entity_context::{
     EntityContextPayloadDigest, EntityContextPayloadError, EntityContextPayloadKind,
     EntityContextPayloadRow, EntityContextPayloadRows,
 };
-pub(crate) use entity_context::{entity_context_height_prefix, parse_entity_context_payload_key};
-pub(crate) use frame::decode_and_validate_runtime_frame;
-pub use frame::{
-    AccountAuthorityCheckpointRef, CanonicalRuntimeFrameDraft, CanonicalStateCommitment,
-    EncodedRuntimeFrame, RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot,
-    TouchedAccount, ValidatedRuntimeFrame, build_runtime_frame_commit, validate_runtime_frame,
+pub(crate) use entity_context::{
+    entity_context_height_prefix, parse_applied_replica_id, parse_entity_context_payload_key,
 };
+pub use frame::{
+    CanonicalRuntimeFrameDraft, CanonicalStateCommitment, EncodedRuntimeFrame,
+    RuntimeFrameCodecError, RuntimeFrameEntityHash, RuntimeMachineGraphRoot, TouchedAccount,
+    ValidatedRuntimeFrame, build_runtime_frame_commit, validate_runtime_frame,
+};
+pub(crate) use frame::{canonical_entity_roots, decode_and_validate_runtime_frame};
 #[cfg(test)]
 pub(crate) use frame::{reset_runtime_frame_validation_count, runtime_frame_validation_count};
 pub use keys::PathNodeKey;

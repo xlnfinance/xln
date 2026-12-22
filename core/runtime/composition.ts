@@ -28,6 +28,10 @@ import { createRuntimeProcessor } from './frame/process';
 import { clearRuntimeDatabases } from '../node/storage/database/storage-admin';
 import { restoreRuntimeFromRecording, type RecoveryArchiveImportOptions } from '../node/storage/recovery/bundle/import';
 import { loadLiveRuntimeFromDB, type RuntimeLoadOptions } from './recovery/live-restore';
+import {
+  assertPersistedContractConfigReady,
+  registerCommittedSingleSignerWallets,
+} from './recovery/restore-adapters';
 import { bootstrapRuntime, type RuntimeCreationOptions, type RuntimeLocalSigner } from './replica/bootstrap';
 import { notifyRuntimeStateChanged } from './frame/notifications';
 
@@ -227,8 +231,6 @@ export const restoreEnvFromCheckpointSnapshot = runtimeRecoveryApi.restoreEnvFro
 export const restoreEnvFromRecoveryBundles = runtimeRecoveryApi.restoreEnvFromRecoveryBundles;
 export const persistRestoredEnvToDB = runtimeRecoveryApi.persistRestoredEnvToDB;
 export const replayRecoveryFrameJournals = runtimeRecoveryApi.replayRecoveryFrameJournals;
-const assertPersistedContractConfigReady = runtimeRecoveryApi.assertPersistedContractConfigReady;
-const registerCommittedSingleSignerWallets = runtimeRecoveryApi.registerCommittedSingleSignerWallets;
 
 const runtimeStorageApi = createRuntimeStorageApi({
   ensureRuntimeInfrastructure,
@@ -287,7 +289,6 @@ export const {
   readPersistedRuntimeActivityPage,
   readPersistedCheckpointSnapshot,
   buildPersistedRuntimeRecording,
-  openDetachedRuntimeRecording,
 } = createPersistenceQueries({
   tryOpenStorageDb,
   getStorageDb,

@@ -173,7 +173,6 @@ pub struct DisputeStartEntityTx {
     pub description: Option<String>,
     pub cross_jurisdiction_route_id: Option<String>,
     pub starter_initial_arguments: Option<String>,
-    pub starter_counter_arguments: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +256,9 @@ impl AccountEnvelopeMutation {
                 .find(|row| u32::from(row.token_id.get()) == *token_id)
         {
             candidate.shadow = Some(policy.clone());
+        }
+        if matches!(self, Self::ClearRebalanceActiveQuote) {
+            view.rebalance_active_quote = None;
         }
         if let Some(dispute) = view.dispute.as_mut() {
             self.project_dispute(dispute);
@@ -368,7 +370,10 @@ pub struct LocalAccountFinancialView {
     pub settlement_workspace: Option<xln_rscore_protocol::CanonicalValue>,
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
-    pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
+    pub settlement_execution: Result<
+        xln_rscore_engine::PreparedSettlementExecution,
+        xln_rscore_engine::SettlementExecutionError,
+    >,
     pub auto_rebalance: Vec<xln_rscore_engine::credit_policy::RebalanceCandidate>,
     pub rebalance_active_quote: Option<xln_rscore_protocol::CanonicalValue>,
     pub submitted_rebalance_tokens: Vec<u32>,
@@ -392,6 +397,27 @@ pub struct LocalAccountFinancialView {
 }
 
 impl LocalAccountFinancialView {
+    /// An Account that this frame opened. It is small, so the view holds all of it.
+    pub(crate) fn of_opened(
+        seed: &xln_rscore_batch::AccountSeed,
+    ) -> Result<Self, xln_rscore_batch::BatchError> {
+        xln_rscore_batch::ResidentConsensusEngine::opened_account_financial_view(
+            seed,
+            xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                token_ids: seed
+                    .replica
+                    .state()
+                    .deltas()
+                    .map(|row| row.token_id())
+                    .collect(),
+                all_delta_token_ids: true,
+                dispute: true,
+                ..Default::default()
+            },
+        )
+        .map(Self::from)
+    }
+
     pub(crate) fn stage(&mut self, tx: &AccountTx) {
         self.outstanding_txs += 1;
         self.staged.push(tx.clone());

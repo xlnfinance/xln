@@ -1,4 +1,5 @@
 use super::*;
+use crate::machine::types::FailedEntityProposal;
 use xln_rscore_engine::{
     AccountConsensus, AccountExecutionContext, AccountTx, SequentialAccountEngine, Side,
 };
@@ -162,6 +163,19 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
             "maxSenderDebit":amount,"route":["0xab"],"deliveryMode":"soon"}});
     let mixed = run(vec![input(serde_json::json!([payment])), healthy()]);
     assert_eq!(entity(&mixed.replica), entity(&baseline.replica));
+    // Both commands were one attempt of the first frame; the payment, its first one, was refused.
+    let applied = mixed.applied_frame.as_ref().expect("journalled");
+    assert_eq!(
+        applied.frame.failed_entity_proposals,
+        [FailedEntityProposal {
+            entity_id: owner_bytes(),
+            signer_id: entity_signer_id(),
+            height: 1,
+            tx_count: 2,
+            rejected_index: 0,
+        }]
+    );
+    assert_replay_matches_live(pending_replica(), &mixed).expect("replay refuses it again");
     for tx in [
         serde_json::json!({"type":"settle_execute","data":{"counterpartyEntityId":id("ff")}}),
         // The peer's transition is still pending.
@@ -172,11 +186,10 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
         serde_json::json!({"type":"settle_approve","data":{"counterpartyEntityId":id("ee"),"workspaceHash":id("aa")}}),
         serde_json::json!({"type":"directPayment","data":{"targetEntityId":id("ee"),"tokenId":1,"amount":amount,
             "route":[hex32(owner_bytes()),id("ee")],"deliveryMode":"direct"}}),
-        serde_json::json!({"type":"r2r","data":{"toEntityId":id("AB"),"tokenId":1,"amount":amount}}),
-        serde_json::json!({"type":"r2e","data":{"receivingEntity":"0x33","tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2r","data":{"toEntityId":id("00"),"tokenId":1,"amount":amount}}),
+        serde_json::json!({"type":"r2c","data":{"counterpartyId":id("ee"),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"r2c","data":{"counterpartyId":hex32(owner_bytes()),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"r2c","data":{"counterpartyId":hex32(owner_bytes()),"tokenId":1,"amount":amount,"rebalanceQuoteId":1}}),
-        serde_json::json!({"type":"r2c","data":{"counterpartyId":id("é"),"tokenId":1,"amount":amount}}),
         serde_json::json!({"type":"requestCredit","data":{"counterpartyEntityId":id("ee"),"tokenId":1,"amount":amount,
             "requestId":"credit-1111111111111111"}}),
         serde_json::json!({"type":"proposeCancelSwap","data":{"counterpartyEntityId":id("ee"),"offerId":"offer"}}),
@@ -186,10 +199,8 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
         serde_json::json!({"type":"resolveHtlcLock","data":{"counterpartyEntityId":id("ee"),"lockId":id("aa"),"secret":id("bb")}}),
         serde_json::json!({"type":"setAccountCreditPolicy","data":{"counterpartyEntityId":id("ee"),"usdCreditLimitMinor":amount}}),
         // Values past the schema: TypeScript records the command and refuses it inside the frame.
-        serde_json::json!({"type":"settle_propose","data":{"counterpartyEntityId":id("ff"),"ops":[]}}),
+        serde_json::json!({"type":"settle_propose","data":{"counterpartyEntityId":id("ee"),"ops":[]}}),
         serde_json::json!({"type":"settle_approve","data":{"counterpartyEntityId":id("ff"),"workspaceHash":"0xab"}}),
-        serde_json::json!({"type":"settle_reject","data":{"counterpartyEntityId":"0xab"}}),
-        serde_json::json!({"type":"disputeStart","data":{"counterpartyEntityId":"0xab"}}),
         serde_json::json!({"type":"setAccountCreditPolicy","data":{"counterpartyEntityId":id("ff"),
             "usdCreditLimitMinor":{"__xlnType":"BigInt","value":"-1"}}}),
     ] {
@@ -198,6 +209,32 @@ fn a_rejected_only_command_has_no_entity_frame_and_replays() {
         assert_eq!(entity(&mixed.replica), entity(&baseline.replica), "{tx}");
         assert_rejected_alone_and_replayed(bad, pending_replica);
     }
+}
+
+/// The stored workspace answers before the new operations are read (TS `handleSettlePropose`), so
+/// the rest of the command stays.
+#[test]
+fn a_proposal_over_a_workspace_is_skipped_with_its_command_kept() {
+    let command = input(serde_json::json!([
+        {"type":"profile-update","data":{"profile":{"entityId":hex32(owner_bytes()),"name":"kept"}}},
+        {"type":"settle_propose","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32)),"ops":[]}},
+    ]));
+    let result = apply_runtime_live(
+        pending_replica(),
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![command],
+            timestamp: 200,
+        },
+        &mut CanonicalEntityInfraMaterializer::new(),
+    )
+    .expect("skipped, not refused");
+    let events = format!("{:?}", result.outputs.entities[0].entity_frame_events);
+    assert!(events.contains("Settlement propose skipped"), "{events}");
+    let entity = &result.replica.state.e_replicas[&entity_key()].entity;
+    assert_eq!(entity.profile.name, "kept");
+    let nonces = entity.entity_command_nonces.as_ref().expect("nonces");
+    assert_eq!(nonces.by_signer[&entity_signer_id()].nonce, 1.into());
 }
 
 #[test]

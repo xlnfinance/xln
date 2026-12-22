@@ -1,6 +1,4 @@
 import { runtimeIsBrowser } from '../../../support/process/runtime-process';
-import type { Level } from 'level';
-
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -13,25 +11,55 @@ import {
   readStorageFrameRecord,
   readStorageFramePayloads,
   readStorageHead,
-  type StorageHead,
 } from '..';
 import { normalizeDbNamespace } from '../runtime-dbs';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
+import type { RuntimeDbLike, RuntimeFrame, StorageHead } from '../types';
 import { requireStorageDbOpen } from '../commit/availability';
 
-export type PersistedStorageHandle = {
-  role: 'wal';
-  db: Level<Buffer, Buffer>;
-  head: StorageHead;
-  latestHeight: number;
-  latestMaterializedHeight: number;
-  latestSnapshotHeight: number;
-  snapshotHeights: number[];
+type PersistedStorage = Readonly<{ db: RuntimeDbLike; head: StorageHead }>;
+
+/** Entities in the last snapshot at or below the height, plus those touched since. */
+const listEntityIdsAtHeight = async ({ db, head }: PersistedStorage, targetHeight: number): Promise<string[]> => {
+  const entityIds = new Set<string>();
+  const snapshotHeight = await findStorageLatestSnapshotAtOrBelow(
+    db,
+    targetHeight,
+  );
+  if (snapshotHeight > 0) {
+    const ids = await listStorageSnapshotEntityIds(
+      db,
+      snapshotHeight,
+    );
+    for (const entityId of ids) entityIds.add(entityId);
+  }
+  const replayStartHeight = Math.max(1, snapshotHeight + 1);
+  const replayEndHeight = Math.min(targetHeight, head.latestHeight);
+  for (
+    let height = replayStartHeight;
+    height <= replayEndHeight;
+    height += 1
+  ) {
+    const frame = await readStorageFrameRecord(db, height);
+    for (const entityId of frame?.touchedEntities ?? []) {
+      const normalized = String(entityId || '').toLowerCase();
+      if (normalized) entityIds.add(normalized);
+    }
+    for (const account of frame?.touchedAccounts ?? []) {
+      const entityId = String(account?.entityId || '').toLowerCase();
+      if (entityId) entityIds.add(entityId);
+      // The counterparty may be remote and have no Entity core document in
+      // this Runtime. Graph projection creates that endpoint separately.
+    }
+    for (const entry of frame?.canonicalEntityHashes ?? []) {
+      const entityId = String(entry?.entityId || '').toLowerCase();
+      if (entityId) entityIds.add(entityId);
+    }
+  }
+  return Array.from(entityIds).sort();
 };
 
-const createPersistedStorageNavigationApi = (
-  deps: RuntimeStorageApiDeps,
-) => {
+export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
   const createPersistedStorageEnv = (
     runtimeId?: string | null,
     runtimeSeed?: string | null,
@@ -52,128 +80,66 @@ const createPersistedStorageNavigationApi = (
     return env;
   };
 
-  const readPersistedWal = async (env: RuntimeReplica) => {
+  /** The WAL and its head, or null before the first committed frame. */
+  const openPersistedStorage = async (env: RuntimeReplica): Promise<PersistedStorage | null> => {
     await requireStorageDbOpen(() => deps.tryOpenRuntimeWalDb(env), 'runtime-wal:read');
     const db = deps.getRuntimeWalDb(env);
-    return { db, head: await readStorageHead(db) };
-  };
-
-  const listPersistedStorageHandles = async (
-    env: RuntimeReplica,
-  ): Promise<PersistedStorageHandle[]> => {
-    const { db, head } = await readPersistedWal(env);
-    if (!head || head.latestHeight <= 0) return [];
-    return [{
-      role: 'wal',
-      db,
-      head,
-      latestHeight: head.latestHeight,
-      latestMaterializedHeight: Math.max(
-        0,
-        Math.floor(
-          Number(
-            head.latestMaterializedHeight ?? head.latestSnapshotHeight ?? 0,
-          ),
-        ),
-      ),
-      latestSnapshotHeight: head.latestSnapshotHeight,
-      snapshotHeights: (await listStorageSnapshotHeights(db))
-        .filter(height => height <= head.latestSnapshotHeight),
-    }];
+    const head = await readStorageHead(db);
+    return head && head.latestHeight > 0 ? { db, head } : null;
   };
 
   const restoreOverlayFromFrameLog = async (
     env: RuntimeReplica,
     targetHeight: number,
   ): Promise<void> => {
-    for (const handle of await listPersistedStorageHandles(env)) {
-      if (targetHeight > handle.latestHeight) continue;
-      const targetFrame = await readStorageFrameRecord(handle.db, targetHeight);
-      if (targetFrame?.materializedState !== false) {
-        env.overlay = new Map();
-        return;
-      }
-      // Replay of the exact Runtime inputs rebuilds the same in-memory dirty
-      // map. Loading a second persisted overlay/diff is both redundant and a
-      // consensus hazard because it can disagree with the reducer result.
-      if (!(env.overlay instanceof Map)) {
-        throw new Error(`STORAGE_REPLAY_OVERLAY_MISSING:${targetHeight}`);
-      }
+    const persisted = await openPersistedStorage(env);
+    const targetFrame = persisted && targetHeight <= persisted.head.latestHeight
+      ? await readStorageFrameRecord(persisted.db, targetHeight)
+      : null;
+    if (targetFrame?.materializedState !== false) {
+      env.overlay = new Map();
       return;
     }
-    env.overlay = new Map();
+    // Replay of the exact Runtime inputs rebuilds the same in-memory dirty
+    // map. Loading a second persisted overlay/diff is both redundant and a
+    // consensus hazard because it can disagree with the reducer result.
+    if (!(env.overlay instanceof Map)) {
+      throw new Error(`STORAGE_REPLAY_OVERLAY_MISSING:${targetHeight}`);
+    }
   };
 
-  const resolvePersistedLatestHeight = async (
-    env: RuntimeReplica,
-  ): Promise<number> => {
-    return (await readPersistedWal(env)).head?.latestHeight ?? 0;
+  const resolvePersistedLatestHeight = async (env: RuntimeReplica): Promise<number> =>
+    (await openPersistedStorage(env))?.head.latestHeight ?? 0;
+
+  const resolvePersistedCheckpointHeights = async (env: RuntimeReplica): Promise<number[]> => {
+    const persisted = await openPersistedStorage(env);
+    if (!persisted) return [];
+    const { db, head } = persisted;
+    return (await listStorageSnapshotHeights(db)).filter(height => height <= head.latestSnapshotHeight);
   };
 
-  const resolvePersistedCheckpointHeights = async (
-    env: RuntimeReplica,
-  ): Promise<number[]> => {
-    const handles = await listPersistedStorageHandles(env);
-    return Array.from(
-      new Set(handles.flatMap(handle => handle.snapshotHeights)),
-    ).sort((left, right) => left - right);
-  };
-
-  const readPersistedStorageFrameRecord = async (
-    env: RuntimeReplica,
-    height: number,
-  ): Promise<
-    ReturnType<typeof readStorageFrameRecord> extends Promise<infer T>
-      ? T
-      : never
-  > => {
+  const readPersistedStorageFrameRecord = async (env: RuntimeReplica, height: number): Promise<RuntimeFrame | null> => {
     const targetHeight = Number.isFinite(height) ? Math.floor(height) : 0;
     if (targetHeight <= 0) return null;
-    // One WAL owns frame records. Enumerate snapshots only for checkpoint selection.
-    const { db, head } = await readPersistedWal(env);
-    if (!head || targetHeight > head.latestHeight) return null;
-    return readStorageFrameRecord(db, targetHeight);
+    const persisted = await openPersistedStorage(env);
+    if (!persisted || targetHeight > persisted.head.latestHeight) return null;
+    return readStorageFrameRecord(persisted.db, targetHeight);
   };
 
   const readPersistedStorageFramePayloads = async (
     env: RuntimeReplica,
-    frame: NonNullable<Awaited<ReturnType<typeof readStorageFrameRecord>>>,
-    options?: { includeRuntimeMachine?: boolean },
+    frame: RuntimeFrame,
+    options?: { includeRuntimeMachine?: false },
   ): Promise<Awaited<ReturnType<typeof readStorageFramePayloads>>> => {
-    for (const handle of await listPersistedStorageHandles(env)) {
-      if (frame.height > handle.latestHeight) continue;
-      return readStorageFramePayloads(
-        handle.db,
-        frame,
-        frame.height === handle.latestMaterializedHeight ||
-          handle.snapshotHeights.includes(frame.height)
-          ? (options ?? {})
-          : { includeRuntimeMachine: false },
-      );
+    const persisted = await openPersistedStorage(env);
+    if (!persisted || frame.height > persisted.head.latestHeight) {
+      throw new Error(`STORAGE_FRAME_PAYLOAD_SOURCE_MISSING:${frame.height}`);
     }
-    throw new Error(`STORAGE_FRAME_PAYLOAD_SOURCE_MISSING:${frame.height}`);
+    const { db, head } = persisted;
+    // A snapshot above the head's snapshot height was never published.
+    const published = frame.height === head.latestMaterializedHeight || frame.height <= head.latestSnapshotHeight;
+    return readStorageFramePayloads(db, frame, published ? options : { includeRuntimeMachine: false });
   };
-
-  return {
-    createPersistedStorageEnv,
-    listPersistedStorageHandles,
-    restoreOverlayFromFrameLog,
-    resolvePersistedLatestHeight,
-    resolvePersistedCheckpointHeights,
-    readPersistedStorageFrameRecord,
-    readPersistedStorageFramePayloads,
-  };
-};
-
-type PersistedStorageNavigationApi = ReturnType<
-  typeof createPersistedStorageNavigationApi
->;
-
-const createPersistedStorageEntityReadApi = (
-  deps: RuntimeStorageApiDeps,
-  navigation: PersistedStorageNavigationApi,
-) => {
-  const { listPersistedStorageHandles } = navigation;
 
   const readPersistedStorageReplicaMetas = async (
     env: RuntimeReplica,
@@ -217,76 +183,29 @@ const createPersistedStorageEntityReadApi = (
     env: RuntimeReplica,
     targetHeight: number,
   ): Promise<number> => {
-    let best = 0;
-    for (const handle of await listPersistedStorageHandles(env)) {
-      if (targetHeight > handle.latestHeight) continue;
-      const candidate = await findStorageLatestSnapshotAtOrBelow(
-        handle.db,
-        targetHeight,
-      );
-      if (candidate > best) best = candidate;
-    }
-    return best;
+    const persisted = await openPersistedStorage(env);
+    if (!persisted || targetHeight > persisted.head.latestHeight) return 0;
+    return findStorageLatestSnapshotAtOrBelow(persisted.db, targetHeight);
   };
 
-  const listPersistedEntityIdsAtHeight = async (
-    env: RuntimeReplica,
-    targetHeight: number,
-  ): Promise<string[]> => {
-    const entityIds = new Set<string>();
-    for (const handle of await listPersistedStorageHandles(env)) {
-      const snapshotHeight = await findStorageLatestSnapshotAtOrBelow(
-        handle.db,
-        targetHeight,
-      );
-      if (snapshotHeight > 0) {
-        const ids = await listStorageSnapshotEntityIds(
-          handle.db,
-          snapshotHeight,
-        );
-        for (const entityId of ids) entityIds.add(entityId);
-      }
-      const replayStartHeight = Math.max(1, snapshotHeight + 1);
-      const replayEndHeight = Math.min(targetHeight, handle.latestHeight);
-      for (
-        let height = replayStartHeight;
-        height <= replayEndHeight;
-        height += 1
-      ) {
-        const frame = await readStorageFrameRecord(handle.db, height);
-        for (const entityId of frame?.touchedEntities ?? []) {
-          const normalized = String(entityId || '').toLowerCase();
-          if (normalized) entityIds.add(normalized);
-        }
-        for (const account of frame?.touchedAccounts ?? []) {
-          const entityId = String(account?.entityId || '').toLowerCase();
-          if (entityId) entityIds.add(entityId);
-          // The counterparty may be remote and have no Entity core document in
-          // this Runtime. Graph projection creates that endpoint separately.
-        }
-        for (const entry of frame?.canonicalEntityHashes ?? []) {
-          const entityId = String(entry?.entityId || '').toLowerCase();
-          if (entityId) entityIds.add(entityId);
-        }
-      }
-    }
-    return Array.from(entityIds).sort();
+  const listPersistedEntityIdsAtHeight = async (env: RuntimeReplica, targetHeight: number): Promise<string[]> => {
+    const persisted = await openPersistedStorage(env);
+    return persisted ? listEntityIdsAtHeight(persisted, targetHeight) : [];
   };
 
   return {
+    createPersistedStorageEnv,
+    openPersistedStorage,
+    restoreOverlayFromFrameLog,
+    resolvePersistedLatestHeight,
+    resolvePersistedCheckpointHeights,
+    readPersistedStorageFrameRecord,
+    readPersistedStorageFramePayloads,
     readPersistedStorageReplicaMetas,
     readPersistedStorageSnapshotReplicaMetas,
     resolvePersistedSnapshotHeight,
     listPersistedEntityIdsAtHeight,
   };
-};
-
-export const createPersistedStorageReadApi = (
-  deps: RuntimeStorageApiDeps,
-) => {
-  const navigation = createPersistedStorageNavigationApi(deps);
-  const entityReads = createPersistedStorageEntityReadApi(deps, navigation);
-  return { ...navigation, ...entityReads };
 };
 
 export type PersistedStorageReadApi = ReturnType<

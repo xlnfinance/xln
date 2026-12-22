@@ -88,6 +88,17 @@ impl PreparedEnvelopeBatch {
     }
 }
 
+pub(super) fn decode_rows(rows: &[Vec<u8>]) -> Result<Vec<Value>, RuntimeTransportError> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            crate::decode_storage_payload(row)
+                .map_err(|error| RuntimeTransportError::Outbox(format!("row={index}:{error}")))
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub(super) fn prepare_envelopes(
     source_runtime_id: &str,
     rows: &[Vec<u8>],
@@ -95,18 +106,10 @@ pub(super) fn prepare_envelopes(
     max_rows: usize,
     max_plaintext_bytes: usize,
 ) -> Result<PreparedEnvelopeBatch, RuntimeTransportError> {
-    let values = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            crate::decode_storage_payload(row)
-                .map_err(|error| RuntimeTransportError::Outbox(format!("row={index}:{error}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     prepare_envelopes_from_values(
         source_runtime_id,
         rows,
-        values,
+        decode_rows(rows)?,
         local_entity_signers,
         max_rows,
         max_plaintext_bytes,
@@ -229,7 +232,7 @@ fn remote_row(
         return Err(invalid("object"));
     };
     validate_output(&object, index)?;
-    let pair = decode_atomic_pair(&object, index)?;
+    let pair = decode_atomic_pair(&object).map_err(invalid)?;
     let entity_id = normalize_entity_id(required_text(&object, "entityId", index)?)?;
     let signer_id = required_text(&object, "signerId", index)?.to_ascii_lowercase();
     let Some(target) = object.get("runtimeId") else {
@@ -318,35 +321,24 @@ fn build_envelope(
     })
 }
 
-fn decode_atomic_pair(
+/// The one accepted pair marker: a known phase, a key, and nothing else.
+pub(super) fn decode_atomic_pair(
     object: &Map<String, Value>,
-    index: usize,
-) -> Result<Option<AtomicPair>, RuntimeTransportError> {
+) -> Result<Option<AtomicPair>, &'static str> {
     let Some(value) = object.get("atomicCrossJurisdictionPair") else {
         return Ok(None);
     };
-    let pair = value
-        .as_object()
-        .ok_or_else(|| RuntimeTransportError::Outbox(format!("row={index}:atomic-pair")))?;
-    if pair.len() != 2
-        || pair
-            .keys()
-            .any(|key| !matches!(key.as_str(), "phase" | "pairKey"))
-    {
-        return Err(RuntimeTransportError::Outbox(format!(
-            "row={index}:atomic-pair-fields"
-        )));
-    }
-    let phase = pair
-        .get("phase")
-        .and_then(Value::as_str)
+    let pair = value.as_object().ok_or("atomic-pair")?;
+    let text = |field: &str| pair.get(field).and_then(Value::as_str);
+    let phase = text("phase")
         .filter(|phase| matches!(*phase, "proposal" | "ack"))
-        .ok_or_else(|| RuntimeTransportError::Outbox(format!("row={index}:atomic-pair-phase")))?;
-    let pair_key = pair
-        .get("pairKey")
-        .and_then(Value::as_str)
+        .ok_or("atomic-pair-phase")?;
+    let pair_key = text("pairKey")
         .filter(|pair_key| !pair_key.is_empty())
-        .ok_or_else(|| RuntimeTransportError::Outbox(format!("row={index}:atomic-pair-key")))?;
+        .ok_or("atomic-pair-key")?;
+    if pair.len() != 2 {
+        return Err("atomic-pair-fields");
+    }
     Ok(Some(AtomicPair {
         phase: phase.to_owned(),
         pair_key: pair_key.to_owned(),

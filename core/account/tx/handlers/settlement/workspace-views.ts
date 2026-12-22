@@ -1,3 +1,5 @@
+import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { decodeHankoEnvelope } from '../../../../hanko/codec';
 import type { HankoString } from '../../../../types/hanko';
 import type { SettlementWorkspace } from '../../../../types/account';
 import { hasNonEmptyString } from '../../../../support/boundary-guards';
@@ -30,6 +32,8 @@ export type UnsignedSettlementWorkspace = SettlementWorkspace & {
 
 type HankoPendingSettlementWorkspace = PinnedSettlementWorkspace & {
   status: 'awaiting_counterparty';
+  leftHanko?: never;
+  rightHanko?: never;
 };
 
 type ReadySettlementWorkspaceBase = PinnedSettlementWorkspace & {
@@ -88,7 +92,11 @@ export const isHankoPendingSettlementWorkspace = (
   && (
     hasNonEmptyString(workspace.postSettlementDisputeProof.leftHanko)
     || hasNonEmptyString(workspace.postSettlementDisputeProof.rightHanko)
-  );
+  )
+  // The executor never sends a settlement Hanko. The peer's comes last, and with it the workspace
+  // becomes ready in the same transition.
+  && workspace.leftHanko === undefined
+  && workspace.rightHanko === undefined;
 
 const hasCompletePostProof = (
   workspace: PinnedSettlementWorkspace,
@@ -116,10 +124,29 @@ export const isSubmittedSettlementWorkspace = (
   && hasCompletePostProof(workspace)
   && hasExactNonExecutorHanko(workspace);
 
+/**
+ * Every Hanko was verified when it came in. One that is present and no longer decodes is damage,
+ * not a retired board, so it stops the Runtime. Whether one may be absent is for the phase to say.
+ */
+export const assertSettlementHankosDecode = ({ leftHanko, rightHanko, postSettlementDisputeProof: proof }: SettlementWorkspace): void => {
+  for (const hanko of [leftHanko, rightHanko, proof?.leftHanko, proof?.rightHanko]) {
+    if (hanko === undefined) continue;
+    try { decodeHankoEnvelope(hanko); }
+    catch (error) {
+      throw haltRuntimeFailure('SETTLEMENT_WORKSPACE_CORRUPTION', error instanceof Error ? error.message : String(error), error);
+    }
+  }
+};
+
+/**
+ * Evidence enters memory through restore, which ends here, and through the Account's own
+ * transitions, which verify each Hanko. Transitions therefore do not judge the phase again.
+ */
 export const assertSettlementWorkspacePhase = (
   workspace: SettlementWorkspace,
   context: string,
 ): ValidSettlementWorkspacePhase => {
+  assertSettlementHankosDecode(workspace);
   if (
     isUnsignedSettlementWorkspace(workspace)
     || isHankoPendingSettlementWorkspace(workspace)

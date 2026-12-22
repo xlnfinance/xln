@@ -255,7 +255,6 @@ impl DirectOutboxPublisher {
         durable: &DurableRuntimeFrame,
         dispatch: bool,
     ) -> Result<PublicationReport, RuntimeTransportError> {
-        let start = Instant::now();
         let batch = self.prepare_durable(store, durable)?;
         self.publish_snapshot(
             store,
@@ -265,7 +264,6 @@ impl DirectOutboxPublisher {
                 digest: durable.output_digest(),
                 batch,
             },
-            start.elapsed(),
             dispatch,
         )
     }
@@ -275,20 +273,17 @@ impl DirectOutboxPublisher {
         store: &mut NativeRuntimeStore,
         durable: &DurableRuntimeFrame,
         prepared: PreparedSnapshot,
-        prepare: Duration,
         dispatch: bool,
     ) -> Result<PublicationReport, RuntimeTransportError> {
         if prepared.height != durable.height() || prepared.digest != durable.output_digest() {
             return Err(RuntimeTransportError::Config("prepared-outbox-token"));
         }
-        let started = Instant::now();
         let mut batch = prepared.batch;
         batch.bind_publication_frame(durable.height(), durable.timestamp());
-        let (rows, envelopes, bytes) = (batch.row_count, batch.envelopes.len(), batch.bytes);
+        let bytes = batch.bytes;
         self.stage_bounded(batch, true)?;
         self.last_staged_height = Some(durable.height());
         self.staged_digest = Some(durable.output_digest());
-        let stage = started.elapsed();
         let mut report = PublicationReport {
             durable_height: durable.height(),
             durable_bytes: bytes,
@@ -297,23 +292,6 @@ impl DirectOutboxPublisher {
         if dispatch {
             self.flush_pending(&mut report)?;
             self.promote_ready(store, &mut report)?;
-        }
-        if profile_publication() {
-            let total = started.elapsed() + prepare;
-            eprintln!(
-                "RSCORE_PUBLICATION_PHASE h={} prepare={} stage={} flush={} total={} rows={} envelopes={} bytes={} inflight={} pendingTargets={} pendingRows={}",
-                durable.height(),
-                prepare.as_micros(),
-                stage.as_micros(),
-                (total - stage - prepare).as_micros(),
-                total.as_micros(),
-                rows,
-                envelopes,
-                bytes,
-                self.in_flight.len(),
-                report.targets_pending,
-                report.rows_pending
-            );
         }
         Ok(report)
     }

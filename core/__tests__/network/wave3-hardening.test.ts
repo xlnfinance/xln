@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { deriveSignerAddressSync, signDigest } from '../../account/crypto';
 import {
   deriveEncryptionKeyPair,
@@ -22,9 +25,10 @@ import { sendSnapshot } from '../../node/network/relay/market/subscription-lifec
 import type { MarketSocket, MarketSubscriptionContext } from '../../node/network/relay/market/subscription-types';
 import type { MarketWireRequest } from '../../node/network/relay/market/wire';
 import { MarketSubscriptionLimiter } from '../../node/network/relay/market/subscription-limiter';
-import { relayRoute } from '../../node/network/relay/router';
+import { routeRelayMessage } from './relay/route-relay-message';
 import { closeRelayClientsForReset } from '../../node/network/relay/reset';
-import { createRelayStore, type RelayDebugIncident } from '../../node/network/relay/store';
+import { openRelayIncidentJournal } from '../../node/network/relay/incident-journal';
+import { createRelayStore } from '../../node/network/relay/store';
 import { handleSharedRelayMessage } from '../../node/network/relay/ws-handler';
 import {
   buildCryptographicProfileFixture,
@@ -57,19 +61,26 @@ const signEnvelope = (
   };
 };
 
+const journalRoots: string[] = [];
+const incidentJournalPath = (): string => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-wave3-incidents-'));
+  journalRoots.push(root);
+  return join(root, 'incidents.jsonl');
+};
+afterEach(() => {
+  for (const root of journalRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 describe('Wave 3 networking hardening regressions', () => {
-  test('P0-1: pre-auth malformed frames and bad hellos never invoke durable incidentSink', async () => {
-    const incidents: RelayDebugIncident[] = [];
-    const store = createRelayStore(SERVER_RUNTIME_ID, {
-      incidentSink: incident => incidents.push(incident),
-    });
+  test('P0-1: pre-auth malformed frames and bad hellos never reach the durable incident journal', async () => {
+    const incidentPath = incidentJournalPath();
+    const store = createRelayStore(SERVER_RUNTIME_ID, { incidentJournal: openRelayIncidentJournal(incidentPath) });
     const helloChallenges = createHelloChallengeRegistry();
     const shared = {
       store,
       helloChallenges,
       getRouterConfig: () => ({
         store,
-        localRuntimeId: SERVER_RUNTIME_ID,
         send: () => true,
         consumeHelloChallenge: (ws, claim) => helloChallenges.consume(ws, claim as { challenge?: string; audience?: string }),
       }),
@@ -79,15 +90,16 @@ describe('Wave 3 networking hardening regressions', () => {
 
     // Malformed wire bytes pre-auth
     handleSharedRelayMessage(shared, ws, 'not-valid-wire-json');
-    // Invalid object type pre-auth
-    await relayRoute(shared.getRouterConfig(), ws, { type: '' });
+    handleSharedRelayMessage(shared, ws, new Uint8Array([0]));
     // Invalid runtimeId pre-auth hello
-    await relayRoute(shared.getRouterConfig(), ws, { type: 'hello', from: 'bad-id' });
+    await routeRelayMessage(shared.getRouterConfig(), ws, {
+      type: 'hello', from: 'bad-id', fromEncryptionPubKey: `0x${'11'.repeat(32)}`, timestamp: Date.now(),
+    });
     // Missing auth on non-hello frame pre-auth
-    await relayRoute(shared.getRouterConfig(), ws, { type: 'ping', from: '0x1111111111111111111111111111111111111111' });
+    await routeRelayMessage(shared.getRouterConfig(), ws, { type: 'ping', from: '0x1111111111111111111111111111111111111111' });
 
     expect(store.debugEvents.length).toBeGreaterThanOrEqual(4);
-    expect(incidents).toEqual([]);
+    expect(openRelayIncidentJournal(incidentPath).incidents).toEqual([]);
   });
 
   test('P0-3 & P1: evicted/reset relay socket cannot ws_rebind and mid-verify disconnect aborts storeAnnouncedProfiles', async () => {
@@ -114,7 +126,6 @@ describe('Wave 3 networking hardening regressions', () => {
     });
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (_socket: unknown, raw: Uint8Array) => {
         sent.push(deserializeWsMessage(raw));
         return true;
@@ -126,7 +137,7 @@ describe('Wave 3 networking hardening regressions', () => {
       },
     };
     const tsHello = Date.now();
-    await relayRoute(config, ws, {
+    await routeRelayMessage(config, ws, {
       type: 'hello',
       from: runtimeA,
       fromEncryptionPubKey: keyA,
@@ -159,7 +170,7 @@ describe('Wave 3 networking hardening regressions', () => {
       to: SERVER_RUNTIME_ID,
       payload: { profiles: [profile], jurisdictions: [] },
     };
-    const announcePromise = relayRoute(config, ws, {
+    const announcePromise = routeRelayMessage(config, ws, {
       ...gossipMsg,
       auth: {
         nonce: challenge.challenge,
@@ -180,7 +191,7 @@ describe('Wave 3 networking hardening regressions', () => {
       from: runtimeA,
       fromEncryptionPubKey: keyA,
     };
-    await relayRoute(config, ws, {
+    await routeRelayMessage(config, ws, {
       ...pingMsg,
       auth: {
         nonce: challenge.challenge,
@@ -476,12 +487,9 @@ describe('Wave 3 networking hardening regressions', () => {
           depth: 10,
           displayDecimals: 6,
           priceScale: '1000000000000000000',
-          bucketWidthTicks: null,
           minTradeSize: null,
           bids: [],
           asks: [],
-          spread: null,
-          spreadPercent: '0',
           lastTradePrice: null,
           tradeCount: 0,
           source: 'orderbookExt',
@@ -623,10 +631,8 @@ describe('Wave 3 networking hardening regressions', () => {
     stack.clear();
 
     // Authenticated malformed relay wire frame writes at most one incident and closes socket with 1008.
-    const incidents: RelayDebugIncident[] = [];
-    const store = createRelayStore(SERVER_RUNTIME_ID, {
-      incidentSink: incident => incidents.push(incident),
-    });
+    const incidentPath = incidentJournalPath();
+    const store = createRelayStore(SERVER_RUNTIME_ID, { incidentJournal: openRelayIncidentJournal(incidentPath) });
     const helloChallenges = createHelloChallengeRegistry();
     const challengeAuth = { challenge: 'ch-auth', audience: 'wss://relay.test/relay' };
     const authSeed = 'wave3-auth-malformed-peer';
@@ -643,12 +649,11 @@ describe('Wave 3 networking hardening regressions', () => {
     };
     const routerConfig = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: () => true,
       consumeHelloChallenge: (socket: object) => (socket === authWs ? challengeAuth : null),
     };
     const tsAuth = Date.now();
-    await relayRoute(routerConfig, authWs, {
+    await routeRelayMessage(routerConfig, authWs, {
       type: 'hello',
       from: authRuntimeId,
       fromEncryptionPubKey: authKey,
@@ -667,7 +672,7 @@ describe('Wave 3 networking hardening regressions', () => {
     };
     handleSharedRelayMessage(shared, authWs, 'bad-json-1');
     handleSharedRelayMessage(shared, authWs, 'bad-json-2');
-    expect(incidents).toHaveLength(1);
+    expect(openRelayIncidentJournal(incidentPath).incidents).toMatchObject([{ count: 1 }]);
     expect(closedAuth).toEqual([
       { code: 1008, reason: 'invalid-relay-message' },
       { code: 1008, reason: 'invalid-relay-message' },

@@ -6,6 +6,8 @@ pub enum ProcessError {
     Abi(#[from] xln_rscore_abi::AbiError),
     #[error("RSCORE_PROCESS_BATCH:{0}")]
     Batch(#[from] xln_rscore_batch::BatchError),
+    #[error("RSCORE_PROCESS_ACCOUNT:{0}")]
+    Account(#[from] xln_rscore_runtime::restore::AccountWireRestoreError),
     #[error("RSCORE_PROCESS_STATE:{0}")]
     State(#[from] xln_rscore_engine::StateError),
     #[error("RSCORE_PROCESS_HTLC:{0}")]
@@ -123,6 +125,7 @@ impl ProcessError {
         match self {
             Self::Abi(_) => "RSCORE_PROCESS_ABI",
             Self::Batch(error) => batch_code(error),
+            Self::Account(_) => "RSCORE_PROCESS_ACCOUNT",
             Self::State(_) => "RSCORE_PROCESS_STATE",
             Self::Htlc(_) => "RSCORE_PROCESS_HTLC",
             Self::Entity(_) => "RSCORE_PROCESS_ENTITY",

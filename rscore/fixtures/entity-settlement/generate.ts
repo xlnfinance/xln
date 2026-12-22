@@ -417,14 +417,14 @@ const installWorkspace = (
     { chainId: CHAIN_ID, depositoryAddress: DEPOSITORY },
     settlementNonce,
   );
+  workspace.compiledDiffs = diffs;
+  workspace.compiledForgiveDebts = forgiveDebts;
   workspace.settlementHash = settlementHash;
   workspace.nonceAtSign = settlementNonce;
   workspace.status = 'ready_to_submit';
   const counterpartyHanko = hankoFor(settlementHash, 'peer', info.counterpartyEntityId);
   if (info.localIsLeft) workspace.rightHanko = counterpartyHanko;
   else workspace.leftHanko = counterpartyHanko;
-  workspace.leftHanko ??= hankoFor(settlementHash, 'local', info.entityId);
-  workspace.rightHanko ??= hankoFor(settlementHash, 'local', info.entityId);
   // The executor may only submit a settlement whose post-state dispute proof is
   // already bilaterally signed at `signedNonce + 1`.
   const postNonce = settlementNonce + 1;

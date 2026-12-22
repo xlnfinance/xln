@@ -183,8 +183,6 @@ export const createRuntimeRecoveryApi = (deps: RuntimeRecoveryDeps) => {
     restoreEnvFromRecoveryBundles,
     persistRestoredEnvToDB,
     replayRecoveryFrameJournals,
-    assertPersistedContractConfigReady,
-    registerCommittedSingleSignerWallets,
     reconcileCommittedRuntimeInfraEffects,
     applyDeterministicRuntimeOutputPlan,
   };

@@ -6,7 +6,9 @@ import { aggregateMarketSnapshots, type RelayTradeObservationStore } from '../ag
 import {
   buildEntityMarketCapEntries,
   buildShareMarketPairs,
-  ENTITY_DIVIDEND_CLASS_BIT,
+  MARKET_CAP_STALE_AFTER_MS,
+  numberedEntity,
+  type EntityMarketCapEntry,
   type MarketCapCatalog,
   type MarketCapToken,
 } from './market-cap';
@@ -55,15 +57,6 @@ const profileJurisdiction = (profile: Profile): Readonly<{
   };
 };
 
-const numberedProfileIds = (profiles: readonly Profile[]): bigint[] => profiles.flatMap(profile => {
-  try {
-    const value = BigInt(profile.entityId);
-    return value > 0n && value < ENTITY_DIVIDEND_CLASS_BIT ? [value] : [];
-  } catch {
-    return [];
-  }
-});
-
 const fetchActiveSnapshots = async (
   hubEntityId: string,
   activePairIds: readonly string[],
@@ -80,10 +73,12 @@ const fetchActiveSnapshots = async (
 export const createMarketCapController = (options: MarketCapControllerOptions): MarketCapController => {
   const observations: RelayTradeObservationStore = new Map();
   let refreshPromise: Promise<void> | null = null;
+  let entries: EntityMarketCapEntry[] = [];
+  let updatedAt = 0;
 
   const refresh = async (): Promise<void> => {
     const now = Date.now();
-    if (options.relayStore.marketCapUpdatedAt > 0 && now - options.relayStore.marketCapUpdatedAt < MARKET_CAP_REFRESH_MS) {
+    if (updatedAt > 0 && now - updatedAt < MARKET_CAP_REFRESH_MS) {
       return;
     }
     if (refreshPromise) return refreshPromise;
@@ -91,7 +86,7 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
       const hubEntityIds = Array.from(new Set(options.getConnectedHubEntityIds())).sort();
       const profiles = Array.from(options.relayStore.gossipProfiles.values()).map(entry => entry.profile);
       const profileById = new Map(profiles.map(profile => [profile.entityId.toLowerCase(), profile]));
-      const entityNumbers = numberedProfileIds(profiles);
+      const entityNumbers = profiles.flatMap(profile => numberedEntity(profile)?.entityNumber ?? []);
       const hubData = await Promise.all(hubEntityIds.map(async hubEntityId => {
         const profile = profileById.get(hubEntityId);
         const jurisdiction = profile ? profileJurisdiction(profile) : null;
@@ -131,15 +126,14 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
       const markets = Array.from(snapshotsByMarket.values()).map(snapshots =>
         aggregateMarketSnapshots(snapshots, 1, observedAt, observations)
       );
-      const entries = buildEntityMarketCapEntries({
+      entries = buildEntityMarketCapEntries({
         profiles,
         onlineRuntimeIds: new Set(options.relayStore.clients.keys()),
         catalogs: hubData.map(entry => entry.catalog),
         markets,
         now: toUnixMs(observedAt),
       });
-      options.relayStore.marketCapEntries = new Map(entries.map(entry => [entry.entityId, entry]));
-      options.relayStore.marketCapUpdatedAt = observedAt;
+      updatedAt = observedAt;
     })().finally(() => {
       refreshPromise = null;
     });
@@ -150,12 +144,11 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
     handle: async url => {
       await refresh();
       const query = decodeMarketCapQuery(url.searchParams);
-      const entries = Array.from(options.relayStore.marketCapEntries.values());
       const selected = selectMarketCapEntries(entries, query);
       return {
         format: 'entity-market-cap',
-        generatedAt: options.relayStore.marketCapUpdatedAt,
-        staleAfterMs: 5 * 60 * 1_000,
+        generatedAt: updatedAt,
+        staleAfterMs: MARKET_CAP_STALE_AFTER_MS,
         connectedHubCount: new Set(options.getConnectedHubEntityIds()).size,
         numberedEntityCount: entries.length,
         freshCount: entries.filter(entry => entry.status === 'fresh').length,
@@ -169,8 +162,8 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
     },
     clear: () => {
       observations.clear();
-      options.relayStore.marketCapEntries.clear();
-      options.relayStore.marketCapUpdatedAt = 0;
+      entries = [];
+      updatedAt = 0;
     },
   };
 };

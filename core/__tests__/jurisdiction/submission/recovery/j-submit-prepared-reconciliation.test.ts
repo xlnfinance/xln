@@ -18,7 +18,7 @@ import { ethers } from 'ethers';
 import { encodeJBatch, computeBatchHankoHash } from '../../../../jurisdiction/machine/batch';
 import { Depository__factory, EntityRegistry__factory } from '../../../../../jurisdictions/typechain-types';
 import { buildJSubmitAttemptId, registerPendingCommittedJOutbox, makeJSubmitResultRuntimeTx } from '../../../../runtime/j-submit/j-submit-state';
-import { validateJInputs } from '../../../../node/storage/wal/runtime-machine-schema/j';
+import { validateJInputs } from '../../../../runtime/decode/j-schema';
 import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-submit-scheduler';
 
 import { applyRuntimeTx } from '../../../../runtime/tx/tx-handlers';

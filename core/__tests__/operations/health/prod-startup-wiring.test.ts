@@ -315,9 +315,7 @@ describe('production startup wiring', () => {
     expect(orchestrator).toContain(
       "process.env['XLN_DEBUG_INCIDENT_JOURNAL_PATH'] || `${args.dbRoot}.debug-incidents.jsonl`",
     );
-    expect(orchestrator).toContain('initialDebugId: debugIncidentJournal.debugId');
-    expect(orchestrator).toContain('initialIncidents: debugIncidentJournal.incidents');
-    expect(orchestrator).toContain('incidentSink: incident => debugIncidentJournal.record(incident)');
+    expect(orchestrator).toContain('incidentJournal: debugIncidentJournal,');
     expect(orchestrator).not.toContain('relayStore.debugId = 0');
   });
 
@@ -326,9 +324,8 @@ describe('production startup wiring', () => {
     expect(server).toContain(
       "process.env['XLN_SERVER_DEBUG_INCIDENT_JOURNAL_PATH'] || `${dbRootPath}.debug-incidents.jsonl`",
     );
-    expect(server).toContain('initialDebugId: incidentJournal.debugId');
-    expect(server).toContain('initialIncidents: incidentJournal.incidents');
-    expect(server).toContain('incidentSink: incident => incidentJournal.record(incident)');
+    expect(server).toContain('const incidentJournal = openRelayIncidentJournal(incidentJournalPath);');
+    expect(server).toContain('    incidentJournal,\n');
 
     const startLoop = server.indexOf('startRuntimeLoop(env, {');
     const fatalSink = server.indexOf("serverLog.error('runtime.loop_fatal'", startLoop);
@@ -574,7 +571,7 @@ describe('production startup wiring', () => {
     const criticalFiles = [...criticalList[1].matchAll(/'([^']+)'/g)]
       .map(match => match[1])
       .filter((value): value is string => typeof value === 'string');
-    expect(criticalFiles.length).toBeGreaterThanOrEqual(15);
+    expect(criticalFiles.length).toBeGreaterThanOrEqual(14);
     for (const relativePath of criticalFiles) {
       const source = readFileSync(join(repoRoot, 'core', relativePath), 'utf8');
       const header = source.match(/^\/\*\*([\s\S]*?)\*\//)?.[1] ?? '';

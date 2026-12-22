@@ -631,7 +631,7 @@ test('storage-backed historical view pages support desc account and book cursors
       state: { ...baseAccount.state, rightEntity: id },
       proofHeader: { ...baseAccount.proofHeader, toEntity: id },
     });
-    const layout = await prepareAccountStorageLayout(liveDb, entityId, id, keyLiveAccount(entityId, id), account);
+    const layout = prepareAccountStorageLayout(entityId, id, keyLiveAccount(entityId, id), account);
     const batch = liveDb.batch();
     for (const row of layout.puts) batch.put(row.key, row.value);
     await batch.write();
@@ -757,8 +757,7 @@ test('storage startup verifies canonical live Entity and Account key bindings', 
   const replica = Array.from(env.state.eReplicas.values())[0]!;
   replica.state.entityEncryptionPublicKey = `0x${'12'.repeat(32)}`;
   const account = prepareAccountFixtureForGraph(replica.state.accounts.get(counterpartyId)!);
-  const layout = await prepareAccountStorageLayout(
-    makeMemoryDb([]),
+  const layout = prepareAccountStorageLayout(
     entityId,
     counterpartyId,
     keyLiveAccount(entityId, counterpartyId),

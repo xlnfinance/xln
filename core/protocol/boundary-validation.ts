@@ -135,7 +135,7 @@ export const requireMap = (value: unknown, code: string): Map<unknown, unknown> 
 };
 
 export const requireStringArray = (value: unknown, code: string): string[] =>
-  requireArray(value, code).map((entry, index) => requireString(entry, `${code}_${index}`));
+  Array.from(requireArray(value, code), (entry, index) => requireString(entry, `${code}_${index}`));
 
 export const validateStringMap = (
   value: unknown,

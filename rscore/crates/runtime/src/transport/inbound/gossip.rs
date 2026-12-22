@@ -1,22 +1,15 @@
 use serde_json::Value;
 
 use super::super::RuntimeTransportError;
-use super::super::crypto::verify_frame_mac;
+use super::super::entity_inputs_frame::{SessionFrameContext, verify_session_mac};
 use super::InboundGossipAnnouncement;
 use super::envelope::{exact_fields, safe_u64, text};
-use super::frame::FrameState;
-use super::session::AcceptedHello;
 
 const MAX_PROFILES: usize = 1_000;
 
 pub(super) fn decode(
-    value: Value,
-    peer: &AcceptedHello,
-    key: &[u8; 32],
-    audience: &str,
-    challenge: &str,
-    local_runtime_id: &str,
-    state: &mut FrameState,
+    value: &Value,
+    frame: &mut SessionFrameContext<'_>,
 ) -> Result<InboundGossipAnnouncement, RuntimeTransportError> {
     let object = value
         .as_object()
@@ -42,10 +35,10 @@ pub(super) fn decode(
     {
         return Err(RuntimeTransportError::Inbound("gossip-header".into()));
     }
-    if text(object, "from")? != peer.peer_runtime_id || text(object, "to")? != local_runtime_id {
+    if text(object, "from")? != frame.from || text(object, "to")? != frame.to {
         return Err(RuntimeTransportError::Inbound("gossip-route".into()));
     }
-    if text(object, "fromEncryptionPubKey")?.to_ascii_lowercase() != peer.peer_static_public_hex {
+    if text(object, "fromEncryptionPubKey")?.to_ascii_lowercase() != frame.encryption_public_hex {
         return Err(RuntimeTransportError::Inbound("gossip-static-key".into()));
     }
     let id = text(object, "id")?;
@@ -53,28 +46,7 @@ pub(super) fn decode(
         return Err(RuntimeTransportError::Inbound("gossip-id".into()));
     }
     safe_u64(object, "timestamp")?;
-    let auth = object
-        .get("auth")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuntimeTransportError::Inbound("gossip-auth".into()))?;
-    exact_fields(auth, &["nonce", "timestamp", "mac"], &[], "gossip-auth")?;
-    let auth_timestamp = safe_u64(auth, "timestamp")?;
-    if auth.get("nonce").and_then(Value::as_str) != Some(challenge)
-        || auth_timestamp <= state.auth_timestamp
-    {
-        return Err(RuntimeTransportError::Inbound("gossip-auth-order".into()));
-    }
-    let mut unsigned = object.clone();
-    unsigned.remove("v");
-    unsigned.remove("auth");
-    verify_frame_mac(
-        key,
-        &Value::Object(unsigned),
-        audience,
-        challenge,
-        auth_timestamp,
-        text(auth, "mac")?,
-    )?;
+    let auth_timestamp = verify_session_mac(object, frame, "gossip")?;
     let payload = object
         .get("payload")
         .and_then(Value::as_object)
@@ -100,9 +72,9 @@ pub(super) fn decode(
             "gossip-jurisdictions-unsupported".into(),
         ));
     }
-    state.auth_timestamp = auth_timestamp;
+    frame.counters.auth_timestamp = auth_timestamp;
     Ok(InboundGossipAnnouncement {
-        peer_runtime_id: peer.peer_runtime_id.clone(),
+        peer_runtime_id: frame.from.into(),
         profiles,
     })
 }

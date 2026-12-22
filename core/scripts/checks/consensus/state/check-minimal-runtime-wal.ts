@@ -21,7 +21,6 @@ const forbiddenFrameFields = new Set([
 ]);
 const forbiddenHotCalls = new Set([
   'buildDurableRuntimeMachineSnapshot',
-  'buildReplayVerifiableRuntimeMachineSnapshot',
   'structuredClone',
 ]);
 

@@ -46,7 +46,7 @@ const [meshSeeds, runtime, { deriveRuntimeIdFromSeed }, recordingApi] = await Pr
   import('./recording'),
 ]);
 const { prewarmSignerLabels } = await import('../../../../account/crypto');
-const { validateJReplicas } = await import('../../../../node/storage/wal/runtime-machine-schema/j');
+const { validateJReplicas } = await import('../../../../runtime/decode/j-schema');
 const { deriveMeshChildSeed } = meshSeeds;
 const {
   buildRuntimeRecording,

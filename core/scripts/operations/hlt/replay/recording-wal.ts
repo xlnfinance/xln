@@ -5,7 +5,6 @@ import { Level } from 'level';
 import { safeStringify } from '../../../../protocol/serialization';
 import { decodeValidatedBuffer } from '../../../../node/storage/codec/codec';
 import { validateStorageFrameRecordValue } from '../../../../node/storage/schema/authoritative-schema';
-import { assertTypeScriptStorageFrame } from '../../../../node/storage/read/integrity/native-authority';
 import { assertFrameRecordLinked } from '../../../../node/storage/recovery/verify';
 import { validateRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
 import { buildRuntimeRecording } from '../../../../node/storage/recovery/bundle/recording';
@@ -52,7 +51,6 @@ export const readHltWalFrames = async (
   // The signed snapshot hash and the WAL frame hash have distinct domains.
   // Anchor the first tail link to the exact materialized frame imported by Rust.
   const base = decodeValidatedBuffer(Buffer.from(checkpoint.frameBytes.slice(2), 'hex'), validateStorageFrameRecordValue);
-  assertTypeScriptStorageFrame(base);
   if (base.height !== checkpoint.height || !base.materializedState || !base.runtimeMachineRoot ||
       base.runtimeMachineRoot.rootHash !== checkpoint.rootHash ||
       base.runtimeMachineRoot.leafCount !== checkpoint.leafCount) {

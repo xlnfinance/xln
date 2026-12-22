@@ -14,10 +14,10 @@ import {
   discoverRuntimeRecoveryCandidates as discoverCoreRuntimeRecoveryCandidates,
   fetchTowerServerInfo as fetchCoreTowerServerInfo,
   normalizeRecoveryTowerConfigs,
-  normalizeRecoveryTowerMode,
   normalizeTowerBaseUrl,
   parseRuntimeRecoveryCandidateFile as parseCoreRuntimeRecoveryCandidateFile,
 } from '@xln/core/node/storage/recovery/discovery';
+import { normalizeTowerModeV1 } from '@xln/core/node/storage/recovery/bundle/types';
 import {
   deriveRuntimeSignerAddress,
   deriveRuntimeSignerPrivateKey,
@@ -45,7 +45,6 @@ import { installRuntimeCommandJournalKeys } from '../commands/runtimeCommandJour
 
 export {
   normalizeRecoveryTowerConfigs,
-  normalizeRecoveryTowerMode,
   normalizeRuntimeId,
   normalizeTowerBaseUrl,
 };
@@ -511,7 +510,7 @@ export const summarizeRuntimeRecoveryTowerReceipt = (
   const expiresAt = optionalNonNegativeInteger(receipt.expiresAt);
   return {
     towerUrl,
-    towerMode: normalizeRecoveryTowerMode(receipt.towerMode || tower.towerMode),
+    towerMode: normalizeTowerModeV1(receipt.towerMode || tower.towerMode),
     height: nonNegativeInteger(receipt.height),
     bundleHash: String(receipt.bundleHash || '')
       .trim()
@@ -532,7 +531,7 @@ export const summarizeRuntimeRecoveryTowerFailure = (
   checkedAt: number,
 ): RuntimeRecoveryTowerFailureSummary => ({
   towerUrl: normalizeTowerBaseUrl(tower.url),
-  towerMode: normalizeRecoveryTowerMode(tower.towerMode),
+  towerMode: normalizeTowerModeV1(tower.towerMode),
   checkedAt: nonNegativeInteger(checkedAt),
   error: compactRecoveryError(error),
 });
@@ -617,7 +616,7 @@ export const getConfiguredRecoveryTowers = (runtime: Runtime | null | undefined)
     .map(tower => ({
       ...tower,
       url: normalizeTowerBaseUrl(tower.url),
-      towerMode: normalizeRecoveryTowerMode(tower.towerMode),
+      towerMode: normalizeTowerModeV1(tower.towerMode),
       enabled: tower.enabled !== false,
     }))
     .filter(tower => !!tower.url && tower.enabled !== false);

@@ -39,12 +39,16 @@ pub struct BookPricePageSnapshot {
     pub slots: Vec<Option<BookPricePageEntrySnapshot>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BookPricePageEntry {
-    pub order_id: String,
-    pub owner_id: String,
-    pub qty_lots: BigInt,
-    pub seq: u64,
+impl BookPricePageSnapshot {
+    pub fn key(&self) -> Result<Vec<u8>, EntityKernelError> {
+        page_key(&self.price_ticks, self.page_sequence)
+    }
+
+    /// The digest the page tree commits for this page.
+    pub fn digest(&self) -> Result<[u8; 32], EntityKernelError> {
+        let counters = [self.head_slot, self.next_slot, self.live_count];
+        page_digest(counters, &self.total_qty_lots, &self.slots)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +57,7 @@ struct BookPricePage {
     next_slot: usize,
     live_count: usize,
     total_qty_lots: BigInt,
-    slots: [Option<BookPricePageEntry>; BOOK_PRICE_PAGE_CAPACITY],
+    slots: [Option<BookPricePageEntrySnapshot>; BOOK_PRICE_PAGE_CAPACITY],
 }
 
 impl BookPricePage {
@@ -65,6 +69,11 @@ impl BookPricePage {
             total_qty_lots: BigInt::from(0),
             slots: std::array::from_fn(|_| None),
         }
+    }
+
+    fn digest(&self) -> Result<[u8; 32], EntityKernelError> {
+        let counters = [self.head_slot, self.next_slot, self.live_count];
+        page_digest(counters, &self.total_qty_lots, &self.slots)
     }
 }
 
@@ -126,15 +135,19 @@ fn framed(bytes: &[u8], output: &mut Vec<u8>) -> Result<(), EntityKernelError> {
     Ok(())
 }
 
-fn page_digest(page: &BookPricePage) -> Result<[u8; 32], EntityKernelError> {
+fn page_digest(
+    counters: [usize; 3],
+    total_qty_lots: &BigInt,
+    slots: &[Option<BookPricePageEntrySnapshot>],
+) -> Result<[u8; 32], EntityKernelError> {
     let mut encoded = Vec::new();
-    for value in [page.head_slot, page.next_slot, page.live_count] {
+    for value in counters {
         let value = u16::try_from(value)
             .map_err(|_| page_error(format!("BOOK_PAGE_COUNTER_INVALID:{value}")))?;
         encoded.extend_from_slice(&value.to_be_bytes());
     }
-    framed(&unsigned_bytes(&page.total_qty_lots)?, &mut encoded)?;
-    for entry in &page.slots {
+    framed(&unsigned_bytes(total_qty_lots)?, &mut encoded)?;
+    for entry in slots {
         let Some(entry) = entry else {
             encoded.push(0);
             continue;
@@ -203,7 +216,7 @@ fn require_bounded_text(value: &str, maximum: usize, code: &str) -> Result<(), E
 
 fn restore_page(
     snapshot: &BookPricePageSnapshot,
-) -> Result<(BookPricePage, Vec<(usize, BookPricePageEntry)>), EntityKernelError> {
+) -> Result<(BookPricePage, Vec<(usize, BookPricePageEntrySnapshot)>), EntityKernelError> {
     if snapshot.slots.len() != BOOK_PRICE_PAGE_CAPACITY {
         return Err(page_error(format!(
             "BOOK_PAGE_SLOTS_INVALID:{}",
@@ -244,14 +257,8 @@ fn restore_page(
         }
         first.get_or_insert(slot);
         total += &snapshot_entry.qty_lots;
-        let entry = BookPricePageEntry {
-            order_id: snapshot_entry.order_id.clone(),
-            owner_id: snapshot_entry.owner_id.clone(),
-            qty_lots: snapshot_entry.qty_lots.clone(),
-            seq: snapshot_entry.seq,
-        };
-        slots[slot] = Some(entry.clone());
-        live.push((slot, entry));
+        slots[slot] = Some(snapshot_entry.clone());
+        live.push((slot, snapshot_entry.clone()));
     }
     if live.is_empty()
         || live.len() != snapshot.live_count
@@ -300,7 +307,7 @@ impl BookPricePageTree {
         for (key, maybe_page) in &self.pending {
             match maybe_page {
                 Some(page) => {
-                    let digest = page_digest(page)?;
+                    let digest = page.digest()?;
                     map = map
                         .updated(key.clone(), page.clone(), digest)
                         .map_err(|error| page_error(error.to_string()))?;
@@ -334,7 +341,7 @@ impl BookPricePageTree {
             if let Some(maybe_page) = self.pending.get(key) {
                 match maybe_page {
                     Some(page) => {
-                        let digest = page_digest(page)?;
+                        let digest = page.digest()?;
                         map = map
                             .updated(key.clone(), page.clone(), digest)
                             .map_err(|error| page_error(error.to_string()))?;
@@ -374,12 +381,7 @@ impl BookPricePageTree {
     ) -> Result<(Self, Vec<BookOrder>), EntityKernelError> {
         let mut ordered = snapshots
             .iter()
-            .map(|snapshot| {
-                Ok((
-                    page_key(&snapshot.price_ticks, snapshot.page_sequence)?,
-                    snapshot,
-                ))
-            })
+            .map(|snapshot| Ok((snapshot.key()?, snapshot)))
             .collect::<Result<Vec<_>, EntityKernelError>>()?;
         ordered.sort_by(|(left, _), (right, _)| left.cmp(right));
         if ordered.windows(2).any(|rows| rows[0].0 == rows[1].0) {
@@ -405,7 +407,7 @@ impl BookPricePageTree {
                     page_slot: slot,
                 });
             }
-            let digest = page_digest(&page)?;
+            let digest = page.digest()?;
             map = map
                 .updated(key, page, digest)
                 .map_err(|error| page_error(error.to_string()))?;
@@ -435,18 +437,7 @@ impl BookPricePageTree {
                     next_slot: page.next_slot,
                     live_count: page.live_count,
                     total_qty_lots: page.total_qty_lots.clone(),
-                    slots: page
-                        .slots
-                        .iter()
-                        .map(|entry| {
-                            entry.as_ref().map(|entry| BookPricePageEntrySnapshot {
-                                order_id: entry.order_id.clone(),
-                                owner_id: entry.owner_id.clone(),
-                                qty_lots: entry.qty_lots.clone(),
-                                seq: entry.seq,
-                            })
-                        })
-                        .collect(),
+                    slots: page.slots.to_vec(),
                 })
             })
             .collect()
@@ -508,7 +499,7 @@ impl BookPricePageTree {
     pub(crate) fn append(
         &mut self,
         price_ticks: &BigInt,
-        entry: BookPricePageEntry,
+        entry: BookPricePageEntrySnapshot,
     ) -> Result<(BookPricePageLocation, Vec<(String, usize)>), EntityKernelError> {
         let tail = self.tail(price_ticks)?;
         if let Some((sequence, ref old_page)) = tail

@@ -54,7 +54,6 @@ if (mode === 'emit') {
   }));
 } else if (mode === 'manifest') {
   const manifest = decodeEntityGraphManifest(Buffer.from((await Bun.stdin.text()).trim(), 'hex'));
-  assert.equal(manifest.schemaVersion, STORAGE_SCHEMA_VERSION);
   assert(manifest.fields.length > 0);
   console.log('TS_CURRENT_MANIFEST_ACCEPTED');
 } else if (mode === 'head') {

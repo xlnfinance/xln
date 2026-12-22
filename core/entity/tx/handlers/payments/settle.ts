@@ -14,7 +14,7 @@
 import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState , HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
 import { getAccountPerspective } from '../../../../account/state/perspective';
@@ -41,13 +41,14 @@ import {
   createSettlementWorkspaceHash,
   hasPendingSettlementTransition,
   nonexecutorMayRelease,
+  settlementSideHasSigned,
 } from '../../../../account/tx/handlers/settlement/transition';
 import {
   createSettlementDeltaValue,
   projectSettlementDeltaOverrides,
 } from '../../../../account/settlement/settlement-projection';
 import { settlementContinuationIssue } from '../../../account/account-metadata-validation';
-import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
+import { assertSettlementHankosDecode, isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
 import { deriveDelta } from '../../../../account/utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { lendingMaximumAmount } from '../../../../protocol/dispute/lending-covenant';
@@ -111,7 +112,7 @@ export const buildSettlementHankoDraft = (
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko;
   const releasesSettlement = nonexecutorMayRelease(workspace, iAmLeft);
-  if (existingPostHanko && (!releasesSettlement || (iAmLeft ? workspace.leftHanko : workspace.rightHanko))) {
+  if (settlementSideHasSigned(workspace, iAmLeft)) {
     throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
   }
 
@@ -372,6 +373,11 @@ export async function handleSettleApprove(
       `SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:${requestedWorkspaceHash}:${canonicalWorkspaceHash}`,
     );
   }
+  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
+  if (settlementSideHasSigned(committed.workspace, iAmLeft)) {
+    addMessage(newState, '⏭️ settle_approve skipped: this side has already signed');
+    return { newState, outputs, accountTxs };
+  }
   newState.deferredAccountProposals = ensureEntityCollectionCandidate(
     newState.deferredAccountProposals,
     value => value,
@@ -380,7 +386,7 @@ export async function handleSettleApprove(
   // hash names a workspace the peer has since replaced: approve the current one.
   newState.deferredAccountProposals.set(counterpartyEntityId, canonicalWorkspaceHash);
   settleLog.debug('approve.deferred_until_account_idle', {
-    side: getAccountPerspective(account.state, entityState.entityId).iAmLeft ? 'left' : 'right',
+    side: iAmLeft ? 'left' : 'right',
     workspaceHash: canonicalWorkspaceHash,
   });
   addMessage(newState, `⚖️ Settlement approval accepted; waiting for prior Account work`);
@@ -456,7 +462,7 @@ const prepareSettlementExecution = (
     );
   }
   if (workspace.status !== 'ready_to_submit') {
-    throw new Error(`SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
+    throw rejectFailure('SETTLEMENT_HANKOS_INCOMPLETE', `SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
   }
   const postProof = workspace.postSettlementDisputeProof;
   if (!postProof || postProof.nonce !== signedNonce + 1) {
@@ -484,6 +490,7 @@ const prepareSettlementExecution = (
   if (!postProof.leftHanko || !postProof.rightHanko) {
     throw new Error('POST_SETTLEMENT_PROOF_HANKO_MISSING');
   }
+  assertSettlementHankosDecode(workspace);
   return {
     diffs,
     forgiveDebts,
@@ -496,6 +503,21 @@ const prepareSettlementExecution = (
 };
 
 type PreparedSettlementExecution = ReturnType<typeof prepareSettlementExecution>;
+
+/**
+ * Only this Runtime writes a signed workspace, so evidence that contradicts it is a local fault.
+ * A missing signature is the one ordinary refusal. Rust `SettlementExecutionError`.
+ */
+const provenSettlementExecution = (
+  ...args: Parameters<typeof prepareSettlementExecution>
+): PreparedSettlementExecution => {
+  try { return prepareSettlementExecution(...args); }
+  catch (error) {
+    if (error instanceof FailureDispositionError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw haltRuntimeFailure('SETTLEMENT_WORKSPACE_CORRUPTION', message, error);
+  }
+};
 
 /**
  * Board authority for a settlement Hanko.
@@ -670,12 +692,12 @@ export async function handleSettleExecute(
     );
   }
   const counterpartyHanko = iAmLeft ? workspace.rightHanko : workspace.leftHanko;
-  if (!counterpartyHanko) {
+  if (counterpartyHanko === undefined) {
     addMessage(newState, `⏭️ settle_execute skipped: missing counterparty signature`);
     settleLog.warn('execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
-  const prepared = prepareSettlementExecution(
+  const prepared = provenSettlementExecution(
     env,
     entityState,
     account,

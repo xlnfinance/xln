@@ -615,10 +615,8 @@ interface RuntimeInfrastructure {
   storagePreviousDb?: Level<Buffer, Buffer> | null | undefined;
   storagePreviousDbOpenPromise?: Promise<boolean> | null | undefined;
   storagePreviousDbOpened?: boolean;
-  storageCurrentProjectionVerified?: boolean;
   /** WAL/current projection reconciliation is settled when the namespace opens, not per frame. */
   storageWalRecovered?: boolean;
-  storageVerifiedPreviousHeight?: number;
   storageEpochRotatePromise?: Promise<void> | null;
   /** Last physically committed Book roots; identity enables O(dirty-path) storage diffs. */
   storagePersistedBooks?: Map<string, BookState>;

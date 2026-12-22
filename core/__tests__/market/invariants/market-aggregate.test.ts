@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { aggregateMarketSnapshots } from '../../../node/network/relay/market/aggregate';
-import { decodeMarketSnapshotPayload } from '../../../node/network/relay/market/wire';
+import { decodeMarketSnapshotPayload, decodeMarketWireMessage, encodeMarketWireMessage } from '../../../node/network/relay/market/wire';
 import type { MarketSnapshotPayload } from '../../../node/network/relay/market/snapshot';
 
 const hubId = (hex: string): string => `0x${hex.repeat(64)}`;
@@ -22,12 +22,9 @@ const snapshot = (
   depth: 20,
   displayDecimals: 4,
   priceScale: '10000',
-  bucketWidthTicks: '1',
   minTradeSize: '0',
   bids: [{ price: input.bid, size: '2', total: '2', orderCount: 1 }],
   asks: [{ price: input.ask, size: '3', total: '3', orderCount: 1 }],
-  spread: (BigInt(input.ask) - BigInt(input.bid)).toString(),
-  spreadPercent: '1.000',
   lastTradePrice: input.lastTradePrice,
   tradeCount: input.tradeCount,
   source: 'orderbookExt',
@@ -97,4 +94,19 @@ test('market limits survive aggregation per hub and malformed limits are rejecte
   for (const invalid of [undefined, -1, '-1', '01', '1.5', '1e7']) {
     expect(() => decodeMarketSnapshotPayload({ ...first, minTradeSize: invalid })).toThrow();
   }
+});
+
+test('a crossed book, of one hub or of two, aggregates without a spread', () => {
+  const book = (id: string, bid: string, ask: string) =>
+    decodeMarketSnapshotPayload(snapshot(hubId(id), { bid, ask, lastTradePrice: null, tradeCount: 0 }));
+  const aggregate = (...books: MarketSnapshotPayload[]) => {
+    const payload = aggregateMarketSnapshots(books, 20, 1_000, new Map());
+    const message = { type: 'market_snapshot' as const, id: '1', timestamp: 1, payload };
+    expect(decodeMarketWireMessage(encodeMarketWireMessage(message))).toEqual(message);
+    return payload;
+  };
+  // A matched maker stays in the book until its Account answers, so a hub can publish this.
+  expect(aggregate(book('1', '105', '100'))).toMatchObject({ spread: null, spreadPercent: '-' });
+  expect(aggregate(book('1', '90', '100'), book('2', '105', '110'))).toMatchObject({ spread: null, spreadPercent: '-' });
+  expect(aggregate(book('1', '100', '100'))).toMatchObject({ spread: '0', spreadPercent: '0.000' });
 });
