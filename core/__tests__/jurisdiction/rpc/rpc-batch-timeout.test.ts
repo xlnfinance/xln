@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
+import { sendRpcBatch, type RpcBatchRequest } from '../../../jurisdiction/adapter/rpc-utils';
 import { asRpcTxResponse } from '../../../jurisdiction/adapter/rpc/rpc-boundary';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+
+const chainId: RpcBatchRequest = { id: 1, jsonrpc: '2.0', method: 'eth_chainId', params: [] };
+
+const serveRpc = (reply: (batch: unknown) => Response | Promise<Response>) => Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    return reply(await request.json());
+  },
+});
 
 describe('RPC batch transport timeouts', () => {
   test('preserves the provider transaction receiver when awaiting a receipt', async () => {
@@ -20,18 +30,15 @@ describe('RPC batch transport timeouts', () => {
 
   test('fails fast when upstream accepts the request but never responds', async () => {
     const upstream = Promise.withResolvers<Response>();
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => upstream.promise,
+    let received: unknown;
+    const server = serveRpc(batch => {
+      received = batch;
+      return upstream.promise;
     });
     const startedAt = performance.now();
     try {
-      await expect(sendRpcBatch(`http://127.0.0.1:${server.port}`, [{
-        id: 1,
-        jsonrpc: '2.0',
-        method: 'eth_chainId',
-        params: [],
-      }], 25)).rejects.toThrow('RPC_BATCH_TIMEOUT:25');
+      await expect(sendRpcBatch(server.url.href, [chainId], 25)).rejects.toThrow('RPC_BATCH_TIMEOUT:25');
+      expect(received).toEqual([chainId]);
       expect(performance.now() - startedAt).toBeLessThan(1_000);
     } finally {
       // The provider stays silent through both timeout assertions; teardown owns its pending handler.
@@ -43,19 +50,12 @@ describe('RPC batch transport timeouts', () => {
   test('times out a provider that sends headers and then stalls the body', async () => {
     // The timeout used to end once headers arrived, so a stalled body hung
     // the watcher poll (and the frame waiting on it) forever.
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => new Response(new ReadableStream({ start: controller => controller.enqueue(new TextEncoder().encode('[')) }), {
-        headers: { 'content-type': 'application/json' },
-      }),
-    });
+    const server = serveRpc(() => new Response(
+      new ReadableStream({ start: controller => controller.enqueue(new TextEncoder().encode('[')) }),
+      { headers: { 'content-type': 'application/json' } },
+    ));
     try {
-      const failure = await sendRpcBatch(`http://127.0.0.1:${server.port}`, [{
-        id: 1,
-        jsonrpc: '2.0',
-        method: 'eth_chainId',
-        params: [],
-      }], 25).catch((error: unknown) => error);
+      const failure = await sendRpcBatch(server.url.href, [chainId], 25).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(RpcTransportUnavailableError);
       expect((failure as Error).message).toBe('RPC_BATCH_TIMEOUT:25');
     } finally {
@@ -64,29 +64,18 @@ describe('RPC batch transport timeouts', () => {
   }, 2_000);
 
   test('rejects a malformed provider batch item instead of treating it as an empty response', async () => {
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => Response.json([{ id: '1', result: '0x1' }]),
-    });
+    const server = serveRpc(() => Response.json([{ id: '1', result: '0x1' }]));
     try {
-      await expect(sendRpcBatch(`http://127.0.0.1:${server.port}`, [{
-        id: 1,
-        jsonrpc: '2.0',
-        method: 'eth_chainId',
-        params: [],
-      }])).rejects.toThrow('RPC_BATCH_ITEM_ID_INVALID');
+      await expect(sendRpcBatch(server.url.href, [chainId])).rejects.toThrow('RPC_BATCH_ITEM_ID_INVALID');
     } finally {
       await server.stop(true);
     }
   });
 
   test('keeps a successful JSON-RPC result free of a synthetic error', async () => {
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => Response.json([{ jsonrpc: '2.0', id: 1, result: { number: '0x1' } }]),
-    });
+    const server = serveRpc(() => Response.json([{ jsonrpc: '2.0', id: 1, result: { number: '0x1' } }]));
     try {
-      const responses = await sendRpcBatch(`http://127.0.0.1:${server.port}`, [{
+      const responses = await sendRpcBatch(server.url.href, [{
         id: 1,
         jsonrpc: '2.0',
         method: 'eth_getBlockByNumber',
