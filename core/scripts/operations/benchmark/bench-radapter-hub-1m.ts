@@ -6,7 +6,6 @@ import { mkdirSync, readdirSync, rmSync, statSync } from 'fs';
 import { join } from 'path';
 import { Level } from 'level';
 import type { ServerWebSocket } from 'bun';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
@@ -238,8 +237,7 @@ const makeAccount = async (
       deltas: PersistentAccountStateMap.empty('deltas'),
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

@@ -5,7 +5,6 @@ import {
   discardAccountTransition,
   publishAccountTransition,
 } from '../../../account/state/candidate-overlay';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE, quoteAmountAtPrice, SWAP_LOT_SCALE } from '../../../books/swap';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { getPerfMs } from '../../../support/time';
@@ -77,8 +76,7 @@ const makeAccount = (leftEntity: string, rightEntity: string): AccountReplica =>
     locks: PersistentAccountStateMap.empty('locks'),
     pulls: PersistentAccountStateMap.empty('pulls'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     jNonce: 0,

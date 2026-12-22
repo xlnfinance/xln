@@ -7,7 +7,6 @@
 import { createHash } from 'node:crypto';
 import { getKnownTokenIds, getTokenInfo } from '../../../core/account/utils';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { encodeAccountStateValue } from '../../../core/account/commitment/state-root';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
 import { createDefaultDelta } from '../../../core/account/state/delta';
@@ -195,8 +194,7 @@ const account = (remote: string, offers: readonly NormalizedOrderbookOffer[]): A
       ),
       requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
       requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

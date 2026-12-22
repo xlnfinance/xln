@@ -591,8 +591,6 @@ fn claim_wire(tx: &AccountTx) -> Vec<u8> {
         AbiValue::Bytes(claim.j_block_hash.to_vec()),
         AbiValue::Bytes(events_hash.to_vec()),
         AbiValue::Tuple(BodyTuple::from_vec(events)),
-        AbiValue::Nil,
-        AbiValue::Nil,
     ])))
     .expect("claim wire")
 }

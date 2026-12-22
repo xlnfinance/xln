@@ -2,7 +2,6 @@ import type { AccountOutput, AccountTx } from '../../types/account';
 import type { AccountDraftReplica } from '../state/account-state-draft';
 import type { AccountConsensusContext } from '../consensus/context';
 import { getAccountPerspective } from '../state/perspective';
-import type { AccountJClaimSession } from '../j-claims/j-claim-session';
 import type { HtlcEnforcementClock } from '../htlc-deadline';
 import { canProcessAccountTxForDisputeStatus } from '../consensus/dispute/policy';
 import type { ApplyAccountTxResult } from './apply-types';
@@ -42,7 +41,6 @@ type MutationContext = {
   timestamp: UnixMs;
   jHeight: JHeight;
   consensusContext?: AccountConsensusContext;
-  jClaimSession?: AccountJClaimSession;
   htlcEnforcementClock?: HtlcEnforcementClock;
   candidateEffects: AccountOutput[];
   myEntityId: string;
@@ -113,18 +111,16 @@ const applyJEventClaim = (context: MutationContext): ApplyAccountTxResult => {
   if (context.tx.type !== 'j_event_claim') {
     throw new Error('ACCOUNT_TX_ROUTE_MISMATCH:j_event_claim');
   }
-  if (!context.consensusContext || !context.jClaimSession) {
+  if (!context.consensusContext) {
     throw new Error('ACCOUNT_J_CLAIM_EXECUTION_CONTEXT_REQUIRED');
   }
   return handleJEventClaim(
     context.account,
     context.tx,
     context.byLeft,
-    context.timestamp,
     context.myEntityId,
     context.candidateEffects,
     context.consensusContext,
-    context.jClaimSession,
   );
 };
 
@@ -144,7 +140,6 @@ export const applyAccountTxMutation = async (
   rawJHeight: number,
   isValidation: boolean,
   consensusContext: AccountConsensusContext | undefined,
-  jClaimSession: AccountJClaimSession | undefined,
   counterpartyCertifiedBoardHash: string | undefined,
   candidateEffects: AccountOutput[],
   htlcEnforcementClock?: HtlcEnforcementClock,
@@ -160,7 +155,6 @@ export const applyAccountTxMutation = async (
     timestamp,
     jHeight,
     ...(consensusContext ? { consensusContext } : {}),
-    ...(jClaimSession ? { jClaimSession } : {}),
     ...(htlcEnforcementClock ? { htlcEnforcementClock } : {}),
     candidateEffects,
     myEntityId,

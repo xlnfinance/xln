@@ -5,7 +5,6 @@
 
 import type { AccountOutput, AccountReplica, AccountTx } from '../../types/account';
 import type { AccountConsensusContext } from '../consensus/context';
-import type { AccountJClaimSession } from '../j-claims/j-claim-session';
 import type { HtlcEnforcementClock } from '../htlc-deadline';
 import type { AccountDraftReplica } from '../state/account-state-draft';
 import {
@@ -36,7 +35,6 @@ export async function applyAccountTx(
   currentJHeight: number = 0,
   isValidation: boolean = false,
   consensusContext?: AccountConsensusContext,
-  jClaimSession?: AccountJClaimSession,
   counterpartyCertifiedBoardHash?: string,
   htlcEnforcementClock?: HtlcEnforcementClock,
 ): Promise<ApplyAccountTxResult> {
@@ -55,7 +53,6 @@ export async function applyAccountTx(
       currentJHeight,
       isValidation,
       consensusContext,
-      jClaimSession,
       counterpartyCertifiedBoardHash,
       candidateEffects,
       htlcEnforcementClock,
@@ -95,7 +92,6 @@ export async function applyAccountTxToMutableReplica(
   currentJHeight: number = 0,
   isValidation: boolean = false,
   consensusContext?: AccountConsensusContext,
-  jClaimSession?: AccountJClaimSession,
   counterpartyCertifiedBoardHash?: string,
   htlcEnforcementClock?: HtlcEnforcementClock,
 ): Promise<ApplyAccountTxResult> {
@@ -109,7 +105,6 @@ export async function applyAccountTxToMutableReplica(
       currentJHeight,
       isValidation,
       consensusContext,
-      jClaimSession,
       counterpartyCertifiedBoardHash,
       htlcEnforcementClock,
     );

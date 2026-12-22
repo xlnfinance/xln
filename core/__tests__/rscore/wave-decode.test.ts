@@ -8,10 +8,6 @@ import {
 } from '../../account/commitment/state-root';
 import { computeEntityAccountLeafDigest } from '../../entity/consensus/state-root';
 import {
-  createEmptyAccountJClaimAccumulator,
-  EMPTY_ACCOUNT_J_CLAIM_ROOT,
-} from '../../account/j-claims/j-claim-accumulator';
-import {
   decodeWave,
   waveParityDigest,
   waveParityDigestFromWireForTests,
@@ -39,8 +35,7 @@ const emptyHeader = (): RscoreWireValue[] => [
     bytes(32, 0),
     bytes(32, 0),
     bytes(32, 0),
-    [Buffer.from(EMPTY_ACCOUNT_J_CLAIM_ROOT.slice(2), 'hex'), 0],
-    [Buffer.from(EMPTY_ACCOUNT_J_CLAIM_ROOT.slice(2), 'hex'), 0],
+    bytes(32, 0),
   ],
   [[8, []], [], [], []],
   null,
@@ -61,7 +56,7 @@ const emptyPostAccount = (
     accountId,
     leaf,
     emptyHeader(),
-    [descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor],
+    [descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor, descriptor],
     changes,
     changes,
     changes,
@@ -70,7 +65,7 @@ const emptyPostAccount = (
     changes,
     changes,
     changes,
-    [[], []],
+    changes,
     emptyConsensus(),
     changes,
   ];
@@ -102,8 +97,7 @@ const accountStateRoot = (
     }],
     ['jurisdiction', {
       lastFinalizedJHeight: 0,
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaimsRoot: EMPTY_ACCOUNT_STATE_ROOT,
     }],
     ['rebalance', {
       requestedRebalanceRoot: EMPTY_ACCOUNT_STATE_ROOT,

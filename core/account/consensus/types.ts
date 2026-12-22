@@ -1,6 +1,5 @@
 import type { AccountFrame, AccountInput, AccountOutput, AccountTx } from '../../types/account';
 import type { HankoString } from '../../types/hanko';
-import type { AccountJClaimNodeChanges } from '../../types/finance/account-j-claims';
 import type { AccountTxRejection } from '../tx/apply-types';
 import type { AccountInputRejectionCode } from '../input/input-rejection';
 
@@ -82,7 +81,6 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   swapOffersCancelled?: Array<{ offerId: string; accountId: string }>;
   admittedAccountTxCount?: number;
   admissionRejections?: readonly AccountAdmissionRejection[];
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
   response?: AccountInput;
   timedOutHashlocks?: string[];
   committedFrames?: AccountCommittedFrame[];
@@ -96,7 +94,7 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
 export type HandleAccountInputRejected = Readonly<
   Pick<
     HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'accountJClaimNodeChanges' | 'timedOutHashlocks'
+    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks'
   > & {
     ok: false;
     disposition: 'rejected';
@@ -108,7 +106,7 @@ export type HandleAccountInputRejected = Readonly<
 export type HandleAccountInputDispute = Readonly<
   Pick<
     HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'accountJClaimNodeChanges' | 'timedOutHashlocks'
+    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks'
   > & {
     ok: false;
     disposition: 'dispute';

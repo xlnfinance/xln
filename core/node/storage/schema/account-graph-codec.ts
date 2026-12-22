@@ -35,6 +35,7 @@ export const ACCOUNT_TREE_NAMESPACE_TAG = Object.freeze({
   pendingWithdrawals: 10,
   rebalanceShadowPolicy: 11,
   rebalanceShadowSubmitted: 12,
+  pendingJClaims: 13,
 } as const satisfies Record<AccountStateMapNamespace, number>);
 
 type AccountTree = PersistentAccountStateMap<AccountStateMapKey, unknown>;
@@ -69,6 +70,8 @@ export const accountTreeFromReplica = (
       return accountTree(account.state.requestedRebalance, namespace);
     case 'requestedRebalanceFeeState':
       return accountTree(account.state.requestedRebalanceFeeState, namespace);
+    case 'pendingJClaims':
+      return accountTree(account.state.pendingJClaims, namespace);
     case 'rebalanceFeePolicies':
       return account.state.rebalanceFeePolicies === undefined
         ? undefined

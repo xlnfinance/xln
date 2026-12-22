@@ -231,20 +231,8 @@ fn dispute_incoming_frame(
 fn classify_replay(
     account: &AccountConsensus,
     frame: &AccountFrame,
-    applied: &[AccountTx],
     dropped: Option<&DroppedTx>,
 ) -> Result<Option<IncomingOutcome>, String> {
-    // Replay proves every claim against our own accumulators, so a transaction
-    // that differs from the signed one carried another witness.
-    let executed = applied.iter().chain(dropped.map(|row| &row.tx));
-    if executed
-        .zip(&frame.txs)
-        .any(|(executed, signed)| executed != signed)
-    {
-        return Err(
-            "Frame application failed: ACCOUNT_INPUT_FRAME_J_CLAIM_WITNESS_MISMATCH".into(),
-        );
-    }
     let Some(DroppedTx { rejection, .. }) = dropped else {
         return Ok(None);
     };
@@ -907,7 +895,7 @@ pub fn apply_incoming_frame_after_precheck(
             Vec::new(),
         ))
     };
-    match classify_replay(account, &frame, &applied, dropped.first()) {
+    match classify_replay(account, &frame, dropped.first()) {
         Ok(None) => {}
         Ok(Some(refused)) => return Ok(refused),
         Err(reason) => return disputed(frame, frame_hanko, reason),

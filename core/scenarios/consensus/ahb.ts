@@ -676,15 +676,9 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     const [, hubRepSync] = findReplica(env, hub.id);
     console.log(`\n🔍 PRE-ASSERT STATE DUMP:`);
     console.log(`Alice account with Hub:`, aliceRepSync.state.accounts.get(hub.id)?.state.deltas.get(USDC_TOKEN_ID));
-    console.log(`Alice LEFT/RIGHT obs:`, {
-      left: aliceRepSync.state.accounts.get(hub.id)?.state.leftPendingJClaims.count ?? 0n,
-      right: aliceRepSync.state.accounts.get(hub.id)?.state.rightPendingJClaims.count ?? 0n,
-    });
+    console.log(`Alice pending J claims:`, aliceRepSync.state.accounts.get(hub.id)?.state.pendingJClaims.size ?? 0);
     console.log(`Hub account with Alice:`, hubRepSync.state.accounts.get(alice.id)?.state.deltas.get(USDC_TOKEN_ID));
-    console.log(`Hub LEFT/RIGHT obs:`, {
-      left: hubRepSync.state.accounts.get(alice.id)?.state.leftPendingJClaims.count ?? 0n,
-      right: hubRepSync.state.accounts.get(alice.id)?.state.rightPendingJClaims.count ?? 0n,
-    });
+    console.log(`Hub pending J claims:`, hubRepSync.state.accounts.get(alice.id)?.state.pendingJClaims.size ?? 0);
     assertBilateralSync(env, alice.id, hub.id, USDC_TOKEN_ID, 'Frame 9 - Alice R2C Collateral');
 
     tell(env, AHB_ACCOUNTS.collateralRecorded(aliceCollateralAmount, expectedAliceReserve9 + aliceCollateralAmount, aliceReserve9));

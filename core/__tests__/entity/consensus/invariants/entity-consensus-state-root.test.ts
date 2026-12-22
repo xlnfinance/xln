@@ -403,11 +403,8 @@ test('Entity consensus root excludes all transient Account coordination state', 
   expect(computeCanonicalEntityConsensusStateHash(right)).toBe(committedRoot);
   expect(computeCanonicalEntityConsensusStateHashCold(right)).toBe(committedRoot);
 
-  // Intentional one-time canonical root delta for this exact fixture:
-  // before removing transient coordination fields the empty replica root was
-  // 0xe5bc124c…; the new canonical root is pinned below as a migration vector.
-  expect(committedRoot).not.toBe('0xe5bc124c7a6d666a66daad268a12cdb2a44f616c3f2cbc07f4c914ac9b553281');
-  expect(committedRoot).toBe('0xbe056e415458d75f06f9677fbe174ea9dc50a7d5d2eb962dbcb38583ef1b9b60');
+  // The exact root of this fixture: only a deliberate change of committed state may move it.
+  expect(committedRoot).toBe('0xd45897fbdfe86390ed003e907537a8849f55f7731e3c74d42156580315ffd4ad');
 
   const disputed = { ...makeAccountReplica(entityId, counterpartyId), status: 'disputed' as const };
   right.accounts = persistentAccounts([[counterpartyId, disputed]]);

@@ -200,9 +200,6 @@ const replayPreparedFrameForRelay = async (
     candidateEffects: applied.candidateEffects,
     storageChanges: applied.storageChanges,
     proposableAccounts: copyProposableAccounts(applied.proposableAccounts),
-    ...(applied.accountJClaimNodeChanges
-      ? { accountJClaimNodeChanges: applied.accountJClaimNodeChanges }
-      : {}),
   };
 };
 
@@ -479,7 +476,6 @@ const storeCandidate = (
     storageChanges: applied.storageChanges,
     proposableAccounts: copyProposableAccounts(applied.proposableAccounts),
     authority,
-    ...(applied.accountJClaimNodeChanges ? { accountJClaimNodeChanges: applied.accountJClaimNodeChanges } : {}),
   };
   return replica.candidate;
 };

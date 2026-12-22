@@ -24,10 +24,10 @@ pub use checkpoint::{
 pub use checkpoint_wire::{
     AccountCheckpointNamespace, AccountWireEncodeError, EncodedAccountCheckpointNodeAddress,
     EncodedAccountCheckpointNodeMutation, EncodedAccountCheckpointNodes,
-    EncodedAccountCheckpointTreeChanges, EncodedAccountJClaimChanges, EncodedAccountJClaimNodePut,
-    JEventWireError, decode_jurisdiction_event, encode_account_checkpoint_nodes,
-    encode_account_checkpoint_rows, encode_account_envelope, encode_account_tx, encode_bigint,
-    encode_canonical_value, encode_delta, encode_j_claim_node, encode_jurisdiction_event,
+    EncodedAccountCheckpointTreeChanges, JEventWireError, decode_jurisdiction_event,
+    encode_account_checkpoint_nodes, encode_account_checkpoint_rows, encode_account_envelope,
+    encode_account_tx, encode_bigint, encode_canonical_value, encode_delta,
+    encode_jurisdiction_event,
 };
 pub use consensus::{
     AccountAdmissionResult, AccountAdmissionVerdict, AccountInput, AccountInputBoardAuthority,

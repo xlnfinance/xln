@@ -7,7 +7,6 @@ import type {
 import type { HandleAccountInputResult, ProposeAccountFrameResult } from './types';
 import type { HankoString } from '../../types/hanko';
 import type { JReplica } from '../../types/jurisdiction-runtime';
-import type { AccountJClaimNodeStore } from '../../types/finance/account-j-claims';
 
 /**
  * Entity-owned TypeScript worker delegation inside Account consensus.
@@ -79,7 +78,6 @@ export type AccountConsensusContext = Readonly<{
   entityClock?: Readonly<{ timestamp: number; finalizedJHeight: number }>;
   quietLogs: boolean;
   jReplicas: ReadonlyMap<string, JReplica>;
-  jClaimNodeStore: AccountJClaimNodeStore;
   verifyHanko(
     hanko: HankoString,
     hash: string,

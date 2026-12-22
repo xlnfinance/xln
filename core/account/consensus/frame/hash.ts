@@ -81,16 +81,13 @@ const canonicalJEventClaimForFrameHash = (value: unknown): Record<string, unknow
   const data = toRecord(value);
   const events = requireCanonicalJurisdictionEvents(Array.isArray(data['events']) ? data['events'] : []);
 
-  // The signed Account frame binds the exact chain block, full canonical body,
-  // and both independently verified Patricia witnesses. None are local hints.
+  // The signed Account frame binds the exact chain block and the full canonical body.
   return {
     version: 'xln:account-j-event-claim-frame:v1',
     jHeight: requireNonNegativeSafeInteger(data['jHeight'], 'J_EVENT_CLAIM_HEIGHT'),
     jBlockHash: String(data['jBlockHash'] ?? '').toLowerCase(),
     eventsHash: canonicalJurisdictionEventsHash(events),
     events,
-    leftProof: data['leftProof'],
-    rightProof: data['rightProof'],
   };
 };
 

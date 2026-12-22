@@ -396,7 +396,6 @@ const executeTypescript = async (): Promise<WireValue[]> => {
       false,
       undefined,
       undefined,
-      undefined,
       entry.context
         ? {
             timestamp: entry.context.enforcementTimestamp,

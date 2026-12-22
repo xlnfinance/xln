@@ -5,7 +5,6 @@ import type { ClauseEvaluator } from "../../typechain-types/index.js";
 import { buildAccountProofBody } from "../../../core/protocol/dispute/proof-builder.ts";
 import { deriveDisputeTokenFinalization } from "../../../core/protocol/dispute/finalization.ts";
 import { lendingExitAmount, settleLendingPayment } from "../../../core/protocol/dispute/lending-covenant.ts";
-import { createEmptyAccountJClaimAccumulator } from "../../../core/account/j-claims/j-claim-accumulator";
 import { isHtlcDeadlineExpired } from "../../../core/account/htlc-deadline.ts";
 import { isHtlcSecretEnforcementWindowClosed } from "../../../core/account/consensus/dispute/deadline-policy.ts";
 import { handleHtlcResolve } from "../../../core/account/tx/handlers/htlc/resolve.ts";
@@ -67,8 +66,7 @@ function makeProofAccountReplica(swaps: Array<[string, SwapOffer]>): AccountRepl
       swapOffers: new Map(swaps),
       requestedRebalance: new Map(),
       requestedRebalanceFeeState: new Map(),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: new Map(),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

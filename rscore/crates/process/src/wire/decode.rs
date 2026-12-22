@@ -5,8 +5,8 @@ use xln_rscore_batch::{AccountId, AccountSeed};
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, AccountFrame, AccountIdentity, AccountReplica,
     AccountState, AccountStateSeed, BilateralRebalanceFeePolicy, CarriedSections,
-    DepositoryAddress, RebalanceFeePolicySnapshot, SwapMarketPolicy, SwapOffer, SwapToken, TokenId,
-    WatchSeed,
+    DepositoryAddress, PendingJClaim, RebalanceFeePolicySnapshot, SwapMarketPolicy, SwapOffer,
+    SwapToken, TokenId, WatchSeed,
 };
 use xln_rscore_runtime::restore::account_abi;
 
@@ -525,6 +525,7 @@ pub(crate) fn decode_seed_account(value: &AbiValue) -> Result<AccountSeed, Proce
         })
         .collect::<Result<_, ProcessError>>()?;
     state.restore_lending_claims(claims)?;
+    state.restore_pending_j_claims(decode_pending_j_claims(&fields[11])?)?;
     let mut replica = AccountReplica::new(owner, state)?;
     if let Some(envelope) = crate::canonical::envelope(&fields[12])? {
         replica.set_envelope(envelope);
@@ -548,7 +549,7 @@ pub(crate) fn decode_seed_account(value: &AbiValue) -> Result<AccountSeed, Proce
 /// Sections the engine still carries without interpreting. Pulls are decoded
 /// separately from slot zero because native Account handlers own their body.
 pub(crate) fn decode_carried_sections(value: &AbiValue) -> Result<CarriedSections, ProcessError> {
-    let fields = exact(tuple(value)?, 9, "carriedSections")?;
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
     Ok(CarriedSections {
         pulls_root: [0; 32],
         subcontracts_root: fixed_bytes(&fields[2], "subcontractsRoot")?,
@@ -557,19 +558,25 @@ pub(crate) fn decode_carried_sections(value: &AbiValue) -> Result<CarriedSection
             &fields[4],
             "requestedRebalanceFeeStateRoot",
         )?,
-        left_pending_j_claims: account_abi::claim_accumulator(&fields[6])?,
-        right_pending_j_claims: account_abi::claim_accumulator(&fields[7])?,
     })
+}
+
+fn decode_pending_j_claims(value: &AbiValue) -> Result<Vec<(u64, PendingJClaim)>, ProcessError> {
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
+    Ok(tuple(&fields[6])?
+        .iter()
+        .map(account_abi::pending_j_claim_entry)
+        .collect::<Result<_, _>>()?)
 }
 
 fn decode_settlement_workspace(
     value: &AbiValue,
 ) -> Result<Option<xln_rscore_engine::CanonicalValue>, ProcessError> {
-    let fields = exact(tuple(value)?, 9, "carriedSections")?;
-    if matches!(&fields[8], AbiValue::Nil) {
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
+    if matches!(&fields[7], AbiValue::Nil) {
         return Ok(None);
     }
-    let workspace = crate::canonical::canonical_value(&fields[8])?;
+    let workspace = crate::canonical::canonical_value(&fields[7])?;
     if !matches!(workspace, xln_rscore_engine::CanonicalValue::Object(_)) {
         return Err(ProcessError::Expected("settlementWorkspace"));
     }
@@ -579,7 +586,7 @@ fn decode_settlement_workspace(
 pub(crate) fn decode_pulls(
     value: &AbiValue,
 ) -> Result<Vec<(String, xln_rscore_engine::CanonicalValue)>, ProcessError> {
-    let fields = exact(tuple(value)?, 9, "carriedSections")?;
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
     tuple(&fields[0])?
         .iter()
         .map(|entry| {
@@ -609,7 +616,7 @@ pub(crate) fn decode_pulls(
 /// Slot 1 of the carried tuple is no longer a carried root either: the engine
 /// owns the resting same-jurisdiction offers and recomputes their root.
 pub(crate) fn decode_swap_offers(value: &AbiValue) -> Result<Vec<SwapOffer>, ProcessError> {
-    let fields = exact(tuple(value)?, 9, "carriedSections")?;
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
     tuple(&fields[1])?
         .iter()
         .map(decode_seed_swap_offer)
@@ -648,7 +655,7 @@ fn seed_policy(value: &AbiValue) -> Result<Option<RebalanceFeePolicySnapshot>, P
 pub(crate) fn decode_rebalance_policies(
     value: &AbiValue,
 ) -> Result<Vec<(TokenId, BilateralRebalanceFeePolicy)>, ProcessError> {
-    let fields = exact(tuple(value)?, 9, "carriedSections")?;
+    let fields = exact(tuple(value)?, 8, "carriedSections")?;
     tuple(&fields[5])?
         .iter()
         .map(|row| {

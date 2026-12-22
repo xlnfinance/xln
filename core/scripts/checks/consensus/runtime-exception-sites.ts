@@ -14,7 +14,7 @@ type Review = readonly [
 const preparedTests = 'jurisdiction/submission/recovery/j-submit-prepared-reconciliation';
 const importTests = 'orchestrator/recovery/runtime-import-external-side-effects';
 const reviews: readonly Review[] = [
-  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '179/b4937734e3adc302'],
+  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '177/2ea2251ac5e1dd78'],
   ['{frame/assertions,frame/lifecycle/start,observability/runtime-trace,observability/parity-evidence}.ts',
     'debug-assert', 'runtime/observability/parity-evidence', '10/19135c34181c397e'],
   ['frame/intake/discard.ts', 'debug-assert', 'runtime/commit/runtime-frame-atomicity', '1/09c76694103500b6'],
@@ -117,8 +117,8 @@ const reviews: readonly Review[] = [
   ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '16/41eef16becc1628f',
     site => !site.expression.includes('CLAUSE_COMPILER_VERSION_MISMATCH')],
   ['{admit/entity-input-envelope-auth,admit/entity-input-replica,admit/entity-input-staging}.ts',
-    'fatal', 'runtime/commit/runtime-frame-atomicity', '4/d04e92fd0f40215a', site => [
-      'assertOwnedSource', 'routeEntityOutputs', 'publishStagedEntityNodeChanges', 'didCommitEntityFrame',
+    'fatal', 'runtime/commit/runtime-frame-atomicity', '3/f38148875b84805e', site => [
+      'assertOwnedSource', 'routeEntityOutputs', 'didCommitEntityFrame',
     ].includes(site.owner)],
   ['{admit/entity-input-admission,admit/entity-input-staging,frame/intake/admission}.ts',
     'drop/fatal', 'runtime/commit/runtime-frame-atomicity', '3/10b494f984080a70',

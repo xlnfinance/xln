@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import { computeAccountStateRoot, EMPTY_ACCOUNT_STATE_ROOT } from '../../account/commitment/state-root';
 import { computeFrameHash } from '../../account/consensus/frame/hash';
-import { createEmptyAccountJClaimAccumulator } from '../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { attachHankoWitnessesToState } from '../../entity/consensus/input/hanko-witness';
 import { computeEntityAccountValueHash } from '../../entity/consensus/state-root';
@@ -149,7 +148,6 @@ const empty = <K extends number | string, V>(
 ): PersistentAccountStateMap<K, V> => PersistentAccountStateMap.empty<K, V>(namespace);
 
 const emptyState = (): AccountState => {
-  const accumulator = createEmptyAccountJClaimAccumulator();
   return {
     leftEntity: OWNER,
     rightEntity: PEER,
@@ -161,8 +159,7 @@ const emptyState = (): AccountState => {
     pulls: empty('pulls'),
     subcontracts: empty('subcontracts'),
     lendingIntents: empty('lendingIntents'),
-    leftPendingJClaims: accumulator,
-    rightPendingJClaims: accumulator,
+    pendingJClaims: empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 60, rightResponseSeconds: 120 },
     jNonce: 0,
@@ -319,8 +316,7 @@ const restoreWire = (
         bytes(root('subcontracts', state.subcontracts)),
         bytes(root('requestedRebalance', state.requestedRebalance)),
         bytes(root('requestedRebalanceFeeState', state.requestedRebalanceFeeState)),
-        [bytes(state.leftPendingJClaims.root), state.leftPendingJClaims.count],
-        [bytes(state.rightPendingJClaims.root), state.rightPendingJClaims.count],
+        bytes(root('pendingJClaims', state.pendingJClaims)),
       ],
       accountEnvelopeWire(account),
       null,
@@ -363,6 +359,7 @@ const checkpointRow = (wire: RscoreWireValue[]): RscoreAccountCheckpointRow => {
       pulls: descriptor,
       requestedRebalance: descriptor,
       requestedRebalanceFeeState: descriptor,
+      pendingJClaims: descriptor,
     },
     nodeChanges: {
       deltas: changes,
@@ -373,8 +370,8 @@ const checkpointRow = (wire: RscoreWireValue[]): RscoreAccountCheckpointRow => {
       pulls: changes,
       requestedRebalance: changes,
       requestedRebalanceFeeState: changes,
+      pendingJClaims: changes,
     },
-    jClaimNodeChanges: { puts: [], dels: [] },
     consensus: wire[12] as readonly RscoreWireValue[],
     decoded,
     wire: [],

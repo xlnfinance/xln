@@ -1,6 +1,5 @@
 import { catalogUsdReferenceTokens } from './j-replica';
 import { deriveAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
-import { createEmptyAccountJClaimAccumulator } from '../../account/j-claims/j-claim-accumulator';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
 import {
   deriveEntityEncryptionPublicKey,
@@ -132,8 +131,7 @@ export const makeAccount = (
       deltas: PersistentAccountStateMap.fromEntries('deltas', [[1, delta]]),
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

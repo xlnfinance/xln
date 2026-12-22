@@ -143,13 +143,15 @@ pub fn encode_resident_entity_round(
 // without manufacturing an Entity round.
 // 41: both certified authorities carry the second retired board and its own expiry.
 // Entity snapshots include outstanding self-continuation counts.
-pub const PROCESS_ABI_VERSION: u64 = 41;
+// 42: a J claim carries no witness and waits in one Account tree by J height, which
+// replaces the Patricia nodes and accumulators of versions 25, 26, 29 and 30.
+pub const PROCESS_ABI_VERSION: u64 = 42;
 pub const PROCESS_PROFILE: &str = "payment-v1";
 pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
     xln_rscore_abi::ProtocolBinding {
         protocol_version: 2,
         storage_schema_version: 1,
-        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=41:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=42:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
         // wire=36: Entity snapshots carry the exact bounded command nonce
         // fence, so process restart preserves retry/equivocation semantics.
         // wire=35: Account input rows carry full peer/local board authority;
@@ -222,9 +224,9 @@ pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
         // reject a binary built for the older shapes at Hello, so it moves
         // with every request/reply shape change.
         protocol_fingerprint: [
-            0x0e, 0x03, 0x83, 0x1c, 0xfa, 0x8f, 0x87, 0x45, 0x6f, 0xa6, 0x7d, 0x31, 0x95, 0x08,
-            0x90, 0x87, 0x52, 0x18, 0x15, 0x56, 0xf1, 0x8f, 0xe0, 0x4a, 0xef, 0xdc, 0x2a, 0xc4,
-            0x03, 0x2f, 0x38, 0x1f,
+            0xc7, 0x74, 0x44, 0x4a, 0x03, 0xdf, 0x37, 0x74, 0x01, 0x12, 0xd0, 0xf2, 0xd3, 0x62,
+            0xf4, 0x9f, 0x9e, 0x12, 0xcb, 0x56, 0x2e, 0xe0, 0x33, 0xdb, 0xdb, 0x67, 0x5f, 0x97,
+            0xb0, 0x7a, 0xb3, 0x4c,
         ],
     };
 

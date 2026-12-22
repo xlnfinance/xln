@@ -18,7 +18,6 @@ import type {
 import type { JAdapterFailure } from '../types/jurisdiction-runtime';
 import type { RuntimeFailureSignal } from '../protocol/errors/failure-taxonomy';
 import type { CertifiedBoardRegistryState } from '../types/entity-board-registry';
-import type { AccountJClaimNodeChanges } from '../types/finance/account-j-claims';
 import type { EntityRegistryActionState, EntityRegistryActionSubmitState } from '../types/entity-registry-actions';
 import type { JBatchState } from '../jurisdiction/machine/batch';
 import type { JInput } from '../jurisdiction/machine/input';
@@ -576,7 +575,6 @@ export interface EntityCandidate {
   proposableAccounts?: readonly string[];
   /** Authority already computed by the proposer; lets the certified link skip a recompute. */
   authority?: EntityFrameAuthority;
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
 }
 
 

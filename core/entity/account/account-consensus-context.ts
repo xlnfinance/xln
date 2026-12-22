@@ -6,8 +6,6 @@ import {
 import { getEntityConfigBoardHash, verifyHankoForHash } from '../../hanko/signing';
 import { resolveSigningCertifiedBoardHash } from '../../jurisdiction/machine/board-registry';
 import type { EntityRuntimeContext } from '../runtime-context';
-import { getAccountJClaimNodeStore } from './account-j-claim-node-store';
-import type { AccountJClaimNodeStore } from '../../types/finance/account-j-claims';
 
 const resolveSettlementBoardAuthority = async (
   env: EntityRuntimeContext,
@@ -54,7 +52,6 @@ const resolveSettlementBoardAuthority = async (
 
 export const createAccountConsensusContext = (
   env: EntityRuntimeContext,
-  jClaimNodeStore: AccountJClaimNodeStore = getAccountJClaimNodeStore(env),
   observerState?: import('../types').EntityState,
 ): AccountConsensusContext => ({
   runtimeTimestamp: env.state.timestamp,
@@ -71,7 +68,6 @@ export const createAccountConsensusContext = (
       }),
   quietLogs: env.quietRuntimeLogs === true,
   jReplicas: env.state.jReplicas,
-  jClaimNodeStore,
   verifyHanko: (hanko, hash, expectedEntityId, authority) =>
     verifyHankoForHash(hanko, hash, expectedEntityId, observerState ? env : undefined, {
       ...authority,

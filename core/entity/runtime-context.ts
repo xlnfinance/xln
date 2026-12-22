@@ -1,4 +1,3 @@
-import type { AccountJClaimNodeStore } from '../types/finance/account-j-claims';
 import type { CertifiedBoardNodeStore } from '../types/entity-board-registry';
 import type { JReplica } from '../types/jurisdiction-runtime';
 import type { LogCategory } from '../types/logging';
@@ -141,9 +140,6 @@ export interface EntityRuntimeContext {
     replayEntityContexts?: Map<string, EntityInfraContext>;
     /** Failed attempts of this Runtime frame. `journaled` is what replay still has to repeat, empty while live. */
     failedEntityProposals?: { journaled: FailedEntityProposal[]; recorded: FailedEntityProposal[] };
-    accountJClaimNodes?: AccountJClaimNodeStore;
-    pendingAccountJClaimNodes?: AccountJClaimNodeStore;
-    pendingAccountJClaimNodeDeletes?: Set<string>;
     certifiedBoardNodes?: CertifiedBoardNodeStore;
     pendingCertifiedBoardNodes?: CertifiedBoardNodeStore;
   } | undefined;

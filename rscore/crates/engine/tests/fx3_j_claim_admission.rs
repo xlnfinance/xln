@@ -144,8 +144,6 @@ fn raw_claim(height: u64, block: u8, nonce: u64) -> AccountTx {
         j_height: height,
         j_block_hash: [block; 32],
         events: vec![settled_event(height, nonce)],
-        left_proof: None,
-        right_proof: None,
     })
 }
 
@@ -218,7 +216,7 @@ fn propose(
 
 fn committed_right_claim_state() -> Party {
     // Left has already committed the peer's claim at height 5 (block 0x77):
-    // its right accumulator holds the member, like any receiver of that frame.
+    // its state holds the claim, like any receiver of that frame.
     let (mut left, mut right) = parties();
     let market = std::sync::Arc::new(xln_rscore_engine::SwapMarketPolicy::default());
     let summary = right
@@ -234,7 +232,7 @@ fn committed_right_claim_state() -> Party {
     left
 }
 
-/// (a) A claim conflicting with committed accumulator evidence is typed
+/// (a) A claim conflicting with committed evidence is typed
 /// rejected at admission itself; the account continues.
 #[test]
 fn a_committed_conflict_is_typed_rejected_at_admission() {
@@ -506,9 +504,7 @@ fn late_local_claims_at_or_below_bilateral_finality_are_duplicate_skips() {
 
     for account in [&left.account, &right.account] {
         assert_eq!(account.replica().state().last_finalized_j_height(), 5);
-        let carried = account.replica().state().carried();
-        assert_eq!(carried.left_pending_j_claims.count, 0);
-        assert_eq!(carried.right_pending_j_claims.count, 0);
+        assert_eq!(account.replica().state().pending_j_claim_count(), 0);
     }
     let summary = left
         .account

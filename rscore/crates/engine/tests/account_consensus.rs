@@ -832,8 +832,6 @@ fn deferred_j_claim(left: &EntityId, right: &EntityId) -> AccountTx {
             ondelta: BigInt::from(0),
             nonce: 0,
         })],
-        left_proof: None,
-        right_proof: None,
     })
 }
 

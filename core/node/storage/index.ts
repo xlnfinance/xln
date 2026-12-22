@@ -38,7 +38,6 @@ import {
   keyFrame,
   keyLiveReplicaMetaPrefix,
   keyCertifiedBoardNodePrefix,
-  keyAccountJClaimNodePrefix,
 } from './keys';
 import {
   areStorageCheckpointReplicasQuiescent,
@@ -54,17 +53,10 @@ import type { RuntimeReplica, RoutedEntityInput, RuntimeInput } from '../../runt
 import type { EntityContextPayloadHash } from '../../protocol/hashes';
 import { readRuntimeFrameEvents } from '../../runtime/observability/env-events';
 import { getCertifiedBoardNodeStore, hashCertifiedBoardNode } from '../../jurisdiction/machine/board-registry';
-import { hashAccountJClaimNode } from '../../account/j-claims/j-claim-accumulator';
-import {
-  finalizePersistedAccountJClaimNodes,
-  getAccountJClaimNodeStore,
-  getSafePendingAccountJClaimDeletes,
-} from '../../entity/account/account-j-claim-node-store';
 import { buildStorageRuntimeMachineSnapshot, buildReplayVerifiableRuntimePostStateView } from './wal/snapshot';
 import { verifyStorageSnapshotIntegrity } from './read/verify';
 import { verifyLiveStorageIntegrity } from './read/integrity/live';
 import {
-  validatePersistedAccountJClaimPathNode,
   validatePersistedCertifiedBoardPathNode,
 } from './schema/authoritative-schema';
 import { assertTypeScriptStorageNamespaces } from './read/integrity/native-authority';
@@ -178,12 +170,6 @@ const AUXILIARY_PATH_FAMILIES = [
     validate: validatePersistedCertifiedBoardPathNode,
     hashNode: hashCertifiedBoardNode as (node: never) => string,
     code: 'CERTIFIED_BOARD_PATH_NODE',
-  },
-  {
-    prefix: keyAccountJClaimNodePrefix(),
-    validate: validatePersistedAccountJClaimPathNode,
-    hashNode: hashAccountJClaimNode as (node: never) => string,
-    code: 'ACCOUNT_J_CLAIM_PATH_NODE',
   },
 ] as const satisfies readonly AuxiliaryPathFamily[];
 
@@ -866,26 +852,12 @@ const collectAuxiliaryTreeOwners = (replicas: StorageReplicaLookup): AuxiliaryTr
       ...(state.certifiedBoardState?.boardRegistryRoot
         ? { certifiedBoardRoot: state.certifiedBoardState.boardRegistryRoot }
         : {}),
-      accounts: [...state.accounts]
-        .map(([counterpartyId, account]) => ({
-          counterpartyId: counterpartyId.toLowerCase(),
-          leftPendingJClaims: account.state.leftPendingJClaims,
-          rightPendingJClaims: account.state.rightPendingJClaims,
-        }))
-        .sort((left, right) => left.counterpartyId.localeCompare(right.counterpartyId)),
     }));
 
 const fingerprintAuxiliaryTreeOwners = (owners: readonly AuxiliaryTreeOwner[]): string =>
   [...owners]
     .sort((left, right) => left.entityId.localeCompare(right.entityId))
-    .map(owner => {
-      const accounts = owner.accounts
-        .map(account =>
-          `${account.counterpartyId}:${account.leftPendingJClaims.version}:${account.leftPendingJClaims.root}:${account.leftPendingJClaims.count}:${account.rightPendingJClaims.version}:${account.rightPendingJClaims.root}:${account.rightPendingJClaims.count}`,
-        )
-        .join(',');
-      return `${owner.entityId}=${owner.certifiedBoardRoot ?? ''}[${accounts}]`;
-    })
+    .map(owner => `${owner.entityId}=${owner.certifiedBoardRoot ?? ''}`)
     .join(';');
 
 const preparePathKeyedAuxiliaryPlan = async (
@@ -901,42 +873,31 @@ const preparePathKeyedAuxiliaryPlan = async (
     return {
       puts: [] as ReadonlyArray<Readonly<{ key: Buffer; value: Buffer }>>,
       dels: [] as readonly Buffer[],
-      safeAccountJClaimDeletes: [] as readonly string[],
       auxiliaryRootsFingerprint: undefined as string | undefined,
     };
   }
-  const safeAccountJClaimDeletes = getSafePendingAccountJClaimDeletes(env);
   const owners = collectAuxiliaryTreeOwners(replicas);
   const auxiliaryRootsFingerprint = fingerprintAuxiliaryTreeOwners(owners);
   const cachedAuxiliary = env.infrastructure?.storageAuxiliaryRootsState;
   const pendingBoard = env.infrastructure?.pendingCertifiedBoardNodes;
-  const pendingJClaims = env.infrastructure?.pendingAccountJClaimNodes;
-  const hasPendingNodes =
-    (pendingBoard instanceof Map ? pendingBoard.size > 0 : pendingBoard !== undefined) ||
-    (pendingJClaims instanceof Map ? pendingJClaims.size > 0 : pendingJClaims !== undefined);
+  const hasPendingNodes = pendingBoard instanceof Map ? pendingBoard.size > 0 : pendingBoard !== undefined;
   if (
     env.infrastructure?.storageWalRecovered === true &&
     !hasPendingNodes &&
-    safeAccountJClaimDeletes.length === 0 &&
     cachedAuxiliary?.walDb === walDb &&
     cachedAuxiliary.fingerprint === auxiliaryRootsFingerprint
   ) {
     return {
       puts: [] as ReadonlyArray<Readonly<{ key: Buffer; value: Buffer }>>,
       dels: [] as readonly Buffer[],
-      safeAccountJClaimDeletes,
       auxiliaryRootsFingerprint,
     };
   }
   const projected = preparePathKeyedAuxiliaryRows({
     owners,
     certifiedBoardStore: getCertifiedBoardNodeStore(env),
-    accountJClaimStore: getAccountJClaimNodeStore(env),
   });
-  const puts = [
-    ...projected.certifiedBoardNodes,
-    ...projected.accountJClaimNodes,
-  ];
+  const puts = projected;
   const desired = new Set(puts.map(row => row.key.toString('hex')));
   const dels: Buffer[] = [];
   for (const family of AUXILIARY_PATH_FAMILIES) {
@@ -944,7 +905,7 @@ const preparePathKeyedAuxiliaryPlan = async (
       if (!desired.has(key.toString('hex'))) dels.push(key);
     }
   }
-  return { puts, dels, safeAccountJClaimDeletes, auxiliaryRootsFingerprint };
+  return { puts, dels, auxiliaryRootsFingerprint };
 };
 
 const logReplicaMetaDebug = (
@@ -1423,7 +1384,6 @@ const buildStorageCommitBatches = async (
     walBatch,
     currentBatch,
     nextHead,
-    safeAccountJClaimDeletes: pendingNodes.safeAccountJClaimDeletes,
   };
 };
 
@@ -1517,10 +1477,6 @@ const commitStorageFrame = async (
   state.currentStorageOverlayMarks = new Map();
   if (prepared.shouldMaterialize) {
     state.pendingCertifiedBoardNodes = new Map();
-    finalizePersistedAccountJClaimNodes(
-      options.env,
-      batches.safeAccountJClaimDeletes,
-    );
   }
   if (prepared.checkpointedLineagePlan) {
     state.storageReplicaMetaKeys = new Set(commitments.liveReplicaMetaKeys);

@@ -41,7 +41,6 @@ const resolveWithClock = (account: AccountReplica, enforcementTimestamp: number)
     false,
     undefined,
     undefined,
-    undefined,
     { timestamp: enforcementTimestamp, jHeight: 0 },
   );
 

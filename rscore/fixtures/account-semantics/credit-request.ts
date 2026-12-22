@@ -1,7 +1,6 @@
 import { applyAccountTxToMutableReplica } from '../../../core/account/tx/apply';
 import { computeAccountStateRootCold } from '../../../core/account/commitment/state-root';
 import { computeFrameHash } from '../../../core/account/consensus/frame/hash';
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import type { AccountReplica, AccountTx } from '../../../core/types/account';
@@ -38,8 +37,7 @@ const makeAccount = (): AccountReplica => ({
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
     pulls: PersistentAccountStateMap.empty('pulls'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     jNonce: 0,
   },

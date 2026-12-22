@@ -1304,8 +1304,6 @@ fn authenticated_j_projection_joins_the_single_outbound_account_visit() {
         j_height: 43,
         j_block_hash: [0x43; 32],
         events: vec![event],
-        left_proof: None,
-        right_proof: None,
     });
     let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
     state.known_accounts.insert(peer.to_string());

@@ -46,7 +46,7 @@ const fieldKeys = (entityId: string, counterpartyId: string) => ({
 const TREE_FIELDS = new Set<StorageAccountField>([
   'state.deltas', 'state.locks', 'state.swapOffers', 'state.pulls',
   'state.subcontracts', 'state.lendingIntents', 'state.requestedRebalance',
-  'state.requestedRebalanceFeeState', 'state.rebalanceFeePolicies',
+  'state.requestedRebalanceFeeState', 'state.rebalanceFeePolicies', 'state.pendingJClaims',
   'pendingWithdrawals',
 ]);
 

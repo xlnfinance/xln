@@ -8,8 +8,7 @@ use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::checkpoint_node_key::{
-    JClaimAccumulatorRef, JClaimPhysicalRow, RadixPhysicalRow, j_claim_accumulators,
-    restore_j_claim_rows, restore_radix_leaf_rows, unpack_radix16_path,
+    RadixPhysicalRow, height_from_key, restore_radix_leaf_rows, unpack_radix16_path,
 };
 use crate::json_read::{InvalidJson, exact_fields, object};
 use crate::{StorageMessagePackError, StoredRscoreCheckpoint, decode_storage_payload};
@@ -168,6 +167,14 @@ fn tree_value(
                 row[3].clone(),
             ]))
         }
+        7 => {
+            let height = height_from_key(&encoded_key)
+                .ok_or_else(|| invalid(format!("J_CLAIM_KEY:{path}")))?;
+            Ok(Value::Array(vec![
+                Value::Number(Number::from(height)),
+                row[3].clone(),
+            ]))
+        }
         _ => Ok(row[3].clone()),
     }
 }
@@ -175,11 +182,9 @@ fn tree_value(
 fn account_nodes(
     rows: &[(&Vec<u8>, &Vec<u8>)],
     namespace: u8,
-    j_claim_roots: Option<&[JClaimAccumulatorRef; 2]>,
 ) -> Result<Vec<Value>, PathCheckpointRestoreError> {
     let mut values = Vec::new();
     let mut leaf_keys = BTreeSet::new();
-    let mut j_claim_rows = Vec::new();
     let mut radix_rows = Vec::new();
     for &(key, bytes) in rows {
         if key.len() < 68 || key[65] != namespace {
@@ -192,44 +197,26 @@ fn account_nodes(
         }
         let decoded = decode_storage_payload(bytes)?;
         reject_uncollapsed_bounded(&decoded, "accountNode")?;
-        if namespace == 7 {
-            let side = *payload.first().ok_or_else(|| invalid("J_CLAIM_SIDE"))?;
-            let logical_path = payload
-                .get(1..)
-                .filter(|path| !path.is_empty())
-                .ok_or_else(|| invalid("J_CLAIM_PATH"))?;
-            j_claim_rows.push(JClaimPhysicalRow {
-                kind,
-                side,
-                path: logical_path.to_vec(),
-                value: decoded,
-            });
-        } else if (1..=6).contains(&namespace) || matches!(namespace, 8..=10) {
-            let logical_path = if kind == 0 {
-                unpack_radix16_path(payload).map_err(invalid)?
-            } else {
-                payload.to_vec()
-            };
-            if kind == 1 && !leaf_keys.insert(logical_path.clone()) {
-                return Err(invalid("ACCOUNT_NODE_DUPLICATE"));
-            }
-            radix_rows.push(RadixPhysicalRow {
-                kind,
-                path: logical_path,
-                value: decoded,
-            });
-        } else {
+        if !(1..=10).contains(&namespace) {
             return Err(invalid(format!("ACCOUNT_NAMESPACE:{namespace}")));
         }
-    }
-    if namespace == 7 {
-        let roots = j_claim_roots.ok_or_else(|| invalid("J_CLAIM_ROOTS_MISSING"))?;
-        values = restore_j_claim_rows(j_claim_rows, roots).map_err(invalid)?;
-    } else {
-        for decoded in restore_radix_leaf_rows(radix_rows).map_err(invalid)? {
-            let row = array(&decoded, 4, "accountLeaf")?;
-            values.push(tree_value(namespace, row, "accountLeaf")?);
+        let logical_path = if kind == 0 {
+            unpack_radix16_path(payload).map_err(invalid)?
+        } else {
+            payload.to_vec()
+        };
+        if kind == 1 && !leaf_keys.insert(logical_path.clone()) {
+            return Err(invalid("ACCOUNT_NODE_DUPLICATE"));
         }
+        radix_rows.push(RadixPhysicalRow {
+            kind,
+            path: logical_path,
+            value: decoded,
+        });
+    }
+    for decoded in restore_radix_leaf_rows(radix_rows).map_err(invalid)? {
+        let row = array(&decoded, 4, "accountLeaf")?;
+        values.push(tree_value(namespace, row, "accountLeaf")?);
     }
     Ok(values)
 }
@@ -404,7 +391,6 @@ pub fn restore_path_checkpoint(
         if leaf.len() != 32 {
             return Err(invalid("ACCOUNT_LEAF"));
         }
-        let j_claim_roots = j_claim_accumulators(&account_meta[1]).map_err(invalid)?;
         let mut row = Vec::with_capacity(14);
         row.push(tagged_bytes(&account));
         row.extend([account_meta[0].clone(), account_meta[1].clone()]);
@@ -412,15 +398,11 @@ pub fn restore_path_checkpoint(
             let node_rows = nodes_by_account
                 .remove(&(account, namespace))
                 .unwrap_or_default();
-            row.push(Value::Array(account_nodes(
-                &node_rows,
-                namespace,
-                (namespace == 7).then_some(&j_claim_roots),
-            )?));
+            row.push(Value::Array(account_nodes(&node_rows, namespace)?));
         }
         row.push(account_meta[2].clone());
         let subcontract_rows = nodes_by_account.remove(&(account, 10)).unwrap_or_default();
-        row.push(Value::Array(account_nodes(&subcontract_rows, 10, None)?));
+        row.push(Value::Array(account_nodes(&subcontract_rows, 10)?));
         accounts.push(Value::Array(row));
     }
     if accounts.len() != meta.account_count {

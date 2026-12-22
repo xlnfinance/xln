@@ -8,18 +8,16 @@ use thiserror::Error;
 use xln_rscore_abi::AbiValue;
 use xln_rscore_batch::{
     AccountsCheckpoint, EncodedAccountCheckpointNodeAddress, EncodedAccountCheckpointTreeChanges,
-    EncodedAccountJClaimChanges, encode_account_checkpoint_nodes, encode_account_checkpoint_rows,
+    encode_account_checkpoint_nodes, encode_account_checkpoint_rows,
 };
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
-use crate::checkpoint_node_key::{JClaimPhysicalRow, j_claim_accumulators, project_j_claim_rows};
 use crate::storage::native::{PathNodeChange, PathNodeKey};
 
 const MAX_SAFE_INTEGER: i128 = 9_007_199_254_740_991;
 const ACCOUNT_META_TAG: u8 = 0x17;
 const ACCOUNT_ROW_TAG: u8 = 0x18;
 const ACCOUNT_NODE_TAG: u8 = 0x19;
-const J_CLAIM_NAMESPACE: u8 = 7;
 
 pub(crate) struct PreparedAccountCheckpoint {
     pub(crate) changes: Vec<PathNodeChange>,
@@ -78,14 +76,6 @@ pub(crate) fn prepare_account_checkpoint(
         for tree in &nodes.trees {
             apply_radix_changes(&mut changes, owner, account_id, tree)?;
         }
-        apply_j_claim_changes(
-            &mut changes,
-            owner,
-            account_id,
-            prior,
-            &fields[2],
-            &nodes.j_claims,
-        )?;
     }
     Ok(PreparedAccountCheckpoint {
         changes: changes
@@ -135,60 +125,6 @@ fn node_address(
         ),
         EncodedAccountCheckpointNodeAddress::Leaf { key, .. } => (1, key.clone()),
     })
-}
-
-fn apply_j_claim_changes(
-    changes: &mut BTreeMap<Vec<u8>, Option<Vec<u8>>>,
-    owner: [u8; 32],
-    account_id: [u8; 32],
-    prior: &BTreeMap<Vec<u8>, Vec<u8>>,
-    header: &AbiValue,
-    delta: &EncodedAccountJClaimChanges,
-) -> Result<(), AccountCheckpointProjectionError> {
-    let prefix = account_node_prefix(owner, account_id, J_CLAIM_NAMESPACE);
-    let mut entries = BTreeMap::<[u8; 32], Value>::new();
-    let mut prior_keys = Vec::new();
-    for (key, bytes) in prefix_range(prior, &prefix) {
-        let value = crate::decode_storage_payload(bytes)?;
-        let fields = json_array(&value, 2, "storedJClaim")?;
-        let hash = json_bytes::<32>(&fields[0], "storedJClaim.hash")?;
-        match entries.insert(hash, value) {
-            Some(previous) if previous != entries[&hash] => {
-                return Err(AccountCheckpointProjectionError::JClaim(
-                    "HASH_CONFLICT".into(),
-                ));
-            }
-            _ => {}
-        }
-        prior_keys.push(key.clone());
-    }
-    for put in &delta.puts {
-        let value = Value::Array(vec![tagged_bytes(&put.hash), abi_json(&put.wire_value)?]);
-        let hash = put.hash;
-        if entries
-            .insert(hash, value)
-            .is_some_and(|previous| previous != entries[&hash])
-        {
-            return Err(AccountCheckpointProjectionError::JClaim(
-                "HASH_CONFLICT".into(),
-            ));
-        }
-    }
-    for deletion in &delta.dels {
-        entries.remove(deletion);
-    }
-    for key in prior_keys {
-        changes.insert(key, None);
-    }
-    let header = abi_json(header)?;
-    let roots = j_claim_accumulators(&header).map_err(AccountCheckpointProjectionError::JClaim)?;
-    for row in project_j_claim_rows(entries.into_values().collect(), &roots)
-        .map_err(AccountCheckpointProjectionError::JClaim)?
-    {
-        let key = j_claim_node_key(owner, account_id, &row);
-        changes.insert(key, Some(encode_value(&row.value)?));
-    }
-    Ok(())
 }
 
 /// Ordered range of `map` whose keys start with `prefix`. Same rows in the
@@ -284,42 +220,6 @@ fn tuple<'a>(
     }
 }
 
-fn json_array<'a>(
-    value: &'a Value,
-    len: usize,
-    path: &'static str,
-) -> Result<&'a [Value], AccountCheckpointProjectionError> {
-    value
-        .as_array()
-        .filter(|values| values.len() == len)
-        .map(Vec::as_slice)
-        .ok_or(AccountCheckpointProjectionError::Shape(path))
-}
-
-fn json_bytes<const N: usize>(
-    value: &Value,
-    path: &'static str,
-) -> Result<[u8; N], AccountCheckpointProjectionError> {
-    let object = value
-        .as_object()
-        .ok_or(AccountCheckpointProjectionError::Shape(path))?;
-    if object.get("__xlnType").and_then(Value::as_str) != Some("TypedArray")
-        || object.get("kind").and_then(Value::as_str) != Some("Uint8Array")
-    {
-        return Err(AccountCheckpointProjectionError::Shape(path));
-    }
-    BASE64
-        .decode(
-            object
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or(AccountCheckpointProjectionError::Shape(path))?,
-        )
-        .map_err(|_| AccountCheckpointProjectionError::Shape(path))?
-        .try_into()
-        .map_err(|_| AccountCheckpointProjectionError::Shape(path))
-}
-
 fn encode_value(value: &Value) -> Result<Vec<u8>, AccountCheckpointProjectionError> {
     Ok(crate::transport::msgpack::encode_framed(value)?)
 }
@@ -374,14 +274,6 @@ fn account_node_key(
     key
 }
 
-fn j_claim_node_key(owner: [u8; 32], account_id: [u8; 32], row: &JClaimPhysicalRow) -> Vec<u8> {
-    let mut key = account_node_prefix(owner, account_id, J_CLAIM_NAMESPACE);
-    key.push(row.kind);
-    key.push(row.side);
-    key.extend_from_slice(&row.path);
-    key
-}
-
 #[derive(Debug, Error)]
 pub(crate) enum AccountCheckpointProjectionError {
     #[error("RRS_CHECKPOINT_ACCOUNT_OWNER")]
@@ -390,8 +282,6 @@ pub(crate) enum AccountCheckpointProjectionError {
     AccountCount(usize),
     #[error("RRS_CHECKPOINT_ACCOUNT_SHAPE:{0}")]
     Shape(&'static str),
-    #[error("RRS_CHECKPOINT_ACCOUNT_J_CLAIM:{0}")]
-    JClaim(String),
     #[error("RRS_CHECKPOINT_ACCOUNT_RADIX:{0}")]
     Radix(String),
     #[error(transparent)]

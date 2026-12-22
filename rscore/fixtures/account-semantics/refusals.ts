@@ -1,15 +1,10 @@
 import { computeAccountStateRootCold } from '../../../core/account/commitment/state-root';
-import { createAccountJClaimSession } from '../../../core/account/j-claims/j-claim-session';
-import { prepareAccountJClaimTx } from '../../../core/account/j-claims/j-claim-transition';
+import { canonicalAccountJClaimTx } from '../../../core/account/j-claims/pending';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { applyAccountTxToMutableReplica } from '../../../core/account/tx/apply';
 import { accountTxFailureMessage } from '../../../core/account/tx/apply-result';
 import { decodeAccountTx } from '../../../core/account/tx-validation';
 import { createAccountConsensusContext } from '../../../core/entity/account/account-consensus-context';
-import {
-  cacheCommittedAccountJClaimNodeChanges,
-  getAccountJClaimNodeStore,
-} from '../../../core/entity/account/account-j-claim-node-store';
 import { generateLazyEntityId } from '../../../core/entity/factory';
 import { buildSettlementHankoDraft } from '../../../core/entity/tx/handlers/payments/settle';
 import { signEntityHashes } from '../../../core/hanko/signing';
@@ -77,14 +72,9 @@ const nextSignatures = (parties: Parties, side: 'left' | 'right'): readonly stri
 const applyStep = async (parties: Parties, tx: AccountTx, byLeft: boolean, timestamp: number) => {
   decodeAccountTx(tx, 'REFUSAL_VECTOR_PEER_COULD_NOT_SEND');
   const { env } = parties;
-  const apply = async (account: AccountReplica) => {
-    const session = createAccountJClaimSession(getAccountJClaimNodeStore(env));
-    const applied = await applyAccountTxToMutableReplica(
-      account, tx, byLeft, timestamp, 10, true, createAccountConsensusContext(env), session,
-    );
-    if (applied.ok) cacheCommittedAccountJClaimNodeChanges(env, session.changes());
-    return applied;
-  };
+  const apply = (account: AccountReplica) => applyAccountTxToMutableReplica(
+    account, tx, byLeft, timestamp, 10, true, createAccountConsensusContext(env),
+  );
   const result = await apply(parties.left.account);
   const mirrored = await apply(parties.right.account);
   if (mirrored.ok !== result.ok) throw new Error('REFUSAL_VECTOR_SIDES_DIFFER');
@@ -125,8 +115,8 @@ const upsert: AccountTx = {
   data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
 };
 
-const settledClaim = ({ env, left, right }: Parties, jHeight: number, tokenId: number): AccountTx =>
-  prepareAccountJClaimTx(left.account.state, {
+const settledClaim = ({ left, right }: Parties, jHeight: number, tokenId: number): AccountTx =>
+  canonicalAccountJClaimTx({
     type: 'j_event_claim',
     data: {
       jHeight,
@@ -145,7 +135,7 @@ const settledClaim = ({ env, left, right }: Parties, jHeight: number, tokenId: n
         },
       }],
     },
-  }, left.account.state.domain, createAccountJClaimSession(getAccountJClaimNodeStore(env)));
+  });
 
 const releaseOrder = async () => {
   const parties = makeParties(DEV_CHAIN);

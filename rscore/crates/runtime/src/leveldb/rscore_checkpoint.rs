@@ -1,7 +1,7 @@
 //! Exact inverse of `core/storage/schema/rscore/checkpoint.ts`.
 //!
 //! The durable Runtime WAL stores one checkpoint header per Entity, one
-//! bounded Account shell row, and nine radix namespaces of Account-owned leaves.
+//! bounded Account shell row, and ten radix namespaces of Account-owned leaves.
 //! Recovery rebuilds the exact `RestoreExact` wire rows; it never imports the
 //! TypeScript Account objects kept in an old Runtime snapshot.
 
@@ -10,15 +10,13 @@ use serde_json::{Map, Number, Value};
 
 use super::{RuntimeLevelDbError, RuntimeWalReader, decode_storage_payload};
 use crate::checkpoint_node_key::{
-    JClaimAccumulatorRef, JClaimPhysicalRow, RadixPhysicalRow, j_claim_accumulators,
-    restore_j_claim_rows, restore_radix_leaf_rows, unpack_radix16_path,
+    RadixPhysicalRow, height_from_key, restore_radix_leaf_rows, unpack_radix16_path,
 };
 
 const KEY_RSCORE_CHECKPOINT: u8 = 0x17;
 const KEY_RSCORE_ACCOUNT: u8 = 0x18;
 const KEY_RSCORE_ACCOUNT_NODE: u8 = 0x19;
-const TREE_NAMESPACES: [u8; 8] = [1, 2, 3, 4, 5, 6, 8, 9];
-const J_CLAIM_NAMESPACE: u8 = 7;
+const TREE_NAMESPACES: [u8; 9] = [1, 2, 3, 4, 5, 6, 8, 9, 7];
 
 #[derive(Clone, Debug)]
 pub struct StoredRscoreCheckpoint {
@@ -156,6 +154,14 @@ fn tree_value(namespace: u8, row: &[Value], path: &str) -> Result<Value, Runtime
                 row[3].clone(),
             ]))
         }
+        7 => {
+            let height =
+                height_from_key(&key).ok_or_else(|| invalid(format!("J_CLAIM_KEY:{path}")))?;
+            Ok(Value::Array(vec![
+                Value::Number(Number::from(height)),
+                row[3].clone(),
+            ]))
+        }
         _ => Ok(row[3].clone()),
     }
 }
@@ -166,7 +172,6 @@ impl RuntimeWalReader {
         owner: &[u8; 32],
         account: &[u8; 32],
         namespace: u8,
-        j_claim_roots: Option<&[JClaimAccumulatorRef; 2]>,
     ) -> Result<Vec<Value>, RuntimeLevelDbError> {
         let mut prefix = Vec::with_capacity(66);
         prefix.push(KEY_RSCORE_ACCOUNT_NODE);
@@ -179,7 +184,6 @@ impl RuntimeWalReader {
             .map(|(key, _)| key)
             .collect::<Vec<_>>();
         let mut values = Vec::with_capacity(keys.len());
-        let mut j_claim_rows = Vec::new();
         let mut radix_rows = Vec::new();
         for key in keys {
             let decoded = self.required_bounded(&key)?;
@@ -189,44 +193,20 @@ impl RuntimeWalReader {
                 .filter(|suffix| !suffix.is_empty())
                 .ok_or_else(|| invalid(format!("NODE_KEY:{path}")))?;
             let kind = suffix[0];
-            if namespace == J_CLAIM_NAMESPACE {
-                let side = *suffix
-                    .get(1)
-                    .ok_or_else(|| invalid(format!("J_CLAIM_SIDE:{path}")))?;
-                let logical_path = suffix
-                    .get(2..)
-                    .filter(|payload| !payload.is_empty())
-                    .ok_or_else(|| invalid(format!("J_CLAIM_PATH:{path}")))?;
-                j_claim_rows.push(JClaimPhysicalRow {
-                    kind,
-                    side,
-                    path: logical_path.to_vec(),
-                    value: decoded,
-                });
-            } else {
-                let physical_path = suffix
-                    .get(1..)
-                    .ok_or_else(|| invalid(format!("NODE_PATH:{path}")))?;
-                let logical_path = if kind == 0 {
+            let physical_path = &suffix[1..];
+            radix_rows.push(RadixPhysicalRow {
+                kind,
+                path: if kind == 0 {
                     unpack_radix16_path(physical_path).map_err(invalid)?
                 } else {
                     physical_path.to_vec()
-                };
-                radix_rows.push(RadixPhysicalRow {
-                    kind,
-                    path: logical_path,
-                    value: decoded,
-                });
-            }
+                },
+                value: decoded,
+            });
         }
-        if namespace == J_CLAIM_NAMESPACE {
-            let roots = j_claim_roots.ok_or_else(|| invalid("J_CLAIM_ROOTS_MISSING"))?;
-            values = restore_j_claim_rows(j_claim_rows, roots).map_err(invalid)?;
-        } else {
-            for decoded in restore_radix_leaf_rows(radix_rows).map_err(invalid)? {
-                let row = array(&decoded, 4, "radixLeaf")?;
-                values.push(tree_value(namespace, row, "radixLeaf")?);
-            }
+        for decoded in restore_radix_leaf_rows(radix_rows).map_err(invalid)? {
+            let row = array(&decoded, 4, "radixLeaf")?;
+            values.push(tree_value(namespace, row, "radixLeaf")?);
         }
         Ok(values)
     }
@@ -300,22 +280,13 @@ impl RuntimeWalReader {
             row.push(tagged_bytes(&account));
             row.push(meta[0].clone());
             row.push(meta[1].clone());
-            let j_claim_roots = j_claim_accumulators(&meta[1]).map_err(invalid)?;
             for namespace in TREE_NAMESPACES {
                 row.push(Value::Array(
-                    self.rscore_tree_values(&owner, &account, namespace, None)?,
+                    self.rscore_tree_values(&owner, &account, namespace)?,
                 ));
             }
-            row.push(Value::Array(self.rscore_tree_values(
-                &owner,
-                &account,
-                J_CLAIM_NAMESPACE,
-                Some(&j_claim_roots),
-            )?));
             row.push(meta[2].clone());
-            row.push(Value::Array(
-                self.rscore_tree_values(&owner, &account, 10, None)?,
-            ));
+            row.push(Value::Array(self.rscore_tree_values(&owner, &account, 10)?));
             accounts.push(Value::Array(row));
         }
         let node_prefix = prefixed(&[KEY_RSCORE_ACCOUNT_NODE], &owner);

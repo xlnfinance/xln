@@ -16,14 +16,8 @@ import {
   deriveSignerKeySync,
   registerSignerKey,
 } from '../../../account/crypto';
-import {
-  accountStateDomainFromJurisdiction,
-  computeAccountStateRoot,
-} from '../../../account/commitment/state-root';
+import { accountStateDomainFromJurisdiction } from '../../../account/commitment/state-root';
 import { safeStringify } from '../../../protocol/serialization';
-import {
-  getAccountJClaimNodeStore,
-} from '../../../entity/account/account-j-claim-node-store';
 import {
   buildEntityFrameAuthority,
   computeCanonicalEntityConsensusStateHash,
@@ -44,7 +38,6 @@ import {
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { getPerfMs } from '../../../support/time';
-import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
@@ -213,7 +206,7 @@ if (hankoAttachedProposal.kind !== 'ack_frame') throw new Error('ACCOUNT_J_CRASH
 account.currentFrameHanko = hankoAttachedProposal.proposal.frameHanko;
 account.currentDisputeProofHanko = hankoAttachedProposal.proposal.disputeHanko?.hanko;
 const peerValidation = await applyAccountInput(
-  createAccountConsensusContext(env, new Map()),
+  createAccountConsensusContext(env),
   forkAccountReplicaShell(counterpartyAccount),
   hankoAttachedProposal,
   { entityTimestamp: env.state.timestamp, finalizedJHeight: 7 },
@@ -262,10 +255,9 @@ const appliedRuntime = await applyRuntimeInput(env, runtimeInput);
 const committedReplica = Array.from(env.state.eReplicas.values()).find((candidate) => candidate.entityId === entityId);
 const committedAccount = committedReplica?.state.accounts.get(counterpartyId);
 if (!committedAccount) throw new Error('ACCOUNT_J_CRASH_COMMITTED_ACCOUNT_MISSING');
-const side = committedAccount.state.leftEntity === entityId ? 'left' as const : 'right' as const;
-const state = side === 'left' ? committedAccount.state.leftPendingJClaims : committedAccount.state.rightPendingJClaims;
-if (state.count !== 1n) {
-  throw new Error(`ACCOUNT_J_CRASH_CLAIM_NOT_APPLIED:${state.count}:` + safeStringify({
+const pendingClaims = committedAccount.state.pendingJClaims;
+if (pendingClaims.size !== 1) {
+  throw new Error(`ACCOUNT_J_CRASH_CLAIM_NOT_APPLIED:${pendingClaims.size}:` + safeStringify({
     appliedInputs: appliedRuntime.appliedRuntimeInput.entityInputs.map(input => ({
       txs: input.entityTxs?.map(tx => tx.type),
       proposal: input.proposedFrame?.height ?? null,
@@ -274,12 +266,6 @@ if (state.count !== 1n) {
     mempool: committedReplica?.mempool.map(tx => tx.type),
     pendingFrame: committedAccount.pendingFrame?.height ?? null,
   }));
-}
-
-const checkpoint = buildRuntimeCheckpointSnapshot(env);
-const checkpointState = checkpoint['infrastructure'] as { accountJClaimNodes?: Map<string, unknown> };
-if (checkpointState.accountJClaimNodes?.size !== 1) {
-  throw new Error(`ACCOUNT_J_CRASH_CHECKPOINT_NODE_COUNT:${checkpointState.accountJClaimNodes?.size ?? -1}`);
 }
 
 if (requestedBoundary === 'before-authoritative-history-commit') {

@@ -5,7 +5,7 @@
       "name": "borrower-lifecycle",
       "steps": [
         {
-          "accountStateRoot": "0xb4703e6ec942fbe49c6d82a3bbc1a9a92d018c944baaed21071135929d39c287",
+          "accountStateRoot": "0x24916539de842841ac88873037a0af5801974f18de99667898c1ed5c00a58253",
           "byLeft": false,
           "claimEntries": [],
           "deltasRoot": "0xf66377c7a0319b17aea4ce46035d2057ea03d1863e44f75e5ddbf4f92ef6bf8e",
@@ -44,7 +44,7 @@
           ]
         },
         {
-          "accountStateRoot": "0x72bc432ce788842f2364174ee3b045a15ba116cf3bc59d34cc7ae2ed7b2a03d2",
+          "accountStateRoot": "0xbc28767603db10713b4f8b0700e8ae905ee63ed08441f33f39103f77c1ddc4da",
           "byLeft": true,
           "claimEntries": [
             [
@@ -112,7 +112,7 @@
           ]
         },
         {
-          "accountStateRoot": "0x72e7020d010fa475af6587a64bdfd1d225ade2d93a091ff0ccefdaa0455ced0e",
+          "accountStateRoot": "0x675f83f9ecc25b54328a72e56b5ff5123c21d4db6c349c27fd2453326736d5ce",
           "byLeft": false,
           "claimEntries": [
             [
@@ -174,7 +174,7 @@
           ]
         },
         {
-          "accountStateRoot": "0xf12d586462ef576b94ddf3729c995f792c83fc0d1fedca94f5bac8d5bc3a12fb",
+          "accountStateRoot": "0x1156fcdf6591bb84069ecef36bfd2d713ac345f91825ce7808c57895402fa6f4",
           "byLeft": false,
           "claimEntries": [],
           "deltasRoot": "0xf00d68bf7096582dadfb852c6a93b1e40b72efc3410140eee78302ebd2180b2c",
@@ -219,7 +219,7 @@
       "name": "lender-lifecycle",
       "steps": [
         {
-          "accountStateRoot": "0x991e81b9c7c46970adb87e1321a1f2e738c06f723413acaffedccda68b86803b",
+          "accountStateRoot": "0xea080bec2e46b6cca607d512e83509acc0c05c8e031dcccaf3c07916f99184b8",
           "byLeft": false,
           "claimEntries": [
             [
@@ -278,7 +278,7 @@
           ]
         },
         {
-          "accountStateRoot": "0x73589a07ed1010a5a780284ca34ae7d58b33a22c965d1e2159b3530a8bc91892",
+          "accountStateRoot": "0xad632111acd3e865b4b7092dee35380712ee8ea9ab70d42ca44d963f44c34a31",
           "byLeft": false,
           "claimEntries": [
             [
@@ -337,7 +337,7 @@
           ]
         },
         {
-          "accountStateRoot": "0x1c0a2d8d65be97f859757c90365766d34a1d90e0ba061b11d55154b6aab3e847",
+          "accountStateRoot": "0x3134959088fb25c7ea8317218d210b2e92a49bf492626fd2bdd7a58a07cb8ccb",
           "byLeft": true,
           "claimEntries": [],
           "deltasRoot": "0xdf45402436da9cae870141435bb21945e697daac17e865643f2d51410819c76a",

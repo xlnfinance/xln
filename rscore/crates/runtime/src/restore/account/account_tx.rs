@@ -4,10 +4,9 @@ use num_bigint::BigInt;
 use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
     AccountTx, BilateralRebalanceFeePolicy, DeliveryMode, Delta, HtlcDeliveryMode, HtlcHashlock,
-    HtlcLock, HtlcLockTx, HtlcResolveOutcome, HtlcResolveTx, JClaimAccumulator, JClaimNode,
-    JClaimProof, JClaimRecord, JClaimSide, JEventClaimTx, JurisdictionEvent, LendingTermId,
-    OpaqueHtlcCiphertext, RebalanceFeePolicySnapshot, RebalanceRefundReason, Side, SwapOffer,
-    TokenId,
+    HtlcLock, HtlcLockTx, HtlcResolveOutcome, HtlcResolveTx, JEventClaimTx, JurisdictionEvent,
+    LendingTermId, OpaqueHtlcCiphertext, PendingJClaim, RebalanceFeePolicySnapshot,
+    RebalanceRefundReason, Side, SwapOffer, TokenId,
 };
 
 use super::account_canonical;
@@ -388,70 +387,28 @@ fn jurisdiction_event(value: &AbiValue) -> Result<JurisdictionEvent, AccountWire
     xln_rscore_batch::decode_jurisdiction_event(value).map_err(|error| invalid(error.to_string()))
 }
 
-fn claim_record(value: &AbiValue) -> Result<JClaimRecord, AccountWireRestoreError> {
-    let fields = exact(tuple(value)?, 5, "jClaimRecord")?;
-    let side = match integer(&fields[1])? {
-        0 => JClaimSide::Left,
-        1 => JClaimSide::Right,
-        value => return Err(invalid(format!("J_CLAIM_SIDE:{value}"))),
-    };
-    Ok(JClaimRecord {
-        account_key: fixed_bytes(&fields[0], "jClaimAccountKey")?,
-        side,
-        j_height: js_number(&fields[2], "jClaimRecordHeight")?,
-        j_block_hash: fixed_bytes(&fields[3], "jClaimRecordBlockHash")?,
-        events_hash: fixed_bytes(&fields[4], "jClaimRecordEventsHash")?,
-    })
-}
-
-pub fn j_claim_node(value: &AbiValue) -> Result<JClaimNode, AccountWireRestoreError> {
-    let fields = tuple(value)?;
-    let tag = fields
-        .first()
-        .ok_or_else(|| invalid("J_CLAIM_NODE_TAG"))
-        .and_then(integer)?;
-    match tag {
-        0 => {
-            let fields = exact(fields, 3, "jClaimLeaf")?;
-            Ok(JClaimNode::Leaf {
-                key: fixed_bytes(&fields[1], "jClaimLeafKey")?,
-                record: claim_record(&fields[2])?,
-            })
-        }
-        1 => {
-            let fields = exact(fields, 4, "jClaimBranch")?;
-            Ok(JClaimNode::Branch {
-                bit: u16::try_from(bounded_u32(&fields[1], "jClaimBranchBit")?)
-                    .map_err(|_| invalid("J_CLAIM_BRANCH_BIT"))?,
-                left: fixed_bytes(&fields[2], "jClaimBranchLeft")?,
-                right: fixed_bytes(&fields[3], "jClaimBranchRight")?,
-            })
-        }
-        value => Err(invalid(format!("J_CLAIM_NODE:{value}"))),
-    }
-}
-
-fn claim_proof(
+/// `[jHeight, [claimedByLeft, jBlockHash, eventsHash]]`.
+pub fn pending_j_claim_entry(
     value: &AbiValue,
-    field: &'static str,
-) -> Result<Option<JClaimProof>, AccountWireRestoreError> {
-    if matches!(value, AbiValue::Nil) {
-        return Ok(None);
-    }
-    let fields = exact(tuple(value)?, 2, field)?;
-    if integer(&fields[0])? != 1 {
-        return Err(invalid("J_CLAIM_PROOF_VERSION"));
-    }
-    Ok(Some(JClaimProof {
-        nodes: tuple(&fields[1])?
-            .iter()
-            .map(j_claim_node)
-            .collect::<Result<_, _>>()?,
-    }))
+) -> Result<(u64, PendingJClaim), AccountWireRestoreError> {
+    let row = exact(tuple(value)?, 2, "pendingJClaimEntry")?;
+    let claim = exact(tuple(&row[1])?, 3, "pendingJClaim")?;
+    Ok((
+        js_number(&row[0], "pendingJClaimHeight")?,
+        PendingJClaim {
+            claimed_by_left: match integer(&claim[0])? {
+                0 => false,
+                1 => true,
+                value => return Err(invalid(format!("J_CLAIM_SIDE:{value}"))),
+            },
+            j_block_hash: fixed_bytes(&claim[1], "pendingJClaimBlockHash")?,
+            events_hash: fixed_bytes(&claim[2], "pendingJClaimEventsHash")?,
+        },
+    ))
 }
 
 fn j_event_claim(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreError> {
-    let fields = exact(fields, 7, "jEventClaim")?;
+    let fields = exact(fields, 5, "jEventClaim")?;
     let events = tuple(&fields[4])?
         .iter()
         .map(jurisdiction_event)
@@ -466,8 +423,6 @@ fn j_event_claim(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreErr
         j_height: js_number(&fields[1], "jClaimHeight")?,
         j_block_hash: fixed_bytes(&fields[2], "jClaimBlockHash")?,
         events,
-        left_proof: claim_proof(&fields[5], "leftJClaimProof")?,
-        right_proof: claim_proof(&fields[6], "rightJClaimProof")?,
     }))
 }
 
@@ -667,14 +622,6 @@ pub fn policy_entry(
             policy_snapshot(&policy[1])?,
         ),
     ))
-}
-
-pub fn claim_accumulator(value: &AbiValue) -> Result<JClaimAccumulator, AccountWireRestoreError> {
-    let fields = exact(tuple(value)?, 2, "claimAccumulator")?;
-    Ok(JClaimAccumulator {
-        root: fixed_bytes(&fields[0], "claimRoot")?,
-        count: unsigned(&fields[1], "claimCount")?,
-    })
 }
 
 #[cfg(test)]

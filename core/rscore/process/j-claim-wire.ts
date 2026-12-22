@@ -4,11 +4,6 @@ import { canonicalJurisdictionEventsHash } from '../../jurisdiction/machine/even
 import { requireCanonicalJurisdictionEvents } from '../../jurisdiction/machine/events/event-normalization';
 import { decodeInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
 import type { AccountTx } from '../../types/account';
-import type {
-  AccountJClaimNode,
-  AccountJClaimProof,
-  AccountJClaimRecord,
-} from '../../types/finance/account-j-claims';
 import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 import type { RscoreWireValue } from '../client';
 
@@ -286,72 +281,6 @@ const eventFromWire = (value: unknown): JurisdictionEvent => {
   }
 };
 
-const recordWire = (record: AccountJClaimRecord): RscoreWireValue[] => [
-  hexBytes(record.accountKey, 32, 'RECORD_ACCOUNT_KEY'),
-  record.side === 'left' ? 0 : 1,
-  record.jHeight,
-  hexBytes(record.jBlockHash, 32, 'RECORD_BLOCK_HASH'),
-  hexBytes(record.eventsHash, 32, 'RECORD_EVENTS_HASH'),
-];
-
-export const jClaimNodeWire = (node: AccountJClaimNode): RscoreWireValue[] => node.type === 'leaf'
-  ? [0, hexBytes(node.key, 32, 'LEAF_KEY'), recordWire(node.record)]
-  : [
-      1,
-      node.bit,
-      hexBytes(node.left, 32, 'BRANCH_LEFT'),
-      hexBytes(node.right, 32, 'BRANCH_RIGHT'),
-    ];
-
-const proofWire = (proof: AccountJClaimProof | undefined): RscoreWireValue =>
-  proof === undefined ? null : [1, proof.nodes.map(jClaimNodeWire)];
-
-const recordFromWire = (value: unknown): AccountJClaimRecord => {
-  const fields = tuple(value, 5, 'RECORD');
-  const side = integer(fields[1], 'RECORD_SIDE');
-  if (side !== 0 && side !== 1) return fail(`RECORD_SIDE:${side}`);
-  return {
-    version: 1,
-    accountKey: hex(fields[0], 32, 'RECORD_ACCOUNT_KEY'),
-    side: side === 0 ? 'left' : 'right',
-    jHeight: integer(fields[2], 'RECORD_HEIGHT'),
-    jBlockHash: hex(fields[3], 32, 'RECORD_BLOCK_HASH'),
-    eventsHash: hex(fields[4], 32, 'RECORD_EVENTS_HASH'),
-  };
-};
-
-export const jClaimNodeFromWire = (value: unknown): AccountJClaimNode => {
-  const row = list(value, 'NODE');
-  const tag = integer(row[0], 'NODE_TAG');
-  if (tag === 0) {
-    const fields = tuple(row, 3, 'LEAF');
-    return {
-      version: 1,
-      type: 'leaf',
-      key: hex(fields[1], 32, 'LEAF_KEY'),
-      record: recordFromWire(fields[2]),
-    };
-  }
-  if (tag !== 1) return fail(`NODE_TAG:${tag}`);
-  const fields = tuple(row, 4, 'BRANCH');
-  const bit = integer(fields[1], 'BRANCH_BIT');
-  if (bit > 255) return fail(`BRANCH_BIT:${bit}`);
-  return {
-    version: 1,
-    type: 'branch',
-    bit,
-    left: hex(fields[2], 32, 'BRANCH_LEFT'),
-    right: hex(fields[3], 32, 'BRANCH_RIGHT'),
-  };
-};
-
-const proofFromWire = (value: unknown): AccountJClaimProof | undefined => {
-  if (value === null) return undefined;
-  const fields = tuple(value, 2, 'PROOF');
-  if (integer(fields[0], 'PROOF_VERSION') !== 1) return fail('PROOF_VERSION');
-  return { version: 1, nodes: list(fields[1], 'PROOF_NODES').map(jClaimNodeFromWire) };
-};
-
 export const jEventClaimWire = (tx: ClaimTx): RscoreWireValue[] => {
   const events = requireCanonicalJurisdictionEvents(tx.data.events);
   return [
@@ -360,28 +289,22 @@ export const jEventClaimWire = (tx: ClaimTx): RscoreWireValue[] => {
     hexBytes(tx.data.jBlockHash, 32, 'CLAIM_BLOCK_HASH'),
     hexBytes(canonicalJurisdictionEventsHash(events), 32, 'CLAIM_EVENTS_HASH'),
     events.map(eventWire),
-    proofWire(tx.data.leftProof),
-    proofWire(tx.data.rightProof),
   ];
 };
 
 export const jEventClaimFromWire = (value: unknown): ClaimTx => {
-  const fields = tuple(value, 7, 'CLAIM');
+  const fields = tuple(value, 5, 'CLAIM');
   if (integer(fields[0], 'CLAIM_TAG') !== 9) return fail(`CLAIM_TAG:${String(fields[0])}`);
   const events = requireCanonicalJurisdictionEvents(list(fields[4], 'CLAIM_EVENTS').map(eventFromWire));
   const suppliedHash = hex(fields[3], 32, 'CLAIM_EVENTS_HASH');
   const actualHash = canonicalJurisdictionEventsHash(events);
   if (suppliedHash !== actualHash) return fail(`CLAIM_EVENTS_HASH_MISMATCH:${suppliedHash}:${actualHash}`);
-  const leftProof = proofFromWire(fields[5]);
-  const rightProof = proofFromWire(fields[6]);
   return {
     type: 'j_event_claim',
     data: {
       jHeight: integer(fields[1], 'CLAIM_HEIGHT'),
       jBlockHash: hex(fields[2], 32, 'CLAIM_BLOCK_HASH'),
       events,
-      ...(leftProof === undefined ? {} : { leftProof }),
-      ...(rightProof === undefined ? {} : { rightProof }),
     },
   };
 };

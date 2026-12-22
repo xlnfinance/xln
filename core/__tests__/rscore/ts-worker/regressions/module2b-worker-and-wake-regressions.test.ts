@@ -23,7 +23,6 @@ const makeWorkerState = (): TsAccountWorkerState => ({
   accounts: PersistentEntityAccountMap.empty(OWNER, computeEntityAccountValueHash),
   populatedShardIds: new Set(),
   jReplicas: new Map(),
-  jClaimNodes: new Map(),
   settlementBoardAuthorities: new Map(),
   frameTouchedAccountIds: new Set(),
   candidateBaseAccounts: null,

@@ -5,10 +5,6 @@ import type { AccountConsensusContext } from '../../../account/consensus/context
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
 import type {
-  AccountJClaimNode,
-  AccountJClaimNodeStore,
-} from '../../../types/finance/account-j-claims';
-import type {
   SwapCancelEvent,
   SwapCancelRequestEvent,
   SwapOfferEvent,
@@ -39,9 +35,6 @@ export type ApplyEntityTxsInOrderContext = {
   allSwapOffersCancelled: SwapCancelEvent[];
   acknowledgedBookFrames: Map<string, string>;
   frameProfileTxTotals: Map<string, { count: number; elapsedMs: number }>;
-  accountJClaimNewNodes: Map<string, AccountJClaimNode>;
-  accountJClaimReplacedNodeHashes: Set<string>;
-  accountJClaimNodeStore: AccountJClaimNodeStore;
   candidateEffects: EntityCandidateEffect[];
   storageChanges: RuntimeOverlayRecord[];
   authorizedCommand?: true | undefined;

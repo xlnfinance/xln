@@ -622,7 +622,6 @@ describe('Audit 66-item closing regressions', () => {
       proposalWindow: [clearTx],
       frameTimestamp: 2_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     });
     expect(outcome.validTxs).toHaveLength(0);
     expect(outcome.txsToRemove).toHaveLength(1);

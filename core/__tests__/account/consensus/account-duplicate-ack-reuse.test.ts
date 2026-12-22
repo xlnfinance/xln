@@ -5,7 +5,6 @@ import { applyAccountInput } from '../../../account/consensus';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { accountInputFailureMessage, accountInputPeerRejectionCode } from '../../../account/consensus/result';
 import type { AccountInputSecurityContext } from '../../../account/consensus/dispute/deadline-policy';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
@@ -45,8 +44,7 @@ const account = (): AccountReplica => ({
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
     pulls: PersistentAccountStateMap.empty('pulls'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     jNonce: 0,

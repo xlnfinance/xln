@@ -4,11 +4,9 @@ import type { RscoreCheckpointChanges } from '../../../../rscore/checkpoint/chec
 import type { RscoreWireValue } from '../../../../rscore/client';
 import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../../node/storage/codec/bounded-value';
 import {
-  keyRscoreAccountJClaimPathNode,
   keyRscoreAccountNodePrefix,
   keyRscoreAccountRadixBranchNode,
   keyRscoreAccountRadixLeafNode,
-  parseRscoreAccountJClaimPathNodeKey,
 } from '../../../../node/storage/keys';
 import {
   loadRscoreCheckpoint,
@@ -16,16 +14,6 @@ import {
   type PreparedRscoreCheckpointStorage,
 } from '../../../../node/storage/schema/rscore/checkpoint';
 import type { RuntimeDbLike } from '../../../../node/storage/types';
-import {
-  EMPTY_ACCOUNT_J_CLAIM_ROOT,
-  getAccountJClaimKey,
-  hashAccountJClaimNode,
-} from '../../../../account/j-claims/j-claim-codec';
-import { jClaimNodeWire } from '../../../../rscore/process/j-claim-wire';
-import type {
-  AccountJClaimNode,
-  AccountJClaimRecord,
-} from '../../../../types/finance/account-j-claims';
 
 const OWNER = `0x${'aa'.repeat(32)}`;
 const ACCOUNT = `0x${'bb'.repeat(32)}`;
@@ -94,7 +82,7 @@ const checkpoint = (
     branchValue?: Uint8Array;
     deleteNodes?: boolean;
     jClaimPuts?: readonly RscoreWireValue[];
-    jClaimDels?: readonly Uint8Array[];
+    jClaimDels?: readonly RscoreWireValue[];
     removeAccount?: boolean;
   }> = {},
 ): RscoreCheckpointChanges => {
@@ -117,11 +105,6 @@ const checkpoint = (
     dels.push([1, NODE_PATH, NODE_KEY]);
   }
   const emptyTree: RscoreWireValue = [[], []];
-  const firstJClaim = options.jClaimPuts?.[0];
-  const leftJClaimRoot = Array.isArray(firstJClaim) && firstJClaim[0] instanceof Uint8Array
-    ? firstJClaim[0]
-    : Buffer.from(EMPTY_ACCOUNT_J_CLAIM_ROOT.slice(2), 'hex');
-  const emptyJClaimRoot = Buffer.from(EMPTY_ACCOUNT_J_CLAIM_ROOT.slice(2), 'hex');
   const account: RscoreWireValue[] = [
     Buffer.from(ACCOUNT.slice(2), 'hex'),
     Buffer.alloc(32, revision),
@@ -134,14 +117,13 @@ const checkpoint = (
       null,
       [
         Buffer.alloc(32), Buffer.alloc(32), Buffer.alloc(32), Buffer.alloc(32),
-        [leftJClaimRoot, firstJClaim ? 1 : 0],
-        [emptyJClaimRoot, 0],
+        Buffer.alloc(32),
       ],
       null,
       null,
       null,
     ],
-    [null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null],
     [puts, dels],
     emptyTree,
     emptyTree,
@@ -168,79 +150,28 @@ describe('rscore physical checkpoint storage', () => {
     expect(leaf.subarray(leafPrefix.byteLength)).toEqual(NODE_KEY);
   });
 
-  test('binds J-claim branches to side and masks the logical prefix after the bit', () => {
-    const representativeKey = `0x${'abff'.padEnd(64, 'f')}`;
-    const key = keyRscoreAccountJClaimPathNode(OWNER, ACCOUNT, 1, {
-      kind: 'branch',
-      bit: 9,
-      representativeKey,
-    });
-    expect(key[65]).toBe(7);
-    expect(key.subarray(0, 66)).not.toEqual(keyRscoreAccountNodePrefix(OWNER, ACCOUNT, 6));
-    const retiredKey = Buffer.from(key);
-    retiredKey[65] = 6;
-    expect(() => parseRscoreAccountJClaimPathNodeKey(retiredKey))
-      .toThrow('STORAGE_RSCORE_J_CLAIM_PATH_KEY_INVALID');
-    const parsed = parseRscoreAccountJClaimPathNodeKey(key);
-    expect(parsed.side).toBe(1);
-    expect(parsed.path).toEqual({
-      kind: 'branch',
-      bit: 9,
-      representativeKey: `0xab80${'00'.repeat(30)}`,
-    });
-  });
-
-  test('overwrites J-claim nodes at their permanent side and Patricia path', async () => {
-    const { db, rows } = makeMemoryDb();
-    const record: AccountJClaimRecord = {
-      version: 1,
-      accountKey: `0x${'11'.repeat(32)}`,
-      side: 'left',
-      jHeight: 7,
-      jBlockHash: `0x${'22'.repeat(32)}`,
-      eventsHash: `0x${'33'.repeat(32)}`,
-    };
-    const node: AccountJClaimNode = {
-      version: 1,
-      type: 'leaf',
-      key: getAccountJClaimKey(record),
-      record,
-    };
-    const hash = hashAccountJClaimNode(node);
-    const hashBytes = Buffer.from(hash.slice(2), 'hex');
-    const put: RscoreWireValue = [hashBytes, jClaimNodeWire(node)];
+  test('stores a pending J-claim as an ordinary leaf keyed by its J height', async () => {
+    const { db } = makeMemoryDb();
+    const height = Buffer.alloc(32);
+    height.writeBigUInt64BE(7n, 24);
+    const path = Buffer.from([0]);
+    const claim: RscoreWireValue = [1, Buffer.alloc(32, 0x22), Buffer.alloc(32, 0x33)];
     const input = (value: RscoreCheckpointChanges) => [{
       ownerEntityId: OWNER,
       protocolFingerprint: FINGERPRINT,
       checkpoint: value,
     }];
-
-    const inserted = await prepareRscoreCheckpointStorage(
+    await apply(db, await prepareRscoreCheckpointStorage(
       db,
-      input(checkpoint(0, 1, { jClaimPuts: [put] })),
-    );
-    await apply(db, inserted);
-    expect((await loadRscoreCheckpoint(db, OWNER))?.accounts[0]?.[11]).toEqual([put]);
-    const pathKey = keyRscoreAccountJClaimPathNode(OWNER, ACCOUNT, 0, {
-      kind: 'leaf',
-      key: node.key,
-    });
-    expect(rows.has(pathKey.toString('hex'))).toBe(true);
-    expect(pathKey.subarray(pathKey.byteLength - 32).equals(hashBytes)).toBe(false);
-    // Namespace 6 owns pulls. An old J-claim row must fail closed there,
-    // never overwrite a pull or be recovered through a compatibility reader.
-    const retiredKey = Buffer.from(pathKey);
-    retiredKey[65] = 6;
-    const persistedClaim = await db.get(pathKey);
-    rows.set(retiredKey.toString('hex'), { key: retiredKey, value: persistedClaim });
-    await expect(loadRscoreCheckpoint(db, OWNER)).rejects.toThrow('RSCORE_CHECKPOINT_STORED_LEAF_ARITY');
-    rows.delete(retiredKey.toString('hex'));
+      input(checkpoint(0, 1, { jClaimPuts: [[1, path, height, claim]] })),
+    ));
+    expect(await db.get(keyRscoreAccountRadixLeafNode(OWNER, ACCOUNT, 7, height))).toBeDefined();
+    expect((await loadRscoreCheckpoint(db, OWNER))?.accounts[0]?.[11]).toEqual([[7, claim]]);
 
-    const deleted = await prepareRscoreCheckpointStorage(
+    await apply(db, await prepareRscoreCheckpointStorage(
       db,
-      input(checkpoint(1, 2, { jClaimDels: [hashBytes] })),
-    );
-    await apply(db, deleted);
+      input(checkpoint(1, 2, { jClaimDels: [[1, path, height]] })),
+    ));
     expect((await loadRscoreCheckpoint(db, OWNER))?.accounts[0]?.[11]).toEqual([]);
   });
 

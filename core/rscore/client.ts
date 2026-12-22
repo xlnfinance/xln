@@ -109,14 +109,16 @@ const RSCORE_ABI_VERSION = 1;
 // without manufacturing an Entity round.
 // 41: both certified authorities carry the second retired board and its own expiry.
 // Entity snapshots include outstanding self-continuation counts.
-export const RSCORE_PROCESS_ABI_VERSION = 41;
+// 42: a J claim carries no witness and waits in one Account tree by J height, which
+// replaces the Patricia nodes and accumulators of versions 25, 26, 29 and 30.
+export const RSCORE_PROCESS_ABI_VERSION = 42;
 export const RSCORE_PROCESS_PROFILE = 'payment-v1';
 const RSCORE_PROTOCOL_VERSION = 2;
 const RSCORE_STORAGE_SCHEMA_VERSION = 1;
 // Reject both pre-integration tag-7 interpretations before decoding checkpoint rows.
-// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=41:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=42:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
 export const RSCORE_PROTOCOL_FINGERPRINT = Buffer.from(
-  '0e03831cfa8f87456fa67d319508908752181556f18fe04aefdc2ac4032f381f',
+  'c774444a03df37740112d0f2d362f49f9e12cb562ee033dbdb675f97b07ab34c',
   'hex',
 );
 

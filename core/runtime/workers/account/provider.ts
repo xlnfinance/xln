@@ -18,9 +18,6 @@ import type { AccountInput, AccountTx, AccountTxBatch } from '../../../types/acc
 import { MIN_MULTI_CLAIM_HEX_LENGTH } from '../../../hanko/abi';
 import { decodeHankoEnvelope } from '../../../hanko/codec';
 import type { HankoString } from '../../../types/hanko';
-import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
-import { collectReachableAccountJClaimNodes } from '../../../account/j-claims/j-claim-accumulator';
-import { getAccountJClaimNodeStore } from '../../../entity/account/account-j-claim-node-store';
 import type {
   AccountAuthorityEntityBatchInbound,
   AccountAuthorityEntityBatchOutbound,
@@ -192,17 +189,6 @@ const collectExtraCertifiedBoards = (
   }
   return boards;
 };
-
-const reachableJClaimNodes = (
-  env: RuntimeReplica,
-  accounts: AccountAuthorityEntityBatchInbound['entityState']['accounts'],
-): ReadonlyMap<string, AccountJClaimNode> => collectReachableAccountJClaimNodes(
-  getAccountJClaimNodeStore(env),
-  [...accounts.values()].flatMap(account => [
-    account.state.leftPendingJClaims,
-    account.state.rightPendingJClaims,
-  ]),
-);
 
 const accountInput = (request: AccountAuthorityInputRequest): AccountInput => {
   const input = request.input;
@@ -635,13 +621,11 @@ export class TsAccountWorkerAuthority {
     const ownerReplicaKey = entityReplicaKey(ownerEntityId, batch.ownerSignerId);
     let pending = this.#coordinators.get(ownerReplicaKey);
     if (pending === undefined) {
-      const jClaimNodes = reachableJClaimNodes(this.#env, batch.entityState.accounts);
       pending = TsAccountWorkerCoordinator.create({
         ownerEntityId,
         workerCount: this.#workerCount,
         accounts: batch.entityState.accounts,
         jReplicas: this.#env.state.jReplicas,
-        jClaimNodes,
       });
       this.#coordinators.set(ownerReplicaKey, pending);
     }

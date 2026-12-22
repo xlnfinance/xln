@@ -110,23 +110,6 @@ const validateEntityCandidate = (
       validateString(value, `${context}.candidate.proposableAccounts[${index}]`);
     });
   }
-  for (const field of [
-    'accountJClaimNodeChanges',
-  ] as const) {
-    if (candidate[field] === undefined) continue;
-    const nodeChanges = validateObject(
-      candidate[field],
-      `${context}.candidate.${field}`,
-    );
-    validateArray(
-      nodeChanges['newNodes'],
-      `${context}.candidate.${field}.newNodes`,
-    );
-    validateArray(
-      nodeChanges['replacedNodeHashes'],
-      `${context}.candidate.${field}.replacedNodeHashes`,
-    );
-  }
 };
 
 const validatePosition = (value: unknown, context: string): void => {

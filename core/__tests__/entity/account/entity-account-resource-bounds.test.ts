@@ -10,7 +10,6 @@ import { applyAccountInput, proposeAccountFrame } from '../../../account/consens
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { prependUniqueMempoolTxs } from '../../../account/consensus/helpers';
 import { computeAccountStateRoot, EMPTY_ACCOUNT_STATE_ROOT } from '../../../account/commitment/state-root';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { LIMITS } from '../../../config/constants';
 import { createOrderbookExtState, DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 import { applyEntityInput } from '../../../entity/consensus';
@@ -76,8 +75,7 @@ const makeAccount = (mempool: AccountTx[] = []): AccountReplica => ({
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
     pulls: PersistentAccountStateMap.empty('pulls'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     jNonce: 0,
   },

@@ -11,7 +11,6 @@ import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-conf
 import { computeRadixMerkleLeafHash } from '../../protocol/state/radix-merkle';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { hexToBytes } from '../../support/bytes/hex-bytes';
-import { assertAccountJClaimAccumulatorState } from '../j-claims/j-claim-accumulator';
 import { createStructuredLogger } from '../../support/logger';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import { getPerfMs } from '../../support/time';
@@ -219,8 +218,7 @@ const accountStateRootEntries = (
     }],
     ['jurisdiction', {
     lastFinalizedJHeight: account.lastFinalizedJHeight,
-    leftPendingJClaims: assertAccountJClaimAccumulatorState(account.leftPendingJClaims),
-    rightPendingJClaims: assertAccountJClaimAccumulatorState(account.rightPendingJClaims),
+    pendingJClaimsRoot: mapRoot('pendingJClaims', account.pendingJClaims),
     }],
     ['rebalance', {
     requestedRebalanceRoot: mapRoot('requestedRebalance', account.requestedRebalance),
@@ -283,15 +281,13 @@ export const computeAccountCommitmentSectionDetailCold = (
  * collections and scalars are unchanged. The memo is a non-enumerable field on
  * the AccountState value, never a GC-by-identity collection: those caches are
  * non-deterministic. Collection and scalar *replacement* miss via object
- * identity. Overlay handlers replace `settlementWorkspace` and accumulators;
- * they must not mutate those objects in place on a memoized state.
+ * identity. Overlay handlers replace `settlementWorkspace`;
+ * they must not mutate that object in place on a memoized state.
  */
 type AccountRootScalarIdentities = {
   domain: AccountState['domain'];
   disputeConfig: AccountState['disputeConfig'];
   settlementWorkspace: AccountState['settlementWorkspace'];
-  leftPendingJClaims: AccountState['leftPendingJClaims'];
-  rightPendingJClaims: AccountState['rightPendingJClaims'];
   leftEntity: string;
   rightEntity: string;
   watchSeed: string;
@@ -316,6 +312,7 @@ const ACCOUNT_ROOT_COLLECTION_FIELDS = [
   'lendingIntents',
   'requestedRebalance',
   'requestedRebalanceFeeState',
+  'pendingJClaims',
   'rebalanceFeePolicies',
 ] as const satisfies readonly (keyof AccountState)[];
 
@@ -326,8 +323,6 @@ const accountRootScalarIdentities = (account: AccountState): AccountRootScalarId
   domain: account.domain,
   disputeConfig: account.disputeConfig,
   settlementWorkspace: account.settlementWorkspace,
-  leftPendingJClaims: account.leftPendingJClaims,
-  rightPendingJClaims: account.rightPendingJClaims,
   leftEntity: account.leftEntity,
   rightEntity: account.rightEntity,
   watchSeed: account.watchSeed,
@@ -344,8 +339,6 @@ const sameScalarIdentities = (left: AccountRootScalarIdentities, account: Accoun
   left.domain === account.domain &&
   left.disputeConfig === account.disputeConfig &&
   left.settlementWorkspace === account.settlementWorkspace &&
-  left.leftPendingJClaims === account.leftPendingJClaims &&
-  left.rightPendingJClaims === account.rightPendingJClaims &&
   left.leftEntity === account.leftEntity &&
   left.rightEntity === account.rightEntity &&
   left.watchSeed === account.watchSeed &&

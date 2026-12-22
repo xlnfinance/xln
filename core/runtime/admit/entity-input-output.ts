@@ -24,7 +24,6 @@ import {
   applyEntityInputToReplica,
   type AppliedEntityReplicaInput,
 } from './entity-input-replica.ts';
-import { cacheCommittedAccountJClaimNodeChanges } from '../../entity/account/account-j-claim-node-store';
 import {
   applyStorageChanges,
   publishEntityCandidateEffects,
@@ -445,6 +444,5 @@ export const drainImmediateCrossJurisdictionOutputs = async (
       context,
       command.kind === 'account-work',
     );
-    cacheCommittedAccountJClaimNodeChanges(env, result.accountJClaimNodeChanges);
   }
 };

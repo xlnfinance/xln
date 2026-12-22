@@ -1,13 +1,12 @@
 import type { AccountTx , AccountOutput } from '../../../../types/account';
-import type { AccountJClaimSession } from '../../../j-claims/j-claim-session';
 import { getAccountPerspective } from '../../../state/perspective';
 import {
-  applyAccountJClaimTransition,
-  validateAccountJEventClaimAdmission,
-} from '../../../j-claims/j-claim-transition';
+  decideAccountJClaim,
+  isCanonicalAccountJClaimTx,
+  pruneAccountJClaimsThrough,
+} from '../../../j-claims/pending';
 import { applyFinalizedAccountJEventsOnView, findSkippedSettlementToken } from './finality';
 import {
-  getAccountStateDomain,
   requireAccountClauseEvaluatorAddress,
   type AccountJurisdictionView,
 } from '../../../consensus/helpers';
@@ -27,60 +26,46 @@ export function handleJEventClaim(
   account: AccountDraftReplica,
   accountTx: Extract<AccountTx, { type: 'j_event_claim' }>,
   byLeft: boolean,
-  _currentTimestamp: number,
   myEntityId: string,
   candidateEffects: AccountOutput[],
   jurisdictions: AccountJurisdictionView,
-  session: AccountJClaimSession,
 ): ApplyAccountTxResult {
-  const { jHeight, jBlockHash } = accountTx.data;
+  const { jHeight, jBlockHash, events } = accountTx.data;
   jEventClaimLog.debug('claim.received', { jHeight, hash: shortHash(jBlockHash), byLeft });
   const { counterparty } = getAccountPerspective(account.state, myEntityId);
-  const admission = validateAccountJEventClaimAdmission(
-    account.state,
-    accountTx,
-    getAccountStateDomain(account.state),
-  );
-  if (!admission.ok) return accountTxValidationRejected(admission.message, []);
-  const { leftResult, rightResult, events } = admission.admission;
-  const finalizes = jHeight > account.state.lastFinalizedJHeight
-    && (byLeft ? rightResult : leftResult).status === 'member';
-  const skippedToken = finalizes ? findSkippedSettlementToken(account, events) : undefined;
+  if (!isCanonicalAccountJClaimTx(accountTx)) {
+    return accountTxValidationRejected(`ACCOUNT_J_CLAIM_NOT_CANONICAL:${jHeight}`, []);
+  }
+  const decision = decideAccountJClaim(account.state, accountTx, byLeft);
+  if (decision.kind === 'conflict') return accountTxValidationRejected(decision.message, []);
+  if (decision.kind === 'stale' || decision.kind === 'idempotent') {
+    return accountTxApplied([`ℹ️ j_event_claim ${decision.kind}`]);
+  }
+  if (decision.kind === 'pending') {
+    account.state.pendingJClaims.put(jHeight, decision.claim);
+    return accountTxApplied(['📥 J-event claim retained until the other side agrees']);
+  }
+  const skippedToken = findSkippedSettlementToken(account, events);
   if (skippedToken !== undefined) {
     const message = `J_CLAIM_SKIPS_SETTLEMENT:jHeight=${jHeight}:token=${skippedToken}`;
     return accountTxRejected(settlementFrozenRejection('j_event_claim', message), []);
-  }
-  const transition = applyAccountJClaimTransition(
-    account.state,
-    accountTx,
-    byLeft,
-    session,
-    admission.admission,
-  );
-  if (transition.status === 'pending' || transition.status === 'idempotent' || transition.status === 'stale') {
-    account.state.leftPendingJClaims = transition.left;
-    account.state.rightPendingJClaims = transition.right;
-    return accountTxApplied([transition.status === 'pending'
-        ? '📥 J-event claim authenticated and retained'
-        : `ℹ️ j_event_claim ${transition.status}`]);
   }
 
   // `applyAccountTx` already owns the Account transition. Opening another
   // transition here would make draft Patricia collections appear committed and
   // break exact rollback. Finality mutates the existing owned view; rejection
   // discards that one owner at the Account-machine boundary.
-  account.state.leftPendingJClaims = transition.left;
-  account.state.rightPendingJClaims = transition.right;
   const unadmitted = applyFinalizedAccountJEventsOnView(
     account,
     counterparty,
-    transition.events,
+    events,
     requireAccountClauseEvaluatorAddress(jurisdictions, account.state),
   );
   account.state.lastFinalizedJHeight = jHeight;
+  pruneAccountJClaimsThrough(account.state.pendingJClaims, jHeight);
   jEventClaimLog.debug('claim.applied_to_draft', { jHeight });
 
-  const settled = transition.events.filter(event => event.type === 'AccountSettled');
+  const settled = events.filter(event => event.type === 'AccountSettled');
   const first = settled[0];
   if (!first) throw new Error('ACCOUNT_J_CLAIM_ACCOUNT_SETTLED_REQUIRED');
   const last = settled.findLast(event => event.data.tokenId === first.data.tokenId);

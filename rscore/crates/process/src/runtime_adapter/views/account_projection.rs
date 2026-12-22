@@ -177,18 +177,17 @@ pub fn account_state(state: &AccountState) -> Result<V, StateError> {
                 .collect::<Result<Vec<_>, StateError>>()?,
         ),
     ));
-    for (name, claim) in [
-        ("leftPendingJClaims", &state.carried().left_pending_j_claims),
-        (
-            "rightPendingJClaims",
-            &state.carried().right_pending_j_claims,
+    fields.push((
+        "pendingJClaims".into(),
+        V::Map(
+            state
+                .pending_j_claims()?
+                .into_iter()
+                .take(100)
+                .map(|(height, claim)| Ok((number(height)?, claim.canonical())))
+                .collect::<Result<Vec<_>, StateError>>()?,
         ),
-    ] {
-        fields.push((
-            name.into(),
-            object([("root", root(&claim.root)), ("count", number(claim.count)?)]),
-        ));
-    }
+    ));
     let pull_ids = state.pull_ids()?;
     fields.push((
         "pulls".into(),

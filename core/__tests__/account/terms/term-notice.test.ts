@@ -12,7 +12,6 @@ import { requireCatalogAnchor } from '../../../jurisdiction/machine/config/usd-r
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { buildProposalFrame } from '../../../account/consensus/proposal/frame';
 import { commitAccountFrameTransition } from '../../../account/consensus/frame/commit-transition';
-import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createEmptyEnv } from '../../../runtime';
 import { encodeBuffer, decodeBuffer } from '../../../node/storage/codec/codec';
@@ -173,7 +172,6 @@ test('ordered Account frames replay with identical roots/effects across a restar
           account: target,
           frame: built.frame,
           proposerIsLeft: true,
-          jClaimSession: createAccountJClaimSession(new Map()),
           role: 'proposer/commit',
         }),
       );

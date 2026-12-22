@@ -4,9 +4,8 @@ use super::event_types::{
     ExternalAllowance, ExternalTokenBalance, JEventMetadata, ProofAllowance, ProofBody,
     ProofTransformerClause,
 };
-use super::events::{MAX_SAFE_INTEGER, validate_metadata};
+use super::events::{MAX_SAFE_INTEGER, j_error, validate_metadata};
 use crate::StateError;
-use crate::j_claims::codec::j_error;
 
 pub(crate) fn metadata_fields(
     metadata: &JEventMetadata,

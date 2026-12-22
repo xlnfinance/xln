@@ -486,8 +486,6 @@ pub fn project_finalized_j_event_batch(
                 j_height,
                 j_block_hash,
                 events,
-                left_proof: None,
-                right_proof: None,
             }),
         })
         .collect();
@@ -1022,11 +1020,7 @@ fn validate_claim_coordinates(
     claim: &JEventClaimTx,
     batch: &FinalizedJEventBatch,
 ) -> Result<(), EntityKernelError> {
-    if claim.j_height != batch.j_height
-        || claim.j_block_hash != batch.j_block_hash
-        || claim.left_proof.is_some()
-        || claim.right_proof.is_some()
-    {
+    if claim.j_height != batch.j_height || claim.j_block_hash != batch.j_block_hash {
         return Err(invalid("J_CLAIM_WATCHER_BINDING"));
     }
     Ok(())
@@ -1344,8 +1338,6 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                 j_height,
                 j_block_hash,
                 events,
-                left_proof: None,
-                right_proof: None,
             }));
     }
     Ok(EntityJEventIngress {

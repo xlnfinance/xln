@@ -1,7 +1,6 @@
 import { appendAccountMempoolTxs } from './mempool';
 import { txFingerprint } from '../../protocol/state/tx-multiset';
 import type { AccountTxBatch, AccountReplica, AccountTx } from '../../types/account';
-import type { AccountJClaimNodeStore } from '../../types/finance/account-j-claims';
 import type {
   AccountAdmissionRejection,
   HandleAccountInputResult,
@@ -9,8 +8,7 @@ import type {
 import { accountInputApplied } from '../consensus/result';
 import { assertAccountTxsAdmissible } from '../tx/admission-policy';
 import { ACCOUNT_TX_REJECTION_CODES } from '../tx/apply-types';
-import { getAccountStateDomain } from '../consensus/helpers';
-import { planAccountJClaimLocalAdmission } from '../j-claims/j-claim-transition';
+import { canonicalAccountJClaimTx, planAccountJClaimLocalAdmission } from '../j-claims/pending';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 
 type LocalAdmissionPlan = {
@@ -21,19 +19,17 @@ type LocalAdmissionPlan = {
 /**
  * FX-3 (proofs/fixes.md, decision D4): enqueue-level j-claim admission.
  *
- * Exact (jHeight, jBlockHash, eventsHash) duplicates — committed or already
- * queued — are skipped idempotently. A claim that conflicts with committed
- * accumulator evidence or with an earlier queued claim is rejected for that
- * row only, as typed data on an applied input: an adversarial observation
- * must never halt the account, so the conflict path never throws (unlike the
- * FX-1/FX-2 whole-batch gate above it, which fires on malformed input before
- * any mempool write). Proposal re-runs the same classification when it
- * regenerates proofs, covering state that changed after admission.
+ * A claim enters the mempool in its one canonical spelling, so the proposer,
+ * the signed frame and the peer all handle the same bytes. Exact duplicates —
+ * committed or already queued — are skipped idempotently. A claim that
+ * conflicts with committed or queued evidence is rejected for that row only,
+ * as typed data on an applied input: an adversarial observation must never
+ * halt the account. The claim handler repeats the check at proposal, covering
+ * state that changed after admission.
  */
 const planLocalAccountTxAdmission = (
   account: AccountReplica,
   txs: readonly AccountTx[],
-  jClaimNodeStore: AccountJClaimNodeStore,
 ): LocalAdmissionPlan => {
   const queued = [
     ...account.mempool,
@@ -42,10 +38,10 @@ const planLocalAccountTxAdmission = (
   const seenLifecycle = new Set(
     queued.filter(tx => tx.type !== 'direct_payment').map(txFingerprint),
   );
-  const domain = getAccountStateDomain(account.state);
   const admitted: AccountTx[] = [];
   const rejections: AccountAdmissionRejection[] = [];
-  for (const [index, tx] of txs.entries()) {
+  for (const [index, submitted] of txs.entries()) {
+    const tx = submitted.type === 'j_event_claim' ? canonicalAccountJClaimTx(submitted) : submitted;
     if (tx.type === 'direct_payment') {
       admitted.push(tx);
       continue;
@@ -57,8 +53,6 @@ const planLocalAccountTxAdmission = (
         account.state,
         [...queued, ...admitted],
         tx,
-        jClaimNodeStore,
-        domain,
         isLeftEntity(account.proofHeader.fromEntity, account.proofHeader.toEntity),
       );
       if (plan.verdict === 'duplicate') continue;
@@ -87,18 +81,13 @@ const planLocalAccountTxAdmission = (
 export const applyAccountEnqueue = (
   account: AccountReplica,
   input: AccountTxBatch,
-  jClaimNodeStore: AccountJClaimNodeStore,
 ): HandleAccountInputResult => {
   // FX-1/FX-2 admission gate: an out-of-range policyVersion or an
   // out-of-profile kind is a loud typed error before any mempool write, so a
   // rejected batch admits nothing — the same whole-batch verdict as Rust
   // `AccountConsensus::admit_txs`.
   assertAccountTxsAdmissible(input.txs);
-  const { admitted, rejections } = planLocalAccountTxAdmission(
-    account,
-    input.txs,
-    jClaimNodeStore,
-  );
+  const { admitted, rejections } = planLocalAccountTxAdmission(account, input.txs);
   appendAccountMempoolTxs(account, admitted, 'account:localInput');
   return accountInputApplied({
     events: [],

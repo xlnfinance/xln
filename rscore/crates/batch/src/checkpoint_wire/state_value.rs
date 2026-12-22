@@ -1,10 +1,18 @@
 use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
-    BilateralRebalanceFeePolicy, HtlcLock, LendingIntentKind, RebalanceFeePolicySnapshot,
-    RebalanceRefundReason, RebalanceRequestFeeState, Side, SwapOffer,
+    BilateralRebalanceFeePolicy, HtlcLock, LendingIntentKind, PendingJClaim,
+    RebalanceFeePolicySnapshot, RebalanceRefundReason, RebalanceRequestFeeState, Side, SwapOffer,
 };
 
 use super::{encode_bigint, encode_canonical_value, integer, tuple};
+
+pub(super) fn encode_pending_j_claim(value: &PendingJClaim) -> AbiValue {
+    tuple(vec![
+        integer(u8::from(value.claimed_by_left)),
+        AbiValue::Bytes(value.j_block_hash.to_vec()),
+        AbiValue::Bytes(value.events_hash.to_vec()),
+    ])
+}
 
 pub(super) fn encode_lock(value: &HtlcLock) -> AbiValue {
     tuple(vec![

@@ -520,7 +520,6 @@ describe('restored checkpoint conflict policy', () => {
       runtimeMachine: buildStorageRuntimeMachineSnapshot(createEmptyEnv(seed)),
       runtimeOutputs: [],
       certifiedBoardNodes: [],
-      accountJClaimNodes: [],
     });
     await replaceRestoredStorageBase(base(1, computeCanonicalRuntimeStateHash(1, 1_000, [])));
     await expect(replaceRestoredStorageBase(base(2, `0x${'99'.repeat(32)}`))).rejects.toThrow(

@@ -171,7 +171,6 @@ export const buildRustNodeGenesisConfig = (input: RustHubGenesisInput & { role: 
       activeJurisdiction: primaryName,
       runtimeConfig: { loopIntervalMs: 0, minFrameDelayMs: input.minFrameDelayMs },
       infrastructure: {
-        accountJClaimNodes: { __xlnType: 'Map', value: [] },
         certifiedBoardNodes: { __xlnType: 'Map', value: [] },
         certifiedRegistrationEvidence: { __xlnType: 'Map', value: [] },
         entityEncryptionSeeds: { __xlnType: 'Map', value: [] },

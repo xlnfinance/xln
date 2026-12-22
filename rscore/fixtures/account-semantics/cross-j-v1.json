@@ -5,7 +5,7 @@
       "name": "source-offer",
       "steps": [
         {
-          "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
+          "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
           "byLeft": false,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -25,7 +25,7 @@
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x8a9c88812f9fc72635a66e4cd25d4bcaa603643f93cc933e2700018eb4a664c5",
+          "accountStateRoot": "0x90ffcc2be273738ebf20ce2542358754e2d881080589d6153a0af90c91d54b7e",
           "byLeft": true,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -167,7 +167,7 @@
           "txType": "swap_offer"
         },
         {
-          "accountStateRoot": "0x8d4b12da38ee4ee1309a8173d3bb64753cc613395e886dde13dca0e901d3f34a",
+          "accountStateRoot": "0x879488a0dead308321782bdb25d841c4ca0bd1d1574ee12354ed1e5345677eef",
           "byLeft": false,
           "deltasRoot": "0x62704334cae4e132e9f86c3a7d7bd62a526bccec95ee7bac6ab63951f75cecd3",
           "events": [
@@ -193,7 +193,7 @@
       "name": "source-zero-close",
       "steps": [
         {
-          "accountStateRoot": "0x4763f2dfb04e70a619a148644a2f66c55d13bf340a101775219c0b2856f1237c",
+          "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
           "byLeft": false,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -213,7 +213,7 @@
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x8d4b12da38ee4ee1309a8173d3bb64753cc613395e886dde13dca0e901d3f34a",
+          "accountStateRoot": "0x879488a0dead308321782bdb25d841c4ca0bd1d1574ee12354ed1e5345677eef",
           "byLeft": false,
           "deltasRoot": "0x62704334cae4e132e9f86c3a7d7bd62a526bccec95ee7bac6ab63951f75cecd3",
           "events": [
@@ -238,7 +238,7 @@
       "name": "target-lock",
       "steps": [
         {
-          "accountStateRoot": "0x2435bc1ff0e7ab11f175a12909828620d6f5b3cbb1ed629efe7d71c28e92f92d",
+          "accountStateRoot": "0x1d280c5a219889af6ad44cc7e41774a9083136fa326683bad17cdf53148712fe",
           "byLeft": true,
           "deltasRoot": "0xcd429534356a6d0b22c0cf96c84bdee2d3e5d246bfc3fd3f54efc5d89e24b61a",
           "events": [
@@ -263,7 +263,7 @@
       "name": "source-buyer-price-improvement",
       "steps": [
         {
-          "accountStateRoot": "0x8d16b092613c7f4a273da0b98236a7ad7ca5849c25bdd944e0cb28b6145bef86",
+          "accountStateRoot": "0x51e55e6fb0a60b94ebfdd223790ea570948f43cac440608165d33d18a1d08e0d",
           "byLeft": false,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -283,7 +283,7 @@
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x8e270f6cc05a4f8560915d94f5a1299bdf4e9c8e13132476c9d8c52824e3da14",
+          "accountStateRoot": "0x76611190c3201c3da724916a1f9d91ec82e6ad54c01c348c2d95593de60935f5",
           "byLeft": true,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -303,7 +303,7 @@
           "txType": "swap_offer"
         },
         {
-          "accountStateRoot": "0x6408f6d99ec56567174d6bad3107bc55d4012a2015d66576f52ede5741547fac",
+          "accountStateRoot": "0x513d80e2c1074885b69bb83057fea193dedaa5f49df9f2640ec5bf4da23b2d9b",
           "byLeft": false,
           "deltasRoot": "0xc26d1364852dfc5e39a9762391ec2d76c5394cdc5b02c877feb55ac656a2b4e4",
           "events": [

@@ -298,7 +298,7 @@ pub(crate) fn execute_window(
             unreached.push(admitted_tx);
             continue;
         }
-        let tx = prepare_transaction(&candidate, admitted_tx)?;
+        let tx = admitted_tx;
         // Incoming signed frames are atomic: one rejected tx rejects the whole
         // frame, so no per-tx rollback copy is observable or useful. Locally
         // authored windows still need a trial copy because one rejected tx is
@@ -368,20 +368,6 @@ pub(crate) fn execute_window(
         dropped,
         unreached,
     })
-}
-
-fn prepare_transaction(candidate: &AccountReplica, tx: AccountTx) -> Result<AccountTx, StateError> {
-    let AccountTx::JEventClaim(claim) = tx else {
-        return Ok(tx);
-    };
-    let carried = candidate.state().carried();
-    Ok(AccountTx::JEventClaim(crate::prepare_claim_tx(
-        candidate.state().identity(),
-        &carried.left_pending_j_claims,
-        &carried.right_pending_j_claims,
-        &claim,
-        candidate.state().j_claim_store(),
-    )?))
 }
 
 /// Propose the next frame for this account.

@@ -17,7 +17,6 @@ import { forkAccountReplicaShell } from '../../../account/state/account-replica-
 
 import { resolveCertifiedAccountCounterpartyProposer } from '../../../runtime/delivery/topology/account-counterparty-route';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 
@@ -222,8 +221,7 @@ const makeProposalAccount = (mempool: AccountTx[], leftEntity: string, rightEnti
       deltas: PersistentAccountStateMap.empty('deltas'),
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,
@@ -2001,7 +1999,6 @@ describe('audit fail-fast regressions', () => {
       hash: winningFrame.stateHash,
       type: 'accountFrame',
     });
-    expect(accepted.accountJClaimNodeChanges).toBeUndefined();
   });
 
   test('LEFT always wins a valid same-height collision regardless of settlement evidence', async () => {

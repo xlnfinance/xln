@@ -2,7 +2,6 @@ import type { AccountTx } from '../../../types/account';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { decodeAccountInput } from '../../../account/validation/input-validation';
 import { decodeWorkerCreditorPolicySnapshot } from '../../../account/credit-policy';
-import { parseAccountJClaimNode } from '../../../account/j-claims/j-claim-codec';
 import { validateJReplicas } from '../../decode/j-schema';
 import { normalizeTsWorkerAccountId } from './sharding';
 import {
@@ -102,10 +101,6 @@ export const decodeWorkerInitPayload = (value: unknown): TsAccountWorkerInitPayl
       if (decoded === undefined) throw new Error(`TS_ACCOUNT_WORKER_INIT_J_REPLICA_${index}`);
       return decoded;
     }),
-    jClaimNodes: pairs(input, 'jClaimNodes').map(([hash, node]) => [
-      requireString(hash, 'TS_ACCOUNT_WORKER_INIT_JCLAIM_HASH'),
-      parseAccountJClaimNode(node),
-    ]),
     settlementBoardAuthorities: pairs(input, 'settlementBoardAuthorities').map(([entityId, boardHash]) => [
       normalizeTsWorkerAccountId(requireString(entityId, 'TS_ACCOUNT_WORKER_INIT_BOARD_ENTITY')),
       requireString(boardHash, 'TS_ACCOUNT_WORKER_INIT_BOARD_HASH').toLowerCase(),

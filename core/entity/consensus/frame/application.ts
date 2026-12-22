@@ -8,7 +8,6 @@ import { FailureDispositionError, haltRuntimeFailure } from '../../../protocol/e
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../account/consensus/flush';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
-import { getAccountJClaimNodeStore } from '../../account/account-j-claim-node-store';
 import {
   assertCanonicalSettlementWorkspace,
   hasPendingSettlementTransition,
@@ -48,11 +47,6 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
-import type {
-  AccountJClaimNode,
-  AccountJClaimNodeChanges,
-  AccountJClaimNodeStore,
-} from '../../../types/finance/account-j-claims';
 import { getPerfMs } from '../../../support/time';
 import {
   assertRuntimeOutputAuthorization,
@@ -291,15 +285,6 @@ const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: 
 const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: ApplyEntityTxResult): void => {
   context.storageChanges.push(...result.storageChanges);
   context.candidateEffects.push(...result.candidateEffects);
-  for (const { hash, node } of result.accountJClaimNodeChanges?.newNodes ?? []) {
-    context.accountJClaimNewNodes.set(hash, node);
-    context.accountJClaimReplacedNodeHashes.delete(hash);
-  }
-  for (const hash of result.accountJClaimNodeChanges?.replacedNodeHashes ?? []) {
-    if (!context.accountJClaimNewNodes.delete(hash)) {
-      context.accountJClaimReplacedNodeHashes.add(hash);
-    }
-  }
   // Entries stay in reducer-emitted order so a later lane never reorders an
   // earlier obligation. Ordinary Account inputs emit one; a `proposeAccountsNow`
   // recovery marker emits one per retained proposal it re-emits.
@@ -369,7 +354,6 @@ const applyRegularEntityTx = async (
     preparedHtlcEntriesByBinding: context.preparedHtlcEntriesByBinding,
     mutableFrameState: true,
     manualBroadcastInInput,
-    accountJClaimNodeStore: context.accountJClaimNodeStore,
     accountConsensusContext: context.accountConsensusContext,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
@@ -490,8 +474,6 @@ const createStagedContinuationContext = (
   allSwapCancelRequests: [],
   allSwapOffersCancelled: [],
   acknowledgedBookFrames: new Map(),
-  accountJClaimNewNodes: new Map(),
-  accountJClaimReplacedNodeHashes: new Set(),
   candidateEffects: [],
   storageChanges: [],
   authorizedCommand: undefined,
@@ -511,13 +493,6 @@ const commitStagedContinuationEffects = (
   parent.allSwapCancelRequests.push(...staged.allSwapCancelRequests);
   parent.allSwapOffersCancelled.push(...staged.allSwapOffersCancelled);
   for (const [id, hash] of staged.acknowledgedBookFrames) parent.acknowledgedBookFrames.set(id, hash);
-  for (const [hash, node] of staged.accountJClaimNewNodes) {
-    parent.accountJClaimNewNodes.set(hash, node);
-    parent.accountJClaimReplacedNodeHashes.delete(hash);
-  }
-  for (const hash of staged.accountJClaimReplacedNodeHashes) {
-    if (!parent.accountJClaimNewNodes.delete(hash)) parent.accountJClaimReplacedNodeHashes.add(hash);
-  }
   for (const [accountId, force] of staged.proposableAccounts) {
     setProposableAccountForce(parent.proposableAccounts, accountId, force);
   }
@@ -562,7 +537,6 @@ const materializeSettlementContinuation = async (
         preparedHtlcEntriesByBinding: stagedContext.preparedHtlcEntriesByBinding,
         mutableFrameState: true,
         manualBroadcastInInput,
-        accountJClaimNodeStore: stagedContext.accountJClaimNodeStore,
         accountConsensusContext: stagedContext.accountConsensusContext,
         bookIntentSlot: stagedContext.bookIntents.openSlot(),
       });
@@ -611,7 +585,6 @@ type ProposePendingAccountFramesContext = {
   allOutputs: EntityOutput[];
   candidateEffects: EntityCandidateEffect[];
   collectedHashes: Array<{ hash: string; type: HashType; context: string }>;
-  accountJClaimNodeStore: AccountJClaimNodeStore;
   storageChanges: RuntimeOverlayRecord[];
 };
 
@@ -1271,7 +1244,6 @@ type EntityFrameResult = {
   accountsToProposeFramesCount: number;
   events: EntityFrameEvent[];
   collectedHashes?: Array<{ hash: string; type: HashType; context: string }>;
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
 };
 
 type EntityFrameWorkingSet = {
@@ -1312,11 +1284,6 @@ const createEntityFrameApplyContext = (
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
   authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
 ): ApplyEntityTxsInOrderContext => {
-  const accountJClaimNewNodes = new Map<string, AccountJClaimNode>();
-  const committedClaimNodes = getAccountJClaimNodeStore(env);
-  const accountJClaimNodeStore: AccountJClaimNodeStore = {
-    get: hash => accountJClaimNewNodes.get(hash) ?? committedClaimNodes.get(hash),
-  };
   return {
     env,
     entityContext,
@@ -1326,7 +1293,7 @@ const createEntityFrameApplyContext = (
     preparedHtlcEntriesByBinding: new Map(
       entityContext.htlc.entries.map(entry => [preparedHtlcBindingKey(entry.binding), entry]),
     ),
-    accountConsensusContext: createAccountConsensusContext(env, accountJClaimNodeStore, currentEntityState),
+    accountConsensusContext: createAccountConsensusContext(env, currentEntityState),
     entityTxs,
     currentEntityState,
     bookIntents: createBookIntentProgram(planSecretAcks(currentEntityState, entityTxs)),
@@ -1341,9 +1308,6 @@ const createEntityFrameApplyContext = (
     allSwapOffersCancelled: [],
     acknowledgedBookFrames: new Map(),
     frameProfileTxTotals: new Map(),
-    accountJClaimNewNodes,
-    accountJClaimReplacedNodeHashes: new Set(),
-    accountJClaimNodeStore,
     candidateEffects: [],
     storageChanges: [],
     ...(authorizedBoardHandoverConfig ? { authorizedBoardHandoverConfig } : {}),
@@ -1543,14 +1507,6 @@ const buildEntityFrameResult = (
   accountsToProposeFramesCount,
   events: readEntityFrameEvents(currentEntityState),
   collectedHashes: context.collectedHashes,
-  ...(context.accountJClaimNewNodes.size > 0 || context.accountJClaimReplacedNodeHashes.size > 0
-    ? {
-        accountJClaimNodeChanges: {
-          newNodes: Array.from(context.accountJClaimNewNodes, ([hash, node]) => ({ hash, node })),
-          replacedNodeHashes: Array.from(context.accountJClaimReplacedNodeHashes).sort(),
-        },
-      }
-    : {}),
   };
 };
 
@@ -1706,7 +1662,6 @@ const applyPostEntityTxPhases = async (
         allOutputs: context.allOutputs,
         candidateEffects: context.candidateEffects,
         collectedHashes: context.collectedHashes,
-        accountJClaimNodeStore: context.accountJClaimNodeStore,
         storageChanges: context.storageChanges,
       });
   context.env.accountAuthorityEntityStage?.finishEntityAccountFrame();

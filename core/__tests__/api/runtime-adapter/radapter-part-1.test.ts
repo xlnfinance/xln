@@ -10,7 +10,6 @@ import { expect, test } from 'bun:test';
 
 import { createHmac } from 'crypto';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 
 import {
@@ -157,8 +156,7 @@ const makeEnv = (): RuntimeReplica =>
                       swapOffers: new Map(),
                       requestedRebalance: new Map(),
                       requestedRebalanceFeeState: new Map(),
-                      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-                      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+                      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
                       lastFinalizedJHeight: 0,
                       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
                       jNonce: 0,

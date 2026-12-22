@@ -1,23 +1,15 @@
-import type { AccountJClaimAccumulatorState, AccountJClaimNode } from '../../../../types/finance/account-j-claims';
 import type { CertifiedBoardPatriciaNode } from '../../../../types/entity-board-registry';
 import {
   EMPTY_CERTIFIED_BOARD_ROOT,
   hashCertifiedBoardNode,
 } from '../../../../jurisdiction/machine/board-registry';
 import {
-  EMPTY_ACCOUNT_J_CLAIM_ROOT,
-  hashAccountJClaimNode,
-} from '../../../../account/j-claims/j-claim-accumulator';
-import {
   walkBinaryPatricia,
   type BinaryPatriciaNode,
   type BinaryPatriciaPath,
 } from '../../../../protocol/state/binary-patricia';
 import { encodeBuffer } from '../../codec/codec';
-import {
-  keyAccountJClaimPathNode,
-  keyCertifiedBoardPathNode,
-} from '../../keys';
+import { keyCertifiedBoardPathNode } from '../../keys';
 
 export type PersistedPathNode<T> = Readonly<{
   version: 1;
@@ -28,17 +20,9 @@ export type PersistedPathNode<T> = Readonly<{
 export type AuxiliaryTreeOwner = Readonly<{
   entityId: string;
   certifiedBoardRoot?: string;
-  accounts: readonly Readonly<{
-    counterpartyId: string;
-    leftPendingJClaims: AccountJClaimAccumulatorState;
-    rightPendingJClaims: AccountJClaimAccumulatorState;
-  }>[];
 }>;
 
-export type PathKeyedAuxiliaryRows = Readonly<{
-  certifiedBoardNodes: readonly Readonly<{ key: Buffer; value: Buffer }>[];
-  accountJClaimNodes: readonly Readonly<{ key: Buffer; value: Buffer }>[];
-}>;
+type AuxiliaryRow = Readonly<{ key: Buffer; value: Buffer }>;
 
 const putUnique = (
   rows: Map<string, Readonly<{ key: Buffer; value: Buffer }>>,
@@ -90,87 +74,37 @@ const registerRoot = (
 };
 
 /**
- * Project every live auxiliary Patricia tree into permanent owner/path rows.
+ * Project every live certified-board Patricia tree into permanent owner/path rows.
  * Digests remain in values so the committed root authenticates bytes, but a
  * digest can never select a physical row or make storage grow by path-copy.
  */
 export const preparePathKeyedAuxiliaryRows = (options: {
   owners: readonly AuxiliaryTreeOwner[];
   certifiedBoardStore: ReadonlyMap<string, CertifiedBoardPatriciaNode>;
-  accountJClaimStore: ReadonlyMap<string, AccountJClaimNode>;
   rejectUnreachable?: boolean;
-}): PathKeyedAuxiliaryRows => {
-  const boardRows = new Map<string, Readonly<{ key: Buffer; value: Buffer }>>();
-  const accountRows = new Map<string, Readonly<{ key: Buffer; value: Buffer }>>();
-  const boardRoots = new Map<string, string>();
-  const accountRoots = new Map<string, string>();
-  const boardReached = new Set<string>();
-  const accountReached = new Set<string>();
-
+}): readonly AuxiliaryRow[] => {
+  const rows = new Map<string, AuxiliaryRow>();
+  const roots = new Map<string, string>();
+  const reached = new Set<string>();
   for (const owner of options.owners) {
-    const entityId = owner.entityId.toLowerCase();
     if (owner.certifiedBoardRoot && owner.certifiedBoardRoot !== EMPTY_CERTIFIED_BOARD_ROOT) {
-      registerRoot(boardRoots, entityId, owner.certifiedBoardRoot, 'CERTIFIED_BOARD_PATH');
-    }
-    for (const account of owner.accounts) {
-      const counterpartyId = account.counterpartyId.toLowerCase();
-      for (const [side, state] of [
-        [0, account.leftPendingJClaims],
-        [1, account.rightPendingJClaims],
-      ] as const) {
-        if (state.root === EMPTY_ACCOUNT_J_CLAIM_ROOT) continue;
-        registerRoot(
-          accountRoots,
-          `${entityId}:${counterpartyId}:${side}`,
-          state.root,
-          'ACCOUNT_J_CLAIM_PATH',
-        );
-      }
+      registerRoot(roots, owner.entityId.toLowerCase(), owner.certifiedBoardRoot, 'CERTIFIED_BOARD_PATH');
     }
   }
-
-  for (const [entityId, root] of boardRoots) {
+  for (const [entityId, root] of roots) {
     projectTree({
       root,
       store: options.certifiedBoardStore,
       hashNode: hashCertifiedBoardNode,
       keyForPath: path => keyCertifiedBoardPathNode(entityId, path),
-      rows: boardRows,
-      reached: boardReached,
+      rows,
+      reached,
       code: 'CERTIFIED_BOARD_PATH_NODE',
     });
   }
-  for (const [owner, root] of accountRoots) {
-    const [entityId, counterpartyId, sideText] = owner.split(':');
-    if (!entityId || !counterpartyId || (sideText !== '0' && sideText !== '1')) {
-      throw new Error(`ACCOUNT_J_CLAIM_PATH_OWNER_INVALID:${owner}`);
-    }
-    const side = sideText === '0' ? 0 : 1;
-    projectTree({
-      root,
-      store: options.accountJClaimStore,
-      hashNode: hashAccountJClaimNode,
-      keyForPath: path => keyAccountJClaimPathNode(entityId, counterpartyId, side, path),
-      rows: accountRows,
-      reached: accountReached,
-      code: 'ACCOUNT_J_CLAIM_PATH_NODE',
-    });
-  }
-
   if (options.rejectUnreachable) {
-    for (const [code, reached, store] of [
-      ['CERTIFIED_BOARD_PATH', boardReached, options.certifiedBoardStore],
-      ['ACCOUNT_J_CLAIM_PATH', accountReached, options.accountJClaimStore],
-    ] as const) {
-      const unreachable = [...store.keys()].filter(hash => !reached.has(hash));
-      if (unreachable.length > 0) throw new Error(`${code}_UNREACHABLE:${unreachable[0]}`);
-    }
+    const unreachable = [...options.certifiedBoardStore.keys()].find(hash => !reached.has(hash));
+    if (unreachable !== undefined) throw new Error(`CERTIFIED_BOARD_PATH_UNREACHABLE:${unreachable}`);
   }
-
-  const sorted = (rows: Map<string, Readonly<{ key: Buffer; value: Buffer }>>) =>
-    [...rows.values()].sort((left, right) => Buffer.compare(left.key, right.key));
-  return {
-    certifiedBoardNodes: sorted(boardRows),
-    accountJClaimNodes: sorted(accountRows),
-  };
+  return [...rows.values()].sort((left, right) => Buffer.compare(left.key, right.key));
 };

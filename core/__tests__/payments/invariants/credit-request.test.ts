@@ -2,7 +2,6 @@ import { asTokenId } from '../../../protocol/units';
 import { describe, expect, test } from 'bun:test';
 
 import { applyAccountTx, applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import {
@@ -47,8 +46,7 @@ const makeAccount = (hubGrant = 0n): AccountReplica => {
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       pulls: PersistentAccountStateMap.empty('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       jNonce: 0,
     },

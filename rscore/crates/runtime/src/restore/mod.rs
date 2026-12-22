@@ -40,7 +40,7 @@ pub mod account_abi {
         MAX_CHECKPOINT_ACCOUNTS, account_restore, consensus, counterparty_dispute,
     };
     pub use super::account_tx::{
-        canonical_object, claim_accumulator, delta, lock, offer_fields, policy_snapshot,
+        canonical_object, delta, lock, offer_fields, pending_j_claim_entry, policy_snapshot,
         transaction,
     };
 }

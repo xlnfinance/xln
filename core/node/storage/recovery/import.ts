@@ -16,7 +16,7 @@ import { buildStorageReplicaMetaCommitment } from '../replica/replicas';
 import { replaceRestoredStorageBase } from '../index';
 import { type StorageDbRole, withStorageWriterLock } from '../runtime-dbs';
 import type { StorageDoc, StoragePersistenceBoundaryHook } from '../types';
-import { buildStorageRuntimeMachineSnapshot, collectRuntimeWitnessNodes } from '../wal/snapshot';
+import { buildStorageRuntimeMachineSnapshot, collectRuntimeBoardNodes } from '../wal/snapshot';
 import { seedPersistedStorageRoots } from './entities';
 import { resetRuntimeActivityViewAtFloor } from '../history/runtime-activity-view';
 
@@ -92,7 +92,7 @@ const persistRestoredRuntimeStateUnlocked = async (
   assertReplicaJHistories(env.state.eReplicas.values());
   const headPlan = buildCertifiedEntityHeadPlan(env);
   const materialized = collectCertifiedStorageDocs(headPlan);
-  const { certifiedBoardNodes, accountJClaimNodes } = collectRuntimeWitnessNodes(env);
+  const certifiedBoardNodes = collectRuntimeBoardNodes(env);
   const { snapshotPeriodFrames, retainSnapshots, epochMaxBytes, accountMerkleRadix } =
     resolveStorageRuntimeConfig(env);
   const runtimeOutputs = env.pendingNetworkOutputs ?? [];
@@ -126,7 +126,6 @@ const persistRestoredRuntimeStateUnlocked = async (
     runtimeMachine,
     runtimeOutputs,
     certifiedBoardNodes: Array.from(certifiedBoardNodes, ([hash, node]) => ({ hash, node })),
-    accountJClaimNodes: Array.from(accountJClaimNodes, ([hash, node]) => ({ hash, node })),
     ...(options.onPersistenceBoundary ? { onPersistenceBoundary: options.onPersistenceBoundary } : {}),
   });
   // Publish the same full current heads in RAM only after the atomic storage

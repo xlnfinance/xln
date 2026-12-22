@@ -47,7 +47,6 @@ import {
 import { isPersistentAccountStateMap, PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { forkAccountReplicaShell } from '../../account/state/account-replica-shell';
 import { createAccountConsensusContext } from '../../entity/account/account-consensus-context';
-import { cacheCommittedAccountJClaimNodeChanges } from '../../entity/account/account-j-claim-node-store';
 import {
   computeCanonicalEntityConsensusStateHash,
   computeCanonicalEntityConsensusStateHashCold,
@@ -288,9 +287,6 @@ class BilateralHarness {
     result: Awaited<ReturnType<typeof applyAccountInput>>,
   ): Promise<void> {
     if (!result.ok) return;
-    // Entity commit boundary: the session's J-claim accumulator nodes become
-    // durable exactly when the frame's AccountInput result is committed.
-    cacheCommittedAccountJClaimNodeChanges(this.env, result.accountJClaimNodeChanges);
     await this.certifyManifest(target, result.hashesToSign ?? []);
     if (result.response && result.hashesToSign && result.hashesToSign.length > 0) {
       this.persistWitnesses(target, shell);

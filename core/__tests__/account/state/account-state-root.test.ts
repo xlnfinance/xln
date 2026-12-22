@@ -6,7 +6,6 @@ import {
   encodeAccountStateValue,
   encodeAccountStateValueOracle,
 } from '../../../account/commitment/state-root';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import type { AccountReplica } from '../../../types/account';
@@ -30,8 +29,7 @@ const account = (): AccountReplica => ({
     jNonce: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     lastFinalizedJHeight: 0,
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
     requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
   },

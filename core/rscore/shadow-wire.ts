@@ -170,20 +170,6 @@ export const shadowIneligibilityReason = (state: AccountState): string | null =>
 };
 
 /**
- * The accumulator counter is a full uint64 on both sides. It travels as a
- * bigint, not a JS number: msgpack encodes it as uint64 and the engine decodes
- * it as u64, so the whole range survives. Coercing through Number() rounded
- * anything past 2^53 into a different jurisdiction section; refusing the value
- * instead would just have narrowed the profile.
- */
-const jClaimCount = (count: bigint): bigint => {
-  if (count < 0n || count > 0xffff_ffff_ffff_ffffn) {
-    throw new Error(`SHADOW_J_CLAIM_COUNT_OUT_OF_RANGE:${count}`);
-  }
-  return count;
-};
-
-/**
  * Registry-derived market tables the engine cannot derive from account state:
  * token decimals, which assets quote a pair, and the per-pair price step. The
  * digest is compared against the engine's own so a registry that moved under a
@@ -264,12 +250,20 @@ const pullsWire = (pulls: AccountState['pulls']): RscoreWireValue[] =>
     .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([pullId, pull]) => [pullId, canonicalValueWire(pull)]);
 
+const pendingJClaimsWire = (claims: AccountState['pendingJClaims']): RscoreWireValue[] =>
+  [...claims.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([jHeight, claim]) => [
+      jHeight,
+      [
+        claim.claimedByLeft ? 1 : 0,
+        hexToWireBytes(claim.jBlockHash, 32, 'SHADOW_J_CLAIM_BLOCK_HASH'),
+        hexToWireBytes(claim.eventsHash, 32, 'SHADOW_J_CLAIM_EVENTS_HASH'),
+      ],
+    ]);
+
 /** Complete native bodies plus roots of sections Rust does not interpret. */
 const carriedSectionsWire = (state: AccountState): RscoreWireValue[] => {
-  const claim = (accumulator: { root: string; count: bigint }): RscoreWireValue[] => [
-    hexToWireBytes(accumulator.root, 32, 'SHADOW_J_CLAIM_ROOT'),
-    jClaimCount(accumulator.count),
-  ];
   const root = (
     namespace: AccountStateMapNamespace,
     map: unknown,
@@ -285,8 +279,7 @@ const carriedSectionsWire = (state: AccountState): RscoreWireValue[] => {
     root('requestedRebalance', state.requestedRebalance),
     root('requestedRebalanceFeeState', state.requestedRebalanceFeeState),
     rebalanceFeePoliciesWire(state.rebalanceFeePolicies),
-    claim(state.leftPendingJClaims),
-    claim(state.rightPendingJClaims),
+    pendingJClaimsWire(state.pendingJClaims),
     state.settlementWorkspace === undefined
       ? null
       : canonicalValueWire(state.settlementWorkspace),

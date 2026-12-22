@@ -180,11 +180,10 @@ export async function proposeAccountFrame(
   logProposalAdmission(account, proposalWindow);
   const validation = await validateProposalTransactions({
     consensusContext: context, account, proposalWindow, frameTimestamp, frameJHeight,
-    jClaimNodeStore: context.jClaimNodeStore,
   });
   traceHltSwapProposalOutcomes(proposalWindow, validation.droppedTransactions);
 
-  const { clonedMachine, validTxs, validMempoolTxs, txsToRemove, optimisticBatch } = validation;
+  const { clonedMachine, validTxs, txsToRemove, optimisticBatch } = validation;
   checkpointProfile('validateTxs');
 
   const emptyProposal = finishEmptyProposal(account, validation);
@@ -208,7 +207,7 @@ export async function proposeAccountFrame(
   );
   if (!proof.ok) return proof.result;
   const finalResult = finalizeAccountProposal(
-    account, clonedMachine, newFrame, proof, counterparty, validMempoolTxs,
+    account, clonedMachine, newFrame, proof, counterparty, validTxs,
     txsToRemove, validation.droppedTransactions, validation, events, checkpointProfile,
   );
   logProposalProfile(proof, frameBuild, counterparty, optimisticBatch, profileCheckpoints, profileStartMs);

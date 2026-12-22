@@ -26,7 +26,6 @@ import {
 } from '../../frontend/src/lib/stores/vault/vaultStore';
 import { createDefaultDelta } from '../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../core/account/state/persistent-state-map';
-import { createEmptyAccountJClaimAccumulator } from '../../core/account/j-claims/j-claim-accumulator';
 import type { AccountReplica } from '../../core/types/account';
 import { runWatchtowerSweep } from '../../core/node/watchtower/action';
 import {
@@ -162,8 +161,7 @@ const makeAccount = (
       deltas: PersistentAccountStateMap.fromEntries('deltas', [[1, delta]]),
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 4, rightResponseSeconds: 6 },
       jNonce: 0,

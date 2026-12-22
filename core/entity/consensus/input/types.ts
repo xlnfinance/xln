@@ -1,5 +1,4 @@
 import type {
-  EntityCandidate,
   EntityCandidateEffect,
   EntityInput,
   EntityOutput,
@@ -43,7 +42,6 @@ export type ApplyEntityInputResult = {
   workingReplica: EntityReplica;
   candidateEffects: EntityCandidateEffect[];
   storageChanges: RuntimeOverlayRecord[];
-  accountJClaimNodeChanges?: EntityCandidate['accountJClaimNodeChanges'];
   canonicalAppliedInput?: EntityInput;
   /** Exact Entity frame context produced or accepted by this input. */
   entityContext?: EntityInfraContext;
@@ -57,7 +55,6 @@ export type ApplyEntityInputContext = {
   jOutbox: JInput[];
   candidateEffects: EntityCandidateEffect[];
   storageChanges: RuntimeOverlayRecord[];
-  accountJClaimNodeChanges?: EntityCandidate['accountJClaimNodeChanges'];
   frameHash: string;
   /** False while Runtime stages one touched-only Entity candidate. */
   promoteCandidateState: boolean;
@@ -84,9 +81,6 @@ export const commitEntityConsensusInput = (
   workingReplica: context.workingReplica,
   candidateEffects: context.candidateEffects,
   storageChanges: context.storageChanges,
-  ...(context.accountJClaimNodeChanges
-    ? { accountJClaimNodeChanges: context.accountJClaimNodeChanges }
-    : {}),
   ...(context.canonicalAppliedInput
     ? { canonicalAppliedInput: context.canonicalAppliedInput }
     : {}),

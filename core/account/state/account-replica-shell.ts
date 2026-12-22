@@ -19,6 +19,7 @@ const ACCOUNT_STATE_COLLECTIONS = [
   'lendingIntents',
   'requestedRebalance',
   'requestedRebalanceFeeState',
+  'pendingJClaims',
   'rebalanceFeePolicies',
 ] as const satisfies readonly (keyof AccountState)[];
 
@@ -75,8 +76,6 @@ const forkAccountStateShell = (state: AccountState): AccountState => {
     ...state,
     domain: copyRecord(state.domain),
     disputeConfig: copyRecord(state.disputeConfig),
-    leftPendingJClaims: copyRecord(state.leftPendingJClaims),
-    rightPendingJClaims: copyRecord(state.rightPendingJClaims),
     ...(state.settlementWorkspace === undefined
       ? {}
       : { settlementWorkspace: copyWorkspace(state.settlementWorkspace) }),

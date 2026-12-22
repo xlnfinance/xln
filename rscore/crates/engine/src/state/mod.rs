@@ -131,13 +131,9 @@ pub struct AccountState {
     settlement_workspace: Option<CanonicalValue>,
     j_nonce: u64,
     last_finalized_j_height: u64,
-    /// Opaque section roots plus the J-claim accumulators now owned by the
-    /// native transition. See `CarriedSections` for the ownership split.
+    /// Opaque section roots.
     carried: crate::commitment::CarriedSections,
-    /// Content-addressed J-claim proof nodes. `Arc` makes the overwhelmingly
-    /// common payment candidate clone O(1); only a J claim path-copies this
-    /// small per-Account store through `Arc::make_mut`.
-    j_claim_store: Arc<crate::JClaimStore>,
+    pending_j_claims: PersistentRadixMap<crate::PendingJClaim>,
     /// Derived, never compared: the per-section memo for this account's state
     /// root. A payment moves one section; the other four are byte-identical to
     /// the previous commit and are reused instead of being rebuilt, encoded
@@ -165,6 +161,7 @@ pub struct AccountStateSeed {
 }
 
 mod lending;
+mod pending_j_claims;
 
 impl AccountState {
     pub fn new(
@@ -317,7 +314,7 @@ impl AccountState {
             j_nonce,
             last_finalized_j_height,
             carried,
-            j_claim_store: Arc::new(crate::JClaimStore::new()),
+            pending_j_claims: PersistentRadixMap::empty(),
             root_cache: crate::commitment::AccountRootCache::default(),
         })
     }
@@ -356,6 +353,7 @@ impl AccountState {
                 PersistentRadixMap::root_hash,
             ),
             pulls: self.pulls.root_hash(),
+            pending_j_claims: self.pending_j_claims.root_hash(),
         }
     }
 
@@ -776,74 +774,6 @@ impl AccountState {
         &self.carried
     }
 
-    pub fn j_claim_node_entries(&self) -> Vec<([u8; 32], crate::JClaimNode)> {
-        self.j_claim_store
-            .iter()
-            .map(|(hash, node)| (*hash, node.clone()))
-            .collect()
-    }
-
-    pub fn j_claim_node_changes_since(&self, base: &Self) -> crate::JClaimNodeChanges {
-        let new_nodes = self
-            .j_claim_store
-            .iter()
-            .filter(|(hash, node)| base.j_claim_store.get(*hash) != Some(*node))
-            .map(|(hash, node)| (*hash, node.clone()))
-            .collect();
-        let replaced_node_hashes = base
-            .j_claim_store
-            .keys()
-            .filter(|hash| !self.j_claim_store.contains_key(*hash))
-            .copied()
-            .collect();
-        crate::JClaimNodeChanges {
-            new_nodes,
-            replaced_node_hashes,
-        }
-    }
-
-    /// Install the exact checkpoint store and prove that both committed roots
-    /// are completely reachable before changing live state.
-    pub fn restore_j_claim_nodes(
-        &mut self,
-        entries: Vec<([u8; 32], crate::JClaimNode)>,
-    ) -> Result<(), StateError> {
-        let mut store = crate::JClaimStore::new();
-        for (hash, node) in entries {
-            if crate::hash_j_claim_node(&node)? != hash || store.insert(hash, node).is_some() {
-                return Err(StateError::JClaim(
-                    "ACCOUNT_J_CLAIM_STORE_ENTRY_INVALID".into(),
-                ));
-            }
-        }
-        crate::j_claims::validate_store_for_roots(
-            &store,
-            &[
-                self.carried.left_pending_j_claims.clone(),
-                self.carried.right_pending_j_claims.clone(),
-            ],
-        )?;
-        self.j_claim_store = Arc::new(store);
-        Ok(())
-    }
-
-    pub(crate) fn j_claim_store(&self) -> &crate::JClaimStore {
-        &self.j_claim_store
-    }
-
-    pub(crate) fn j_claim_store_mut(&mut self) -> &mut crate::JClaimStore {
-        Arc::make_mut(&mut self.j_claim_store)
-    }
-
-    pub(crate) fn set_j_claim_accumulators(
-        &mut self,
-        left: crate::commitment::JClaimAccumulator,
-        right: crate::commitment::JClaimAccumulator,
-    ) {
-        self.carried.left_pending_j_claims = left;
-        self.carried.right_pending_j_claims = right;
-    }
-
     pub(crate) fn set_j_nonce(&mut self, nonce: u64) {
         self.j_nonce = nonce;
     }
@@ -1148,13 +1078,6 @@ impl AccountReplica {
 
     pub const fn set_clause_evaluator(&mut self, address: [u8; 20]) {
         self.clause_evaluator = Some(address);
-    }
-
-    pub fn restore_j_claim_nodes(
-        &mut self,
-        entries: Vec<([u8; 32], crate::JClaimNode)>,
-    ) -> Result<(), StateError> {
-        self.state.restore_j_claim_nodes(entries)
     }
 
     pub fn envelope(&self) -> &crate::AccountEnvelope {

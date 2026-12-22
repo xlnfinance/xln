@@ -72,13 +72,13 @@ const convergeScenario = (env: RuntimeReplica, maxCycles = 15) => converge(env, 
 
 type AccountJProgress = {
   lastFinalizedJHeight: number;
-  pendingClaimCount: bigint;
+  pendingClaimCount: number;
 };
 
 function snapshotAccountJProgress(account: AccountState | undefined): AccountJProgress {
   return {
     lastFinalizedJHeight: account?.lastFinalizedJHeight || 0,
-    pendingClaimCount: (account?.leftPendingJClaims.count ?? 0n) + (account?.rightPendingJClaims.count ?? 0n),
+    pendingClaimCount: account?.pendingJClaims.size ?? 0,
   };
 }
 
@@ -704,7 +704,7 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
     );
 
     assert(
-      hubPost.pendingClaimCount === 0n && userPost.pendingClaimCount === 0n,
+      hubPost.pendingClaimCount === 0 && userPost.pendingClaimCount === 0,
       `Expected no pending J-claims for ${userId.slice(-4)} (hub=${hubPost.pendingClaimCount}, user=${userPost.pendingClaimCount})`,
       env,
     );
@@ -947,8 +947,8 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
     const userProgress = snapshotAccountJProgress(userAccount?.state);
     assert(
       hubProgress.lastFinalizedJHeight === userProgress.lastFinalizedJHeight &&
-        hubProgress.pendingClaimCount === 0n &&
-        userProgress.pendingClaimCount === 0n,
+        hubProgress.pendingClaimCount === 0 &&
+        userProgress.pendingClaimCount === 0,
       `Final bilateral J state diverged for ${userId.slice(-4)}`,
       env,
     );

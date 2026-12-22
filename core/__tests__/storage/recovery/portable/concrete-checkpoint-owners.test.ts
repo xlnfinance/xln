@@ -18,7 +18,6 @@ import { exportConcreteCheckpointSource } from '../../../../node/storage/read/co
 import {
   RSCORE_ACCOUNT_TREE_NAMESPACES,
   keyLiveEntity,
-  keyRscoreAccountJClaimPathNode,
   keyRscoreAccountRadixBranchNode,
   keyRscoreAccountRadixLeafNode,
   keyRscoreCheckpoint,
@@ -144,9 +143,8 @@ test('multi-Entity checkpoint exports each Account authority and rejects orphan 
 });
 
 test('Rust Account node rows export in every namespace the writer uses', async () => {
-  // The export table parsed namespace 6 as a J-claim key and rejected 7-9,
-  // while the writer and Rust valid_path_key use trees 1-6, 8, 9 and J-claims
-  // 7: a WAL holding such Rust-authority rows could not export a checkpoint.
+  // The export table must accept every tree the writer and Rust valid_path_key
+  // use, or a WAL holding Rust-authority rows could not export a checkpoint.
   const dbRoot = mkdtempSync(join(tmpdir(), 'xln-checkpoint-rscore-ns-'));
   const seed = `concrete checkpoint rscore namespaces ${dbRoot}`;
   const env = createEmptyEnv(seed);
@@ -183,7 +181,6 @@ test('Rust Account node rows export in every namespace the writer uses', async (
       ...RSCORE_ACCOUNT_TREE_NAMESPACES.map(namespace =>
         keyRscoreAccountRadixLeafNode(owner, account, namespace, Buffer.from([namespace]))),
       keyRscoreAccountRadixBranchNode(owner, account, 9, [1, 2]),
-      keyRscoreAccountJClaimPathNode(owner, account, 1, { kind: 'leaf', key: `0x${'cd'.repeat(32)}` }),
     ];
     const walDb = getRuntimeWalDb(env);
     await walDb.put(keyRscoreCheckpoint(owner), encodeBuffer({ owner }));

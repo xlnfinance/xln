@@ -176,7 +176,6 @@ export class TsAccountWorkerCoordinator {
         name,
         buildCanonicalJReplicaSnapshot(replica),
       ] as const),
-      jClaimNodes: [...(options.jClaimNodes ?? new Map())],
       settlementBoardAuthorities: [...(options.settlementBoardAuthorities ?? new Map())],
     } as const;
     try {

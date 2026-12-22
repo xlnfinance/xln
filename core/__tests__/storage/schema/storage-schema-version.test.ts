@@ -87,18 +87,18 @@ describe('storage schema boundary', () => {
     await expect(readStorageHead(memoryDbWithHead(currentHead(4)))).rejects.toThrow(
       `STORAGE_SCHEMA_MISMATCH:stored=4:current=${STORAGE_SCHEMA_VERSION}:boundary=storage-head`,
     );
-    expect(STORAGE_SCHEMA_VERSION).toBe(8);
+    expect(STORAGE_SCHEMA_VERSION).toBe(9);
   });
 
-  test.each([5, 6, 7])('rejects checkpoint version %i before decoding either history', async stored => {
+  test.each([5, 6, 7, 8])('rejects checkpoint version %i before decoding either history', async stored => {
     await expect(readStorageHead(memoryDbWithHead(currentHead(stored)))).rejects.toThrow(
-      `STORAGE_SCHEMA_MISMATCH:stored=${stored}:current=8:boundary=storage-head`,
+      `STORAGE_SCHEMA_MISMATCH:stored=${stored}:current=9:boundary=storage-head`,
     );
   });
 
   test('pins the one current frame format as one inseparable descriptor', () => {
     expect(STORAGE_FRAME_FORMAT).toEqual({
-      schemaVersion: 8,
+      schemaVersion: 9,
       domain: 'xln.storage.frame',
       postStateDomain: 'xln.storage.postState',
       algorithmId: 'sha256',

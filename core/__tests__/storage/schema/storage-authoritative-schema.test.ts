@@ -3,7 +3,6 @@ import { rmSync } from 'fs';
 import { Level } from 'level';
 
 import {
-  validatePersistedAccountJClaimPathNode,
   validatePersistedCertifiedBoardPathNode,
   validateStorageAccountDocValue,
   validateStorageEntityCoreDocValue,
@@ -24,7 +23,6 @@ import { hashEntityCommandTxs } from '../../../entity/command/command-codec';
 import {
   KEY_HEAD,
   STORAGE_SCHEMA_VERSION,
-  keyAccountJClaimPathNode,
   keyCertifiedBoardPathNode,
   keyFrame,
   keyLiveAccount,
@@ -99,11 +97,6 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
       'certified-board-path',
       keyCertifiedBoardPathNode(entityId, { kind: 'leaf', key: hash }),
       validatePersistedCertifiedBoardPathNode,
-    ],
-    [
-      'account-j-path',
-      keyAccountJClaimPathNode(entityId, counterpartyId, 0, { kind: 'leaf', key: hash }),
-      validatePersistedAccountJClaimPathNode,
     ],
   ] as const;
 

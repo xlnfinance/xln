@@ -12,9 +12,12 @@ use super::event_types::{
 };
 use super::event_value::canonical_event_data_value;
 use crate::StateError;
-use crate::j_claims::codec::j_error;
 
 pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+pub(crate) fn j_error(message: impl Into<String>) -> StateError {
+    StateError::JClaim(message.into())
+}
 
 pub fn canonical_events_hash(events: &[JurisdictionEvent]) -> Result<[u8; 32], StateError> {
     let ordered = ordered_events(events)?;

@@ -1,11 +1,8 @@
-use num_bigint::BigInt;
-use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, compute_flat_integrity_root};
 
 use crate::{AccountDisputeConfig, AccountIdentity, StateError};
 
 const ACCOUNT_STATE_NAMESPACE: &str = "account.state";
-const EMPTY_J_CLAIM_DOMAIN: &[u8] = b"xln.account-j-claim.empty.v1";
 
 pub(crate) struct PaymentAccountRoots {
     pub deltas: [u8; 32],
@@ -16,6 +13,7 @@ pub(crate) struct PaymentAccountRoots {
     pub requested_rebalance: [u8; 32],
     pub requested_rebalance_fee_state: [u8; 32],
     pub pulls: [u8; 32],
+    pub pending_j_claims: [u8; 32],
 }
 
 pub(crate) struct AccountJournal {
@@ -23,35 +21,15 @@ pub(crate) struct AccountJournal {
     pub last_finalized_j_height: u64,
 }
 
-/// Roots without native bodies plus the two native J-claim accumulators.
+/// Roots of sections kept without native bodies.
 ///
 /// Pulls, subcontracts and requested-rebalance maps remain opaque commitments.
-/// J-claim roots/counts are updated only through verified Patricia witnesses;
-/// the corresponding node store lives beside `AccountState` and is restored
-/// independently from the checkpoint node table.
 #[derive(Clone, Default)]
 pub struct CarriedSections {
     pub pulls_root: [u8; 32],
     pub subcontracts_root: [u8; 32],
     pub requested_rebalance_root: [u8; 32],
     pub requested_rebalance_fee_state_root: [u8; 32],
-    pub left_pending_j_claims: JClaimAccumulator,
-    pub right_pending_j_claims: JClaimAccumulator,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JClaimAccumulator {
-    pub root: [u8; 32],
-    pub count: u64,
-}
-
-impl Default for JClaimAccumulator {
-    fn default() -> Self {
-        Self {
-            root: Keccak256::digest(EMPTY_J_CLAIM_DOMAIN).into(),
-            count: 0,
-        }
-    }
 }
 
 pub(crate) fn payment_account_state_root(
@@ -84,8 +62,8 @@ pub(crate) fn payment_account_state_root(
 /// instead of being rebuilt as a canonical value, encoded and hashed again.
 /// `(deltas root, jNonce, left response seconds, right response seconds)`.
 type FinancialKey = ([u8; 32], u64, u32, u32);
-/// `(last finalized J height, left claims root+count, right claims root+count)`.
-type JurisdictionKey = (u64, [u8; 32], u64, [u8; 32], u64);
+/// `(last finalized J height, pending claims root)`.
+type JurisdictionKey = (u64, [u8; 32]);
 type CommitmentsKey = ([[u8; 32]; 5], Option<[u8; 32]>);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -175,14 +153,8 @@ fn commitments_key(
     ))
 }
 
-fn jurisdiction_key(journal: &AccountJournal, carried: &CarriedSections) -> JurisdictionKey {
-    (
-        journal.last_finalized_j_height,
-        carried.left_pending_j_claims.root,
-        carried.left_pending_j_claims.count,
-        carried.right_pending_j_claims.root,
-        carried.right_pending_j_claims.count,
-    )
+fn jurisdiction_key(roots: &PaymentAccountRoots, journal: &AccountJournal) -> JurisdictionKey {
+    (journal.last_finalized_j_height, roots.pending_j_claims)
 }
 
 fn rebalance_key(roots: &PaymentAccountRoots, _carried: &CarriedSections) -> [[u8; 32]; 3] {
@@ -212,7 +184,7 @@ pub(crate) fn cached_payment_account_state_root(
         return None;
     }
     let (jurisdiction_cached, jurisdiction) = cache.jurisdiction.as_ref()?;
-    if *jurisdiction_cached != jurisdiction_key(journal, carried) {
+    if *jurisdiction_cached != jurisdiction_key(roots, journal) {
         return None;
     }
     let (rebalance_cached, rebalance) = cache.rebalance.as_ref()?;
@@ -266,7 +238,7 @@ pub(crate) fn refresh_payment_account_state_root(
     )?;
     let jurisdiction = refresh_section(
         &mut cache.jurisdiction,
-        jurisdiction_key(journal, carried),
+        jurisdiction_key(roots, journal),
         &entries[3],
     )?;
     let rebalance = refresh_section(
@@ -319,6 +291,7 @@ fn account_state_entries_ref(
             requested_rebalance: roots.requested_rebalance,
             requested_rebalance_fee_state: roots.requested_rebalance_fee_state,
             pulls: roots.pulls,
+            pending_j_claims: roots.pending_j_claims,
         },
         AccountJournal {
             j_nonce: journal.j_nonce,
@@ -373,14 +346,7 @@ fn account_state_entries(
                     "lastFinalizedJHeight",
                     number(journal.last_finalized_j_height)?,
                 ),
-                (
-                    "leftPendingJClaims",
-                    claim_value(&carried.left_pending_j_claims),
-                ),
-                (
-                    "rightPendingJClaims",
-                    claim_value(&carried.right_pending_j_claims),
-                ),
+                ("pendingJClaimsRoot", root_value(&roots.pending_j_claims)),
             ]),
         ),
         (
@@ -427,20 +393,6 @@ fn dispute_config_value(config: AccountDisputeConfig) -> Result<CanonicalValue, 
             number(u64::from(config.right_response_seconds()))?,
         ),
     ]))
-}
-
-fn claim_value(accumulator: &JClaimAccumulator) -> CanonicalValue {
-    object(vec![
-        (
-            "version",
-            CanonicalValue::Number(CanonicalNumber::from_u32(1)),
-        ),
-        ("root", root_value(&accumulator.root)),
-        (
-            "count",
-            CanonicalValue::BigInt(BigInt::from(accumulator.count)),
-        ),
-    ])
 }
 
 fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {

@@ -27,7 +27,6 @@ import {
   sameAccountStateDomain,
 } from '../../../../../account/commitment/state-root';
 import { applyAccountInput } from '../../../../../account/consensus';
-import { createEmptyAccountJClaimAccumulator } from '../../../../../account/j-claims/j-claim-accumulator';
 import { MAX_PROFILE_ADVERTISED_ACCOUNTS } from '../../../../profile/profile-descriptor';
 import { buildHubRebalancePolicyTxs } from './admin';
 import { entityTokenUsdAnchors } from '../../../../../jurisdiction/machine/jurisdiction-runtime';
@@ -84,8 +83,7 @@ const insertLocalAccount = (
       locks: PersistentAccountStateMap.empty<string, HtlcLock>('locks'),
       swapOffers: PersistentAccountStateMap.empty<string, SwapOffer>('swapOffers'),
       pulls: PersistentAccountStateMap.empty<string, PullCommitment>('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig,
       jNonce: 0,

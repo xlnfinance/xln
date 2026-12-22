@@ -11,9 +11,10 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 8 stores each Runtime outbox body once and an ordered index per frame. A store
-// with the earlier per-frame outbox rows is rejected at the door.
-export const STORAGE_SCHEMA_VERSION = 8;
+// Version 9 keeps the J claims that wait for the other side as one Account tree by
+// J height, and a cross-chain fill as one ratio. Version 8 stores each Runtime outbox
+// body once and an ordered index per frame. An earlier store is rejected at the door.
+export const STORAGE_SCHEMA_VERSION = 9;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,
@@ -89,11 +90,10 @@ const KEY_RSCORE_ACCOUNT = 0x18;
 /** Rust-owned Account Patricia records, scoped by owner, peer and namespace. */
 const KEY_RSCORE_ACCOUNT_NODE = 0x19;
 /**
- * 0x19 namespaces, as in Rust `valid_path_key`: radix-16 Account trees and one
- * binary-Patricia J-claim section.
+ * 0x19 namespaces, as in Rust `valid_path_key`, in the order of the node-change
+ * columns of one checkpoint Account row; subcontracts (10) are its last column.
  */
-export const RSCORE_ACCOUNT_TREE_NAMESPACES = [1, 2, 3, 4, 5, 6, 8, 9, 10] as const;
-export const RSCORE_ACCOUNT_J_CLAIM_NAMESPACE = 7;
+export const RSCORE_ACCOUNT_TREE_NAMESPACES = [1, 2, 3, 4, 5, 6, 8, 9, 7, 10] as const;
 export const KEY_LIVE_ENTITY = 0x21;
 export const KEY_LIVE_ACCOUNT = 0x22;
 export const KEY_LIVE_BOOK = 0x23;
@@ -102,8 +102,6 @@ export const KEY_LIVE_ACCOUNT_FIELD = 0x24;
 export const KEY_LIVE_REPLICA_META = 0x26;
 /** Board Patricia rows keyed by `(owning Entity, logical binary path)`. */
 export const KEY_CERTIFIED_BOARD_NODE = 0x2a;
-/** Account J-claim rows keyed by `(owner, counterparty, side, logical binary path)`. */
-export const KEY_ACCOUNT_J_CLAIM_NODE = 0x2c;
 export const KEY_LIVE_BOOK_BRANCH = 0x2d;
 export const KEY_LIVE_BOOK_LEAF = 0x2e;
 export const KEY_LIVE_ACCOUNT_BRANCH = 0x2f;
@@ -120,8 +118,8 @@ export const KEY_LIVE_ENTITY_FIELD = 0x36;
 export const KEY_LIVE_ENTITY_BRANCH = 0x37;
 /** Exact leaf nodes of Entity-owned persistent collections. */
 export const KEY_LIVE_ENTITY_LEAF = 0x38;
-/** Certified-board and Account J-claim nodes, keyed by owner and path. */
-export const AUXILIARY_NODE_TAGS = [KEY_CERTIFIED_BOARD_NODE, KEY_ACCOUNT_J_CLAIM_NODE] as const;
+/** Certified-board nodes, keyed by owner and path. */
+export const AUXILIARY_NODE_TAGS = [KEY_CERTIFIED_BOARD_NODE] as const;
 /** Graph rows of live Entity, Book and Account state; their owner documents come first. */
 const LIVE_GRAPH_TAGS = [
   KEY_LIVE_ENTITY_FIELD,
@@ -379,29 +377,6 @@ export const keyRscoreAccountNodePrefix = (
     hexBytes(accountId),
     ...(namespaceTag === undefined ? [] : [Buffer.from([namespaceTag])]),
     ...(kind === undefined ? [] : [Buffer.from([kind])]),
-  );
-};
-
-/**
- * Rust Account J-claim nodes share the Account checkpoint namespace, but the
- * two Patricia roots are independent. The side is therefore part of the
- * permanent logical section, followed by the branch path or full leaf key.
- */
-export const keyRscoreAccountJClaimPathNode = (
-  ownerEntityId: string,
-  accountId: string,
-  side: 0 | 1,
-  path: BinaryPatriciaPath,
-): Buffer => {
-  const encodedPath = keyBinaryPatriciaStoragePath(path);
-  const kind = encodedPath[0];
-  if (kind !== 0 && kind !== 1) throw new Error('STORAGE_RSCORE_J_CLAIM_PATH_KIND');
-  return keyRscoreAccountNode(
-    ownerEntityId,
-    accountId,
-    RSCORE_ACCOUNT_J_CLAIM_NAMESPACE,
-    kind,
-    Buffer.concat([Buffer.from([side]), encodedPath.subarray(1)]),
   );
 };
 
@@ -693,30 +668,6 @@ const parseBinaryPatriciaStoragePath = (
   return path;
 };
 
-export const parseRscoreAccountJClaimPathNodeKey = (key: Buffer) => {
-  if (
-    key.byteLength <= 68 ||
-    key[0] !== KEY_RSCORE_ACCOUNT_NODE ||
-    key[65] !== RSCORE_ACCOUNT_J_CLAIM_NAMESPACE
-  ) {
-    throw new Error('STORAGE_RSCORE_J_CLAIM_PATH_KEY_INVALID');
-  }
-  const kind = key[66];
-  const side = key[67];
-  if ((kind !== 0 && kind !== 1) || (side !== 0 && side !== 1)) {
-    throw new Error('STORAGE_RSCORE_J_CLAIM_PATH_HEADER_INVALID');
-  }
-  return {
-    ownerEntityId: decodeEntityId(key.subarray(1, 33)),
-    accountId: decodeEntityId(key.subarray(33, 65)),
-    side,
-    path: parseBinaryPatriciaStoragePath(
-      Buffer.concat([Buffer.from([kind]), key.subarray(68)]),
-      'STORAGE_RSCORE_J_CLAIM',
-    ),
-  };
-};
-
 export const keyCertifiedBoardNodePrefix = (ownerEntityId?: string): Buffer =>
   livePrefix(KEY_CERTIFIED_BOARD_NODE, ownerEntityId);
 
@@ -735,49 +686,6 @@ export const parseCertifiedBoardPathNodeKey = (key: Buffer) => {
   return {
     ownerEntityId: decodeEntityId(key.subarray(1, 33)),
     path: parseBinaryPatriciaStoragePath(key.subarray(33), 'STORAGE_CERTIFIED_BOARD'),
-  };
-};
-
-export const keyAccountJClaimNodePrefix = (
-  ownerEntityId?: string,
-  counterpartyId?: string,
-  side?: 0 | 1,
-): Buffer => {
-  if (counterpartyId !== undefined && ownerEntityId === undefined) {
-    throw new Error('STORAGE_ACCOUNT_J_CLAIM_COUNTERPARTY_WITHOUT_OWNER');
-  }
-  if (side !== undefined && counterpartyId === undefined) {
-    throw new Error('STORAGE_ACCOUNT_J_CLAIM_SIDE_WITHOUT_ACCOUNT');
-  }
-  return rowKey(
-    KEY_ACCOUNT_J_CLAIM_NODE,
-    ...(ownerEntityId === undefined ? [] : [hexBytes(ownerEntityId)]),
-    ...(counterpartyId === undefined ? [] : [hexBytes(counterpartyId)]),
-    ...(side === undefined ? [] : [Buffer.from([side])]),
-  );
-};
-
-export const keyAccountJClaimPathNode = (
-  ownerEntityId: string,
-  counterpartyId: string,
-  side: 0 | 1,
-  path: BinaryPatriciaPath,
-): Buffer => Buffer.concat([
-  keyAccountJClaimNodePrefix(ownerEntityId, counterpartyId, side),
-  keyBinaryPatriciaStoragePath(path),
-]);
-
-export const parseAccountJClaimPathNodeKey = (key: Buffer) => {
-  if (key.byteLength <= 66 || key[0] !== KEY_ACCOUNT_J_CLAIM_NODE) {
-    throw new Error('STORAGE_ACCOUNT_J_CLAIM_PATH_KEY_INVALID');
-  }
-  const side = key[65];
-  if (side !== 0 && side !== 1) throw new Error('STORAGE_ACCOUNT_J_CLAIM_PATH_SIDE_INVALID');
-  return {
-    ownerEntityId: decodeEntityId(key.subarray(1, 33)),
-    counterpartyId: decodeEntityId(key.subarray(33, 65)),
-    side,
-    path: parseBinaryPatriciaStoragePath(key.subarray(66), 'STORAGE_ACCOUNT_J_CLAIM'),
   };
 };
 

@@ -13,7 +13,7 @@ const oracleDigest = (value: unknown): string =>
 
 test('production TS lending edges reproduce the Rust differential oracle', async () => {
   const actual = await executeLendingEdges();
-  expect(oracleDigest(actual)).toBe('d865166e05ef978650048910136a9f5e5e71b2c44acec2083e4185dea59ab30c');
+  expect(oracleDigest(actual)).toBe('ca14013b5bba0cd87779898966474456e5338b3b8704f2a836ddf680d427931e');
   expect(new Set(actual.cases.flatMap(row => row.steps.map(step => step.txType))).size).toBe(7);
 });
 
@@ -29,7 +29,7 @@ test('production TS bank commands, lifecycle and snapshots reproduce the Rust or
     expect(snapshot.wire.slice(30)).toEqual([null, null, null]);
   }
   expect(oracleDigest(vectors)).toBe(
-    '2377cff7a5a9bc77db9d39fd2854b676f96bcfafe663d1a185e91861ba837c8c',
+    '2f0979212e804a38c51bf06eef66bbcc3b0ef6251244e47de166356e582032b0',
   );
 });
 

@@ -8,7 +8,6 @@ import type {
   ProposeAccountFrameResult,
 } from '../../../account/consensus/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
-import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
 import type { PersistentRadixNodeCommitment } from '../../../protocol/state/persistent-radix-value-map';
 import type { OpCounterSnapshot } from '../../../support/performance/op-counters';
 import type { AccountAuthorityCommittedHanko } from '../../../entity/runtime-context';
@@ -38,7 +37,6 @@ export type TsAccountWorkerOptions = Readonly<{
   logicalShardToWorker?: readonly number[];
   accounts: ReadonlyMap<string, AccountReplica>;
   jReplicas?: ReadonlyMap<string, JReplica>;
-  jClaimNodes?: ReadonlyMap<string, AccountJClaimNode>;
   /** Deterministic board authority known at worker startup, keyed by Entity id. */
   settlementBoardAuthorities?: ReadonlyMap<string, string>;
 }>;
@@ -194,7 +192,6 @@ export type TsAccountWorkerInitPayload = Readonly<{
   ownerEntityId: string;
   accounts: readonly (readonly [accountId: string, account: Record<string, unknown>])[];
   jReplicas: readonly (readonly [string, JReplica])[];
-  jClaimNodes: readonly (readonly [string, AccountJClaimNode])[];
   settlementBoardAuthorities: readonly (readonly [string, string])[];
 }>;
 

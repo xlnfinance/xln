@@ -3098,8 +3098,6 @@ mod tests {
             j_height: 8,
             j_block_hash: [0x88; 32],
             events: Vec::new(),
-            left_proof: None,
-            right_proof: None,
         });
         let frozen = |tx_type: &'static str| {
             Some(AccountRejection::SettlementSignedAccountFrozen { tx_type })

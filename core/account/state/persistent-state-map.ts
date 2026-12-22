@@ -24,6 +24,7 @@ export const ACCOUNT_STATE_MAP_NAMESPACES = [
   'requestedRebalance',
   'requestedRebalanceFeeState',
   'rebalanceFeePolicies',
+  'pendingJClaims',
   'pendingWithdrawals',
   'rebalanceShadowPolicy',
   'rebalanceShadowSubmitted',

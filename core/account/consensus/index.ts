@@ -10,7 +10,6 @@ import type {
   AccountFrame,
   AccountInput,
   AccountOutput,
-  AccountTx,
 } from '../../types/account';
 import type { AccountConsensusContext } from './context';
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../protocol/state/account-input-clone';
@@ -28,13 +27,10 @@ import type { AccountDraftReplica } from '../state/account-state-draft';
 import type { AccountTxRejection, ApplyAccountTxOk } from '../tx/apply-types';
 import {
   accountTxFailureMessage,
-  accountTxValidationRejected,
   assertNever,
   isLocallySentHtlcFailure,
 } from '../tx/apply-result';
-import { prepareAccountJClaimTx } from '../j-claims/j-claim-transition';
 import { createStructuredLogger, shortId } from '../../support/logger';
-import { accountTxFrameDigest } from './frame/hash';
 import {
   assertNoUnilateralSettlementMutation,
   buildAccountProofBodyFromJurisdictions,
@@ -54,11 +50,6 @@ import type {
 import { createDisputeProofHashWithNonce } from '../../protocol/dispute/proof-builder';
 import { getMinimumSafeSettlementNonce } from '../../protocol/settlement/operations';
 import { computeAccountStateSectionHashes } from '../commitment/state-root';
-import { createAccountJClaimSession, type AccountJClaimSession } from '../j-claims/j-claim-session';
-import type {
-  AccountJClaimNodeChanges,
-  AccountJClaimNodeStore,
-} from '../../types/finance/account-j-claims';
 import {
   isIncomingCreditGatedAccountTx,
   isNonEvictableCrossJCreditAccountTx,
@@ -115,7 +106,6 @@ type IncomingFrameValidation = {
   clonedMachine: AccountReplica;
   proofResult: ReturnType<typeof buildAccountProofBodyFromJurisdictions>;
   candidateEffects: AccountOutput[];
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
   processEvents: string[];
   revealedSecrets: AccountRevealedSecret[];
   swapOffersCreated: AccountSwapOfferCreated[];
@@ -195,23 +185,6 @@ const collectIncomingOkOutcome = (
   }
 };
 
-/**
- * Both claim witnesses are derivable from the committed accumulators, so the
- * receiver rebuilds them like the proposer did and requires the signed tx to
- * match. Verifying the peer's own witness instead threw on a bad link, order
- * or missing proof and halted the Runtime. Parity: Rust regenerates prepared
- * claims and rejects `applied != frame.txs` (consensus/incoming/apply.rs).
- */
-const jEventClaimWitnessMismatch = (
-  machine: AccountDraftReplica,
-  tx: Extract<AccountTx, { type: 'j_event_claim' }>,
-  session: AccountJClaimSession,
-): boolean => {
-  if (tx.data.leftProof === undefined || tx.data.rightProof === undefined) return true;
-  const expected = prepareAccountJClaimTx(machine.state, tx, getAccountStateDomain(machine.state), session);
-  return accountTxFrameDigest(expected) !== accountTxFrameDigest(tx);
-};
-
 const replayIncomingFrameOnClone = async (
   context: AccountConsensusContext,
   clonedMachine: AccountDraftReplica,
@@ -220,7 +193,6 @@ const replayIncomingFrameOnClone = async (
   proposerIsLeft: boolean,
   frameJHeight: number,
   events: string[],
-  jClaimSession: AccountJClaimSession,
   securityContext: AccountInputSecurityContext,
 ): Promise<IncomingFrameReplayResult> => {
   const replay: IncomingFrameReplay = {
@@ -233,17 +205,6 @@ const replayIncomingFrameOnClone = async (
     timedOutHashlocks: [],
   };
   for (const accountTx of receivedFrame.accountTxs) {
-    if (accountTx.type === 'j_event_claim' && jEventClaimWitnessMismatch(clonedMachine, accountTx, jClaimSession)) {
-      const message = 'ACCOUNT_INPUT_FRAME_J_CLAIM_WITNESS_MISMATCH';
-      return {
-        kind: 'return',
-        result: accountInputTxRejected(
-          accountTxValidationRejected(message, []).rejection,
-          events,
-          `Frame application failed: ${message}`,
-        ),
-      };
-    }
     const beforeSettlement = captureSettlementVector(clonedMachine);
     const result = await applyAccountTx(
       clonedMachine,
@@ -253,7 +214,6 @@ const replayIncomingFrameOnClone = async (
       frameJHeight,
       true,
       context,
-      jClaimSession,
       securityContext.counterpartyCertifiedBoard?.boardHash,
       {
         timestamp: securityContext.entityTimestamp,
@@ -295,8 +255,7 @@ const validateIncomingCommittedState = (
     receivedAccountStateRoot: receivedFrame.accountStateRoot,
     localAccountStateSectionHashes: computeAccountStateSectionHashes(account.state),
     lastFinalizedJHeight: account.state.lastFinalizedJHeight,
-    leftPendingJClaims: account.state.leftPendingJClaims,
-    rightPendingJClaims: account.state.rightPendingJClaims,
+    pendingJClaims: account.state.pendingJClaims,
   });
   return accountInputValidationRejected('Bilateral account state root mismatch', events);
 };
@@ -342,7 +301,6 @@ const evaluateIncomingPerTxCreditorRisk = async (
   receivedFrame: AccountFrame,
   proposerIsLeft: boolean,
   frameJHeight: number,
-  accountJClaimNodeStore: AccountJClaimNodeStore,
   securityContext: AccountInputSecurityContext,
 ): Promise<string | undefined> => {
   const validateCreditor = context.validateLocalCreditorRisk;
@@ -353,7 +311,6 @@ const evaluateIncomingPerTxCreditorRisk = async (
   ) {
     return undefined;
   }
-  const stepJClaimSession = createAccountJClaimSession(accountJClaimNodeStore);
   let stepBase = account;
   for (const accountTx of receivedFrame.accountTxs) {
     const stepTransition = beginAccountTransition(stepBase);
@@ -368,7 +325,6 @@ const evaluateIncomingPerTxCreditorRisk = async (
         frameJHeight,
         true,
         context,
-        stepJClaimSession,
         securityContext.counterpartyCertifiedBoard?.boardHash,
         {
           timestamp: securityContext.entityTimestamp,
@@ -477,12 +433,11 @@ const evaluateIncomingCreditorPolicyOutcome = async (
   frameJHeight: number,
   localProofBodyHash: string,
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
-  accountJClaimNodeStore: AccountJClaimNodeStore,
   securityContext: AccountInputSecurityContext,
   events: string[],
 ): Promise<CreditorPolicyDecision | undefined> => {
   const perTxCreditorError = await evaluateIncomingPerTxCreditorRisk(
-    context, account, receivedFrame, proposerIsLeft, frameJHeight, accountJClaimNodeStore, securityContext,
+    context, account, receivedFrame, proposerIsLeft, frameJHeight, securityContext,
   );
   return evaluateIncomingLocalCreditorPolicy(
     context, account, validatedMachine, input, receivedFrame,
@@ -494,7 +449,7 @@ async function validateIncomingFrameOnDraft(
   context: AccountConsensusContext, account: AccountReplica, input: AccountInput,
   receivedFrame: AccountFrame, proposerIsLeft: boolean, frameJHeight: number,
   events: string[], validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
-  accountJClaimNodeStore: AccountJClaimNodeStore, securityContext: AccountInputSecurityContext,
+  securityContext: AccountInputSecurityContext,
 ): Promise<IncomingFrameValidationResult> {
   // Frame body hash was already verified against the signed stateHash in preflight.
   const transition = timePerfPhase(
@@ -503,7 +458,6 @@ async function validateIncomingFrameOnDraft(
   );
   const clonedMachine = accountTransitionView(transition);
   let sealed = false;
-  const jClaimSession = createAccountJClaimSession(accountJClaimNodeStore);
   try {
     accountLog.debug('frame.receiver_validate', {
       height: receivedFrame.height,
@@ -513,7 +467,7 @@ async function validateIncomingFrameOnDraft(
       'account.receive.replayTxs',
       () => replayIncomingFrameOnClone(
         context, clonedMachine, input, receivedFrame, proposerIsLeft, frameJHeight,
-        events, jClaimSession, securityContext,
+        events, securityContext,
       ),
     );
     if (replayResult.kind === 'return') {
@@ -543,7 +497,7 @@ async function validateIncomingFrameOnDraft(
     const localProofBodyHash = proofResult.proofBodyHash;
     const creditorPolicy = await evaluateIncomingCreditorPolicyOutcome(
       context, account, validatedMachine, input, receivedFrame, proposerIsLeft, frameJHeight,
-      localProofBodyHash, validatedCounterpartyDisputeHanko, accountJClaimNodeStore, securityContext, events,
+      localProofBodyHash, validatedCounterpartyDisputeHanko, securityContext, events,
     );
     if (creditorPolicy?.kind === 'refuse') return { kind: 'return', result: creditorPolicy.result };
     const frameHankoError = getIncomingFrameDisputeHankoError(
@@ -556,13 +510,11 @@ async function validateIncomingFrameOnDraft(
       return { kind: 'return', result: rejectAccountInput('ACCOUNT_INPUT_LOCAL_CREDIT_POLICY_REJECTED', creditorPolicy.reason, events) };
     }
     logAcceptedIncomingFrame(input, receivedFrame);
-    const accountJClaimNodeChanges = jClaimSession.changes();
     return {
       kind: 'continue',
       validation: {
         clonedMachine: committed.account,
         proofResult,
-        ...(accountJClaimNodeChanges ? { accountJClaimNodeChanges } : {}),
         ...replayResult.replay,
       },
     };
@@ -583,7 +535,6 @@ async function commitIncomingFrameOnRealState(
   validatedCounterpartyDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   events: string[],
   committedFrames: AccountCommittedFrame[],
-  committedJClaims: AccountJClaimSession,
   securityContext: AccountInputSecurityContext,
   timedOutHashlocks: string[],
   candidateEffects: AccountOutput[],
@@ -608,9 +559,6 @@ async function commitIncomingFrameOnRealState(
   }
   timedOutHashlocks.push(...validation.timedOutHashlocks);
   candidateEffects.push(...validation.candidateEffects);
-  if (validation.accountJClaimNodeChanges) {
-    committedJClaims.absorb(validation.accountJClaimNodeChanges);
-  }
 
   accountLog.debug('frame.commit.complete', {
     side: 'receiver',
@@ -917,7 +865,6 @@ async function handleIncomingAccountFrame(
   events: string[],
   timedOutHashlocks: string[],
   committedFrames: AccountCommittedFrame[],
-  committedJClaims: AccountJClaimSession,
   securityContext: AccountInputSecurityContext,
   candidateEffects: AccountOutput[],
 ): Promise<IncomingFrameResult> {
@@ -954,7 +901,6 @@ async function handleIncomingAccountFrame(
     preflight.frameJHeight,
     events,
     validatedCounterpartyDisputeHanko,
-    committedJClaims.store,
     securityContext,
   );
   if (validationResult.kind === 'return') {
@@ -982,7 +928,6 @@ async function handleIncomingAccountFrame(
     validatedCounterpartyDisputeHanko,
     events,
     committedFrames,
-    committedJClaims,
     securityContext,
     timedOutHashlocks,
     candidateEffects,
@@ -1013,7 +958,6 @@ type AccountInputSession = {
   events: string[];
   timedOutHashlocks: string[];
   committedFrames: AccountCommittedFrame[];
-  committedJClaims: ReturnType<typeof createAccountJClaimSession>;
   candidateEffects: AccountOutput[];
 };
 
@@ -1035,7 +979,6 @@ const createAccountInputSession = (
   events,
   timedOutHashlocks: [],
   committedFrames: [],
-  committedJClaims: createAccountJClaimSession(context.jClaimNodeStore),
   candidateEffects: [],
 });
 
@@ -1050,7 +993,6 @@ const finishAccountInput = (
     const { reason, signedFrame } = result.disputeRequired;
     if (signedFrame) session.account.shadow.rejectedFrameEvidence = { reason, ...structuredClone(signedFrame) };
   }
-  const accountJClaimNodeChanges = session.committedJClaims.changes();
   return {
     ...result,
     // A certified ACK commits before its bundled successor is replayed. A
@@ -1058,7 +1000,6 @@ const finishAccountInput = (
     ...(session.committedFrames.length > 0 ? { committedFrames: session.committedFrames } : {}),
     ...(session.timedOutHashlocks.length > 0 ? { timedOutHashlocks: session.timedOutHashlocks } : {}),
     ...(session.candidateEffects.length > 0 ? { candidateEffects: session.candidateEffects } : {}),
-    ...(accountJClaimNodeChanges ? { accountJClaimNodeChanges } : {}),
   };
 };
 
@@ -1074,7 +1015,6 @@ const handleAccountAckPhase = async (
     events,
     timedOutHashlocks,
     committedFrames,
-    committedJClaims,
     candidateEffects,
   } = session;
   let disputeHanko: ValidatedCounterpartyDisputeHanko | undefined;
@@ -1109,7 +1049,6 @@ const handleAccountAckPhase = async (
     events,
     timedOutHashlocks,
     committedFrames,
-    committedJClaims,
     securityContext,
     candidateEffects,
   );
@@ -1209,7 +1148,6 @@ const handleAccountProposalPhase = async (
     events,
     timedOutHashlocks,
     committedFrames,
-    committedJClaims,
     candidateEffects,
   } = session;
   let disputeHanko: ValidatedCounterpartyDisputeHanko | undefined;
@@ -1234,7 +1172,6 @@ const handleAccountProposalPhase = async (
     events,
     timedOutHashlocks,
     committedFrames,
-    committedJClaims,
     securityContext,
     candidateEffects,
   );
@@ -1292,7 +1229,7 @@ export async function applyAccountInput(
     );
   }
   if (input.kind === 'enqueue') {
-    return applyAccountEnqueue(account, input, context.jClaimNodeStore);
+    return applyAccountEnqueue(account, input);
   }
   const envelopeError = getAccountInputEnvelopeError(account.state, input);
   if (envelopeError) {

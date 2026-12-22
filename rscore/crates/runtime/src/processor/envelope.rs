@@ -14,8 +14,7 @@ use xln_rscore_protocol::hex_util::is_canonical_hex as canonical_hex;
 use crate::{TaggedJsonError, canonical_value_from_tagged_json, restore::MigrationOrigin};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const INFRASTRUCTURE_MAP_FIELDS: [&str; 7] = [
-    "accountJClaimNodes",
+const INFRASTRUCTURE_MAP_FIELDS: [&str; 6] = [
     "certifiedBoardNodes",
     "certifiedRegistrationEvidence",
     "entityEncryptionSeeds",
@@ -23,8 +22,7 @@ const INFRASTRUCTURE_MAP_FIELDS: [&str; 7] = [
     "pendingJurisdictionImports",
     "numberedRegistrationIntents",
 ];
-const INFRASTRUCTURE_FIELDS: [&str; 10] = [
-    "accountJClaimNodes",
+const INFRASTRUCTURE_FIELDS: [&str; 9] = [
     "certifiedBoardNodes",
     "certifiedRegistrationEvidence",
     "entityEncryptionSeeds",
@@ -1035,7 +1033,7 @@ mod tests {
             "activeJurisdiction":"Testnet",
             "runtimeConfig":{"loopIntervalMs":0,"minFrameDelayMs":5},
             "infrastructure":{
-                "accountJClaimNodes":map(),"certifiedBoardNodes":map(),
+                "certifiedBoardNodes":map(),
                 "certifiedRegistrationEvidence":map(),
                 "entityEncryptionSeeds":map(),"runtimeAdapterCommandFrontiers":map()
             },
@@ -1293,7 +1291,6 @@ mod tests {
     fn optional_infrastructure_maps_preserve_exact_absence() {
         let mut machine = fixture();
         machine["infrastructure"] = json!({
-            "accountJClaimNodes": map(),
             "certifiedBoardNodes": map(),
             "entityEncryptionSeeds": map(),
         });

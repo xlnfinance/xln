@@ -11,7 +11,6 @@ import { deriveSignerKeySync } from '../../../account/crypto';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { installJurisdictions, makeJurisdiction } from '../../helpers/cross-j';
 import type { AccountReplica } from '../../../types/account';
@@ -60,8 +59,7 @@ const makeAccount = (): AccountReplica => {
       }]]),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       pulls: PersistentAccountStateMap.empty('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       jNonce: 0,
     },

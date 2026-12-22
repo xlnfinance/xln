@@ -4,7 +4,6 @@ import type { AccountReplica } from '../../../types/account';
 import type { EntityState } from '../../../entity/types';
 import type { StorageAccountDoc, StorageDoc, StorageEntityCoreDoc } from '../types';
 import { assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
-import { assertAccountJClaimAccumulatorState } from '../../../account/j-claims/j-claim-accumulator';
 import { assertJBatchWithinContractLimits } from '../../../jurisdiction/machine/batch';
 import { createStructuredLogger } from '../../../support/logger';
 
@@ -135,8 +134,11 @@ export const hydrateAccountDocFromStorage = (
           previous?.state.rebalanceFeePolicies,
         ) }
       : {}),
-    leftPendingJClaims: assertAccountJClaimAccumulatorState(doc.state.leftPendingJClaims),
-    rightPendingJClaims: assertAccountJClaimAccumulatorState(doc.state.rightPendingJClaims),
+    pendingJClaims: persistentAccountMap(
+      'pendingJClaims',
+      doc.state.pendingJClaims,
+      previous?.state.pendingJClaims,
+    ),
   };
   hydrationLog.debug('account.ownership_transferred', {
     from: doc.proofHeader.fromEntity,

@@ -33,7 +33,6 @@ import {
   recordEntityInputProfile,
 } from './entity-input-output.ts';
 import { retireAppliedLocalOutputs } from '../delivery/local-outbox';
-import { cacheCommittedAccountJClaimNodeChanges } from '../../entity/account/account-j-claim-node-store';
 import {
   collectRuntimeEntityContext,
   describeEntityInputCommitShape,
@@ -94,21 +93,6 @@ export type StagedEntityInput = {
   replicaKey: string;
   result: AppliedEntityReplicaInput;
   elapsedMs: number;
-};
-
-export const publishStagedEntityNodeChanges = (
-  env: RuntimeReplica,
-  stagedInputs: readonly StagedEntityInput[],
-): void => {
-  for (const { result } of stagedInputs) {
-    if (!isCommittedEntityInput(result.outcome)) {
-      if (result.accountJClaimNodeChanges) {
-        throw new Error('ENTITY_REJECTED_INPUT_NODE_CHANGES_FORBIDDEN');
-      }
-      continue;
-    }
-    cacheCommittedAccountJClaimNodeChanges(env, result.accountJClaimNodeChanges);
-  }
 };
 
 export const stageExternalEntityInput = async (
@@ -288,7 +272,6 @@ export const applyExternalEntityInput = async (
   }
   if (env.infrastructure) env.infrastructure.runtimeFramePhase = 'apply.entity.collect';
   collectStagedEntityInput(env, staged, options, context);
-  publishStagedEntityNodeChanges(env, [staged]);
   return staged;
 };
 

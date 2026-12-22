@@ -38,7 +38,6 @@ const accountWithOffer = async (timeInForce: 0 | 1 | 2, amount = AMOUNT): Promis
     false,
     undefined,
     undefined,
-    undefined,
     CLOCK,
   );
   expect(created.ok).toBe(true);
@@ -60,7 +59,6 @@ const resolve = (
     2_000,
     8,
     false,
-    undefined,
     undefined,
     undefined,
     CLOCK,
@@ -182,7 +180,7 @@ test('FOK bid at 2500 accepts its entire base leg at 2400', async () => {
       giveAmount: 2500n * quoteUnit, wantAmount: base,
       maxFee: 0n, minNetReceive: base, timeInForce: 2,
     },
-  }, true, 1000, 7, false, undefined, undefined, undefined, CLOCK);
+  }, true, 1000, 7, false, undefined, undefined, CLOCK);
   expect(offered.ok).toBe(true);
   const result = await resolve(account, 'improved-fok', {
     fillRatio: exactFillRatioToUint16({ numerator: 24n, denominator: 25n }),

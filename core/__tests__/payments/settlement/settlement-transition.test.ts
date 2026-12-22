@@ -4,12 +4,7 @@ import { join } from 'node:path';
 import { keccak256 } from 'ethers';
 
 import { applyAccountTx, applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
-import {
-  cacheCommittedAccountJClaimNodeChanges,
-  getAccountJClaimNodeStore,
-} from '../../../entity/account/account-j-claim-node-store';
-import { prepareAccountJClaimTx } from '../../../account/j-claims/j-claim-transition';
+import { canonicalAccountJClaimTx } from '../../../account/j-claims/pending';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
@@ -196,7 +191,6 @@ const applyEntityAccountTx = async (
     0,
     isValidation,
     consensusContext,
-    undefined,
     counterpartyCertifiedBoardHash,
   );
   if (!result.ok) {
@@ -1754,7 +1748,7 @@ describe('atomic settlement Account transition', () => {
       hankoTx,
       true,
       2_000,
-      createAccountConsensusContext(env, getAccountJClaimNodeStore(env), hankoState),
+      createAccountConsensusContext(env, hankoState),
     );
     expect(result).toMatchObject({ ok: true });
     expect(hankoState.accounts.get(rightEntity)!.state.settlementWorkspace?.leftHanko).toBeDefined();
@@ -1764,7 +1758,7 @@ describe('atomic settlement Account transition', () => {
       hankoTx,
       true,
       2_000,
-      createAccountConsensusContext(env, getAccountJClaimNodeStore(env), rightState),
+      createAccountConsensusContext(env, rightState),
       true,
       registeredBoardHash,
     );
@@ -2106,15 +2100,7 @@ describe('atomic settlement Account transition', () => {
       proofBodyHash: buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash,
       nonce: 2,
     };
-    const domain = {
-      chainId: Number(jurisdiction.chainId),
-      depositoryAddress: jurisdiction.depositoryAddress,
-    };
-    const prepareClaim = (
-      jHeight: number,
-      tokenIds: number[],
-      session = createAccountJClaimSession(getAccountJClaimNodeStore(env)),
-    ) => prepareAccountJClaimTx(account.state, {
+    const prepareClaim = (jHeight: number, tokenIds: number[]) => canonicalAccountJClaimTx({
       type: 'j_event_claim' as const,
       data: {
         jHeight,
@@ -2133,15 +2119,11 @@ describe('atomic settlement Account transition', () => {
           },
         })),
       },
-    }, domain, session);
+    });
     const claimBlock = async (byLeft: boolean, jHeight: number, tokenIds: number[]) => {
-      const session = createAccountJClaimSession(getAccountJClaimNodeStore(env));
-      const claim = prepareClaim(jHeight, tokenIds, session);
-      const result = await applyAccountTxToMutableReplica(
-        account, claim, byLeft, 2_000, 0, false, createAccountConsensusContext(env), session,
+      return applyAccountTxToMutableReplica(
+        account, prepareClaim(jHeight, tokenIds), byLeft, 2_000, 0, false, createAccountConsensusContext(env),
       );
-      if (result.ok) cacheCommittedAccountJClaimNodeChanges(env, session.changes());
-      return result;
     };
     return { env, account, prepareClaim, claimBlock };
   };
@@ -2152,8 +2134,7 @@ describe('atomic settlement Account transition', () => {
     expect((await claimBlock(false, 7, [1])).ok).toBe(true);
 
     expect(account.state.lastFinalizedJHeight).toBe(7);
-    expect(account.state.leftPendingJClaims.count).toBe(0n);
-    expect(account.state.rightPendingJClaims.count).toBe(0n);
+    expect(account.state.pendingJClaims.size).toBe(0);
     expect(account.state.settlementWorkspace).toBeUndefined();
   });
 
@@ -2777,7 +2758,6 @@ describe('atomic settlement Account transition', () => {
       account: forkAccountReplicaShell(liveRight),
       frame: liveRight.pendingFrame!,
       proposerIsLeft: false,
-      jClaimSession: createAccountJClaimSession(),
       role: 'receiver/collision-commit',
     })).rejects.toThrow('SETTLEMENT_HANKO_NONCE_MISMATCH:23:24');
 
@@ -2905,7 +2885,6 @@ describe('atomic settlement Account transition', () => {
       account: rightAccount,
       frame: rightAccount.pendingFrame!,
       proposerIsLeft: false,
-      jClaimSession: createAccountJClaimSession(),
       role: 'proposer/commit',
     });
     expect(committed.accountStateRoot).toBe(rightAccount.pendingFrame!.accountStateRoot);

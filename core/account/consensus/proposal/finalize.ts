@@ -86,7 +86,7 @@ export const finalizeAccountProposal = (
   frame: AccountFrame,
   proof: PreparedProposalProof,
   counterparty: string,
-  validMempoolTxs: readonly AccountTx[],
+  validTxs: readonly AccountTx[],
   txsToRemove: readonly AccountTx[],
   proposalDroppedTransactions: readonly ProposalDroppedTransaction[],
   effects: ProposalTransactionEffects,
@@ -99,7 +99,7 @@ export const finalizeAccountProposal = (
   account.pendingFrame = frame;
   account.mempool = removeCommittedTxsFromMempool(
     account.mempool,
-    [...txsToRemove, ...validMempoolTxs],
+    [...txsToRemove, ...validTxs],
   );
   events.push(`🚀 Proposed frame ${frame.height} with ${frame.accountTxs.length} transactions`);
   const accountInput = buildOutboundAccountInput(account, candidate, frame, proof);

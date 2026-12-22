@@ -3,12 +3,10 @@ use xln_rscore_engine::{
     AccountConsensus, AccountDisputeConfig, AccountDomain, AccountExecutionContext,
     AccountIdentity, AccountOutput, AccountRejection, AccountReplica, AccountSettledEvent,
     AccountState, AccountTx, AccountVerdict, DepositoryAddress, EntityId, JEventClaimTx,
-    JEventMetadata, JurisdictionEvent, SequentialAccountEngine, Side, TokenId, ValidationRejection,
-    WatchSeed, canonical_events_hash, canonical_tx_digest, prepare_claim_tx,
+    JEventMetadata, JurisdictionEvent, PendingJClaim, SequentialAccountEngine, Side, TokenId,
+    ValidationRejection, WatchSeed, canonical_claim_tx, canonical_events_hash, canonical_tx_digest,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
-
-const EMPTY_PROOF_DIGEST: &str = "d877be0b440ed7bfda96495cefa57ed81331c1ac03b19b09eb27c4083cf01512";
 
 fn entity(byte: u8) -> EntityId {
     EntityId::parse(&format!("0x{}", format!("{byte:02x}").repeat(32))).expect("entity")
@@ -59,21 +57,46 @@ fn raw_claim(height: u64, event: JurisdictionEvent) -> JEventClaimTx {
         j_height: height,
         j_block_hash: bytes(0x33),
         events: vec![event],
-        left_proof: None,
-        right_proof: None,
     }
 }
 
-fn prepare(replica: &AccountReplica, tx: &JEventClaimTx) -> JEventClaimTx {
-    let carried = replica.state().carried();
-    prepare_claim_tx(
-        replica.state().identity(),
-        &carried.left_pending_j_claims,
-        &carried.right_pending_j_claims,
-        tx,
-        &replica.state().j_claim_node_entries().into_iter().collect(),
+fn claim(height: u64) -> JEventClaimTx {
+    canonical_claim_tx(raw_claim(height, settled_event())).expect("canonical claim")
+}
+
+fn apply(replica: &AccountReplica, side: Side, tx: JEventClaimTx) -> AccountReplica {
+    SequentialAccountEngine::apply(replica, side, &AccountTx::JEventClaim(tx))
+        .expect("claim transition")
+        .committed()
+        .expect("claim accepted")
+}
+
+/// Custody observation updates a previously agreed asset; it cannot admit an
+/// asset into the Account proof on behalf of the two signers.
+fn with_asset() -> AccountReplica {
+    SequentialAccountEngine::apply(
+        &replica(),
+        Side::Left,
+        &AccountTx::AddDelta {
+            token_id: TokenId::new(1).expect("token"),
+        },
     )
-    .expect("prepared claim")
+    .expect("agreed asset")
+    .committed()
+    .expect("asset candidate")
+}
+
+fn heights(replica: &AccountReplica) -> Vec<u64> {
+    let claims = replica.state().pending_j_claims().expect("claims");
+    claims.into_iter().map(|(height, _)| height).collect()
+}
+
+fn roots(replica: &AccountReplica) -> (String, String) {
+    let state = replica.state();
+    (
+        hex::encode(state.pending_j_claims_root()),
+        hex::encode(state.payment_profile_account_state_root().expect("root")),
+    )
 }
 
 #[test]
@@ -83,45 +106,45 @@ fn event_hash_and_frame_value_match_typescript_goldens() {
         hex::encode(canonical_events_hash(std::slice::from_ref(&event)).expect("event hash")),
         "630c3e4cc86a379138b0b4ecfb47e612b205f8931faf405bd09f2d2fcedc9d03"
     );
-    let prepared = prepare(&replica(), &raw_claim(7, event));
     assert_eq!(
-        hex::encode(canonical_tx_digest(&AccountTx::JEventClaim(prepared)).expect("tx digest")),
-        EMPTY_PROOF_DIGEST
+        hex::encode(canonical_tx_digest(&AccountTx::JEventClaim(claim(7))).expect("tx digest")),
+        "9fe8e776080807aca5d80cfc3836b1b7ab229b09fea7c3d8d0abdec2b2ee1369"
+    );
+}
+
+/// The same golden values are asserted by account-j-event-parity.test.ts.
+#[test]
+fn claims_retention_and_finality_commit_the_same_bytes_as_typescript() {
+    let mut account = with_asset();
+    for (height, side) in [(300, Side::Left), (2, Side::Right), (5, Side::Left)] {
+        account = apply(&account, side, claim(height));
+    }
+    assert_eq!(heights(&account), [2, 5, 300]);
+    assert_eq!(
+        roots(&account),
+        (
+            "4a3eddaa05caf1c212130887fc86e762981d31d9bbc6fdd33494cecb4db4b5e8".into(),
+            "93fb22fa94c7ac44d2520dcb74a1a90a6ce3eff92745de068e1999b93a245a1d".into()
+        )
+    );
+    account = apply(&account, Side::Right, claim(5));
+    assert_eq!(heights(&account), [300]);
+    assert_eq!(
+        roots(&account),
+        (
+            "d526ceb6ca073c5289a2da4902b207ef8fdb36b0cc5573a37a6e5ec5107d5092".into(),
+            "724421d56768eff06b9b9b691fa86381a85596eed8119aa70c22d1212cc6b338".into()
+        )
     );
 }
 
 #[test]
 fn account_settled_is_pending_then_finalized_once() {
-    // Custody observation updates a previously agreed asset; it cannot admit
-    // an asset into the Account proof on behalf of the two signers.
-    let base = SequentialAccountEngine::apply(
-        &replica(),
-        Side::Left,
-        &AccountTx::AddDelta {
-            token_id: TokenId::new(1).expect("token"),
-        },
-    )
-    .expect("agreed asset")
-    .committed()
-    .expect("asset candidate");
-    let raw = raw_claim(7, settled_event());
-    let left = SequentialAccountEngine::apply(
-        &base,
-        Side::Left,
-        &AccountTx::JEventClaim(prepare(&base, &raw)),
-    )
-    .expect("left claim")
-    .committed()
-    .expect("left candidate");
-    assert_eq!(left.state().carried().left_pending_j_claims.count, 1);
-    assert_eq!(
-        hex::encode(left.state().carried().left_pending_j_claims.root),
-        "ade5fc6701f2f39afe2fdcdd1ebc47ec93f8b65278f2f48919d9c09cf8053644"
-    );
-
-    let right_tx = prepare(&left, &raw);
+    let base = with_asset();
+    let left = apply(&base, Side::Left, claim(7));
+    assert_eq!(heights(&left), [7]);
     let transition =
-        SequentialAccountEngine::apply(&left, Side::Right, &AccountTx::JEventClaim(right_tx))
+        SequentialAccountEngine::apply(&left, Side::Right, &AccountTx::JEventClaim(claim(7)))
             .expect("right finality");
     assert!(matches!(
         transition.outputs(),
@@ -133,11 +156,7 @@ fn account_settled_is_pending_then_finalized_once() {
         }] if token_id.get() == 1 && collateral == &BigInt::from(125) && ondelta == &BigInt::from(7)
     ));
     let final_state = transition.committed().expect("final candidate");
-    assert_eq!(final_state.state().carried().left_pending_j_claims.count, 0);
-    assert_eq!(
-        final_state.state().carried().right_pending_j_claims.count,
-        0
-    );
+    assert!(heights(&final_state).is_empty());
     assert_eq!(final_state.state().last_finalized_j_height(), 7);
     assert_eq!(final_state.state().j_nonce(), 3);
     let delta = final_state
@@ -146,40 +165,15 @@ fn account_settled_is_pending_then_finalized_once() {
         .expect("settled delta");
     assert_eq!(delta.collateral(), &BigInt::from(125));
     assert_eq!(delta.ondelta(), &BigInt::from(7));
-    assert_eq!(
-        hex::encode(
-            final_state
-                .state()
-                .payment_profile_account_state_root()
-                .expect("account root")
-        ),
-        "480f17969d6956dae17a4852174bf1c0cbc563bf7fed05ecd7117aa61235e883"
-    );
-    assert_eq!(base.state().carried().left_pending_j_claims.count, 0);
+    assert!(heights(&base).is_empty());
 }
 
 #[test]
 fn exact_retry_is_idempotent_and_conflict_is_atomic() {
-    let base = replica();
-    let raw = raw_claim(7, settled_event());
-    let pending = SequentialAccountEngine::apply(
-        &base,
-        Side::Left,
-        &AccountTx::JEventClaim(prepare(&base, &raw)),
-    )
-    .expect("pending")
-    .committed()
-    .expect("pending candidate");
-    let root = pending.state().carried().left_pending_j_claims.root;
-    let retry = SequentialAccountEngine::apply(
-        &pending,
-        Side::Left,
-        &AccountTx::JEventClaim(prepare(&pending, &raw)),
-    )
-    .expect("retry")
-    .committed()
-    .expect("retry candidate");
-    assert_eq!(retry.state().carried().left_pending_j_claims.root, root);
+    let pending = apply(&replica(), Side::Left, claim(7));
+    let root = roots(&pending);
+    let retry = apply(&pending, Side::Left, claim(7));
+    assert_eq!(roots(&retry), root);
 
     let mut changed = settled_event();
     let JurisdictionEvent::AccountSettled(value) = &mut changed else {
@@ -190,7 +184,7 @@ fn exact_retry_is_idempotent_and_conflict_is_atomic() {
     let rejected = SequentialAccountEngine::apply(
         &pending,
         Side::Left,
-        &AccountTx::JEventClaim(prepare(&pending, &conflict)),
+        &AccountTx::JEventClaim(conflict.clone()),
     )
     .expect("same key with another event body is a typed rejection");
     assert_eq!(
@@ -203,7 +197,7 @@ fn exact_retry_is_idempotent_and_conflict_is_atomic() {
         ))
     );
     assert!(rejected.committed().is_none());
-    assert_eq!(pending.state().carried().left_pending_j_claims.root, root);
+    assert_eq!(roots(&pending), root);
     assert!(
         SequentialAccountEngine::apply(
             &pending,
@@ -239,16 +233,7 @@ fn exact_retry_is_idempotent_and_conflict_is_atomic() {
 
 #[test]
 fn unsigned_workspace_is_cleared_by_financial_finality() {
-    let base = replica();
-    let raw = raw_claim(7, settled_event());
-    let mut pending = SequentialAccountEngine::apply(
-        &base,
-        Side::Left,
-        &AccountTx::JEventClaim(prepare(&base, &raw)),
-    )
-    .expect("pending")
-    .committed()
-    .expect("pending candidate");
+    let mut pending = apply(&replica(), Side::Left, claim(7));
     let workspace_tx = AccountTx::SettleTransition {
         data: CanonicalValue::Object(vec![
             ("kind".into(), CanonicalValue::String("upsert".into())),
@@ -282,16 +267,7 @@ fn unsigned_workspace_is_cleared_by_financial_finality() {
     .expect("workspace transition")
     .committed()
     .expect("workspace candidate");
-    let root = pending.state().carried().left_pending_j_claims.root;
-    let finalized = SequentialAccountEngine::apply(
-        &pending,
-        Side::Right,
-        &AccountTx::JEventClaim(prepare(&pending, &raw)),
-    )
-    .expect("financial finality")
-    .committed()
-    .expect("finalized candidate");
-    assert_eq!(pending.state().carried().left_pending_j_claims.root, root);
+    let finalized = apply(&pending, Side::Right, claim(7));
     assert!(finalized.state().settlement_workspace().is_none());
     assert_eq!(finalized.state().j_nonce(), 3);
     assert_eq!(finalized.state().last_finalized_j_height(), 7);
@@ -344,96 +320,83 @@ fn process_wire_event_vectors_have_exact_events_hashes() {
 }
 
 #[test]
-fn patricia_root_is_insertion_order_independent_and_finality_prunes_history() {
+fn claim_order_does_not_change_the_root_and_finality_prunes_only_below_it() {
     let build = |heights: &[u64]| {
-        let mut current = replica();
-        for height in heights {
-            let raw = raw_claim(*height, settled_event());
-            current = SequentialAccountEngine::apply(
-                &current,
-                Side::Left,
-                &AccountTx::JEventClaim(prepare(&current, &raw)),
-            )
-            .expect("pending claim")
-            .committed()
-            .expect("pending candidate");
-        }
-        current
+        heights.iter().fold(replica(), |account, height| {
+            apply(&account, Side::Left, claim(*height))
+        })
     };
-    let ordered = build(&[2, 5, 9]);
-    let shuffled = build(&[9, 2, 5]);
+    let ordered = build(&[2, 5, 9, 256, 257]);
+    assert_eq!(roots(&ordered), roots(&build(&[257, 9, 2, 256, 5])));
+    let finalized = apply(&ordered, Side::Right, claim(9));
+    assert_eq!(heights(&finalized), [256, 257]);
+    // A height at or below finality is stale, whatever it reports.
+    let mut late = claim(9);
+    late.j_block_hash = bytes(0x77);
     assert_eq!(
-        ordered.state().carried().left_pending_j_claims,
-        shuffled.state().carried().left_pending_j_claims
+        roots(&apply(&finalized, Side::Left, late)),
+        roots(&finalized)
     );
-    assert_eq!(ordered.state().carried().left_pending_j_claims.count, 3);
-    assert_eq!(
-        hex::encode(ordered.state().carried().left_pending_j_claims.root),
-        "b5165b968b78ea20b6396a7bc54af63b4b22903d33011a041af11ce6006f05c6"
-    );
-
-    let raw = raw_claim(9, settled_event());
-    let finalized = SequentialAccountEngine::apply(
-        &ordered,
-        Side::Right,
-        &AccountTx::JEventClaim(prepare(&ordered, &raw)),
-    )
-    .expect("peer finality")
-    .committed()
-    .expect("final candidate");
-    assert_eq!(finalized.state().carried().left_pending_j_claims.count, 0);
-    assert_eq!(finalized.state().j_claim_node_entries().len(), 0);
 }
 
 #[test]
-fn nonempty_root_never_accepts_a_missing_witness() {
-    let base = replica();
-    let raw = raw_claim(7, settled_event());
-    let pending = SequentialAccountEngine::apply(
-        &base,
+fn claims_in_another_event_order_are_refused_alone() {
+    let mut second = settled_event();
+    let JurisdictionEvent::AccountSettled(value) = &mut second else {
+        panic!("settled_event must return AccountSettled");
+    };
+    value.token_id = TokenId::new(2).expect("token");
+    let mut events = canonical_claim_tx(JEventClaimTx {
+        events: vec![settled_event(), second],
+        ..raw_claim(7, settled_event())
+    })
+    .expect("canonical claim");
+    events.events.reverse();
+    let refused = SequentialAccountEngine::apply(
+        &replica(),
         Side::Left,
-        &AccountTx::JEventClaim(prepare(&base, &raw)),
+        &AccountTx::JEventClaim(events.clone()),
     )
-    .expect("pending")
-    .committed()
-    .expect("candidate");
-    let mut malformed = prepare(&pending, &raw);
-    malformed.left_proof = None;
-    let error =
-        SequentialAccountEngine::apply(&pending, Side::Right, &AccountTx::JEventClaim(malformed))
-            .err()
-            .expect("missing member witness must fail");
-    assert!(
-        error
-            .to_string()
-            .contains("ACCOUNT_J_CLAIM_PROOF_REQUIRED:left")
+    .expect("typed rejection");
+    assert_eq!(
+        refused.verdict(),
+        &AccountVerdict::Rejected(AccountRejection::Validation(
+            ValidationRejection::JEventClaimNotCanonical { j_height: 7 },
+        ))
     );
-    assert_eq!(pending.state().carried().left_pending_j_claims.count, 1);
+    // The local queue takes the one spelling, so our own frame never carries another.
+    let mut account = AccountConsensus::new(replica());
+    account
+        .admit_txs(vec![AccountTx::JEventClaim(events.clone())], "jClaimOrder")
+        .expect("admitted");
+    events.events.reverse();
+    assert_eq!(account.mempool(), [AccountTx::JEventClaim(events)]);
 }
 
 #[test]
-fn failed_node_store_restore_is_atomic() {
-    let base = replica();
-    let raw = raw_claim(7, settled_event());
-    let pending = SequentialAccountEngine::apply(
-        &base,
-        Side::Left,
-        &AccountTx::JEventClaim(prepare(&base, &raw)),
-    )
-    .expect("pending")
-    .committed()
-    .expect("candidate");
-    let original = pending.state().j_claim_node_entries();
-    let mut corrupt = original.clone();
-    corrupt[0].0[0] ^= 0xff;
-    let mut restored = pending.clone();
-    let error = restored
-        .restore_j_claim_nodes(corrupt)
-        .expect_err("corrupt node hash must fail");
-    assert!(
-        error
-            .to_string()
-            .contains("ACCOUNT_J_CLAIM_STORE_ENTRY_INVALID")
+fn a_corrupt_stored_claim_is_refused() {
+    let account = apply(&replica(), Side::Left, claim(7));
+    let stored = account.state().pending_j_claims().expect("claims");
+    let (_, row) = stored[0].clone();
+    let restore = |entries: Vec<(u64, PendingJClaim)>| {
+        let mut state = replica().state().clone();
+        state
+            .restore_pending_j_claims(entries)
+            .map(|()| state.pending_j_claims_root())
+    };
+    assert_eq!(
+        restore(stored).expect("exact store"),
+        account.state().pending_j_claims_root()
     );
-    assert_eq!(restored.state().j_claim_node_entries(), original);
+    for (entries, reason) in [
+        (vec![(0, row.clone())], "STORED_HEIGHT_INVALID:0"),
+        (
+            vec![(1 << 53, row.clone())],
+            "STORED_HEIGHT_INVALID:9007199254740992",
+        ),
+        (vec![(7, row.clone()), (7, row)], "STORED_DUPLICATE:7"),
+    ] {
+        let error = restore(entries).expect_err("corrupt store").to_string();
+        assert!(error.contains(reason), "{error}");
+    }
 }

@@ -5,7 +5,7 @@ import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { decodeBuffer, decodeValidatedBuffer } from '../codec/codec';
 import { readBoundedValidatedValue } from '../codec/bounded-value';
-import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keyAccountJClaimNodePrefix, keyAccountJClaimPathNode, keySnapshotGraphPrefix, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
+import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keySnapshotGraphPrefix, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
 import { readAccountStorageLayout } from '../schema/account-layout';
 import { readEntityStorageLayout } from '../schema/entity/layout';
 import {
@@ -25,19 +25,10 @@ import {
   getCertifiedBoardNodeStore,
   hashCertifiedBoardNode,
 } from '../../../jurisdiction/machine/board-registry';
-import {
-  EMPTY_ACCOUNT_J_CLAIM_ROOT,
-  collectReachableAccountJClaimNodes,
-  hashAccountJClaimNode,
-  type AccountJClaimAccumulatorState,
-  type AccountJClaimNode,
-} from '../../../account/j-claims/j-claim-accumulator';
-import { getAccountJClaimNodeStore } from '../../../entity/account/account-j-claim-node-store';
 import { validateStorageReplicaMeta } from '../replica/replica-meta-validation';
 import {
   assertStorageAccountDocBinding,
   assertStorageEntityDocBinding,
-  validatePersistedAccountJClaimPathNode,
   validatePersistedCertifiedBoardPathNode,
   validateStorageFrameRecordValue,
   validateStorageHeadValue,
@@ -151,13 +142,6 @@ const hydratePathNodeRoot = <TNode extends BinaryPatriciaNode>(options: {
   }
 };
 
-export type ScopedAccountJClaimRoot = Readonly<{
-  entityId: string;
-  counterpartyId: string;
-  side: 0 | 1;
-  state: AccountJClaimAccumulatorState;
-}>;
-
 export const hydrateCertifiedBoardRootNodesFromStorage = async (
   env: RuntimeReplica,
   db: RuntimeDbLike,
@@ -185,47 +169,6 @@ export const hydrateCertifiedBoardRootNodesFromStorage = async (
   });
 };
 
-export const hydrateAccountJClaimRootNodesFromStorage = async (
-  env: RuntimeReplica,
-  db: RuntimeDbLike,
-  targets: readonly ScopedAccountJClaimRoot[],
-  snapshotHeight?: number,
-): Promise<void> => {
-  const store = getAccountJClaimNodeStore(env) as Map<string, AccountJClaimNode>;
-  const nonEmptyStates: AccountJClaimAccumulatorState[] = [];
-  for (const target of targets) {
-    if (target.state.root === EMPTY_ACCOUNT_J_CLAIM_ROOT) continue;
-    nonEmptyStates.push(target.state);
-    const groups = await readPathNodeGroups({
-      db,
-      livePrefix: keyAccountJClaimNodePrefix(target.entityId, target.counterpartyId, target.side),
-      scopeBytes: 66,
-      ...(snapshotHeight === undefined ? {} : { snapshotHeight }),
-      validate: validatePersistedAccountJClaimPathNode,
-      hashNode: hashAccountJClaimNode,
-      code: 'ACCOUNT_J_CLAIM_PATH_NODE',
-    });
-    hydratePathNodeRoot({
-      groups,
-      root: target.state.root,
-      target: store,
-      keyForPath: (scope, path) => {
-        const side = scope[65];
-        if (side !== 0 && side !== 1) throw new Error('ACCOUNT_J_CLAIM_PATH_NODE_SIDE_INVALID');
-        return keyAccountJClaimPathNode(
-          decodeEntityId(scope.subarray(1, 33)),
-          decodeEntityId(scope.subarray(33, 65)),
-          side,
-          path,
-        );
-      },
-      hashNode: hashAccountJClaimNode,
-      code: 'ACCOUNT_J_CLAIM_PATH_NODE',
-    });
-  }
-  collectReachableAccountJClaimNodes(store, nonEmptyStates);
-};
-
 const hydrateEntityWithCertifiedBoardNodes = async (
   env: RuntimeReplica,
   db: RuntimeDbLike,
@@ -237,25 +180,6 @@ const hydrateEntityWithCertifiedBoardNodes = async (
   const state = hydrateEntityStateFromStorage({ core, accounts, books });
   const root = state.certifiedBoardState?.boardRegistryRoot;
   await hydrateCertifiedBoardRootNodesFromStorage(env, db, state.entityId, root, snapshotHeight);
-  await hydrateAccountJClaimRootNodesFromStorage(
-    env,
-    db,
-    Array.from(state.accounts.entries()).flatMap(([counterpartyId, account]) => [
-      {
-        entityId: state.entityId,
-        counterpartyId,
-        side: 0 as const,
-        state: account.state.leftPendingJClaims,
-      },
-      {
-        entityId: state.entityId,
-        counterpartyId,
-        side: 1 as const,
-        state: account.state.rightPendingJClaims,
-      },
-    ]),
-    snapshotHeight,
-  );
   return state;
 };
 

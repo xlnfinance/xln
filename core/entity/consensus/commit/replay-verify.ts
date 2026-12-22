@@ -141,7 +141,6 @@ export const verifyReplayedEntityFrame = async (
     events,
     storageChanges,
     proposableAccounts,
-    accountJClaimNodeChanges,
   } = applied;
   if (!entityFrameEventsEqual(events, frame.events)) {
     return rejectReplayedFrame(context, codes.eventsMismatchCode);
@@ -174,7 +173,6 @@ export const verifyReplayedEntityFrame = async (
       candidateEffects,
       storageChanges,
       proposableAccounts: copyProposableAccounts(proposableAccounts),
-      ...(accountJClaimNodeChanges ? { accountJClaimNodeChanges } : {}),
     },
   };
 };

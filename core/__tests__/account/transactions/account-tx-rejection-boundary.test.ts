@@ -24,7 +24,6 @@ const expectTokenRejection = async (tx: AccountTx) => {
     false,
     undefined,
     undefined,
-    undefined,
     CLOCK,
   );
   expect(result.ok).toBe(false);

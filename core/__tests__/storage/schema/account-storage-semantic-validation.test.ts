@@ -49,6 +49,7 @@ const mutableAccountDoc = (account: StorageAccountDoc): StorageAccountDoc => ({
     ...(account.state.lendingIntents ? { lendingIntents: mutableMap(account.state.lendingIntents) } : {}),
     requestedRebalance: mutableMap(account.state.requestedRebalance),
     requestedRebalanceFeeState: mutableMap(account.state.requestedRebalanceFeeState),
+    pendingJClaims: mutableMap(account.state.pendingJClaims),
     ...(account.state.rebalanceFeePolicies
       ? { rebalanceFeePolicies: mutableMap(account.state.rebalanceFeePolicies) }
       : {}),

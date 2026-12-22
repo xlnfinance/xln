@@ -11,7 +11,7 @@
 use xln_rscore_engine::{
     AccountConsensus, AccountDisputeConfig, AccountEnvelope, AccountIdentity, AccountReplica,
     BilateralRebalanceFeePolicy, CanonicalValue, CarriedSections, ConsensusSnapshot, Delta,
-    EntityId, HtlcLock, JClaimNodeChanges, LendingIntentKind, RebalanceRequestFeeState, StateError,
+    EntityId, HtlcLock, LendingIntentKind, PendingJClaim, RebalanceRequestFeeState, StateError,
     SwapOffer,
 };
 use xln_rscore_protocol::PersistentNodeChanges;
@@ -33,6 +33,7 @@ pub struct AccountCheckpointHeader {
     pub j_nonce: u64,
     pub last_finalized_j_height: u64,
     pub carried: CarriedSections,
+    pub pending_j_claims_root: [u8; 32],
     pub envelope: AccountEnvelope,
     /// Jurisdiction proof code address. It is outside AccountState but a
     /// restored authority needs it before it can build the next dispute.
@@ -65,11 +66,7 @@ pub struct AccountCheckpointRows {
     pub pulls: PersistentNodeChanges<CanonicalValue>,
     pub requested_rebalance: PersistentNodeChanges<num_bigint::BigInt>,
     pub requested_rebalance_fee_state: PersistentNodeChanges<RebalanceRequestFeeState>,
-    /// Content-verified jurisdiction-claim Patricia nodes. Unlike the eight
-    /// radix sections these nodes are keyed by their Keccak digest, so their
-    /// incremental representation is a sorted put/delete set rather than a
-    /// radix path diff.
-    pub j_claim_nodes: JClaimNodeChanges,
+    pub pending_j_claims: PersistentNodeChanges<PendingJClaim>,
     pub consensus: ConsensusSnapshot,
 }
 
@@ -90,6 +87,7 @@ pub struct AccountCheckpointSections {
     pub pulls: CheckpointTreeDescriptor,
     pub requested_rebalance: CheckpointTreeDescriptor,
     pub requested_rebalance_fee_state: CheckpointTreeDescriptor,
+    pub pending_j_claims: CheckpointTreeDescriptor,
 }
 
 impl AccountCheckpointRows {
@@ -103,7 +101,7 @@ impl AccountCheckpointRows {
             + self.pulls.puts.len()
             + self.requested_rebalance.puts.len()
             + self.requested_rebalance_fee_state.puts.len()
-            + self.j_claim_nodes.new_nodes.len()
+            + self.pending_j_claims.puts.len()
     }
 
     pub fn del_count(&self) -> usize {
@@ -116,7 +114,7 @@ impl AccountCheckpointRows {
             + self.pulls.dels.len()
             + self.requested_rebalance.dels.len()
             + self.requested_rebalance_fee_state.dels.len()
-            + self.j_claim_nodes.replaced_node_hashes.len()
+            + self.pending_j_claims.dels.len()
     }
 }
 
@@ -286,7 +284,7 @@ pub(crate) fn account_rows(
         pulls,
         requested_rebalance,
         requested_rebalance_fee_state,
-        j_claim_nodes,
+        pending_j_claims,
     ) = match previous {
         Some(previous) => {
             let prior = previous.replica().state();
@@ -299,7 +297,7 @@ pub(crate) fn account_rows(
                 state.pull_node_changes_since(prior),
                 state.requested_rebalance_node_changes_since(prior),
                 state.requested_rebalance_fee_node_changes_since(prior),
-                state.j_claim_node_changes_since(prior),
+                state.pending_j_claim_node_changes_since(prior),
             )
         }
         None => (
@@ -311,10 +309,7 @@ pub(crate) fn account_rows(
             full(state.pull_node_records()),
             full(state.requested_rebalance_node_records()),
             full(state.requested_rebalance_fee_node_records()),
-            JClaimNodeChanges {
-                new_nodes: state.j_claim_node_entries(),
-                replaced_node_hashes: Vec::new(),
-            },
+            full(state.pending_j_claim_node_records()),
         ),
     };
     Ok(AccountCheckpointRows {
@@ -328,6 +323,7 @@ pub(crate) fn account_rows(
             j_nonce: state.j_nonce(),
             last_finalized_j_height: state.last_finalized_j_height(),
             carried,
+            pending_j_claims_root: state.pending_j_claims_root(),
             envelope: account.checkpoint_envelope()?,
             clause_evaluator: account.replica().clause_evaluator().copied(),
             settlement_workspace: state.settlement_workspace().cloned(),
@@ -369,6 +365,10 @@ pub(crate) fn account_rows(
                 root: state.requested_rebalance_fee_state_root(),
                 leaf_count: state.requested_rebalance_fee_state_count(),
             },
+            pending_j_claims: CheckpointTreeDescriptor {
+                root: state.pending_j_claims_root(),
+                leaf_count: state.pending_j_claim_count(),
+            },
         },
         deltas,
         locks,
@@ -378,7 +378,7 @@ pub(crate) fn account_rows(
         pulls,
         requested_rebalance,
         requested_rebalance_fee_state,
-        j_claim_nodes,
+        pending_j_claims,
         subcontracts: previous
             .map(|p| state.subcontract_node_changes_since(p.replica().state()))
             .unwrap_or_else(|| full(state.subcontract_node_records())),

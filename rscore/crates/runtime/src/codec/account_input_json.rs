@@ -14,11 +14,12 @@ use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, AccountFrame, AccountInputEnvelope, AccountSettledEvent,
     AccountTx, BoardHankoRefreshInput, CounterpartyDispute, DeliveryMode, DepositoryAddress,
     EntityId, HtlcDeliveryMode, HtlcHashlock, HtlcLockTx, HtlcResolveOutcome, HtlcResolveTx,
-    IncomingAck, IncomingFrame, JClaimNode, JClaimProof, JClaimRecord, JClaimSide, JEventClaimTx,
-    JEventMetadata, JurisdictionEvent, LendingTermId, OpaqueHtlcCiphertext, RebalanceRefundReason,
-    TokenId, WatchSeed,
+    IncomingAck, IncomingFrame, JEventClaimTx, JEventMetadata, JurisdictionEvent, LendingTermId,
+    OpaqueHtlcCiphertext, RebalanceRefundReason, TokenId, WatchSeed,
 };
-use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_array, decode_canonical_hex_bytes, decode_hex_array_ascii,
+};
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
@@ -1272,203 +1273,6 @@ fn decode_rebalance_refund(
     })
 }
 
-fn decode_j_claim_record(
-    value: &Value,
-    operation_index: u64,
-    path: &str,
-) -> Result<JClaimRecord, AccountInputJsonError> {
-    let value = object(value, operation_index, path)?;
-    exact_fields(
-        value,
-        &[
-            "version",
-            "accountKey",
-            "side",
-            "jHeight",
-            "jBlockHash",
-            "eventsHash",
-        ],
-        &[],
-        operation_index,
-        path,
-    )?;
-    if unsigned(
-        field(value, "version", operation_index, path)?,
-        operation_index,
-        &format!("{path}.version"),
-    )? != 1
-    {
-        return Err(invalid(
-            operation_index,
-            format!("{path}.version"),
-            "VERSION_UNSUPPORTED",
-        ));
-    }
-    let side = match text(
-        field(value, "side", operation_index, path)?,
-        operation_index,
-        &format!("{path}.side"),
-    )?
-    .as_str()
-    {
-        "left" => JClaimSide::Left,
-        "right" => JClaimSide::Right,
-        _ => {
-            return Err(invalid(
-                operation_index,
-                format!("{path}.side"),
-                "VALUE_INVALID",
-            ));
-        }
-    };
-    Ok(JClaimRecord {
-        account_key: fixed_hex(
-            field(value, "accountKey", operation_index, path)?,
-            operation_index,
-            &format!("{path}.accountKey"),
-        )?,
-        side,
-        j_height: unsigned(
-            field(value, "jHeight", operation_index, path)?,
-            operation_index,
-            &format!("{path}.jHeight"),
-        )?,
-        j_block_hash: fixed_hex(
-            field(value, "jBlockHash", operation_index, path)?,
-            operation_index,
-            &format!("{path}.jBlockHash"),
-        )?,
-        events_hash: fixed_hex(
-            field(value, "eventsHash", operation_index, path)?,
-            operation_index,
-            &format!("{path}.eventsHash"),
-        )?,
-    })
-}
-
-fn decode_j_claim_proof(
-    value: &Value,
-    operation_index: u64,
-    path: &str,
-) -> Result<JClaimProof, AccountInputJsonError> {
-    let value = object(value, operation_index, path)?;
-    exact_fields(value, &["version", "nodes"], &[], operation_index, path)?;
-    if unsigned(
-        field(value, "version", operation_index, path)?,
-        operation_index,
-        &format!("{path}.version"),
-    )? != 1
-    {
-        return Err(invalid(
-            operation_index,
-            format!("{path}.version"),
-            "VERSION_UNSUPPORTED",
-        ));
-    }
-    let nodes = field(value, "nodes", operation_index, path)?
-        .as_array()
-        .ok_or_else(|| invalid(operation_index, format!("{path}.nodes"), "ARRAY_REQUIRED"))?;
-    let mut decoded = Vec::with_capacity(nodes.len());
-    for (index, node) in nodes.iter().enumerate() {
-        let node_path = format!("{path}.nodes[{index}]");
-        let node = object(node, operation_index, &node_path)?;
-        let kind = text(
-            field(node, "type", operation_index, &node_path)?,
-            operation_index,
-            &format!("{node_path}.type"),
-        )?;
-        match kind.as_str() {
-            "branch" => {
-                exact_fields(
-                    node,
-                    &["version", "type", "bit", "left", "right"],
-                    &[],
-                    operation_index,
-                    &node_path,
-                )?;
-                if unsigned(
-                    field(node, "version", operation_index, &node_path)?,
-                    operation_index,
-                    &format!("{node_path}.version"),
-                )? != 1
-                {
-                    return Err(invalid(
-                        operation_index,
-                        format!("{node_path}.version"),
-                        "VERSION_UNSUPPORTED",
-                    ));
-                }
-                let bit = u16_value(
-                    field(node, "bit", operation_index, &node_path)?,
-                    operation_index,
-                    &format!("{node_path}.bit"),
-                )?;
-                if bit > 255 {
-                    return Err(invalid(
-                        operation_index,
-                        format!("{node_path}.bit"),
-                        "VALUE_INVALID",
-                    ));
-                }
-                decoded.push(JClaimNode::Branch {
-                    bit,
-                    left: fixed_hex(
-                        field(node, "left", operation_index, &node_path)?,
-                        operation_index,
-                        &format!("{node_path}.left"),
-                    )?,
-                    right: fixed_hex(
-                        field(node, "right", operation_index, &node_path)?,
-                        operation_index,
-                        &format!("{node_path}.right"),
-                    )?,
-                });
-            }
-            "leaf" => {
-                exact_fields(
-                    node,
-                    &["version", "type", "key", "record"],
-                    &[],
-                    operation_index,
-                    &node_path,
-                )?;
-                if unsigned(
-                    field(node, "version", operation_index, &node_path)?,
-                    operation_index,
-                    &format!("{node_path}.version"),
-                )? != 1
-                {
-                    return Err(invalid(
-                        operation_index,
-                        format!("{node_path}.version"),
-                        "VERSION_UNSUPPORTED",
-                    ));
-                }
-                decoded.push(JClaimNode::Leaf {
-                    key: fixed_hex(
-                        field(node, "key", operation_index, &node_path)?,
-                        operation_index,
-                        &format!("{node_path}.key"),
-                    )?,
-                    record: decode_j_claim_record(
-                        field(node, "record", operation_index, &node_path)?,
-                        operation_index,
-                        &format!("{node_path}.record"),
-                    )?,
-                });
-            }
-            _ => {
-                return Err(invalid(
-                    operation_index,
-                    format!("{node_path}.type"),
-                    "VALUE_INVALID",
-                ));
-            }
-        }
-    }
-    Ok(JClaimProof { nodes: decoded })
-}
-
 fn optional_metadata_hex(
     value: &Map<String, Value>,
     name: &str,
@@ -1634,7 +1438,7 @@ fn decode_j_event_claim(
     exact_fields(
         value,
         &["jHeight", "jBlockHash", "events"],
-        &["leftProof", "rightProof"],
+        &[],
         operation_index,
         path,
     )?;
@@ -1668,22 +1472,11 @@ fn decode_j_event_claim(
     }
     Ok(AccountTx::JEventClaim(JEventClaimTx {
         j_height,
-        j_block_hash: fixed_hex(
-            field(value, "jBlockHash", operation_index, path)?,
-            operation_index,
-            &format!("{path}.jBlockHash"),
-        )?,
+        j_block_hash: field(value, "jBlockHash", operation_index, path)?
+            .as_str()
+            .and_then(decode_canonical_hex_array)
+            .ok_or_else(|| invalid(operation_index, format!("{path}.jBlockHash"), "HEX_INVALID"))?,
         events,
-        left_proof: value
-            .get("leftProof")
-            .map(|proof| decode_j_claim_proof(proof, operation_index, &format!("{path}.leftProof")))
-            .transpose()?,
-        right_proof: value
-            .get("rightProof")
-            .map(|proof| {
-                decode_j_claim_proof(proof, operation_index, &format!("{path}.rightProof"))
-            })
-            .transpose()?,
     }))
 }
 
@@ -2735,7 +2528,7 @@ mod tests {
     }
 
     #[test]
-    fn account_settled_j_event_claim_decodes_with_empty_proofs() {
+    fn account_settled_j_event_claim_decodes() {
         let claim = json!({
             "type": "j_event_claim",
             "data": {
@@ -2755,15 +2548,13 @@ mod tests {
                         "ondelta": "-5",
                         "nonce": 7
                     }
-                }],
-                "leftProof": { "version": 1, "nodes": [] }
+                }]
             }
         });
         let decoded = decode_account_tx_json(&claim, 9);
         match decoded {
             Ok(AccountTx::JEventClaim(claim)) => {
                 assert_eq!(claim.events.len(), 1);
-                assert!(claim.left_proof.is_some());
             }
             Ok(other) => panic!("wrong tx: {other:?}"),
             Err(error) => panic!("decode failed: {error}"),
@@ -2771,7 +2562,7 @@ mod tests {
     }
 
     #[test]
-    fn j_event_claim_rejects_empty_duplicate_and_zero_height_at_decode() {
+    fn j_event_claim_rejects_malformed_shapes_at_decode() {
         // Parity: account-frame-integrity.test.ts (TS validateJEventClaim). These
         // were fatal StateErrors in the claim transition before decode checked them.
         let event = json!({
@@ -2791,10 +2582,13 @@ mod tests {
             })
         };
         assert!(decode_account_tx_json(&claim(5, json!([event.clone()])), 0).is_ok());
+        let mut upper_case = claim(5, json!([event.clone()]));
+        upper_case["data"]["jBlockHash"] = json!(format!("0x{}", "AB".repeat(32)));
         for (tx, field) in [
             (claim(5, json!([])), "events"),
             (claim(5, json!([event.clone(), event.clone()])), "events"),
-            (claim(0, json!([event])), "jHeight"),
+            (claim(0, json!([event.clone()])), "jHeight"),
+            (upper_case, "jBlockHash"),
         ] {
             let error = decode_account_tx_json(&tx, 0).expect_err("malformed claim decoded");
             assert!(error.to_string().contains(field), "{error}");

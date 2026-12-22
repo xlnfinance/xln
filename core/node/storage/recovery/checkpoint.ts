@@ -2,7 +2,6 @@ import { parseProfile, type Profile } from '../../../entity/profile';
 import { validateEntityReplica } from '../../../entity/replica/replica-validation';
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { requireBoundaryInteger } from '../../../protocol/boundary-validation';
-import { assertAccountJClaimRootsAvailable } from '../../../entity/account/account-j-claim-node-store';
 import { assertCertifiedBoardRootsAvailable } from '../../../jurisdiction/machine/board-registry';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
 import { assertReplicaJHistories } from '../../../jurisdiction/machine/local-history';
@@ -173,7 +172,6 @@ const restoreCheckpointState = (env: RuntimeReplica, snapshot: Record<string, un
 const assertCheckpointCommitments = async (env: RuntimeReplica): Promise<void> => {
   assertReplicaJHistories(env.state.eReplicas.values());
   assertCertifiedBoardRootsAvailable(env);
-  assertAccountJClaimRootsAvailable(env);
   await assertCertifiedRegistrationEvidenceStore(env);
 };
 

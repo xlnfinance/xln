@@ -5,7 +5,6 @@ import { describe, expect, test } from 'bun:test';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { applyAccountInput } from '../../../account/consensus';
 import { applyAccountTx } from '../../../account/tx/apply';
-import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
 import {
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
@@ -37,7 +36,6 @@ import {
   decodeWorkerCreditorPolicySnapshot,
 } from '../../../account/credit-policy/worker-snapshot';
 import { checkAutoRebalance } from '../../../account/tx/handlers/rebalance/request-collateral';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import {
@@ -137,8 +135,7 @@ const makeAccount = (
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
     pulls: PersistentAccountStateMap.empty('pulls'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     jNonce: 0,
@@ -628,7 +625,7 @@ describe('USD creditor credit policy', () => {
       policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
     });
     const ctx = {
-      ...createAccountConsensusContext(env, undefined, state),
+      ...createAccountConsensusContext(env, state),
       verifyHanko: async () => ({ valid: true, entityId: LEFT }),
     };
     const receive = async () => {
@@ -680,7 +677,7 @@ describe('USD creditor credit policy', () => {
       stateHash: '',
     };
     nextFrame.stateHash = computeFrameHash(nextFrame);
-    const baseCtx = createAccountConsensusContext(env, undefined, leftState);
+    const baseCtx = createAccountConsensusContext(env, leftState);
     const ctx = {
       ...baseCtx,
       verifyHanko: async () => ({ valid: true, entityId: RIGHT }),
@@ -731,7 +728,7 @@ describe('USD creditor credit policy', () => {
       policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
     });
     const genesisCtx = {
-      ...createAccountConsensusContext(env, undefined, genesisState),
+      ...createAccountConsensusContext(env, genesisState),
       verifyHanko: async () => ({ valid: true, entityId: RIGHT }),
     };
     const genesisInbound: Extract<AccountInput, { kind: 'ack_frame' }> = {
@@ -1261,7 +1258,7 @@ describe('USD creditor credit policy', () => {
     const [overCap, affordable] = account.mempool;
     const env = createEmptyEnv('credit-policy-nonblocking-proposal');
     installProofJurisdiction(env);
-    const context = createAccountConsensusContext(env, undefined, creditor);
+    const context = createAccountConsensusContext(env, creditor);
     const proposal = await proposeAccountFrame(context, account, 2_000, 0);
     expect(proposal.outcome).toBe('proposed');
     expect(proposal.proposalDroppedTransactions).toMatchObject([{
@@ -1617,7 +1614,7 @@ describe('USD creditor credit policy', () => {
     });
     const env = createEmptyEnv('rc6-proposer-reduceonly');
     installProofJurisdiction(env);
-    const baseCtx = createAccountConsensusContext(env, undefined, state);
+    const baseCtx = createAccountConsensusContext(env, state);
     // Non-compositional reduceOnly policy matching creditorRiskTransitionError:
     // tx1 cures token 1 (101->95), tx2 touches token 3 (blocked iff before still has token 1 > 100).
     const ctx = {
@@ -1784,12 +1781,11 @@ describe('USD creditor credit policy', () => {
         crossJurisdictionRoute: route,
       },
     };
-    const baseCtx = createAccountConsensusContext(env, undefined, leftState);
+    const baseCtx = createAccountConsensusContext(env, leftState);
     const ctx = { ...baseCtx, verifyHanko: async () => ({ valid: true, entityId: RIGHT }) };
     const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
     const draftView = accountTransitionView(draftOverlay);
-    const jClaimSession = createAccountJClaimSession({ get: () => undefined });
-    const applyRes = await applyAccountTx(draftView, pullLockTx, false, 1_010, 0, true, ctx, jClaimSession);
+    const applyRes = await applyAccountTx(draftView, pullLockTx, false, 1_010, 0, true, ctx);
     expect(applyRes.ok).toBe(true);
     const nextReplica = commitAccountTransition(draftOverlay, 'rc10-cross-pull').account;
     const nextFrame: AccountFrame = {
@@ -1904,16 +1900,15 @@ describe('USD creditor credit policy', () => {
         },
       },
     ];
-    const baseCtx = createAccountConsensusContext(env, undefined, leftState);
+    const baseCtx = createAccountConsensusContext(env, leftState);
     const ctx = {
       ...baseCtx,
       verifyHanko: async () => ({ valid: true, entityId: RIGHT }),
     };
     const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
     const draftView = accountTransitionView(draftOverlay);
-    const jClaimSession = createAccountJClaimSession({ get: () => undefined });
     for (const tx of frameTxs) {
-      const applyRes = await applyAccountTx(draftView, tx, false, 1_010, 0, true, ctx, jClaimSession);
+      const applyRes = await applyAccountTx(draftView, tx, false, 1_010, 0, true, ctx);
       expect(applyRes.ok).toBe(true);
     }
     const nextReplica = commitAccountTransition(draftOverlay, 'rc10-per-tx').account;

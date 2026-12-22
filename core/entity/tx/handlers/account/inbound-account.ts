@@ -15,7 +15,6 @@ import {
   DEFAULT_ACCOUNT_TOKEN_IDS,
   resolveJurisdictionRebalanceDefaults,
 } from '../../../../account/config/defaults';
-import { createEmptyAccountJClaimAccumulator } from '../../../../account/j-claims/j-claim-accumulator';
 import {
   accountInputReferenceHeight,
 } from '../../../../account/consensus/flush';
@@ -165,8 +164,7 @@ const createInboundAccountState = (
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       pulls: PersistentAccountStateMap.empty('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: canonicalAccountDisputeConfig(disputeConfig),
       jNonce: 0,

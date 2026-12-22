@@ -21,7 +21,7 @@ export const STORAGE_ACCOUNT_FIELD_TAG = {
   // Tag 21 belonged to retired payment-forward side-channel state.
   // Tag 22 belonged to a never-used generic Account Hanko cache.
   rollbackCount: 23, lastRollbackFrameHash: 24,
-  'state.leftPendingJClaims': 25, 'state.rightPendingJClaims': 26,
+  // Tags 25-26 belonged to the retired per-side J-claim accumulators.
   'state.lastFinalizedJHeight': 27,
   proofHeader: 28,
   // Tags 29-30 belonged to derived ProofBody caches. Never reuse persisted tags.
@@ -42,6 +42,7 @@ export const STORAGE_ACCOUNT_FIELD_TAG = {
   counterpartyDisputeProofProposerIsLeft: 60,
   publicPinned: 61,
   // Tag 62 belonged to the retired proposal-resend timestamp; never reuse it.
+  'state.pendingJClaims': 63,
 } as const;
 
 export type StorageAccountField = keyof typeof STORAGE_ACCOUNT_FIELD_TAG;

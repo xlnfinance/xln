@@ -2,7 +2,6 @@ import type { AccountFrame, AccountOutput, AccountInput, AccountReplica } from '
 import type { AccountConsensusContext } from '../context';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { appendAccountMempoolTxs } from '../../input/mempool';
-import type { AccountJClaimSession } from '../../j-claims/j-claim-session';
 import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { runPostFrameAutoRebalanceCheck } from '../helpers';
@@ -330,7 +329,6 @@ const applyPendingFrameTransactions = async (
   context: AccountConsensusContext,
   account: AccountReplica,
   pendingFrame: AccountFrame,
-  committedJClaims: AccountJClaimSession,
   timedOutHashlocks: string[],
   candidateEffects: AccountOutput[],
   frameHash: string,
@@ -359,7 +357,6 @@ const applyPendingFrameTransactions = async (
     account,
     frame: pendingFrame,
     proposerIsLeft: account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase(),
-    jClaimSession: committedJClaims,
     role: 'proposer/commit',
   });
   candidateEffects.push(...committed.candidateEffects);
@@ -449,7 +446,6 @@ export const handlePendingAckFrame = async (
   events: string[],
   timedOutHashlocks: string[],
   committedFrames: AccountCommittedFrame[],
-  committedJClaims: AccountJClaimSession,
   securityContext: AccountInputSecurityContext,
   candidateEffects: AccountOutput[],
 ): Promise<PendingAckFrameResult> => {
@@ -493,7 +489,6 @@ export const handlePendingAckFrame = async (
     context,
     account,
     pendingFrame,
-    committedJClaims,
     timedOutHashlocks,
     candidateEffects,
     certificate.frameHash,

@@ -7,7 +7,6 @@ import {
   buildEntityLeaderVoteBody,
   hashEntityLeaderVoteBody,
 } from '../../../../entity/consensus/leader';
-import { getAccountJClaimNodeStore } from '../../../../entity/account/account-j-claim-node-store';
 import {
   handleInboundP2PEntityInputs,
   processRuntime,
@@ -69,7 +68,6 @@ describe('Entity proposal Runtime isolation', () => {
       'ENTITY_FRAME_TX_FAILED: type=entityCommand error=ENTITY_COMMAND_SIGNATURE_INVALID',
     ]);
 
-    const claimsBefore = getAccountJClaimNodeStore(env).size;
     await processRuntime(env, []);
     const replica = env.state.eReplicas.get(`${durableProposalFixture.entityId}:${signerId}`)!;
     expect(env.state.height).toBe(1);
@@ -77,8 +75,6 @@ describe('Entity proposal Runtime isolation', () => {
     expect(replica.state.height).toBe(0);
     expect(replica.proposal).toBeUndefined();
     expect(replica.candidate).toBeUndefined();
-    expect(getAccountJClaimNodeStore(env).size).toBe(claimsBefore);
-    expect(env.infrastructure?.pendingAccountJClaimNodes?.size ?? 0).toBe(0);
     expect(await readPersistedFrameJournal(env, 2)).toBeNull();
 
     const voterId = durableProposalFixture.validators[0]!;
@@ -114,7 +110,6 @@ describe('Entity proposal Runtime isolation', () => {
     expect(restoredReplica.proposal).toBeUndefined();
     expect(restoredReplica.candidate).toBeUndefined();
     expect(restoredReplica.leaderVotes?.has(voterId)).toBe(true);
-    expect(getAccountJClaimNodeStore(restored).size).toBe(claimsBefore);
   }, 30_000);
 
   test('remote duplicate board handover is a typed reject: dropped without halting Runtime under the production policy, surfaced to the caller under fail-fast, never mutating the validator', async () => {

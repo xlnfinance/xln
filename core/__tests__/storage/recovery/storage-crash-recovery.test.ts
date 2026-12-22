@@ -122,10 +122,9 @@ describe('storage crash recovery', () => {
     env.state.timestamp += 1;
     await saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map());
     const [row] = preparePathKeyedAuxiliaryRows({
-      owners: [{ entityId, certifiedBoardRoot: update.root, accounts: [] }],
+      owners: [{ entityId, certifiedBoardRoot: update.root }],
       certifiedBoardStore: boardStore,
-      accountJClaimStore: new Map(),
-    }).certifiedBoardNodes;
+    });
     if (!row) throw new Error('expected board path row');
     const currentDb = getRuntimeStorageDb(env);
     const historyDb = getRuntimeWalDb(env);

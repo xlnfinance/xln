@@ -1,9 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  createEmptyAccountJClaimAccumulator,
-  hashAccountJClaimNode,
-} from '../../../account/j-claims/j-claim-accumulator';
-import { getAccountJClaimKey } from '../../../account/j-claims/j-claim-codec';
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
@@ -14,87 +9,25 @@ import { safeStringify } from '../../../protocol/serialization';
 import { aggregateWorkerPhaseResults } from '../../../runtime/workers/account/coordinator/result';
 import { TsAccountCanonicalRoot } from '../../../runtime/workers/account/sharding';
 import { TsAccountWorkerCoordinator } from '../../../runtime/workers/account/coordinator';
-import {
-  createWorkerJClaimAttempt,
-  pruneWorkerJClaimNodes,
-} from '../../../runtime/workers/account/worker-j-claim-attempt';
 import type {
   TsAccountWorkerEffect,
   TsAccountWorkerPhaseResult,
 } from '../../../runtime/workers/account/protocol';
-import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
 import type { AccountInput, AccountTx } from '../../../types/account';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { createEmptyEnv } from '../../../runtime';
-import { projectPortableAccountDoc } from '../../../node/storage/read/projections';
 import { installJurisdictions, makeAccount, makeJurisdiction } from '../../helpers/cross-j';
 
-const ZERO = `0x${'00'.repeat(32)}`;
 const accountId = (index: number): string => `0x${index.toString(16).padStart(64, '0')}`;
 
-const claimNode = (index: number): AccountJClaimNode => {
-  const record = {
-    version: 1,
-    accountKey: `0x${(index + 100).toString(16).padStart(64, '0')}`,
-    side: 'left',
-    jHeight: index,
-    jBlockHash: ZERO,
-    eventsHash: ZERO,
-  } as const;
-  return { version: 1, type: 'leaf', key: getAccountJClaimKey(record), record };
-};
-
-test('delayed empty worker rejects its original corrupt initialization before Account admission', async () => {
-  const owner = accountId(100);
-  const peer = accountId(101);
-  const claims = new Map([[ZERO, claimNode(1)]]);
-  const coordinator = await TsAccountWorkerCoordinator.create({
-    ownerEntityId: owner,
-    workerCount: 1,
-    accounts: new Map(),
-    jClaimNodes: claims,
-  });
-  const root = coordinator.accountsRoot;
-  expect(coordinator.initialization.requestBytes).toBe(0);
-  // Mutating the caller's map cannot replace the bytes already captured for
-  // this worker, nor let a later valid Account command bypass a corrupt parent.
-  claims.clear();
-  const inbound = {
-    frameId: 'delayed-corrupt-parent',
-    expectedAccountsRoot: root,
-    entityTimestamp: 1_000,
-    finalizedJHeight: 0,
-    owningEntityIsHub: false,
-    inputs: [],
-  };
-  await coordinator.applyAccountInputs(inbound);
-  await expect(
-    coordinator.proposeAccountFrames({
-      frameId: inbound.frameId,
-      timestamp: 1_000,
-      jHeight: 0,
-      envelopeUpdates: [],
-      txs: [{ accountId: peer, txs: [], initialAccount: projectPortableAccountDoc(makeAccount(owner, peer)) }],
-      proposals: [],
-    }),
-  ).rejects.toThrow('TS_ACCOUNT_WORKER_INIT_JCLAIM_CORRUPT');
-  expect(coordinator.accountsRoot).toBe(root);
-  await expect(coordinator.applyAccountInputs(inbound)).rejects.toThrow('TS_ACCOUNT_WORKER_COORDINATOR_FATAL');
-});
-
-const effect = (order: number, owner: string, index: number): TsAccountWorkerEffect => {
-  const node = claimNode(index);
+const effect = (order: number, owner: string): TsAccountWorkerEffect => {
   return {
     phase: 'inbound',
     order,
     accountId: owner,
     result: {
       ok: true,
-      events: [],
-      accountJClaimNodeChanges: {
-        newNodes: [{ hash: hashAccountJClaimNode(node), node }],
-        replacedNodeHashes: [],
-      },
+      events: [`applied ${order}`],
     },
   };
 };
@@ -229,6 +162,7 @@ const realWorkerClaim = async (workers: number) => {
     accounts: new Map([[peer, receiver]]),
     jReplicas: env.state.jReplicas,
   });
+  const emptyRoot = coordinator.accountsRoot;
   const result = await coordinator.applyAccountInputs({
     frameId: `real-jclaim-${workers}`,
     expectedAccountsRoot: coordinator.accountsRoot,
@@ -249,35 +183,12 @@ const realWorkerClaim = async (workers: number) => {
   if (!applied || !('ok' in applied) || !applied.ok) {
     throw new Error(`TS_ACCOUNT_WORKER_REAL_JCLAIM_REJECTED:${safeStringify(applied)}`);
   }
-  return applied.accountJClaimNodeChanges;
+  return { emptyRoot, root: coordinator.accountsRoot };
 };
 
 describe('TS worker jClaim positional fold', () => {
-  test('same-Account transition sees the prior transition node before publish', () => {
-    const committed = new Map<string, AccountJClaimNode>();
-    const attempt = createWorkerJClaimAttempt(committed);
-    const first = claimNode(1);
-    const firstHash = hashAccountJClaimNode(first);
-    attempt.absorb({ newNodes: [{ hash: firstHash, node: first }], replacedNodeHashes: [] });
-
-    expect(attempt.store.get(firstHash)).toEqual(first);
-    expect(committed.has(firstHash)).toBe(false);
-
-    const second = claimNode(2);
-    const secondHash = hashAccountJClaimNode(second);
-    attempt.absorb({
-      newNodes: [{ hash: secondHash, node: second }],
-      replacedNodeHashes: [firstHash],
-    });
-    expect(attempt.store.get(firstHash)).toEqual(first);
-    expect(attempt.store.get(secondHash)).toEqual(second);
-
-    attempt.publish();
-    expect([...committed.keys()]).toEqual([firstHash, secondHash]);
-  });
-
-  test('W1 and reversed-completion W4 restore identical dense effects and deltas', () => {
-    const effects = Array.from({ length: 4 }, (_, order) => effect(order, accountId(order + 1), order + 1));
+  test('W1 and reversed-completion W4 restore identical dense effects', () => {
+    const effects = Array.from({ length: 4 }, (_, order) => effect(order, accountId(order + 1)));
     const w1 = aggregate(
       [0, 0, 0, 0],
       [response(0, effects)],
@@ -295,56 +206,22 @@ describe('TS worker jClaim positional fold', () => {
     expect(w4.effects.map(row => row.order)).toEqual([0, 1, 2, 3]);
   });
 
-  test('real W1 and W4 workers return the same committed jClaim node delta', async () => {
+  test('real W1 and W4 workers commit the same pending claim', async () => {
     const w1 = await realWorkerClaim(1);
-    const w4 = await realWorkerClaim(4);
-    expect(w1?.newNodes.length).toBeGreaterThan(0);
-    expect(w4).toEqual(w1);
+    expect(w1.root).not.toBe(w1.emptyRoot);
+    expect(await realWorkerClaim(4)).toEqual(w1);
   });
 
   test('duplicate, missing, out-of-range, and wrong-owner positions fail loud', () => {
-    const first = effect(0, accountId(1), 1);
-    const duplicate = effect(0, accountId(2), 2);
+    const first = effect(0, accountId(1));
+    const duplicate = effect(0, accountId(2));
     expect(() => aggregate([0, 0], [response(0, [first, duplicate])]))
       .toThrow('TS_ACCOUNT_WORKER_EFFECT_ORDER_DUPLICATE');
     expect(() => aggregate([0, 0], [response(0, [first])]))
       .toThrow('TS_ACCOUNT_WORKER_EFFECT_ORDER_MISSING');
-    expect(() => aggregate([0], [response(0, [effect(1, accountId(1), 1)])]))
+    expect(() => aggregate([0], [response(0, [effect(1, accountId(1))])]))
       .toThrow('TS_ACCOUNT_WORKER_EFFECT_ORDER_RANGE');
     expect(() => aggregate([1], [response(0, [first])]))
       .toThrow('TS_ACCOUNT_WORKER_EFFECT_BINDING');
-  });
-
-  test('corrupt transient node fails before it reaches the committed worker cache', () => {
-    const committed = new Map<string, AccountJClaimNode>();
-    const attempt = createWorkerJClaimAttempt(committed);
-    expect(() => attempt.absorb({
-      newNodes: [{ hash: ZERO, node: claimNode(7) }],
-      replacedNodeHashes: [],
-    })).toThrow('TS_ACCOUNT_WORKER_JCLAIM_DELTA_CORRUPT');
-    expect(committed.size).toBe(0);
-  });
-
-  test('local prune retains a shared live node and removes it after the last resident root', () => {
-    const shared = claimNode(11);
-    const sharedHash = hashAccountJClaimNode(shared);
-    const stale = claimNode(12);
-    const staleHash = hashAccountJClaimNode(stale);
-    const store = new Map([[sharedHash, shared], [staleHash, stale]]);
-    const first = makeAccount(accountId(100), accountId(101));
-    const second = makeAccount(accountId(100), accountId(102));
-    first.state.leftPendingJClaims = { version: 1, root: sharedHash, count: 1n };
-    second.state.rightPendingJClaims = { version: 1, root: sharedHash, count: 1n };
-
-    pruneWorkerJClaimNodes(store, [[first, second]]);
-    expect([...store.keys()]).toEqual([sharedHash]);
-
-    first.state.leftPendingJClaims = createEmptyAccountJClaimAccumulator();
-    // The candidate no longer reaches `shared`, but the retained rollback base
-    // does; both resident sets must participate until restore is impossible.
-    pruneWorkerJClaimNodes(store, [[first], [second]]);
-    expect([...store.keys()]).toEqual([sharedHash]);
-    pruneWorkerJClaimNodes(store, [[first]]);
-    expect(store.size).toBe(0);
   });
 });

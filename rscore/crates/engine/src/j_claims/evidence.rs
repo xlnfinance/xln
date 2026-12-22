@@ -5,7 +5,7 @@ use sha3::{Digest as _, Keccak256};
 
 use super::event_types::DisputeFinalizationEvidence;
 use crate::StateError;
-use crate::j_claims::codec::j_error;
+use crate::j_claims::events::j_error;
 
 pub fn canonical_dispute_finalization_evidence_key(
     evidence: &DisputeFinalizationEvidence,

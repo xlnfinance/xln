@@ -3,7 +3,6 @@ import type { EntityState, EntityOutput, HashType, EntityCandidateEffect } from 
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { EntityTx } from '../../types/entity-tx';
-import type { AccountJClaimNodeStore, AccountJClaimNodeChanges } from '../../types/finance/account-j-claims';
 import type { AccountConsensusContext } from '../../account/consensus/context';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedHtlcEntry } from '../../types/entity/htlc-infra-context';
@@ -115,7 +114,6 @@ export interface ApplyEntityTxResult {
    * recovery marker contributes one per retained proposal it re-emits.
    */
   accountInputWorks?: readonly EntityAccountInputWork[];
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
   swapOffersCreated?: SwapOfferEvent[];
   swapCancelRequests?: SwapCancelRequestEvent[];
   swapOffersCancelled?: SwapCancelEvent[];
@@ -137,7 +135,6 @@ export interface ApplyEntityTxOptions {
   accountConsensusContext?: AccountConsensusContext;
   mutableFrameState?: boolean;
   manualBroadcastInInput?: boolean;
-  accountJClaimNodeStore?: AccountJClaimNodeStore;
   /** Reducer-local collector; interpreted only after the enclosing Entity frame commits. */
   storageChanges?: RuntimeOverlayRecord[];
   /** Account id and frame hash confirmed by the Account machine in this candidate. */
@@ -252,7 +249,6 @@ const accountHandlerResultToEntityTxResult = (
           },
         ],
       }),
-  ...(result.accountJClaimNodeChanges ? { accountJClaimNodeChanges: result.accountJClaimNodeChanges } : {}),
   ...(result.hashesToSign && result.hashesToSign.length > 0 && { hashesToSign: result.hashesToSign }),
 });
 
@@ -472,7 +468,7 @@ export const applyEntityTx = async (
     const { accountChanges = [], ...result } = await dispatchReducibleEntityTx(env, entityState, entityTx, {
       ...options,
       accountConsensusContext:
-        options?.accountConsensusContext ?? createAccountConsensusContext(env, undefined, entityState),
+        options?.accountConsensusContext ?? createAccountConsensusContext(env, entityState),
       storageChanges: reducerStorageChanges,
       candidateEffects: reducerCandidateEffects,
     });

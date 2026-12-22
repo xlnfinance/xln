@@ -34,9 +34,6 @@ export type AppliedEntityReplicaInput = {
   storageChanges: Awaited<
     ReturnType<typeof applyEntityInput>
   >['storageChanges'];
-  accountJClaimNodeChanges: Awaited<
-    ReturnType<typeof applyEntityInput>
-  >['accountJClaimNodeChanges'];
   entityContext: Awaited<ReturnType<typeof applyEntityInput>>['entityContext'];
 };
 
@@ -290,7 +287,6 @@ export const applyEntityInputToReplica = async (
     jOutputs: applied.jOutputs || [],
     candidateEffects: applied.candidateEffects,
     storageChanges: applied.storageChanges,
-    accountJClaimNodeChanges: applied.accountJClaimNodeChanges,
     entityContext: applied.entityContext,
   };
 };

@@ -6,9 +6,9 @@ use xln_rscore_engine::{
 };
 
 const TS_EMPTY_PAYMENT_PROFILE_ROOT: &str =
-    "de8913dcaf8dd6909741a8e92ecb9fe4abc141ca2848ab27e3944be209f9c7c9";
+    "588c48608275417820a644f6259e6d9390e2c2699bb46514f66678438a1ca7f8";
 const TS_LOCKED_PAYMENT_PROFILE_ROOT: &str =
-    "1c6d0e190477b527aca701a7dea4eb3f36d942d45eefdd0642eef4f927503842";
+    "0c1629c51c5870f9422205835cd6495f445eea2da9df8593721779c7edfa9218";
 const TS_DELTA_ROOT: &str = "3f4b15cebab6c1e8df774ffa2aad3c47ade3f7bd0e61a99f19a8b413720649af";
 const TS_HELD_DELTA_ROOT: &str = "74061e9b344976c34dada6fe39151673651d6e8f35cf57369a4b0363c3030ea2";
 const TS_LOCK_ROOT: &str = "e491bc7b971fb8ca5c48edd5f0a0aff3dcab195c7a9e57861d85b0d68723b792";
@@ -17,7 +17,7 @@ const TS_OVERSIZED_DELTA_ROOT: &str =
 const TS_OVERSIZED_LOCK_ROOT: &str =
     "7105b91672ee4d78dc4898f9f4933be4181e06157b1c320fc3c9512c23b7df91";
 const TS_OVERSIZED_PAYMENT_PROFILE_ROOT: &str =
-    "390d6a4c25f98dc877c753a6d6c5c2999a01aa1fad8976dd9900b269e800e90d";
+    "907dd313005fe75cbb0330586e938e68900a462e424020efbeedd16cb090dc9b";
 
 fn entity(byte: u8) -> EntityId {
     EntityId::parse(&format!("0x{}", format!("{byte:02x}").repeat(32))).expect("literal entity")

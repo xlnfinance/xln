@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
 import { buildCurrentDisputeArgumentPlan, buildDisputeArgumentsFromState } from '../../../protocol/dispute/arguments';
 import {
@@ -10,6 +9,7 @@ import {
 } from '../../../jurisdiction/machine/batch';
 import { LIMITS } from '../../../config/constants';
 import { buildCanonicalProofBatches } from '../../../protocol/dispute/proof-builder';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 const TEST_WATCH_SEED = `0x${'d1'.repeat(32)}`;
 
@@ -70,8 +70,7 @@ function accountWithSwaps(swaps: Array<[string, SwapOffer]>): AccountReplica {
       swapOffers: new Map(swaps),
       requestedRebalance: new Map(),
       requestedRebalanceFeeState: new Map(),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

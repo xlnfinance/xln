@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { accountInputProposal } from '../../../account/consensus/flush';
 import { replaceLocalDisputeDraft } from '../../../account/consensus/dispute/hanko';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import {
   clearSignerKeys,
@@ -137,8 +136,7 @@ const createMultisigAccountState = (
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
       requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       watchSeed: `0x${'f1'.repeat(32)}`,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },

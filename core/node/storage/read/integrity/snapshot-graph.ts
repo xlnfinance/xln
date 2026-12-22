@@ -15,7 +15,6 @@ import {
   KEY_LIVE_ENTITY_FIELD,
   KEY_LIVE_ENTITY_LEAF,
   KEY_CERTIFIED_BOARD_NODE,
-  KEY_ACCOUNT_J_CLAIM_NODE,
   keySnapshotAccount,
   keySnapshotAccountPrefix,
   keySnapshotBook,
@@ -32,7 +31,6 @@ import {
   parseLiveEntityFieldKey,
   parseLiveEntityLeafKey,
   parseCertifiedBoardPathNodeKey,
-  parseAccountJClaimPathNodeKey,
   parseBoundedValueChunkKey,
   parseSnapshotAccountKey,
   parseSnapshotGraphKey,
@@ -51,11 +49,9 @@ import { decodeStorageBookHeader } from '../../schema/book-graph-codec';
 import { ENTITY_COLLECTION_NAMESPACE_TAG } from '../../schema/entity/graph-codec';
 import { decodeEntityGraphManifest } from '../../schema/entity/layout';
 import {
-  validatePersistedAccountJClaimPathNode,
   validatePersistedCertifiedBoardPathNode,
 } from '../../schema/authoritative-schema';
 import { hashCertifiedBoardNode } from '../../../../jurisdiction/machine/board-registry';
-import { hashAccountJClaimNode } from '../../../../account/j-claims/j-claim-accumulator';
 import type { RuntimeDbLike, RuntimeMachineGraphRoot } from '../../types';
 import { readRuntimeMachineGraph } from '../../wal/runtime-machine-graph';
 
@@ -141,10 +137,6 @@ export const graphRowOwner = (roots: RootKeys, liveKey: Buffer): GraphRowOwner =
     }
     case KEY_CERTIFIED_BOARD_NODE:
       return { key: roots.entity(parseCertifiedBoardPathNodeKey(liveKey).ownerEntityId) };
-    case KEY_ACCOUNT_J_CLAIM_NODE: {
-      const { ownerEntityId, counterpartyId } = parseAccountJClaimPathNodeKey(liveKey);
-      return { key: roots.account(ownerEntityId, counterpartyId) };
-    }
     default:
       throw new Error(`STORAGE_SNAPSHOT_GRAPH_TAG_INVALID:${String(liveKey[0])}`);
   }
@@ -155,10 +147,6 @@ const validateAuxiliaryRow = (tag: number | undefined, value: Buffer): void => {
     const row = decodeValidatedBuffer(value, validatePersistedCertifiedBoardPathNode);
     const actual = hashCertifiedBoardNode(row.node);
     if (actual !== row.hash) throw new Error(`CERTIFIED_BOARD_PATH_NODE_CORRUPT:${row.hash}:${actual}`);
-  } else if (tag === KEY_ACCOUNT_J_CLAIM_NODE) {
-    const row = decodeValidatedBuffer(value, validatePersistedAccountJClaimPathNode);
-    const actual = hashAccountJClaimNode(row.node);
-    if (actual !== row.hash) throw new Error(`ACCOUNT_J_CLAIM_PATH_NODE_CORRUPT:${row.hash}:${actual}`);
   }
 };
 
@@ -214,7 +202,7 @@ export const inspectSnapshotGraphRows = async (
     // Only auxiliary nodes have a value check here. Account/Entity/Book values
     // are checked by their root traversal; this pass checks every row's owner,
     // including unreachable rows, without reading unused values a second time.
-    if (parsed.liveKey[0] === KEY_CERTIFIED_BOARD_NODE || parsed.liveKey[0] === KEY_ACCOUNT_J_CLAIM_NODE) {
+    if (parsed.liveKey[0] === KEY_CERTIFIED_BOARD_NODE) {
       validateAuxiliaryRow(parsed.liveKey[0], await readRequiredRaw(db, key));
     }
     const owner = owners.get(ownerKey(ownership.key));

@@ -22,9 +22,6 @@ import {
 const accountContext = () =>
   createAccountConsensusContext(createEmptyEnv('account-local-tx-admission'));
 
-/** FX-3: local admission needs the durable j-claim node store. */
-const jClaimNodeStore = () => accountContext().jClaimNodeStore;
-
 const PAYMENT: Extract<AccountTx, { type: 'direct_payment' }> = {
   type: 'direct_payment',
   data: {
@@ -81,7 +78,7 @@ describe('account mempool multiplicity', () => {
     const account = accountWithPending(PAYMENT);
 
     const input = { kind: 'enqueue' as const, txs: [structuredClone(PAYMENT)] };
-    expect(applyAccountEnqueue(account, input, jClaimNodeStore()))
+    expect(applyAccountEnqueue(account, input))
       .toMatchObject({ ok: true, admittedAccountTxCount: 1 });
     expect(account.mempool).toEqual([PAYMENT]);
     expect(account.pendingFrame?.accountTxs).toEqual([PAYMENT]);
@@ -95,7 +92,7 @@ describe('account mempool multiplicity', () => {
     const account = accountWithPending(lifecycle);
 
     const input = { kind: 'enqueue' as const, txs: [structuredClone(lifecycle)] };
-    expect(applyAccountEnqueue(account, input, jClaimNodeStore()))
+    expect(applyAccountEnqueue(account, input))
       .toMatchObject({ ok: true, admittedAccountTxCount: 0 });
     expect(account.mempool).toEqual([]);
   });
@@ -191,7 +188,7 @@ describe('account mempool multiplicity', () => {
     );
 
     const input = { kind: 'enqueue' as const, txs: [structuredClone(PAYMENT)] };
-    expect(() => applyAccountEnqueue(account, input, jClaimNodeStore()))
+    expect(() => applyAccountEnqueue(account, input))
       .toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
     expect(account.mempool).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE - 1);
     expect(account.pendingFrame?.accountTxs).toHaveLength(1);

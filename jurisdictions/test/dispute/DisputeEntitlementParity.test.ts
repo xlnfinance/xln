@@ -18,7 +18,6 @@
 import { expect } from 'chai';
 import hre from 'hardhat';
 import { UINT256_MAX } from '../../../core/protocol/boundary/integer-ranges.ts';
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { deriveDisputeTokenFinalization } from '../../../core/protocol/dispute/finalization.ts';
 import { lendingExitAmount } from '../../../core/protocol/dispute/lending-covenant.ts';
 import { buildAccountProofBody } from '../../../core/protocol/dispute/proof-builder.ts';
@@ -343,8 +342,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         lendingIntents: new Map([[`disburse:${covenantId}`, 'disburse']]),
         requestedRebalance: new Map(),
         requestedRebalanceFeeState: new Map(),
-        leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-        rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+        pendingJClaims: new Map(),
         lastFinalizedJHeight: 0,
         disputeConfig: { leftResponseSeconds: 50, rightResponseSeconds: 50 },
         jNonce: 0,
@@ -543,8 +541,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
           lendingIntents: new Map([[`disburse:${covenantId}`, 'disburse']]),
           requestedRebalance: new Map(),
           requestedRebalanceFeeState: new Map(),
-          leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-          rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+          pendingJClaims: new Map(),
           lastFinalizedJHeight: 0,
           disputeConfig: { leftResponseSeconds: 50, rightResponseSeconds: 50 },
           jNonce: 0,

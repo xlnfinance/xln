@@ -3,12 +3,10 @@ use xln_rscore_protocol::{PersistentNodeChanges, PersistentNodeRecord, Persisten
 
 use super::encode_canonical_value;
 use super::state_value::{
-    encode_lending_kind, encode_lock, encode_policy, encode_requested_rebalance_fee_state,
-    encode_swap_offer,
+    encode_lending_kind, encode_lock, encode_pending_j_claim, encode_policy,
+    encode_requested_rebalance_fee_state, encode_swap_offer,
 };
-use super::{
-    AccountWireEncodeError, encode_bigint, encode_delta, encode_j_claim_node, integer, tuple,
-};
+use super::{AccountWireEncodeError, encode_bigint, encode_delta, integer, tuple};
 use crate::AccountCheckpointRows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +18,7 @@ pub enum AccountCheckpointNamespace {
     SwapOffers = 4,
     RebalanceFeePolicies = 5,
     Pulls = 6,
+    PendingJClaims = 7,
     RequestedRebalance = 8,
     RequestedRebalanceFeeState = 9,
     Subcontracts = 10,
@@ -53,21 +52,8 @@ pub struct EncodedAccountCheckpointTreeChanges {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EncodedAccountJClaimNodePut {
-    pub hash: [u8; 32],
-    pub wire_value: AbiValue,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EncodedAccountJClaimChanges {
-    pub puts: Vec<EncodedAccountJClaimNodePut>,
-    pub dels: Vec<[u8; 32]>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedAccountCheckpointNodes {
-    pub trees: [EncodedAccountCheckpointTreeChanges; 9],
-    pub j_claims: EncodedAccountJClaimChanges,
+    pub trees: [EncodedAccountCheckpointTreeChanges; 10],
 }
 
 /// Project every persistent Account namespace without assigning physical
@@ -119,21 +105,12 @@ pub fn encode_account_checkpoint_nodes(
                 &rows.subcontracts,
                 |c| encode_canonical_value(&c.canonical()),
             )?,
+            tree_changes(
+                AccountCheckpointNamespace::PendingJClaims,
+                &rows.pending_j_claims,
+                encode_pending_j_claim,
+            )?,
         ],
-        j_claims: EncodedAccountJClaimChanges {
-            puts: rows
-                .j_claim_nodes
-                .new_nodes
-                .iter()
-                .map(|(hash, node)| {
-                    Ok(EncodedAccountJClaimNodePut {
-                        hash: *hash,
-                        wire_value: encode_j_claim_node(node)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, AccountWireEncodeError>>()?,
-            dels: rows.j_claim_nodes.replaced_node_hashes.clone(),
-        },
     })
 }
 

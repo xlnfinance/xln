@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { encodeAccountStateValue } from '../../../core/account/commitment/state-root';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';

@@ -24,7 +24,7 @@ mod state;
 mod swap;
 mod tx;
 
-pub use commitment::{CarriedSections, JClaimAccumulator};
+pub use commitment::CarriedSections;
 pub use consensus::context::{AccountExecutionContext, SettlementExecutionContext};
 pub use consensus::frame::hash::{
     AccountFrame, GENESIS_PREV_FRAME_HASH, MAX_POLICY_VERSION, canonical_tx_digest,
@@ -72,18 +72,15 @@ pub use input::mempool::ACCOUNT_MEMPOOL_SIZE;
 pub use j_claims::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,
-    DisputeStartedEvent, EMPTY_J_CLAIM_ROOT, EntityRegisteredEvent,
-    EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent, ExternalAllowance,
-    ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
-    FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
-    JClaimMutation, JClaimNode, JClaimNodeChanges, JClaimProof, JClaimRecord, JClaimSide,
-    JClaimStatus, JClaimStore, JClaimTransition, JEventClaimTx, JEventMetadata, JurisdictionEvent,
-    ProofAllowance, ProofBody, ProofTransformerClause, ReserveUpdatedEvent, SecretRevealedEvent,
-    account_key as j_claim_account_key, apply_claim_transition,
+    DisputeStartedEvent, EntityRegisteredEvent, EntityRegistryActionCancelledEvent,
+    EntityRegistryActionExecutedEvent, ExternalAllowance, ExternalTokenBalance,
+    ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent, FoundationBootstrappedEvent,
+    HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent, JEventClaimTx, JEventMetadata,
+    JurisdictionEvent, PendingJClaim, ProofAllowance, ProofBody, ProofTransformerClause,
+    ReserveUpdatedEvent, SecretRevealedEvent, canonical_claim_tx,
     canonical_dispute_finalization_evidence_hash, canonical_dispute_finalization_evidence_key,
     canonical_event_key, canonical_event_value, canonical_events, canonical_events_hash,
-    claim_key as j_claim_key, hash_node as hash_j_claim_node,
-    normalize_dispute_finalization_evidence, prepare_claim_tx,
+    normalize_dispute_finalization_evidence,
 };
 pub use state::account_replica_shell::{AccountEnvelope, EnvelopeError};
 pub use state::delta::{Delta, DeltaPerspective, TokenId};

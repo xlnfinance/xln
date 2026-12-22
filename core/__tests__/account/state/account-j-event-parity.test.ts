@@ -6,15 +6,10 @@ import {
   commitAccountTransition,
 } from '../../../account/state/candidate-overlay';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
+import { accountTxFrameDigest } from '../../../account/consensus/frame/hash';
 import { handleJEventClaim } from '../../../account/tx/handlers/j-events/claim';
 import { ACCOUNT_TX_REJECTION_CODES } from '../../../account/tx/apply-types';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
-import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
-import {
-  cacheCommittedAccountJClaimNodeChanges,
-  getAccountJClaimNodeStore,
-} from '../../../entity/account/account-j-claim-node-store';
-import { prepareAccountJClaimTx } from '../../../account/j-claims/j-claim-transition';
+import { canonicalAccountJClaimTx } from '../../../account/j-claims/pending';
 import { mergeJEventClaimOps } from '../../../entity/tx/j-events-account';
 import type { JEventAccountTx } from '../../../entity/tx/j-events-types';
 import { createEmptyEnv } from '../../../runtime';
@@ -53,8 +48,7 @@ const machine = (): AccountReplica => ({
     deltas: PersistentAccountStateMap.fromEntries('deltas', [[1, createDefaultDelta(1)]]),
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     jNonce: 0,
@@ -133,11 +127,8 @@ describe('account J-event validate/commit parity', () => {
     for (const byLeft of [true, false]) {
       const transition = beginAccountTransition(account);
       const draft = accountTransitionView(transition);
-      const session = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-      const prepared = prepareAccountJClaimTx(draft.state, claim, DOMAIN, session);
-      expect(handleJEventClaim(draft, prepared, byLeft, 100, LEFT, [], runtime.state, session).ok).toBe(true);
+      expect(handleJEventClaim(draft, canonicalAccountJClaimTx(claim), byLeft, LEFT, [], runtime.state).ok).toBe(true);
       account = commitAccountTransition(transition).account;
-      cacheCommittedAccountJClaimNodeChanges(runtime, session.changes());
     }
     expect(account.state.deltas.size).toBe(1);
     expect(account.state.deltas.get(1)?.collateral).toBe(includeAdmitted ? 125n : 0n);
@@ -147,86 +138,68 @@ describe('account J-event validate/commit parity', () => {
     expect(buildAccountProofBody(account, transformer).proofBodyHash).toBe(beforeProof);
   });
 
-  test('independently verifies both proofs, applies once, and retains no finalized body', () => {
+  test('validation and commit apply the second claim once and to the same root', () => {
     const runtime = env();
+    const claim = canonicalAccountJClaimTx(rawClaim());
     const live = machine();
     const firstTransition = beginAccountTransition(live);
-    const firstDraft = accountTransitionView(firstTransition);
-    const firstSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const leftClaim = prepareAccountJClaimTx(firstDraft.state, rawClaim(), DOMAIN, firstSession);
-    expect(handleJEventClaim(firstDraft, leftClaim, true, 99, LEFT, [], runtime.state, firstSession).ok)
-      .toBe(true);
-    expect(live.state.leftPendingJClaims.count).toBe(0n);
+    expect(handleJEventClaim(accountTransitionView(firstTransition), claim, true, LEFT, [], runtime.state).ok).toBe(true);
+    expect(live.state.pendingJClaims.size).toBe(0);
     const initial = commitAccountTransition(firstTransition).account;
-    cacheCommittedAccountJClaimNodeChanges(runtime, firstSession.changes());
-    expect(initial.state.leftPendingJClaims.count).toBe(1n);
+    expect([...initial.state.pendingJClaims.keys()]).toEqual([7]);
 
-    const proofSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const rightClaim = prepareAccountJClaimTx(initial.state, rawClaim(), DOMAIN, proofSession);
-    const validationTransition = beginAccountTransition(initial);
-    const commitTransition = beginAccountTransition(initial);
-    const validationSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const commitSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const validationResult = handleJEventClaim(
-      accountTransitionView(validationTransition), rightClaim, false, 100, LEFT, [], runtime.state, validationSession,
-    );
-    const commitResult = handleJEventClaim(
-      accountTransitionView(commitTransition), rightClaim, false, 100, LEFT, [], runtime.state, commitSession,
-    );
-
+    const [validation, commit] = [0, 1].map(() => {
+      const transition = beginAccountTransition(initial);
+      expect(handleJEventClaim(accountTransitionView(transition), claim, false, LEFT, [], runtime.state).ok).toBe(true);
+      return commitAccountTransition(transition).account;
+    });
+    if (!validation || !commit) throw new Error('ACCOUNT_J_PARITY_REPLAY_MISSING');
     expect(initial.state.lastFinalizedJHeight).toBe(0);
-    expect(initial.state.leftPendingJClaims.count).toBe(1n);
-    const validation = commitAccountTransition(validationTransition).account;
-    const commit = commitAccountTransition(commitTransition).account;
-    expect(validationResult.ok).toBe(true);
-    expect(commitResult.ok).toBe(true);
+    expect(initial.state.pendingJClaims.size).toBe(1);
     expect(computeAccountStateRoot(validation.state)).toBe(computeAccountStateRoot(commit.state));
     expect(validation.state.lastFinalizedJHeight).toBe(7);
     expect(validation.state.deltas.get(1)).toEqual(commit.state.deltas.get(1));
-    expect(validation.state.leftPendingJClaims.count).toBe(0n);
-    expect(validation.state.rightPendingJClaims.count).toBe(0n);
-    expect('jEventChain' in validation).toBe(false);
+    expect(validation.state.pendingJClaims.size).toBe(0);
+  });
+
+  // The same golden values are asserted by rscore/crates/engine/tests/j_event_claim_parity.rs.
+  test('claims, retention and finality commit the same bytes as Rust', () => {
+    const runtime = env();
+    let account = machine();
+    const at = (jHeight: number) => canonicalAccountJClaimTx({ ...rawClaim(), data: { ...rawClaim().data, jHeight } });
+    const apply = (jHeight: number, byLeft: boolean): void => {
+      const transition = beginAccountTransition(account);
+      expect(handleJEventClaim(accountTransitionView(transition), at(jHeight), byLeft, LEFT, [], runtime.state).ok).toBe(true);
+      account = commitAccountTransition(transition).account;
+    };
+    const claimsRoot = (): string => (account.state.pendingJClaims as PersistentAccountStateMap<number, unknown>).rootHash();
+    expect(accountTxFrameDigest(at(7))).toBe('0x9fe8e776080807aca5d80cfc3836b1b7ab229b09fea7c3d8d0abdec2b2ee1369');
+    apply(300, true);
+    apply(2, false);
+    apply(5, true);
+    expect(claimsRoot()).toBe('0x4a3eddaa05caf1c212130887fc86e762981d31d9bbc6fdd33494cecb4db4b5e8');
+    expect(computeAccountStateRoot(account.state)).toBe('0x93fb22fa94c7ac44d2520dcb74a1a90a6ce3eff92745de068e1999b93a245a1d');
+    apply(5, false);
+    expect([...account.state.pendingJClaims.keys()]).toEqual([300]);
+    expect(claimsRoot()).toBe('0xd526ceb6ca073c5289a2da4902b207ef8fdb36b0cc5573a37a6e5ec5107d5092');
+    expect(computeAccountStateRoot(account.state)).toBe('0x724421d56768eff06b9b9b691fa86381a85596eed8119aa70c22d1212cc6b338');
   });
 
   test('keeps exact retries idempotent and rejects a conflicting claim without mutation', () => {
     const runtime = env();
     const account = accountTransitionView(beginAccountTransition(machine()));
-    const firstSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const first = prepareAccountJClaimTx(account.state, rawClaim(), DOMAIN, firstSession);
-    expect(handleJEventClaim(account, first, true, 99, LEFT, [], runtime.state, firstSession).ok)
-      .toBe(true);
-    cacheCommittedAccountJClaimNodeChanges(runtime, firstSession.changes());
-    const pendingLeft = account.state.leftPendingJClaims;
-    const pendingRight = account.state.rightPendingJClaims;
+    const apply = (tx: Extract<AccountTx, { type: 'j_event_claim' }>) =>
+      handleJEventClaim(account, canonicalAccountJClaimTx(tx), true, LEFT, [], runtime.state);
+    expect(apply(rawClaim()).ok).toBe(true);
+    const pending = [...account.state.pendingJClaims.entries()];
 
-    const retrySession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const retry = prepareAccountJClaimTx(account.state, rawClaim(), DOMAIN, retrySession);
-    expect(handleJEventClaim(account, retry, true, 100, LEFT, [], runtime.state, retrySession))
+    expect(apply(rawClaim()))
       .toMatchObject({ ok: true, outcome: 'applied', events: ['ℹ️ j_event_claim idempotent'] });
-    expect(account.state.leftPendingJClaims).toEqual(pendingLeft);
-    expect(account.state.rightPendingJClaims).toEqual(pendingRight);
+    expect([...account.state.pendingJClaims.entries()]).toEqual(pending);
 
-    const conflict: Extract<AccountTx, { type: 'j_event_claim' }> = {
-      ...rawClaim(),
-      data: {
-        ...rawClaim().data,
-        events: [{ ...settledEvent, data: { ...settledEvent.data, collateral: '126' } }],
-      },
-    };
-    const conflictSession = createAccountJClaimSession(getAccountJClaimNodeStore(runtime));
-    const preparedConflict = prepareAccountJClaimTx(account.state, conflict, DOMAIN, conflictSession);
-    const result = handleJEventClaim(
-      account,
-      preparedConflict,
-      true,
-      101,
-      LEFT,
-      [],
-      runtime.state,
-      conflictSession,
-    );
-
-    expect(result).toEqual({
+    const conflict = rawClaim();
+    conflict.data.events = [{ ...settledEvent, data: { ...settledEvent.data, collateral: '126' } } as JurisdictionEvent];
+    expect(apply(conflict)).toEqual({
       ok: false,
       events: [],
       rejection: {
@@ -235,8 +208,25 @@ describe('account J-event validate/commit parity', () => {
         message: 'ACCOUNT_J_CLAIM_LEFT_CONFLICT:left:7',
       },
     });
-    expect(account.state.leftPendingJClaims).toEqual(pendingLeft);
-    expect(account.state.rightPendingJClaims).toEqual(pendingRight);
+    expect([...account.state.pendingJClaims.entries()]).toEqual(pending);
+  });
+
+  test('a claim that is not in its canonical spelling is rejected alone', () => {
+    const runtime = env();
+    const account = accountTransitionView(beginAccountTransition(machine()));
+    const upper = rawClaim();
+    upper.data.jBlockHash = `0x${'AB'.repeat(32)}`;
+    const later = { ...settledEvent, logIndex: 2 } as JurisdictionEvent;
+    const earlier = { ...settledEvent, logIndex: 1 } as JurisdictionEvent;
+    const reordered = rawClaim();
+    reordered.data.events = [later, earlier];
+    for (const tx of [upper, reordered]) {
+      expect(handleJEventClaim(account, tx, true, LEFT, [], runtime.state)).toMatchObject({
+        ok: false,
+        rejection: { message: 'ACCOUNT_J_CLAIM_NOT_CANONICAL:7' },
+      });
+    }
+    expect(account.state.pendingJClaims.size).toBe(0);
   });
 
   test('orders claims by account and height without moving unrelated account operations', () => {

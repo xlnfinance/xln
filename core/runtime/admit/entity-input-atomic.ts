@@ -19,7 +19,6 @@ import {
 import {
   collectCommittedAccountFrames,
   collectStagedEntityInput,
-  publishStagedEntityNodeChanges,
   stageExternalEntityInput,
   type StagedEntityInput,
 } from './entity-input-staging.ts';
@@ -227,7 +226,6 @@ const publishCommittedAtomicPair = async (
     commitEntityFrameCandidateState(entry.result.nextReplica.state);
   }
   for (const entry of staged) collectStagedEntityInput(env, entry, options, context);
-  publishStagedEntityNodeChanges(env, staged);
 };
 
 const openingProposal = ({ input }: StagedEntityInput) => {
@@ -314,7 +312,6 @@ const publishCreditRefusal = (
       committedAccountFrames: [],
     });
   }
-  publishStagedEntityNodeChanges(env, [target]);
 };
 
 /** Commits both legs and returns null, or commits neither and returns their unrelated payload. */

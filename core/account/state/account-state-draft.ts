@@ -14,6 +14,7 @@ import type {
   PullCommitment,
   SwapOffer,
 } from '../../types/account';
+import type { PendingAccountJClaim } from '../../types/finance/account-j-claims';
 import type {
   BilateralRebalanceFeePolicy,
   RebalancePolicy,
@@ -43,6 +44,7 @@ type DraftCollectionNames =
   | 'lendingIntents'
   | 'requestedRebalance'
   | 'requestedRebalanceFeeState'
+  | 'pendingJClaims'
   | 'rebalanceFeePolicies'
   | 'pendingWithdrawals'
   | 'rebalanceShadowPolicy'
@@ -57,6 +59,7 @@ export type AccountDraftState = Omit<AccountState, DraftCollectionNames> & {
   lendingIntents: AccountCollectionDraft<string, AccountLendingIntentKind>;
   requestedRebalance: AccountCollectionDraft<number, bigint>;
   requestedRebalanceFeeState: AccountCollectionDraft<number, RebalanceRequestFeeState>;
+  pendingJClaims: AccountCollectionDraft<number, PendingAccountJClaim>;
   rebalanceFeePolicies: AccountCollectionDraft<number, BilateralRebalanceFeePolicy>;
 };
 
@@ -83,6 +86,7 @@ type DraftOwners = Readonly<{
   lendingIntents: AccountCollectionOverlayOwner<string, AccountLendingIntentKind>;
   requestedRebalance: AccountCollectionOverlayOwner<number, bigint>;
   requestedRebalanceFeeState: AccountCollectionOverlayOwner<number, RebalanceRequestFeeState>;
+  pendingJClaims: AccountCollectionOverlayOwner<number, PendingAccountJClaim>;
   rebalanceFeePolicies: AccountCollectionOverlayOwner<number, BilateralRebalanceFeePolicy>;
   pendingWithdrawals: AccountCollectionOverlayOwner<
     string,
@@ -112,6 +116,7 @@ export type AccountStateDraftNodeChanges = Readonly<{
   lendingIntents: PreparedAccountCollection<string, AccountLendingIntentKind>['nodeChanges'];
   requestedRebalance: PreparedAccountCollection<number, bigint>['nodeChanges'];
   requestedRebalanceFeeState: PreparedAccountCollection<number, RebalanceRequestFeeState>['nodeChanges'];
+  pendingJClaims: PreparedAccountCollection<number, PendingAccountJClaim>['nodeChanges'];
   rebalanceFeePolicies: PreparedAccountCollection<number, BilateralRebalanceFeePolicy>['nodeChanges'];
   pendingWithdrawals: PreparedAccountCollection<string, unknown>['nodeChanges'];
   rebalanceShadowPolicy: PreparedAccountCollection<number, RebalancePolicy>['nodeChanges'];
@@ -147,6 +152,7 @@ export const beginAccountStateDraft = (base: AccountReplica): AccountStateDraftO
     lendingIntents: beginAccountCollectionOverlay(persistent<string, AccountLendingIntentKind>(base.state.lendingIntents, 'lendingIntents')),
     requestedRebalance: beginAccountCollectionOverlay(persistent<number, bigint>(base.state.requestedRebalance, 'requestedRebalance')),
     requestedRebalanceFeeState: beginAccountCollectionOverlay(persistent<number, RebalanceRequestFeeState>(base.state.requestedRebalanceFeeState, 'requestedRebalanceFeeState')),
+    pendingJClaims: beginAccountCollectionOverlay(persistent<number, PendingAccountJClaim>(base.state.pendingJClaims, 'pendingJClaims')),
     rebalanceFeePolicies: beginAccountCollectionOverlay(persistent<number, BilateralRebalanceFeePolicy>(base.state.rebalanceFeePolicies, 'rebalanceFeePolicies')),
     pendingWithdrawals: beginAccountCollectionOverlay(persistent(base.pendingWithdrawals, 'pendingWithdrawals')),
     rebalanceShadowPolicy: beginAccountCollectionOverlay(persistent(base.shadow.rebalance.policy, 'rebalanceShadowPolicy')),
@@ -165,6 +171,7 @@ export const beginAccountStateDraft = (base: AccountReplica): AccountStateDraftO
       lendingIntents: owners.lendingIntents.view,
       requestedRebalance: owners.requestedRebalance.view,
       requestedRebalanceFeeState: owners.requestedRebalanceFeeState.view,
+      pendingJClaims: owners.pendingJClaims.view,
       rebalanceFeePolicies: owners.rebalanceFeePolicies.view,
     },
     pendingWithdrawals: owners.pendingWithdrawals.view,
@@ -206,6 +213,7 @@ export const prepareAccountStateDraft = (
   const swapOffers = prepareAccountCollectionOverlay(owner.owners.swapOffers);
   const requestedRebalance = prepareAccountCollectionOverlay(owner.owners.requestedRebalance);
   const requestedRebalanceFeeState = prepareAccountCollectionOverlay(owner.owners.requestedRebalanceFeeState);
+  const pendingJClaims = prepareAccountCollectionOverlay(owner.owners.pendingJClaims);
   const pendingWithdrawals = prepareAccountCollectionOverlay(owner.owners.pendingWithdrawals);
   const rebalanceShadowPolicy = prepareAccountCollectionOverlay(owner.owners.rebalanceShadowPolicy);
   const rebalanceShadowSubmitted = prepareAccountCollectionOverlay(owner.owners.rebalanceShadowSubmitted);
@@ -223,6 +231,7 @@ export const prepareAccountStateDraft = (
     swapOffers: swapOffers.values,
     requestedRebalance: requestedRebalance.values,
     requestedRebalanceFeeState: requestedRebalanceFeeState.values,
+    pendingJClaims: pendingJClaims.values,
     ...(owner.optionalPresence.pulls || pulls.values.size > 0 ? { pulls: pulls.values } : {}),
     ...(owner.optionalPresence.subcontracts || subcontracts.values.size > 0 ? { subcontracts: subcontracts.values } : {}),
     ...(owner.optionalPresence.lendingIntents || lendingIntents.values.size > 0 ? { lendingIntents: lendingIntents.values } : {}),
@@ -252,6 +261,7 @@ export const prepareAccountStateDraft = (
         lendingIntents: lendingIntents.nodeChanges,
         requestedRebalance: requestedRebalance.nodeChanges,
         requestedRebalanceFeeState: requestedRebalanceFeeState.nodeChanges,
+        pendingJClaims: pendingJClaims.nodeChanges,
         rebalanceFeePolicies: rebalanceFeePolicies.nodeChanges,
         pendingWithdrawals: pendingWithdrawals.nodeChanges,
         rebalanceShadowPolicy: rebalanceShadowPolicy.nodeChanges,
@@ -270,6 +280,7 @@ export const discardAccountStateDraft = (owner: AccountStateDraftOwner): void =>
   discardAccountCollectionOverlay(owner.owners.lendingIntents);
   discardAccountCollectionOverlay(owner.owners.requestedRebalance);
   discardAccountCollectionOverlay(owner.owners.requestedRebalanceFeeState);
+  discardAccountCollectionOverlay(owner.owners.pendingJClaims);
   discardAccountCollectionOverlay(owner.owners.rebalanceFeePolicies);
   discardAccountCollectionOverlay(owner.owners.pendingWithdrawals);
   discardAccountCollectionOverlay(owner.owners.rebalanceShadowPolicy);

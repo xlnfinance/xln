@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { EMPTY_ACCOUNT_STATE_ROOT } from '../../../account/commitment/state-root';
 import { LIMITS } from '../../../config/constants';
 import { failOriginatedPayment } from '../../../books/pay/lifecycle';
@@ -11,6 +10,7 @@ import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity
 import { applyHtlcTimeoutFollowups } from '../../../entity/tx/handlers/account/committed-htlc-followups';
 import { createEmptyEnv } from '../../../runtime';
 import { readRuntimeFrameEvents , publishEntityCandidateEffects } from '../../../runtime/observability/env-events';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica } from '../../../types/account';
 import type {
   EntityCandidateEffect,
@@ -39,8 +39,7 @@ const makeAccount = (): AccountReplica => ({
     locks: new Map(),
     swapOffers: new Map(),
     pulls: new Map(),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 576, rightResponseSeconds: 576 },
     jNonce: 0,

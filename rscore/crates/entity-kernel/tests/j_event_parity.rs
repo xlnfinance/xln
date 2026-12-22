@@ -91,8 +91,6 @@ fn claim(
                 j_height: height,
                 j_block_hash: [block; 32],
                 events: vec![event],
-                left_proof: None,
-                right_proof: None,
             }),
         },
         JReserveUpdate {

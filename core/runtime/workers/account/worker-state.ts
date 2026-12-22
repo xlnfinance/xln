@@ -6,12 +6,7 @@ import {
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { verifyHankoForHash } from '../../../hanko/signing';
-import { hashAccountJClaimNode } from '../../../account/j-claims/j-claim-accumulator';
 import type { AccountReplica } from '../../../types/account';
-import type {
-  AccountJClaimNode,
-  AccountJClaimNodeStore,
-} from '../../../types/finance/account-j-claims';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   assertStorageAccountDocBinding,
@@ -49,7 +44,6 @@ export type TsAccountWorkerState = {
   accounts: PersistentEntityAccountMap;
   readonly populatedShardIds: ReadonlySet<number>;
   readonly jReplicas: Map<string, JReplica>;
-  readonly jClaimNodes: Map<string, AccountJClaimNode>;
   readonly settlementBoardAuthorities: Map<string, string>;
   readonly frameTouchedAccountIds: Set<string>;
   candidateBaseAccounts: PersistentEntityAccountMap | null;
@@ -151,11 +145,6 @@ export const initializeWorkerState = (
     accountEntries.push([accountId, account]);
     populatedShardIds.add(shardId);
   }
-  const jClaimNodes = new Map(input.jClaimNodes);
-  for (const [hash, node] of jClaimNodes) {
-    const actual = hashAccountJClaimNode(node);
-    if (actual !== hash) throw new Error(`TS_ACCOUNT_WORKER_INIT_JCLAIM_CORRUPT:${hash}:${actual}`);
-  }
   const state: TsAccountWorkerState = {
     workerIndex: input.workerIndex,
     ownedShardIds,
@@ -167,7 +156,6 @@ export const initializeWorkerState = (
     ),
     populatedShardIds,
     jReplicas: new Map(input.jReplicas),
-    jClaimNodes,
     settlementBoardAuthorities: new Map(
       input.settlementBoardAuthorities.map(([entityId, boardHash]) => [entityId.toLowerCase(), boardHash]),
     ),
@@ -208,7 +196,6 @@ export const createWorkerConsensusContext = (
   worker: TsAccountWorkerState,
   timestamp: number,
   finalizedJHeight: number,
-  jClaimNodeStore: AccountJClaimNodeStore,
   certifiedBoards: ReadonlyMap<string, TsAccountWorkerCertifiedBoard> = new Map(),
   creditorPolicySnapshot?: WorkerCreditorPolicySnapshot,
 ): AccountConsensusContext => ({
@@ -216,7 +203,6 @@ export const createWorkerConsensusContext = (
   entityClock: { timestamp, finalizedJHeight },
   quietLogs: true,
   jReplicas: worker.jReplicas,
-  jClaimNodeStore,
   verifyHanko: async (hanko, hash, expectedEntityId, authority) => {
     const certifiedBoardRecord = certifiedBoards.get(expectedEntityId.toLowerCase());
     if (authority?.registeredBoardHash && !certifiedBoardRecord) {

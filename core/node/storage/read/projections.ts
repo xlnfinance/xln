@@ -235,6 +235,7 @@ export const projectPortableAccountDoc = (account: AccountReplica): Record<strin
     ...(account.state.lendingIntents ? { lendingIntents: projectStorageMap(account.state.lendingIntents) } : {}),
     requestedRebalance: projectStorageMap(account.state.requestedRebalance),
     requestedRebalanceFeeState: projectStorageMap(account.state.requestedRebalanceFeeState),
+    pendingJClaims: projectStorageMap(account.state.pendingJClaims),
     ...(account.state.rebalanceFeePolicies
       ? { rebalanceFeePolicies: projectStorageMap(account.state.rebalanceFeePolicies) }
       : {}),

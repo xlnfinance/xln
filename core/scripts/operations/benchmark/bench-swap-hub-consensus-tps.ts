@@ -1,5 +1,4 @@
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus/index';
 import {
   accountInputFailureMessage,
@@ -264,8 +263,7 @@ const makeAccount = (selfId: string, counterpartyId: string): AccountReplica => 
       locks: PersistentAccountStateMap.empty('locks'),
       pulls: PersistentAccountStateMap.empty('pulls'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

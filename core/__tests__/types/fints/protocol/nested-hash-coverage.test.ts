@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { computeAccountStateRoot, encodeAccountStateValue } from '../../../../account/commitment/state-root';
-import { createEmptyAccountJClaimAccumulator } from '../../../../account/j-claims/j-claim-accumulator';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import { computeCanonicalEntityConsensusStateHash } from '../../../../entity/consensus/state-root';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
@@ -40,8 +39,7 @@ const accountState = (): AccountState => ({
   jNonce: 0,
   disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
   lastFinalizedJHeight: 0,
-  leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-  rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+  pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
   requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
   requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
 });

@@ -1,7 +1,6 @@
 import { assertLendingCovenant } from '../../protocol/dispute/lending-covenant';
 import { validateRebalanceFeePolicySnapshot } from '../../account/validation/rebalance-validation';
 import { canonicalAccountDisputeConfig } from '../../account/config/dispute-config';
-import { assertAccountJClaimAccumulatorState } from '../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { assertSettlementWorkspacePhase } from '../../account/tx/handlers/settlement/workspace-views';
 import { validateDelta } from '../../account/validation/delta-validation';
@@ -16,7 +15,7 @@ import type {
   SettlementWorkspace,
   SwapOffer,
 } from '../../types/account';
-import type { AccountJClaimAccumulatorState } from '../../types/finance/account-j-claims';
+import type { PendingAccountJClaim } from '../../types/finance/account-j-claims';
 import type {
   BilateralRebalanceFeePolicy,
   RebalanceFeePolicySnapshot,
@@ -35,7 +34,6 @@ import {
   checkpointText,
   checkpointTokenId,
   checkpointUint32,
-  checkpointUint64,
 } from './checkpoint-restore-read';
 
 type RscoreCarriedAccountRoots = Readonly<{
@@ -43,8 +41,7 @@ type RscoreCarriedAccountRoots = Readonly<{
   subcontractsRoot: string;
   requestedRebalanceRoot: string;
   requestedRebalanceFeeStateRoot: string;
-  leftPendingJClaims: AccountJClaimAccumulatorState;
-  rightPendingJClaims: AccountJClaimAccumulatorState;
+  pendingJClaimsRoot: string;
 }>;
 
 type RscoreAccountEnvelope = Readonly<{
@@ -83,19 +80,20 @@ export type RscoreAccountStateSeed = Readonly<{
   pulls: PersistentAccountStateMap<string, PullCommitment>;
   requestedRebalance: PersistentAccountStateMap<number, bigint>;
   requestedRebalanceFeeState: PersistentAccountStateMap<number, RebalanceRequestFeeState>;
+  pendingJClaims: PersistentAccountStateMap<number, PendingAccountJClaim>;
 }>;
 
 const duplicateKeys = <K>(entries: readonly (readonly [K, unknown])[], field: string): void => {
   if (new Set(entries.map(([key]) => key)).size !== entries.length) checkpointRestoreFail(`${field}_DUPLICATE`);
 };
 
-const decodeAccumulator = (value: unknown, field: string): AccountJClaimAccumulatorState => {
-  const row = rscoreCheckpointTuple(value, 2, `RESTORE_${field}`);
-  return assertAccountJClaimAccumulatorState({
-    version: 1,
-    root: checkpointHex(row[0], 32, `${field}_ROOT`),
-    count: checkpointUint64(row[1], `${field}_COUNT`),
-  });
+const decodePendingJClaim = (value: unknown, index: number): PendingAccountJClaim => {
+  const row = rscoreCheckpointTuple(value, 3, `RESTORE_J_CLAIM_${index}`);
+  return {
+    claimedByLeft: checkpointFlag(row[0], `J_CLAIM_${index}_SIDE`),
+    jBlockHash: checkpointHex(row[1], 32, `J_CLAIM_${index}_BLOCK_HASH`),
+    eventsHash: checkpointHex(row[2], 32, `J_CLAIM_${index}_EVENTS_HASH`),
+  };
 };
 
 const decodeEnvelope = (value: unknown): RscoreAccountEnvelope => {
@@ -312,7 +310,8 @@ export type RscoreCheckpointSectionName =
   | 'rebalanceFeePolicies'
   | 'pulls'
   | 'requestedRebalance'
-  | 'requestedRebalanceFeeState';
+  | 'requestedRebalanceFeeState'
+  | 'pendingJClaims';
 
 const checkpointTextKey = (keyBytes: Uint8Array, field: string): string => {
   const bytes = Buffer.from(keyBytes);
@@ -334,13 +333,23 @@ const checkpointTokenKey = (keyBytes: Uint8Array, field: string): number => {
   return checkpointTokenId(bytes.readUInt16BE(30), field);
 };
 
+const checkpointHeightKey = (keyBytes: Uint8Array, field: string): number => {
+  const bytes = Buffer.from(keyBytes);
+  if (bytes.byteLength !== 32 || bytes.subarray(0, 24).some(byte => byte !== 0)) {
+    return checkpointRestoreFail(`${field}_HEIGHT_KEY`);
+  }
+  return checkpointSafeInt(bytes.readBigUInt64BE(24), field);
+};
+
 /** The map key a section's raw radix key spells. */
 export const decodeRscoreCheckpointSectionKey = (
   section: RscoreCheckpointSectionName,
   keyBytes: Uint8Array,
   index: number,
 ): number | string =>
-  section === 'deltas' ||
+  section === 'pendingJClaims'
+    ? checkpointHeightKey(keyBytes, `J_CLAIM_${index}`)
+    : section === 'deltas' ||
   section === 'rebalanceFeePolicies' ||
   section === 'requestedRebalance' ||
   section === 'requestedRebalanceFeeState'
@@ -394,6 +403,8 @@ export const decodeRscoreCheckpointSectionEntry = (
         checkpointTokenKey(keyBytes, `REQUESTED_REBALANCE_FEE_${index}`),
         decodeRequestedRebalanceFeeState(value, index),
       ];
+    case 'pendingJClaims':
+      return [checkpointHeightKey(keyBytes, `J_CLAIM_${index}`), decodePendingJClaim(value, index)];
   }
 };
 
@@ -448,10 +459,11 @@ export type RscoreAccountStateTrees = Readonly<{
   pulls: PersistentAccountStateMap<string, PullCommitment>;
   requestedRebalance: PersistentAccountStateMap<number, bigint>;
   requestedRebalanceFeeState: PersistentAccountStateMap<number, RebalanceRequestFeeState>;
+  pendingJClaims: PersistentAccountStateMap<number, PendingAccountJClaim>;
 }>;
 
 export const decodeRscoreAccountStateTrees = (sectionValues: readonly unknown[]): RscoreAccountStateTrees => {
-  const subcontracts = rscoreCheckpointList(sectionValues[8], 'RESTORE_SUBCONTRACTS').map((value, index) => {
+  const subcontracts = rscoreCheckpointList(sectionValues[9], 'RESTORE_SUBCONTRACTS').map((value, index) => {
     const row = rscoreCheckpointTuple(value, 2, `CLAIM_${index}`);
     const claim = decodeRscoreCanonicalValue(row[1], `CLAIM_${index}`);
     assertLendingCovenant(claim);
@@ -489,6 +501,10 @@ export const decodeRscoreAccountStateTrees = (sectionValues: readonly unknown[])
       decodeRequestedRebalanceFeeState(row[1], index),
     ] as const;
   });
+  const pendingJClaims = rscoreCheckpointList(sectionValues[8], 'RESTORE_PENDING_J_CLAIMS').map((value, index) => {
+    const row = rscoreCheckpointTuple(value, 2, `RESTORE_PENDING_J_CLAIM_${index}`);
+    return [checkpointSafeInt(row[0], `J_CLAIM_${index}_HEIGHT`), decodePendingJClaim(row[1], index)] as const;
+  });
   if (
     deltas.length > LIMITS.MAX_ACCOUNT_TOKEN_ROWS ||
     locks.length > LIMITS.MAX_ACCOUNT_HTLC_LOCKS ||
@@ -513,6 +529,7 @@ export const decodeRscoreAccountStateTrees = (sectionValues: readonly unknown[])
   duplicateKeys(pulls, 'PULL');
   duplicateKeys(requestedRebalance, 'REQUESTED_REBALANCE');
   duplicateKeys(requestedRebalanceFeeState, 'REQUESTED_REBALANCE_FEE_STATE');
+  duplicateKeys(pendingJClaims, 'PENDING_J_CLAIMS');
   return {
     deltas: PersistentAccountStateMap.fromEntries(
       'deltas',
@@ -535,6 +552,7 @@ export const decodeRscoreAccountStateTrees = (sectionValues: readonly unknown[])
       'requestedRebalanceFeeState',
       requestedRebalanceFeeState,
     ),
+    pendingJClaims: PersistentAccountStateMap.fromEntries('pendingJClaims', pendingJClaims),
   };
 };
 
@@ -555,7 +573,7 @@ export const decodeRscoreAccountStateSeed = (
   const signerId = checkpointText(header[1], 'SIGNER_ID');
   if (signerId.length === 0) checkpointRestoreFail('SIGNER_ID_EMPTY');
   const dispute = rscoreCheckpointTuple(header[3], 2, 'RESTORE_DISPUTE_CONFIG');
-  const carried = rscoreCheckpointTuple(header[6], 6, 'RESTORE_CARRIED');
+  const carried = rscoreCheckpointTuple(header[6], 5, 'RESTORE_CARRIED');
   return {
     ownerEntityId,
     signerId,
@@ -578,8 +596,7 @@ export const decodeRscoreAccountStateSeed = (
       subcontractsRoot: checkpointHex(carried[1], 32, 'SUBCONTRACTS_ROOT'),
       requestedRebalanceRoot: checkpointHex(carried[2], 32, 'REQUESTED_REBALANCE_ROOT'),
       requestedRebalanceFeeStateRoot: checkpointHex(carried[3], 32, 'REQUESTED_REBALANCE_FEE_ROOT'),
-      leftPendingJClaims: decodeAccumulator(carried[4], 'LEFT_CLAIMS'),
-      rightPendingJClaims: decodeAccumulator(carried[5], 'RIGHT_CLAIMS'),
+      pendingJClaimsRoot: checkpointHex(carried[4], 32, 'PENDING_J_CLAIMS_ROOT'),
     },
     envelope: header[7] === null ? null : decodeEnvelope(header[7]),
     ...(header[8] === null ? {} : { clauseEvaluator: checkpointHex(header[8], 20, 'CLAUSE_EVALUATOR') }),

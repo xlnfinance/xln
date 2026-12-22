@@ -5,7 +5,7 @@
       "name": "rebalance-request-refund",
       "steps": [
         {
-          "accountStateRoot": "0x4a6d212f41fef7a41f52abb9c75ac5e1d52c72060002dea006d676045d382e85",
+          "accountStateRoot": "0xc3e7540497c47ded50c10738b4f50b6b1c85e9a7ad2ad220e7c6d50dfead6e0d",
           "byLeft": true,
           "deltasRoot": "0xaa89ad372052d5f7d151e580f66c82c116dd45c3504bef17c101e674fca10c46",
           "events": [
@@ -38,7 +38,7 @@
           "txType": "request_collateral"
         },
         {
-          "accountStateRoot": "0x0ee4fc0a928e0b8809799b14a8f1a111354014bc3a3aee1e1a454aa6c8a9882b",
+          "accountStateRoot": "0x47b7984de55331662193e77ae5a88d9ed5cb97de04c7b74599300d9d00bf8c70",
           "byLeft": false,
           "deltasRoot": "0xde91f9e7c9f2d801ad32a07ca71ddcb103cfa2a178484c01a9b1476fa7996cd1",
           "events": [
@@ -58,7 +58,7 @@
           "txType": "rebalance_refund"
         },
         {
-          "accountStateRoot": "0x18be3b54b2edf99910b4c370551a81aa353fa38c90d72f4eb77ca5ca6e6b7247",
+          "accountStateRoot": "0x407e064d8345fd33ef37d9be580af910cbb5c0d6cae3a383e67fc61f7e6589cf",
           "byLeft": false,
           "deltasRoot": "0xd1ca61a51028e896e9cd42f7ac7ea727addbddd836189661dd527c57762919d7",
           "events": [
@@ -83,7 +83,7 @@
       "name": "settlement-upsert",
       "steps": [
         {
-          "accountStateRoot": "0x89607c031b7f108d617e0333b4d0a132016c27876635e355b97b3efa0f73b112",
+          "accountStateRoot": "0x543f261a38d1e45d49cda409528214ebb0938746b560abaebada611eba9458dd",
           "byLeft": true,
           "deltasRoot": "0xd1ca61a51028e896e9cd42f7ac7ea727addbddd836189661dd527c57762919d7",
           "events": [

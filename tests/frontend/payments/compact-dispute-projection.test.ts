@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import type { EntityReplica, RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { deriveDelta } from '../../../core/account/utils';
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import {
   buildEntityPanelView,
   findReplicaForEntityTab,
@@ -41,8 +40,7 @@ const accountDoc = (): AccountDoc => ({
     deltas: new Map([[1, createDefaultDelta(1)]]),
     locks: new Map(),
     swapOffers: new Map(),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: new Map(),
     lastFinalizedJHeight: 3,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     jNonce: 4,

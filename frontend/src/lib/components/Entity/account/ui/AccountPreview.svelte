@@ -228,9 +228,9 @@ import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-t
   $: statusDescription = getAccountUiStatusDescription(uiStatus);
   $: accountHeight = Number(account.currentFrame?.height ?? account.currentHeight ?? 0);
   $: jFinalizedHeight = Number(account.state.lastFinalizedJHeight ?? 0);
-  $: pendingLeftJClaim = BigInt(account.state.leftPendingJClaims?.count ?? 0) > 0n;
-  $: pendingRightJClaim = BigInt(account.state.rightPendingJClaims?.count ?? 0) > 0n;
-  $: jPendingSideSuffix = `${pendingLeftJClaim ? '+L' : ''}${pendingRightJClaim ? '+R' : ''}`;
+  $: jPendingSideSuffix = [...(account.state.pendingJClaims?.values() ?? [])]
+    .reduce((sides, claim) => sides.includes(claim.claimedByLeft ? '+L' : '+R')
+      ? sides : [...sides, claim.claimedByLeft ? '+L' : '+R'], [] as string[]).sort().join('');
   $: disputeTimeoutSeconds = Number(account.activeDispute?.disputeTimeout || 0);
   $: hasObservedDisputeDeadline = account.activeDispute?.observedOnChain === true
     && disputeTimeoutSeconds > 0;

@@ -117,7 +117,7 @@ fn projected_tx_value(
             // (validateJEventClaim: jHeight, jBlockHash, events, optional
             // proofs). Only the signed frame preimage adds the version tag and
             // the events digest (`canonicalJEventClaimForFrameHash`).
-            let mut fields = Vec::with_capacity(7);
+            let mut fields = Vec::with_capacity(5);
             if !include_post_commit_witnesses {
                 fields.push((
                     "version".to_string(),
@@ -145,22 +145,6 @@ fn projected_tx_value(
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
             ));
-            push_optional(
-                &mut fields,
-                "leftProof",
-                tx.left_proof
-                    .as_ref()
-                    .map(crate::j_claims::canonical_proof_value)
-                    .transpose()?,
-            );
-            push_optional(
-                &mut fields,
-                "rightProof",
-                tx.right_proof
-                    .as_ref()
-                    .map(crate::j_claims::canonical_proof_value)
-                    .transpose()?,
-            );
             ("j_event_claim", fields)
         }
         AccountTx::DirectPayment {

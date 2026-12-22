@@ -13,7 +13,7 @@
       "name": "peer-refusals",
       "steps": [
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Offer never-existed not found",
           "timestamp": 1000,
@@ -25,7 +25,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Timelock 1000 already expired (timestamp)",
           "timestamp": 1000,
@@ -48,7 +48,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "revealBeforeHeight 10 already passed (current J height: 10)",
           "timestamp": 1000,
@@ -71,7 +71,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Invalid amount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
           "timestamp": 1000,
@@ -94,7 +94,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Insufficient capacity: need 5000, available 500",
           "timestamp": 1000,
@@ -117,7 +117,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Lock 0xabababababababababababababababababababababababababababababababab not found",
           "timestamp": 1000,
@@ -131,7 +131,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Insufficient capacity for sender d3d2: need 5000, available 500",
           "timestamp": 1000,
@@ -153,7 +153,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Invalid payment amount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
           "timestamp": 1000,
@@ -175,7 +175,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "FATAL: Payment direction must match the frame proposer",
           "timestamp": 1000,
@@ -197,7 +197,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Credit limit cannot be negative: -1",
           "timestamp": 1000,
@@ -213,7 +213,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "SETTLEMENT_WORKSPACE_MISSING",
           "timestamp": 1000,
@@ -227,7 +227,7 @@
           }
         },
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Cross-j close pull missing: never-ex...",
           "timestamp": 1000,
@@ -270,7 +270,7 @@
       "name": "longest-lock-dev-chain",
       "steps": [
         {
-          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "accountStateRoot": "0xb63e48bc64ec125f28221ca8592101e90e5689b0cdf5534a48e8896c8342ab96",
           "byLeft": true,
           "refused": "Timelock 87441001 exceeds maximum 87441000",
           "timestamp": 1000,
@@ -293,7 +293,7 @@
           }
         },
         {
-          "accountStateRoot": "0xa96d09e0a048067ea82f84dc444bc41b8bcb1f6af9dc0220bc4d442d7d0cfa30",
+          "accountStateRoot": "0x44444944ae1379b46b8a62f436336bfb350d0156999f8f3aac9a8f00ace5f0eb",
           "byLeft": true,
           "timestamp": 1000,
           "tx": {
@@ -328,7 +328,7 @@
       "name": "longest-lock-public-chain",
       "steps": [
         {
-          "accountStateRoot": "0x36ce6f5dda8967aec712c431bbef9e9605ead624e0101687843422bfacdc2f4d",
+          "accountStateRoot": "0x475ec9b772277bc18c65845e58e2b558f196bf70a1478ff3188f752e2234afef",
           "byLeft": true,
           "refused": "Timelock 117301001 exceeds maximum 117301000",
           "timestamp": 1000,
@@ -351,7 +351,7 @@
           }
         },
         {
-          "accountStateRoot": "0xb98b8052dca25a261003441b8cff09306b15f73627ce7fa31fb44652dbc4eee9",
+          "accountStateRoot": "0x8c419473283c9e23a3409c110614b6ec4e84db19788a32f72a40a0b3234d42e6",
           "byLeft": true,
           "timestamp": 1000,
           "tx": {
@@ -386,7 +386,7 @@
       "name": "settlement-release-order",
       "steps": [
         {
-          "accountStateRoot": "0xa05e520999417e7cbc823c9457ddeaf0a37b4205a7757a7f73bcbe72c41d3c44",
+          "accountStateRoot": "0x8bd9fbd6d830528330e6d8e65c2dc2680a81a8018f0339570fa30a80e142ad73",
           "byLeft": true,
           "next": {
             "left": [
@@ -417,7 +417,7 @@
           }
         },
         {
-          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "accountStateRoot": "0x79cf63bad94d3f525ee644b8e3a6fed33b4be451f1fd7e0faf8fb0436a923bc3",
           "byLeft": false,
           "next": {
             "left": [
@@ -444,7 +444,7 @@
           }
         },
         {
-          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "accountStateRoot": "0x79cf63bad94d3f525ee644b8e3a6fed33b4be451f1fd7e0faf8fb0436a923bc3",
           "byLeft": false,
           "next": {
             "left": [
@@ -474,7 +474,7 @@
           }
         },
         {
-          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "accountStateRoot": "0x79cf63bad94d3f525ee644b8e3a6fed33b4be451f1fd7e0faf8fb0436a923bc3",
           "byLeft": true,
           "next": {
             "left": [
@@ -502,7 +502,7 @@
           }
         },
         {
-          "accountStateRoot": "0x31124756df7bd66725f21e1f0921e68b5ac337ea329544855a4080585d86e434",
+          "accountStateRoot": "0xc3387933384401bf41a6db2981bb0027bb421b8ffe160255b25999ba50ff0851",
           "byLeft": true,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -529,7 +529,7 @@
           }
         },
         {
-          "accountStateRoot": "0x31124756df7bd66725f21e1f0921e68b5ac337ea329544855a4080585d86e434",
+          "accountStateRoot": "0xc3387933384401bf41a6db2981bb0027bb421b8ffe160255b25999ba50ff0851",
           "byLeft": false,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -558,7 +558,7 @@
           }
         },
         {
-          "accountStateRoot": "0x396839d96178ca4451bc143a63039536910d48daec572dc5ef12c064e3309f0b",
+          "accountStateRoot": "0x344df607fe74e7cd9d5b2a6e3a6a016a0cad673c121480c7735c2e554235e23b",
           "byLeft": false,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -585,7 +585,7 @@
           }
         },
         {
-          "accountStateRoot": "0xcf9fab65092fd6974c80aaa64e8ff0ef1715f3359f4a3286b151acd32628d6c5",
+          "accountStateRoot": "0x7a957e0708ed7387e0338a1f7c7d296d0104e7482014e714a57f151f76911daf",
           "byLeft": true,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -610,21 +610,13 @@
                 }
               ],
               "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
-              "jHeight": 7,
-              "leftProof": {
-                "nodes": [],
-                "version": 1
-              },
-              "rightProof": {
-                "nodes": [],
-                "version": 1
-              }
+              "jHeight": 7
             },
             "type": "j_event_claim"
           }
         },
         {
-          "accountStateRoot": "0xb25bdee77ea01ce4af8603f13a331b174fc4a9cfaf0114bfee09d2fbf43a49ed",
+          "accountStateRoot": "0x2eb7a0526adbcebf24395d2930052c55d6bafaab25be066283e72afb200143d9",
           "byLeft": true,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -649,35 +641,13 @@
                 }
               ],
               "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
-              "jHeight": 8,
-              "leftProof": {
-                "nodes": [
-                  {
-                    "key": "0x9236ed399094a13534ef7cfb372b93da52e27b2ca9ec8a07e6bb2cb800eff146",
-                    "record": {
-                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
-                      "eventsHash": "0x3e05c8dd7b492c9f75a863dfb2e8864b76c67115dfcc54a23f8dfb4d77f5b726",
-                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
-                      "jHeight": 7,
-                      "side": "left",
-                      "version": 1
-                    },
-                    "type": "leaf",
-                    "version": 1
-                  }
-                ],
-                "version": 1
-              },
-              "rightProof": {
-                "nodes": [],
-                "version": 1
-              }
+              "jHeight": 8
             },
             "type": "j_event_claim"
           }
         },
         {
-          "accountStateRoot": "0xb25bdee77ea01ce4af8603f13a331b174fc4a9cfaf0114bfee09d2fbf43a49ed",
+          "accountStateRoot": "0x2eb7a0526adbcebf24395d2930052c55d6bafaab25be066283e72afb200143d9",
           "byLeft": false,
           "next": {
             "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
@@ -703,42 +673,13 @@
                 }
               ],
               "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
-              "jHeight": 8,
-              "leftProof": {
-                "nodes": [
-                  {
-                    "bit": 0,
-                    "left": "0x7160b7519e1d5b2c8c1138f9a2d5e9ff644e4fbf4a42e65762bae2a056a6b4bf",
-                    "right": "0x6080d8589b07e46dab3fd2912147d21882f279dd9e6716385e450f9cedfe0243",
-                    "type": "branch",
-                    "version": 1
-                  },
-                  {
-                    "key": "0x538c082c0a421075379ddf1b76639fe5238122487e326fa2cad2140e6a0aaffa",
-                    "record": {
-                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
-                      "eventsHash": "0xd2b5ad319bc6b794b0745298d239c72787351a87df23ad33cb7088375c7fb123",
-                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
-                      "jHeight": 8,
-                      "side": "left",
-                      "version": 1
-                    },
-                    "type": "leaf",
-                    "version": 1
-                  }
-                ],
-                "version": 1
-              },
-              "rightProof": {
-                "nodes": [],
-                "version": 1
-              }
+              "jHeight": 8
             },
             "type": "j_event_claim"
           }
         },
         {
-          "accountStateRoot": "0xcde6e1ad5d8f8a7891127f12a5d0149a0b92e7dcd7e7222c4f8a40a2612bd4c5",
+          "accountStateRoot": "0x2743c3e67bc317d803cc3fc188638850378860e04b4d588d77a1d3229c7016ac",
           "byLeft": false,
           "timestamp": 5000,
           "tx": {
@@ -759,42 +700,13 @@
                 }
               ],
               "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
-              "jHeight": 7,
-              "leftProof": {
-                "nodes": [
-                  {
-                    "bit": 0,
-                    "left": "0x7160b7519e1d5b2c8c1138f9a2d5e9ff644e4fbf4a42e65762bae2a056a6b4bf",
-                    "right": "0x6080d8589b07e46dab3fd2912147d21882f279dd9e6716385e450f9cedfe0243",
-                    "type": "branch",
-                    "version": 1
-                  },
-                  {
-                    "key": "0x9236ed399094a13534ef7cfb372b93da52e27b2ca9ec8a07e6bb2cb800eff146",
-                    "record": {
-                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
-                      "eventsHash": "0x3e05c8dd7b492c9f75a863dfb2e8864b76c67115dfcc54a23f8dfb4d77f5b726",
-                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
-                      "jHeight": 7,
-                      "side": "left",
-                      "version": 1
-                    },
-                    "type": "leaf",
-                    "version": 1
-                  }
-                ],
-                "version": 1
-              },
-              "rightProof": {
-                "nodes": [],
-                "version": 1
-              }
+              "jHeight": 7
             },
             "type": "j_event_claim"
           }
         },
         {
-          "accountStateRoot": "0x1a00555e23735199c8f585678c079181344b1e6916c0ae56417058b374cf53cb",
+          "accountStateRoot": "0x27d3d0d7d8aa8bc535e88bcd275c1656b16314739d9416019dc182074c5b4eaa",
           "byLeft": false,
           "timestamp": 5000,
           "tx": {
@@ -815,29 +727,7 @@
                 }
               ],
               "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
-              "jHeight": 8,
-              "leftProof": {
-                "nodes": [
-                  {
-                    "key": "0x538c082c0a421075379ddf1b76639fe5238122487e326fa2cad2140e6a0aaffa",
-                    "record": {
-                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
-                      "eventsHash": "0xd2b5ad319bc6b794b0745298d239c72787351a87df23ad33cb7088375c7fb123",
-                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
-                      "jHeight": 8,
-                      "side": "left",
-                      "version": 1
-                    },
-                    "type": "leaf",
-                    "version": 1
-                  }
-                ],
-                "version": 1
-              },
-              "rightProof": {
-                "nodes": [],
-                "version": 1
-              }
+              "jHeight": 8
             },
             "type": "j_event_claim"
           }

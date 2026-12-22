@@ -183,10 +183,11 @@ pub enum ValidationRejection {
         side: Side,
         j_height: u64,
     },
-    /// FX-3 (proofs/fixes.md D4): the queued-claim counterpart of
-    /// [`ValidationRejection::JEventClaimConflict`] — an earlier admitted claim
-    /// at the same jHeight already disagrees on block/event evidence. Same
-    /// message shape as TypeScript `planAccountJClaimLocalAdmission`.
+    /// Events out of canonical order: the signed frame would carry a second spelling.
+    JEventClaimNotCanonical {
+        j_height: u64,
+    },
+    /// An earlier queued claim at the same height saw another block or events.
     JEventClaimQueuedConflict {
         j_height: u64,
     },
@@ -288,6 +289,9 @@ impl ValidationRejection {
                     "ACCOUNT_J_CLAIM_{}_CONFLICT:{side}:{j_height}",
                     side.to_ascii_uppercase()
                 )
+            }
+            Self::JEventClaimNotCanonical { j_height } => {
+                format!("ACCOUNT_J_CLAIM_NOT_CANONICAL:{j_height}")
             }
             Self::JEventClaimQueuedConflict { j_height } => {
                 format!("ACCOUNT_J_CLAIM_QUEUED_CONFLICT:{j_height}")

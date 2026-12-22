@@ -6,12 +6,12 @@ use xln_rscore_protocol::PersistentNodeChanges;
 
 use super::nodes::{EncodedAccountCheckpointNodeAddress, encode_node_del, encode_node_put};
 use super::state_value::{
-    encode_lending_kind, encode_lock, encode_policy, encode_requested_rebalance_fee_state,
-    encode_swap_offer,
+    encode_lending_kind, encode_lock, encode_pending_j_claim, encode_policy,
+    encode_requested_rebalance_fee_state, encode_swap_offer,
 };
 use super::{
     AccountWireEncodeError, encode_account_envelope, encode_account_tx, encode_canonical_value,
-    encode_delta, encode_j_claim_node, integer, tuple,
+    encode_delta, integer, tuple,
 };
 use crate::{AccountCheckpointHeader, AccountCheckpointRows};
 
@@ -37,33 +37,12 @@ pub fn encode_account_checkpoint_rows(
             &value.requested_rebalance_fee_state,
             encode_requested_rebalance_fee_state,
         )?,
-        j_claim_changes(&value.j_claim_nodes)?,
+        changes(&value.pending_j_claims, encode_pending_j_claim)?,
         consensus(&value.consensus)?,
         changes(&value.subcontracts, |c| {
             encode_canonical_value(&c.canonical())
         })?,
     ]))
-}
-
-fn j_claim_changes(
-    value: &xln_rscore_engine::JClaimNodeChanges,
-) -> Result<AbiValue, AccountWireEncodeError> {
-    let puts = value
-        .new_nodes
-        .iter()
-        .map(|(hash, node)| {
-            Ok(tuple(vec![
-                AbiValue::Bytes(hash.to_vec()),
-                encode_j_claim_node(node)?,
-            ]))
-        })
-        .collect::<Result<Vec<_>, AccountWireEncodeError>>()?;
-    let dels = value
-        .replaced_node_hashes
-        .iter()
-        .map(|hash| AbiValue::Bytes(hash.to_vec()))
-        .collect();
-    Ok(tuple(vec![tuple(puts), tuple(dels)]))
 }
 
 fn sections(value: &crate::AccountCheckpointSections) -> AbiValue {
@@ -77,6 +56,7 @@ fn sections(value: &crate::AccountCheckpointSections) -> AbiValue {
         descriptor(&value.requested_rebalance),
         descriptor(&value.requested_rebalance_fee_state),
         descriptor(&value.subcontracts),
+        descriptor(&value.pending_j_claims),
     ])
 }
 
@@ -139,8 +119,7 @@ fn header(value: &AccountCheckpointHeader, carry_envelope: bool) -> AbiValue {
             AbiValue::Bytes(carried.subcontracts_root.to_vec()),
             AbiValue::Bytes(carried.requested_rebalance_root.to_vec()),
             AbiValue::Bytes(carried.requested_rebalance_fee_state_root.to_vec()),
-            accumulator(&carried.left_pending_j_claims),
-            accumulator(&carried.right_pending_j_claims),
+            AbiValue::Bytes(value.pending_j_claims_root.to_vec()),
         ]),
         if carry_envelope {
             encode_account_envelope(&value.envelope)
@@ -154,13 +133,6 @@ fn header(value: &AccountCheckpointHeader, carry_envelope: bool) -> AbiValue {
             .settlement_workspace
             .as_ref()
             .map_or(AbiValue::Nil, encode_canonical_value),
-    ])
-}
-
-fn accumulator(value: &xln_rscore_engine::JClaimAccumulator) -> AbiValue {
-    tuple(vec![
-        AbiValue::Bytes(value.root.to_vec()),
-        integer(value.count),
     ])
 }
 

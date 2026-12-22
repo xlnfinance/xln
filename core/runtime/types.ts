@@ -12,7 +12,6 @@ import type {
   JTx,
 } from '../types/jurisdiction-runtime';
 import type { CertifiedBoardNodeStore } from '../types/entity-board-registry';
-import type { AccountJClaimNodeStore } from '../types/finance/account-j-claims';
 import type {
   RecordEntityRegistryActionSubmitResultData,
   RetryEntityRegistryActionData,
@@ -632,12 +631,6 @@ interface RuntimeInfrastructure {
   certifiedBoardNodes?: CertifiedBoardNodeStore;
   /** Newly created immutable nodes awaiting the same atomic batch as a root. */
   pendingCertifiedBoardNodes?: CertifiedBoardNodeStore;
-  /** Content-addressed bilateral Account J-claim witnesses. Account roots are authority. */
-  accountJClaimNodes?: AccountJClaimNodeStore;
-  /** Committed nodes awaiting the same atomic batch as Account root documents. */
-  pendingAccountJClaimNodes?: AccountJClaimNodeStore;
-  /** Obsolete path nodes awaiting safe cross-replica reachability GC. */
-  pendingAccountJClaimNodeDeletes?: Set<string>;
   /** Validator-local receipt proofs; never sourced from Entity/peer state. */
   certifiedRegistrationEvidence?: Map<string, CertifiedRegistrationEvidence>;
   /** Dirty keys created by only the active Runtime frame. */

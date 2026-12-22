@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { applyAccountTx, applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { createEntityFrameHash } from '../../../entity/consensus/frame';
 import { applyCommittedAccountFrameFollowups, type AccountTxTarget } from '../../../entity/tx/handlers/account/index';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
@@ -81,8 +80,7 @@ const makeAccount = (counterparty: string): AccountReplica => {
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       pulls: PersistentAccountStateMap.empty('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       jNonce: 0,
     },

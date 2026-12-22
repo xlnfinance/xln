@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { buildPositionalSwapFillBuckets, sortTransformerEntries } from '../../../protocol/transform/transformer-ordering';
 import { asOfferId } from '../../../books/swap/swap-keys';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 
 const MAX_FILL_RATIO = 65535n;
@@ -45,8 +45,7 @@ function makeProofAccountMachine(swaps: Array<[string, SwapOffer]>): AccountRepl
       swapOffers: new Map(swaps),
       requestedRebalance: new Map(),
       requestedRebalanceFeeState: new Map(),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

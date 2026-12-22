@@ -8,7 +8,6 @@ import {
   validateString,
 } from '../../protocol/boundary/validation-primitives';
 import type { AccountReplica } from '../../types/account';
-import { assertAccountJClaimAccumulatorState } from '../j-claims/j-claim-accumulator';
 import { assertAccountMempoolWithinLimit } from '../input/mempool';
 import { validateDelta } from './delta-validation';
 import { assertAccountDeltaCapacity } from '../state/delta';
@@ -110,6 +109,21 @@ const validateLendingIntents = (value: unknown, context: string): void => {
   }
 };
 
+const validatePendingJClaims = (value: unknown, lastFinalizedJHeight: number, context: string): void => {
+  for (const [jHeight, raw] of validateAccountStateCollection(value, context)) {
+    const item = `${context}[${String(jHeight)}]`;
+    if (requireBoundaryInteger(jHeight, item) <= lastFinalizedJHeight) {
+      throw new FinancialDataCorruptionError(`${item} is not above the finalized height`);
+    }
+    const claim = validateObject(raw, item);
+    requireExactBoundaryKeys(claim, ['claimedByLeft', 'jBlockHash', 'eventsHash'], [], item);
+    if (typeof claim['claimedByLeft'] !== 'boolean') throw new FinancialDataCorruptionError(`${item}.claimedByLeft must be boolean`);
+    for (const field of ['jBlockHash', 'eventsHash']) {
+      if (!/^0x[0-9a-f]{64}$/.test(String(claim[field]))) throw new FinancialDataCorruptionError(`${item}.${field} is invalid`);
+    }
+  }
+};
+
 const validateRebalanceState = (
   state: Record<string, unknown>,
   replica: Record<string, unknown>,
@@ -201,15 +215,10 @@ function assertAccountReplica(
   validatePendingAccountProposal(account, context);
   requireBoundaryInteger(account['rollbackCount'], `${context}.rollbackCount`);
   validateDisputeProofMetadata(account, context);
-  assertAccountJClaimAccumulatorState(
-    state['leftPendingJClaims'] as AccountReplica['state']['leftPendingJClaims'],
-  );
-  assertAccountJClaimAccumulatorState(
-    state['rightPendingJClaims'] as AccountReplica['state']['rightPendingJClaims'],
-  );
-  requireBoundaryInteger(
-    state['lastFinalizedJHeight'],
-    `${context}.lastFinalizedJHeight`,
+  validatePendingJClaims(
+    state['pendingJClaims'],
+    requireBoundaryInteger(state['lastFinalizedJHeight'], `${context}.lastFinalizedJHeight`),
+    `${context}.state.pendingJClaims`,
   );
   validateRebalanceState(state, account, context);
   for (const [tokenId, delta] of deltas) {

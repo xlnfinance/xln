@@ -1,6 +1,5 @@
 /** Boundary validators for path-keyed Merkle and Patricia node rows. */
 import type { CertifiedBoardPatriciaNode } from '../../../../types/entity-board-registry';
-import type { AccountJClaimNode } from '../../../../account/j-claims/j-claim-accumulator';
 import type { PersistedPathNode } from './path-keyed-auxiliary-nodes';
 import {
   requireBoundaryInteger,
@@ -49,19 +48,6 @@ const validateCertifiedBoardRecord = (value: unknown, code: string): void => {
   }
 };
 
-const validateAccountJClaimNodeValue = (value: unknown): AccountJClaimNode => {
-  const code = 'STORAGE_ACCOUNT_J_CLAIM_NODE_INVALID';
-  const node = requireBoundaryRecord(value, code);
-  if (node['type'] === 'branch') validatePatriciaBranch(node, 1, code);
-  else {
-    requireExactBoundaryKeys(node, ['version', 'type', 'key', 'record'], [], `${code}_FIELDS`);
-    if (node['version'] !== 1 || node['type'] !== 'leaf') throw new Error(code);
-    requireStorageHash(node['key'], `${code}_KEY`);
-    validateAccountJClaimRecord(node['record'], `${code}_RECORD`);
-  }
-  return node as AccountJClaimNode;
-};
-
 const validatePersistedPathNode = <TNode>(
   value: unknown,
   code: string,
@@ -84,24 +70,3 @@ export const validatePersistedCertifiedBoardPathNode = (
     validateCertifiedBoardNodeValue,
   );
 
-export const validatePersistedAccountJClaimPathNode = (
-  value: unknown,
-): PersistedPathNode<AccountJClaimNode> =>
-  validatePersistedPathNode(
-    value,
-    'STORAGE_ACCOUNT_J_CLAIM_PATH_NODE_INVALID',
-    validateAccountJClaimNodeValue,
-  );
-
-const validateAccountJClaimRecord = (value: unknown, code: string): void => {
-  const record = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(record, [
-    'version', 'accountKey', 'side', 'jHeight', 'jBlockHash', 'eventsHash',
-  ], [], `${code}_FIELDS`);
-  if (record['version'] !== 1) throw new Error(`${code}_VERSION`);
-  requireStorageHash(record['accountKey'], `${code}_ACCOUNT_KEY`);
-  if (record['side'] !== 'left' && record['side'] !== 'right') throw new Error(`${code}_SIDE`);
-  requireBoundaryInteger(record['jHeight'], `${code}_HEIGHT`);
-  requireStorageHash(record['jBlockHash'], `${code}_BLOCK_HASH`);
-  requireStorageHash(record['eventsHash'], `${code}_EVENTS_HASH`);
-};

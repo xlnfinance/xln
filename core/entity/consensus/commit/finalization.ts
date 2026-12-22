@@ -234,7 +234,6 @@ const installCommittedState = (
     previousState,
     committedState,
   );
-  context.accountJClaimNodeChanges = execution.accountJClaimNodeChanges;
   workingReplica.state = committedState;
   storageChanges.push(
     ...execution.storageChanges,

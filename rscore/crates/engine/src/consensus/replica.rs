@@ -23,7 +23,7 @@ use crate::error::StateError;
 use crate::input::mempool::{
     assert_mempool_admission, assert_mempool_within_limit, is_deduplicated_on_restore,
 };
-use crate::j_claims::{LocalClaimPlan, QueuedClaimWitness, plan_local_claim};
+use crate::j_claims::{LocalClaimPlan, canonical_claim_tx, plan_local_claim};
 use crate::state::account_replica_shell::AccountEnvelope;
 use crate::tx::apply_types::AccountConsensusEffect;
 use crate::tx::handlers::settlement::{drop_stale_hankos, stale_queued_hanko};
@@ -52,16 +52,6 @@ fn number(value: u64) -> Result<CanonicalValue, StateError> {
     CanonicalNumber::try_from_u64(value)
         .map(CanonicalValue::Number)
         .map_err(|error| StateError::Envelope(error.to_string()))
-}
-
-fn queued_claim_witness(claim: &crate::JEventClaimTx) -> Result<QueuedClaimWitness, StateError> {
-    Ok(QueuedClaimWitness {
-        j_height: claim.j_height,
-        j_block_hash: claim.j_block_hash,
-        events_hash: crate::j_claims::canonical_events_hash(&crate::j_claims::canonical_events(
-            &claim.events,
-        )?)?,
-    })
 }
 
 /// Exact local-admission identity, including settlement witnesses that the
@@ -678,13 +668,6 @@ impl AccountConsensus {
         for tx in &txs {
             canonical_tx_value(tx)?;
         }
-        let incoming_claim_heights: std::collections::BTreeSet<u64> = txs
-            .iter()
-            .filter_map(|tx| match tx {
-                AccountTx::JEventClaim(claim) => Some(claim.j_height),
-                _ => None,
-            })
-            .collect();
         assert_mempool_within_limit(self.mempool.len(), self.pending_tx_count(), context)?;
         let mut summary = AccountAdmission::default();
         let mut admitted: Vec<AccountTx> = Vec::with_capacity(txs.len());
@@ -698,23 +681,11 @@ impl AccountConsensus {
                 seen_lifecycle.insert(identity);
             }
         }
-        // Only queued claims at an incoming height can conflict, so the queue
-        // is canonicalized for exactly those rows. A decode failure here is a
-        // corrupt queue, not adversarial evidence: fail loud.
-        let mut queued: Vec<QueuedClaimWitness> = self
-            .mempool
-            .iter()
-            .chain(self.pending.iter().flat_map(|pending| &pending.frame.txs))
-            .filter_map(|tx| match tx {
-                AccountTx::JEventClaim(claim)
-                    if incoming_claim_heights.contains(&claim.j_height) =>
-                {
-                    Some(queued_claim_witness(claim))
-                }
-                _ => None,
-            })
-            .collect::<Result<_, _>>()?;
         for (index, tx) in txs.into_iter().enumerate() {
+            let tx = match tx {
+                AccountTx::JEventClaim(claim) => AccountTx::JEventClaim(canonical_claim_tx(claim)?),
+                tx => tx,
+            };
             let identity = local_admission_identity(&tx)?;
             if identity
                 .as_ref()
@@ -724,9 +695,18 @@ impl AccountConsensus {
                 continue;
             }
             if let AccountTx::JEventClaim(claim) = &tx {
+                let queued = self
+                    .mempool
+                    .iter()
+                    .chain(self.pending.iter().flat_map(|pending| &pending.frame.txs))
+                    .chain(&admitted)
+                    .filter_map(|tx| match tx {
+                        AccountTx::JEventClaim(claim) => Some(claim),
+                        _ => None,
+                    });
                 let plan = plan_local_claim(
                     self.replica.state(),
-                    &queued,
+                    queued,
                     claim,
                     self.replica.owner_side(),
                 )?;
@@ -755,9 +735,6 @@ impl AccountConsensus {
             }
             if let Some(identity) = identity {
                 seen_lifecycle.insert(identity);
-            }
-            if let AccountTx::JEventClaim(claim) = &tx {
-                queued.push(queued_claim_witness(claim)?);
             }
             admitted.push(tx);
         }

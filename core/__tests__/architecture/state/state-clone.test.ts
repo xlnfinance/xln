@@ -26,7 +26,6 @@ import { applyEntityFrame } from '../../../entity/consensus/frame/application';
 import { materializeEntityInfraContext } from '../../../entity/consensus/proposal/infra-context';
 import { prepareEntityInputIngress } from '../../../entity/consensus/input/ingress';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import {
   applyCommand,
   createBook,
@@ -135,8 +134,7 @@ const makeCanonicalAccountFixture = () => ({
       crossJurisdiction: makeCrossJurisdictionRoute(),
     }]]),
     pulls: PersistentAccountStateMap.empty('pulls'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),

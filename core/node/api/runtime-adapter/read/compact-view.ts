@@ -52,6 +52,7 @@ type RuntimeAdapterAccountStateDoc = Omit<
   | 'lendingIntents'
   | 'requestedRebalance'
   | 'requestedRebalanceFeeState'
+  | 'pendingJClaims'
   | 'rebalanceFeePolicies'
 > & {
   deltas: NativeMapView<AccountStateDoc['deltas']>;
@@ -62,6 +63,7 @@ type RuntimeAdapterAccountStateDoc = Omit<
   lendingIntents?: NativeMapView<NonNullable<AccountStateDoc['lendingIntents']>>;
   requestedRebalance: NativeMapView<AccountStateDoc['requestedRebalance']>;
   requestedRebalanceFeeState: NativeMapView<AccountStateDoc['requestedRebalanceFeeState']>;
+  pendingJClaims: NativeMapView<AccountStateDoc['pendingJClaims']>;
   rebalanceFeePolicies?: NativeMapView<NonNullable<AccountStateDoc['rebalanceFeePolicies']>>;
 };
 type AccountRebalanceShadow = StorageAccountDoc['shadow']['rebalance'];
@@ -195,6 +197,7 @@ export const compactAccountDocForView = (
     lendingIntents: _lendingIntents,
     requestedRebalance: _requestedRebalance,
     requestedRebalanceFeeState: _requestedRebalanceFeeState,
+    pendingJClaims: _pendingJClaims,
     rebalanceFeePolicies: _rebalanceFeePolicies,
     ...boundedState
   } = doc.state;
@@ -213,6 +216,7 @@ export const compactAccountDocForView = (
       swapOffers: compactMapTail(doc.state.swapOffers, 100) ?? new Map(),
       requestedRebalance: compactMapHead(doc.state.requestedRebalance, 100) ?? new Map(),
       requestedRebalanceFeeState: compactMapHead(doc.state.requestedRebalanceFeeState, 100) ?? new Map(),
+      pendingJClaims: compactMapHead(doc.state.pendingJClaims, 100) ?? new Map(),
     },
     status: doc.status,
     mempool: [],

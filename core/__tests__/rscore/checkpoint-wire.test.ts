@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../account/commitment/state-root';
 import { computeFrameHash } from '../../account/consensus/frame/hash';
-import { createEmptyAccountJClaimAccumulator } from '../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { computeEntityAccountLeafDigest } from '../../entity/consensus/state-root';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
@@ -111,7 +110,8 @@ const restoreFixture = (
   const empty = <K extends number | string, V>(
     namespace: Parameters<typeof PersistentAccountStateMap.empty<K, V>>[0],
   ) => PersistentAccountStateMap.empty<K, V>(namespace);
-  const claim = createEmptyAccountJClaimAccumulator();
+  const claim = { claimedByLeft: true, jBlockHash: `0x${'b1'.repeat(32)}`, eventsHash: `0x${'e1'.repeat(32)}` };
+  const pendingJClaims = PersistentAccountStateMap.fromEntries('pendingJClaims', [[9, claim]]);
   const state: AccountState = {
     ...(settlementWorkspace ? { settlementWorkspace } : {}),
     leftEntity: LEFT,
@@ -122,8 +122,7 @@ const restoreFixture = (
     locks,
     swapOffers,
     lendingIntents,
-    leftPendingJClaims: claim,
-    rightPendingJClaims: claim,
+    pendingJClaims,
     lastFinalizedJHeight: 5,
     disputeConfig: { leftResponseSeconds: 60, rightResponseSeconds: 120 },
     jNonce: liveJNonce,
@@ -175,8 +174,7 @@ const restoreFixture = (
       bytes(empty('subcontracts').rootHash()),
       bytes(empty('requestedRebalance').rootHash()),
       bytes(empty('requestedRebalanceFeeState').rootHash()),
-      [bytes(claim.root), claim.count],
-      [bytes(claim.root), claim.count],
+      bytes(pendingJClaims.rootHash()),
     ],
     [canonicalWire({ status: 'active', publicPinned: true }), [], [], []],
     null,
@@ -228,7 +226,7 @@ const restoreFixture = (
     [],
     [],
     [],
-    [],
+    [[9, [1, bytes(claim.jBlockHash), bytes(claim.eventsHash)]]],
     [
       [],
       [frameWire, bytes(frame.stateHash)],

@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 
 import { computeAccountStateRoot, encodeAccountStateValue } from '../../../core/account/commitment/state-root';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import { readEntityFrameEvents } from '../../../core/entity/frame-events';
@@ -65,8 +64,7 @@ const account = (lock?: AccountReplica['state']['locks'] extends { get(key: stri
         : PersistentAccountStateMap.empty('locks'),
       pulls: PersistentAccountStateMap.empty('pulls'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       jNonce: 0,
       subcontracts: PersistentAccountStateMap.fromEntries('subcontracts', [[

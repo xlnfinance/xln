@@ -21,7 +21,6 @@ import {
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
 import {
   deriveSignerAddressSync,
@@ -223,8 +222,7 @@ const makeProposalAccount = (mempool: AccountTx[], leftEntity: string, rightEnti
       deltas: PersistentAccountStateMap.empty('deltas'),
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,
@@ -432,11 +430,8 @@ describe('audit fail-fast regressions', () => {
 
     expect(result.ok).toBe(true);
     expect(result.response?.kind).toBe('ack');
-    const newClaimNodes = new Map(
-      result.accountJClaimNodeChanges?.newNodes.map(({ hash, node }) => [hash, node]) ?? [],
-    );
     const flushed = await proposeAccountFrame(
-      createAccountConsensusContext(env, { get: hash => newClaimNodes.get(hash) }),
+      createAccountConsensusContext(env),
       receiver,
       env.state.timestamp,
       7,
@@ -449,12 +444,7 @@ describe('audit fail-fast regressions', () => {
     expect(flushed.accountInput.proposal.frame.accountTxs.map(tx => tx.type)).toEqual(['j_event_claim']);
     expect(receiver.currentHeight).toBe(1);
     expect(receiver.pendingFrame?.height).toBe(2);
-    expect(receiver.state.leftPendingJClaims.count).toBe(1n);
-    expect(receiver.state.rightPendingJClaims.count).toBe(0n);
-    expect(result.accountJClaimNodeChanges?.newNodes.map(({ hash }) => hash)).toEqual([
-      receiver.state.leftPendingJClaims.root,
-    ]);
-    expect(result.accountJClaimNodeChanges?.replacedNodeHashes).toEqual([]);
+    expect([...receiver.state.pendingJClaims.entries()]).toMatchObject([[7, { claimedByLeft: true }]]);
   });
 
   test('account frame structure rejects future skew but permits old and regressed signed frames', () => {
@@ -1212,7 +1202,6 @@ describe('audit fail-fast regressions', () => {
       true,
       undefined,
       undefined,
-      undefined,
       { timestamp: 120_000, jHeight: 5 },
     );
     expect(timeout.ok).toBe(true);
@@ -1227,7 +1216,6 @@ describe('audit fail-fast regressions', () => {
       120_000,
       5,
       true,
-      undefined,
       undefined,
       undefined,
       { timestamp: 119_999, jHeight: 5 },

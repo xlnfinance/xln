@@ -3,9 +3,6 @@ import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binar
 import type { CertifiedBoardPatriciaNode } from '../../../types/entity-board-registry';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import {
-  type AccountJClaimNode,
-} from '../../../account/j-claims/j-claim-accumulator';
-import {
   computeStorageFrameHash,
   computeStoragePostStateHash,
   computeRuntimePostStateComponentDigests,
@@ -32,7 +29,7 @@ import { projectReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { prepareRuntimeMachineGraphRows } from '../wal/runtime-machine-graph';
 import { prepareRuntimeOutputRows } from '../wal/outbox-payload';
 import { boundedStorageRowsBytes, prepareBoundedStorageValueRows } from '../codec/bounded-value';
-import { preparePathKeyedAuxiliaryRows, type AuxiliaryTreeOwner } from '../schema/nodes/path-keyed-auxiliary-nodes';
+import { preparePathKeyedAuxiliaryRows } from '../schema/nodes/path-keyed-auxiliary-nodes';
 import type {
   RuntimeDbLike,
   StorageDoc,
@@ -44,7 +41,6 @@ import type {
 } from '../types';
 
 type ReplicaMetaEntry = { key: Buffer; value: Buffer };
-type EncodedNode = { key: Buffer; value: Buffer };
 
 type ExistingWalDecision = { kind: 'replace' } | { kind: 'idempotent'; head: StorageHead; frame: RuntimeFrame };
 
@@ -64,7 +60,6 @@ export type RestoredStorageBaseOptions = {
   runtimeMachine: Record<string, unknown>;
   runtimeOutputs: readonly RoutedEntityInput[];
   certifiedBoardNodes: Array<{ hash: string; node: CertifiedBoardPatriciaNode }>;
-  accountJClaimNodes: Array<{ hash: string; node: AccountJClaimNode }>;
   onPersistenceBoundary?: StoragePersistenceBoundaryHook;
 };
 
@@ -155,43 +150,19 @@ const queueWalReplacement = async (
   return batch;
 };
 
-const prepareCertifiedNodes = (
-  options: RestoredStorageBaseOptions,
-): {
-  certifiedBoardNodes: EncodedNode[];
-  accountJClaimNodes: EncodedNode[];
-} => {
-  const accountsByEntity = new Map<string, AuxiliaryTreeOwner['accounts'][number][]>();
-  for (const doc of options.docs) {
-    if (doc.family !== 'account') continue;
-    const accounts = accountsByEntity.get(doc.entityId) ?? [];
-    accounts.push({
-      counterpartyId: doc.counterpartyId,
-      leftPendingJClaims: doc.value.state.leftPendingJClaims,
-      rightPendingJClaims: doc.value.state.rightPendingJClaims,
-    });
-    accountsByEntity.set(doc.entityId, accounts);
-  }
-  const owners: AuxiliaryTreeOwner[] = options.docs
-    .filter((doc): doc is Extract<StorageDoc, { family: 'entity' }> => doc.family === 'entity')
-    .map(doc => ({
-      entityId: doc.entityId,
-      ...(doc.value.certifiedBoardState?.boardRegistryRoot
-        ? { certifiedBoardRoot: doc.value.certifiedBoardState.boardRegistryRoot }
-        : {}),
-      accounts: accountsByEntity.get(doc.entityId) ?? [],
-    }));
-  const rows = preparePathKeyedAuxiliaryRows({
-    owners,
+const prepareCertifiedNodes = (options: RestoredStorageBaseOptions): readonly PhysicalRow[] =>
+  preparePathKeyedAuxiliaryRows({
+    owners: options.docs
+      .filter((doc): doc is Extract<StorageDoc, { family: 'entity' }> => doc.family === 'entity')
+      .map(doc => ({
+        entityId: doc.entityId,
+        ...(doc.value.certifiedBoardState?.boardRegistryRoot
+          ? { certifiedBoardRoot: doc.value.certifiedBoardState.boardRegistryRoot }
+          : {}),
+      })),
     certifiedBoardStore: new Map(options.certifiedBoardNodes.map(({ hash, node }) => [hash, node])),
-    accountJClaimStore: new Map(options.accountJClaimNodes.map(({ hash, node }) => [hash, node])),
     rejectUnreachable: true,
   });
-  return {
-    certifiedBoardNodes: [...rows.certifiedBoardNodes],
-    accountJClaimNodes: [...rows.accountJClaimNodes],
-  };
-};
 
 type RestoreNodeRows = ReturnType<typeof prepareCertifiedNodes>;
 type RestoreOutputPayloads = ReturnType<typeof prepareRuntimeOutputRows>;
@@ -206,11 +177,7 @@ const publishNewWalBase = async (
 ): Promise<void> => {
   const snapshotEntries = snapshotRows(options.height, liveRows);
   const snapshotReplicaMetaEntries = snapshotRows(options.height, options.replicaMetas);
-  const liveAuxiliaryRows = [
-    ...nodes.certifiedBoardNodes,
-    ...nodes.accountJClaimNodes,
-  ];
-  const snapshotAuxiliaryRows = snapshotRows(options.height, liveAuxiliaryRows);
+  const snapshotAuxiliaryRows = snapshotRows(options.height, nodes);
   const runtimeMachineGraph = prepareRuntimeMachineGraphRows(options.runtimeMachine);
   if (!runtimeMachineGraph.root) throw new Error('RECOVERY_IMPORT_RUNTIME_MACHINE_ROOT_MISSING');
   const snapshotRuntimeMachineRows = runtimeMachineGraph.rows.map(row => ({
@@ -262,7 +229,7 @@ const publishNewWalBase = async (
     manifestEntry,
     ...frameRows,
     ...options.replicaMetas,
-    ...liveAuxiliaryRows,
+    ...nodes,
     ...outputPayloads.rows,
     ...runtimeMachineGraph.rows,
     ...liveRows,
@@ -334,7 +301,7 @@ export const replaceRestoredStorageBase = async (
   });
 
   const currentBody = options.currentDb.batch();
-  for (const item of [...liveRows, ...nodes.certifiedBoardNodes, ...nodes.accountJClaimNodes]) {
+  for (const item of [...liveRows, ...nodes]) {
     currentBody.put(item.key, item.value);
   }
   await writeBatch(currentBody);

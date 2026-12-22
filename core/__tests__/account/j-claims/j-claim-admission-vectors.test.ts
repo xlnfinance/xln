@@ -22,7 +22,6 @@ import type {
 } from '../../../account/consensus/types';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
-import { cacheCommittedAccountJClaimNodeChanges } from '../../../entity/account/account-j-claim-node-store';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { signEntityHashes } from '../../../hanko/signing';
@@ -148,9 +147,6 @@ class VectorHarness {
 
   private async collectReceiverResult(side: Side, result: Awaited<ReturnType<typeof applyAccountInput>>): Promise<void> {
     if (!result.ok) return;
-    // Entity commit boundary: the session's J-claim accumulator nodes become
-    // durable exactly when the frame's AccountInput result is committed.
-    cacheCommittedAccountJClaimNodeChanges(this.env, result.accountJClaimNodeChanges);
     await this.certifyManifest(side, result.hashesToSign ?? []);
     if (result.response && result.hashesToSign && result.hashesToSign.length > 0) {
       this.ackDrafts[side] = {
@@ -458,8 +454,7 @@ describe('FX-3 j-claim admission vectors (proofs/fixes.md D4)', () => {
     for (const side of ['alpha', 'beta'] as const) {
       const state = harness.committed(side).state;
       expect(state.lastFinalizedJHeight).toBe(5);
-      expect(state.leftPendingJClaims.count).toBe(0n);
-      expect(state.rightPendingJClaims.count).toBe(0n);
+      expect(state.pendingJClaims.size).toBe(0);
     }
 
     const result = await harness.enqueue('alpha', [

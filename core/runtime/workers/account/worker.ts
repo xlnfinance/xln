@@ -9,11 +9,6 @@ import type { AccountReplica } from '../../../types/account';
 import { getPerfMs } from '../../../support/time';
 import { diffOpCounters, snapshotOpCounters } from '../../../support/performance/op-counters';
 import { safeStringify } from '../../../protocol/serialization';
-import {
-  createWorkerJClaimAttempt,
-  pruneWorkerJClaimNodes,
-  type WorkerJClaimAttempt,
-} from './worker-j-claim-attempt';
 import { TsAccountWorkerTransferDecoder, TsAccountWorkerTransferEncoder } from './codec';
 import { tsAccountLogicalShard } from './sharding';
 import { decodeWorkerInitPayload, decodeWorkerPhasePayload } from './worker-boundary';
@@ -150,13 +145,11 @@ const applyInbound = async (
   input: TsAccountWorkerInboundPayload,
   workspace: PhaseWorkspace,
   certifiedBoards: ReturnType<typeof phaseCertifiedBoards>,
-  jClaims: WorkerJClaimAttempt,
 ): Promise<TsAccountWorkerEffect[]> => {
   const context = createWorkerConsensusContext(
     worker,
     input.entityTimestamp,
     input.finalizedJHeight,
-    jClaims.store,
     certifiedBoards,
     input.creditorPolicySnapshot,
   );
@@ -178,7 +171,6 @@ const applyInbound = async (
           }
         : {}),
     });
-    jClaims.absorb(result.accountJClaimNodeChanges);
     effects.push({ phase: 'inbound', order: item.order, accountId: item.accountId, result });
   }
   return effects;
@@ -188,7 +180,6 @@ const applyOutboundTxs = async (
   context: AccountConsensusContext,
   input: TsAccountWorkerOutboundPayload,
   workspace: PhaseWorkspace,
-  jClaims: WorkerJClaimAttempt,
 ): Promise<TsAccountWorkerEffect[]> => {
   const effects: TsAccountWorkerEffect[] = [];
   assertIncreasingOrders(input.txs, 'TS_ACCOUNT_WORKER_OUTBOUND_TX_ORDER');
@@ -198,7 +189,6 @@ const applyOutboundTxs = async (
       workspace.forWrite(item.accountId),
       { kind: 'enqueue', txs: [...item.txs] },
     );
-    jClaims.absorb(result.accountJClaimNodeChanges);
     effects.push({ phase: 'outbound-enqueue', order: item.order, accountId: item.accountId, result });
   }
   return effects;
@@ -217,14 +207,13 @@ const applyOutboundStage = async (
   context: AccountConsensusContext,
   input: TsAccountWorkerOutboundPayload,
   workspace: PhaseWorkspace,
-  jClaims: WorkerJClaimAttempt,
 ): Promise<TsAccountWorkerEffect[]> => {
   const hasCausalOrder =
     input.envelopeUpdates.some(item => item.causalOrder !== undefined)
     || input.txs.some(item => item.causalOrder !== undefined);
   if (!hasCausalOrder) {
     applyOutboundEnvelopeUpdates(input, workspace);
-    return applyOutboundTxs(context, input, workspace, jClaims);
+    return applyOutboundTxs(context, input, workspace);
   }
   assertIncreasingOrders(input.txs, 'TS_ACCOUNT_WORKER_OUTBOUND_TX_ORDER');
   type Step =
@@ -262,7 +251,6 @@ const applyOutboundStage = async (
         workspace.forWrite(step.item.accountId),
         { kind: 'enqueue', txs: [...step.item.txs] },
       );
-      jClaims.absorb(result.accountJClaimNodeChanges);
       effects[step.txIndex] = {
         phase: 'outbound-enqueue',
         order: step.item.order,
@@ -396,7 +384,6 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
   const operationsBefore = snapshotOpCounters();
   const cpuStartedAt = readThreadCpuUsage();
   const workspace = createWorkspace(worker, collectPhaseInitialAccounts(input));
-  const jClaims = createWorkerJClaimAttempt(worker.jClaimNodes);
   const certifiedBoards = phaseCertifiedBoards(input);
   let transitionUs = 0;
   let proposalUs = 0;
@@ -405,15 +392,15 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
   if (input.phase === 'inbound') {
     prepareWorkerAttempt(worker, input.restorePrevious);
     const transitionStartedAt = getPerfMs();
-    effects = await applyInbound(worker, input, workspace, certifiedBoards, jClaims);
+    effects = await applyInbound(worker, input, workspace, certifiedBoards);
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
   } else {
     applyOutboundBaseTransition(worker, input);
     const outboundContext = createWorkerConsensusContext(
-      worker, input.timestamp, input.jHeight, jClaims.store, certifiedBoards, input.creditorPolicySnapshot,
+      worker, input.timestamp, input.jHeight, certifiedBoards, input.creditorPolicySnapshot,
     );
     const transitionStartedAt = getPerfMs();
-    const admissions = await applyOutboundStage(outboundContext, input, workspace, jClaims);
+    const admissions = await applyOutboundStage(outboundContext, input, workspace);
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
     const proposalStartedAt = getPerfMs();
     const proposals = await applyOutboundProposals(outboundContext, input, workspace);
@@ -425,13 +412,6 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
   // sibling fails, the coordinator becomes permanently fatal and kills all isolates.
   const rootStartedAt = getPerfMs();
   const subroots = publishWorkspace(worker, workspace, input.needShardRoot);
-  if (jClaims.publish()) {
-    pruneWorkerJClaimNodes(worker.jClaimNodes, [
-      worker.accounts.values(),
-      ...(worker.candidateBaseAccounts ? [worker.candidateBaseAccounts.values()] : []),
-      ...(worker.outboundBaseAccounts ? [worker.outboundBaseAccounts.values()] : []),
-    ]);
-  }
   const rootUs = Math.round((getPerfMs() - rootStartedAt) * 1_000);
   const materializeStartedAt = getPerfMs();
   // Stage 2 Entity followups consume the exact Account state committed by

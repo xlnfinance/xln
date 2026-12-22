@@ -5,26 +5,16 @@ import { join } from 'path';
 import {
   closeInfraDb,
   closeRuntimeDb,
-  createEmptyEnv,
   getRuntimeWalDb,
   getRuntimeStorageDb,
   loadEnvFromDB,
 } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import {
-  createAccountJClaimProof,
-  verifyAccountJClaimProof,
-} from '../../../account/j-claims/j-claim-accumulator';
-import { getAccountJClaimNodeStore } from '../../../entity/account/account-j-claim-node-store';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
 import { dbRootPath } from '../../../runtime/replica/platform';
-import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
-import { keyAccountJClaimPathNode, keyLiveAccount } from '../../../node/storage/keys';
-import { hydrateAccountJClaimRootNodesFromStorage } from '../../../node/storage/read/read';
+import { keyLiveAccount } from '../../../node/storage/keys';
 import { readAccountStorageLayout } from '../../../node/storage/schema/account-layout';
-import { validatePersistedAccountJClaimPathNode } from '../../../node/storage/schema/authoritative-schema';
-import type { AccountJClaimNode, AccountJClaimRecord } from '../../../types/finance/account-j-claims';
 
 const fixture = join(import.meta.dir, '../../fixtures/storage/account-j-claim-storage-crash-child.ts');
 const namespaces: Array<{ dbRoot: string; runtimeId: string }> = [];
@@ -52,7 +42,7 @@ describe('Account J-claim real storage crash recovery', () => {
     'after-authoritative-commit',
     'after-current-cache-commit',
   ] as const) {
-    test(`publishes Account root and path-keyed nodes atomically across SIGKILL ${boundary}`, async () => {
+    test(`publishes a pending J-claim with its Account atomically across SIGKILL ${boundary}`, async () => {
       const dbRoot = dbRootPath;
       mkdirSync(dbRoot, { recursive: true });
       const seed = `account J path crash ${process.pid} ${boundary} deterministic seed`;
@@ -82,17 +72,10 @@ describe('Account J-claim real storage crash recovery', () => {
         const replica = Array.from(restored.state.eReplicas.values()).find((candidate) => candidate.entityId === entityId);
         const account = replica?.state.accounts.get(counterpartyId);
         if (!account) throw new Error('ACCOUNT_J_CRASH_RESTORED_ACCOUNT_MISSING');
-        const side = account.state.leftEntity === entityId ? 'left' as const : 'right' as const;
-        const state = side === 'left' ? account.state.leftPendingJClaims : account.state.rightPendingJClaims;
-        const expectedCount = boundary === 'before-authoritative-history-commit' ? 0n : 1n;
-        expect(state.count).toBe(expectedCount);
-        if (expectedCount === 0n) return;
+        const pending = account.state.pendingJClaims;
+        expect(pending.size).toBe(boundary === 'before-authoritative-history-commit' ? 0 : 1);
+        if (pending.size === 0) return;
 
-        const restoredNode = getAccountJClaimNodeStore(restored).get(state.root);
-        if (!restoredNode || restoredNode.type !== 'leaf') {
-          throw new Error('ACCOUNT_J_CRASH_RESTORED_LEAF_MISSING');
-        }
-        const record: AccountJClaimRecord = restoredNode.record;
         const expectedEventsHash = canonicalJurisdictionEventsHash([{
           type: 'AccountSettled',
           data: {
@@ -106,71 +89,21 @@ describe('Account J-claim real storage crash recovery', () => {
             nonce: 1,
           },
         }]);
-        expect(record).toMatchObject({
-          side,
-          jHeight: 7,
+        const claim = {
+          claimedByLeft: account.state.leftEntity === entityId,
           jBlockHash: `0x${'41'.repeat(32)}`,
           eventsHash: expectedEventsHash,
-        });
-        const proof = createAccountJClaimProof(getAccountJClaimNodeStore(restored), state.root, record);
-        expect(verifyAccountJClaimProof(state.root, record, proof)).toEqual({ status: 'member', record });
+        };
+        expect([...pending.entries()]).toEqual([[7, claim]]);
 
-        const historyDb = getRuntimeWalDb(restored);
-        const pathKey = keyAccountJClaimPathNode(
-          entityId,
-          counterpartyId,
-          side === 'left' ? 0 : 1,
-          { kind: 'leaf', key: restoredNode.key },
-        );
-        const persistedRow = validatePersistedAccountJClaimPathNode(
-          decodeBuffer(await historyDb.get(pathKey)),
-        );
-        const persistedNode = persistedRow.node;
-        const accountDoc = await readAccountStorageLayout(
-          historyDb,
-          entityId,
-          counterpartyId,
-          keyLiveAccount(entityId, counterpartyId),
-        );
-        if (!accountDoc) throw new Error('ACCOUNT_J_CRASH_PERSISTED_ACCOUNT_MISSING');
-        expect(
-          side === 'left'
-            ? accountDoc.doc.state.leftPendingJClaims
-            : accountDoc.doc.state.rightPendingJClaims,
-        ).toEqual(state);
-        expect(persistedNode).toEqual(getAccountJClaimNodeStore(restored).get(state.root));
-
-        if (boundary === 'after-current-cache-commit') {
-          const currentDb = getRuntimeStorageDb(restored);
-          const original = await currentDb.get(pathKey);
-          const missingBatch = currentDb.batch();
-          if (typeof missingBatch.del !== 'function') throw new Error('ACCOUNT_J_CRASH_DB_DELETE_UNSUPPORTED');
-          missingBatch.del(pathKey);
-          await missingBatch.write();
-          await expect(hydrateAccountJClaimRootNodesFromStorage(
-            createEmptyEnv(`${seed}:missing`),
-            currentDb,
-            [{ entityId, counterpartyId, side: side === 'left' ? 0 : 1, state }],
-          )).rejects.toThrow(`ACCOUNT_J_CLAIM_PATH_NODE_MISSING:${state.root}`);
-
-          const corruptNode: AccountJClaimNode = persistedNode.type === 'leaf'
-            ? {
-                ...persistedNode,
-                record: { ...persistedNode.record, eventsHash: `0x${'ff'.repeat(32)}` },
-              }
-            : { ...persistedNode, bit: (persistedNode.bit + 1) % 256 };
-          const corruptBatch = currentDb.batch();
-          corruptBatch.put(pathKey, encodeBuffer({ ...persistedRow, node: corruptNode }));
-          await corruptBatch.write();
-          await expect(hydrateAccountJClaimRootNodesFromStorage(
-            createEmptyEnv(`${seed}:corrupt`),
-            currentDb,
-            [{ entityId, counterpartyId, side: side === 'left' ? 0 : 1, state }],
-          )).rejects.toThrow('ACCOUNT_J_CLAIM_PATH_NODE_CORRUPT');
-
-          const restoreBatch = currentDb.batch();
-          restoreBatch.put(pathKey, original);
-          await restoreBatch.write();
+        // The WAL and the current DB both carry the same claim row.
+        const databases = boundary === 'after-current-cache-commit'
+          ? [getRuntimeWalDb(restored), getRuntimeStorageDb(restored)]
+          : [getRuntimeWalDb(restored)];
+        for (const db of databases) {
+          const layout = await readAccountStorageLayout(db, entityId, counterpartyId, keyLiveAccount(entityId, counterpartyId));
+          if (!layout) throw new Error('ACCOUNT_J_CRASH_PERSISTED_ACCOUNT_MISSING');
+          expect([...layout.doc.state.pendingJClaims.entries()]).toEqual([[7, claim]]);
         }
       } finally {
         await closeRuntimeDb(restored);

@@ -1,8 +1,8 @@
 use num_bigint::BigInt;
 use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
-    AccountTx, DeliveryMode, Delta, HtlcDeliveryMode, HtlcResolveOutcome, JClaimNode, JClaimProof,
-    JurisdictionEvent, LendingTermId, Side,
+    AccountTx, DeliveryMode, Delta, HtlcDeliveryMode, HtlcResolveOutcome, JurisdictionEvent,
+    LendingTermId, Side,
 };
 
 use super::{AccountWireEncodeError, encode_canonical_value, integer, tuple};
@@ -191,8 +191,6 @@ pub fn encode_account_tx(value: &AccountTx) -> Result<AbiValue, AccountWireEncod
                     .map(jurisdiction_event)
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            j_claim_proof(claim.left_proof.as_ref())?,
-            j_claim_proof(claim.right_proof.as_ref())?,
         ],
         AccountTx::LendingFund {
             position_id,
@@ -358,47 +356,6 @@ const fn lending_term(value: LendingTermId) -> u8 {
 fn jurisdiction_event(value: &JurisdictionEvent) -> Result<AbiValue, AccountWireEncodeError> {
     super::j_event::encode_jurisdiction_event(value)
         .map_err(|error| AccountWireEncodeError::Unsupported(error.to_string()))
-}
-
-fn j_claim_proof(value: Option<&JClaimProof>) -> Result<AbiValue, AccountWireEncodeError> {
-    let Some(proof) = value else {
-        return Ok(AbiValue::Nil);
-    };
-    Ok(tuple(vec![
-        integer(1),
-        tuple(
-            proof
-                .nodes
-                .iter()
-                .map(encode_j_claim_node)
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-    ]))
-}
-
-pub fn encode_j_claim_node(value: &JClaimNode) -> Result<AbiValue, AccountWireEncodeError> {
-    Ok(match value {
-        JClaimNode::Leaf { key, record } => tuple(vec![
-            integer(0),
-            AbiValue::Bytes(key.to_vec()),
-            tuple(vec![
-                AbiValue::Bytes(record.account_key.to_vec()),
-                integer(match record.side {
-                    xln_rscore_engine::JClaimSide::Left => 0,
-                    xln_rscore_engine::JClaimSide::Right => 1,
-                }),
-                integer(record.j_height),
-                AbiValue::Bytes(record.j_block_hash.to_vec()),
-                AbiValue::Bytes(record.events_hash.to_vec()),
-            ]),
-        ]),
-        JClaimNode::Branch { bit, left, right } => tuple(vec![
-            integer(1),
-            integer(*bit),
-            AbiValue::Bytes(left.to_vec()),
-            AbiValue::Bytes(right.to_vec()),
-        ]),
-    })
 }
 
 fn hex_bytes(value: &str, length: usize) -> Result<AbiValue, AccountWireEncodeError> {

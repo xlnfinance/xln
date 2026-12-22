@@ -5,13 +5,13 @@
       "name": "wallet-ask-hub-answers",
       "steps": [
         {
-          "accountStateRoot": "0xb59ab95a80314709676366eb035a5eba93d4a7bd9133ea3f978de54fb9c9e38c",
+          "accountStateRoot": "0x32e46e3c8af18505a5092c913638de06a7ddebc482646f7dbd3b0064edde1baf",
           "byLeft": false,
           "deltasRoot": "0xa1591b240e4608df3487cdb406970786de8416b207b8e7a2022784ba2ac7b5ca",
           "events": [
             "Credit request credit-1111111111111111 committed"
           ],
-          "frameHash": "0x2da1e37e3a98b4f300d929e9e34b9c18e4a8899c43f75508b673fc16521bb895",
+          "frameHash": "0x7ee4c2b8ae06ecfe2d93a5f415ee3d31ab2c71389d7228794f6d33cfc87d1d79",
           "intentEntries": [
             [
               "credit:credit-1111111111111111",
@@ -24,13 +24,13 @@
           "txType": "credit_request"
         },
         {
-          "accountStateRoot": "0xaab05d4aa2d8e5a3e55d00c7417efc69e865c92226d150bec02cbe82de98d282",
+          "accountStateRoot": "0xe3487494dd5a829ab29e3e68e0f77ee20eed221463e6b25c7dfe16977ea52fa1",
           "byLeft": true,
           "deltasRoot": "0x7a318db0e98b1903ea8540655600df79b85c4886f0957a24274a44cd45f4c7f7",
           "events": [
             "💳 Right credit limit = 25000000 for token 1"
           ],
-          "frameHash": "0x3b0d37cf2b69f00ed9b4ebd745d07e4b5e20c646f89dcce3ebfcfe4e0530a36c",
+          "frameHash": "0xeda8e0c699cbdfe72357e16057c19c3d79b1a83ae9665e386c00e359b2387f90",
           "intentEntries": [
             [
               "credit:credit-1111111111111111",
@@ -43,13 +43,13 @@
           "txType": "set_credit_limit"
         },
         {
-          "accountStateRoot": "0xf51afe8ef0fe988b28f35ea9a2a7ecd6c74df687c1a2b596618753b1b35915fb",
+          "accountStateRoot": "0x69bfa41d211bd0c55c1f6e2d209e619b28596f4ec4028f2ebb3d66b0a7c90e8d",
           "byLeft": false,
           "deltasRoot": "0x7a318db0e98b1903ea8540655600df79b85c4886f0957a24274a44cd45f4c7f7",
           "events": [
             "Credit request credit-2222222222222222 committed"
           ],
-          "frameHash": "0x1127c6cafd69a7e26eb47071225acdf5218dac559d1339655098285ba5ce5edd",
+          "frameHash": "0x7543cee81f9eee9d78faa01c1f966ccaff061944f7bc5d959f1fbe3e5bef7a4a",
           "intentEntries": [
             [
               "credit:credit-1111111111111111",
@@ -66,13 +66,13 @@
           "txType": "credit_request"
         },
         {
-          "accountStateRoot": "0x0e74c8a86117409519536aad539e21721cf316fee38a081fd7677b4343944b78",
+          "accountStateRoot": "0xc0e4b2c6289c12a845dfbc55d65d1d9d93054587a25e9a35559a2761091c174e",
           "byLeft": true,
           "deltasRoot": "0x93aad91850644cad17d357f34f87d09102feb2e7de9cd8028daac93ee1686897",
           "events": [
             "💳 Right credit limit = 1000000000 for token 1"
           ],
-          "frameHash": "0x49dbca4b476fa465dcd51dfb3215a2143c1f7b5f1438116a1264e6cbd7fd0187",
+          "frameHash": "0x360fbacc24c801bd1e0cb4f1cc62a513d4d245d875349128b16f9e27751967fb",
           "intentEntries": [
             [
               "credit:credit-1111111111111111",

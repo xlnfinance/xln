@@ -53,7 +53,7 @@ export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
     'kind', 'revision', 'previousWorkspaceHash', 'ops', 'executorIsLeft', 'memo',
     'workspaceHash', 'settlementNonce', 'settlementHash', 'settlementHanko', 'postProof',
   ],
-  j_event_claim: ['jHeight', 'jBlockHash', 'events', 'leftProof', 'rightProof'],
+  j_event_claim: ['jHeight', 'jBlockHash', 'events'],
 } as const satisfies {
   [Kind in AccountTx['type']]: readonly AllKeys<AccountTxData<Kind>>[];
 };

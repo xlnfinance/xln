@@ -4,7 +4,6 @@ import { applyAccountInput } from '../../../account/consensus';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountInput, AccountReplica } from '../../../types/account';
 import { safeStringify } from '../../../protocol/serialization';
@@ -43,8 +42,7 @@ const createAccount = (localEntity = leftEntity, peerEntity = rightEntity): Acco
       locks: PersistentAccountStateMap.empty('locks'),
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       pulls: PersistentAccountStateMap.empty('pulls'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

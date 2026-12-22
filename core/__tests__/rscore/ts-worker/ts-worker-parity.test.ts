@@ -235,11 +235,10 @@ const runSequential = async (
   }
   const workerStub = {
     jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
-    jClaimNodes: new Map(),
     settlementBoardAuthorities: new Map(),
   } as unknown as TsAccountWorkerState;
   const inboundEffects: EffectRecord[] = [];
-  const context: AccountConsensusContext = createWorkerConsensusContext(workerStub, 1_000, 0, workerStub.jClaimNodes);
+  const context: AccountConsensusContext = createWorkerConsensusContext(workerStub, 1_000, 0);
   for (const [order, item] of inboundInputs.entries()) {
     const account = accounts.get(item.fromEntityId);
     if (!account) throw new Error(`PARITY_INBOUND_ACCOUNT_MISSING:${item.fromEntityId}`);
@@ -569,7 +568,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       workerCount: 1,
       ownerEntityId: OWNER,
       jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
-      jClaimNodes: new Map(),
       settlementBoardAuthorities: new Map(),
     } as unknown as TsAccountWorkerState;
 
@@ -577,7 +575,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       workerStub,
       1_000,
       0,
-      new Map(),
       new Map([
         [parentEntityId, parentBoard],
         [childEntityId, childBoard],
@@ -1047,10 +1044,9 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     const sequential = parityAccount(accountId, true);
     const workerStub = {
       jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
-      jClaimNodes: new Map(),
       settlementBoardAuthorities: new Map(),
     } as unknown as TsAccountWorkerState;
-    const context = createWorkerConsensusContext(workerStub, 1_000, 0, workerStub.jClaimNodes);
+    const context = createWorkerConsensusContext(workerStub, 1_000, 0);
     const expected = await applyAccountInput(context, sequential, input, {
       entityTimestamp: 1_000,
       finalizedJHeight: 0,
@@ -1136,10 +1132,9 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       const sequential = parityAccount(accountId);
       const workerStub = {
         jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
-        jClaimNodes: new Map(),
         settlementBoardAuthorities: new Map(),
       } as unknown as TsAccountWorkerState;
-      const context = createWorkerConsensusContext(workerStub, 1_000, 0, workerStub.jClaimNodes);
+      const context = createWorkerConsensusContext(workerStub, 1_000, 0);
       const admission = await applyAccountInput(context, sequential, { kind: 'enqueue', txs });
       const proposal = await proposeAccountFrame(context, sequential, 1_000, 0);
 

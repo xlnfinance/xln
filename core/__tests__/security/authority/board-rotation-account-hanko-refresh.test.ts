@@ -953,7 +953,7 @@ test('fresh proposal and standalone dispute reject previous-board disputeHanko a
   );
   const oldSigningConfig = { ...oldConfig, jurisdiction };
   const newSigningConfig = { ...newConfig, jurisdiction };
-  const context = createAccountConsensusContext(env, undefined, observerState);
+  const context = createAccountConsensusContext(env, observerState);
   const securityContext: AccountInputSecurityContext = {
     entityTimestamp: observerState.timestamp,
     finalizedJHeight: 3,
@@ -1049,7 +1049,7 @@ test('late previous-board ACK commits h+1 without hiding refresh debt, and epoch
   );
   const oldSigningConfig = { ...oldConfig, jurisdiction };
   const newSigningConfig = { ...newConfig, jurisdiction };
-  const context = createAccountConsensusContext(env, undefined, observerState);
+  const context = createAccountConsensusContext(env, observerState);
   const securityContext: AccountInputSecurityContext = {
     entityTimestamp: observerState.timestamp,
     finalizedJHeight: 3,

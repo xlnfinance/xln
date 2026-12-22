@@ -273,7 +273,6 @@ const finishPreparedAccountInput = async (
     context.state,
     context.effects,
     consensus.forceAccountFlush,
-    consensus.accountJClaimNodeChanges,
     consensus.forcedAccountInput,
   );
 };

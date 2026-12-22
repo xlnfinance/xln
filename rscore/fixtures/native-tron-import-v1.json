@@ -6,10 +6,6 @@
       "minFrameDelayMs": 0
     },
     "infrastructure": {
-      "accountJClaimNodes": {
-        "__xlnType": "Map",
-        "value": []
-      },
       "certifiedBoardNodes": {
         "__xlnType": "Map",
         "value": []

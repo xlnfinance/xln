@@ -6,7 +6,6 @@ import { computeAddress, hexlify, keccak256, recoverAddress, SigningKey, toUtf8B
 
 import { safeStringify } from '../../../protocol/serialization';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { applyAccountDisputeFinality, applyAccountDisputeStarted } from '../../../account/settlement/j-finality';
@@ -156,8 +155,7 @@ const makeEnv = (): RuntimeReplica =>
                       swapOffers: new Map(),
                       requestedRebalance: new Map(),
                       requestedRebalanceFeeState: new Map(),
-                      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-                      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+                      pendingJClaims: new Map(),
                       lastFinalizedJHeight: 0,
                       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
                       jNonce: 0,
@@ -213,6 +211,7 @@ const prepareAccountFixtureForGraph = (account: AccountReplica): AccountReplica 
     'requestedRebalanceFeeState',
     account.state.requestedRebalanceFeeState,
   );
+  account.state.pendingJClaims = PersistentAccountStateMap.fromEntries('pendingJClaims', account.state.pendingJClaims);
   account.pendingWithdrawals = PersistentAccountStateMap.fromEntries(
     'pendingWithdrawals',
     account.pendingWithdrawals,
@@ -449,8 +448,7 @@ test('runtime adapter view-frame excludes unbounded account internals from remot
   expect(account.state.deltas.size).toBe(5_000);
   for (const [tokenId, delta] of compact.state.deltas) expect(delta).toEqual(account.state.deltas.get(tokenId));
   expect(compact.state.settlementWorkspace).toBeUndefined();
-  expect(compact.state.leftPendingJClaims).toEqual(createEmptyAccountJClaimAccumulator());
-  expect(compact.state.rightPendingJClaims).toEqual(createEmptyAccountJClaimAccumulator());
+  expect(compact.state.pendingJClaims.size).toBe(0);
   expect(compact.boardHankoRefreshMigration).toEqual(account.boardHankoRefreshMigration);
 });
 

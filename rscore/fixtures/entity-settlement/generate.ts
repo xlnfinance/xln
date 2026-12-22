@@ -14,7 +14,6 @@
  */
 import { createHash } from 'node:crypto';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../core/account/crypto';
@@ -152,8 +151,7 @@ const makeAccount = (leftEntity: string, rightEntity: string): AccountReplica =>
     deltas: PersistentAccountStateMap.empty('deltas'),
     locks: PersistentAccountStateMap.empty('locks'),
     swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
     disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
     jNonce: 0,

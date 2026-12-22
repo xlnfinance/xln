@@ -84,7 +84,7 @@ export const FOLDER_WIDTH_DEBT: Readonly<Record<string, number>> = {
   'core/__tests__/runtime/ingress': 11,
   'core/__tests__/runtime/observability': 11,
   'core/node/orchestrator/process': 12,
-  'core/runtime/workers/account': 13,
+  'core/runtime/workers/account': 12,
   'core/scripts/e2e/harness': 11,
   'core/scripts/operations/hlt': 11,
   'frontend/src/lib/stores': 11,

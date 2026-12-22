@@ -1,6 +1,5 @@
 import type { EntityCandidateEffect, EntityOutput, EntityState } from '../../../../types';
 import type { AccountInput } from '../../../../../types/account';
-import type { AccountJClaimNodeChanges } from '../../../../../types/finance/account-j-claims';
 import type { AccountTxTarget } from '../orderbook/queue';
 import type {
   SwapCancelEvent,
@@ -26,7 +25,6 @@ export interface AccountHandlerResult {
     type: 'accountFrame' | 'dispute' | 'settlement';
     context: string;
   }>;
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
   candidateEffects: EntityCandidateEffect[];
 }
 
@@ -34,7 +32,6 @@ export const buildAccountHandlerResult = (
   newState: EntityState,
   effects: CommittedAccountEffects,
   forceAccountFlush?: boolean,
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges,
   forcedAccountInput?: AccountInput,
 ): AccountHandlerResult => ({
   newState,
@@ -49,5 +46,4 @@ export const buildAccountHandlerResult = (
   ...(forceAccountFlush === undefined ? {} : { forceAccountFlush }),
   ...(forcedAccountInput === undefined ? {} : { forcedAccountInput }),
   ...(effects.hashesToSign.length > 0 ? { hashesToSign: effects.hashesToSign } : {}),
-  ...(accountJClaimNodeChanges ? { accountJClaimNodeChanges } : {}),
 });

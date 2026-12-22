@@ -102,14 +102,7 @@ mod tests {
                 "jurisdiction".into(),
                 object(vec![
                     ("lastFinalizedJHeight", number(9)),
-                    (
-                        "leftPendingJClaims",
-                        object(vec![("height", number(0)), ("root", zero.clone())]),
-                    ),
-                    (
-                        "rightPendingJClaims",
-                        object(vec![("height", number(0)), ("root", zero.clone())]),
-                    ),
+                    ("pendingJClaimsRoot", zero.clone()),
                 ]),
             ),
             (
@@ -120,7 +113,7 @@ mod tests {
         let root = compute_flat_integrity_root("account.state", &entries).expect("root");
         assert_eq!(
             hex::encode(root),
-            "7b6f98bbb3d769796a4378d58a5640a0602b5229a09f8f14b0103706e45918c3",
+            "21a7c767ef50fff3feee75ec21a6d74a997ae7425cf7d5e07eff3455a43ecc62",
         );
     }
 

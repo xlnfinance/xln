@@ -8,7 +8,7 @@ import type {
   BilateralRebalanceFeePolicy,
   RebalanceRequestFeeState,
 } from './finance/rebalance';
-import type { AccountJClaimAccumulatorState, AccountJClaimProof } from './finance/account-j-claims';
+import type { PendingAccountJClaim } from './finance/account-j-claims';
 import type { AccountStateCollection } from '../account/state/persistent-state-map';
 
 // ═══════════════════════════════════════════════════════════════
@@ -166,8 +166,8 @@ export interface AccountState {
   pulls?: AccountStateCollection<string, PullCommitment>;
   subcontracts?: AccountStateCollection<string, AccountSubcontract>;
   lendingIntents?: AccountStateCollection<string, AccountLendingIntentKind>;
-  leftPendingJClaims: AccountJClaimAccumulatorState;
-  rightPendingJClaims: AccountJClaimAccumulatorState;
+  /** By jurisdiction height, always above `lastFinalizedJHeight`. */
+  pendingJClaims: AccountStateCollection<number, PendingAccountJClaim>;
   lastFinalizedJHeight: number;
   disputeConfig: {
     leftResponseSeconds: number;
@@ -972,9 +972,6 @@ export type AccountTx =
         jHeight: number;
         jBlockHash: string;
         events: JurisdictionEvent[];
-        /** Deterministic Patricia witnesses added by the Account proposer. */
-        leftProof?: AccountJClaimProof;
-        rightProof?: AccountJClaimProof;
       };
     };
 

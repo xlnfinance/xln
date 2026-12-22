@@ -15,13 +15,6 @@ import {
   collectReachableCertifiedBoardNodes,
   getCertifiedBoardNodeStore,
 } from '../../../jurisdiction/machine/board-registry';
-import {
-  collectReachableAccountJClaimNodes,
-} from '../../../account/j-claims/j-claim-accumulator';
-import {
-  getAccountJClaimNodeStore,
-  getLiveAccountJClaimAccumulatorStates,
-} from '../../../entity/account/account-j-claim-node-store';
 import { decodeRuntimeConfig, type DurableRuntimeMachineSnapshot } from './runtime-machine-schema';
 import {
   projectCommittedJPrefixRound,
@@ -237,19 +230,13 @@ const DURABLE_RUNTIME_STATE_KEYS = [
   'entityEncryptionSeeds',
 ] as const;
 
-/** The board and J-claim nodes that the live roots reach. */
-export const collectRuntimeWitnessNodes = (env: RuntimeReplica) => ({
-  certifiedBoardNodes: collectReachableCertifiedBoardNodes(
-    getCertifiedBoardNodeStore(env),
-    [...env.state.eReplicas.values()]
-      .map((replica) => replica.state.certifiedBoardState?.boardRegistryRoot)
-      .filter((root): root is string => Boolean(root)),
-  ),
-  accountJClaimNodes: collectReachableAccountJClaimNodes(
-    getAccountJClaimNodeStore(env),
-    getLiveAccountJClaimAccumulatorStates(env),
-  ),
-});
+/** The board nodes that the live roots reach. */
+export const collectRuntimeBoardNodes = (env: RuntimeReplica) => collectReachableCertifiedBoardNodes(
+  getCertifiedBoardNodeStore(env),
+  [...env.state.eReplicas.values()]
+    .map((replica) => replica.state.certifiedBoardState?.boardRegistryRoot)
+    .filter((root): root is string => Boolean(root)),
+);
 
 const buildDurableRuntimeStateSnapshot = (
   env: RuntimeReplica,
@@ -278,7 +265,7 @@ const buildDurableRuntimeStateSnapshot = (
     ...(hasDurableEntries(state.entityEncryptionSeeds)
       ? { entityEncryptionSeeds: state.entityEncryptionSeeds }
       : {}),
-    ...(options?.includeCertifiedBoardNodes ? collectRuntimeWitnessNodes(env) : {}),
+    ...(options?.includeCertifiedBoardNodes ? { certifiedBoardNodes: collectRuntimeBoardNodes(env) } : {}),
   };
   return Object.keys(durable).length > 0 ? durable : undefined;
 };

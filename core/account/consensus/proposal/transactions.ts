@@ -14,12 +14,6 @@ import { isLeftEntity } from '../../utils';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { applyAccountTx } from '../../tx/apply';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
-import {
-  getAccountStateDomain,
-} from '../helpers';
-import { createAccountJClaimSession } from '../../j-claims/j-claim-session';
-import { prepareAccountJClaimTx } from '../../j-claims/j-claim-transition';
-import type { AccountJClaimNodeStore } from '../../../types/finance/account-j-claims';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import type { AccountFailedDirectPayment, AccountFailedHtlcLock, AccountFailedLendingDisbursement, ProposalDroppedTransaction } from '../types';
 import {
@@ -50,7 +44,6 @@ export type ProposalTransactionEffects = {
 export type ValidatedProposalTransactions = ProposalTransactionEffects & {
   clonedMachine: AccountReplica;
   validTxs: AccountTx[];
-  validMempoolTxs: AccountTx[];
   txsToRemove: AccountTx[];
   deferredTxCount: number;
   droppedTransactions: ProposalDroppedTransaction[];
@@ -63,12 +56,10 @@ type ProposalTransactionContext = {
   proposalWindow: readonly AccountTx[];
   frameTimestamp: number;
   frameJHeight: number;
-  jClaimNodeStore?: AccountJClaimNodeStore;
 };
 
 type AppliedProposalTx = {
   tx: AccountTx;
-  preparedTx: AccountTx;
   result: Awaited<ReturnType<typeof applyAccountTx>>;
 };
 
@@ -144,35 +135,28 @@ const applyProposalTransaction = async (
   context: ProposalTransactionContext,
   machine: AccountDraftReplica,
   tx: AccountTx,
-  jClaimSession: ReturnType<typeof createAccountJClaimSession>,
 ): Promise<AppliedProposalTx> => {
-  const preparedTx = tx.type === 'j_event_claim'
-    ? prepareAccountJClaimTx(machine.state, tx, getAccountStateDomain(machine.state), jClaimSession)
-    : tx;
   const result = await applyAccountTx(
     machine,
-    preparedTx,
+    tx,
     isLeftEntity(context.account.proofHeader.fromEntity, context.account.proofHeader.toEntity),
     context.frameTimestamp,
     context.frameJHeight,
     true,
     context.consensusContext,
-    jClaimSession,
   );
-  return { tx, preparedTx, result };
+  return { tx, result };
 };
 
 const collectSuccessfulTransaction = (
   account: ProposalTransactionContext['account'],
   effects: ProposalTransactionEffects,
   validTxs: AccountTx[],
-  validMempoolTxs: AccountTx[],
   applied: AppliedProposalTx,
 ): void => {
-  const { tx, preparedTx, result } = applied;
+  const { tx, result } = applied;
   if (!result.ok) throw new Error('ACCOUNT_TX_COLLECT_REJECTED');
-  validTxs.push(preparedTx);
-  validMempoolTxs.push(tx);
+  validTxs.push(tx);
   effects.events.push(...result.events);
   effects.candidateEffects.push(...(result.candidateEffects ?? []));
   if (HEAVY_LOGS) {
@@ -311,7 +295,6 @@ const deferCreditorPolicyTx = (
 
 const validateOptimisticBatch = async (
   context: ProposalTransactionContext,
-  jClaimSession: ReturnType<typeof createAccountJClaimSession>,
 ): Promise<{ machine: AccountReplica; applied: AppliedProposalTx[] } | null> => {
   if (!shouldUseOptimisticProposalBatch(context.proposalWindow, Boolean(context.consensusContext.validateLocalCreditorRisk))) return null;
   const transition = beginAccountTransition(context.account);
@@ -320,7 +303,7 @@ const validateOptimisticBatch = async (
   try {
     for (const tx of context.proposalWindow) {
       if (HEAVY_LOGS) accountLog.debug('batch.optimistic_tx', { type: tx.type });
-      const result = await applyProposalTransaction(context, machine, tx, jClaimSession);
+      const result = await applyProposalTransaction(context, machine, tx);
       if (!result.result.ok) {
         discardAccountTransition(transition);
         return null;
@@ -362,24 +345,18 @@ const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: Acc
 export const validateProposalTransactions = async (
   context: ProposalTransactionContext,
 ): Promise<ValidatedProposalTransactions> => {
-  if (!context.jClaimNodeStore) {
-    throw new Error('ACCOUNT_J_CLAIM_NODE_STORE_REQUIRED');
-  }
   const effects = createTransactionEffects();
   const validTxs: AccountTx[] = [];
-  const validMempoolTxs: AccountTx[] = [];
   const txsToRemove: AccountTx[] = [];
   const droppedTransactions: ProposalDroppedTransaction[] = [];
   let deferredTxCount = 0;
-  const jClaimSession = createAccountJClaimSession(context.jClaimNodeStore);
-  const optimistic = await validateOptimisticBatch(context, jClaimSession);
+  const optimistic = await validateOptimisticBatch(context);
   if (optimistic) {
     for (const applied of optimistic.applied) {
       collectSuccessfulTransaction(
         context.account,
         effects,
         validTxs,
-        validMempoolTxs,
         applied,
       );
     }
@@ -387,7 +364,6 @@ export const validateProposalTransactions = async (
       ...effects,
       clonedMachine: optimistic.machine,
       validTxs,
-      validMempoolTxs,
       txsToRemove,
       deferredTxCount,
       droppedTransactions,
@@ -405,7 +381,7 @@ export const validateProposalTransactions = async (
     const txMachine = accountTransitionView(transition);
     let applied: AppliedProposalTx;
     try {
-      applied = await applyProposalTransaction(context, txMachine, tx, jClaimSession);
+      applied = await applyProposalTransaction(context, txMachine, tx);
     } catch (error) {
       discardAccountTransition(transition);
       throw error;
@@ -438,7 +414,6 @@ export const validateProposalTransactions = async (
       context.account,
       effects,
       validTxs,
-      validMempoolTxs,
       applied,
     );
   }
@@ -446,7 +421,6 @@ export const validateProposalTransactions = async (
     ...effects,
     clonedMachine,
     validTxs,
-    validMempoolTxs,
     txsToRemove,
     deferredTxCount,
     droppedTransactions,

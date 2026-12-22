@@ -34,7 +34,6 @@ const consensusContext = (): AccountConsensusContext => ({
   runtimeTimestamp: 2_000,
   quietLogs: true,
   jReplicas: new Map(),
-  jClaimNodeStore: new Map(),
   verifyHanko: async () => ({ valid: true, entityId: null }),
   resolveSettlementBoardAuthority: async () => undefined,
 });

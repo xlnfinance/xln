@@ -12,12 +12,6 @@ export const checkpointSafeInt = (value: unknown, field: string): number => {
   return checkpointRestoreFail(`${field}_INTEGER`);
 };
 
-export const checkpointUint64 = (value: unknown, field: string): bigint => {
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
-  if (typeof value === 'bigint' && value >= 0n && value <= 0xffff_ffff_ffff_ffffn) return value;
-  return checkpointRestoreFail(`${field}_UINT64`);
-};
-
 export const checkpointUint32 = (value: unknown, field: string): number => {
   const parsed = checkpointSafeInt(value, field);
   if (parsed > 0xffff_ffff) return checkpointRestoreFail(`${field}_UINT32`);

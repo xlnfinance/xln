@@ -1971,8 +1971,6 @@ mod proposable_settlement_freeze_tests {
                     nonce: 1,
                 },
             )],
-            left_proof: None,
-            right_proof: None,
         })
     }
 

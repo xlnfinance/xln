@@ -147,7 +147,6 @@ test('cross_pull_lock refuses before mutation and remains queued when a concurre
     proposalWindow: [tx],
     frameTimestamp: 2000,
     frameJHeight: 0,
-    jClaimNodeStore: new Map(),
   });
   expect(result.validTxs).toEqual([]);
   expect(result.txsToRemove).toEqual([]);

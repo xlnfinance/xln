@@ -17,7 +17,6 @@ import {
   type AccountStateMapNamespace,
 } from '../../account/state/persistent-state-map';
 import { buffersEqual } from '../../protocol/serialization';
-import { decodeRscoreJClaimNodeChanges, type RscoreJClaimNodeChanges } from './j-claim-checkpoint';
 
 type RscoreCheckpointTreeDescriptor = Readonly<{ root: string; leafCount: number }>;
 
@@ -63,6 +62,7 @@ export type RscoreAccountCheckpointRow = Readonly<{
     pulls: RscoreCheckpointTreeDescriptor;
     requestedRebalance: RscoreCheckpointTreeDescriptor;
     requestedRebalanceFeeState: RscoreCheckpointTreeDescriptor;
+    pendingJClaims: RscoreCheckpointTreeDescriptor;
   }>;
   nodeChanges: Readonly<{
     deltas: RscoreCheckpointNodeChanges;
@@ -74,8 +74,8 @@ export type RscoreAccountCheckpointRow = Readonly<{
     pulls: RscoreCheckpointNodeChanges;
     requestedRebalance: RscoreCheckpointNodeChanges;
     requestedRebalanceFeeState: RscoreCheckpointNodeChanges;
+    pendingJClaims: RscoreCheckpointNodeChanges;
   }>;
-  jClaimNodeChanges: RscoreJClaimNodeChanges;
   /**
    * The consensus half of the row: mempool, pending frame, acknowledgement
    * and dispute drafts. It does not depend on the state trees, so it decodes
@@ -255,6 +255,7 @@ export const resolveRscoreWaveAccount = (
     pulls: treeFor('pulls'),
     requestedRebalance: treeFor('requestedRebalance'),
     requestedRebalanceFeeState: treeFor('requestedRebalanceFeeState'),
+    pendingJClaims: treeFor('pendingJClaims'),
   };
   return {
     ...row,
@@ -300,14 +301,9 @@ const header = (value: unknown, accountId: Uint8Array): readonly RscoreWireValue
   uint(dispute[1], 'postAccount.header.rightResponseSeconds');
   uint(row[4], 'postAccount.header.jNonce');
   uint(row[5], 'postAccount.header.lastFinalizedJHeight');
-  const carried = rscoreCheckpointTuple(row[6], 6, 'WAVE_POST_ACCOUNT_CARRIED');
-  for (let index = 0; index < 4; index += 1) {
+  const carried = rscoreCheckpointTuple(row[6], 5, 'WAVE_POST_ACCOUNT_CARRIED');
+  for (let index = 0; index < 5; index += 1) {
     rscoreCheckpointBytes(carried[index], 32, `WAVE_POST_ACCOUNT_CARRIED_ROOT_${index}`);
-  }
-  for (let index = 4; index < 6; index += 1) {
-    const accumulator = rscoreCheckpointTuple(carried[index], 2, `WAVE_POST_ACCOUNT_ACCUMULATOR_${index}`);
-    rscoreCheckpointBytes(accumulator[0], 32, `WAVE_POST_ACCOUNT_ACCUMULATOR_ROOT_${index}`);
-    uint(accumulator[1], `postAccount.header.accumulator.${index}.count`);
   }
   // Null on the round wire: the engine hands the envelope back only to a
   // reader that holds no Account of its own.
@@ -320,7 +316,7 @@ export const decodeRscoreWavePostAccount = (value: unknown): RscoreAccountCheckp
   const row = rscoreCheckpointTuple(value, 15, 'WAVE_POST_ACCOUNT');
   const accountId = rscoreCheckpointBytes(row[0], 32, 'WAVE_POST_ACCOUNT_ID');
   const parsedHeader = header(row[2], accountId);
-  const rawSections = rscoreCheckpointTuple(row[3], 9, 'WAVE_POST_ACCOUNT_SECTIONS');
+  const rawSections = rscoreCheckpointTuple(row[3], 10, 'WAVE_POST_ACCOUNT_SECTIONS');
   const sections = {
     deltas: descriptor(rawSections[0], 'WAVE_POST_ACCOUNT_DELTAS'),
     locks: descriptor(rawSections[1], 'WAVE_POST_ACCOUNT_LOCKS'),
@@ -331,6 +327,7 @@ export const decodeRscoreWavePostAccount = (value: unknown): RscoreAccountCheckp
     pulls: descriptor(rawSections[5], 'WAVE_POST_ACCOUNT_PULLS'),
     requestedRebalance: descriptor(rawSections[6], 'WAVE_POST_ACCOUNT_REQUESTED_REBALANCE'),
     requestedRebalanceFeeState: descriptor(rawSections[7], 'WAVE_POST_ACCOUNT_REQUESTED_REBALANCE_FEE'),
+    pendingJClaims: descriptor(rawSections[9], 'WAVE_POST_ACCOUNT_PENDING_J_CLAIMS'),
   };
   const nodeChanges = {
     deltas: changes(row[4], 'postAccount.deltas'),
@@ -342,6 +339,7 @@ export const decodeRscoreWavePostAccount = (value: unknown): RscoreAccountCheckp
     pulls: changes(row[9], 'postAccount.pulls'),
     requestedRebalance: changes(row[10], 'postAccount.requestedRebalance'),
     requestedRebalanceFeeState: changes(row[11], 'postAccount.requestedRebalanceFeeState'),
+    pendingJClaims: changes(row[12], 'postAccount.pendingJClaims'),
   };
   return {
     wire: row,
@@ -350,7 +348,6 @@ export const decodeRscoreWavePostAccount = (value: unknown): RscoreAccountCheckp
     header: parsedHeader,
     sections,
     nodeChanges,
-    jClaimNodeChanges: decodeRscoreJClaimNodeChanges(row[12], 'postAccount.jClaimNodes'),
     consensus: decodeRscoreConsensusSeed(row[13], RSCORE_CUTOVER_VERIFY),
   };
 };

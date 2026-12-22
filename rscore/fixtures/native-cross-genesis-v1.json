@@ -72,10 +72,6 @@
     "machine": {
       "activeJurisdiction": "Testnet",
       "infrastructure": {
-        "accountJClaimNodes": {
-          "__xlnType": "Map",
-          "value": []
-        },
         "certifiedBoardNodes": {
           "__xlnType": "Map",
           "value": []

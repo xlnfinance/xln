@@ -46,8 +46,7 @@ pub struct ProofTransformerClause {
     pub allowances: Vec<ProofAllowance>,
 }
 
-/// User-signed executable dispute policy.  This is deliberately distinct
-/// from `JClaimProof`, which is a Patricia inclusion/non-inclusion proof.
+/// User-signed executable dispute policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofBody {
     pub watch_seed: String,

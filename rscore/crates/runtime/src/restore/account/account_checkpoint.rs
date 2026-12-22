@@ -12,7 +12,7 @@ use xln_rscore_engine::{
 
 use super::account_canonical::envelope;
 use super::account_tx::{
-    claim_accumulator, delta, j_claim_node, lock, policy_entry, swap_offer_state, transaction,
+    delta, lock, pending_j_claim_entry, policy_entry, swap_offer_state, transaction,
 };
 use super::account_value::{
     AccountWireRestoreError, abi, bigint, boolean, bytes, entity, exact, fixed_bytes, hex_fixed,
@@ -214,7 +214,7 @@ fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, AccountWireRestor
     let fields = exact(tuple(value)?, 10, "checkpointHeader")?;
     let identity = exact(tuple(&fields[2])?, 5, "checkpointIdentity")?;
     let dispute = exact(tuple(&fields[3])?, 2, "checkpointDispute")?;
-    let carried = exact(tuple(&fields[6])?, 6, "checkpointCarried")?;
+    let carried = exact(tuple(&fields[6])?, 5, "checkpointCarried")?;
     let identity = AccountIdentity::new(
         AccountDomain::new(
             js_number(&identity[0], "chainId")?,
@@ -258,9 +258,8 @@ fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, AccountWireRestor
                 &carried[3],
                 "requestedRebalanceFeeStateRoot",
             )?,
-            left_pending_j_claims: claim_accumulator(&carried[4])?,
-            right_pending_j_claims: claim_accumulator(&carried[5])?,
         },
+        pending_j_claims_root: fixed_bytes(&carried[4], "pendingJClaimsRoot")?,
         envelope: envelope(&fields[7])?,
         clause_evaluator: match &fields[8] {
             AbiValue::Nil => None,
@@ -307,16 +306,10 @@ pub fn account_restore(value: &AbiValue) -> Result<AccountRestore, AccountWireRe
         .iter()
         .map(requested_rebalance_fee_entry)
         .collect::<Result<_, _>>()?;
-    let j_claim_nodes = tuple(&fields[11])?
+    let pending_j_claims = tuple(&fields[11])?
         .iter()
-        .map(|entry| {
-            let row = exact(tuple(entry)?, 2, "jClaimNodeEntry")?;
-            Ok((
-                fixed_bytes(&row[0], "jClaimNodeHash")?,
-                j_claim_node(&row[1])?,
-            ))
-        })
-        .collect::<Result<Vec<_>, AccountWireRestoreError>>()?;
+        .map(pending_j_claim_entry)
+        .collect::<Result<Vec<_>, _>>()?;
     let consensus = consensus(&fields[12])?;
     let subcontracts = tuple(&fields[13])?
         .iter()
@@ -362,12 +355,15 @@ pub fn account_restore(value: &AbiValue) -> Result<AccountRestore, AccountWireRe
     state
         .install_requested_rebalance(requested_rebalance, requested_rebalance_fee_state)
         .map_err(|error| invalid(format!("REQUESTED_REBALANCE:{error}")))?;
+    state
+        .restore_pending_j_claims(pending_j_claims)
+        .map_err(|error| invalid(format!("PENDING_J_CLAIMS:{error}")))?;
+    if state.pending_j_claims_root() != header.pending_j_claims_root {
+        return Err(invalid("PENDING_J_CLAIMS_ROOT_MISMATCH"));
+    }
     let mut replica = AccountReplica::new(header.owner, state)
         .map_err(|error| invalid(format!("ACCOUNT_REPLICA:{error}")))?;
     replica.set_envelope(header.envelope);
-    replica
-        .restore_j_claim_nodes(j_claim_nodes)
-        .map_err(|error| invalid(format!("J_CLAIM_NODES:{error}")))?;
     if let Some(address) = header.clause_evaluator {
         replica.set_clause_evaluator(address);
     }

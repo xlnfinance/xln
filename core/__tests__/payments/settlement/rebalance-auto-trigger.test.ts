@@ -84,9 +84,8 @@ test('TS Account worker preserves the committed collateral-request event', async
   if (!tx) throw new Error('AUTO_REBALANCE_TX_MISSING');
   const worker = {
     jReplicas: new Map(),
-    jClaimNodes: new Map(),
   } as unknown as TsAccountWorkerState;
-  const context = createWorkerConsensusContext(worker, 1_000, 0, worker.jClaimNodes);
+  const context = createWorkerConsensusContext(worker, 1_000, 0);
 
   const result = await applyAccountTxToMutableReplica(
     account,
@@ -119,9 +118,8 @@ test('TS Account worker does not emit a committed receipt for collateral-request
   if (!tx) throw new Error('AUTO_REBALANCE_TX_MISSING');
   const worker = {
     jReplicas: new Map(),
-    jClaimNodes: new Map(),
   } as unknown as TsAccountWorkerState;
-  const context = createWorkerConsensusContext(worker, 1_000, 0, worker.jClaimNodes);
+  const context = createWorkerConsensusContext(worker, 1_000, 0);
 
   const first = await applyAccountTxToMutableReplica(account, tx, true, 1_000, 0, false, context);
   expect(first.ok).toBe(true);

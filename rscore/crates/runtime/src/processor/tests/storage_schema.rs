@@ -77,7 +77,7 @@ fn current_typescript_storage_schema_round_trip() {
     };
     assert_eq!(
         error.to_string(),
-        "RRS_RESTORE_ENTITY_GRAPH:MANIFEST_VERSION:expected=8:actual=Some(5)"
+        "RRS_RESTORE_ENTITY_GRAPH:MANIFEST_VERSION:expected=9:actual=Some(5)"
     );
 
     let state = replica.state.e_replicas.get_mut(&key).unwrap();

@@ -148,45 +148,14 @@ const validateSettlementTransition = (value: unknown, code: string): void => {
   validatePostProof(data['postProof'], `${code}_POST_PROOF`);
 };
 
-const validateJClaimProof = (value: unknown, code: string): void => {
-  const proof = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(proof, ['version', 'nodes'], [], `${code}_FIELDS`);
-  if (proof['version'] !== 1 || !Array.isArray(proof['nodes'])) throw new Error(code);
-  proof['nodes'].forEach((raw, index) => {
-    const nodeCode = `${code}_NODE_${index}`;
-    const node = requireBoundaryRecord(raw, nodeCode);
-    if (node['version'] !== 1) throw new Error(`${nodeCode}_VERSION`);
-    if (node['type'] === 'branch') {
-      validateAccountTxDataFields(node, {
-        required: {
-          version: 'integer', type: 'string', bit: 'integer', left: 'string', right: 'string',
-        },
-      }, nodeCode);
-      return;
-    }
-    if (node['type'] !== 'leaf') throw new Error(`${nodeCode}_TYPE`);
-    validateAccountTxDataFields(node, {
-      required: { version: 'integer', type: 'string', key: 'string', record: 'record' },
-    }, nodeCode);
-    validateAccountTxDataFields(node['record'], {
-      required: {
-        version: 'integer', accountKey: 'string', side: 'string', jHeight: 'integer',
-        jBlockHash: 'string', eventsHash: 'string',
-      },
-      literals: { side: ['left', 'right'] },
-    }, `${nodeCode}_RECORD`);
-  });
-};
-
 const validateJEventClaim = (value: unknown, code: string): void => {
   const data = validateAccountTxDataFields(value, {
     required: { jHeight: 'integer', jBlockHash: 'string', events: 'array' },
-    optional: { leftProof: 'record', rightProof: 'record' },
   }, code);
-  // A peer j_event_claim reaches the accumulator, which threw on each of
-  // these shapes inside the Account transition. Rust: account_input_json.rs.
+  // The claim handler throws on each of these shapes, so a peer's claim is
+  // refused here, before the Account transition. Rust: account_input_json.rs.
   if (requireBoundaryInteger(data['jHeight'], `${code}_JHEIGHT`) < 1) throw new Error(`${code}_JHEIGHT`);
-  if (!/^0x[0-9a-fA-F]{64}$/.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
+  if (!/^0x[0-9a-f]{64}$/.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
   const events = data['events'];
   if (!Array.isArray(events) || events.length === 0) throw new Error(`${code}_EVENTS`);
   const keys = new Set<string>();
@@ -197,8 +166,6 @@ const validateJEventClaim = (value: unknown, code: string): void => {
     if (keys.has(key)) throw new Error(`${code}_EVENT_DUPLICATE_${index}`);
     keys.add(key);
   }
-  if (data['leftProof'] !== undefined) validateJClaimProof(data['leftProof'], `${code}_LEFT_PROOF`);
-  if (data['rightProof'] !== undefined) validateJClaimProof(data['rightProof'], `${code}_RIGHT_PROOF`);
 };
 
 export const validateSpecialAccountTxData = (

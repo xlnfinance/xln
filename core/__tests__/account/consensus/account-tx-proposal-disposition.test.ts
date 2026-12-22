@@ -19,7 +19,6 @@ const consensusContext = (): AccountConsensusContext => ({
   runtimeTimestamp: 1_000,
   quietLogs: true,
   jReplicas: new Map(),
-  jClaimNodeStore: new Map(),
   verifyHanko: async () => ({ valid: true, entityId: null }),
   resolveSettlementBoardAuthority: async () => undefined,
 });
@@ -57,7 +56,6 @@ describe('Account tx proposal disposition', () => {
       proposalWindow: [tx],
       frameTimestamp: 2_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     });
     expect(validation.validTxs).toEqual([]);
     expect(validation.txsToRemove).toEqual([]);
@@ -78,7 +76,6 @@ describe('Account tx proposal disposition', () => {
       proposalWindow: [tx],
       frameTimestamp: 1_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     });
     expect(validation.validTxs).toEqual([]);
     expect(validation.txsToRemove).toEqual([tx]);
@@ -97,7 +94,6 @@ describe('Account tx proposal disposition', () => {
       }],
       frameTimestamp: 1_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     })).rejects.toThrow('SWAP_RESOLVE_PROPOSAL_FAILED');
   });
 
@@ -111,7 +107,6 @@ describe('Account tx proposal disposition', () => {
       proposalWindow: [opening, paid],
       frameTimestamp: 1_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     });
     expect(validation.optimisticBatch).toBe(true);
     expect(validation.validTxs).toEqual([opening, paid]);
@@ -133,10 +128,8 @@ describe('Account tx proposal disposition', () => {
       proposalWindow: [opening, invalid, paid],
       frameTimestamp: 1_000,
       frameJHeight: 0,
-      jClaimNodeStore: new Map(),
     });
     expect(validation.validTxs).toEqual([opening, paid]);
-    expect(validation.validMempoolTxs).toEqual([opening, paid]);
     expect(validation.txsToRemove).toEqual([invalid]);
     expect(validation.droppedTransactions).toMatchObject([
       { index: 1, code: ACCOUNT_TX_REJECTION_CODES.deltaTokenInvalid, disposition: 'removed' },

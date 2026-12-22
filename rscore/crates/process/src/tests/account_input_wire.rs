@@ -160,7 +160,7 @@ fn inbound_genesis_policy_is_typed_exact_and_not_peer_derived() {
 fn certified_board_authority_is_typed_local_context() {
     // The TS client serializes the same bindings in certified-board-rotation-parity.test.ts.
     let bytes = hex::decode(
-        include_str!("../../../../fixtures/certified-board-rotation/authorities-v41.hex").trim(),
+        include_str!("../../../../fixtures/certified-board-rotation/authorities-v42.hex").trim(),
     )
     .expect("TypeScript process fixture");
     let wire = xln_rscore_abi::decode_value(&bytes).expect("canonical MessagePack");

@@ -31,7 +31,7 @@ test('the process ABI binds both retired boards for the peer and the local signe
     [Buffer.alloc(32, 0xb3), Buffer.alloc(32, 0xb2), 1_700_604_800, Buffer.alloc(32, 0xb1), 1_700_604_700, 2],
   ];
   const wire = packWireValue([RSCORE_PROCESS_ABI_VERSION, RSCORE_PROTOCOL_FINGERPRINT, authorities]);
-  const fixture = join(import.meta.dir, '../../../../rscore/fixtures/certified-board-rotation/authorities-v41.hex');
+  const fixture = join(import.meta.dir, '../../../../rscore/fixtures/certified-board-rotation/authorities-v42.hex');
   expect(wire.toString('hex')).toBe(readFileSync(fixture, 'utf8').trim());
 });
 

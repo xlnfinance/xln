@@ -13,7 +13,6 @@ import {
   deriveSignerKeySync,
   signAccountFrame,
 } from '../../../account/crypto';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { LIMITS } from '../../../config/constants';
 import { EMPTY_ACCOUNT_STATE_ROOT } from '../../../account/commitment/state-root';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
@@ -126,8 +125,7 @@ const restoredAccount: AccountReplica = {
     jNonce: 0,
     requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
     requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-    leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-    rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+    pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
     lastFinalizedJHeight: 0,
   },
   status: 'active',

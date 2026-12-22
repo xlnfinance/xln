@@ -11,7 +11,6 @@ import type {
 } from '../../../types/account';
 import type { AccountDraftReplica } from '../../state/account-state-draft';
 import type { StateHash } from '../../../protocol/hashes';
-import type { AccountJClaimSession } from '../../j-claims/j-claim-session';
 import {
   accountTransitionView,
   beginAccountTransition,
@@ -37,7 +36,6 @@ type CommitAccountFrameTransitionOptions = Readonly<{
   account: AccountReplica;
   frame: AccountFrame;
   proposerIsLeft: boolean;
-  jClaimSession: AccountJClaimSession;
   role: 'proposer/commit' | 'receiver/collision-commit';
   counterpartyCertifiedBoardHash?: string;
   htlcEnforcementClock?: HtlcEnforcementClock;
@@ -131,7 +129,6 @@ export const commitAccountFrameTransition = async (
             jHeight,
             false,
             options.context,
-            options.jClaimSession,
             options.counterpartyCertifiedBoardHash,
             options.htlcEnforcementClock,
           );

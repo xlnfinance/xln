@@ -1,7 +1,6 @@
 import { catalogAnchoredConfig, catalogTokenRegistry } from '../../helpers/j-replica';
 import { describe, expect, test } from 'bun:test';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
 import { createBook, applyCommand, getBookOrder } from '../../../books/swap/core';
 import { commitBookOverlay } from '../../../books/swap/book-overlay';
@@ -18,6 +17,7 @@ import { processOrderbookCancels, processOrderbookSwaps } from '../../../entity/
 
 import { markWorkingOrderbookOffer, type NormalizedOrderbookOffer } from '../../../books/swap/swap-execution';
 
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 
 import { createDefaultDelta } from '../../../account/state/delta';
@@ -115,8 +115,7 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
       swapOffers: new Map(offers.map(offer => [offer.offerId, offer])),
       requestedRebalance: new Map(),
       requestedRebalanceFeeState: new Map(),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       jNonce: 0,

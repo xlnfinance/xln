@@ -24,7 +24,6 @@ import {
   type RscoreAccountStateTrees,
 } from './checkpoint-restore-state';
 import { rscoreCheckpointTuple } from './checkpoint-wire';
-import { decodeRscoreExactJClaimNodes, type RscoreJClaimNodeEntry } from './j-claim-checkpoint';
 
 const RSCORE_ROOT_ONLY_CARRIED_SECTIONS = Object.freeze([] as const);
 
@@ -36,7 +35,6 @@ export type RscoreDecodedAccountRestore = Readonly<{
   entityAccountLeaf: string;
   stateSeed: RscoreAccountStateSeed;
   consensus: RscoreConsensusSeed;
-  jClaimNodes: readonly RscoreJClaimNodeEntry[];
   /** Bodies are not present in the exact checkpoint; only these roots are. */
   rootOnlyCarriedSections: typeof RSCORE_ROOT_ONLY_CARRIED_SECTIONS;
 }>;
@@ -117,8 +115,7 @@ const computeRestoredAccountStateRoot = (seed: RscoreAccountStateSeed): string =
       'jurisdiction',
       {
         lastFinalizedJHeight: seed.lastFinalizedJHeight,
-        leftPendingJClaims: seed.carried.leftPendingJClaims,
-        rightPendingJClaims: seed.carried.rightPendingJClaims,
+        pendingJClaimsRoot: seed.pendingJClaims.rootHash(),
       },
     ],
     [
@@ -237,10 +234,9 @@ export const decodeRscoreAccountRestoreRow = (value: unknown): RscoreDecodedAcco
     checkpointHex(row[0], 32, 'ACCOUNT_ID'),
     checkpointHex(row[1], 32, 'ACCOUNT_LEAF'),
     row[2],
-    decodeRscoreAccountStateTrees([...row.slice(3, 11), row[13]]),
+    decodeRscoreAccountStateTrees([...row.slice(3, 12), row[13]]),
     decodeRscoreConsensusSeed(row[12]),
     true,
-    decodeRscoreExactJClaimNodes(row[11], 'RESTORE_J_CLAIM_NODES'),
   );
 };
 
@@ -259,7 +255,6 @@ export const buildRscoreAccountRestore = (
   trees: RscoreAccountStateTrees,
   consensus: RscoreConsensusSeed,
   verify: boolean,
-  jClaimNodes: readonly RscoreJClaimNodeEntry[] = [],
 ): RscoreDecodedAccountRestore => {
   const stateSeed = decodeRscoreAccountStateSeed(accountId, headerValue, trees);
   if (stateSeed.domain.chainId === 0) checkpointRestoreFail('CHAIN_ID_ZERO');
@@ -271,6 +266,9 @@ export const buildRscoreAccountRestore = (
   }
   if (stateSeed.requestedRebalanceFeeState.rootHash() !== stateSeed.carried.requestedRebalanceFeeStateRoot) {
     checkpointRestoreFail('REQUESTED_REBALANCE_FEE_BODY_ROOT_MISMATCH');
+  }
+  if (stateSeed.pendingJClaims.rootHash() !== stateSeed.carried.pendingJClaimsRoot) {
+    checkpointRestoreFail('PENDING_J_CLAIMS_ROOT_MISMATCH');
   }
   if (stateSeed.subcontracts.rootHash() !== stateSeed.carried.subcontractsRoot)
     checkpointRestoreFail('SUBCONTRACTS_ROOT_MISMATCH');
@@ -294,7 +292,6 @@ export const buildRscoreAccountRestore = (
     entityAccountLeaf: storedEntityAccountLeaf,
     stateSeed,
     consensus,
-    jClaimNodes,
     rootOnlyCarriedSections: RSCORE_ROOT_ONLY_CARRIED_SECTIONS,
   };
 };

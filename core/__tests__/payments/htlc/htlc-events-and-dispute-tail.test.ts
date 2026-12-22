@@ -6,7 +6,6 @@ import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../../entit
 import { processDueHooks } from '../../../entity/scheduler/due-hooks';
 import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
 
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { installCommittedAccountFrameHead } from '../../../account/consensus/frame/committed-envelope';
 import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../protocol/htlc/events';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
@@ -76,8 +75,7 @@ const makeReplica = (entityId: string, counterpartyId: string): EntityReplica =>
       swapOffers: PersistentAccountStateMap.empty('swapOffers'),
       requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
       requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-      leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
-      rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
       lastFinalizedJHeight: 0,
       watchSeed: `0x${'f1'.repeat(32)}`,
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },

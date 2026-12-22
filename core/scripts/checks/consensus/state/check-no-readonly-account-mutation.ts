@@ -33,6 +33,7 @@ const accountCollectionFields = new Set([
   'requestedRebalance',
   'requestedRebalanceFeeState',
   'rebalanceFeePolicies',
+  'pendingJClaims',
   'pendingWithdrawals',
   'policy',
   'submittedAtByToken',

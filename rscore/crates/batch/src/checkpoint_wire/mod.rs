@@ -14,14 +14,13 @@ mod state_value;
 
 use thiserror::Error;
 
-pub use account_tx::{encode_account_tx, encode_bigint, encode_delta, encode_j_claim_node};
+pub use account_tx::{encode_account_tx, encode_bigint, encode_delta};
 pub use canonical::{encode_account_envelope, encode_canonical_value};
 pub use j_event::{JEventWireError, decode_jurisdiction_event, encode_jurisdiction_event};
 pub use nodes::{
     AccountCheckpointNamespace, EncodedAccountCheckpointNodeAddress,
     EncodedAccountCheckpointNodeMutation, EncodedAccountCheckpointNodes,
-    EncodedAccountCheckpointTreeChanges, EncodedAccountJClaimChanges, EncodedAccountJClaimNodePut,
-    encode_account_checkpoint_nodes,
+    EncodedAccountCheckpointTreeChanges, encode_account_checkpoint_nodes,
 };
 pub use rows::encode_account_checkpoint_rows;
 

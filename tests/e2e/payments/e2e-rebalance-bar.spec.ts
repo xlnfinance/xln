@@ -1048,9 +1048,8 @@ async function readRebalanceState(page: Page, hubId: string) {
         },
         localIsLeft,
         hubIsLeft,
-        leftPendingJClaims: String(accountState.leftPendingJClaims?.count || 0n),
+        pendingJClaims: Number(accountState.pendingJClaims?.size || 0),
         requested: requested.toString(),
-        rightPendingJClaims: String(accountState.rightPendingJClaims?.count || 0n),
         lastFinalizedJHeight: Number(accountState.lastFinalizedJHeight || 0),
         currentHeight: Number(acc.currentHeight || 0),
         hasPolicy: !!policy,
@@ -1092,9 +1091,8 @@ async function readRebalanceState(page: Page, hubId: string) {
     hubOutCollateral: hubOutCollateral.toString(),
     hubOutTotalHold: hubOutTotalHold.toString(),
     hubFreeOutCollateral: hubFreeOutCollateral.toString(),
-    leftPendingJClaims: String(raw.leftPendingJClaims || '0'),
+    pendingJClaims: Number(raw.pendingJClaims || 0),
     lastFinalizedJHeight: Number(raw.lastFinalizedJHeight || 0),
-    rightPendingJClaims: String(raw.rightPendingJClaims || '0'),
     currentHeight: Number(raw.currentHeight || 0),
     hasPolicy: Boolean(raw.hasPolicy),
   };
@@ -2278,8 +2276,7 @@ test.describe('Rebalance E2E', () => {
       state =>
         state.lastFinalizedJHeight > second.snapshot.lastFinalizedJHeight &&
         BigInt(state.hubFreeOutCollateral) === 0n &&
-        BigInt(state.leftPendingJClaims) === 0n &&
-        BigInt(state.rightPendingJClaims) === 0n,
+        state.pendingJClaims === 0,
     );
     const c2rSettlement = await waitForPersistedFrameEventMatch(page, {
       cursor: c2rCursor,

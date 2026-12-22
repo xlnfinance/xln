@@ -24,7 +24,6 @@ import {
   resolveObserverCertifiedBoardRecord,
 } from '../../../../jurisdiction/machine/board-registry';
 import { verifyHankoForHash } from '../../../../hanko/signing';
-import type { AccountJClaimNodeChanges } from '../../../../types/finance/account-j-claims';
 import type { ApplyEntityTxOptions } from '../../apply';
 import { safeStringify } from '../../../../protocol/serialization';
 import { countOp } from '../../../../support/performance/op-counters';
@@ -72,7 +71,6 @@ export type AccountInputPhaseContext = {
 type AccountConsensusOutcome = {
   forceAccountFlush?: boolean;
   forcedAccountInput?: AccountInput;
-  accountJClaimNodeChanges?: AccountJClaimNodeChanges;
   terminalResult?: AccountHandlerResult;
 };
 
@@ -98,7 +96,7 @@ const finishCommittedAccountInput = async (
   result: Omit<Extract<Awaited<ReturnType<typeof applyAccountInput>>, { ok: true }>, 'ok'>
     | Pick<
         Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'rejected' }>,
-        'committedFrames' | 'candidateEffects' | 'accountJClaimNodeChanges' | 'timedOutHashlocks' | 'events'
+        'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | 'events'
       >,
 ): Promise<AccountConsensusOutcome> => {
   const { env, state, input, account, counterpartyId, createdAccount, effects, options } = context;
@@ -118,7 +116,6 @@ const finishCommittedAccountInput = async (
   return {
     ...(flushWork === undefined ? {} : { forceAccountFlush: flushWork.force }),
     ...(flushWork?.response === undefined ? {} : { forcedAccountInput: flushWork.response }),
-    ...(result.accountJClaimNodeChanges ? { accountJClaimNodeChanges: result.accountJClaimNodeChanges } : {}),
   };
 };
 
@@ -147,7 +144,6 @@ const finishDisputedAccountInput = async (
       unsafe.newState,
       { ...effects, outputs: unsafe.outputs },
       undefined,
-      result.accountJClaimNodeChanges,
       undefined,
     ),
   };

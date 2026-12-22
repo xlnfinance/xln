@@ -15,7 +15,6 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { signEntityHashes } from '../../../hanko/signing';
 import { preflightIncomingAccountFrame } from '../../../account/consensus/incoming/preflight';
 import { commitAccountFrameTransition } from '../../../account/consensus/frame/commit-transition';
-import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
 import { applyAccountInput } from '../../../account/consensus';
 import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../../../account/consensus/constants';
 import { getAccountFrameStructuralError } from '../../../account/consensus/frame/hash';
@@ -153,7 +152,7 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
   const certify = async (frame: AccountReplica['currentFrame']) => {
     await commitAccountFrameTransition({
       context: signedContext, account, frame, proposerIsLeft: true,
-      jClaimSession: createAccountJClaimSession(new Map()), role: 'receiver/collision-commit',
+      role: 'receiver/collision-commit',
     });
     account.currentFrame = frame;
     account.currentHeight = frame.height;

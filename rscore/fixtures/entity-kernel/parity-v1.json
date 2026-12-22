@@ -61,11 +61,11 @@
   "paybookForward": {
     "canonicalEntity": {
       "accountCount": 2,
-      "accountsRoot": "0x85927db1dd129ec443346886eb070a7337649fd73b475d2a0ce41c04ad550e5b",
-      "root": "0x59aab2d97a4d252d21ec8d9edc27d45b6576704f0ed8e876f3fe480fa7152399",
+      "accountsRoot": "0x3400c06be65646d28e94cd5cae54740d11aec5233c5b308e0f5bd50d8270ab52",
+      "root": "0x01e5b40640733dff0925bc09c2c6dedb11d92b0188af759fbf771c018faec109",
       "sections": [
         {
-          "digest": "0xb21cb53d2bbeadfd742d51bba9af866940fe4400721071bc4629ad7e281493f5",
+          "digest": "0xd4e23aecc818b6a2c9cd28282570671d8875f0c0ea88b68a882181d4760af02d",
           "field": "accounts"
         },
         {
@@ -140,11 +140,11 @@
     "bookCommitmentHash": "0x6f30610314bcc9c27be280ba7297635a358143bd592c73c1d3e17053fa90ac85",
     "canonicalEntity": {
       "accountCount": 2,
-      "accountsRoot": "0xffb3118f3c10f3f8aa20f1cb5061dc8907abfedf88724e55e98939e392d85c50",
-      "root": "0xc3611c9c58e447f732e68fb84830f4612a91a499885edb65fab148c8bc67d2df",
+      "accountsRoot": "0x5b22ef955f6588ef75aec40bd617d81f3eb8165ddf35363b5db2ade259d81d39",
+      "root": "0x9ec78727f4e49cc8e3787631e8294a5191fd6726733493548892591ee9671473",
       "sections": [
         {
-          "digest": "0x57119c5c60591f043283d4b713cd80598405fa0d85435fceeda73409ebf4eb87",
+          "digest": "0x3f798d4942b4b3c244eb54ee542992a2bebba044c1b338ac23a0da2940568313",
           "field": "accounts"
         },
         {
