@@ -213,9 +213,6 @@ const restoreFixture = (
         offer.timeInForce,
         0,
         offer.createdHeight,
-        offer.crossJurisdiction === undefined
-          ? null
-          : canonicalWire(offer.crossJurisdiction),
       ],
     ],
     [[1, [[1, '2', '50', '3', 88, 2, 88, null], null]]],

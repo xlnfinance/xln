@@ -99,7 +99,7 @@ pub use state::{
 pub use swap::{
     MAX_ACCOUNT_CROSS_J_SWAP_OFFERS, SwapMarketPolicy, SwapNetAuthorization, SwapOffer,
     SwapOfferSnapshot, SwapToken, assert_fill_authorization, canonical_pair_orientation,
-    cross_j_offer_has_place, cross_j_offer_terms_error, fill_policy_fee,
+    fill_policy_fee,
 };
 pub use tx::apply_result::AccountOutput;
 pub use tx::handlers::htlc::{
@@ -118,7 +118,8 @@ pub fn verify_hash_ladder_binary(
     tx::handlers::cross_j::verify_ladder(full_hash, partial_root, binary)
 }
 pub use tx::handlers::cross_j::{
-    PullLockPreflight, cross_j_free_places, pull_lock_preflight, validate_new_pull_slot,
+    PullLockPreflight, cross_j_free_places, live_source_order, pull_lock_preflight,
+    validate_new_pull_slot,
 };
 /// Ratio carried by a hash-ladder wire without re-hashing it (TS
 /// `decodeHashLadderBinary`): the Account layer already verified the reveal.

@@ -104,15 +104,13 @@ export function buildCurrentDisputeArgumentPlan(account: AccountReplica): Disput
   // compact positional arrays because pushing offerId/pullId strings into the
   // jurisdiction would burn gas and freeze runtime bookkeeping into the ABI.
   //
-  // Cross-j offers are intentionally excluded here: their safety is represented
-  // by pull hash-ladders, not same-j swap fill ratios.
+  // Cross-j orders have no swap row: their safety is represented by pull hash-ladders.
   const paymentHashlocks = sortTransformerEntries((account.state.locks ?? new Map()).entries()).map(([, lock]) =>
     String(lock.hashlock),
   );
   const leftSwapOfferIds: string[] = [];
   const rightSwapOfferIds: string[] = [];
   for (const [offerId, offer] of sortTransformerEntries((account.state.swapOffers ?? new Map()).entries())) {
-    if (offer.crossJurisdiction) continue;
     if (offer.makerIsLeft) rightSwapOfferIds.push(offerId);
     else leftSwapOfferIds.push(offerId);
   }

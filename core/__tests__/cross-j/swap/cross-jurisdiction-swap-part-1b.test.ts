@@ -67,7 +67,6 @@ import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 import { createBook, recordAcceptedUsdAskPrice } from '../../../books/swap/core';
 import {
   createOrderbookExtState,
-  getStaticSwapTokenDimensions,
   ORDERBOOK_PRICE_SCALE,
 } from '../../../books/swap/types';
 
@@ -460,7 +459,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(preparedRoute.targetPull.revealedUntilTimestamp).toBeUndefined();
     const sourceRegistration = await applyEntityTx(hubEnv, prepared.newState, sourceHubOutput!.entityTxs![0]!);
     const targetRegistration = await applyEntityTx(hubEnv, targetHubState, targetHubOutput!.entityTxs![0]!);
-    expect(sourceRegistration.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
+    expect(sourceRegistration.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_lock']);
     expect(targetRegistration.accountTxs?.map(op => op.tx.type)).toEqual(['cross_pull_lock']);
     expect(sourceRegistration.outputs).toEqual([]);
     expect(targetRegistration.outputs).toEqual([]);
@@ -597,14 +596,9 @@ describe('cross-jurisdiction hashledger swap', () => {
     const sourceRegistration = await applyEntityTx(env, preparedResult.newState, sourceHubOutput!.entityTxs![0]!);
     const sourcePullTx = sourceRegistration.accountTxs?.find(op => op.tx.type === 'cross_pull_lock')?.tx as
       Extract<AccountTx, { type: 'cross_pull_lock' }> | undefined;
-    const swapOfferTx = sourceRegistration.accountTxs?.find(op => op.tx.type === 'swap_offer')?.tx as
-      Extract<AccountTx, { type: 'swap_offer' }> | undefined;
     expect(sourcePullTx?.data.crossJurisdictionRoute?.routeHash).toBe(preparedRoute.routeHash);
-    expect(swapOfferTx?.data.crossJurisdiction?.routeHash).toBe(preparedRoute.routeHash);
-    expect(swapOfferTx?.data.crossJurisdiction?.source.jurisdiction).toBe(jref(sourceUserAliasJurisdiction));
-    expect(swapOfferTx?.data.crossJurisdiction?.sourcePull?.fullHash).toBe(preparedRoute.sourcePull.fullHash);
-    expect(swapOfferTx?.data.maxFee).toBe(0n);
-    expect(swapOfferTx?.data.minNetReceive).toBe(BigInt(preparedRoute.target.amount));
+    expect(sourcePullTx?.data.crossJurisdictionRoute?.source.jurisdiction).toBe(jref(sourceUserAliasJurisdiction));
+    expect(sourcePullTx?.data.crossJurisdictionRoute?.sourcePull?.fullHash).toBe(preparedRoute.sourcePull.fullHash);
 
     const clearingHubState = sourceRegistration.newState;
     const clearingRoute = {
@@ -709,40 +703,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       route.orderId,
       { ...route, status: 'intent', sourcePull: undefined, targetPull: undefined, __debugOnly: secret('bb') } as any,
     ]]);
-    const account = getEntityAccountForWrite(state.accounts, sourceUser);
-    if (!account) throw new Error('TEST_SOURCE_ACCOUNT_MISSING');
-    account.state.swapOffers = requirePersistentAccountStateMap(
-      account.state.swapOffers,
-      'swapOffers',
-    ).updated(route.orderId, {
-      offerId: route.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: 1_000n,
-      wantTokenId: 1,
-      wantAmount: 900n,
-      maxFee: 0n,
-      minNetReceive: 900n,
-      priceTicks: 900n,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...route, __debugOnly: secret('b7') } as any,
-    });
-    account.mempool.push({
-      type: 'swap_offer',
-      data: {
-        offerId: `${route.orderId}-mempool`,
-        ...getStaticSwapTokenDimensions(1, 1),
-        giveTokenId: 1,
-        giveAmount: 1_000n,
-        wantTokenId: 1,
-        wantAmount: 900n,
-        maxFee: 0n,
-        minNetReceive: 900n,
-        crossJurisdiction: { ...route, __debugOnly: secret('b8') } as any,
-      },
-    });
     const projectedRoute = projectEntityCoreDoc(state).crossJurisdictionSwaps?.get(route.orderId) as any;
     const projectedAuthorization = projectEntityCoreDoc(state).crossJurisdictionAuthorizations?.get(route.orderId) as any;
     expect('__debugOnly' in cloneCrossJurisdictionRoute({ ...route, __debugOnly: secret('ba') } as any)).toBe(false);

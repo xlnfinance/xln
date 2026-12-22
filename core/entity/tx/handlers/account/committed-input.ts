@@ -27,6 +27,7 @@ import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
 import { failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
+import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
 import { processCommittedSettlementTransitionFollowup } from '../payments/settle';
 import { applyCommittedAccountFrameFollowups } from './committed-frame-followups';
@@ -96,34 +97,6 @@ type CommittedAccountInputContext = {
   effects: CommittedAccountEffects;
   options?: ApplyEntityTxOptions;
   checkpointProfile(label: string): void;
-};
-
-const buildCommittedSwapOfferEvent = (
-  account: AccountReplica,
-  counterpartyId: string,
-  offerId: string,
-): SwapOfferEvent | null => {
-  const offer = account.state.swapOffers?.get(offerId);
-  if (!offer) return null;
-  return {
-    offerId,
-    accountId: counterpartyId,
-    makerIsLeft: offer.makerIsLeft,
-    fromEntity: account.state.leftEntity,
-    toEntity: account.state.rightEntity,
-    createdHeight: offer.createdHeight,
-    giveTokenId: offer.giveTokenId,
-    giveTokenDecimals: offer.giveTokenDecimals,
-    giveAmount: offer.giveAmount,
-    wantTokenId: offer.wantTokenId,
-    wantTokenDecimals: offer.wantTokenDecimals,
-    wantAmount: offer.wantAmount,
-    maxFee: offer.maxFee,
-    minNetReceive: offer.minNetReceive,
-    priceTicks: offer.priceTicks,
-    ...(offer.timeInForce !== undefined ? { timeInForce: offer.timeInForce } : {}),
-    ...(offer.crossJurisdiction ? { crossJurisdiction: offer.crossJurisdiction } : {}),
-  };
 };
 
 const buildSameJurisdictionSwapOfferEvent = (
@@ -247,7 +220,7 @@ const consumeSameJurisdictionSwapOutput = (
   sameJurisdictionCancel: boolean | undefined,
 ): boolean => {
   let output: SameJurisdictionSwapOutput;
-  if (accountTx.type === 'swap_offer' && !accountTx.data.crossJurisdiction) {
+  if (accountTx.type === 'swap_offer') {
     output = takeSameJurisdictionSwapOutput(cursor, accountTx.data.offerId, ['swapOfferUpsert']);
   } else if (accountTx.type === 'swap_resolve') {
     output = takeSameJurisdictionSwapOutput(
@@ -272,9 +245,9 @@ const finalSwapCancelScope = (
   account: AccountReplica,
   offerId: string,
 ): boolean => {
-  const offer = account.state.swapOffers.get(offerId);
-  if (!offer) throw new Error(`ACCOUNT_SWAP_CANCEL_SCOPE_UNRESOLVED:${offerId}`);
-  return !offer.crossJurisdiction;
+  if (account.state.swapOffers.has(offerId)) return true;
+  if (!findLiveSourcePull(account.state, offerId)) throw new Error(`ACCOUNT_SWAP_CANCEL_SCOPE_UNRESOLVED:${offerId}`);
+  return false;
 };
 
 export const classifyCommittedSwapCancels = (
@@ -298,29 +271,11 @@ export const classifyCommittedSwapCancels = (
     } else if (tx.type === 'swap_resolve') {
       futureScopeByOffer.set(tx.data.offerId, true);
     } else if (tx.type === 'cross_pull_close') {
-      // A same-frame close retires the cross-j offer after its cancel request.
+      // A same-frame close retires the cross-j order after its cancel request.
       futureScopeByOffer.set(tx.data.proof.orderId, false);
-    } else if (tx.type === 'swap_offer') {
-      futureScopeByOffer.set(tx.data.offerId, !tx.data.crossJurisdiction);
     }
   }
   return sameJurisdictionByIndex;
-};
-
-const applyCommittedCrossJurisdictionSwapFollowup = (
-  context: CommittedAccountInputContext,
-  accountTx: AccountTx,
-): void => {
-  const { account, counterpartyId, effects } = context;
-  if (accountTx.type === 'swap_offer') {
-    if (!accountTx.data.crossJurisdiction) {
-      throw new Error(`ACCOUNT_SAME_J_SWAP_OUTPUT_BYPASSED:${accountTx.data.offerId}`);
-    }
-    const event = buildCommittedSwapOfferEvent(account, counterpartyId, accountTx.data.offerId);
-    if (event) effects.swapOffersCreated.push(event);
-  } else if (accountTx.type === 'swap_cancel_request') {
-    effects.swapCancelRequests.push({ offerId: accountTx.data.offerId, accountId: counterpartyId });
-  }
 };
 
 const applyCommittedFrameTransactions = async (
@@ -400,8 +355,8 @@ const applyCommittedFrameTransactions = async (
         accountTx,
         swapCursor,
         sameJurisdictionCancels[committedAccountTxIndex],
-      )) {
-        applyCommittedCrossJurisdictionSwapFollowup(context, accountTx);
+      ) && accountTx.type === 'swap_cancel_request') {
+        effects.swapCancelRequests.push({ offerId: accountTx.data.offerId, accountId: counterpartyId });
       }
       committedAccountTxIndex += 1;
     }

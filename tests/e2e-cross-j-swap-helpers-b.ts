@@ -266,7 +266,7 @@ export async function placeCrossOrder(
             routes: state.routes,
             offers: state.offers,
             newRoutes: newRoutes.map(route => ({ orderId: route.orderId, status: route.status })),
-            newOffers: newOffers.map(offer => ({ offerId: offer.offerId, status: offer.status })),
+            newOffers: newOffers.map(offer => offer.offerId),
             recentMessages: state.messages.slice(-8),
           };
           createdOrderId = newRoutes[0]?.orderId || newOffers[0]?.offerId || '';
@@ -396,9 +396,7 @@ export async function readCrossState(
   }>;
   offerSummaries: Array<{
     offerId: string;
-    status: string;
     amount: string;
-    cross: boolean;
   }>;
   pullIds: string[];
   pendingNetworkOutputs: Array<{
@@ -459,10 +457,10 @@ export async function readCrossState(
           }
         }
       }
-      let offers = 0;
-      for (const offer of account?.state?.swapOffers?.values?.() || []) {
-        if (offer?.crossJurisdiction) offers += 1;
-      }
+      // The source Account holds an open order as its live source Pull and nothing else.
+      const offerSummaries = Array.from(account?.state?.pulls?.values?.() || [])
+        .filter((pull: any) => pull?.crossJurisdiction?.leg === 'source')
+        .map((pull: any) => ({ offerId: String(pull.crossJurisdiction.orderId), amount: String(pull.amount) }));
       let settledRoutes = 0;
       let claimedRoutes = 0;
       const routeSummaries = [];
@@ -496,7 +494,7 @@ export async function readCrossState(
       }
       const ownerIsLeft = entityNeedle === String(account?.state?.leftEntity || '').toLowerCase();
       return {
-        offers,
+        offers: offerSummaries.length,
         routes: Number(state?.crossJurisdictionSwaps?.size || 0),
         pulls: Number(account?.state?.pulls?.size || 0),
         currentHeight: Number(account?.currentHeight || 0),
@@ -510,14 +508,7 @@ export async function readCrossState(
         accountKeys: Array.from(state?.accounts?.keys?.() || []).map((key: unknown) => String(key)),
         messages: Array.from(state?.messages || []).map((message: unknown) => String(message)),
         routeSummaries,
-        offerSummaries: Array.from(account?.state?.swapOffers?.entries?.() || []).map(
-          ([offerId, offer]: [string, any]) => ({
-            offerId: String(offerId),
-            status: String(offer?.crossJurisdiction?.status || ''),
-            amount: String(offer?.amount ?? '0'),
-            cross: Boolean(offer?.crossJurisdiction),
-          }),
-        ),
+        offerSummaries,
         pullIds: Array.from(account?.state?.pulls?.keys?.() || []).map((pullId: unknown) => String(pullId)),
         pendingNetworkOutputs: Array.from(env?.pendingNetworkOutputs || []).map((input: any) => ({
           entityId: String(input?.entityId || ''),
@@ -801,13 +792,6 @@ export async function waitForCrossPullFlow(
             currentHeight: Number(account?.currentHeight || 0),
             mempool: Array.from(account?.mempool || []).map((tx: any) => String(tx?.type || '')),
             pendingFrame: Array.from(account?.pendingFrame?.accountTxs || []).map((tx: any) => String(tx?.type || '')),
-            offers: Array.from(account?.state?.swapOffers?.entries?.() || []).map(
-              ([offerId, offer]: [string, any]) => ({
-                offerId: String(offerId || ''),
-                cross: Boolean(offer?.crossJurisdiction),
-                status: String(offer?.crossJurisdiction?.status || ''),
-              }),
-            ),
             pulls: Array.from(account?.state?.pulls?.keys?.() || []).map(String),
           })),
           routes: Array.from(state?.crossJurisdictionSwaps?.entries?.() || []).map(
@@ -1020,13 +1004,6 @@ export async function waitForCrossOffersCleared(
               mempool: Array.from(account?.mempool || []).map((tx: any) => String(tx?.type || '')),
               pendingFrame: Array.from(account?.pendingFrame?.accountTxs || []).map((tx: any) =>
                 String(tx?.type || ''),
-              ),
-              offers: Array.from(account?.state?.swapOffers?.entries?.() || []).map(
-                ([offerId, offer]: [string, any]) => ({
-                  offerId,
-                  cross: Boolean(offer?.crossJurisdiction),
-                  status: String(offer?.crossJurisdiction?.status || ''),
-                }),
               ),
               pulls: Array.from(account?.state?.pulls?.keys?.() || []),
             })),

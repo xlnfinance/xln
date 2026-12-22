@@ -4,7 +4,7 @@ use xln_rscore_engine::{
     RebalanceFeePolicySnapshot, RebalanceRefundReason, RebalanceRequestFeeState, Side, SwapOffer,
 };
 
-use super::{encode_bigint, encode_canonical_value, integer, tuple};
+use super::{encode_bigint, integer, tuple};
 
 pub(super) fn encode_pending_j_claim(value: &PendingJClaim) -> AbiValue {
     tuple(vec![
@@ -49,9 +49,6 @@ pub(super) fn encode_swap_offer(value: &SwapOffer) -> AbiValue {
         value.time_in_force().map_or(AbiValue::Nil, integer),
         integer(if value.maker_is_left() { 0 } else { 1 }),
         integer(value.created_height()),
-        value
-            .cross_jurisdiction()
-            .map_or(AbiValue::Nil, encode_canonical_value),
     ])
 }
 

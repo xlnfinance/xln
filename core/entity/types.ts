@@ -427,7 +427,6 @@ export interface SwapBookEntry {
   wantAmount: bigint;       // remaining want
   createdHeight: number;
   priceTicks: bigint;
-  crossJurisdiction?: CrossJurisdictionSwapRoute;
 }
 
 

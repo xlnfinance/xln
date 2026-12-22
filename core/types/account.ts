@@ -72,7 +72,6 @@ export interface SwapOffer {
   timeInForce?: 0 | 1 | 2;      // 0 = GTC, 1 = IOC, 2 = FOK
   makerIsLeft: boolean;         // Who created this offer (canonical direction)
   createdHeight: number;        // AccountFrame height when created
-  crossJurisdiction?: CrossJurisdictionSwapRoute;
 }
 
 /** End-to-end payment notes stored locally by the canonical HTLC hashlock. */
@@ -497,7 +496,6 @@ export type AccountSwapOfferSnapshot = Readonly<{
   timeInForce?: 0 | 1 | 2;
   makerIsLeft: boolean;
   createdHeight: number;
-  crossJurisdiction?: CrossJurisdictionSwapRoute;
   /** Internal proof that this row came from the authoritative child engine. */
   accountOutputVerified?: true;
 }>;
@@ -883,7 +881,6 @@ export type AccountTx =
         // Account transition then derives the canonical tick before committing.
         priceTicks?: bigint;
         timeInForce?: 0 | 1 | 2;  // 0 = GTC, 1 = IOC, 2 = FOK
-        crossJurisdiction?: CrossJurisdictionSwapRoute;
       };
     }
   | {

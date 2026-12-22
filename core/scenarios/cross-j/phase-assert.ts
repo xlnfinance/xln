@@ -130,7 +130,7 @@ export const defaultCrossJCreditPairs = (
 
 /**
  * PHASE 3b — after materialize: Entity route resting + Account offer/pulls +
- * cross-j book row on the book owner. Same-j surface = committed swapOffers.
+ * cross-j book row on the book owner. The source Account holds the order as its live Pull.
  */
 export const assertCrossJOrderbooksReady = (
   env: RuntimeReplica,
@@ -167,13 +167,6 @@ export const assertCrossJOrderbooksReady = (
   assert(Boolean(sourceAccount), `phase=ORDERBOOK source account missing`, env);
   assert(Boolean(targetAccount), `phase=ORDERBOOK target account missing`, env);
 
-  // Same-j bilateral surface: committed swap offer on source hub↔MM.
-  const offer = sourceAccount!.state.swapOffers?.get(orderId);
-  assert(
-    Boolean(offer?.crossJurisdiction),
-    `phase=ORDERBOOK same-j offer missing on source account orderId=${orderId}`,
-    env,
-  );
   assert(
     Boolean(sourceAccount!.state.pulls?.has(sourceRoute!.sourcePull!.pullId)),
     `phase=ORDERBOOK source pull not committed pullId=${sourceRoute!.sourcePull!.pullId.slice(-8)}`,
@@ -185,10 +178,6 @@ export const assertCrossJOrderbooksReady = (
     env,
   );
 
-  assert(
-    offer?.maxFee === 0n && offer.minNetReceive === sourceRoute!.target.amount,
-    `phase=ORDERBOOK cross-j offer must deliver the full target orderId=${orderId}`, env,
-  );
   for (const [leg, account] of [[sourceRoute!.source, sourceAccount!], [sourceRoute!.target, targetAccount!]] as const) {
     const delta = account.state.deltas.get(leg.tokenId);
     const leftPays = isLeftEntity(leg.entityId, leg.counterpartyEntityId);
@@ -270,7 +259,7 @@ export const crossJOutcomeReady = (
     const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), paid ? amount : 0n);
     assert(
       delta?.offdelta === movement && delta.leftHold === 0n && delta.rightHold === 0n &&
-      (account.state.pulls?.size ?? 0) === 0 && !account.state.swapOffers.has(orderId),
+      (account.state.pulls?.size ?? 0) === 0,
       `${label} ${leg} offdelta=${delta?.offdelta} expected=${movement} all holds released`, env,
     );
   }

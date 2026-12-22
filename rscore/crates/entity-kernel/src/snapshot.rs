@@ -107,17 +107,6 @@ pub fn hydrate_cross_jurisdiction_offers(
     owner: &str,
     admissions: Option<&EntityCanonicalCollection>,
 ) -> Result<(), EntityKernelError> {
-    // Account checkpoints carry the bilateral offer. Live Account output
-    // admission projects cross-J offers through this same working-offer path.
-    for ((account_id, offer_id), offer) in &mut book.offers {
-        if let Some(route) = &offer.cross_jurisdiction {
-            let (source, projected) = crate::cross_j::cross_jurisdiction_working_offer(route)?;
-            if &source != account_id || &projected.offer_id != offer_id {
-                return Err(invalid("CROSS_J_ACCOUNT_OFFER_IDENTITY"));
-            }
-            *offer = projected;
-        }
-    }
     let Some(admissions) = admissions else {
         return Ok(());
     };
@@ -140,13 +129,7 @@ pub fn hydrate_cross_jurisdiction_offers(
         {
             return Err(invalid("CROSS_J_ADMISSION_OWNER_OR_STATUS"));
         }
-        // The Account keeps the offer it opened with until the pair clears; the
-        // admission alone follows fills and closes, as the live index does.
         if status == "closed" {
-            if let Some((account, order)) = primary_key.rsplit_once(':') {
-                let closed = (account.to_string(), order.to_string());
-                book.offers.remove(&closed);
-            }
             continue;
         }
         let route = field("route").ok_or_else(|| invalid("CROSS_J_ADMISSION_ROUTE"))?;
@@ -158,21 +141,14 @@ pub fn hydrate_cross_jurisdiction_offers(
             return Err(invalid("CROSS_J_ADMISSION_IDENTITY"));
         }
         let key = (account_id, offer.offer_id.clone());
-        let opened = book.offers.remove(&key);
-        if opened.is_some_and(|opened| route_hash(&opened) != route_hash(&offer)) {
+        if book.offers.insert(key.clone(), offer).is_some() {
             return Err(invalid("CROSS_J_ADMISSION_OFFER_CONFLICT"));
         }
-        book.offers.insert(key.clone(), offer);
         if status == "resolving" {
             book.resolving_offers.insert(key);
         }
     }
     Ok(())
-}
-
-fn route_hash(offer: &crate::SameJOffer) -> Option<&str> {
-    let route = offer.cross_jurisdiction.as_ref()?;
-    route.text_field("routeHash")
 }
 
 fn invalid(detail: impl Into<String>) -> EntityKernelError {

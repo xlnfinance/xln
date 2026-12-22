@@ -46,8 +46,7 @@ const requireCommittedSwapOffer = (
     committedOffer.maxFee !== offer.maxFee ||
     committedOffer.minNetReceive !== offer.minNetReceive ||
     committedOffer.priceTicks !== offer.priceTicks ||
-    committedOffer.makerIsLeft !== offer.makerIsLeft ||
-    Boolean(committedOffer.crossJurisdiction) !== Boolean(offer.crossJurisdiction)
+    committedOffer.makerIsLeft !== offer.makerIsLeft
   ) {
     throw haltRuntimeFailure("ORDERBOOK_ORDER_COMMITTED_MISMATCH", `ORDERBOOK_ORDER_COMMITTED_MISMATCH: account=${offer.accountId} offer=${offer.offerId}`);
   }
@@ -87,7 +86,6 @@ export const admitOrderbookOfferForMatching = (
     }
     const account = findAccountByCounterparty(state, offer.accountId);
     if ((account?.status ?? 'active') !== 'active') return null;
-    if (account?.state.swapOffers?.has(offer.offerId)) requireCommittedSwapOffer(state, offer);
     // The counterparty times its Account commit: the route can expire, or
     // its admission close or start resolving, before the offer lands. A dead
     // route is never booked; its sweep or close releases the source pull.

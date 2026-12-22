@@ -11,7 +11,6 @@ import {
   buildCrossJurisdictionPullBinding,
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j';
-import { getStaticSwapTokenDimensions } from '../../../../books/swap/types';
 import { createEmptyEnv } from '../../../../runtime';
 import type { EntityInput } from '../../../../entity/types';
 import {
@@ -23,7 +22,6 @@ import {
   makeState,
   putTestAccountDelta,
   putTestAccountPull,
-  putTestAccountSwapOffer,
 } from '../../../helpers/cross-j';
 
 test('cross-j orderbook sweep closes expired unfilled route instead of being a no-op', async () => {
@@ -96,21 +94,6 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
       createdTimestamp: createdAt,
     });
   }
-  putTestAccountSwapOffer(getTestAccountForWrite(source, sourceUser), {
-    offerId: route.orderId,
-    ...getStaticSwapTokenDimensions(1, 1),
-    giveTokenId: 1,
-    giveAmount: 1_000n,
-    wantTokenId: 1,
-    wantAmount: 900n,
-    maxFee: 0n,
-    minNetReceive: 900n,
-    priceTicks: 900n,
-    timeInForce: 0,
-    makerIsLeft: sourceUser < sourceHub,
-    createdHeight: 0,
-    crossJurisdiction: route,
-  });
   source.timestamp = expiresAt - 1;
   env.state.timestamp = expiresAt - 1;
   const beforeExpiry = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
@@ -159,7 +142,6 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
     applyCommittedCrossJurisdictionAccountTxFollowup(env, state, peer, tx, outputs);
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);
   }
-  expect(getTestAccountForWrite(swept.newState, sourceUser).state.swapOffers.size).toBe(0);
   expect(readEntityFrameEventMessages(swept.newState)).toContain(
     `🌉 Cross-j clear ${route.orderId} queued atomic Hub pure-cancel close`,
   );

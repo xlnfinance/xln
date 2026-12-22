@@ -28,8 +28,7 @@ export const getCrossMarketOffer = (
   const key = swapKey(offer.accountId, offer.offerId);
   const cached = pass.crossLiveOfferMeta.get(key);
   if (cached) return cached;
-  // Fill progress never reaches the Account offer; the admitted route (or the
-  // Hub route mirror) carries the progressed remainder the book row reflects.
+  // The admitted route (or the Hub route mirror) carries the progressed remainder the book row reflects.
   const progressedRoute =
     getCrossAdmission(pass, offer.accountId, offer.offerId)?.route ??
     pass.hubState.crossJurisdictionSwaps?.get(offer.offerId) ??
@@ -71,13 +70,7 @@ export const committedCrossRouteStatus = (
   if (admission && admission.status !== 'admitted') {
     return `admission:${admission.status}`;
   }
-  const entityRoute = pass.hubState.crossJurisdictionSwaps?.get(offerId);
-  if (entityRoute?.status) return entityRoute.status;
-  const offerRoute = pass.hubState.accounts
-    .get(accountId)
-    ?.state.swapOffers?.get(offerId)
-    ?.crossJurisdiction;
-  return offerRoute?.status ?? admission?.route?.status;
+  return pass.hubState.crossJurisdictionSwaps?.get(offerId)?.status ?? admission?.route.status;
 };
 
 /**

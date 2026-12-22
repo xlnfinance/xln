@@ -1,135 +1,81 @@
 import { describe, expect, test } from 'bun:test';
 
 import { LIMITS } from '../../../config/constants';
-import {
-  accountSwapMarketKey,
-  getAccountSwapMarketLimitError,
-  getAccountSwapMarketOfferCount,
-} from '../../../account/swap/swap-limits';
-import type { SwapOffer } from '../../../types/account';
+import type { PullCommitment, SwapOffer } from '../../../types/account';
 import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
-import { validateSwapOfferAdmission } from '../../../account/tx/handlers/swap/offer/admission';
-import { makeAccount } from '../../helpers/cross-j';
+import { handleSwapCancelRequest } from '../../../account/tx/handlers/swap/lifecycle/cancel';
+import { getNewPullSlotError } from '../../../account/tx/handlers/settlement/pull';
+import { makeAccount, putTestAccountPull, putTestAccountSwapOffer } from '../../helpers/cross-j';
 
-const offer = (
-  offerId: string,
-  makerIsLeft: boolean,
-  giveTokenId = 1,
-  wantTokenId = 2,
-): SwapOffer => ({
+const offer = (offerId: string): SwapOffer => ({
   offerId,
-  giveTokenId,
+  giveTokenId: 1,
   giveAmount: 1n,
-  wantTokenId,
+  wantTokenId: 2,
   wantAmount: 1n,
   maxFee: 0n,
   minNetReceive: 1n,
-  makerIsLeft,
+  makerIsLeft: true,
   createdHeight: 1,
-});
+} as SwapOffer);
 
-describe('account economic swap limits', () => {
-  test('rejects fee-bearing cross-j authorization at Account admission', () => {
+const pull = (orderId: string, leg: 'source' | 'target', amount: bigint): PullCommitment => ({
+  pullId: `${leg}-${orderId}`,
+  amount,
+  crossJurisdiction: { orderId, routeHash: `0x${'11'.repeat(32)}`, leg },
+} as PullCommitment);
+
+const open = (account: ReturnType<typeof makeAccount>, offerId: string) => handleSwapOffer(account, {
+  type: 'swap_offer',
+  data: {
+    offerId, giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 1n,
+    wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1n, maxFee: 0n, minNetReceive: 1n,
+  },
+} as Parameters<typeof handleSwapOffer>[1], true, 2);
+
+const message = (result: Awaited<ReturnType<typeof open>>): string => {
+  if (result.ok) throw new Error('expected a refusal');
+  return result.rejection.message;
+};
+
+describe('places for orders in one Account', () => {
+  test('one more same-chain offer than the limit is refused and changes nothing', async () => {
+    const limit = LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS;
     const account = makeAccount('left', 'right');
-    const result = validateSwapOfferAdmission(account.state, {
-      type: 'swap_offer',
-      data: {
-        offerId: 'malformed-cross-j-auth',
-        giveTokenId: 1,
-        giveTokenDecimals: 6,
-        giveAmount: 1n,
-        wantTokenId: 2,
-        wantTokenDecimals: 18,
-        wantAmount: 2n,
-        maxFee: 1n,
-        minNetReceive: 1n,
-        crossJurisdiction: { status: 'resting' },
-      },
-    } as Parameters<typeof validateSwapOfferAdmission>[1], true);
-
-    expect(result).toEqual({ ok: false, message: 'CROSS_J_SWAP_NET_AUTH_INVALID' });
-    expect(account.state.swapOffers.size).toBe(0);
+    for (let index = 0; index < limit; index += 1) putTestAccountSwapOffer(account, offer(`offer-${index}`));
+    expect(message(await open(account, 'overflow'))).toContain(`max ${limit}`);
+    expect(account.state.swapOffers.size).toBe(limit);
   });
 
-  test('counts one directed market independently for each bilateral side', () => {
-    const limit = LIMITS.MAX_ACCOUNT_SWAP_OFFERS_PER_SIDE_PER_MARKET;
-    const offers = [
-      ...Array.from({ length: limit }, (_, index) => offer(`left-${index}`, true)),
-      ...Array.from({ length: limit }, (_, index) => offer(`right-${index}`, false)),
-      ...Array.from({ length: limit }, (_, index) => offer(`reverse-${index}`, true, 2, 1)),
-    ];
-
-    expect(getAccountSwapMarketOfferCount(offers, offer('candidate', true))).toBe(limit);
-    expect(getAccountSwapMarketLimitError(offers, offer('candidate', true))).toContain(`max ${limit}`);
-    expect(getAccountSwapMarketLimitError(offers, offer('other-market', true, 1, 3))).toBeUndefined();
-  });
-
-  test('uses stable directed same-j market keys', () => {
-    expect(accountSwapMarketKey(offer('ask', true, 1, 2))).toBe('same:1>2');
-    expect(accountSwapMarketKey(offer('bid', true, 2, 1))).toBe('same:2>1');
-  });
-
-  test('rejects the twenty-first live offer before mutating Account state', async () => {
-    const limit = LIMITS.MAX_ACCOUNT_SWAP_OFFERS_PER_SIDE_PER_MARKET;
-    const swapOffers = new Map(
-      Array.from({ length: limit }, (_, index) => {
-        const current = offer(`left-${index}`, true);
-        return [current.offerId, current] as const;
-      }),
-    );
-    const account = makeAccount('left', 'right');
-    account.state.swapOffers = swapOffers;
-
-    const result = await handleSwapOffer(account as Parameters<typeof handleSwapOffer>[0], {
-      type: 'swap_offer',
-      data: {
-        offerId: 'twenty-first',
-        giveTokenId: 1,
-        giveAmount: 1n,
-        wantTokenId: 2,
-        wantAmount: 1n,
-        maxFee: 0n,
-        minNetReceive: 1n,
-      },
-    }, true, 2);
-
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error('expected swap offer cap rejection');
-    expect(result.rejection.message).toContain(`max ${limit}`);
-    expect(swapOffers.has('twenty-first')).toBe(false);
-    expect(swapOffers.size).toBe(limit);
-  });
-
-  test('bounds cross-j live offers independently of paged physical storage', async () => {
+  test('one more cross-chain lock than the limit is refused', () => {
     const limit = LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS;
-    const swapOffers = new Map(
-      Array.from({ length: limit }, (_, index) => {
-        const current = {
-          ...offer(`cross-${index}`, true, index + 1, index + 2),
-          crossJurisdiction: { status: 'resting' },
-        } as SwapOffer;
-        return [current.offerId, current] as const;
-      }),
-    );
     const account = makeAccount('left', 'right');
-    account.state.swapOffers = swapOffers;
-    const result = await handleSwapOffer(account as Parameters<typeof handleSwapOffer>[0], {
-      type: 'swap_offer',
-      data: {
-        offerId: 'cross-overflow',
-        giveTokenId: 100,
-        giveAmount: 1n,
-        wantTokenId: 101,
-        wantAmount: 1n,
-        maxFee: 0n,
-        minNetReceive: 1n,
-        crossJurisdiction: { status: 'resting' },
-      },
-    } as Parameters<typeof handleSwapOffer>[1], true, 2);
+    for (let index = 0; index < limit; index += 1) {
+      expect(getNewPullSlotError(account.state, `pull-${index}`, `cross-${index}`)).toBeNull();
+      putTestAccountPull(account, `pull-${index}`, pull(`cross-${index}`, 'source', -1n));
+    }
+    expect(getNewPullSlotError(account.state, 'overflow', 'overflow')).toContain(`max ${limit}`);
+  });
 
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error('expected swap offer cap rejection');
-    expect(result.rejection.message).toContain(`max ${limit}`);
-    expect(swapOffers.has('cross-overflow')).toBe(false);
+  test('one order id names one live order: an offer or a lock, never both', async () => {
+    const withLock = makeAccount('left', 'right');
+    putTestAccountPull(withLock, 'source-same', pull('same', 'source', -1n));
+    expect(message(await open(withLock, 'same'))).toBe('Offer same already exists');
+    expect(getNewPullSlotError(withLock.state, 'other', 'same')).toBe('Order same already exists');
+
+    const withOffer = makeAccount('left', 'right');
+    putTestAccountSwapOffer(withOffer, offer('same'));
+    expect(getNewPullSlotError(withOffer.state, 'source-same', 'same')).toBe('Order same already exists');
+  });
+
+  test('only the payer of the source lock can ask to cancel a cross-chain order', async () => {
+    const account = makeAccount('left', 'right');
+    putTestAccountPull(account, 'source-paid', pull('paid-by-left', 'source', -1n));
+    putTestAccountPull(account, 'target-paid', pull('target-only', 'target', -1n));
+    const cancel = (offerId: string, byLeft: boolean) =>
+      handleSwapCancelRequest(account, { type: 'swap_cancel_request', data: { offerId } }, byLeft, 1);
+    expect(await cancel('paid-by-left', true)).toMatchObject({ ok: true });
+    expect(message(await cancel('paid-by-left', false))).toBe('Only maker can cancel swap offer');
+    expect(message(await cancel('target-only', true))).toBe('Offer target-only not found');
   });
 });

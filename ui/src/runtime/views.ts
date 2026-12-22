@@ -349,7 +349,6 @@ export function openSwapOffers(frame: RuntimeAdapterViewFrame | null, entityId: 
 		const counterpartyId = left === self ? right : left;
 		const isLeft = left === self;
 		for (const offer of doc.state.swapOffers?.values() ?? []) {
-			if (offer.crossJurisdiction) continue;
 			out.push({
 				counterpartyId,
 				offerId: offer.offerId,

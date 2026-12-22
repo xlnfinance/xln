@@ -203,7 +203,6 @@ fn every_signed_swap_clause_gets_its_own_exact_fills() {
                 time_in_force: None,
                 maker_is_left: index % 2 == 0,
                 created_height: 1,
-                cross_jurisdiction: None,
             })
             .collect(),
         pending_swap_fills: (0..34)
@@ -297,7 +296,6 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
             time_in_force: None,
             maker_is_left: false,
             created_height: 1,
-            cross_jurisdiction: None,
         }],
         pending_swap_fills: BTreeMap::from([("offer-zero".into(), (50.into(), 100.into()))]),
         post_pending: None,

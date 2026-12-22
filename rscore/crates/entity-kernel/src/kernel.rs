@@ -213,7 +213,6 @@ fn validate_direct_outputs(outputs: &[AccountOutput]) -> Result<(), EntityKernel
 }
 
 fn swap_offer_delta(
-    state: &mut EntityStateSlice,
     account_id: &str,
     offer_id: &str,
     outputs: Vec<AccountOutput>,
@@ -237,45 +236,12 @@ fn swap_offer_delta(
     else {
         unreachable!("validated swap offer output")
     };
-    if let Some(route) = offer.cross_jurisdiction.as_ref() {
-        let route_id = match route {
-            xln_rscore_protocol::CanonicalValue::Object(fields) => fields
-                .iter()
-                .find_map(|(key, value)| (key == "orderId").then_some(value)),
-            _ => None,
-        }
-        .and_then(|value| match value {
-            xln_rscore_protocol::CanonicalValue::String(value) => Some(value.as_str()),
-            _ => None,
-        })
-        .ok_or_else(|| EntityKernelError::output("CROSS_J_SWAP_ROUTE_ORDER_ID"))?;
-        if route_id != offer_id {
-            return Err(EntityKernelError::output("CROSS_J_SWAP_ROUTE_ID_MISMATCH"));
-        }
-        state
-            .cross_jurisdiction_swaps
-            .get_or_insert_with(crate::EntityCanonicalCollection::empty)
-            .insert(offer_id.to_string(), route.clone())?;
-        let (route_account_id, working_offer) =
-            crate::cross_j::cross_jurisdiction_working_offer(route)?;
-        if route_account_id != account_id {
-            return Err(EntityKernelError::output(
-                "CROSS_J_SWAP_SOURCE_ACCOUNT_MISMATCH",
-            ));
-        }
-        return Ok(Some(SameJOutputDelta::Upsert {
-            account_id: route_account_id,
-            offer: Box::new(working_offer),
-        }));
-    }
     Ok(Some(SameJOutputDelta::Upsert {
         account_id: account_id.to_string(),
         offer: Box::new(SameJOffer::from(*offer)),
     }))
 }
 
-/// An Account never resolves a cross-j offer, so every resolve moves a same-chain one,
-/// also when a waiting cross-j order has the same id.
 fn swap_resolve_delta(
     account_id: &str,
     offer_id: &str,
@@ -292,9 +258,7 @@ fn swap_resolve_delta(
         .next()
         .ok_or_else(|| EntityKernelError::output("SWAP_RESOLVE:COUNT:0"))?
     {
-        AccountOutput::SwapOfferUpsert { offer }
-            if offer.offer_id == offer_id && offer.cross_jurisdiction.is_none() =>
-        {
+        AccountOutput::SwapOfferUpsert { offer } if offer.offer_id == offer_id => {
             Ok(SameJOutputDelta::Upsert {
                 account_id: account_id.to_string(),
                 offer: Box::new(SameJOffer::from(*offer)),
@@ -605,34 +569,16 @@ fn apply_commit_transitions(
                 )?;
             }
             AccountTx::HtlcResolve(_) => unreachable!("resolve transitions were pre-applied"),
-            AccountTx::SwapOffer {
-                offer_id,
-                cross_jurisdiction,
-                ..
-            } => match cross_jurisdiction {
-                Some(_) => {
-                    // The cross-j route/book was committed by the owning
-                    // Entity transition. Account emits no same-j orderbook
-                    // projection for this offer.
-                    if !transition.outputs.is_empty() {
-                        return Err(EntityKernelError::output(format!(
-                            "CROSS_J_SWAP_OFFER_OUTPUTS:{}",
-                            transition.outputs.len()
-                        )));
-                    }
+            AccountTx::SwapOffer { offer_id, .. } => {
+                if let Some(delta) = swap_offer_delta(
+                    &commit.account_id,
+                    offer_id,
+                    std::mem::take(&mut transition.outputs),
+                )? && project_offer
+                {
+                    deltas.push(delta);
                 }
-                None => {
-                    if let Some(delta) = swap_offer_delta(
-                        state,
-                        &commit.account_id,
-                        offer_id,
-                        std::mem::take(&mut transition.outputs),
-                    )? && project_offer
-                    {
-                        deltas.push(delta);
-                    }
-                }
-            },
+            }
             AccountTx::SwapResolve { offer_id, .. } => {
                 let delta = swap_resolve_delta(
                     &commit.account_id,
@@ -644,16 +590,10 @@ fn apply_commit_transitions(
                 }
             }
             AccountTx::SwapCancelRequest { offer_id } => {
-                // The resting offer decides: a user may give a same-chain offer the id of a waiting order.
-                let same_chain = local_account_views
-                    .get(&commit.account_id)
-                    .and_then(|view| view.swap_offers.get(offer_id))
-                    .is_some_and(|offer| offer.cross_jurisdiction.is_none());
-                if !same_chain
-                    && state
-                        .cross_jurisdiction_swaps
-                        .as_ref()
-                        .is_some_and(|routes| routes.get(offer_id).is_some())
+                // The live thing decides: a user may give a same-chain offer the id of a waiting order.
+                let view = local_account_views.get(&commit.account_id);
+                if let Some(route) =
+                    crate::cross_j::live_source_order_route(state, view, offer_id)?.cloned()
                 {
                     // Cross-j cancellation stays in the route/book lifecycle;
                     // it must never delete a coincident same-J order key.
@@ -667,7 +607,7 @@ fn apply_commit_transitions(
                         state,
                         &commit.account_id,
                         offer_id,
-                        local_account_views.get(&commit.account_id),
+                        route,
                     )?;
                     deltas.extend(applied.orderbook_deltas);
                     routed_entity_outputs.extend(applied.outputs);

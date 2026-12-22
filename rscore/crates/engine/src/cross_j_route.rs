@@ -80,7 +80,7 @@ pub(crate) fn field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a Can
         .find_map(|(key, value)| (key == name).then_some(value))
 }
 
-pub(crate) fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+pub fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
     match field(value, name)? {
         CanonicalValue::String(value) => Some(value),
         _ => None,
@@ -235,6 +235,54 @@ pub fn canonical_source_is_base(route: &CanonicalValue) -> Result<bool, String> 
     let (_, _, source_is_base) =
         canonical_market_assets(&source_stack, source_token, &target_stack, target_token);
     Ok(source_is_base)
+}
+
+/// Why no book ever accepts this order, whatever its state, or `None`. The Hub asks before it
+/// stores the intent, and each Account asks again before it locks money for the order.
+/// TS `crossJurisdictionOrderTermsError`.
+pub fn order_terms_error(route: &CanonicalValue) -> Result<Option<String>, String> {
+    use crate::swap::market::{ORDERBOOK_PRICE_SCALE, lot_scale, token_scale};
+    if !text(route, "orderId").is_some_and(crate::swap::is_canonical_offer_id) {
+        return Ok(Some(crate::ValidationRejection::SwapOfferId.message()));
+    }
+    let leg = |name: &str| field(route, name).ok_or_else(|| "LEG_MISSING".to_string());
+    let (source, target) = (leg("source")?, leg("target")?);
+    let maker = text(route, "makerEntityId").map(normalized);
+    if maker.is_none() || maker != text(source, "entityId").map(normalized) {
+        return Ok(Some("Cross-j swap maker must be the source user".into()));
+    }
+    let source_is_base = canonical_source_is_base(route)?;
+    let (base, quote) = if source_is_base {
+        (source, target)
+    } else {
+        (target, source)
+    };
+    let terms = |leg: &CanonicalValue| {
+        let token = required_u32(leg, "tokenId")?;
+        let decimals = xln_rscore_protocol::canonical_token_decimals(token)
+            .ok_or_else(|| format!("TOKEN_METADATA_UNAVAILABLE:{token}"))?;
+        Ok::<_, String>((required_bigint(leg, "amount")?, decimals))
+    };
+    let (base_amount, base_decimals) = terms(base)?;
+    let lot = lot_scale(base_decimals);
+    if base_amount < lot {
+        return Ok(Some(format!(
+            "Order too small for lot size ({lot} base units)"
+        )));
+    }
+    if &base_amount % &lot != BigInt::from(0) {
+        return Ok(Some(format!(
+            "Cross-j base amount must align to lot size ({lot} base units)"
+        )));
+    }
+    let (quote_amount, quote_decimals) = terms(quote)?;
+    let numerator = quote_amount * token_scale(base_decimals) * BigInt::from(ORDERBOOK_PRICE_SCALE);
+    let denominator = base_amount * token_scale(quote_decimals);
+    // A seller's price rounds up, so only a buyer's price can round to nothing.
+    let is_priced = numerator >= denominator || (source_is_base && numerator > BigInt::from(0));
+    Ok((!is_priced).then(|| {
+        "Invalid cross-j price ratio or order too small after canonical quantization".into()
+    }))
 }
 
 /// TS `deriveCanonicalCrossJurisdictionMarketForLegs` uses liquidity, then lexical

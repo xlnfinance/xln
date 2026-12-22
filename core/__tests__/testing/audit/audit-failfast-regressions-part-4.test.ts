@@ -31,12 +31,10 @@ import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch
 
 
 
-import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
 
 import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../account/consensus/frame/hash';
 
 
-import { LIMITS } from '../../../config/constants';
 
 import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 
@@ -745,38 +743,6 @@ describe('audit fail-fast regressions', () => {
 
     expect(result.workingReplica.state.height).toBe(0);
     expect(result.workingReplica.state.profile.name).not.toBe('Signed Profile');
-  });
-
-  test('swap_offer refuses to add more than the configured per-account cap', async () => {
-    const accountMachine = {
-      state: {
-        leftEntity: 'left',
-        rightEntity: 'right',
-        deltas: new Map(),
-        swapOffers: new Map(Array.from({ length: LIMITS.MAX_ACCOUNT_SWAP_OFFERS }, (_, index) => [String(index), {}])),
-      },
-    };
-
-    const result = await handleSwapOffer(
-      accountMachine as Parameters<typeof handleSwapOffer>[0],
-      {
-        type: 'swap_offer',
-        data: {
-          offerId: 'overflow-offer',
-          giveTokenId: 1,
-          giveAmount: 100n,
-          wantTokenId: 2,
-          wantAmount: 100n,
-        },
-      },
-      true,
-      1,
-    );
-
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error('expected swap offer cap rejection');
-    expect(result.rejection.message).toContain(`max ${LIMITS.MAX_ACCOUNT_SWAP_OFFERS}`);
-    expect(accountMachine.state.swapOffers.size).toBe(LIMITS.MAX_ACCOUNT_SWAP_OFFERS);
   });
 
   test('proposeAccountFrame accepts the configured maximum transaction count', async () => {

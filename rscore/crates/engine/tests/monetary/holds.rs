@@ -48,7 +48,6 @@ fn offer(id: &str, amount: BigInt) -> AccountTx {
         min_net_receive: amount,
         time_in_force: None,
         price_ticks: None,
-        cross_jurisdiction: None,
     }
 }
 

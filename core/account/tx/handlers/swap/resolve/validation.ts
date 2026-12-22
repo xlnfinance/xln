@@ -19,9 +19,6 @@ const findRestingOffer = (
 ): SwapOffer | SwapResolveFailure => {
   const offer = account.swapOffers.get(data.offerId);
   if (!offer) return failure(events, `Offer ${data.offerId} not found`);
-  if (offer.crossJurisdiction) {
-    return failure(events, 'Cross-jurisdiction offers settle through requestCrossJurisdictionClear/cross_pull_close');
-  }
   if (byLeft === offer.makerIsLeft) return failure(events, 'Only counterparty can resolve swap');
   // A fill computed for one remainder must never land on another one.
   if (

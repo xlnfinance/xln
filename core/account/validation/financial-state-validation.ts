@@ -135,7 +135,7 @@ export const validateAccountFinancialMaps = (
   for (const [key, lock] of locks) validateHtlcLock(key, lock, `${context}.state.locks.${String(key)}`);
   if (state['pulls'] !== undefined) {
     const pulls = validateAccountStateCollection(state['pulls'], `${context}.state.pulls`);
-    if (pulls.size > LIMITS.MAX_ACCOUNT_SWAP_OFFERS) corrupt(context, 'pull limit exceeded');
+    if (pulls.size > LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS) corrupt(context, 'pull limit exceeded');
     for (const [key, pull] of pulls) validatePull(key, pull, `${context}.state.pulls.${String(key)}`);
   }
   const withdrawals = validateAccountStateCollection(replica['pendingWithdrawals'], `${context}.pendingWithdrawals`);

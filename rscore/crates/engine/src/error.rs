@@ -151,10 +151,6 @@ pub enum ValidationRejection {
     SwapOfferLimit {
         maximum: usize,
     },
-    SwapOfferMarketLimit {
-        market: String,
-        maximum: usize,
-    },
     SwapOfferDecimals,
     SwapOfferAmount,
     SwapOfferSameToken {
@@ -263,10 +259,7 @@ impl ValidationRejection {
             ),
             Self::SwapOfferExists { offer_id } => format!("Offer {offer_id} already exists"),
             Self::SwapOfferLimit { maximum } => {
-                format!("Too many open swap offers: max {maximum}")
-            }
-            Self::SwapOfferMarketLimit { market, maximum } => {
-                format!("Too many open swap offers for {market}: max {maximum}")
+                format!("Too many open same-j swap offers: max {maximum}")
             }
             Self::SwapOfferDecimals => "Invalid token decimals".into(),
             Self::SwapOfferAmount => "Invalid swap amount".into(),

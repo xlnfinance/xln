@@ -1685,8 +1685,7 @@ pub fn can_auto_approve_settlement_workspace(
         }
         let mut peer_swap_want_obligation = zero.clone();
         for offer in account.state().swap_offers() {
-            if offer.cross_jurisdiction().is_none()
-                && offer.maker_is_left() == viewer_is_left
+            if offer.maker_is_left() == viewer_is_left
                 && offer.want_token_id() == u32::from(diff.token_id.get())
             {
                 peer_swap_want_obligation += offer.want_amount();

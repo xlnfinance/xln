@@ -94,24 +94,7 @@ const processCommittedOrderbookSwaps = (
 
 // Matching requires committed offers, give-token holds and bilateral credit capacity.
 function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountReplica {
-  const offers = (Array.isArray(input) ? input : [input]).map(withZeroFeeTestAuthorization).map(offer =>
-    offer.crossJurisdiction
-      ? {
-          ...offer,
-          crossJurisdiction: {
-            ...offer.crossJurisdiction,
-            sourceDisputeConfig: offer.crossJurisdiction.sourceDisputeConfig ?? {
-              leftResponseSeconds: 10,
-              rightResponseSeconds: 10,
-            },
-            targetDisputeConfig: offer.crossJurisdiction.targetDisputeConfig ?? {
-              leftResponseSeconds: 10,
-              rightResponseSeconds: 10,
-            },
-          },
-        }
-      : offer,
-  );
+  const offers = (Array.isArray(input) ? input : [input]).map(withZeroFeeTestAuthorization);
   const firstOffer = offers[0];
   const deltas = new Map<number, ReturnType<typeof createDefaultDelta>>();
   for (const offer of offers) {

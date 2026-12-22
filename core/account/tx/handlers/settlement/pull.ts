@@ -13,7 +13,6 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
 import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-stack';
-import { deriveCanonicalCrossJurisdictionMarket } from '../../../../extensions/cross-j/market';
 import { safeStringify } from '../../../../protocol/serialization';
 import { HASHLADDER_MAX_FILL_RATIO, verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
 import { addHold, releaseHold } from '../../hold-utils';
@@ -28,7 +27,8 @@ import {
   accountTxRejected,
   accountTxValidationRejected,
 } from '../../apply-result';
-import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
+import { crossJurisdictionOrderTermsError } from '../../../../extensions/cross-j/market';
+import { crossJurisdictionPullBindingError, isOrderIdLive } from '../../../../extensions/cross-j/pull-binding';
 import {
   assertCrossJurisdictionSwapRoute,
   isCrossJurisdictionOpeningRoute,
@@ -153,26 +153,26 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (!endpoints.has(leg.entityId.toLowerCase()) || !endpoints.has(leg.counterpartyEntityId.toLowerCase())) {
     return 'Cross-j pull Account endpoints do not match route leg';
   }
-  return getJurisdictionStackId(account.domain) === leg.jurisdiction.toLowerCase()
-    ? null
-    : 'Cross-j pull jurisdiction does not match Account domain';
+  if (getJurisdictionStackId(account.domain) !== leg.jurisdiction.toLowerCase()) {
+    return 'Cross-j pull jurisdiction does not match Account domain';
+  }
+  try {
+    return crossJurisdictionOrderTermsError(route);
+  } catch (error) {
+    return `Cross-j pull order invalid: ${error instanceof Error ? error.message : String(error)}`;
+  }
 };
 
 /** Why this Account has no free place for one more pull, or null. */
 export const getNewPullSlotError = (
   account: AccountState,
   pullId: string,
-  crossJurisdiction: PullLockTx['data']['crossJurisdiction'],
+  orderId: string,
 ): string | null => {
   if (!pullId || pullId.includes(':')) return 'Invalid pullId';
   if (account.pulls?.has(pullId)) return `Pull ${pullId} already exists`;
-  if ((account.pulls?.size ?? 0) >= LIMITS.MAX_ACCOUNT_SWAP_OFFERS) return 'Too many open pulls';
-  if (!crossJurisdiction) return null;
-  let liveCrossJurisdictionPulls = 0;
-  for (const existing of account.pulls?.values() ?? []) {
-    if (existing.crossJurisdiction) liveCrossJurisdictionPulls += 1;
-  }
-  return liveCrossJurisdictionPulls >= LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS
+  if (isOrderIdLive(account, orderId)) return `Order ${orderId} already exists`;
+  return (account.pulls?.size ?? 0) >= LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS
     ? `Too many open cross-j pulls: max ${LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}`
     : null;
 };
@@ -181,7 +181,6 @@ const validatePullHashMaterial = (
   account: AccountState,
   fullHash: string,
   partialRoot: string,
-  orderId: string,
 ): string | null => {
   if (!HEX_32_RE.test(fullHash) || !HEX_32_RE.test(partialRoot)) {
     return 'Invalid pull hashladder commitment';
@@ -189,8 +188,6 @@ const validatePullHashMaterial = (
   const normalizedFullHash = fullHash.toLowerCase();
   const normalizedPartialRoot = partialRoot.toLowerCase();
   for (const existing of account.pulls?.values() ?? []) {
-    const existingOrderId = String(existing.crossJurisdiction?.orderId || '').trim();
-    if (existingOrderId && orderId && existingOrderId === orderId) continue;
     if (
       existing.fullHash.toLowerCase() === normalizedFullHash ||
       existing.partialRoot.toLowerCase() === normalizedPartialRoot
@@ -212,10 +209,9 @@ const getPullLockCoreAdmissionError = (account: AccountState, accountTx: PullLoc
   const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
   const routeError = validateCrossJurisdictionPullRoute(account, accountTx);
   if (routeError) return routeError;
-  const slotError = getNewPullSlotError(account, pullId, crossJurisdiction);
+  const slotError = getNewPullSlotError(account, pullId, crossJurisdiction.orderId);
   if (slotError) return slotError;
-  const orderId = String(crossJurisdiction?.orderId || '').trim();
-  const hashError = validatePullHashMaterial(account, fullHash, partialRoot, orderId);
+  const hashError = validatePullHashMaterial(account, fullHash, partialRoot);
   if (hashError) return hashError;
   if (!Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
     return 'Invalid pull tokenId';
@@ -321,14 +317,7 @@ export async function handleCrossPullClose(
 
   const executionAmount = accountTx.data.executionAmount;
   if (executionAmount !== undefined) {
-    const offer = account.swapOffers?.get(binding.orderId);
-    if (
-      binding.leg !== 'source' ||
-      !offer?.crossJurisdiction ||
-      deriveCanonicalCrossJurisdictionMarket(offer.crossJurisdiction).sourceIsBase ||
-      executionAmount <= 0n ||
-      executionAmount > proof.cumulativeSourceAmount
-    ) {
+    if (binding.leg !== 'source' || executionAmount <= 0n || executionAmount > proof.cumulativeSourceAmount) {
       return accountTxValidationRejected('Cross-j cooperative execution amount invalid', events);
     }
   }
@@ -347,8 +336,8 @@ export async function handleCrossPullClose(
   const delta = createDeltaDraft(account, pull.tokenId);
 
   const absAmount = absBigInt(pull.amount);
-  // Release the full hold; transfer the exact buyer spend when supplied,
-  // otherwise the ladder amount. The hub can only reduce its own source claim.
+  // Release the full hold; transfer the exact spend when supplied, otherwise the ladder amount.
+  // The Hub can only reduce its own source claim, so the smaller amount needs no proof.
   const applied = executionAmount ?? (binding.leg === 'source' ? proof.cumulativeSourceAmount : proof.cumulativeTargetAmount);
   const payerIsLeft = !beneficiaryIsLeft;
   const holdError = releaseHold(
@@ -368,12 +357,5 @@ export async function handleCrossPullClose(
   events.push(
     `🪝 Cross-j pull closed: ${pullId.slice(0, 8)}... ratio ${ratio}/${HASHLADDER_MAX_FILL_RATIO} claimed ${applied} released ${absAmount - applied}`,
   );
-  // The source offer is bound to this pull; the close is the only Account tx
-  // that retires it (fill progress never touches the Account offer).
-  const offer = binding.leg === 'source' ? account.swapOffers?.get(binding.orderId) : undefined;
-  if (offer?.crossJurisdiction) {
-    account.swapOffers.del(binding.orderId);
-    events.push(`🌉 Cross-j offer ${binding.orderId.slice(0, 8)} closed with pull`);
-  }
   return accountTxApplied(events);
 }

@@ -129,14 +129,7 @@ impl crate::RuntimeReplica {
         else {
             return Ok(None);
         };
-        let [
-            AccountTx::CrossPullLock { data: lock },
-            AccountTx::SwapOffer {
-                cross_jurisdiction: Some(_),
-                ..
-            },
-        ] = opening.frame.txs.as_slice()
-        else {
+        let [AccountTx::CrossPullLock { data: lock }] = opening.frame.txs.as_slice() else {
             return Ok(None);
         };
         let source_data = crate::tagged_json_from_canonical_value(lock)?;

@@ -575,12 +575,6 @@ fn r7_h44_cross_pull_lock_wal_infers_the_exact_ts_atomic_envelope() {
     wrong_route[1]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["crossJurisdictionRoute"]
         ["target"]["amount"] = json!("1");
     mismatches.push(wrong_route);
-    let mut missing_offer = original.clone();
-    missing_offer[0]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|tx| tx["type"] != "swap_offer");
-    mismatches.push(missing_offer);
     let mut same_entity = original.clone();
     same_entity[1]["entityId"] = same_entity[0]["entityId"].clone();
     mismatches.push(same_entity);

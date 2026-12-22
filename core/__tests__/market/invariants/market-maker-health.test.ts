@@ -46,11 +46,12 @@ import { createDefaultDelta } from '../../../account/state/delta';
 import { beginAccountStateDraft } from '../../../account/state/account-state-draft';
 import {
   PersistentAccountStateMap,
-  requirePersistentAccountStateMap,
 } from '../../../account/state/persistent-state-map';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { LIMITS } from '../../../config/constants';
-import { makeAccount as makeCanonicalAccount, registerTestSigner } from '../../helpers/cross-j';
+import { makeAccount as makeCanonicalAccount, putTestAccountPull, registerTestSigner } from '../../helpers/cross-j';
+import { buildCrossJurisdictionPullBinding, signedCrossJurisdictionAmountForBeneficiary } from '../../../extensions/cross-j';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
 const entity = (byte: string): string => `0x${byte.repeat(32)}`;
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;
@@ -697,15 +698,8 @@ test('runtime market maker health stays red when same-chain offers are committed
   sameChainAccount.pendingFrame = {
     height: 2,
     accountTxs: [{
-      type: 'swap_offer',
-      data: {
-        offerId: pendingSpec.offerId,
-        giveTokenId: pendingSpec.giveTokenId,
-        giveAmount: pendingSpec.giveAmount,
-        wantTokenId: pendingSpec.wantTokenId,
-        wantAmount: pendingSpec.wantAmount,
-        crossJurisdiction: pendingSpec.crossJurisdiction!,
-      },
+      type: 'cross_pull_lock',
+      data: { crossJurisdiction: buildCrossJurisdictionPullBinding(pendingSpec.crossJurisdiction!, 'source') },
     }],
   } as AccountState['pendingFrame'];
 
@@ -857,24 +851,7 @@ test('runtime market maker health stays red until every byte-budgeted cross mark
     const pairBudget = Math.max(1, new Set(specs.map(spec => spec.pairId)).size - 1);
     for (const spec of specs) {
       if (coveredPairs.has(spec.pairId)) continue;
-      account.state.swapOffers = requirePersistentAccountStateMap(
-        account.state.swapOffers,
-        'swapOffers',
-      ).updated(spec.offerId, {
-        offerId: spec.offerId,
-        makerIsLeft: true,
-        fromEntity: account.state.leftEntity,
-        toEntity: account.state.rightEntity,
-        accountId: account.proofHeader.toEntity,
-        createdHeight: 1,
-        giveTokenId: spec.giveTokenId,
-        giveAmount: spec.giveAmount,
-        wantTokenId: spec.wantTokenId,
-        wantAmount: spec.wantAmount,
-        priceTicks: spec.priceTicks,
-        timeInForce: 0,
-        crossJurisdiction: spec.crossJurisdiction,
-      });
+      commitCrossOrder(account, spec.crossJurisdiction!);
       coveredPairs.add(spec.pairId);
       if (coveredPairs.size >= pairBudget) break;
     }
@@ -1044,6 +1021,24 @@ test('market maker does not reuse a terminal cross route after bounded close his
   expect(build().map(spec => spec.offerId)).toEqual(replenished.map(spec => spec.offerId));
 });
 
+/** A quote route has no Pull material yet, so the committed source Pull only carries its binding. */
+const commitCrossOrder = (account: AccountReplica, route: CrossJurisdictionSwapRoute): void => {
+  const pullId = `pull-${route.orderId}`;
+  putTestAccountPull(account, pullId, {
+    pullId,
+    tokenId: route.source.tokenId,
+    amount: signedCrossJurisdictionAmountForBeneficiary(
+      route.source.counterpartyEntityId, route.source.entityId, route.source.amount),
+    claimedRatio: 0,
+    fullHash: `0x${'01'.repeat(32)}`,
+    partialRoot: `0x${'02'.repeat(32)}`,
+    deadline: 1,
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
+    createdHeight: 1,
+    createdTimestamp: 1,
+  });
+};
+
 test('market maker finalized cross matching requires the exact immutable route hash', () => {
   const { env, contexts, visibleHubs } = buildBootstrapTopology();
   const sourceContext = contexts[0]!;
@@ -1064,21 +1059,9 @@ test('market maker finalized cross matching requires the exact immutable route h
     2,
   )[0]!;
   const route = spec.crossJurisdiction!;
-  account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [[spec.offerId, {
-    offerId: spec.offerId,
-    giveTokenId: spec.giveTokenId,
-    giveTokenDecimals: getTokenInfo(spec.giveTokenId).decimals,
-    giveAmount: spec.giveAmount,
-    wantTokenId: spec.wantTokenId,
-    wantTokenDecimals: getTokenInfo(spec.wantTokenId).decimals,
-    wantAmount: spec.wantAmount,
-    maxFee: 0n,
-    minNetReceive: 0n,
-    priceTicks: route.priceTicks,
-    makerIsLeft: true,
-    createdHeight: 1,
-    crossJurisdiction: route,
-  } satisfies SwapOffer]]);
+  commitCrossOrder(account, route);
+  env.state.eReplicas.get(`${sourceContext.entityId}:${sourceContext.signerId}`)!.state.crossJurisdictionSwaps =
+    PersistentEntityCollectionMap.from(new Map([[route.orderId, route]]));
 
   expect(hasFinalizedMarketMakerCrossOffer(env, spec)).toBe(true);
   const fingerprintHealth: MarketMakerHealth = {
@@ -1108,13 +1091,9 @@ test('market maker finalized cross matching requires the exact immutable route h
     wantTokenDecimals: getTokenInfo(spec.wantTokenId).decimals,
     routeStatus: route.status,
   });
-  account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [[spec.offerId, {
-    ...account.state.swapOffers.get(spec.offerId),
-    crossJurisdiction: {
-      ...route,
-      routeHash: `0x${'ab'.repeat(32)}`,
-    },
-  } as SwapOffer]]);
+  // The same order id with other terms is another order.
+  const { routeHash: _quoted, ...terms } = route;
+  commitCrossOrder(account, { ...terms, target: { ...terms.target, amount: terms.target.amount + 1n } });
   expect(hasFinalizedMarketMakerCrossOffer(env, spec)).toBe(false);
 });
 
