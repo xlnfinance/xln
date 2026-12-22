@@ -229,6 +229,52 @@ const peerRefusals = async () => {
   return { name: 'peer-refusals', account: describeAccount(parties), steps };
 };
 
+/** The maker's order must fit what it can still send and, with its other open orders, what it can still receive. */
+const swapOfferRefusals = async () => {
+  const parties = makeParties(DEV_CHAIN);
+  const offer = (changes: Partial<Extract<AccountTx, { type: 'swap_offer' }>['data']> = {}): AccountTx => ({
+    type: 'swap_offer',
+    data: {
+      offerId: 'first', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 200n, wantTokenId: 3, wantTokenDecimals: 6,
+      wantAmount: 200n, maxFee: 0n, minNetReceive: 200n, ...changes,
+    },
+  });
+  const sized = (offerId: string, amount: bigint): AccountTx =>
+    offer({ offerId, giveAmount: amount, wantAmount: amount, minNetReceive: amount });
+  const receiveLimit: AccountTx = { type: 'set_credit_limit', data: { tokenId: 3, amount: 300n } };
+  const refused = [
+    offer({ offerId: 'a:b' }),
+    offer({ giveTokenDecimals: 256 }),
+    offer({ giveAmount: 0n }),
+    offer({ giveAmount: UINT256_MAX, wantAmount: 0n }),
+    offer({ maxFee: 200n }),
+    offer({ maxFee: -1n }),
+    offer({ minNetReceive: 0n }),
+    offer({ minNetReceive: 201n }),
+    offer({ maxFee: 1n }),
+    offer({ wantTokenId: 1 }),
+    offer({ giveTokenId: 2, giveTokenDecimals: 18 }),
+    offer({ giveAmount: UINT256_MAX }),
+    offer({ priceTicks: 0n }),
+    offer({ priceTicks: 9_000n }),
+    sized('first', 501n),
+    offer(),
+  ];
+  const steps = [];
+  for (const tx of refused) steps.push(await applyStep(parties, tx, true, 1_000));
+  if (steps.some(step => step.refused === undefined)) throw new Error('REFUSAL_VECTOR_OFFER_ACCEPTED');
+  steps.push(await applyStep(parties, receiveLimit, true, 1_000));
+  steps.push(await applyStep(parties, receiveLimit, false, 1_000));
+  for (const tx of [offer(), offer(), sized('second', 101n), sized('second', 100n), sized('third', 1n)]) {
+    steps.push(await applyStep(parties, tx, true, 1_000));
+  }
+  // The other side sells the same pair the other way round.
+  steps.push(await applyStep(parties, offer({
+    offerId: 'peer', giveTokenId: 3, wantTokenId: 1, giveAmount: 200n, wantAmount: 200n, minNetReceive: 200n,
+  }), false, 1_000));
+  return { name: 'swap-offer-refusals', account: describeAccount(parties), steps };
+};
+
 /** A public chain needs minutes, not seconds, per hop; the longest signed lock grows with it. */
 const longestLock = async (name: string, chainId: number, horizonMs: number) => {
   const parties = makeParties(chainId);
@@ -310,6 +356,7 @@ export const executeAccountRefusalSemanticVector = async () => ({
   decode: decodeBoundary(),
   cases: [
     await peerRefusals(),
+    await swapOfferRefusals(),
     await longestLock('longest-lock-dev-chain', DEV_CHAIN, 87_440_000),
     await longestLock('longest-lock-public-chain', PUBLIC_CHAIN, 117_300_000),
     await releaseOrder(),
