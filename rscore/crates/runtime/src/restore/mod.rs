@@ -47,9 +47,8 @@ pub mod account_abi {
 
 pub use account_checkpoint::decode_account_rows;
 pub use account_value::AccountWireRestoreError;
-pub use certified_board_registry::{
-    CertifiedBoardRegistryRestoreError, hydrate_certified_board_state,
-};
+pub use certified_board_registry::CertifiedBoardRegistryRestoreError;
+use certified_board_registry::restore_certified_board_registry;
 pub use concrete::{
     ConcreteRestoreError, DecodedRuntimeCheckpoint, DecodedRuntimeEntityCheckpoint,
     DecodedRuntimeWalFrame, RestoredRuntime, replay_decoded_runtime_wal,

@@ -1,6 +1,6 @@
 //! Exact TS-readable path-keyed projection of the native-owned Entity slice.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
 use serde_json::{Map, Number, Value};
@@ -32,7 +32,7 @@ const OWNED_FIELD_TAGS: &[u8] = &[
 ];
 const OWNED_TREE_TAGS: &[u8] = &[1, 3, 4, 5, 6, 7, 8, 9];
 const ORDERBOOK_GRAPH_TAGS: &[u8] = &[0x23, 0x2d, 0x2e];
-const CERTIFIED_BOARD_GRAPH_TAG: u8 = 0x2a;
+pub(crate) const CERTIFIED_BOARD_GRAPH_TAG: u8 = 0x2a;
 
 pub(crate) struct PreparedEntityCheckpoint {
     pub(crate) changes: Vec<PathNodeChange>,
@@ -234,10 +234,19 @@ fn write_certified_board_graph(
     {
         changes.insert(key.clone(), None);
     }
-    let Some(state) = state else {
-        return Ok(());
-    };
-    let mut projected_keys = BTreeSet::new();
+    if let Some(state) = state {
+        let rows = certified_board_rows(owner, state)?;
+        changes.extend(rows.into_iter().map(|(key, value)| (key, Some(value))));
+    }
+    Ok(())
+}
+
+/// Every row of the Entity's board tree. Restore holds the stored rows against these.
+pub(crate) fn certified_board_rows(
+    owner: [u8; 32],
+    state: &xln_rscore_entity_kernel::CertifiedBoardState,
+) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, EntityCheckpointProjectionError> {
+    let mut rows = BTreeMap::new();
     for row in xln_rscore_entity_kernel::project_certified_board_storage_nodes(state)? {
         let mut key = vec![CERTIFIED_BOARD_GRAPH_TAG];
         key.extend_from_slice(&owner);
@@ -260,14 +269,13 @@ fn write_certified_board_graph(
             ("hash".into(), CanonicalValue::String(hex(&row.hash))),
             ("node".into(), row.node),
         ]);
-        if !projected_keys.insert(key.clone()) {
+        if rows.insert(key, encode_canonical_storage(value)?).is_some() {
             return Err(EntityCheckpointProjectionError::CertifiedBoard(
                 "PATH_COLLISION",
             ));
         }
-        changes.insert(key, Some(encode_canonical_storage(value)?));
     }
-    Ok(())
+    Ok(rows)
 }
 
 fn write_orderbook_graph(

@@ -18,8 +18,8 @@ use super::{
     ConcreteRestoreSourceError, DecodedRuntimeCheckpoint, DecodedRuntimeEntityCheckpoint,
     EntityConsensusRestoreError, EntityGraphRestoreError, EntitySnapshotRestoreError,
     OrderbookGraphRestoreError, PathCheckpointRestoreError, decode_account_rows,
-    entity_snapshot_from_graph, hydrate_certified_board_state, hydrate_entity_consensus,
-    hydrate_entity_graph, hydrate_orderbook_graph, restore_orderbook_accounts,
+    entity_snapshot_from_graph, hydrate_entity_consensus, hydrate_entity_graph,
+    hydrate_orderbook_graph, restore_certified_board_registry, restore_orderbook_accounts,
     restore_path_checkpoint,
 };
 
@@ -221,7 +221,6 @@ fn decode_entity_checkpoint(
     keyring: &BTreeMap<String, [u8; 32]>,
 ) -> Result<DecodedRuntimeEntityCheckpoint, ConcreteCheckpointDecodeError> {
     let graph = hydrate_entity_graph(rows)?;
-    let certified_board_records = hydrate_certified_board_state(rows, &graph)?;
     if graph.entity_id != owner {
         return Err(invalid("CANONICAL_ENTITY_OWNER"));
     }
@@ -249,11 +248,7 @@ fn decode_entity_checkpoint(
         stored_accounts.accounts_root,
         orderbook,
     )?;
-    match entity_snapshot.certified_board_state.as_mut() {
-        Some(state) => state.restore_records(certified_board_records)?,
-        None if certified_board_records.is_empty() => {}
-        None => return Err(invalid("CERTIFIED_BOARD_RECORDS_WITHOUT_STATE")),
-    }
+    restore_certified_board_registry(rows, owner, entity_snapshot.certified_board_state.as_mut())?;
     let signer_private_key = *keyring
         .get(&metadata.signer_id.to_lowercase())
         .ok_or_else(|| {

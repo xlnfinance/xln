@@ -26,6 +26,8 @@ pub(crate) use context_projection::prepare_entity_context_rows;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use entity_checkpoint_projection::{CERTIFIED_BOARD_GRAPH_TAG, certified_board_rows};
+
 pub use durable::{
     DurableRuntimeProcessor, DurableRuntimeProcessorError, RuntimeDurableCommitments,
     RuntimeDurableEntityCommitment, RuntimeProcessReport, RuntimeSignerLabel,
