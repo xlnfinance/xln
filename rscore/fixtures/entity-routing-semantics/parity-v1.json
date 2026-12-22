@@ -1,4 +1,375 @@
 {
+  "admission": [
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "externalTokenId": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          }
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444"
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "receivingEntity": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "receivingEntityId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0xéééééééééééééééééééééééééééééééé",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "receivingEntity": "0xéééééééééééééééééééééééééééééééé",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0xéééééééééééééééééééééééééééééééé",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "receivingEntityId": "0xéééééééééééééééééééééééééééééééé",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "toEntityId": "0x33",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "receivingEntity": "0x33",
+          "tokenId": 1
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x33",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "5"
+          },
+          "counterpartyId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "receivingEntityId": "0x33",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": -1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 65535
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 65536
+        },
+        "type": "r2r"
+      }
+    },
+    {
+      "admitted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": -1
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 0
+        },
+        "type": "e2r"
+      }
+    },
+    {
+      "admitted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 256
+        },
+        "type": "e2r"
+      }
+    }
+  ],
   "canonicalSource": "TypeScript production EntityTx reducers",
   "cases": [
     {
@@ -224,31 +595,74 @@
   ],
   "refusals": [
     {
-      "reason": "RECEIVING_ENTITY_INVALID",
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
       "tx": {
         "data": {
           "amount": {
             "__xlnType": "BigInt",
-            "value": "5"
+            "value": "0"
           },
-          "toEntityId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "toEntityId": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "tokenId": 1
         },
         "type": "r2r"
       }
     },
     {
-      "reason": "RECEIVING_ENTITY_INVALID",
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
       "tx": {
         "data": {
           "amount": {
             "__xlnType": "BigInt",
-            "value": "5"
+            "value": "1"
           },
-          "toEntityId": "0xéééééééééééééééééééééééééééééééé",
+          "receivingEntity": "0x0000000000000000000000003333333333333333333333333333333333333333",
+          "tokenId": 0
+        },
+        "type": "r2e"
+      }
+    },
+    {
+      "reason": "ACCOUNT_PARTIES_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "counterpartyId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "receivingEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "r2c"
+      }
+    },
+    {
+      "reason": "TOKEN_OR_AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-1"
+          },
+          "toEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
           "tokenId": 1
         },
         "type": "r2r"
+      }
+    },
+    {
+      "reason": "AMOUNT_INVALID",
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "contractAddress": "0x4444444444444444444444444444444444444444",
+          "tokenType": 1
+        },
+        "type": "e2r"
       }
     },
     {
@@ -277,20 +691,6 @@
           "tokenId": 1
         },
         "type": "r2r"
-      }
-    },
-    {
-      "reason": "RECEIVING_ENTITY_INVALID",
-      "tx": {
-        "data": {
-          "amount": {
-            "__xlnType": "BigInt",
-            "value": "5"
-          },
-          "receivingEntity": "0x33",
-          "tokenId": 1
-        },
-        "type": "r2e"
       }
     },
     {
@@ -333,50 +733,6 @@
           "tokenId": 1
         },
         "type": "r2e"
-      }
-    },
-    {
-      "reason": "RECEIVING_ENTITY_INVALID",
-      "tx": {
-        "data": {
-          "amount": {
-            "__xlnType": "BigInt",
-            "value": "5"
-          },
-          "counterpartyId": "0xABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
-          "tokenId": 1
-        },
-        "type": "r2c"
-      }
-    },
-    {
-      "reason": "RECEIVING_ENTITY_INVALID",
-      "tx": {
-        "data": {
-          "amount": {
-            "__xlnType": "BigInt",
-            "value": "5"
-          },
-          "counterpartyId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "receivingEntityId": "0x22",
-          "tokenId": 1
-        },
-        "type": "r2c"
-      }
-    },
-    {
-      "reason": "RECEIVING_ENTITY_INVALID",
-      "tx": {
-        "data": {
-          "amount": {
-            "__xlnType": "BigInt",
-            "value": "5"
-          },
-          "counterpartyId": "0x33",
-          "rebalanceQuoteId": 1,
-          "tokenId": 1
-        },
-        "type": "r2c"
       }
     },
     {

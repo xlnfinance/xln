@@ -602,7 +602,7 @@ export class RuntimeP2P {
         },
         onGossipResponse: (from, payload, inReplyTo) => {
           if (!this.closing && !this.closed && this.clients.includes(client)) {
-            this.handleGossipResponse(from, payload, client, inReplyTo);
+            void this.handleGossipResponse(from, payload, client, inReplyTo);
           }
         },
         onGossipAnnounce: (from, payload) => {
@@ -1919,30 +1919,27 @@ export class RuntimeP2P {
     return selectProfileBatch(allProfiles, request, DEFAULT_GOSSIP_BATCH_LIMIT);
   }
 
-  private handleGossipResponse(from: string, payload: unknown, client?: RuntimeWsClient, inReplyTo?: string) {
+  private async handleGossipResponse(from: string, payload: unknown, client?: RuntimeWsClient, inReplyTo?: string) {
     const pending = inReplyTo ? this.profilePageRequests.get(inReplyTo) : undefined;
-    const decoded = decodeGossipPayload(payload);
-    this.applyIncomingJurisdictions(from, decoded.jurisdictions);
-    this.applyIncomingProfiles(from, decoded.profiles)
-      .then(() => {
-        if (pending && pending.client === client) pending.resolve(true);
-        if (decoded.cursor === undefined || !client || this.closing || this.closed) return;
-        // The cursor belongs to this relay session, not to the Runtime. A relay
-        // restart or an explicit full refresh may legitimately rewind it; a
-        // monotonic client watermark would then skip every new profile forever.
-        const directoryChanged = decoded.cursor !== (client.gossipCursor ?? 0);
-        client.gossipCursor = decoded.cursor;
-        if (decoded.hasMore === true) this.requestSeedGossip('incremental');
-        else if (directoryChanged) {
-          // A hubs-only page omits ordinary peers but carries the whole directory's cursor.
-          // Ask this relay once for committed recipients still missing at this revision.
-          this.requestProfileIds(client, this.missingCommittedPeerProfiles());
-        }
-      })
-      .catch(err => {
-        if (pending && pending.client === client) pending.resolve(false);
-        this.env.warn('network', 'P2P_APPLY_PROFILES_ERROR', { error: err.message });
-      });
+    const page = pending?.client === client ? pending : undefined;
+    try {
+      const decoded = decodeGossipPayload(payload);
+      this.applyIncomingJurisdictions(from, decoded.jurisdictions);
+      await this.applyIncomingProfiles(from, decoded.profiles);
+      page?.resolve(true);
+      if (decoded.cursor === undefined || !client || this.closing || this.closed) return;
+      // A relay restart or full refresh may rewind the session cursor.
+      const directoryChanged = decoded.cursor !== (client.gossipCursor ?? 0);
+      client.gossipCursor = decoded.cursor;
+      if (decoded.hasMore === true) this.requestSeedGossip('incremental');
+      else if (directoryChanged) {
+        // A hubs-only page carries the whole directory cursor but omits ordinary peers.
+        this.requestProfileIds(client, this.missingCommittedPeerProfiles());
+      }
+    } catch (error) {
+      page?.resolve(false);
+      this.env.warn('network', 'P2P_APPLY_PROFILES_ERROR', { error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   private handleGossipAnnounce(from: string, payload: unknown) {

@@ -1290,13 +1290,13 @@ impl CollateralDraft {
         token_id: u64,
         amount: U256,
     ) -> Result<(Self, Option<DraftBatchReserveIssue>), EntityKernelError> {
-        let mut batch = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
         if receiving_entity == counterparty {
             return Err(EntityKernelError::rejected(
                 "r2c",
                 "ACCOUNT_PARTIES_INVALID",
             ));
         }
+        let mut batch = draft_batch_with_candidate(state, token_id, amount, "r2c")?;
         let token_id = U256::from(token_id);
         let pair = EntityAmount {
             entity: counterparty,

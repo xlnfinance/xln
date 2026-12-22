@@ -12,8 +12,7 @@
  */
 import { isValidEntityId, toEntityId } from '../../../protocol/identity';
 import { isTokenId } from '../../../protocol/units';
-
-
+import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { ethers } from 'ethers';
 import { compareEntityIds } from '../../../entity/id';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
@@ -724,7 +723,7 @@ export function batchAddSettlement(
 
 /** Why no batch can hold this reserve spend; the Rust engine names the same reasons. */
 export const reserveSpendIssue = (receivingEntity: string, tokenId: number, amount: bigint): string | null => {
-  if (amount <= 0n || tokenId === 0 || !isTokenId(tokenId)) return 'TOKEN_OR_AMOUNT_INVALID';
+  if (amount <= 0n || amount > UINT256_MAX || tokenId === 0 || !isTokenId(tokenId)) return 'TOKEN_OR_AMOUNT_INVALID';
   return isValidEntityId(receivingEntity) ? null : 'RECEIVING_ENTITY_INVALID';
 };
 
@@ -743,8 +742,13 @@ export const reserveToExternalIssue = (receivingEntity: string, tokenId: number,
 
 /** Depository `TypeERC721`: one NFT moves as exactly 1, in both directions. */
 const ERC721_TOKEN_TYPE = 1;
-export const externalTokenToReserveIssue = (tokenType: number, amount: bigint): string | null =>
-  tokenType === ERC721_TOKEN_TYPE && amount !== 1n ? 'ERC721_AMOUNT_NOT_ONE' : null;
+export const externalTokenToReserveIssue = (tokenType: number, amount: bigint, externalTokenId: bigint): string | null => {
+  if (!Number.isInteger(tokenType) || tokenType < 0 || tokenType > 255 || externalTokenId < 0n || externalTokenId > UINT256_MAX) {
+    return `E2R_TOKEN_INVALID:${tokenType}:${externalTokenId}`;
+  }
+  if (amount <= 0n || amount > UINT256_MAX) return 'AMOUNT_INVALID';
+  return tokenType === ERC721_TOKEN_TYPE && amount !== 1n ? 'ERC721_AMOUNT_NOT_ONE' : null;
+};
 
 /**
  * Add reserve → reserve transfer to batch
@@ -757,7 +761,6 @@ export function batchAddReserveToReserve(
 ): void {
   const issue = reserveToReserveIssue(receivingEntity, tokenId, amount);
   if (issue) throw new Error(`R2R_${issue}`);
-  // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'R2R');
   requireBatchRoom(jBatchState.batch, 'reserveToReserve');
 
@@ -788,7 +791,7 @@ export function batchAddExternalTokenToReserve(
   externalTokenId: bigint = 0n,
   internalTokenId: number = 0,
 ): void {
-  const issue = externalTokenToReserveIssue(tokenType, amount);
+  const issue = externalTokenToReserveIssue(tokenType, amount, externalTokenId);
   if (issue) throw new Error(`E2R_${issue}`);
   assertBatchNotPending(jBatchState, 'E2R');
   requireBatchRoom(jBatchState.batch, 'externalTokenToReserve');

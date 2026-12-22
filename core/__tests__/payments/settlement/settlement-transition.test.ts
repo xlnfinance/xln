@@ -13,6 +13,8 @@ import { prepareAccountJClaimTx } from '../../../account/j-claims/j-claim-transi
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { applyEntityTx } from '../../../entity/tx/apply';
+import type { EntityTx } from '../../../types/entity-tx';
 import { selectSettlementContinuation } from '../../../entity/consensus/account/settlement-continuation';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -1010,40 +1012,6 @@ describe('atomic settlement Account transition', () => {
     });
   });
 
-  test('Entity proposal commits an exact continuation hash beside the Account transition', async () => {
-    const env = createEmptyEnv('settlement-transition-continuation-proposal');
-    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
-    const leftState = makeState(LEFT, addr('31'), jurisdiction, RIGHT);
-    const ops = [{ type: 'c2r' as const, tokenId: 1, amount: 4n }];
-    const result = await handleSettlePropose(leftState, {
-      type: 'settle_propose',
-      data: {
-        counterpartyEntityId: RIGHT,
-        ops,
-        executorIsLeft: true,
-        continuation: {
-          actions: [{ type: 'r2r', toEntityId: entity('33'), tokenId: 1, amount: 4n }],
-          broadcast: true,
-        },
-      },
-    }, env);
-
-    const continuation = result.newState.settlementContinuations?.get(RIGHT);
-    expect(continuation).toEqual({
-      workspaceHash: createSettlementWorkspaceHash(
-        result.newState.accounts.get(RIGHT)!.state,
-        {
-          revision: 1,
-          ops,
-          lastModifiedByLeft: true,
-          executorIsLeft: true,
-        },
-      ),
-      actions: [{ type: 'r2r', toEntityId: entity('33'), tokenId: 1, amount: 4n }],
-      broadcast: true,
-    });
-  });
-
   test.each([0, 1, 4])('settle_propose retains its withdrawal continuation through the complete Entity frame (workers=%i)', async (workers) => {
     const seed = 'settlement-continuation-frame-admission';
     const env = createEmptyEnv(seed);
@@ -1576,7 +1544,7 @@ describe('atomic settlement Account transition', () => {
     expect(state.jBatchState).toBeUndefined();
   });
 
-  test('non-executor settlement execution fails before creating any J batch state', async () => {
+  test('stale approvals, wrong executors and signed cancellations refuse only the request', async () => {
     const env = createEmptyEnv('settlement-transition-non-executor');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
     const leftSigner = registerTestSigner(env, 'settlement-transition-non-executor', '1');
@@ -1592,10 +1560,17 @@ describe('atomic settlement Account transition', () => {
     account.state.settlementWorkspace!.nonceAtSign = 1;
     account.state.settlementWorkspace!.settlementHash = `0x${'91'.repeat(32)}`;
 
-    await expect(handleSettleExecute(leftState, {
-      type: 'settle_execute',
-      data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true },
-    }, env)).rejects.toThrow('SETTLEMENT_EXECUTOR_MISMATCH');
+    for (const [tx, reason] of [
+      [{ type: 'settle_execute', data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true } }, 'SETTLEMENT_EXECUTOR_MISMATCH'],
+      [{ type: 'settle_approve', data: { counterpartyEntityId: RIGHT, workspaceHash: entity('98') } }, 'SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH'],
+      [{ type: 'settle_reject', data: { counterpartyEntityId: RIGHT } }, 'SETTLEMENT_REJECT_SIGNED_FORBIDDEN'],
+    ] satisfies [EntityTx, string][]) {
+      const rejected = await applyEntityTx(env, leftState, tx);
+      expect(rejected.skippedError).toContain(reason);
+      expect(rejected.newState).toBe(leftState);
+      expect(rejected.candidateEffects).toEqual([]);
+      expect(rejected.storageChanges).toEqual([]);
+    }
 
     expect(leftState.jBatchState).toBeUndefined();
     expect(account.mempool).toHaveLength(0);

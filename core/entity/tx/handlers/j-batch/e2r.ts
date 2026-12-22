@@ -2,7 +2,6 @@ import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { initJBatch, batchAddExternalTokenToReserve, externalTokenToReserveIssue } from '../../../../jurisdiction/machine/batch';
 import { isValidEntityId } from '../../../../protocol/identity';
-import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
@@ -26,13 +25,7 @@ export async function handleE2R(
   if (!/^0x[0-9a-fA-F]{40}$/.test(entityTx.data.contractAddress) || BigInt(contractAddress) === 0n) {
     throw new MalformedEntityFrameInputError('e2r', `INVALID_CONTRACT:${entityTx.data.contractAddress}`);
   }
-  if (tokenType > 255 || externalTokenId < 0n || externalTokenId > UINT256_MAX) {
-    throw new MalformedEntityFrameInputError('e2r', `E2R_TOKEN_INVALID:${tokenType}:${externalTokenId}`);
-  }
-  if (amount <= 0n || amount > UINT256_MAX) {
-    throw new MalformedEntityFrameInputError('e2r', 'AMOUNT_INVALID');
-  }
-  const tokenIssue = externalTokenToReserveIssue(tokenType, amount);
+  const tokenIssue = externalTokenToReserveIssue(tokenType, amount, externalTokenId);
   if (tokenIssue) throw new MalformedEntityFrameInputError('e2r', tokenIssue);
 
   const newState = prepareEntityTxState(entityState, mutableFrameState);

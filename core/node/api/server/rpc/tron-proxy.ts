@@ -119,13 +119,18 @@ export async function handleNativeRestProxy(
     );
     return new Response(result.text, { status: result.response.status, headers });
   } catch (error) {
-    createStructuredLogger('server.tron-proxy').error('request_failed', {
-      path: new URL(req.url).pathname,
+    const log = createStructuredLogger('server.tron-proxy');
+    const status = error instanceof RpcProxyError ? error.status : 502;
+    const code = error instanceof RpcProxyError ? error.code : 'TRON_PROXY_UPSTREAM_FAILED';
+    // A rejected client request never reached the node. Keep upstream failures actionable.
+    if (status < 500) log.warn('request_rejected', { code, status });
+    else log.error('request_failed', {
+      path: new URL(req.url).pathname, code, status,
       error: error instanceof Error ? error.message : String(error),
     });
     return new Response(
-      safeStringify({ error: error instanceof RpcProxyError ? error.code : 'TRON_PROXY_UPSTREAM_FAILED' }),
-      { status: error instanceof RpcProxyError ? error.status : 502, headers },
+      safeStringify({ error: code }),
+      { status, headers },
     );
   }
 }

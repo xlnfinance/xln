@@ -15,6 +15,7 @@ import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { applyEntityFrame } from '../../../core/entity/consensus/frame/application';
 import type { EntityCandidateEffect, EntityState } from '../../../core/entity/types';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
+import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import { createEmptyEnv } from '../../../core/runtime';
 import { buildJEventRangeData } from '../../../core/__tests__/helpers/j-history';
@@ -163,22 +164,17 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
 ];
 
 // A refused transfer leaves no trace: both engines reject this one transaction by the same reason.
-const WRONG_ID = `0x${'AB'.repeat(32)}`;
 const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
-  { tx: { type: 'r2r', data: { toEntityId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  { tx: { type: 'r2r', data: { toEntityId: `0x${'é'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
+  { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 0, amount: 1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'r2c', data: { counterpartyId: PEER, receivingEntityId: PEER, tokenId: 1, amount: 1n } }, reason: 'ACCOUNT_PARTIES_INVALID' },
+  { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
+  { tx: { type: 'e2r', data: { contractAddress: CONTRACT, tokenType: 1, amount: 0n } }, reason: 'AMOUNT_INVALID' },
   { tx: { type: 'r2r', data: { toEntityId: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_ZERO' },
   { tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
-  { tx: { type: 'r2e', data: { receivingEntity: '0x33', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
   { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL_ADDRESS, tokenId: 1, amount: 0n } }, reason: 'TOKEN_OR_AMOUNT_INVALID' },
   { tx: { type: 'r2e', data: { receivingEntity: EXTERNAL, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ADDRESS_INVALID' },
   { tx: { type: 'r2e', data: { receivingEntity: `0x${'00'.repeat(32)}`, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ADDRESS_INVALID' },
-  { tx: { type: 'r2c', data: { counterpartyId: WRONG_ID, tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  { tx: { type: 'r2c', data: { counterpartyId: EXTERNAL, receivingEntityId: '0x22', tokenId: 1, amount: 5n } }, reason: 'RECEIVING_ENTITY_INVALID' },
-  {
-    tx: { type: 'r2c', data: { counterpartyId: '0x33', tokenId: 1, amount: 5n, rebalanceQuoteId: 1 } },
-    reason: 'RECEIVING_ENTITY_INVALID',
-  },
   {
     tx: { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: 101n } },
     reason: '❌ Insufficient spendable reserve: have 100, need 101 token 1 (reserveToReserve[0])',
@@ -221,9 +217,43 @@ const REFUSALS: readonly Readonly<{ tx: EntityTx; reason: string }>[] = [
   { tx: { type: 'e2r', data: { contractAddress: CONTRACT, amount: -1n } }, reason: 'AMOUNT_INVALID' },
 ];
 
+// Invalid wire fields never reach the reducer, unlike a valid command that cannot execute.
+const admissionVectors = () => {
+  const limit = 1n << 256n;
+  const rows = [
+    ...[-limit, 1n - limit, limit - 1n, limit].map(amount => ({
+      type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount },
+    })),
+    { type: 'e2r', data: { contractAddress: CONTRACT, externalTokenId: 1n << 256n, amount: 1n } },
+    { type: 'e2r', data: { contractAddress: CONTRACT, amount: 1n << 256n } },
+    { type: 'r2r', data: { toEntityId: PEER, tokenId: 1, amount: -1n } },
+    ...[`0x${'AB'.repeat(32)}`, `0x${'é'.repeat(32)}`, '0x33'].flatMap(id => [
+      { type: 'r2r', data: { toEntityId: id, tokenId: 1, amount: 5n } },
+      { type: 'r2e', data: { receivingEntity: id, tokenId: 1, amount: 5n } },
+      { type: 'r2c', data: { counterpartyId: id, tokenId: 1, amount: 5n } },
+      { type: 'r2c', data: { counterpartyId: EXTERNAL, receivingEntityId: id, tokenId: 1, amount: 5n } },
+    ]),
+    ...[-1, 1, 65535, 65536].map(tokenId => ({
+      type: 'r2r', data: { toEntityId: PEER, tokenId, amount: 1n },
+    })),
+    ...[-1, 0, 256].map(tokenType => ({
+      type: 'e2r', data: { contractAddress: CONTRACT, tokenType, amount: 1n },
+    })),
+  ];
+  return JSON.parse(safeStringify(rows.map(tx => {
+    try {
+      validateEntityTx(tx, 'ROUTING_ADMISSION');
+      return { tx, admitted: true };
+    } catch {
+      return { tx, admitted: false };
+    }
+  })));
+};
+
 const refusalVectors = async () => {
   const rows = [];
   for (const { tx, reason } of REFUSALS) {
+    validateEntityTx(tx, 'ROUTING_REFUSAL_INPUT');
     const initial = state();
     const before = computeCanonicalEntityConsensusStateHashCold(initial);
     const { newState, skippedError } = await applyEntityTx(env, initial, tx);
@@ -320,6 +350,7 @@ export const executeEntityRoutingSemanticVectors = async () => {
   return {
     version: 1, canonicalSource: 'TypeScript production EntityTx reducers', cases,
     selfContinuation: await selfContinuationVector(),
+    admission: admissionVectors(),
     refusals: await refusalVectors(),
   };
 };

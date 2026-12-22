@@ -216,6 +216,7 @@ fn collection_text_key(key: &[u8], field: &str) -> Result<String, EntityKernelEr
 }
 
 fn validate_settlement_collections(
+    entity_id: &str,
     deferred: Option<&EntityCanonicalCollection>,
     continuations: Option<&EntityCanonicalCollection>,
     known_accounts: &BTreeSet<String>,
@@ -255,7 +256,7 @@ fn validate_settlement_collections(
         };
         require_hex32(workspace_hash, "SETTLEMENT_CONTINUATION_WORKSPACE_HASH")?;
         // The stored continuation is the proposed one next to the hash of its workspace.
-        crate::local_financial::check_continuation(&CanonicalValue::Object(proposed))
+        crate::local_financial::check_continuation(&CanonicalValue::Object(proposed), entity_id)
             .map_err(invalid)?;
     }
     Ok(())
@@ -396,6 +397,7 @@ pub fn restore_entity_state(
         require_entity(account_id, "KNOWN_ACCOUNT")?;
     }
     validate_settlement_collections(
+        &snapshot.entity_id,
         snapshot.deferred_account_proposals.as_ref(),
         snapshot.settlement_continuations.as_ref(),
         &snapshot.known_accounts,

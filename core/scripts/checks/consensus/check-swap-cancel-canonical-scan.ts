@@ -93,8 +93,8 @@ assertNotIncludes(activity, `case '${retiredResolve}':`, activityPath);
 const regressionPath = 'core/__tests__/audit-failfast-regressions.test.ts';
 const regression = readText(regressionPath);
 assertIncludes(regression, 'a swap request for an unopened account is refused alone', regressionPath);
-assertIncludes(regression, "skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer')", regressionPath);
-assertIncludes(regression, "skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap')", regressionPath);
+assertIncludes(regression, "expect(placed.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:placeSwapOffer')", regressionPath);
+assertIncludes(regression, "expect(cancelled.skippedError).toContain('SWAP_REQUEST_ACCOUNT_MISSING:proposeCancelSwap')", regressionPath);
 
 const sameOrderbookDirectory = 'core/entity/tx/handlers/account/orderbook/same';
 const sameOrderbookFiles = readdirSync(sameOrderbookDirectory)

@@ -22,7 +22,7 @@ const ACTION_RECIPIENTS: Readonly<Record<string, readonly [recipient: string, op
   r2c: ['counterpartyId', 'receivingEntityId'],
 };
 
-const continuationActionIssue = (value: unknown): string | null => {
+const continuationActionIssue = (value: unknown, executor?: string): string | null => {
   const action = asRecord(value);
   const type = action?.['type'];
   const recipients = typeof type === 'string' && Object.hasOwn(ACTION_RECIPIENTS, type) ? ACTION_RECIPIENTS[type] : null;
@@ -40,11 +40,12 @@ const continuationActionIssue = (value: unknown): string | null => {
   if (type === 'r2r' && recipientId === ZERO_ENTITY_ID) return 'ENTITY_INVALID';
   if (type === 'r2e' && !isExternalRecipient(recipientId)) return 'ENTITY_INVALID';
   if (optional && action[optional] !== undefined && !isEntityId(action[optional])) return 'ENTITY_INVALID';
+  if (optional && (action[optional] ?? executor) === action[recipient]) return 'ENTITY_INVALID';
   return null;
 };
 
 /** Why a continuation cannot run later. Rust `validate_continuation` names the same reasons in the same order. */
-export const settlementContinuationIssue = (value: unknown): string | null => {
+export const settlementContinuationIssue = (value: unknown, executor?: string): string | null => {
   const continuation = asRecord(value);
   if (!continuation) return 'SETTLEMENT_CONTINUATION_FIELDS_INVALID';
   const actions = continuation['actions'];
@@ -53,19 +54,19 @@ export const settlementContinuationIssue = (value: unknown): string | null => {
   if (typeof continuation['broadcast'] !== 'boolean') return 'SETTLEMENT_CONTINUATION_BROADCAST_INVALID';
   if (Object.keys(continuation).length !== 2) return 'SETTLEMENT_CONTINUATION_FIELDS_INVALID';
   for (const [index, action] of actions.entries()) {
-    const issue = continuationActionIssue(action);
+    const issue = continuationActionIssue(action, executor);
     if (issue) return `SETTLEMENT_CONTINUATION_${issue}:${index}`;
   }
   return null;
 };
 
 /** The stored continuation is the proposed one next to the hash of its workspace. */
-export const validateSettlementContinuationValue = (value: unknown, context: string): void => {
+export const validateSettlementContinuationValue = (value: unknown, context: string, executor?: string): void => {
   const { workspaceHash, ...proposed } = asRecord(value) ?? {};
   if (typeof workspaceHash !== 'string' || !ENTITY_ID_PATTERN.test(workspaceHash)) {
     throw new FinancialDataCorruptionError(`${context} workspace hash invalid`);
   }
-  const issue = settlementContinuationIssue(proposed);
+  const issue = settlementContinuationIssue(proposed, executor);
   if (issue) throw new FinancialDataCorruptionError(`${context} ${issue}`);
 };
 
@@ -129,6 +130,7 @@ export const validateEntityAccountMetadata = (
     validateSettlementContinuationValue(
       rawContinuation,
       `${context}.settlementContinuations`,
+      typeof entity['entityId'] === 'string' ? entity['entityId'] : undefined,
     );
   }
 };

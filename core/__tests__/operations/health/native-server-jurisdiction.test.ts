@@ -55,6 +55,29 @@ test('EVM configuration retains the explicit existing RPC or simulation startup 
   );
 });
 
+test('native REST distinguishes an incomplete path from a failed chain configuration read', async () => {
+  const { handleNativeRestProxy } = await import('../../../node/api/server/rpc/tron-proxy');
+  const { registerStructuredLogSink } = await import('../../../support/logger');
+  const failures: string[] = [];
+  const unsubscribe = registerStructuredLogSink(event => {
+    if (event.scope === 'server.tron-proxy' && event.level === 'error') failures.push(event.message);
+  });
+  try {
+    const base = 'https://wallet.test/api/tron/2414086651';
+    const invalid = await handleNativeRestProxy(new Request(base), {}, () => data);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: 'TRON_PROXY_PATH_DENIED' });
+    expect(failures).toEqual([]);
+    const failed = await handleNativeRestProxy(new Request(base + '/wallet/getnowblock'), {}, () => {
+      throw new Error('configuration unavailable');
+    });
+    expect(failed.status).toBe(502);
+    expect(failures).toEqual(['request_failed']);
+  } finally {
+    unsubscribe();
+  }
+});
+
 test('native REST proxy pins safe-head and signed-broadcast paths to configured hosts', async () => {
   const { nativeRestUpstream } = await import('../../../node/api/server/rpc/tron-proxy');
   expect(nativeRestUpstream(data, '/api/tron/2414086651/walletsolidity/getnowblock', 'POST')).toBe(

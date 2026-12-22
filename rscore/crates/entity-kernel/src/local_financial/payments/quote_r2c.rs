@@ -167,3 +167,30 @@ pub(super) fn apply(
     });
     Ok(())
 }
+
+#[test]
+fn a_quoted_deposit_to_self_is_refused_before_account_lookup() {
+    let mut state = EntityStateSlice::empty(hex(&[17; 32]), 1);
+    let before = state.clone();
+    let mut events = vec![];
+    let result = apply(
+        &mut state,
+        QuoteBackedR2cEntityTx {
+            counterparty: [17; 32],
+            receiving_entity: None,
+            token_id: TokenId::new(1).expect("token"),
+            amount: 1.into(),
+            rebalance_quote_id: 1,
+            rebalance_fee_token_id: None,
+            rebalance_fee_amount: None,
+        },
+        &Default::default(),
+        &mut events,
+        &mut vec![],
+    );
+    assert!(
+        matches!(result, Err(EntityKernelError::RejectedEntityTx {detail,..}) if detail == "ACCOUNT_PARTIES_INVALID")
+    );
+    assert_eq!(state, before);
+    assert!(events.is_empty());
+}

@@ -122,7 +122,7 @@ fn number(
 
 /// Why a continuation cannot run later: a proposer is refused with it, and a stored one is corrupt.
 /// The reasons are the TypeScript ones (`settlementContinuationIssue`).
-pub(crate) fn check_continuation(value: &CanonicalValue) -> Result<(), String> {
+pub(crate) fn check_continuation(value: &CanonicalValue, executor: &str) -> Result<(), String> {
     let refuse = |detail: String| format!("SETTLEMENT_CONTINUATION_{detail}");
     let CanonicalValue::Object(fields) = value else {
         return Err(refuse("FIELDS_INVALID".into()));
@@ -174,17 +174,19 @@ pub(crate) fn check_continuation(value: &CanonicalValue) -> Result<(), String> {
             _ => None,
         };
         // The Depository refuses an R2R to Entity 0 and an R2E past an address, so a signed continuation must not hold them.
-        let recipient_holds =
-            field(action, recipient)
-                .and_then(entity)
-                .is_some_and(|id| match recipient {
-                    "toEntityId" => id != [0; 32],
-                    "receivingEntity" => crate::local_control::is_external_recipient(&id),
-                    _ => true,
-                });
-        let optional_holds = optional
-            .and_then(|name| field(action, name))
-            .is_none_or(|value| entity(value).is_some());
+        let recipient_id = field(action, recipient).and_then(entity);
+        let recipient_holds = recipient_id.is_some_and(|id| match recipient {
+            "toEntityId" => id != [0; 32],
+            "receivingEntity" => crate::local_control::is_external_recipient(&id),
+            _ => true,
+        });
+        let optional_holds = optional.is_none_or(|name| {
+            let receiving = match field(action, name) {
+                Some(value) => entity(value),
+                None => decode_canonical_hex_array::<32>(executor),
+            };
+            receiving.is_some() && receiving != recipient_id
+        });
         if !recipient_holds || !optional_holds {
             return Err(refuse("ENTITY_INVALID"));
         }
@@ -361,7 +363,7 @@ pub(super) fn apply_propose(
     validate_settlement_ops(&tx.ops, proposer_is_left).map_err(|detail| refused(KIND, detail))?;
     let executor_is_left = tx.executor_is_left.unwrap_or(proposer_is_left);
     if let Some(continuation) = tx.continuation.as_ref() {
-        check_continuation(continuation).map_err(|issue| refused(KIND, issue))?;
+        check_continuation(continuation, &state.entity_id).map_err(|issue| refused(KIND, issue))?;
         if executor_is_left != proposer_is_left {
             return Err(refused(
                 KIND,
@@ -905,6 +907,8 @@ mod committed_tests {
 
     #[test]
     fn a_wrong_continuation_rejects_the_proposal_with_the_typescript_reason() {
+        let executor = format!("0x{}", "11".repeat(32));
+        let check_continuation = |plan: &CanonicalValue| super::check_continuation(plan, &executor);
         let text = |value: &str| CanonicalValue::String(value.into());
         let continuation = |fields: Vec<(&str, CanonicalValue)>| {
             let mut action = vec![
@@ -945,6 +949,19 @@ mod committed_tests {
                 );
             }
         }
+        let local = |peer| continuation(vec![("type", text("r2c")), ("counterpartyId", peer)]);
+        let same_entity = Err("SETTLEMENT_CONTINUATION_ENTITY_INVALID:0".into());
+        assert_eq!(check_continuation(&local(id("22"))), Ok(()));
+        assert_eq!(check_continuation(&local(id("11"))), same_entity);
+        let deposit = |recipient| {
+            continuation(vec![
+                ("type", text("r2c")),
+                ("counterpartyId", id("22")),
+                ("receivingEntityId", recipient),
+            ])
+        };
+        assert_eq!(check_continuation(&deposit(id("33"))), Ok(()));
+        assert_eq!(check_continuation(&deposit(id("22"))), same_entity);
         for (field, value, reason) in [
             ("toEntityId", id("00"), "ENTITY_INVALID:0"),
             ("tokenId", text("1"), "TOKEN_INVALID:0"),
