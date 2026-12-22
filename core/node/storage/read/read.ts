@@ -6,7 +6,7 @@ import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { decodeBuffer, decodeValidatedBuffer } from '../codec/codec';
 import { readBoundedValidatedValue } from '../codec/bounded-value';
-import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keyAccountJClaimNodePrefix, keyAccountJClaimPathNode, keySnapshotGraphPrefix, keySnapshotManifest, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
+import { KEY_LIVE_ACCOUNT, KEY_HEAD, KEY_LIVE_ENTITY, decodeEntityId, keySnapshotAccount, keyCertifiedBoardNodePrefix, keyCertifiedBoardPathNode, keyAccountJClaimNodePrefix, keyAccountJClaimPathNode, keySnapshotGraphPrefix, parseSnapshotGraphKey, keyFrame, keyLiveAccount, keyLiveAccountPrefix, keyLiveBook, keyLiveBookPrefix, keyLiveEntity, keyLiveReplicaMeta, keyLiveReplicaMetaPrefix, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntityPrefix, keySnapshotReplicaMeta, keySnapshotReplicaMetaPrefix, parseLiveAccountKey, parseLiveBookKey, parseSnapshotAccountKey, parseSnapshotEntityKey, prefixUpperBound, keySnapshotBook } from '../keys';
 import { readAccountStorageLayout } from '../schema/account-layout';
 import { readEntityStorageLayout } from '../schema/entity/layout';
 import {
@@ -15,6 +15,7 @@ import {
   createSnapshotRuntimeMachineGraphView,
 } from '../database/snapshot-graph-view';
 import { readRequiredRaw, iterateKeys, readValidatedOrNull } from '../database/level';
+import { readSnapshotManifest } from '../database/snapshot-manifest';
 import { listSnapshotHeights, readSnapshotDocs } from '../database/lifecycle';
 import { compareAscii } from '../../../support/collections/sorted-map-index';
 import { groupDocsByEntity } from './hydration';
@@ -41,7 +42,6 @@ import {
   validatePersistedCertifiedBoardPathNode,
   validateStorageFrameRecordValue,
   validateStorageHeadValue,
-  validateStorageSnapshotManifestValue,
 } from '../schema/authoritative-schema';
 import { readSnapshotBookGraph, readStorageBookGraph } from './book-graph';
 import { readRuntimeOutputRows } from '../wal/outbox-payload';
@@ -302,12 +302,7 @@ export const readStorageFramePayloads = async (
     if (currentMaterializedHeight === targetHeight) {
       runtimeMachine = await readRuntimeMachineGraph(db, frame.runtimeMachineRoot);
     } else {
-      const snapshotManifest = await readValidatedOrNull(
-        db,
-        keySnapshotManifest(targetHeight),
-        validateStorageSnapshotManifestValue,
-      );
-      if (snapshotManifest?.height === targetHeight) {
+      if (await readSnapshotManifest(db, targetHeight)) {
         runtimeMachine = await readRuntimeMachineGraph(
           createSnapshotRuntimeMachineGraphView(db, targetHeight),
           frame.runtimeMachineRoot,

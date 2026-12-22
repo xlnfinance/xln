@@ -1,5 +1,6 @@
 import { encodeBuffer, writeBatch } from '../codec/codec';
 import { copyKeyRange, copyKeys, deleteKeyRange, deleteKeys, iterateKeys, readValidatedOrNull } from './level';
+import { readSnapshotManifest } from './snapshot-manifest';
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
   deleteBoundedStorageValues,
@@ -55,7 +56,6 @@ import {
   assertStorageAccountDocBinding,
   assertStorageEntityDocBinding,
   validateStorageHeadValue,
-  validateStorageSnapshotManifestValue,
 } from '../schema/authoritative-schema';
 
 export const readSnapshotDocs = async (
@@ -220,19 +220,7 @@ const pruneUnpublishedSnapshots = async (
     if (height > latestHeight) {
       throw new Error(`STORAGE_SNAPSHOT_MANIFEST_AFTER_HEAD: snapshot=${height} latest=${latestHeight}`);
     }
-    const manifest = await readValidatedOrNull(
-      db,
-      keySnapshotManifest(height),
-      validateStorageSnapshotManifestValue,
-    );
-    if (!manifest || manifest.height !== height) {
-      throw new Error(
-        `STORAGE_VERIFY_SNAPSHOT_MANIFEST_HEIGHT_MISMATCH: key=${height} manifest=${String(manifest?.height)}`,
-      );
-    }
-    if (!Number.isSafeInteger(manifest.docCount) || manifest.docCount < 0) {
-      throw new Error(`STORAGE_SNAPSHOT_MANIFEST_DOC_COUNT_INVALID: height=${height} count=${manifest.docCount}`);
-    }
+    await readSnapshotManifest(db, height);
   }
   if (publishedHeight > 0 && !manifestSet.has(publishedHeight)) {
     throw new Error(`STORAGE_VERIFY_SNAPSHOT_MANIFEST_MISSING: height=${publishedHeight}`);

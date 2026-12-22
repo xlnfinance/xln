@@ -10,12 +10,11 @@ import {
   keySnapshotAccountPrefix,
   keySnapshotBookPrefix,
   keySnapshotEntityPrefix,
-  keySnapshotManifest,
   keySnapshotReplicaMetaPrefix,
   keyLiveReplicaMetaPrefix,
 } from '../keys';
-import { readRequiredRaw, countKeys, iterateKeys, readValidatedOrNull } from '../database/level';
-import { validateStorageSnapshotManifestValue } from '../schema/authoritative-schema';
+import { readRequiredRaw, countKeys, iterateKeys } from '../database/level';
+import { readSnapshotManifest } from '../database/snapshot-manifest';
 import { hydrateEntityStatesFromDocs } from './hydration';
 import { inspectSnapshotGraphRows } from './integrity/snapshot-graph';
 import { readStorageFramePayloads, readStorageFrameRecord, readStorageHead } from './read';
@@ -67,17 +66,8 @@ export const verifyStorageSnapshotAtHeight = async (
     throw new Error(`STORAGE_VERIFY_SNAPSHOT_AFTER_HEAD: snapshot=${snapshotHeight} latest=${latestHeight}`);
   }
 
-  const manifest = await readValidatedOrNull(
-    db,
-    keySnapshotManifest(snapshotHeight),
-    validateStorageSnapshotManifestValue,
-  );
+  const manifest = await readSnapshotManifest(db, snapshotHeight);
   if (!manifest) throw new Error(`STORAGE_VERIFY_SNAPSHOT_MANIFEST_MISSING: height=${snapshotHeight}`);
-  if (Math.floor(Number(manifest.height ?? 0)) !== snapshotHeight) {
-    throw new Error(
-      `STORAGE_VERIFY_SNAPSHOT_MANIFEST_HEIGHT_MISMATCH: key=${snapshotHeight} manifest=${manifest.height}`,
-    );
-  }
 
   const snapshotFrame = await readStorageFrameRecord(db, snapshotHeight);
   if (!snapshotFrame) throw new Error(`STORAGE_VERIFY_SNAPSHOT_FRAME_MISSING: height=${snapshotHeight}`);
@@ -88,10 +78,9 @@ export const verifyStorageSnapshotAtHeight = async (
     throw new Error(`STORAGE_VERIFY_SNAPSHOT_RUNTIME_MACHINE_ROOT_MISSING:height=${snapshotHeight}`);
   }
   const actualDocCount = await countSnapshotDocs(db, snapshotFrame);
-  const expectedDocCount = Math.max(0, Math.floor(Number(manifest.docCount ?? -1)));
-  if (actualDocCount !== expectedDocCount) {
+  if (actualDocCount !== manifest.docCount) {
     throw new Error(
-      `STORAGE_VERIFY_SNAPSHOT_DOC_COUNT_MISMATCH: height=${snapshotHeight} expected=${expectedDocCount} actual=${actualDocCount}`,
+      `STORAGE_VERIFY_SNAPSHOT_DOC_COUNT_MISMATCH: height=${snapshotHeight} expected=${manifest.docCount} actual=${actualDocCount}`,
     );
   }
   // Older recovery bases are pruned on the strength of this check, so the
