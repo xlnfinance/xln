@@ -289,7 +289,6 @@ export const {
   readPersistedRuntimeActivityPage,
   readPersistedCheckpointSnapshot,
   buildPersistedRuntimeRecording,
-  openDetachedRuntimeRecording,
 } = createPersistenceQueries({
   tryOpenStorageDb,
   getStorageDb,
