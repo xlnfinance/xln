@@ -3,6 +3,7 @@ import type {
   CrossJurisdictionCloseProof,
   CrossJurisdictionPullBinding,
   CrossJurisdictionPullLeg,
+  CrossJurisdictionRevealWitness,
   CrossJurisdictionRouteDomain,
   CrossJurisdictionSwapLeg,
   CrossJurisdictionSwapRoute,
@@ -12,9 +13,6 @@ import type {
 import type { AssertNever, FieldGap } from './coverage';
 
 type CrossJurisdictionDisputeConfig = CrossJurisdictionSwapRoute['sourceDisputeConfig'];
-type SourceRegistryRecord = NonNullable<CrossJurisdictionSwapRoute['sourceRegistryRecord']>;
-type TargetRegistryRecord = NonNullable<CrossJurisdictionSwapRoute['targetRegistryRecord']>;
-type PendingRegistryReveal = NonNullable<CrossJurisdictionSwapRoute['pendingSourceRegistryReveal']>;
 
 export const CROSS_JURISDICTION_BOOK_STATUSES = [
   'pending',
@@ -98,16 +96,11 @@ export const HASHABLE_CROSS_J_PULL_BINDING_FIELDS = [
   'status',
 ] as const satisfies readonly (keyof CrossJurisdictionPullBinding)[];
 
-const HASHABLE_CROSS_J_REGISTRY_RECORD_FIELDS = [
-  'fillRatio',
-  'revealedAt',
-] as const satisfies readonly (keyof SourceRegistryRecord)[];
-
-const HASHABLE_CROSS_J_PENDING_REVEAL_FIELDS = [
+const HASHABLE_CROSS_J_REVEAL_WITNESS_FIELDS = [
   'fillRatio',
   'fullSecret',
   'reveals',
-] as const satisfies readonly (keyof PendingRegistryReveal)[];
+] as const satisfies readonly (keyof CrossJurisdictionRevealWitness)[];
 
 export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
   'orderId',
@@ -146,10 +139,8 @@ export const HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS = [
   'claimedRatio',
   'sourceRegistryFillRatio',
   'targetRegistryFillRatio',
-  'sourceRegistryRecord',
-  'targetRegistryRecord',
-  'pendingSourceRegistryReveal',
-  'pendingTargetRegistryReveal',
+  'sourceReveal',
+  'targetReveal',
   'sourceClaimed',
   'targetClaimed',
   'status',
@@ -173,8 +164,6 @@ export type CrossJNestedFieldCoverage = [
   AssertNever<FieldGap<CrossJurisdictionRouteDomain, typeof HASHABLE_CROSS_J_ROUTE_DOMAIN_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionTimePolicy, typeof HASHABLE_CROSS_J_TIME_POLICY_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionPullBinding, typeof HASHABLE_CROSS_J_PULL_BINDING_FIELDS>>,
-  AssertNever<FieldGap<SourceRegistryRecord, typeof HASHABLE_CROSS_J_REGISTRY_RECORD_FIELDS>>,
-  AssertNever<FieldGap<TargetRegistryRecord, typeof HASHABLE_CROSS_J_REGISTRY_RECORD_FIELDS>>,
-  AssertNever<FieldGap<PendingRegistryReveal, typeof HASHABLE_CROSS_J_PENDING_REVEAL_FIELDS>>,
+  AssertNever<FieldGap<CrossJurisdictionRevealWitness, typeof HASHABLE_CROSS_J_REVEAL_WITNESS_FIELDS>>,
   AssertNever<FieldGap<CrossJurisdictionSwapRoute, typeof HASHABLE_CROSS_J_SWAP_ROUTE_FIELDS>>,
 ];

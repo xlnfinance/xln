@@ -303,7 +303,6 @@ pub fn prepare_certified_entity_j_intents(
                 jurisdiction_name,
                 entity_id,
                 registration,
-                reveal_hash,
                 signer_id,
                 timestamp,
             } => {
@@ -312,22 +311,13 @@ pub fn prepare_certified_entity_j_intents(
                 {
                     return Err(error("TARGET_REVEAL_ENTITY_MISMATCH"));
                 }
-                let hash = hex(&reveal_hash);
-                let witness = witnesses
-                    .get(&hash)
-                    .ok_or_else(|| error("TARGET_REVEAL_WITNESS_MISSING"))?;
-                if witness.kind != HashType::HashLadderReveal {
-                    return Err(error("TARGET_REVEAL_WITNESS_TYPE"));
-                }
                 prepared.governance.push(
                     super::target_reveal::prepare_target_reveal(
                         jurisdiction_name,
                         entity_id,
                         registration,
-                        reveal_hash,
                         signer_id,
                         timestamp,
-                        witness.hanko.clone(),
                     )
                     .map_err(|e| error(e.to_string()))?,
                 );

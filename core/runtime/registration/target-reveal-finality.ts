@@ -1,43 +1,30 @@
-import { hashHashLadderReveal } from '../../protocol/htlc/target-reveal';
-import { getJurisdictionStackId, requireJurisdictionChainId } from '../../jurisdiction/machine/jurisdiction-stack';
+import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
+import { ladderHashForPull, routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
+import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
+import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
 import type { RuntimeReplica } from '../types';
 import type { GovernanceJTx } from './governance-submit-state';
 
-/** Only the owning Entity's authenticated finalized registry projection retires
- * the signed witness. Receipt results, pending witnesses and foreign slots do not.
- * Bind the chain, Depository, ordered pair, role, ladder and immutable ratio;
- * otherwise another route/chain's reveal could strand this reveal after a reorg.
+/**
+ * A Target publication has nothing left to do when its slot is closed, its route is over, or the finalized slot already
+ * pays its ratio, whoever wrote it. One that is still scheduled also gives way to a higher one scheduled after it.
+ * A receipt proves none of this: a one-confirmation inclusion can be orphaned, so the publication is sent until then.
  */
-export const finalizedTargetReveal = (
-  env: RuntimeReplica,
-  jurisdictionName: string,
-  jTx: GovernanceJTx,
-): boolean => {
+export const isTargetRevealRetired = (env: RuntimeReplica, jurisdictionName: string, jTx: GovernanceJTx): boolean => {
   if (jTx.type !== 'hashLadderReveal') return false;
-  const state = env.state.eReplicas.get(`${jTx.entityId}:${jTx.data.signerId}`)?.state;
-  const config = state?.config.jurisdiction;
-  if (!state || !config || config.name !== jurisdictionName) return false;
-  const registration = jTx.data.registration;
-  if (hashHashLadderReveal(requireJurisdictionChainId(config.chainId), config.depositoryAddress, jTx.entityId, registration) !== jTx.data.revealHash) return false;
-  const stackId = getJurisdictionStackId(config);
-  const self = jTx.entityId.toLowerCase();
-  const peer = registration.counterpartyEntity.toLowerCase();
-  return [...(state.crossJurisdictionSwaps?.values() ?? [])].some(route => {
-    if (registration.targetRole) {
-      return route.target.jurisdiction === stackId
-        && route.target.counterpartyEntityId.toLowerCase() === self
-        && route.target.entityId.toLowerCase() === peer
-        && route.targetPull?.fullHash === registration.fullHash
-        && route.targetPull.partialRoot === registration.partialRoot
-        && route.targetRegistryFillRatio === registration.witness.fillRatio
-        && route.targetRegistryRecord?.fillRatio === registration.witness.fillRatio;
-    }
-    return route.source.jurisdiction === stackId
-      && route.source.counterpartyEntityId.toLowerCase() === self
-      && route.source.entityId.toLowerCase() === peer
-      && route.sourcePull?.fullHash === registration.fullHash
-      && route.sourcePull.partialRoot === registration.partialRoot
-      && route.sourceRegistryFillRatio === registration.witness.fillRatio
-      && route.sourceRegistryRecord?.fillRatio === registration.witness.fillRatio;
-  });
+  const now = env.state.timestamp;
+  const { registration, signerId } = jTx.data;
+  if (unixMsToUnixSFloor(toUnixMs(now)) > registration.deadline) return true;
+  const state = env.state.eReplicas.get(`${jTx.entityId}:${signerId}`)?.state;
+  const jurisdiction = state?.config.jurisdiction;
+  if (!state || jurisdiction?.name !== jurisdictionName) return false;
+  const stackId = getJurisdictionStackId(jurisdiction);
+  const slot = { ladderHash: ladderHashForPull(registration), deadline: registration.deadline };
+  const route = [...(state.crossJurisdictionSwaps?.values() ?? [])]
+    .find(candidate => routeLegOfRegistrySlot(candidate, stackId, slot) === 'target');
+  if (!route) return false;
+  const { fillRatio } = registration.witness;
+  return isCrossJurisdictionTerminalStatus(route.status)
+    || (route.targetRegistryFillRatio ?? 0) >= fillRatio
+    || (jTx.timestamp > now && (route.targetReveal?.fillRatio ?? 0) > fillRatio);
 };

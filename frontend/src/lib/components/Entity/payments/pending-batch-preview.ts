@@ -227,7 +227,7 @@ export function buildPendingBatchPreview(
     pushItem('neutral', {
       key: `hash-ladder-${index}`,
       title: 'Hash-ladder reveal',
-      subtitle: `${registration.targetRole ? 'Target' : 'Source'} ${registration.witness.fillRatio}/65535 · Account peer ${pendingBatchShortHex(registration.counterpartyEntity)}`,
+      subtitle: `Fill ${registration.witness.fillRatio}/65535 · Ladder ${pendingBatchShortHex(registration.fullHash)}`,
     });
   }
 

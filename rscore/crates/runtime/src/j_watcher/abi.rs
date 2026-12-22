@@ -24,7 +24,7 @@ pub(crate) const DISPUTE_STARTED_TOPIC: &str =
 pub(crate) const HANKO_BATCH_PROCESSED_TOPIC: &str =
     "0x6ae7376aaf94e00d6598cb4305ba9943f431e6a66da007871ecddb33f054eda3";
 pub(crate) const HASH_LADDER_REVEAL_REGISTERED_TOPIC: &str =
-    "0x318999442affc3c062a20d25242c7ae308d25ac6512df0b342d2ce54b91a149e";
+    "0x43383aff7de85fd853db6d468b39d3e0ab306de23ee9f4f512bbd5e30a77bf4a";
 pub(crate) const FOUNDATION_BOOTSTRAPPED_TOPIC: &str =
     "0xb0887eed9a1aa3118afaf26b345c629ec7b797fb3d121bbd5dd62580b361c9bd";
 pub(crate) const ENTITY_REGISTERED_TOPIC: &str =
@@ -255,14 +255,6 @@ pub(crate) fn safe_uint(word: &[u8; 32], field: &'static str) -> Result<u64, JWa
     Ok(result)
 }
 
-pub(crate) fn bool_word(word: &[u8; 32], field: &'static str) -> Result<bool, JWatcherError> {
-    match uint(word) {
-        value if value == BigUint::from(0_u8) => Ok(false),
-        value if value == BigUint::from(1_u8) => Ok(true),
-        _ => Err(JWatcherError::EventAbi(field)),
-    }
-}
-
 pub(crate) fn address_word(
     word: &[u8; 32],
     field: &'static str,
@@ -328,7 +320,7 @@ mod catalog_tests {
                 HANKO_BATCH_PROCESSED_TOPIC,
             ),
             (
-                "HashLadderRevealRegistered(bytes32,bytes32,bytes32,uint16,bytes32,bytes32[4],bool,uint256)",
+                "HashLadderRevealRegistered(bytes32,uint256,uint16,bytes32,bytes32[4])",
                 HASH_LADDER_REVEAL_REGISTERED_TOPIC,
             ),
             (

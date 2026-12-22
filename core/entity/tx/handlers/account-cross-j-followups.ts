@@ -43,6 +43,7 @@ import {
   buildCrossJurisdictionFillNoticeOutput,
   crossJurisdictionRouteSignerHint,
 } from '../j-events-htlc/cross-j-outputs';
+import { isSourceRevealUnderway } from '../j-events-htlc';
 import {
   applyCrossJurisdictionBookFillToState,
   handleAdmitCrossJurisdictionBookOrderEntityTx,
@@ -560,8 +561,7 @@ export const applySourceHubCrossJurisdictionFillProgress = (
       && sourceAccount.activeDispute
       && ratio > 0
       && route.sourcePull
-      && route.sourceRegistryFillRatio === undefined
-      && !route.pendingSourceRegistryReveal
+      && !isSourceRevealUnderway(newState, route)
     ) {
       const wakeSigner = getEntityLeaderState(newState).activeValidatorId || newState.config.validators[0];
       if (wakeSigner) {

@@ -4,6 +4,7 @@ import { PersistentEntityAccountMap } from '../../../entity/state/persistent-acc
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
+import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { rmSync } from 'node:fs';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -1327,21 +1328,6 @@ describe('audit fail-fast regressions', () => {
       deriveCrossJurisdictionPrivateSeed('cross-j-salvage-route-signer', route),
     );
     const binary = reveal.binary;
-    const revealEvent = {
-      entity: sourceHub,
-      counterpartyEntity: sourceUser,
-      ladderHash: ethers.keccak256(ethers.solidityPacked(
-        ['bytes32', 'bytes32'],
-        [route.sourcePull!.fullHash, route.sourcePull!.partialRoot],
-      )),
-      fillRatio: 0x1234,
-      fullSecret: reveal.fullSecret ?? `0x${'00'.repeat(32)}`,
-      reveals: reveal.reveals ?? [
-        `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`,
-        `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`,
-      ] as [string, string, string, string],
-      targetRole: false,
-    };
     const outputs: EntityInput[] = [];
 
     // The registry event is the only trigger: the source-user lane emits one
@@ -1351,7 +1337,8 @@ describe('audit fail-fast regressions', () => {
       queueCrossJurisdictionRevealPorts(
         sourceState,
         outputs,
-        revealEvent,
+        [route],
+        revealWitness(reveal),
         123,
       ),
     ).toBe(1);
@@ -1375,7 +1362,8 @@ describe('audit fail-fast regressions', () => {
         queueCrossJurisdictionRevealPorts(
           peerObserver,
           peerOutputs,
-          revealEvent,
+          [route],
+          revealWitness(reveal),
           123,
         ),
       ).toBe(0);

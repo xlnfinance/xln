@@ -810,8 +810,7 @@ pub(super) fn apply_source_hub_fill_progress(
                 unsigned(pull, "deadline")
                     .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
             })
-            && field(&route, "sourceRegistryFillRatio").is_none()
-            && field(&route, "pendingSourceRegistryReveal").is_none();
+            && !super::is_source_reveal_underway(state, &route, kind)?;
         if !can_register_on_chain_reveal {
             let tail = source_user
                 .as_deref()

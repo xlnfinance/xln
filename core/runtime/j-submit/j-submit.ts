@@ -1,4 +1,4 @@
-import { finalizedTargetReveal } from '../registration/target-reveal-finality';
+import { isTargetRevealRetired } from '../registration/target-reveal-finality';
 import { EvmFeeReadError, prepareEvmFeeReplacement } from './evm/evm-replacement';
 import { ethers } from 'ethers';
 import { parseReceiptLogsToJEvents, eventCarriers, type JEventCarrier } from '../../jurisdiction/machine/events/log-decoder';
@@ -334,13 +334,13 @@ const hasQueuedJSubmitResult = (env: RuntimeReplica, jTx: JTx): boolean => {
     && tx.data.attemptId === attemptId);
 };
 
-const reconcileFinalizedTargetReveal = (
+const reconcileRetiredTargetReveal = (
   env: RuntimeReplica,
   deps: RuntimeJSubmitDeps,
   jurisdictionName: string,
   jTx: JTx,
 ): boolean => {
-  if (jTx.type !== 'hashLadderReveal' || !finalizedTargetReveal(env, jurisdictionName, jTx)) return false;
+  if (jTx.type !== 'hashLadderReveal' || !isTargetRevealRetired(env, jurisdictionName, jTx)) return false;
   queueGovernanceResult(env, deps, jurisdictionName, jTx, 'reconciled');
   return true;
 };
@@ -359,7 +359,7 @@ const collectActiveJTxs = (
     !hasQueuedJSubmitResult(env, jTx) &&
     !reconcileDurablyAbortedBatch(env, deps, jInput.jurisdictionName, jTx) &&
     !reconcileDurablyStaleEntityRegistryAction(env, deps, jInput.jurisdictionName, jTx) &&
-    !reconcileFinalizedTargetReveal(env, deps, jInput.jurisdictionName, jTx) &&
+    !reconcileRetiredTargetReveal(env, deps, jInput.jurisdictionName, jTx) &&
     (!isGovernanceJTx(jTx) || governanceAttemptIsDue(jTx, now)));
 };
 

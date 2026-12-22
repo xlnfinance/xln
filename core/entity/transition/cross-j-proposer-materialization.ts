@@ -20,6 +20,7 @@ import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-pref
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
 import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
+import { isSourceRevealUnderway } from '../tx/j-events-htlc';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
 import { getNewPullSlotError, getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
@@ -388,28 +389,6 @@ const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
  * commitments in an ordinary signed command. Validators replay those exact
  * bytes and never read validator-local seeds.
  */
-const hasSourceRevealQueued = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  accountId: string,
-): boolean => {
-  if (route.sourceRegistryFillRatio !== undefined || route.pendingSourceRegistryReveal !== undefined) return true;
-  const pull = route.sourcePull;
-  const jBatchState = state.jBatchState;
-  if (!pull || !jBatchState) return false;
-  const peer = accountId.toLowerCase();
-  const batches = [
-    jBatchState.batch,
-    ...(jBatchState.sentBatch ? [jBatchState.sentBatch.batch] : []),
-    ...(jBatchState.recoveryBatches ?? []),
-  ];
-  return batches.some(batch => batch.hashLadderRegistrations.some(reg =>
-    !reg.targetRole
-    && reg.counterpartyEntity.toLowerCase() === peer
-    && reg.fullHash.toLowerCase() === pull.fullHash.toLowerCase()
-    && reg.partialRoot.toLowerCase() === pull.partialRoot.toLowerCase()));
-};
-
 export const appendDefaultProposerCrossJMaterializations = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
@@ -487,7 +466,7 @@ export const appendDefaultProposerCrossJMaterializations = (
     } else if (status === 'disputed' && account.activeDispute) {
       if (
         Math.floor(env.state.timestamp / 1000) > Number(route.sourcePull.deadline) ||
-        hasSourceRevealQueued(replica.state, route, accountId)
+        isSourceRevealUnderway(replica.state, route)
       ) continue;
     } else {
       continue;

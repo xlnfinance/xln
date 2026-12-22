@@ -1,7 +1,7 @@
 //! What a finalized dispute event of the Depository changes
 //! (TS `entity/tx/j-events.ts`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use ethabi::ethereum_types::U256;
 use sha3::{Digest, Keccak256};
@@ -22,8 +22,7 @@ use crate::j_batch::{
     proof_body_hash, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
-    scrub_settlement_ops_for_counterparty, scrub_source_registrations_for_counterparty,
-    supersede_sent_batch,
+    scrub_settlement_ops_for_counterparty, scrub_source_registrations, supersede_sent_batch,
 };
 use crate::local_financial::{
     ActiveDispute, assert_counter_identity, known_payment_reveal_secrets, outranking_counter,
@@ -225,17 +224,15 @@ fn queue_source_claims(
         result,
     } in claims
     {
-        let message = match result {
-            RevealQueueResult::Queued => {
-                format!("🌉 Cross-j claim {route_id}: registering source reveal ratio {fill_ratio}")
-            }
-            RevealQueueResult::Deferred => format!(
-                "⏳ Cross-j claim {route_id}: reveal deferred until disputeFinalizations leave the jBatch"
-            ),
-            RevealQueueResult::AlreadyQueued | RevealQueueResult::WindowExpired => continue,
-        };
-        queue_j_broadcast(state, &mut context.outputs)?;
-        push_status(&mut context.events, message);
+        if result == RevealQueueResult::Queued {
+            queue_j_broadcast(state, &mut context.outputs)?;
+            push_status(
+                &mut context.events,
+                format!(
+                    "🌉 Cross-j claim {route_id}: registering source reveal ratio {fill_ratio}"
+                ),
+            );
+        }
     }
     Ok(())
 }
@@ -582,9 +579,8 @@ pub(super) fn apply_dispute_started(
             outranked: answer != CounterAnswer::None,
         },
     )?;
-    let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    // Ask once after retirements, counter proofs and reveals have all run.
-    if removed > 0 || flushed > 0 || answer == CounterAnswer::Queued {
+    // Ask once after retirements and counter proofs have both run.
+    if removed > 0 || answer == CounterAnswer::Queued {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
     queue_known_payment_reveals(
@@ -1089,6 +1085,7 @@ pub(super) fn apply_dispute_finalized(
     retire_finalized_ops(
         state,
         context,
+        authority,
         &counterparty,
         event,
         we_are_finalizer,
@@ -1125,6 +1122,7 @@ fn invalidate_settlement_intent(
 fn retire_finalized_ops(
     state: &mut EntityStateSlice,
     context: &mut JEventContext<'_>,
+    authority: Option<&crate::EntityFrameAuthority>,
     counterparty: &str,
     event: &DisputeFinalizedEvent,
     we_are_finalizer: bool,
@@ -1138,10 +1136,12 @@ fn retire_finalized_ops(
     )?;
     let own_batch_will_ack = we_are_finalizer
         && sent_batch_owns_finality_ack(state, peer, initial_hash, event.batch_nonce);
+    let stack = crate::cross_j::own_stack(authority);
+    let source_slots = crate::cross_j::source_registry_slots(state, counterparty, &stack)?;
     let retired = retire_ops(state, own_batch_will_ack, true, |batch, _| {
         Ok(scrub_dispute_finalizations_for_counterparty(batch, &peer)
             + scrub_counter_disputes_for_counterparty(batch, &peer)
-            + scrub_source_registrations_for_counterparty(batch, &peer)
+            + scrub_source_registrations(batch, &source_slots)
             + scrub_settlement_ops_for_counterparty(
                 batch,
                 owner,
@@ -1168,58 +1168,41 @@ fn retire_finalized_ops(
     Ok(())
 }
 
-fn apply_hash_ladder_recovery_result(
-    state: &EntityStateSlice,
+/// A Target dispute that waits for this evidence receives it.
+fn record_target_recovery_result(
     context: &mut JEventContext<'_>,
-    event: &HashLadderRevealRegisteredEvent,
-    matching_pull_ids: &[String],
+    account_id: &str,
+    pull_id: &str,
+    fill_ratio: u16,
 ) -> Result<(), EntityKernelError> {
-    if !event.entity.eq_ignore_ascii_case(&state.entity_id) || matching_pull_ids.is_empty() {
-        return Ok(());
-    }
-    let account_id = event.counterparty_entity.to_ascii_lowercase();
-    let Some(view) = context.views.get(&account_id).cloned() else {
+    let Some(view) = context.views.get(account_id).cloned() else {
         return Ok(());
     };
-    let Some(mut active) = view.active_dispute.clone() else {
+    let Some(mut active) = view.active_dispute else {
         return Ok(());
     };
     let Some(mut recovery) = active.field("crossJurisdictionRecovery").cloned() else {
         return Ok(());
     };
-    let required = match recovery.field("requiredPullIds") {
-        Some(CanonicalValue::Array(values)) => values,
-        _ => return Err(invalid("HASH_LADDER_RECOVERY_REQUIRED_PULL_IDS_INVALID")),
+    let Some(CanonicalValue::Array(required)) = recovery.field("requiredPullIds") else {
+        return Err(invalid("HASH_LADDER_RECOVERY_REQUIRED_PULL_IDS_INVALID"));
     };
-    let matching = matching_pull_ids.iter().collect::<BTreeSet<_>>();
-    let mut results = match recovery.field("resultsByPullId") {
-        Some(CanonicalValue::Object(fields)) => fields.clone(),
-        _ => return Err(invalid("HASH_LADDER_RECOVERY_RESULTS_INVALID")),
-    };
-    let mut dirty = false;
-    for value in required {
-        let CanonicalValue::String(pull_id) = value else {
-            return Err(invalid("HASH_LADDER_RECOVERY_PULL_ID_INVALID"));
-        };
-        if matching.contains(pull_id) && !results.iter().any(|(existing, _)| existing == pull_id) {
-            results.push((
-                pull_id.clone(),
-                CanonicalValue::String(event.fill_ratio.to_string()),
-            ));
-            dirty = true;
-        }
-    }
-    if !dirty {
+    if !required.contains(&CanonicalValue::String(pull_id.into())) {
         return Ok(());
     }
+    let mut results = recovery
+        .field("resultsByPullId")
+        .cloned()
+        .ok_or_else(|| invalid("HASH_LADDER_RECOVERY_RESULTS_INVALID"))?;
     set_object_field(
-        &mut recovery,
-        "resultsByPullId",
-        CanonicalValue::Object(results),
+        &mut results,
+        pull_id,
+        CanonicalValue::String(fill_ratio.to_string()),
     )?;
+    set_object_field(&mut recovery, "resultsByPullId", results)?;
     set_object_field(&mut active, "crossJurisdictionRecovery", recovery)?;
     context.mutate(
-        &account_id,
+        account_id,
         AccountEnvelopeMutation::ReplaceDisputeLifecycle {
             status: view.status,
             dispute_prepare: view.dispute_prepare,
@@ -1232,16 +1215,21 @@ fn apply_hash_ladder_recovery_result(
 pub(super) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     context: &mut JEventContext<'_>,
+    authority: Option<&crate::EntityFrameAuthority>,
     event: &HashLadderRevealRegisteredEvent,
 ) -> Result<(), EntityKernelError> {
-    let applied = crate::cross_j::apply_hash_ladder_reveal_registered(state, event)?;
-    apply_hash_ladder_recovery_result(state, context, event, &applied.matching_recovery_pull_ids)?;
-    if applied.port_lane_count > 0 {
+    let stack = crate::cross_j::own_stack(authority);
+    let applied = crate::cross_j::apply_hash_ladder_reveal_registered(state, event, &stack)?;
+    for (account_id, pull_id) in &applied.raised_target_pulls {
+        record_target_recovery_result(context, account_id, pull_id, event.fill_ratio)?;
+    }
+    if !applied.outputs.is_empty() {
         push_status(
             &mut context.events,
             format!(
                 "🌉 Cross-j reveal observed: porting ratio {} to {} target lane(s)",
-                event.fill_ratio, applied.port_lane_count
+                event.fill_ratio,
+                applied.outputs.len()
             ),
         );
     }

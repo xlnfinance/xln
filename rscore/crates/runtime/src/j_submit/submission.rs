@@ -3,7 +3,9 @@ use num_bigint::BigInt;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 use xln_rscore_crypto::address_of_private_key;
-use xln_rscore_entity_kernel::j_batch::JBatchFeeOverrides;
+use xln_rscore_entity_kernel::j_batch::{
+    HashLadderRegistration, JBatchFeeOverrides, register_hash_ladder_reveal_calldata,
+};
 use xln_rscore_entity_kernel::{
     EntityRegistryActionIntent, EntityRegistryActionPayload, hash_entity_registry_action,
 };
@@ -642,34 +644,32 @@ impl<'a> JSubmitter<'a> {
         )
     }
 
+    /// Permissionless: the witness is its own authority. The publication stays pending until the
+    /// slot is final and anyone may fill the slot, so a filled one is not paid for again.
     pub fn submit_target_reveal(
         &self,
-        beneficiary: &Word,
-        registration: &xln_rscore_entity_kernel::j_batch::HashLadderRegistration,
-        reveal_hash: &Word,
-        hanko: &[u8],
+        registration: &HashLadderRegistration,
         signer_key: &Word,
-        board_authority: Option<BoardAuthorityValidator<'_>>,
     ) -> Result<JSubmitOutcome, JSubmitError> {
-        if !registration.target_role
-            || xln_rscore_entity_kernel::j_batch::hash_target_reveal(
-                self.config.chain_id,
-                self.config.depository_address,
-                *beneficiary,
-                registration,
-            ) != *reveal_hash
-        {
-            return Err(JSubmitError::Transaction("target-reveal-hash"));
+        let (ladder_hash, deadline) = registration.slot();
+        let mut slot_call = Keccak256::digest(b"hashLadderReveals(bytes32,uint256)")[..4].to_vec();
+        slot_call.extend_from_slice(&ethabi::encode(&[
+            ethabi::Token::FixedBytes(ladder_hash.to_vec()),
+            ethabi::Token::Uint(U256::from(deadline)),
+        ]));
+        let written = quantity(
+            &self.call(
+                "eth_call",
+                json!([{"to":hex(&self.config.depository_address),"data":hex(&slot_call)},"latest"]),
+            )?,
+            "target-reveal-slot",
+        )?;
+        if written >= U256::from(registration.witness.fill_ratio) {
+            return Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence);
         }
-        verify_canonical_hanko(hanko, reveal_hash, Some(beneficiary), board_authority)
-            .map_err(|reason| JSubmitError::Hanko(reason.to_string()))?;
         self.submit_calldata(
             self.config.depository_address,
-            xln_rscore_entity_kernel::j_batch::target_reveal_calldata(
-                *beneficiary,
-                registration,
-                hanko,
-            ),
+            register_hash_ladder_reveal_calldata(registration),
             signer_key,
             None,
             &[],

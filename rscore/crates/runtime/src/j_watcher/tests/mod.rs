@@ -18,6 +18,7 @@ use super::*;
 mod deployment_import;
 mod dispute;
 mod dispute_recovery;
+mod hash_ladder;
 mod token_registrations;
 mod wallet;
 
@@ -470,7 +471,7 @@ fn config() -> JWatcherConfig {
         entity_id: EntityId::parse(&hex_repeat(0xaa, 32)).expect("entity"),
         erc20_tokens: BTreeMap::new(),
         external_wallets: Vec::new(),
-        hash_ladders: Default::default(),
+        registry_slots: Default::default(),
         confirmation_depth: 0,
         max_blocks_per_poll: 16,
         last_finalized_j_height: 0,

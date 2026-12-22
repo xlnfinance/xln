@@ -15,11 +15,7 @@ import {
 import { admitDisputeFinalize } from './finalize-admission';
 import { proofBodyRevealDeadline } from './start-admission';
 import { scheduleHook } from '../../../scheduler';
-import {
-  countDeferredHashLadderReveals,
-  flushDeferredHashLadderReveals,
-  refreshCrossJurisdictionTargetRecovery,
-} from '../../j-events-htlc';
+import { refreshCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
 import {
   buildFinalProofPayload,
   selectFinalProof,
@@ -189,9 +185,9 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   if (missing.length === 0) return true;
   const timeoutSec = toUnixS(Number(active.disputeTimeout || 0));
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
-  // One canonical clock: the signed Target slot remains writable until the
-  // local on-chain disputeTimeout. Before it, missing ports wait; at/after it,
-  // ClauseEvaluator deterministically reads the latest target slot or zero.
+  // Missing ports wait until the local on-chain disputeTimeout. After it the
+  // contract decides alone: ClauseEvaluator lets the signed Target deadline
+  // pass and then reads the slot.
   if (timeoutSec > 0 && nowSec >= timeoutSec) return true;
   if (state.crontabState) {
     scheduleHook(state.crontabState, {
@@ -209,21 +205,15 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   return false;
 };
 
-/** Flush pending hash-ladder reveals before disputeFinalize can enter jBatch. */
+/** Queued hash-ladder reveals have a deadline: they leave before disputeFinalize can enter jBatch. */
 const deferFinalizeForPendingReveals = (
   state: EntityState,
   outputs: EntityInput[],
   counterpartyId: string,
   account: AccountReplica,
 ): boolean => {
-  // Pull every mutable witness into the draft before deciding. A sent batch is
-  // immutable, so its deferred witnesses remain counted and keep finalization
-  // out of the draft until the acknowledgement releases them.
-  flushDeferredHashLadderReveals(state);
-  const pendingReveals =
-    (state.jBatchState?.batch.hashLadderRegistrations.length ?? 0)
-    + countDeferredHashLadderReveals(state);
-  if (pendingReveals <= 0) return false;
+  const pendingReveals = state.jBatchState?.batch.hashLadderRegistrations.length ?? 0;
+  if (pendingReveals === 0) return false;
   const firstValidator = state.config.validators?.[0];
   if (firstValidator) {
     outputs.push({

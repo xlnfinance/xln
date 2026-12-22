@@ -434,9 +434,8 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
             proof_body(field(data, "counterProofbody", path)?, path)?,
         ]),
         "HashLadderRevealRegistered" => row.extend([
-            t("entity")?,
-            t("counterpartyEntity")?,
             b("ladderHash")?,
+            n("deadline")?,
             n("fillRatio")?,
             b("fullSecret")?,
             tuple(
@@ -445,8 +444,6 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
                     .map(|v| bytes(v, path))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            flag("targetRole")?,
-            n("revealedAt")?,
         ]),
         "DebtEnforced" => row.extend([
             t("debtor")?,

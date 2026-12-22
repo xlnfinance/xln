@@ -34,7 +34,6 @@ import {
   type JBatchState,
 } from '../../../../jurisdiction/machine/batch';
 import { findAccountKey } from '../../account-key';
-import { flushDeferredHashLadderReveals } from '../../j-events-htlc';
 import { dropRefusedOps, hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
 import {
   getJurisdictionConfigName,
@@ -283,12 +282,6 @@ export async function handleJBroadcast(
   if (sent && !hasRefusedSentBatchOps(newState, newState.jBatchState)) {
     throw rejectFailure('SENT_BATCH_PENDING',
       `SENT_BATCH_PENDING:nonce=${sent.entityNonce}:attempts=${sent.submitAttempts}`);
-  }
-
-  // Porter reveals deferred while finalize occupied the entity batch.
-  const flushed = flushDeferredHashLadderReveals(newState);
-  if (flushed > 0) {
-    addMessage(newState, `🌉 Flushed ${flushed} deferred hash-ladder reveal(s) into jBatch`);
   }
 
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.

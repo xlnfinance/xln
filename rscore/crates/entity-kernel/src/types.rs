@@ -770,7 +770,6 @@ pub enum EntityJOutput {
         jurisdiction_name: String,
         entity_id: [u8; 32],
         registration: crate::j_batch::HashLadderRegistration,
-        reveal_hash: [u8; 32],
         signer_id: String,
         timestamp: u64,
     },

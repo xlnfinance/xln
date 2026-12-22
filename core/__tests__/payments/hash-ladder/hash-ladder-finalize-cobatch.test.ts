@@ -17,18 +17,16 @@ import {
   sentBatchOwnsDisputeFinalityAck,
   terminalizeCrossJurisdictionRoutesOnFinality,
 } from '../../../entity/tx/j-events';
-import { flushDeferredHashLadderReveals } from '../../../entity/tx/j-events-htlc';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, entity, jref, makeJurisdiction, makeState } from '../../helpers/cross-j';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 
 const hash = (byte: string): string => `0x${byte.repeat(64)}`;
 
-const registration = (counterparty: string) => ({
-  counterpartyEntity: counterparty,
-  targetRole: true,
+const registration = (deadline = 100) => ({
   fullHash: hash('1'),
   partialRoot: hash('2'),
+  deadline,
   witness: {
     fillRatio: 0x1000,
     fullSecret: hash('0'),
@@ -65,28 +63,38 @@ describe('hash-ladder / dispute batch ordering', () => {
     const batch = createEmptyBatch();
     batch.disputeStarts.push({ counterentity: counterparty } as never);
     batch.disputeStarts.push({ counterentity: entity('53') } as never);
-    batch.hashLadderRegistrations.push(registration(counterparty));
+    batch.hashLadderRegistrations.push(registration());
 
     expect(scrubDisputeStartsForCounterparty(batch, counterparty)).toBe(1);
     expect(batch.disputeStarts).toHaveLength(1);
     expect(batch.hashLadderRegistrations).toHaveLength(1);
   });
 
-  test('external finality removes only stale finalization and preserves independent reveals', () => {
+  test('external finality removes only the Source reveals of that Account and preserves the others', () => {
+    const hub = entity('61');
     const counterparty = entity('62');
+    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
+    const state = makeState(hub, addr('64'), eth, counterparty);
+    const sourceRoute = (orderId: string, user: string, deadline: number) => ({
+      orderId,
+      source: { jurisdiction: jref(eth), entityId: user, counterpartyEntityId: hub },
+      target: { jurisdiction: 'elsewhere', entityId: entity('65'), counterpartyEntityId: entity('66') },
+      sourcePull: { fullHash: hash('1'), partialRoot: hash('2'), deadline },
+      targetPull: { fullHash: hash('1'), partialRoot: hash('2'), deadline: deadline + 3600 },
+    }) as unknown as CrossJurisdictionSwapRoute;
+    state.crossJurisdictionSwaps = new Map([
+      ['closed', sourceRoute('closed', counterparty, 100)],
+      ['other-user', sourceRoute('other-user', entity('63'), 200)],
+    ]);
     const batch = createEmptyBatch();
     batch.disputeFinalizations.push({ counterentity: counterparty } as never);
-    batch.hashLadderRegistrations.push(registration(counterparty));
-    batch.hashLadderRegistrations.push({ ...registration(counterparty), targetRole: false });
-    batch.hashLadderRegistrations.push({ ...registration(entity('63')), targetRole: false });
+    // This Account's reveal, the same ladder for another deadline, another user's, and one no route here knows.
+    batch.hashLadderRegistrations.push(registration(100), registration(3700), registration(200), registration(300));
 
     expect(scrubDisputeFinalizationsForCounterparty(batch, counterparty)).toBe(1);
-    expect(scrubSourceHashLadderRegistrationsForCounterparty(batch, counterparty)).toBe(1);
+    expect(scrubSourceHashLadderRegistrationsForCounterparty(state, batch, counterparty)).toBe(1);
     expect(batch.disputeFinalizations).toHaveLength(0);
-    expect(batch.hashLadderRegistrations).toEqual([
-      expect.objectContaining({ counterpartyEntity: counterparty, targetRole: true }),
-      expect.objectContaining({ counterpartyEntity: entity('63'), targetRole: false }),
-    ]);
+    expect(batch.hashLadderRegistrations.map(({ deadline }) => deadline)).toEqual([3700, 200, 300]);
   });
 
   test('observed counter-proof preserves a strictly better queued branch', () => {
@@ -124,7 +132,7 @@ describe('hash-ladder / dispute batch ordering', () => {
   test('broadcast publishes accepted reveal evidence before a queued finalization', () => {
     const counterparty = entity('72');
     const state = initJBatch();
-    batchAddHashLadderRegistration(state, registration(counterparty));
+    batchAddHashLadderRegistration(state, registration());
     state.batch.disputeFinalizations.push({ counterentity: counterparty } as never);
 
     const { selected, draft: remainder } = nextBroadcast(state, 1_000_000)!;
@@ -134,7 +142,7 @@ describe('hash-ladder / dispute batch ordering', () => {
     expect(remainder.disputeFinalizations).toHaveLength(1);
   });
 
-  test('route finality clears deferred gas work without deleting public registry state', () => {
+  test('route finality clears its own reveals without deleting public registry state', () => {
     const user = entity('81');
     const hub = entity('82');
     const state = makeState(user, addr('83'), makeJurisdiction('Base', 8453, '21', '22'), hub);
@@ -149,8 +157,9 @@ describe('hash-ladder / dispute batch ordering', () => {
       status: 'resting',
       createdAt: 1,
       updatedAt: 1,
-      pendingSourceRegistryReveal: registration(hub).witness,
-      pendingTargetRegistryReveal: registration(hub).witness,
+      sourceRegistryFillRatio: 0x1000,
+      sourceReveal: registration().witness,
+      targetReveal: registration().witness,
     } as CrossJurisdictionSwapRoute;
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     state.jBatchState = initJBatch();
@@ -158,11 +167,11 @@ describe('hash-ladder / dispute batch ordering', () => {
     const candidate = createEntityFrameCandidateState(state);
     terminalizeCrossJurisdictionRoutesOnFinality(candidate, [{ route, settledRatio: 0 }]);
     const terminal = candidate.crossJurisdictionSwaps!.get(route.orderId)!;
-    expect(terminal.pendingSourceRegistryReveal).toBeUndefined();
-    expect(terminal.pendingTargetRegistryReveal).toBeUndefined();
+    expect(terminal.sourceReveal).toBeUndefined();
+    expect(terminal.targetReveal).toBeUndefined();
+    expect(terminal.sourceRegistryFillRatio).toBe(0x1000);
     expect(terminal.status).toBe('cancelled');
     expect(route.status).toBe('resting');
-    expect(flushDeferredHashLadderReveals(candidate)).toBe(0);
   });
 
   test('Account finality cancels a raw cross-j intent before any Pull exposure exists', () => {

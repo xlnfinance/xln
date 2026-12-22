@@ -89,14 +89,14 @@ Symbol legend for on-chain Clause evaluation (`+` increases Left's $\Delta$, i.e
 | Symbol | Meaning |
 |---|---|
 | $D, \; t_{\text{reg}}, \; t_{\text{arg}}$ | Unix-second deadline $D$, `Depository.secretReveals[h]` timestamp $t_{\text{reg}}$, and dispute calldata timestamp $t_{\text{arg}}$ |
-| $t_{\text{rev}}, \; \rho_{\text{rev}}, \; \rho_{\text{claimed}}$ | `Depository.hashLadderReveals` timestamp $t_{\text{rev}}$, revealed `uint16` ratio $\rho_{\text{rev}}$, and already-folded ratio $\rho_{\text{claimed}}$ |
+| $\rho_{\text{rev}}, \; \rho_{\text{claimed}}$ | Highest `uint16` ratio $\rho_{\text{rev}}$ that `Depository.hashLadderReveals` accepted for this ladder by $D$, and already-folded ratio $\rho_{\text{claimed}}$ |
 | $t_S, \; t_{\text{open}}, \; T_{\text{loan}}, \; T_{\text{late}}, \; t_{\text{acc}}$ | `disputeStartTimestamp` $t_S$ (seconds), and millisecond loan start, term duration, late buffer, and last accrual checkpoint |
 | $A_0, \; R_0, \; \Delta t_{\text{ms}}$ | Checkpointed accrued interest $A_0$, division remainder $R_0 < 10000 T_{\text{loan}}$, and $\Delta t_{\text{ms}} = \max(0, \min(1000 t_S, t_{\text{open}} + T_{\text{loan}} + T_{\text{late}}) - t_{\text{acc}})$ |
 
 | Clause | Token legs | Time domain | On-chain settlement shift $\vec{\delta}_k(t, w)$ | Witness source |
 |---|---|---|---|---|
 | Payment | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm V$ iff $(t_{\text{reg}} \in (0, D]) \;\lor\; \big(t_{\text{arg}} \le D \land \exists s \in \text{secrets}: H(s) = h\big)$ | `Depository.secretReveals[h]`, else timed `secrets[]` |
-| Pull | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm \max\!\big(0, F(V, \rho_{\text{rev}}) - F(V, \rho_{\text{claimed}})\big)$ if $t_{\text{rev}} \in (0, D]$ and $\rho_{\text{rev}} > \rho_{\text{claimed}}$ | `Depository.hashLadderReveals` (0 calldata) |
+| Pull | $\pm V$ on token $i$ | Unix `s` ($D$) | $\pm \max\!\big(0, F(V, \rho_{\text{rev}}) - F(V, \rho_{\text{claimed}})\big)$ if $\rho_{\text{rev}} > \rho_{\text{claimed}}$ | `Depository.hashLadderReveals` (0 calldata) |
 | Swap | $\mp G_{\max}$ on $i$, $\pm W_{\max}$ on $j$ | Stateless | $(\mp g, \pm w)$ iff $0 < g \le G_{\max}, \, 0 < w \le W_{\max}, \, w G_{\max} \ge g W_{\max}$ (base leg $= 100\%$ if `FoK`), else $\vec{0}$ | Counterparty `SwapFill(give, want)` (`Uint512` check) |
 | TermLoan | $\pm P$ on token $i$ | `ms` ($1000 t_S$) | $\pm\!\left(P + A_0 + \left\lfloor \frac{P \cdot \text{bps} \cdot \Delta t_{\text{ms}} + R_0}{10000 \cdot T_{\text{loan}}} \right\rfloor\right)$ | Frozen `disputeStartTimestamp` $t_S$ (0 calldata) |
 
@@ -122,8 +122,8 @@ $$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 3{,}600\text{ s}
 | Margin component | Typical duration | Operational note |
 |---|---|---|
 | Source chain finality | `~13 min` (ETH) / `~57 s` (TRON) | Ethereum 2-epoch finalized head / native TRON solidified block (`19` of `27` SRs) |
-| Watcher observation and Target inclusion | `~1–2 min` | `Depository.registerTargetHashLadderReveal` signed by Target beneficiary's current board ([hashladder-registry-spec.md](../hashladder-registry-spec.md)) |
-| Clock skew and operator rebroadcast buffer | Remainder of `1 h` | Lagging beneficiary bears expiry risk if Target port lands after $D_{\text{target}}$ |
+| Watcher observation and Target inclusion | `~1–2 min` | `Depository.registerHashLadderReveal` by the user, their watchtower or anyone ([hashladder-registry-spec.md](../hashladder-registry-spec.md)) |
+| Clock skew and operator rebroadcast buffer | Remainder of `1 h` | The Target beneficiary bears the expiry risk if no port lands by $D_{\text{target}}$ |
 
 ```xln-trail
 trail: swap

@@ -13,36 +13,21 @@ const _abi = [
     inputs: [
       {
         internalType: "bytes32",
-        name: "ownerEntity",
-        type: "bytes32",
-      },
-      {
-        internalType: "bytes32",
-        name: "counterpartyEntity",
-        type: "bytes32",
-      },
-      {
-        internalType: "bytes32",
         name: "ladderHash",
         type: "bytes32",
       },
       {
-        internalType: "bool",
-        name: "targetRole",
-        type: "bool",
+        internalType: "uint256",
+        name: "deadline",
+        type: "uint256",
       },
     ],
-    name: "getHashLadderReveal",
+    name: "hashLadderReveals",
     outputs: [
       {
         internalType: "uint16",
         name: "fillRatio",
         type: "uint16",
-      },
-      {
-        internalType: "uint256",
-        name: "revealedAt",
-        type: "uint256",
       },
     ],
     stateMutability: "view",

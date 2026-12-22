@@ -440,7 +440,7 @@ export type HashType =
   | 'dispute'
   | 'settlement'
   | 'profile'
-  | 'hashLadderReveal' | 'jBatch'
+  | 'jBatch'
   | 'entityRegistryAction';
 
 
@@ -657,7 +657,7 @@ export interface EntityReplica {
   // Persists finalized hankos for on-chain disputes, settlements, batch submissions
   hankoWitness?: Map<string, {
     hanko: HankoString;
-    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityRegistryAction';
+    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'jBatch' | 'entityRegistryAction';
     entityHeight: number;  // Height when created
     createdAt: number;     // Timestamp
   }>;

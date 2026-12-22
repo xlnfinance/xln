@@ -1,6 +1,7 @@
 import type { ProofBodyStruct } from '../../../../jurisdictions/typechain-types/Depository.sol/Depository.js';
 import type { JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeFailureSignal } from '../../../protocol/errors/failure-taxonomy';
+import type { CrossJurisdictionRevealWitness } from '../../../types/cross-jurisdiction';
 
 export interface JBatch {
   reserveToExternalToken: Array<{
@@ -96,15 +97,11 @@ export interface JBatch {
     secret: string;
   }>;
   hashLadderRegistrations: Array<{
-    counterpartyEntity: string;
-    targetRole: boolean;
     fullHash: string;
     partialRoot: string;
-    witness: {
-      fillRatio: number;
-      fullSecret: string;
-      reveals: [string, string, string, string];
-    };
+    /** Deadline of the Pull it pays. The registry refuses the reveal after it. */
+    deadline: number;
+    witness: CrossJurisdictionRevealWitness;
   }>;
 }
 

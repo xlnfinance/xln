@@ -230,20 +230,17 @@ export type JurisdictionEvent =
       };
     })
   | (JEventMetadata & {
-      // Cross-j pull settlement evidence. The full reveal material rides the
-      // event so the sibling-chain counterparty runtime can port the
-      // registration without tracing the source transaction.
+      // Cross-j pull settlement evidence, written by anyone. The whole witness
+      // rides the event, so whoever watches this chain can carry it to the
+      // other one without tracing the transaction.
       type: 'HashLadderRevealRegistered';
       data: {
-        entity: string;
-        counterpartyEntity: string;
         ladderHash: string;
+        /** The Pull deadline this reveal counts for; the other half of its registry key. */
+        deadline: number;
         fillRatio: number;
         fullSecret: string;
         reveals: [string, string, string, string];
-        targetRole: boolean;
-        /** Exact L1 unix seconds used by role-window settlement. */
-        revealedAt: number;
       };
     })
   | (JEventMetadata & {

@@ -106,9 +106,8 @@ pub(crate) fn batch() -> ParamType {
         array(vec![address(), word()]),
         array(vec![
             word(),
-            ParamType::Bool,
             word(),
-            word(),
+            uint(),
             ParamType::Tuple(vec![
                 ParamType::Uint(16),
                 word(),

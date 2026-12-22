@@ -75,8 +75,8 @@ export const normalizeInt = (value: unknown): number | null => {
 
 /**
  * Event booleans are already ABI-decoded values. Do not accept 0/1 or text:
- * coercion here would let a malformed adapter payload change the signed Pull
- * role, which selects a different registry slot and deadline.
+ * coercion here would let a malformed adapter payload change which side
+ * proposed a signed proof.
  */
 export const normalizeBoolean = (value: unknown): boolean | null =>
   typeof value === 'boolean' ? value : null;

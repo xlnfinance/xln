@@ -2829,8 +2829,8 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
     fullSecret: 'private-test-preimage',
     reveals: ['a', 'b', 'c', 'd'] as [string, string, string, string],
   };
-  route.pendingSourceRegistryReveal = reveal;
-  route.pendingTargetRegistryReveal = reveal;
+  route.sourceReveal = reveal;
+  route.targetReveal = reveal;
   const result = await read();
   expect(result).toEqual({
     runtimeId: hubRuntimeId,

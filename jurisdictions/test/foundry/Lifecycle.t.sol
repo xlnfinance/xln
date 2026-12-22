@@ -1202,8 +1202,7 @@ contract LifecycleTest is XlnFixture {
       claimedRatio: 0,
       deadline: pullDeadline,
       fullHash: keccak256("pull-full"),
-      partialRoot: keccak256("pull-partial"),
-      targetRole: true
+      partialRoot: keccak256("pull-partial")
     });
     cb.loans = new ClauseEvaluator.TermLoan[](0);
 

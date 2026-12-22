@@ -37,8 +37,7 @@ export interface MockRevealRegistryInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "applyBatchViaRegistry"
-      | "getHashLadderReveal"
-      | "packed"
+      | "hashLadderReveals"
       | "revealSecret"
       | "secretReveals"
       | "setReveal"
@@ -64,12 +63,8 @@ export interface MockRevealRegistryInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "getHashLadderReveal",
-    values: [BytesLike, BytesLike, BytesLike, boolean]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "packed",
-    values: [BytesLike, BytesLike, BytesLike, boolean]
+    functionFragment: "hashLadderReveals",
+    values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "revealSecret",
@@ -81,14 +76,7 @@ export interface MockRevealRegistryInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "setReveal",
-    values: [
-      BytesLike,
-      BytesLike,
-      BytesLike,
-      boolean,
-      BigNumberish,
-      BigNumberish
-    ]
+    values: [BytesLike, BigNumberish, BigNumberish]
   ): string;
 
   decodeFunctionResult(
@@ -96,10 +84,9 @@ export interface MockRevealRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "getHashLadderReveal",
+    functionFragment: "hashLadderReveals",
     data: BytesLike
   ): Result;
-  decodeFunctionResult(functionFragment: "packed", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "revealSecret",
     data: BytesLike
@@ -175,19 +162,8 @@ export interface MockRevealRegistry extends BaseContract {
     "view"
   >;
 
-  getHashLadderReveal: TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
-    "view"
-  >;
-
-  packed: TypedContractMethod<
-    [arg0: BytesLike, arg1: BytesLike, arg2: BytesLike, arg3: boolean],
+  hashLadderReveals: TypedContractMethod<
+    [arg0: BytesLike, arg1: BigNumberish],
     [bigint],
     "view"
   >;
@@ -197,14 +173,7 @@ export interface MockRevealRegistry extends BaseContract {
   secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
   setReveal: TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean,
-      fillRatio: BigNumberish,
-      revealedAt: BigNumberish
-    ],
+    [ladderHash: BytesLike, deadline: BigNumberish, fillRatio: BigNumberish],
     [void],
     "nonpayable"
   >;
@@ -236,21 +205,9 @@ export interface MockRevealRegistry extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "getHashLadderReveal"
+    nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean
-    ],
-    [[bigint, bigint] & { fillRatio: bigint; revealedAt: bigint }],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "packed"
-  ): TypedContractMethod<
-    [arg0: BytesLike, arg1: BytesLike, arg2: BytesLike, arg3: boolean],
+    [arg0: BytesLike, arg1: BigNumberish],
     [bigint],
     "view"
   >;
@@ -263,14 +220,7 @@ export interface MockRevealRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "setReveal"
   ): TypedContractMethod<
-    [
-      ownerEntity: BytesLike,
-      counterpartyEntity: BytesLike,
-      ladderHash: BytesLike,
-      targetRole: boolean,
-      fillRatio: BigNumberish,
-      revealedAt: BigNumberish
-    ],
+    [ladderHash: BytesLike, deadline: BigNumberish, fillRatio: BigNumberish],
     [void],
     "nonpayable"
   >;

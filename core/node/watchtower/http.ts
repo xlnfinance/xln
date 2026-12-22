@@ -23,6 +23,7 @@ import { validateBoardExpiryStartRecordFields } from './store/decode';
 import type { StoredBoardExpiryStartRecord } from './store/types';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
+import { decodeRevealPortOrder, type RevealPortOrder } from './reveal-port';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
 import {
   PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,
@@ -456,6 +457,23 @@ export const handleTowerBoardExpiry = async (
       appointmentSequence: stored.appointmentSequence,
       updatedAt: stored.updatedAt,
     }), { headers: { 'content-type': 'application/json' } });
+  } catch (error) {
+    return errorResponse(error);
+  }
+};
+
+/** An order has no owner and no secret, so nothing in it is signed. `assertServed` refuses what this tower cannot do. */
+export const handleTowerRevealPort = async (
+  req: Request,
+  store: WatchtowerStore,
+  assertServed: (order: RevealPortOrder) => Promise<void>,
+): Promise<Response> => {
+  try {
+    const order = decodeRevealPortOrder(await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES));
+    await assertServed(order);
+    return new Response(serializeTaggedJson({ ok: true, orderKey: await store.putRevealPort(order) }), {
+      headers: { 'content-type': 'application/json' },
+    });
   } catch (error) {
     return errorResponse(error);
   }

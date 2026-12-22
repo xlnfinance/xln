@@ -33,14 +33,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Shared E2..E10 / transformer errors: Types.sol.
   // Depository-only codes stay here — not used by the Court library.
   error E11(); // UnsupportedToken
-  // Either namespace rejects a conflicting ratio; exact retries preserve
-  // first-seen evidence, including before disputes and after Pull deadlines.
-  error E12();
+  error E12(); // RevealDeadlinePassed
 
   // Immutable EntityRegistry (set in constructor, gas-efficient static calls)
   address public immutable entityRegistry;
   // Only this deployment's canonical ClauseEvaluator may define Pull ABI and
-  // authorize hash-ladder registrations from signed ProofBodies.
+  // give a hash-ladder reveal financial meaning.
   // Public getter is a deployment trust boundary, not UI convenience:
   // Runtime readiness must prove that the Depository authorizes the same
   // transformer whose ABI it uses to sign Pull clauses. Code-shape matching
@@ -52,12 +50,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   mapping (bytes => AccountInfo) public _accounts;
   mapping (bytes => mapping(uint => AccountCollateral)) public _collaterals;
 
-  // Independent reveal records. Key = (revealer Entity, ladder, role namespace).
-  // Value packs (revealedAt << 16) | fillRatio. Account/dispute semantics are
-  // intentionally absent: the signed ClauseEvaluator.Pull owns them.
-  // Sprites-like evidence scoped by authenticated writer, Account peer,
-  // ladder and signed role. No hashed duplicate of this pair is stored.
-  mapping (bytes32 => mapping (bytes32 => mapping (bytes32 => mapping (bool => uint256)))) private hashLadderReveals;
+  // Sprites-like public evidence: ladder hash => reveal deadline => highest
+  // proven fill ratio. Account and dispute semantics are intentionally absent:
+  // the signed ClauseEvaluator.Pull owns them.
+  mapping (bytes32 => mapping (uint256 => uint16)) public hashLadderReveals;
 
   mapping (bytes32 => mapping (uint => Debt[])) public _debts;
   // the current debt index to pay
@@ -136,14 +132,11 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // The full reveal material rides the event so a sibling-chain watcher can
   // port the registration without tracing the registration tx calldata.
   event HashLadderRevealRegistered(
-    bytes32 indexed entity,
-    bytes32 indexed counterpartyEntity,
-    bytes32 ladderHash,
+    bytes32 indexed ladderHash,
+    uint256 indexed deadline,
     uint16 fillRatio,
     bytes32 fullSecret,
-    bytes32[4] reveals,
-    bool targetRole,
-    uint256 revealedAt
+    bytes32[4] reveals
   );
   event TokenRegistered(uint256 indexed tokenId, uint8 tokenType, address indexed contractAddress, uint256 externalTokenId);
 
@@ -160,59 +153,13 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _tokens.push(TokenMetadata({ contractAddress: address(0), externalTokenId: 0, tokenType: TypeERC20 }));
   }
 
-  /// @notice Read a registered hash-ladder reveal. Returns (0, 0) when absent.
-  /// @dev Called by ClauseEvaluator.applyPull with the pull beneficiary as
-  /// `entity`; the transformer trusts only this registry, never calldata.
-  /// `revealedAt` is unix seconds (block.timestamp at registration).
-  function getHashLadderReveal(
-    bytes32 ownerEntity,
-    bytes32 counterpartyEntity,
-    bytes32 ladderHash,
-    bool targetRole
-  )
-    external
-    view
-    returns (uint16 fillRatio, uint256 revealedAt)
-  {
-    return HashLadderRegistry.getReveal(
-      hashLadderReveals,
-      ownerEntity,
-      counterpartyEntity,
-      ladderHash,
-      targetRole
-    );
-  }
-
-  /// @notice Target witness publication has no processBatch nonce dependency.
-  /// @dev The beneficiary's current Hanko binds chain, Depository, ordered pair,
-  /// role and all witness bytes. Replay is safe because registry records are immutable.
-  function registerTargetHashLadderReveal(
-    bytes32 beneficiary,
-    HashLadderRegistration calldata registration,
-    bytes calldata hankoData
-  ) external nonReentrant {
-    _registerHashLadderReveal(beneficiary, registration, hankoData, true);
-  }
-
-  /// @notice Source witness publication has no processBatch nonce dependency.
-  /// @dev The source hub's current Hanko binds chain, Depository, ordered pair,
-  /// role and all witness bytes. Replay is safe because registry records are immutable.
-  function registerSourceHashLadderReveal(
-    bytes32 sourceHub,
-    HashLadderRegistration calldata registration,
-    bytes calldata hankoData
-  ) external nonReentrant {
-    _registerHashLadderReveal(sourceHub, registration, hankoData, false);
-  }
-
-  function _registerHashLadderReveal(
-    bytes32 entityId,
-    HashLadderRegistration calldata registration,
-    bytes calldata hankoData,
-    bool expectTargetRole
-  ) private {
-    DepositoryOps.verifyHashLadderReveal(entityId, registration, hankoData, entityRegistry, expectTargetRole);
-    HashLadderRegistry.registerReveal(hashLadderReveals, entityId, registration);
+  /// @notice Permissionless hash-ladder reveal without a processBatch nonce dependency.
+  /// @dev The witness is its own authority. A reveal made on the Source chain can
+  /// be carried here by the beneficiary, by its watchtower or by anyone else, so
+  /// an offline beneficiary keeps its fill. Late evidence reverts instead of
+  /// spending gas on a silent no-op.
+  function registerHashLadderReveal(HashLadderRegistration calldata registration) external nonReentrant {
+    if (!HashLadderRegistry.registerReveal(hashLadderReveals, registration)) revert E12();
   }
 
   /// @notice Permissionless HTLC secret reveal without a processBatch nonce dependency.
@@ -556,18 +503,11 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       _recordSecretReveal(entityId, reveal.secret);
     }
 
-    // Reveals are Sprites-like public evidence authenticated by this batch's
-    // outer Entity Hanko. The witness itself is proof-independent, but a first
-    // publication is independent of dispute start. Signed Pull deadlines alone
-    // decide timeliness; both namespaces preserve the first witness.
+    // Hash-ladder reveals (must run before dispute finalizations). One that is
+    // mined after its deadline is skipped: it can no longer change a payout, and
+    // reverting would block every other operation of this batch on each retry.
     for (uint i = 0; i < batch.hashLadderRegistrations.length; i++) {
-      HashLadderRegistration memory registration = batch.hashLadderRegistrations[i];
-      if (registration.targetRole) revert E1();
-      HashLadderRegistry.registerReveal(
-        hashLadderReveals,
-        entityId,
-        registration
-      );
+      HashLadderRegistry.registerReveal(hashLadderReveals, batch.hashLadderRegistrations[i]);
     }
 
     // Dispute finalizations stay in Depository (too many storage refs for Court)

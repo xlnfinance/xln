@@ -79,7 +79,7 @@ pub use xln_rscore_entity_kernel::j_batch::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DurableJAttempt {
-    Batch(DurableJSubmitAttempt),
+    Batch(Box<DurableJSubmitAttempt>),
     EntityRegistry(DurableEntityRegistryActionAttempt),
     /// Exact TS maintenance lane: `mint` is a dev-chain administrative call,
     /// not a financial submit attempt and therefore has no retry FSM row.
@@ -90,7 +90,7 @@ pub enum DurableJAttempt {
 
 impl From<DurableJSubmitAttempt> for DurableJAttempt {
     fn from(value: DurableJSubmitAttempt) -> Self {
-        Self::Batch(value)
+        Self::Batch(Box::new(value))
     }
 }
 

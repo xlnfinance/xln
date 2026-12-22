@@ -9,8 +9,8 @@ import "../../../solidity/mocks/TransformerLivenessHarness.sol";
 
 /// @notice Signature-free entry into the REAL Account.prepareSettlementDeltas
 ///         bytecode (the function that owns the Account.sol:996 allowance gate
-///         and the _clampTransformerValue band), plus a fresh ordered-pair
-///         storage mirror for HashLadderRegistry.
+///         and the _clampTransformerValue band), plus a fresh storage mirror
+///         for HashLadderRegistry.
 ///
 /// Account.prepareSettlementDeltas performs no Hanko/ECDSA verification —
 /// signatures are checked by its callers — so a contract that binds its own
@@ -19,8 +19,7 @@ import "../../../solidity/mocks/TransformerLivenessHarness.sol";
 /// without modeling secp256k1.
 contract SettlementDeltasHarness {
   mapping(bytes => mapping(uint256 => AccountCollateral)) public collaterals;
-  mapping(bytes32 => mapping(bytes32 => mapping(bytes32 => mapping(bool => uint256))))
-    public ladderRecords;
+  mapping(bytes32 => mapping(uint256 => uint16)) public ladderRecords;
 
   TransformerLivenessHarness public immutable transformer;
 
@@ -147,45 +146,24 @@ contract SettlementDeltasHarness {
     }
   }
 
-  // ── ordered-pair storage mirror for HashLadderRegistry (full-fill only so
-  //    the witness check is one keccak application on derived inputs) ──
+  // ── storage mirror for HashLadderRegistry (full-fill only so the witness
+  //    check is one keccak application on derived inputs) ──
 
-  function _ladder(bytes32 writer, bytes32 counterparty, bytes32 fullSecret)
-    internal pure returns (bytes32)
-  {
-    return keccak256(
-      abi.encodePacked(
-        HashLadder.hashFullSecret(fullSecret),
-        keccak256(abi.encode(writer, counterparty, "partial"))
-      )
-    );
+  bytes32 private constant LADDER_PARTIAL_ROOT = keccak256("partial");
+
+  function ladderOf(bytes32 fullSecret) public pure returns (bytes32) {
+    return keccak256(abi.encodePacked(HashLadder.hashFullSecret(fullSecret), LADDER_PARTIAL_ROOT));
   }
 
-  /// @dev Registers a full-fill TARGET reveal (Target has no dispute-window
-  ///      dependency) and returns the post-state of the written slot.
-  function registerTarget(bytes32 writer, bytes32 counterparty, bytes32 fullSecret)
-    external returns (uint16 ratio, uint256 revealedAt)
-  {
+  /// @dev Registers a full-fill reveal through the production library.
+  function registerFull(bytes32 fullSecret, uint256 deadline) external returns (bool timely) {
     HashLadderRegistration memory reg;
-    reg.counterpartyEntity = counterparty;
-    reg.targetRole = true;
     reg.fullHash = HashLadder.hashFullSecret(fullSecret);
-    reg.partialRoot = keccak256(abi.encode(writer, counterparty, "partial"));
+    reg.partialRoot = LADDER_PARTIAL_ROOT;
+    reg.deadline = deadline;
     reg.witness.fillRatio = type(uint16).max; // FULL_FILL_RATIO fast path
     reg.witness.fullSecret = fullSecret;
-    HashLadderRegistry.registerReveal(ladderRecords, writer, reg);
-    return HashLadderRegistry.getReveal(
-      ladderRecords, writer, counterparty, _ladder(writer, counterparty, fullSecret), true
-    );
-  }
-
-  /// @dev Reads the REVERSED slot (counterparty as writer) for the same ladder.
-  function readReverse(bytes32 writer, bytes32 counterparty, bytes32 fullSecret)
-    external view returns (uint16 ratio, uint256 revealedAt)
-  {
-    return HashLadderRegistry.getReveal(
-      ladderRecords, counterparty, writer, _ladder(writer, counterparty, fullSecret), true
-    );
+    return HashLadderRegistry.registerReveal(ladderRecords, reg);
   }
 
   // ═══════════════ C4-hardening wave-2 extensions (fault modes, argument

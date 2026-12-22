@@ -443,15 +443,13 @@ fn submit_time(
 }
 
 /// Reveals never share a batch with a finalization: a chain still before the
-/// timeout reverts it, and the reveal is lost with it. Returns how many reveals
-/// have to leave first.
-fn pending_reveals(state: &mut EntityStateSlice) -> Result<usize, EntityKernelError> {
-    crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    let drafted = state
+/// timeout reverts it, and the reveal is lost with it. This many have to leave
+/// first.
+fn pending_reveals(state: &EntityStateSlice) -> usize {
+    state
         .j_batch_state
         .as_ref()
-        .map_or(0, |j_state| j_state.batch.hash_ladder_registrations.len());
-    Ok(drafted + crate::cross_j::deferred_hash_ladder_reveal_count(state)?)
+        .map_or(0, |j_state| j_state.batch.hash_ladder_registrations.len())
 }
 
 fn final_dispute_proof(
@@ -551,7 +549,7 @@ pub(crate) fn apply_finalize(
             return Ok(());
         }
     }
-    let pending = pending_reveals(state)?;
+    let pending = pending_reveals(state);
     if pending > 0 {
         push_broadcast(state, outputs)?;
         let timeout = match active.timeout {

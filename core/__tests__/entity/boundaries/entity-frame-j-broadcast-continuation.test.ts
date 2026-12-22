@@ -84,10 +84,9 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
         starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
     });
     batchState.batch.hashLadderRegistrations.push({
-      counterpartyEntity: entity('55'),
-      targetRole: true,
       fullHash: secret('67'),
       partialRoot: secret('68'),
+      deadline: 100_000,
       witness: {
         fillRatio: 1,
         fullSecret: secret('00'),
@@ -137,10 +136,9 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
   test('a reverting ERC-20 withdrawal cannot share processBatch with a hash-ladder registration', () => {
     const batchState = initJBatch();
     batchState.batch.hashLadderRegistrations.push({
-      counterpartyEntity: entity('55'),
-      targetRole: true,
       fullHash: secret('67'),
       partialRoot: secret('68'),
+      deadline: 100_000,
       witness: {
         fillRatio: 1,
         fullSecret: secret('00'),

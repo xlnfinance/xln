@@ -10,8 +10,11 @@ import {
   pruneExpired,
   upsertBoardExpiryStart,
 } from './actions';
+import { listDueRevealPorts, putRevealPort, recordRevealPortTx } from './reveal-ports';
 import type { StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
+import type { RevealPortOrder } from '../reveal-port';
 
+export type { StoredRevealPort } from './reveal-ports';
 export type {
   LastResortTowerAppointment,
   StoredBoardExpiryStartRecord,
@@ -38,6 +41,9 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     listActionReceipts: (lookupKey: string) => listActionReceipts(context, lookupKey),
     upsertBoardExpiryStart: (record: StoredBoardExpiryStartRecord) => upsertBoardExpiryStart(context, record),
     listBoardExpiryStarts: (lookupKey?: string) => listBoardExpiryStarts(context, lookupKey),
+    putRevealPort: (order: RevealPortOrder) => putRevealPort(context, order),
+    listDueRevealPorts: (now: number) => listDueRevealPorts(context, now),
+    recordRevealPortTx: (order: RevealPortOrder, txHash: string) => recordRevealPortTx(context, order, txHash),
     appendComplaint: (payload: Record<string, unknown>) => appendComplaint(context, payload),
     getStats: () => getStats(context),
     pruneExpired: () => pruneExpired(context),

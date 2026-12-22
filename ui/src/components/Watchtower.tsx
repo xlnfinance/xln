@@ -154,7 +154,9 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       </p>
       <p className="note" style={{ marginTop: 8 }}>
         A tower keeps an encrypted copy of your latest signed pages. It sees a random-looking name, the size and the
-        ciphertext; the key that opens it never leaves this device. Anyone can run one, including you.
+        ciphertext; the key that opens it never leaves this device. For a live cross-network swap it also gets the hash,
+        both networks and the deadline, so it can carry the hub’s proof across while you are offline. Anyone can run
+        one, including you.
       </p>
 
       <div className="chips" style={{ marginTop: 12 }} role="radiogroup" aria-label="Recovery mode">

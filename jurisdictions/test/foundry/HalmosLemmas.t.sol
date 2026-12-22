@@ -19,8 +19,8 @@ import {SettlementDeltasHarness} from "./helpers/SettlementDeltasHarness.sol";
 /// Account.prepareSettlementDeltas — the owner of the Account.sol:996
 /// allowance gate and the clamp band — performs no signature verification,
 /// so SettlementDeltasHarness executes the exact library code with symbolic
-/// inputs. HashLadder math and HashLadderRegistry's ordered-pair slots are
-/// likewise signature-free.
+/// inputs. HashLadder math and HashLadderRegistry's slots are likewise
+/// signature-free.
 ///
 /// Bounded model (documented in proofs/solidity/report.md):
 ///   |ondelta|, |offdelta|, |value| ≤ 2^40, allowances ≤ 2^40, digit ≤ 15,
@@ -158,39 +158,31 @@ contract HalmosLemmas is Test {
     _lemma_clampExact(ondelta, offdelta, value, rightAllowance, leftAllowance, modeSel);
   }
 
-  // ═══════════════ lemma 3: ordered-pair slot isolation (registry) ═══════════════
+  // ═══════════════ lemma 3: reveal slot isolation (registry) ═══════════════
 
-  /// @notice A full-fill TARGET registration by `writer` against `counterparty`
-  ///         writes exactly the ordered slot (writer, counterparty, ladder):
-  ///         the reversed slot reads (0, 0).
-  function _lemma_orderedPairIsolation(
-    bytes32 writer,
-    bytes32 counterparty,
-    bytes32 fullSecret
-  ) internal {
-    vm.assume(writer != counterparty);
+  /// @notice A full-fill registration writes exactly the slot (ladder, deadline)
+  ///         while the deadline is open, nothing once it has passed, and never
+  ///         the slot of another deadline.
+  function _lemma_revealSlotIsolation(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) internal {
+    vm.assume(deadline != otherDeadline);
+    bytes32 ladder = harness.ladderOf(fullSecret);
 
-    (uint16 ratio, uint256 revealedAt) = harness.registerTarget(writer, counterparty, fullSecret);
-    assertEq(uint256(ratio), type(uint16).max, "ordered-pair: direct slot ratio");
-    assertGt(revealedAt, 0, "ordered-pair: direct slot timestamp");
-
-    (uint16 revRatio, uint256 revTs) = harness.readReverse(writer, counterparty, fullSecret);
-    assertEq(uint256(revRatio), 0, "ordered-pair: write leaked into the reversed slot");
-    assertEq(revTs, 0, "ordered-pair: write leaked into the reversed slot");
+    bool timely = harness.registerFull(fullSecret, deadline);
+    assertEq(timely, block.timestamp <= deadline, "reveal slot: timeliness");
+    assertEq(
+      uint256(harness.ladderRecords(ladder, deadline)),
+      timely ? type(uint16).max : 0,
+      "reveal slot: written iff timely"
+    );
+    assertEq(uint256(harness.ladderRecords(ladder, otherDeadline)), 0, "reveal leaked into another deadline");
   }
 
-  function test_orderedPairIsolation_halmos(bytes32 writer, bytes32 counterparty, bytes32 fullSecret)
-    external
-  {
-    _lemma_orderedPairIsolation(writer, counterparty, fullSecret);
+  function test_revealSlotIsolation_halmos(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) external {
+    _lemma_revealSlotIsolation(fullSecret, deadline, otherDeadline);
   }
 
-  function check_orderedPairIsolation(
-    bytes32 writer,
-    bytes32 counterparty,
-    bytes32 fullSecret
-  ) external {
-    _lemma_orderedPairIsolation(writer, counterparty, fullSecret);
+  function check_revealSlotIsolation(bytes32 fullSecret, uint256 deadline, uint256 otherDeadline) external {
+    _lemma_revealSlotIsolation(fullSecret, deadline, otherDeadline);
   }
 
   // ═══════════════ lemma 4: hash-ladder math ═══════════════

@@ -31,7 +31,7 @@ pub use observation::{
 pub(crate) use token_registry::{read_erc20_token_registry, validate_live_catalogs};
 pub use types::{
     FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
-    WatchedExternalWallet, WatchedHashLadder,
+    WatchedExternalWallet,
 };
 pub use watcher::poll_finalized_j_events;
 pub(crate) use watcher::{

@@ -6,7 +6,7 @@ use xln_rscore_protocol::CanonicalValue;
 mod objects;
 mod primitives;
 
-use objects::{close_proof, dispute, domain, leg, pending_reveal, pull, registry, time_policy};
+use objects::{close_proof, dispute, domain, leg, pull, reveal_witness, time_policy};
 use primitives::{bigint, get, identity, integer, literal, shape, string};
 const REQUIRED: &[&str] = &[
     "orderId",
@@ -50,10 +50,8 @@ const OPTIONAL: &[&str] = &[
     "claimedRatio",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
-    "sourceRegistryRecord",
-    "targetRegistryRecord",
-    "pendingSourceRegistryReveal",
-    "pendingTargetRegistryReveal",
+    "sourceReveal",
+    "targetReveal",
     "sourceClaimed",
     "targetClaimed",
     "expiresAt",
@@ -93,10 +91,8 @@ const PROGRESS: &[&str] = &[
     "pendingClearRequestedAt",
     "sourceRegistryFillRatio",
     "targetRegistryFillRatio",
-    "sourceRegistryRecord",
-    "targetRegistryRecord",
-    "pendingSourceRegistryReveal",
-    "pendingTargetRegistryReveal",
+    "sourceReveal",
+    "targetReveal",
     "settledAt",
 ];
 const INTEGERS: &[&str] = &[
@@ -174,18 +170,8 @@ pub fn validate(value: &CanonicalValue) -> Result<(), String> {
         ("targetCloseProof", "TARGET_CLOSE", close_proof),
         ("domain", "DOMAIN", domain),
         ("timePolicy", "TIME", time_policy),
-        ("sourceRegistryRecord", "SOURCE_REGISTRY", registry),
-        ("targetRegistryRecord", "TARGET_REGISTRY", registry),
-        (
-            "pendingSourceRegistryReveal",
-            "PENDING_SOURCE",
-            pending_reveal,
-        ),
-        (
-            "pendingTargetRegistryReveal",
-            "PENDING_TARGET",
-            pending_reveal,
-        ),
+        ("sourceReveal", "SOURCE_REVEAL", reveal_witness),
+        ("targetReveal", "TARGET_REVEAL", reveal_witness),
     ];
     for (key, suffix, validate) in nested {
         if let Some(value) = get(fields, key) {

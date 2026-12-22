@@ -397,6 +397,10 @@ fn validate_pull_route(
         "claimedRatio",
         "sourceClaimed",
         "targetClaimed",
+        "sourceRegistryFillRatio",
+        "targetRegistryFillRatio",
+        "sourceReveal",
+        "targetReveal",
         "settledAt",
     ] {
         if get(route, key).is_some() {

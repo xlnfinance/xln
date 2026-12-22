@@ -4,8 +4,6 @@ import {
   decodeHashLadderBinary,
   verifyHashLadderBinary,
 } from '../../../../protocol/htlc/hash-ladder';
-import { hashTargetReveal } from '../../../../protocol/htlc/target-reveal';
-import { parseJurisdictionStackIdentity } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import { getJurisdictionConfigName } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { EntityTxReducerResult } from '../../apply';
 import type { HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
@@ -16,7 +14,9 @@ import { addMessage } from '../../../frame-events';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { normalizeEntityRef } from '../../account-key';
+import { toUnixMs, unixMsToUnixSFloor } from '../../../../protocol/units';
 import { isCrossJurisdictionTerminalStatus } from '../../../../extensions/cross-j';
+import { revealWitness } from '../../../../protocol/htlc/registry-slot';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 
 type CrossJurisdictionSalvageTx = Extract<EntityTx, { type: 'crossJurisdictionSalvage' }>;
@@ -68,13 +68,13 @@ const verifySalvageFillRatio = (
   return verifiedFillRatio;
 };
 
-
 /**
- * Target-side reveal port. The source-chain registration event is the only
- * recovery trigger: the hub cannot claim the source leg on-chain without
- * publishing portable proof, and this handler re-registers that exact material
- * on the target chain under this entity's own key. There is deliberately no
- * dispute-argument injection and no source-mirror commit anywhere in this path.
+ * Target-side reveal port. The hub cannot claim the Source leg on chain without publishing a portable proof there, and
+ * this handler publishes the same proof for the Target leg. The registry takes it from anyone, so this Entity signs
+ * nothing: a wallet, a watchtower and this Runtime may all send it, and the highest ratio wins.
+ *
+ * The first witness goes out at once. A hub that discloses higher ones step by step cannot make this Entity pay for
+ * each step: a raise waits until the Source slot is closed, and only the highest one is sent.
  */
 export const handleCrossJurisdictionSalvageEntityTx = async (
   entityState: EntityState,
@@ -98,46 +98,42 @@ export const handleCrossJurisdictionSalvageEntityTx = async (
     addMessage(newState, `🌉 Cross-j reveal port ${routeId} skipped: route not owned here`);
     return { newState, outputs };
   }
-  if (!route.targetPull) {
-    // A route this entity owns without its target pull commitment is mirror
+  const { sourcePull, targetPull } = route;
+  if (!sourcePull || !targetPull) {
+    // A route this entity owns without its pull commitments is mirror
     // corruption; porting against it would register garbage. Stay loud.
-    throw haltRuntimeFailure("CROSS_J_REVEAL_PORT_TARGET_PULL_MISSING", `CROSS_J_REVEAL_PORT_TARGET_PULL_MISSING:${routeId}:${newState.entityId}`);
+    throw haltRuntimeFailure("CROSS_J_REVEAL_PORT_PULLS_MISSING", `CROSS_J_REVEAL_PORT_PULLS_MISSING:${routeId}:${newState.entityId}`);
   }
-  if (isCrossJurisdictionTerminalStatus(route.status)) {
-    // Reliable delivery may outlive the route it was created for. Finality is
-    // authoritative: never resurrect pending registry work which could later
-    // bind against an unrelated dispute on the same Account.
-    return { newState, outputs };
-  }
+  // Reliable delivery may outlive the route it was created for, and the registry refuses a reveal after the deadline.
+  if (
+    isCrossJurisdictionTerminalStatus(route.status)
+    || unixMsToUnixSFloor(toUnixMs(newState.timestamp)) > targetPull.deadline
+  ) return { newState, outputs };
   const verifiedFillRatio = verifySalvageFillRatio(newState, route, routeId, binary, claimedFillRatio);
   if (verifiedFillRatio === null) return { newState, outputs };
-
-  // A pending batch ACK may arrive after D_target. The beneficiary certifies
-  // this immutable witness directly; the Runtime WAL outbox owns its retries.
-  const existing = route.pendingTargetRegistryReveal?.fillRatio ?? route.targetRegistryFillRatio;
-  if (existing !== undefined && existing > 0) {
-    if (existing !== verifiedFillRatio) throw new Error('J_HASH_LADDER_REGISTRATION_CONFLICT');
+  if (verifiedFillRatio <= Math.max(route.targetRegistryFillRatio ?? 0, route.targetReveal?.fillRatio ?? 0)) {
     return { newState, outputs };
   }
-  const decoded = decodeHashLadderBinary(binary);
-  const zero = `0x${'00'.repeat(32)}`;
-  const registration: HashLadderRegistration = {
-    counterpartyEntity: route.target.entityId.toLowerCase(), targetRole: true,
-    fullHash: route.targetPull.fullHash, partialRoot: route.targetPull.partialRoot,
-    witness: { fillRatio: verifiedFillRatio, fullSecret: decoded.fullSecret ?? zero,
-      reveals: decoded.reveals ?? [zero, zero, zero, zero] },
-  };
-  const domain = parseJurisdictionStackIdentity(route.target.jurisdiction);
+
   const jurisdictionName = getJurisdictionConfigName(newState.config.jurisdiction);
   const signerId = getEntityLeaderState(newState).activeValidatorId;
-  if (!domain || !jurisdictionName || !signerId) throw new Error('CROSS_J_REVEAL_PORT_DOMAIN_MISSING');
-  const revealHash = hashTargetReveal(domain.chainId, domain.depositoryAddress, self, registration);
+  if (!jurisdictionName || !signerId) throw new Error('CROSS_J_REVEAL_PORT_DOMAIN_MISSING');
   const writableRoute = getEntityCollectionValueForWrite(routes, routeId);
   if (!writableRoute) throw new Error('CROSS_J_REVEAL_PORT_ROUTE_MISSING');
-  writableRoute.pendingTargetRegistryReveal = registration.witness;
-  return { newState, outputs,
-    jOutputs: [{ jurisdictionName, jTxs: [{ type: 'hashLadderReveal', entityId: self,
-      data: { registration, revealHash, signerId }, timestamp: newState.timestamp }] }],
-    hashesToSign: [{ hash: revealHash, type: 'hashLadderReveal', context: `targetReveal:${routeId}` }],
+  const witness = revealWitness(decodeHashLadderBinary(binary));
+  const timestamp = writableRoute.targetReveal === undefined
+    ? newState.timestamp
+    : Math.max(newState.timestamp, (sourcePull.deadline + 1) * 1000);
+  writableRoute.targetReveal = witness;
+  const registration: HashLadderRegistration = {
+    fullHash: targetPull.fullHash,
+    partialRoot: targetPull.partialRoot,
+    deadline: targetPull.deadline,
+    witness,
+  };
+  return {
+    newState,
+    outputs,
+    jOutputs: [{ jurisdictionName, jTxs: [{ type: 'hashLadderReveal', entityId: self, data: { registration, signerId }, timestamp }] }],
   };
 };

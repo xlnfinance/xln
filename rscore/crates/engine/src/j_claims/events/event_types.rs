@@ -236,14 +236,12 @@ pub struct CounterDisputeRegisteredEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HashLadderRevealRegisteredEvent {
     pub metadata: JEventMetadata,
-    pub entity: String,
-    pub counterparty_entity: String,
     pub ladder_hash: [u8; 32],
+    /// The Pull deadline this reveal counts for; the other half of its registry key.
+    pub deadline: u64,
     pub fill_ratio: u16,
     pub full_secret: [u8; 32],
     pub reveals: [[u8; 32]; 4],
-    pub target_role: bool,
-    pub revealed_at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

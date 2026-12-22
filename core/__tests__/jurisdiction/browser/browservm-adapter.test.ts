@@ -9,9 +9,8 @@ import { requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { buildSingleSignerHanko } from '../../../hanko/batch';
 import { lazySingleSignerEntityId } from '../../../hanko/short';
-import { hashTargetReveal } from '../../../protocol/htlc/target-reveal';
+import { ladderHashForPull } from '../../../protocol/htlc/registry-slot';
 import type { HashLadderRegistration } from '../../../jurisdiction/machine/batch';
 import { ERC20Mock__factory } from '../../../../jurisdictions/typechain-types';
 
@@ -70,15 +69,12 @@ describe('BrowserVM JAdapter boundary', () => {
       const entityId = lazySingleSignerEntityId(signer.address);
       const fullSecret = `0x${'22'.repeat(32)}`;
       const registration: HashLadderRegistration = {
-        counterpartyEntity: `0x${'33'.repeat(32)}`, targetRole: true,
-        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash,
+        fullHash: ethers.keccak256(fullSecret), partialRoot: ethers.ZeroHash, deadline: 1233,
         witness: { fillRatio: 65535, fullSecret,
           reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash] },
       };
-      const revealHash = hashTargetReveal(31337, adapter.addresses.depository, entityId, registration);
       const tx = { type: 'hashLadderReveal' as const, entityId, timestamp: 1149000,
-        data: { registration, revealHash, signerId: signer.address.toLowerCase(),
-          hankoSignature: buildSingleSignerHanko(entityId, revealHash, signer.privateKey) } };
+        data: { registration, signerId: signer.address.toLowerCase() } };
       const env = createEmptyEnv('browservm-target-reveal');
       env.scenarioMode = true;
       env.state.timestamp = 1_173_000;
@@ -104,14 +100,10 @@ describe('BrowserVM JAdapter boundary', () => {
       expect(submitted.data.txHash).toMatch(/^0x[0-9a-f]{64}$/);
       await applyRuntimeTx(env, submitted, { isReplay: false });
       const committed = buildDurableRuntimeMachineSnapshot(env);
-      const read = () => adapter.depository.getHashLadderReveal(entityId, registration.counterpartyEntity,
-        ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['bytes32', 'bytes32'],
-          [registration.fullHash, registration.partialRoot])), true);
-      const record = await read();
-      expect(record[0]).toBe(65535n);
-      expect(record[1]).toBe(1173n);
+      const read = () => adapter.depository.hashLadderReveals(ladderHashForPull(registration), registration.deadline);
+      expect(await read()).toBe(65535n);
       await adapter.revert(beforeReveal);
-      expect((await read())[0]).toBe(0n);
+      expect(await read()).toBe(0n);
       detachLiveJAdapter(env, 'Target', adapter);
       const recovered = createEmptyEnv('target-reorg-restart');
       restoreDurableRuntimeSnapshot(recovered, committed);
@@ -125,9 +117,7 @@ describe('BrowserVM JAdapter boundary', () => {
       recovered.state.timestamp = dueAt!;
       expect(hasReadyCommittedJOutbox(recovered)).toBe(true);
       await submitRuntimeJOutbox(recovered, recovered.infrastructure!.pendingCommittedJOutbox!, deps);
-      expect((await read())[0]).toBe(65535n);
-      expect((await read())[1]).toBe(BigInt(dueAt! / 1000));
-      const republished = await read();
+      expect(await read()).toBe(65535n);
       requireRuntimeMempool(recovered).runtimeTxs = [];
       const retryResult = queued.shift();
       if (retryResult?.type !== 'recordGovernanceJSubmitResult') throw new Error('TEST_REVEAL_RETRY_RESULT_MISSING');
@@ -136,10 +126,15 @@ describe('BrowserVM JAdapter boundary', () => {
       // A second receipt still cannot retire the witness without authenticated finality.
       expect(recovered.infrastructure!.pendingCommittedJOutbox).toHaveLength(1);
       expect((await adapter.submitTx(tx, { env })).success).toBe(true);
-      expect(await read()).toEqual(republished);
+      expect(await read()).toBe(65535n);
+      // Nothing is signed, so nothing is spent: no Entity nonce moves.
       expect(await adapter.depository.entityNonces(entityId)).toBe(nonce);
-      const forged = { ...tx, data: { ...tx.data, registration: { ...registration, counterpartyEntity: `0x${'44'.repeat(32)}` } } };
+      const forged = { ...tx, data: { ...tx.data, registration: { ...registration, partialRoot: `0x${'44'.repeat(32)}`,
+        fullHash: `0x${'55'.repeat(32)}` } } };
       expect((await adapter.submitTx(forged, { env })).success).toBe(false);
+      const late = { ...tx, data: { ...tx.data, registration: { ...registration, partialRoot: `0x${'44'.repeat(32)}` } } };
+      expect((await adapter.submitTx(late, { env, timestamp: 1_234_000 })).success).toBe(false);
+      expect((await adapter.submitTx(late, { env, timestamp: 1_233_999 })).success).toBe(true);
     } finally { await adapter.close(); }
   }, 30_000);
 

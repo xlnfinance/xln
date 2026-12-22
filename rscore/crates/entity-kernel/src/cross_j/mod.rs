@@ -38,13 +38,13 @@ use crate::{
     SameJOffer, Side,
 };
 
+use crate::j_batch::{HashLadderRegistration, HashLadderWitness, RegistrySlot};
 use crate::local_tx::is_self_runtime_continuation_kind;
 use crate::swapbook::SameJOutputDelta;
 
 #[derive(Clone, Debug, Default)]
 pub struct CrossJurisdictionApplyResult {
     pub j_outputs: Vec<crate::EntityJOutput>,
-    pub hashes_to_sign: Vec<crate::HashToSign>,
     pub outputs: Vec<LocalEntityOutput>,
     pub proposal_work: Vec<AccountProposalWork>,
     pub(crate) events: Vec<EntityFrameEvent>,
@@ -54,9 +54,10 @@ pub struct CrossJurisdictionApplyResult {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HashLadderRevealApplyResult {
+    /// One reveal port per Target lane.
     pub outputs: Vec<LocalEntityOutput>,
-    pub matching_recovery_pull_ids: Vec<String>,
-    pub port_lane_count: usize,
+    /// The (Account, Pull) of every Target leg this reveal raised.
+    pub raised_target_pulls: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -305,12 +306,36 @@ fn route(tx: &CanonicalEntityTx) -> Result<CanonicalValue, EntityKernelError> {
     canonical_route(route, tx.kind)
 }
 
+/// What a registry shows and what this Entity disclosed are its own facts. A copy that claims a
+/// paid slot would make this Entity skip its own reveal, so a sibling's route never carries them in.
+fn without_registry_evidence(
+    mut route: CanonicalValue,
+) -> Result<CanonicalValue, EntityKernelError> {
+    for name in [
+        "sourceRegistryFillRatio",
+        "targetRegistryFillRatio",
+        "sourceReveal",
+        "targetReveal",
+    ] {
+        remove(&mut route, name)?;
+    }
+    Ok(route)
+}
+
+/// The route a registration stores. The Account judges the locks of this one: a verdict on any other
+/// would leave the registration without an answer.
+fn registration_route(tx: &CanonicalEntityTx) -> Result<CanonicalValue, EntityKernelError> {
+    route(tx).and_then(without_registry_evidence)
+}
+
 /// A route another Hub wrote: one we cannot canonicalize costs that Hub its message.
 fn peer_route(
     route: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<CanonicalValue, EntityKernelError> {
-    canonical_route(route, kind).map_err(|error| rejected(kind, format!("ROUTE_INVALID:{error}")))
+    canonical_route(route, kind)
+        .map_err(|error| rejected(kind, format!("ROUTE_INVALID:{error}")))
+        .and_then(without_registry_evidence)
 }
 
 fn route_order_id(kind: EntityTxKind, route: &CanonicalValue) -> Result<&str, EntityKernelError> {
@@ -357,10 +382,113 @@ fn pull_ladder_hash(pull: &CanonicalValue) -> Result<[u8; 32], EntityKernelError
             .ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_PARTIAL_ROOT_MISSING"))?,
         "CROSS_J_PULL_PARTIAL_ROOT",
     )?;
-    let mut encoded = [0_u8; 64];
-    encoded[..32].copy_from_slice(&full_hash);
-    encoded[32..].copy_from_slice(&partial_root);
-    Ok(Keccak256::digest(encoded).into())
+    Ok(crate::j_batch::ladder_hash(&full_hash, &partial_root))
+}
+
+/// TS `getJurisdictionStackId`. Empty without a jurisdiction: no leg is on it.
+pub(crate) fn own_stack(authority: Option<&EntityFrameAuthority>) -> String {
+    authority
+        .and_then(|authority| authority.config.jurisdiction.as_ref())
+        .and_then(|jurisdiction| {
+            let chain_id = unsigned(jurisdiction, "chainId").filter(|value| *value > 0)?;
+            let depository = text(jurisdiction, "depositoryAddress").map(normalized)?;
+            Some(format!("stack:{chain_id}:{depository}"))
+        })
+        .unwrap_or_default()
+}
+
+/// The registry files a reveal under (ladder, deadline) and never says for whom. Both legs of a
+/// route share the ladder, so the deadline and the chain tell which leg a slot pays. `None` for a
+/// leg on another chain.
+fn route_registry_slot(
+    route: &CanonicalValue,
+    leg: &str,
+    stack: &str,
+) -> Result<Option<RegistrySlot>, EntityKernelError> {
+    if nested_text(route, leg, "jurisdiction")
+        .is_none_or(|value| !value.eq_ignore_ascii_case(stack))
+    {
+        return Ok(None);
+    }
+    let Some(pull) = field(route, &format!("{leg}Pull")) else {
+        return Ok(None);
+    };
+    let deadline = unsigned(pull, "deadline")
+        .ok_or_else(|| cross_j_event_invalid("CROSS_J_PULL_DEADLINE_MISSING"))?;
+    Ok(Some((pull_ladder_hash(pull)?, deadline)))
+}
+
+fn stored_routes(state: &EntityStateSlice) -> impl Iterator<Item = &CanonicalValue> {
+    state
+        .cross_jurisdiction_swaps
+        .iter()
+        .flat_map(EntityCanonicalCollection::keyed_values)
+        .map(|(_, route)| route)
+}
+
+/// Every registry slot on this Entity's chain that pays a stored route: the only reveals it reads.
+pub fn watched_registry_slots(
+    state: &EntityStateSlice,
+    authority: Option<&EntityFrameAuthority>,
+) -> Result<BTreeSet<RegistrySlot>, EntityKernelError> {
+    let stack = own_stack(authority);
+    let mut slots = BTreeSet::new();
+    for route in stored_routes(state) {
+        for leg in ["source", "target"] {
+            slots.extend(route_registry_slot(route, leg, &stack)?);
+        }
+    }
+    Ok(slots)
+}
+
+/// A Target publication has nothing left to do when its route is over or the finalized slot already
+/// pays its ratio, whoever wrote it. One that is still scheduled also gives way to a higher one
+/// scheduled after it.
+pub fn is_target_reveal_settled(
+    state: &EntityStateSlice,
+    authority: Option<&EntityFrameAuthority>,
+    registration: &HashLadderRegistration,
+    scheduled: bool,
+) -> Result<bool, EntityKernelError> {
+    let stack = own_stack(authority);
+    let slot = Some(registration.slot());
+    for route in stored_routes(state) {
+        if route_registry_slot(route, "target", &stack)? != slot {
+            continue;
+        }
+        let ratio = u64::from(registration.witness.fill_ratio);
+        let registered = unsigned(route, "targetRegistryFillRatio").unwrap_or(0);
+        let latest = field(route, "targetReveal")
+            .and_then(|witness| unsigned(witness, "fillRatio"))
+            .unwrap_or(0);
+        return Ok(terminal_route(route) || registered >= ratio || (scheduled && latest > ratio));
+    }
+    Ok(false)
+}
+
+/// The routes whose Source leg pays this Hub from one Account.
+fn source_hub_routes<'state>(
+    state: &'state EntityStateSlice,
+    counterparty: &str,
+) -> impl Iterator<Item = &'state CanonicalValue> {
+    let hub = normalized(&state.entity_id);
+    let user = normalized(counterparty);
+    stored_routes(state).filter(move |route| {
+        let party = |name| nested_text(route, "source", name).map(normalized);
+        party("counterpartyEntityId").as_ref() == Some(&hub)
+            && party("entityId").as_ref() == Some(&user)
+    })
+}
+
+/// The registry slots of those Source legs.
+pub(crate) fn source_registry_slots(
+    state: &EntityStateSlice,
+    counterparty: &str,
+    stack: &str,
+) -> Result<BTreeSet<RegistrySlot>, EntityKernelError> {
+    source_hub_routes(state, counterparty)
+        .filter_map(|route| route_registry_slot(route, "source", stack).transpose())
+        .collect()
 }
 
 fn hash_ladder_binary(event: &HashLadderRevealRegisteredEvent) -> String {
@@ -705,7 +833,8 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
             }
             EntityTxKind::RegisterCrossJurisdictionSwap => {
                 // A route that yields no lock is judged by apply itself.
-                let work = route(tx).and_then(|route| registration_work(state, &route, tx.kind));
+                let work = registration_route(tx)
+                    .and_then(|route| registration_work(state, &route, tx.kind));
                 for lane in work.unwrap_or_default() {
                     let request = requests.entry(lane.account_id.clone()).or_default();
                     request.account_id = lane.account_id;
@@ -1053,57 +1182,6 @@ pub fn build_proposer_materializations(
             ]),
         )?);
     }
-    let has_source_reveal_queued = |route: &CanonicalValue, source_user: &str| -> bool {
-        if field(route, "sourceRegistryFillRatio").is_some()
-            || field(route, "pendingSourceRegistryReveal").is_some()
-        {
-            return true;
-        }
-        let Some(pull) = field(route, "sourcePull") else {
-            return false;
-        };
-        let Some(j_state) = state.j_batch_state.as_ref() else {
-            return false;
-        };
-        let (Some(full_hash), Some(partial_root)) = (
-            text(pull, "fullHash").and_then(|h| {
-                word(
-                    h,
-                    EntityTxKind::MaterializeCrossJurisdictionClear,
-                    "FULL_HASH",
-                )
-                .ok()
-            }),
-            text(pull, "partialRoot").and_then(|h| {
-                word(
-                    h,
-                    EntityTxKind::MaterializeCrossJurisdictionClear,
-                    "PARTIAL_ROOT",
-                )
-                .ok()
-            }),
-        ) else {
-            return false;
-        };
-        let Ok(peer) = word(
-            source_user,
-            EntityTxKind::MaterializeCrossJurisdictionClear,
-            "PEER",
-        ) else {
-            return false;
-        };
-        std::iter::once(&j_state.batch)
-            .chain(j_state.sent_batch.as_ref().map(|sent| &sent.batch))
-            .chain(j_state.recovery_batches.iter())
-            .any(|batch| {
-                batch.hash_ladder_registrations.iter().any(|reg| {
-                    !reg.target_role
-                        && reg.counterparty_entity == peer
-                        && reg.full_hash == full_hash
-                        && reg.partial_root == partial_root
-                })
-            })
-    };
     for (order_id, route) in &routes {
         if text(route, "status") != Some("clear_requested")
             || field(route, "sourcePull").is_none()
@@ -1153,7 +1231,12 @@ pub fn build_proposer_materializations(
             let deadline = field(route, "sourcePull")
                 .and_then(|pull| unsigned(pull, "deadline"))
                 .unwrap_or(0);
-            if runtime_timestamp / 1_000 > deadline || has_source_reveal_queued(route, &source_user)
+            if runtime_timestamp / 1_000 > deadline
+                || is_source_reveal_underway(
+                    state,
+                    route,
+                    EntityTxKind::MaterializeCrossJurisdictionClear,
+                )?
             {
                 continue;
             }
@@ -1445,236 +1528,140 @@ pub(crate) fn queue_sibling_dispute_fanout(
         .collect())
 }
 
-fn registry_record(
-    route: &CanonicalValue,
-    event: &HashLadderRevealRegisteredEvent,
-    target_role: bool,
-    order_id: &str,
-) -> Result<CanonicalValue, EntityKernelError> {
-    if event.revealed_at == 0 {
-        return Err(cross_j_event_invalid(format!(
-            "CROSS_J_REGISTRY_REVEALED_AT_INVALID:{order_id}:{}",
-            event.revealed_at
-        )));
-    }
-    let field_name = if target_role {
-        "targetRegistryRecord"
-    } else {
-        "sourceRegistryRecord"
-    };
-    if let Some(existing) = field(route, field_name) {
-        let old_ratio = unsigned(existing, "fillRatio").ok_or_else(|| {
-            cross_j_event_invalid(format!("CROSS_J_REGISTRY_RECORD_INVALID:{order_id}"))
-        })?;
-        let old_time = unsigned(existing, "revealedAt").ok_or_else(|| {
-            cross_j_event_invalid(format!("CROSS_J_REGISTRY_RECORD_INVALID:{order_id}"))
-        })?;
-        let next_ratio = u64::from(event.fill_ratio);
-        if old_ratio == next_ratio {
-            if old_time != event.revealed_at {
-                return Err(cross_j_event_invalid(format!(
-                    "CROSS_J_REGISTRY_RETRY_TIME_CONFLICT:{order_id}"
-                )));
-            }
-            if event.revealed_at < old_time {
-                return Err(cross_j_event_invalid(format!(
-                    "CROSS_J_REGISTRY_RECORD_TIME_REGRESSION:{order_id}"
-                )));
-            }
-        } else {
-            return Err(cross_j_event_invalid(format!(
-                "CROSS_J_REGISTRY_RECORD_CONFLICT:{order_id}:{old_ratio}:{next_ratio}"
-            )));
-        }
-    }
-    Ok(CanonicalValue::Object(vec![
-        (
-            "fillRatio".into(),
-            canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_REGISTRY_FILL_RATIO")?,
-        ),
-        (
-            "revealedAt".into(),
-            canonical_event_number(event.revealed_at, "CROSS_J_REGISTRY_REVEALED_AT")?,
-        ),
-    ]))
-}
-
-/// Apply the Entity-owned part of one authenticated registry event. The one
-/// Patricia collection remains the only route authority; the scan is required
-/// because the on-chain event intentionally identifies a ladder, not an order.
+/// A reveal reached this chain's registry. Anyone may write one, so this event only ever raises
+/// what a route already knows. A repeated or smaller ratio changes nothing, and no writer can stop
+/// this Runtime. Every party of the leg keeps the highest ratio: `ClauseEvaluator` pays exactly
+/// that. A closed route keeps it too, so the Runtime can retire a pending publication.
 pub(crate) fn apply_hash_ladder_reveal_registered(
     state: &mut EntityStateSlice,
     event: &HashLadderRevealRegisteredEvent,
+    stack: &str,
 ) -> Result<HashLadderRevealApplyResult, EntityKernelError> {
-    let self_id = normalized(&state.entity_id);
-    let writer = normalized(&event.entity);
-    let counterparty = normalized(&event.counterparty_entity);
-    let writer_is_self = writer == self_id;
-    let Some(routes) = state.cross_jurisdiction_swaps.as_ref() else {
-        return Ok(HashLadderRevealApplyResult::default());
-    };
-
-    let binary = (event.fill_ratio > 0 && !event.target_role).then(|| hash_ladder_binary(event));
-    let mut updates = Vec::<(String, CanonicalValue)>::new();
-    let mut recovery_pull_ids = Vec::new();
-    let mut port_batches =
-        std::collections::BTreeMap::<(String, String), Vec<CanonicalEntityTx>>::new();
-
-    for (order_id, found) in routes.text_entries()? {
-        let role_pull_name = if event.target_role {
-            "targetPull"
-        } else {
-            "sourcePull"
-        };
-        if writer_is_self
-            && let Some(pull) = field(&found, role_pull_name)
-            && pull_ladder_hash(pull)? == event.ladder_hash
-            && let Some(pull_id) = text(pull, "pullId")
-        {
-            recovery_pull_ids.push(pull_id.to_string());
-        }
-
-        // Bilateral close can precede registry finality. Project the slot even
-        // on terminal routes to release Runtime's retained signed reveal, but
-        // never generate new financial work or ports from a terminal route.
-        if !terminal_route(&found)
-            && let Some(binary) = binary.as_ref()
-            && nested_text(&found, "source", "entityId")
-                .is_some_and(|value| normalized(value) == self_id)
-            && nested_text(&found, "source", "counterpartyEntityId")
-                .is_some_and(|value| normalized(value) == writer)
-            && counterparty == self_id
-            && field(&found, "sourcePull").is_some()
-            && field(&found, "targetPull").is_some()
-            && pull_ladder_hash(field(&found, "sourcePull").expect("checked source pull"))?
-                == event.ladder_hash
-        {
-            let target_pull = field(&found, "targetPull").expect("checked target pull");
-            let full_hash = text(target_pull, "fullHash")
-                .ok_or_else(|| cross_j_event_invalid("CROSS_J_TARGET_PULL_FULL_HASH_MISSING"))?;
-            let partial_root = text(target_pull, "partialRoot")
-                .ok_or_else(|| cross_j_event_invalid("CROSS_J_TARGET_PULL_PARTIAL_ROOT_MISSING"))?;
-            let verified =
-                xln_rscore_engine::verify_hash_ladder_binary(full_hash, partial_root, binary)
-                    .map_err(cross_j_event_invalid)?;
-            if verified != u64::from(event.fill_ratio) {
-                return Err(cross_j_event_invalid(format!(
-                    "CROSS_J_REVEAL_PORT_RATIO_MISMATCH:{order_id}:event={}:verified={verified}",
-                    event.fill_ratio
-                )));
-            }
-            let target = nested_text(&found, "target", "counterpartyEntityId")
-                .map(normalized)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    cross_j_event_invalid(format!("CROSS_J_REVEAL_PORT_LANE_MISSING:{order_id}"))
-                })?;
-            let data = CanonicalValue::Object(vec![
-                ("routeId".into(), string(order_id.clone())),
-                ("binary".into(), string(binary.clone())),
-                (
-                    "fillRatio".into(),
-                    canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_PORT_FILL_RATIO")?,
-                ),
-                (
-                    "sourceEntityId".into(),
-                    string(
-                        nested_text(&found, "source", "entityId").ok_or_else(|| {
-                            cross_j_event_invalid("CROSS_J_SOURCE_ENTITY_MISSING")
-                        })?,
-                    ),
-                ),
-                (
-                    "sourceCounterpartyEntityId".into(),
-                    string(
-                        nested_text(&found, "source", "counterpartyEntityId").ok_or_else(|| {
-                            cross_j_event_invalid("CROSS_J_SOURCE_COUNTERPARTY_MISSING")
-                        })?,
-                    ),
-                ),
-                (
-                    "observedAt".into(),
-                    canonical_event_number(
-                        event.metadata.block_number.unwrap_or_default(),
-                        "CROSS_J_PORT_OBSERVED_AT",
-                    )?,
-                ),
-            ]);
-            let target_signer = route_signer(&found, &target).ok_or_else(|| {
-                cross_j_event_invalid(format!("CROSS_J_REVEAL_PORT_SIGNER_MISSING:{order_id}"))
-            })?;
-            port_batches
-                .entry((target, target_signer))
-                .or_default()
-                .push(projected(EntityTxKind::CrossJurisdictionSalvage, data)?);
-        }
-
-        let Some(role_pull) = field(&found, role_pull_name) else {
-            continue;
-        };
-        let role_leg_name = if event.target_role {
-            "target"
-        } else {
-            "source"
-        };
-        let role_leg = field(&found, role_leg_name).ok_or_else(|| {
-            cross_j_event_invalid(format!("CROSS_J_ROUTE_LEG_MISSING:{order_id}"))
-        })?;
-        if pull_ladder_hash(role_pull)? != event.ladder_hash
-            || text(role_leg, "counterpartyEntityId")
-                .is_none_or(|value| normalized(value) != writer)
-            || text(role_leg, "entityId").is_none_or(|value| normalized(value) != counterparty)
-        {
-            continue;
-        }
-
-        let mut route = found;
-        if writer_is_self {
-            let latch = if event.target_role {
-                "targetRegistryFillRatio"
-            } else {
-                "sourceRegistryFillRatio"
-            };
-            if !event.target_role
-                && let Some(prior) = unsigned(&route, latch)
-                && prior != u64::from(event.fill_ratio)
+    let slot = (event.ladder_hash, event.deadline);
+    let fill_ratio = u64::from(event.fill_ratio);
+    let mut raised_at_source = Vec::new();
+    let mut raised_at_target = Vec::new();
+    for route in stored_routes(state) {
+        for (leg, known, raised) in [
+            ("source", "sourceRegistryFillRatio", &mut raised_at_source),
+            ("target", "targetRegistryFillRatio", &mut raised_at_target),
+        ] {
+            if route_registry_slot(route, leg, stack)? == Some(slot)
+                && unsigned(route, known).unwrap_or(0) < fill_ratio
             {
-                return Err(cross_j_event_invalid(format!(
-                    "CROSS_J_SOURCE_REGISTRY_CONFLICT:{order_id}:{prior}:{}",
-                    event.fill_ratio
-                )));
+                let mut route = route.clone();
+                set(
+                    &mut route,
+                    known,
+                    canonical_event_number(fill_ratio, "CROSS_J_REGISTRY_FILL_RATIO")?,
+                )?;
+                raised.push(route);
             }
-            set(
-                &mut route,
-                latch,
-                canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_REGISTRY_LATCH")?,
-            )?;
         }
-        let record_name = if event.target_role {
-            "targetRegistryRecord"
-        } else {
-            "sourceRegistryRecord"
-        };
-        let record = registry_record(&route, event, event.target_role, &order_id)?;
-        set(&mut route, record_name, record)?;
-        updates.push((order_id, route));
     }
-
     let routes = collection(&mut state.cross_jurisdiction_swaps);
-    for (order_id, route) in updates {
-        routes.insert(order_id, route)?;
+    for route in raised_at_source.iter().chain(&raised_at_target) {
+        let order_id = text(route, "orderId")
+            .ok_or_else(|| cross_j_event_invalid("CROSS_J_ROUTE_ORDER_ID_MISSING"))?;
+        routes.insert(order_id.to_string(), route.clone())?;
     }
-    let outputs = port_batches
+    Ok(HashLadderRevealApplyResult {
+        outputs: reveal_ports(&state.entity_id, &raised_at_source, event)?,
+        raised_target_pulls: raised_at_target
+            .iter()
+            .filter_map(|route| {
+                let account_id = nested_text(route, "target", "entityId").map(normalized)?;
+                let pull_id = nested_text(route, "targetPull", "pullId")?;
+                Some((account_id, pull_id.to_string()))
+            })
+            .collect(),
+    })
+}
+
+/// The Accounts whose Target leg this reveal pays: an open dispute there may wait for it.
+pub(crate) fn target_accounts(
+    state: &EntityStateSlice,
+    event: &HashLadderRevealRegisteredEvent,
+    stack: &str,
+) -> Result<Vec<String>, EntityKernelError> {
+    let slot = Some((event.ladder_hash, event.deadline));
+    let mut accounts = Vec::new();
+    for route in stored_routes(state) {
+        if route_registry_slot(route, "target", stack)? == slot {
+            accounts.extend(nested_text(route, "target", "entityId").map(normalized));
+        }
+    }
+    Ok(accounts)
+}
+
+fn port_text<'route>(
+    route: &CanonicalValue,
+    value: Option<&'route str>,
+) -> Result<&'route str, EntityKernelError> {
+    value.filter(|value| !value.is_empty()).ok_or_else(|| {
+        let order_id = text(route, "orderId").unwrap_or_default();
+        cross_j_event_invalid(format!("CROSS_J_REVEAL_PORT_LANE_MISSING:{order_id}"))
+    })
+}
+
+/// The Hub cannot claim the Source Pull on chain without making the reveal public, so the Source
+/// user hands the same material to the Target user, who publishes it for the Target leg.
+fn reveal_ports(
+    entity_id: &str,
+    raised_at_source: &[CanonicalValue],
+    event: &HashLadderRevealRegisteredEvent,
+) -> Result<Vec<LocalEntityOutput>, EntityKernelError> {
+    let source_user = normalized(entity_id);
+    let binary = hash_ladder_binary(event);
+    let fill_ratio =
+        canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_PORT_FILL_RATIO")?;
+    let observed_at = canonical_event_number(
+        event.metadata.block_number.unwrap_or_default(),
+        "CROSS_J_PORT_OBSERVED_AT",
+    )?;
+    let mut lanes = BTreeMap::<(String, String), Vec<CanonicalEntityTx>>::new();
+    for route in raised_at_source {
+        if terminal_route(route)
+            || nested_text(route, "source", "entityId").map(normalized) != Some(source_user.clone())
+        {
+            continue;
+        }
+        let lane = (
+            normalized(port_text(
+                route,
+                nested_text(route, "target", "counterpartyEntityId"),
+            )?),
+            normalized(port_text(route, text(route, "targetSignerId"))?),
+        );
+        let data = CanonicalValue::Object(vec![
+            (
+                "routeId".into(),
+                string(port_text(route, text(route, "orderId"))?),
+            ),
+            ("binary".into(), string(&binary)),
+            ("fillRatio".into(), fill_ratio.clone()),
+            (
+                "sourceEntityId".into(),
+                string(port_text(route, nested_text(route, "source", "entityId"))?),
+            ),
+            (
+                "sourceCounterpartyEntityId".into(),
+                string(port_text(
+                    route,
+                    nested_text(route, "source", "counterpartyEntityId"),
+                )?),
+            ),
+            ("observedAt".into(), observed_at.clone()),
+        ]);
+        lanes
+            .entry(lane)
+            .or_default()
+            .push(projected(EntityTxKind::CrossJurisdictionSalvage, data)?);
+    }
+    Ok(lanes
         .into_iter()
         .map(|((entity_id, signer_id), txs)| routed(&entity_id, Some(signer_id), txs))
-        .collect::<Vec<_>>();
-    recovery_pull_ids.sort();
-    recovery_pull_ids.dedup();
-    Ok(HashLadderRevealApplyResult {
-        port_lane_count: outputs.len(),
-        outputs,
-        matching_recovery_pull_ids: recovery_pull_ids,
-    })
+        .collect())
 }
 
 fn runtime_invalid(detail: impl Into<String>) -> EntityKernelError {
@@ -1754,19 +1741,9 @@ fn authority_jurisdiction_ref(
     authority: &EntityFrameAuthority,
     kind: EntityTxKind,
 ) -> Result<String, EntityKernelError> {
-    let jurisdiction = authority
-        .config
-        .jurisdiction
-        .as_ref()
-        .ok_or_else(|| invalid(kind, "LOCAL_JURISDICTION_UNKNOWN"))?;
-    let chain_id = unsigned(jurisdiction, "chainId")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| invalid(kind, "LOCAL_JURISDICTION_CHAIN_ID"))?;
-    let depository = text(jurisdiction, "depositoryAddress")
-        .map(normalized)
-        .ok_or_else(|| invalid(kind, "LOCAL_JURISDICTION_DEPOSITORY"))?;
-    parse_stack(&format!("stack:{chain_id}:{depository}"), kind)?;
-    Ok(format!("stack:{chain_id}:{depository}"))
+    let stack = own_stack(Some(authority));
+    parse_stack(&stack, kind)?;
+    Ok(stack)
 }
 
 /// Why a route is not bound to the exact committed authority of the Entity
@@ -1931,33 +1908,28 @@ fn apply_materialize_clear(
         ));
     }
     if !view.active {
-        let deadline = unsigned(source_pull, "deadline").unwrap_or(0);
+        let tail = &source_user[source_user.len().saturating_sub(4)..];
         if view
             .dispute
             .as_ref()
             .is_some_and(|dispute| dispute.status == "disputed" && dispute.active_dispute.is_some())
-            && field(&route, "sourceRegistryFillRatio").is_none()
-            && field(&route, "pendingSourceRegistryReveal").is_none()
-            && state.timestamp / 1_000 <= deadline
         {
-            let witness = salvage_witness(binary, ratio, tx.kind)?;
-            let queued = queue_source_reveal(state, &order_id, &source_user, witness, tx.kind)?;
+            let witness = reveal_witness(binary, ratio, tx.kind)?;
+            let queued = queue_source_reveal(state, &order_id, witness, tx.kind)?;
             let mut outputs = Vec::new();
             if queued == RevealQueueResult::Queued {
                 crate::j_events::queue_j_broadcast(state, &mut outputs)?;
             }
-            let queued_label = match queued {
+            let queued = match queued {
                 RevealQueueResult::Queued => "queued",
                 RevealQueueResult::AlreadyQueued => "already-queued",
-                RevealQueueResult::Deferred => "deferred-batch-pending",
                 RevealQueueResult::WindowExpired => "source-window-expired",
             };
-            let tail = &source_user[source_user.len().saturating_sub(4)..];
             return Ok(CrossJurisdictionApplyResult {
                 outputs,
                 events: vec![EntityFrameEvent::Status {
                     message: format!(
-                        "🌉 Cross-j clear {order_id} queued on-chain source reveal ({queued_label}) for disputed Account {tail}"
+                        "🌉 Cross-j clear {order_id} on-chain source reveal {queued} for disputed Account {tail}"
                     ),
                 }],
                 ..CrossJurisdictionApplyResult::default()
@@ -1965,7 +1937,6 @@ fn apply_materialize_clear(
         }
         // Never disclose the hash-ladder binary through cross_pull_close while
         // the source Account is frozen/disputed; the on-chain dispute owns it.
-        let tail = &source_user[source_user.len().saturating_sub(4)..];
         return Ok(CrossJurisdictionApplyResult {
             events: vec![EntityFrameEvent::Status {
                 message: format!(
@@ -3229,7 +3200,7 @@ fn apply_register(
     >,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let route = route(tx)?;
+    let route = registration_route(tx)?;
     let order_id = route_order_id(tx.kind, &route)?.to_string();
     let existing = state
         .cross_jurisdiction_swaps
@@ -3391,7 +3362,9 @@ fn apply_admit(
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let refuse = |code: &str| rejected(tx.kind, format!("CROSS_J_BOOK_ADMIT_{code}"));
-    let canonical = route(tx).map_err(|error| refuse(&format!("ROUTE_INVALID:{error}")))?;
+    let canonical = route(tx)
+        .and_then(without_registry_evidence)
+        .map_err(|error| refuse(&format!("ROUTE_INVALID:{error}")))?;
     validate_route_identity(tx.kind, &canonical)?;
     setup::require_known_tokens(&canonical, tx.kind)?;
     let order_id = route_order_id(tx.kind, &canonical)?.to_string();
@@ -3492,7 +3465,6 @@ fn apply_admit(
     let suffix = reason.map_or_else(String::new, |reason| format!(": {reason}"));
     Ok(CrossJurisdictionApplyResult {
         j_outputs: Vec::new(),
-        hashes_to_sign: Vec::new(),
         outputs: Vec::new(),
         proposal_work: Vec::new(),
         events: vec![EntityFrameEvent::Status {
@@ -3618,7 +3590,6 @@ fn apply_remove_book_order(
     }
     Ok(CrossJurisdictionApplyResult {
         j_outputs: Vec::new(),
-        hashes_to_sign: Vec::new(),
         outputs,
         proposal_work: Vec::new(),
         events: vec![EntityFrameEvent::Status {
@@ -3936,17 +3907,17 @@ fn apply_cross_pull_close(
         field(&route, "sourcePull").ok_or_else(|| invalid(tx.kind, "SOURCE_PULL_MISSING"))?;
     let target_pull =
         field(&route, "targetPull").ok_or_else(|| invalid(tx.kind, "TARGET_PULL_MISSING"))?;
-    let source_role = nested_text(&route, "source", "counterpartyEntityId")
+    let closes_source = nested_text(&route, "source", "counterpartyEntityId")
         .is_some_and(|value| normalized(value) == local)
         && nested_text(&route, "source", "entityId")
             .is_some_and(|value| normalized(value) == counterparty)
         && text(source_pull, "pullId") == Some(pull_id);
-    let target_role = nested_text(&route, "target", "entityId")
+    let closes_target = nested_text(&route, "target", "entityId")
         .is_some_and(|value| normalized(value) == local)
         && nested_text(&route, "target", "counterpartyEntityId")
             .is_some_and(|value| normalized(value) == counterparty)
         && text(target_pull, "pullId") == Some(pull_id);
-    if source_role == target_role {
+    if closes_source == closes_target {
         return Err(invalid(
             tx.kind,
             format!("PULL_ROLE_INVALID:{order_id}:{pull_id}"),
@@ -3959,7 +3930,7 @@ fn apply_cross_pull_close(
         events: vec![EntityFrameEvent::Status { message }],
         ..Default::default()
     };
-    let leg = if source_role { "source" } else { "target" };
+    let leg = if closes_source { "source" } else { "target" };
     let short_pull: String = pull_id.chars().take(8).collect();
     let status = text(&route, "status").unwrap_or("");
     if terminal_route(&route) {
@@ -3967,7 +3938,7 @@ fn apply_cross_pull_close(
             "❌ Cross-j {leg} pull close {short_pull} blocked: route {status}"
         )));
     }
-    if source_role && !matches!(status, "clearing" | "clear_requested") {
+    if closes_source && !matches!(status, "clearing" | "clear_requested") {
         return Ok(blocked(format!(
             "❌ Cross-j source pull close {short_pull} blocked: route {status}"
         )));
@@ -3995,7 +3966,7 @@ fn apply_cross_pull_close(
             format!("COMMAND_ROUTE_MISMATCH:{order_id}"),
         ));
     }
-    let commitment = if source_role {
+    let commitment = if closes_source {
         source_pull
     } else {
         target_pull
@@ -4009,7 +3980,7 @@ fn apply_cross_pull_close(
     if unsigned(proof, "fillRatio") != Some(verified) {
         return Err(invalid(tx.kind, format!("PROOF_RATIO:{order_id}")));
     }
-    if target_role {
+    if closes_target {
         let source_proof = field(&route, "sourceCloseProof")
             .or_else(|| field(data, "route").and_then(|value| field(value, "sourceCloseProof")))
             .ok_or_else(|| invalid(tx.kind, format!("SOURCE_CLOSE_PROOF_MISSING:{order_id}")))?;
@@ -4027,7 +3998,7 @@ fn apply_cross_pull_close(
             format!("PROOF_RATIO_ROLLBACK:{order_id}:{verified}:{route_ratio}"),
         ));
     }
-    if source_role || route_ratio > 0 {
+    if closes_source || route_ratio > 0 {
         // Off-chain progress never gates the close: the hub's real fill may
         // run ahead of this mirror, so the expectation is built at the
         // proof's ratio (TS `proofRouteError`).
@@ -4042,7 +4013,7 @@ fn apply_cross_pull_close(
         }
     }
     set(&mut route, "sourceCloseProof", proof.clone())?;
-    if target_role {
+    if closes_target {
         apply_close_proof_fields(&mut route, proof, tx.kind)?;
         set(&mut route, "clearingPolicy", string("cancel_and_clear"))?;
         if field(&route, "pendingClearRequestedAt").is_none() {
@@ -4059,7 +4030,7 @@ fn apply_cross_pull_close(
             number(state.timestamp, tx.kind, "TIMESTAMP")?,
         )?;
     }
-    let account_close_data = if source_role {
+    let account_close_data = if closes_source {
         source_close_data(&route, pull_id, binary, proof.clone(), tx.kind)?
     } else {
         CanonicalValue::Object(vec![
@@ -4096,11 +4067,12 @@ fn word(
         .map_err(|_| invalid(kind, format!("{field}:BYTES32")))
 }
 
-fn salvage_witness(
+/// The form the contract takes: the unused half of a witness is zero.
+fn reveal_witness(
     binary: &str,
     verified_ratio: u64,
     kind: EntityTxKind,
-) -> Result<crate::j_batch::HashLadderWitness, EntityKernelError> {
+) -> Result<HashLadderWitness, EntityKernelError> {
     let bytes = ::hex::decode(
         binary
             .strip_prefix("0x")
@@ -4108,7 +4080,10 @@ fn salvage_witness(
             .ok_or_else(|| invalid(kind, "BINARY_HEX"))?,
     )
     .map_err(|_| invalid(kind, "BINARY_HEX"))?;
-    let fill_ratio = u16::try_from(verified_ratio).map_err(|_| invalid(kind, "FILL_RATIO_U16"))?;
+    let fill_ratio = u16::try_from(verified_ratio)
+        .ok()
+        .filter(|ratio| *ratio > 0)
+        .ok_or_else(|| invalid(kind, format!("FILL_RATIO:{verified_ratio}")))?;
     let mut full_secret = [0_u8; 32];
     let mut reveals = [[0_u8; 32]; 4];
     if bytes.len() == 32 {
@@ -4120,15 +4095,15 @@ fn salvage_witness(
     } else {
         return Err(invalid(kind, format!("BINARY_LENGTH:{}", bytes.len())));
     }
-    Ok(crate::j_batch::HashLadderWitness {
+    Ok(HashLadderWitness {
         fill_ratio,
         full_secret,
         reveals,
     })
 }
 
-fn pending_witness_value(
-    witness: &crate::j_batch::HashLadderWitness,
+fn witness_value(
+    witness: &HashLadderWitness,
     kind: EntityTxKind,
 ) -> Result<CanonicalValue, EntityKernelError> {
     Ok(CanonicalValue::Object(vec![
@@ -4153,48 +4128,46 @@ fn pending_witness_value(
     ]))
 }
 
-fn pending_witness(
+fn stored_witness(
     value: &CanonicalValue,
     kind: EntityTxKind,
-) -> Result<crate::j_batch::HashLadderWitness, EntityKernelError> {
+) -> Result<HashLadderWitness, EntityKernelError> {
     let fill_ratio = unsigned(value, "fillRatio")
         .and_then(|value| u16::try_from(value).ok())
         .filter(|value| *value > 0)
-        .ok_or_else(|| invalid(kind, "PENDING_REVEAL_FILL_RATIO"))?;
+        .ok_or_else(|| invalid(kind, "REVEAL_FILL_RATIO"))?;
     let full_secret = word(
-        text(value, "fullSecret").ok_or_else(|| invalid(kind, "PENDING_REVEAL_SECRET"))?,
+        text(value, "fullSecret").ok_or_else(|| invalid(kind, "REVEAL_SECRET"))?,
         kind,
-        "PENDING_REVEAL_SECRET",
+        "REVEAL_SECRET",
     )?;
     let CanonicalValue::Array(values) =
-        field(value, "reveals").ok_or_else(|| invalid(kind, "PENDING_REVEAL_REVEALS"))?
+        field(value, "reveals").ok_or_else(|| invalid(kind, "REVEAL_NODES"))?
     else {
-        return Err(invalid(kind, "PENDING_REVEAL_REVEALS"));
+        return Err(invalid(kind, "REVEAL_NODES"));
     };
     if values.len() != 4 {
-        return Err(invalid(kind, "PENDING_REVEAL_REVEALS_LENGTH"));
+        return Err(invalid(kind, "REVEAL_NODES_LENGTH"));
     }
     let mut reveals = [[0_u8; 32]; 4];
     for (index, value) in values.iter().enumerate() {
         let CanonicalValue::String(value) = value else {
-            return Err(invalid(kind, "PENDING_REVEAL_REVEAL"));
+            return Err(invalid(kind, "REVEAL_NODE"));
         };
-        reveals[index] = word(value, kind, "PENDING_REVEAL_REVEAL")?;
+        reveals[index] = word(value, kind, "REVEAL_NODE")?;
     }
-    Ok(crate::j_batch::HashLadderWitness {
+    Ok(HashLadderWitness {
         fill_ratio,
         full_secret,
         reveals,
     })
 }
 
-/// TS `HashLadderRevealQueueResult`.
+/// TS `SourceRevealQueueResult`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RevealQueueResult {
     Queued,
     AlreadyQueued,
-    /// The draft is full; the witness waits on its route.
-    Deferred,
     WindowExpired,
 }
 
@@ -4212,7 +4185,6 @@ struct SignedProofPull {
     deadline: u64,
     full_hash: [u8; 32],
     partial_root: [u8; 32],
-    target_role: bool,
 }
 
 fn signed_amount(token: Token, kind: EntityTxKind) -> Result<BigInt, EntityKernelError> {
@@ -4253,7 +4225,6 @@ pub(crate) fn delta_batch_param() -> ParamType {
             ParamType::Uint(256),
             ParamType::FixedBytes(32),
             ParamType::FixedBytes(32),
-            ParamType::Bool,
         ]))),
         ParamType::Array(Box::new(ParamType::Tuple(vec![
             ParamType::Uint(256),
@@ -4334,24 +4305,21 @@ fn decode_signed_clauses(
             let Token::Tuple(mut fields) = row else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_TUPLE"));
             };
-            if fields.len() != 7 {
+            if fields.len() != 6 {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_FIELDS"));
             }
-            let Token::Bool(target_role) = fields.pop().expect("seven fields") else {
-                return Err(invalid(kind, "CANONICAL_DELTA_PULL_ROLE"));
-            };
-            let Token::FixedBytes(partial_root) = fields.pop().expect("seven fields") else {
+            let Token::FixedBytes(partial_root) = fields.pop().expect("six fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_PARTIAL_ROOT"));
             };
-            let Token::FixedBytes(full_hash) = fields.pop().expect("seven fields") else {
+            let Token::FixedBytes(full_hash) = fields.pop().expect("six fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_FULL_HASH"));
             };
-            let deadline = reveal_deadline(&fields.pop().expect("seven fields"), kind)?;
-            let Token::Uint(claimed_ratio) = fields.pop().expect("seven fields") else {
+            let deadline = reveal_deadline(&fields.pop().expect("six fields"), kind)?;
+            let Token::Uint(claimed_ratio) = fields.pop().expect("six fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_RATIO"));
             };
-            let amount = signed_amount(fields.pop().expect("seven fields"), kind)?;
-            let Token::Uint(_) = fields.pop().expect("seven fields") else {
+            let amount = signed_amount(fields.pop().expect("six fields"), kind)?;
+            let Token::Uint(_) = fields.pop().expect("six fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_INDEX"));
             };
             if claimed_ratio > U256::from(u16::MAX) {
@@ -4370,7 +4338,6 @@ fn decode_signed_clauses(
                 partial_root: partial_root
                     .try_into()
                     .map_err(|_| invalid(kind, "CANONICAL_DELTA_PULL_PARTIAL_ROOT_LENGTH"))?,
-                target_role,
             });
         }
     }
@@ -4403,7 +4370,6 @@ pub(crate) fn proof_body_has_signed_pulls(
 fn exact_signed_pull(
     pulls: &[SignedProofPull],
     expected: &CanonicalValue,
-    target_role: bool,
     kind: EntityTxKind,
 ) -> Result<Option<SignedProofPull>, EntityKernelError> {
     let amount = required_bigint(expected, "signedAmount", kind)?;
@@ -4421,7 +4387,6 @@ fn exact_signed_pull(
         .iter()
         .filter(|pull| {
             pull.deadline == unsigned(expected, "deadline").unwrap_or(0)
-                && pull.target_role == target_role
                 && pull.amount == amount
                 && pull.full_hash == full_hash
                 && pull.partial_root == partial_root
@@ -4434,169 +4399,105 @@ fn exact_signed_pull(
     Ok(matching.into_iter().next())
 }
 
-fn queue_hash_ladder_registration(
-    state: &mut EntityStateSlice,
-    registration: crate::j_batch::HashLadderRegistration,
-    deadline: u64,
+/// The registration that pays one Pull of a route.
+fn pull_registration(
+    pull: &CanonicalValue,
+    witness: HashLadderWitness,
     kind: EntityTxKind,
-) -> Result<RevealQueueResult, EntityKernelError> {
-    if registration.target_role {
-        return Err(invalid(
+) -> Result<HashLadderRegistration, EntityKernelError> {
+    Ok(HashLadderRegistration {
+        full_hash: word(
+            text(pull, "fullHash").unwrap_or_default(),
             kind,
-            "TARGET_REVEAL_REQUIRES_STANDALONE_PUBLICATION",
-        ));
-    }
-    // Exact membership precedes conflict checks across confirmed, pending and
-    // batched evidence: a retry must never refresh the first revealedAt.
-    let mut ratios = BTreeSet::new();
-    for (_, route) in state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default()
-    {
-        let Some(pull) = field(&route, "sourcePull") else {
-            continue;
-        };
-        let Some(peer) = route_leg_counterparty(state, &route, "source", kind)? else {
-            continue;
-        };
-        if word(&peer, kind, "REGISTRY_PEER")? != registration.counterparty_entity
-            || word(text(pull, "fullHash").unwrap_or(""), kind, "REGISTRY_HASH")?
-                != registration.full_hash
-            || word(
-                text(pull, "partialRoot").unwrap_or(""),
-                kind,
-                "REGISTRY_ROOT",
-            )? != registration.partial_root
-        {
-            continue;
-        }
-        if let Some(ratio) = unsigned(&route, "sourceRegistryFillRatio") {
-            ratios.insert(
-                u16::try_from(ratio).map_err(|_| invalid(kind, "CONFIRMED_RATIO_INVALID"))?,
-            );
-        }
-        if let Some(pending) = field(&route, "pendingSourceRegistryReveal") {
-            ratios.insert(pending_witness(pending, kind)?.fill_ratio);
-        }
-    }
-    let j_state = state.j_batch_state.get_or_insert_with(Default::default);
-    let matching = |value: &crate::j_batch::HashLadderRegistration| {
-        value.target_role == registration.target_role
-            && value.counterparty_entity == registration.counterparty_entity
-            && value.full_hash == registration.full_hash
-            && value.partial_root == registration.partial_root
-    };
-    for value in j_state
-        .batch
-        .hash_ladder_registrations
-        .iter()
-        .chain(
-            j_state
-                .sent_batch
-                .iter()
-                .flat_map(|sent| sent.batch.hash_ladder_registrations.iter()),
-        )
-        .filter(|value| matching(value))
-    {
-        ratios.insert(value.witness.fill_ratio);
-    }
-    if ratios.contains(&registration.witness.fill_ratio) {
-        return Ok(RevealQueueResult::AlreadyQueued);
-    }
-    if let Some(ratio) = ratios.last()
-        && registration.witness.fill_ratio != *ratio
-    {
-        return Err(invalid(
+            "PULL_FULL_HASH",
+        )?,
+        partial_root: word(
+            text(pull, "partialRoot").unwrap_or_default(),
             kind,
-            format!(
-                "REGISTRATION_RATIO_CONFLICT:{ratio}:{}",
-                registration.witness.fill_ratio
-            ),
-        ));
-    }
-    if state.timestamp / 1_000 > deadline {
-        return Ok(RevealQueueResult::WindowExpired);
-    }
-    if let Some(existing) = j_state
-        .batch
-        .hash_ladder_registrations
-        .iter_mut()
-        .find(|value| matching(value))
-    {
-        *existing = registration;
-    } else if j_state.batch.hash_ladder_registrations.len()
-        < crate::j_batch::MAX_HASH_LADDER_REGISTRATIONS
-    {
-        j_state.batch.hash_ladder_registrations.push(registration);
-    } else {
-        if j_state.sent_batch.is_some() && !crate::j_batch::batch_is_empty(&j_state.batch) {
-            j_state.auto_broadcast_draft = true;
-        }
-        return Ok(RevealQueueResult::Deferred);
-    }
-    j_state.note_draft_work();
-    if j_state.sent_batch.is_some() {
-        j_state.auto_broadcast_draft = true;
-    }
-    Ok(RevealQueueResult::Queued)
+            "PULL_PARTIAL_ROOT",
+        )?,
+        deadline: unsigned(pull, "deadline")
+            .ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?,
+        witness,
+    })
 }
 
-/// Queue the reveal of one Source Pull. A full draft keeps the witness on its route.
+/// The Source Hub's witness is on chain or in a batch. An operator who cleared the draft must see
+/// it queued again.
+fn is_source_reveal_underway(
+    state: &EntityStateSlice,
+    route: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<bool, EntityKernelError> {
+    let (Some(witness), Some(pull)) = (field(route, "sourceReveal"), field(route, "sourcePull"))
+    else {
+        return Ok(false);
+    };
+    let reveal = pull_registration(pull, stored_witness(witness, kind)?, kind)?;
+    let on_chain = unsigned(route, "sourceRegistryFillRatio").unwrap_or(0);
+    Ok(on_chain >= u64::from(reveal.witness.fill_ratio)
+        || state.j_batch_state.as_ref().is_some_and(|j_state| {
+            std::iter::once(&j_state.batch)
+                .chain(j_state.sent_batch.iter().map(|sent| &sent.batch))
+                .flat_map(|batch| &batch.hash_ladder_registrations)
+                .any(|queued| queued.shares_slot(&reveal))
+        }))
+}
+
+/// The Source Hub discloses one ratio per ladder, ever: the digits of two witnesses combine into a
+/// third, larger ratio. So the route keeps the first witness this Entity decided to publish, and a
+/// later fill never replaces it. A reveal that someone else already carried here needs no second
+/// transaction.
 fn queue_source_reveal(
     state: &mut EntityStateSlice,
     route_id: &str,
-    counterparty: &str,
-    witness: crate::j_batch::HashLadderWitness,
+    witness: HashLadderWitness,
     kind: EntityTxKind,
 ) -> Result<RevealQueueResult, EntityKernelError> {
+    let missing = || {
+        invalid(
+            kind,
+            format!("CROSS_J_SOURCE_REVEAL_ROUTE_MISSING:{route_id}"),
+        )
+    };
     let mut route = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(route_id))
         .cloned()
-        .ok_or_else(|| invalid(kind, format!("CROSS_J_ROUTE_MISSING:{route_id}")))?;
-    let pull = field(&route, "sourcePull")
-        .ok_or_else(|| invalid(kind, format!("SOURCE_PULL_MISSING:{route_id}")))?;
-    let registration = crate::j_batch::HashLadderRegistration {
-        counterparty_entity: word(counterparty, kind, "SOURCE_COUNTERPARTY")?,
-        target_role: false,
-        full_hash: word(
-            text(pull, "fullHash").ok_or_else(|| invalid(kind, "SOURCE_PULL_FULL_HASH"))?,
-            kind,
-            "SOURCE_PULL_FULL_HASH",
-        )?,
-        partial_root: word(
-            text(pull, "partialRoot").ok_or_else(|| invalid(kind, "SOURCE_PULL_PARTIAL_ROOT"))?,
-            kind,
-            "SOURCE_PULL_PARTIAL_ROOT",
-        )?,
-        witness: witness.clone(),
-    };
-    let deadline =
-        unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?;
-    let result = queue_hash_ladder_registration(state, registration, deadline, kind)?;
-    if result == RevealQueueResult::Deferred {
-        set(
-            &mut route,
-            "pendingSourceRegistryReveal",
-            pending_witness_value(&witness, kind)?,
-        )?;
-        set(
-            &mut route,
-            "updatedAt",
-            number(state.timestamp, kind, "TIMESTAMP")?,
-        )?;
-        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route)?;
+        .ok_or_else(missing)?;
+    let pull = field(&route, "sourcePull").ok_or_else(missing)?;
+    let mut reveal = pull_registration(pull, witness, kind)?;
+    if state.timestamp / 1_000 > reveal.deadline {
+        return Ok(RevealQueueResult::WindowExpired);
     }
-    Ok(result)
+    if let Some(disclosed) = field(&route, "sourceReveal") {
+        reveal.witness = stored_witness(disclosed, kind)?;
+    } else {
+        set(
+            &mut route,
+            "sourceReveal",
+            witness_value(&reveal.witness, kind)?,
+        )?;
+        collection(&mut state.cross_jurisdiction_swaps)
+            .insert(route_id.to_string(), route.clone())?;
+    }
+    if is_source_reveal_underway(state, &route, kind)? {
+        return Ok(RevealQueueResult::AlreadyQueued);
+    }
+    // The sent batch is immutable, but the next draft remains writable, and the
+    // ACK of the sent one owns the next broadcast: latch the draft for it.
+    let j_state = state.j_batch_state.get_or_insert_with(Default::default);
+    j_state.batch.hash_ladder_registrations.push(reveal);
+    j_state.note_draft_work();
+    j_state.auto_broadcast_draft |= j_state.sent_batch.is_some();
+    Ok(RevealQueueResult::Queued)
 }
 
-/// Queue the Source Hub reveal committed by the exact signed Account
-/// ProofBody. The Runtime seed stays transient; only the derived public
-/// witness enters the canonical jBatch.
+/// Queue every committed Source claim frozen by one Account dispute, at its exact committed ratio.
+/// The registration leaves in the batch before the start, and the contract counts one that is
+/// mined before its dispute. The Runtime seed stays transient; only the public witness enters the
+/// jBatch.
 pub(crate) fn queue_source_hub_claim_registrations(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -4605,25 +4506,19 @@ pub(crate) fn queue_source_hub_claim_registrations(
     clause_evaluator: [u8; 20],
 ) -> Result<Vec<SourceClaim>, EntityKernelError> {
     let kind = EntityTxKind::DisputeStart;
-    let local = normalized(&state.entity_id);
-    let counterparty = normalized(counterparty);
-    let routes = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default();
-    let mut signed_pulls = None;
+    let mut routes = source_hub_routes(state, counterparty)
+        .filter(|route| !terminal_route(route) && field(route, "sourcePull").is_some())
+        .cloned()
+        .collect::<Vec<_>>();
+    if routes.is_empty() {
+        return Ok(Vec::new());
+    }
+    routes.sort_by(|left, right| text(left, "orderId").cmp(&text(right, "orderId")));
+    let signed_pulls = decode_signed_clauses(body, clause_evaluator, kind)?.pulls;
     let mut claims = Vec::new();
-    for (route_id, route) in routes {
-        let Some(pull) = field(&route, "sourcePull").filter(|_| !terminal_route(&route)) else {
-            continue;
-        };
-        if nested_text(&route, "source", "counterpartyEntityId").map(normalized)
-            != Some(local.clone())
-            || nested_text(&route, "source", "entityId").map(normalized)
-                != Some(counterparty.clone())
-        {
+    for route in routes {
+        let pull = field(&route, "sourcePull").expect("filtered source pull");
+        if exact_signed_pull(&signed_pulls, pull, kind)?.is_none() {
             continue;
         }
         let (ratio, _, _) = committed_fill(&route, kind)?;
@@ -4631,121 +4526,31 @@ pub(crate) fn queue_source_hub_claim_registrations(
             continue;
         }
         let fill_ratio = u16::try_from(ratio).map_err(|_| invalid(kind, "SOURCE_CLAIM_RATIO"))?;
-        if signed_pulls.is_none() {
-            signed_pulls = Some(decode_signed_clauses(body, clause_evaluator, kind)?.pulls);
+        if trim_ecmascript(runtime_seed).is_empty() {
+            return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
         }
-        let signed = signed_pulls.as_deref().expect("initialized signed pulls");
-        if exact_signed_pull(signed, pull, false, kind)?.is_none() {
-            continue;
-        }
-        let deadline =
-            unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?;
-        let result = if state.timestamp / 1_000 > deadline {
-            RevealQueueResult::WindowExpired
-        } else {
-            if trim_ecmascript(runtime_seed).is_empty() {
-                return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
-            }
-            let route_hash =
-                text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
-            let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), fill_ratio);
-            let witness = salvage_witness(&binary, ratio, kind)?;
-            queue_source_reveal(state, &route_id, &counterparty, witness, kind)?
-        };
+        let route_hash =
+            text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
+        let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), fill_ratio);
+        let witness = reveal_witness(&binary, ratio, kind)?;
+        let route_id = route_order_id(kind, &route)?.to_string();
         claims.push(SourceClaim {
+            result: queue_source_reveal(state, &route_id, witness, kind)?,
             route_id,
             fill_ratio,
-            result,
         });
     }
     Ok(claims)
 }
 
-fn route_leg_counterparty(
-    state: &EntityStateSlice,
-    route: &CanonicalValue,
-    leg: &str,
-    kind: EntityTxKind,
-) -> Result<Option<String>, EntityKernelError> {
-    let local = normalized(&state.entity_id);
-    let entity = nested_text(route, leg, "entityId")
-        .map(normalized)
-        .ok_or_else(|| invalid(kind, format!("{}_ENTITY_MISSING", leg.to_ascii_uppercase())))?;
-    let counterparty = nested_text(route, leg, "counterpartyEntityId")
-        .map(normalized)
-        .ok_or_else(|| {
-            invalid(
-                kind,
-                format!("{}_COUNTERPARTY_MISSING", leg.to_ascii_uppercase()),
-            )
-        })?;
-    if entity == local {
-        Ok(Some(counterparty))
-    } else if counterparty == local {
-        Ok(Some(entity))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Move every waiting Source witness into the writable draft, for one Account or
-/// for all. Returns how many entered it; the caller owns the broadcast.
-pub(crate) fn flush_deferred_hash_ladder_reveals(
-    state: &mut EntityStateSlice,
-    only_account: Option<&str>,
-) -> Result<usize, EntityKernelError> {
-    let kind = EntityTxKind::DisputeStart;
-    if state
-        .j_batch_state
-        .as_ref()
-        .is_some_and(|batch| batch.sent_batch.is_some())
-    {
-        return Ok(0);
-    }
-    let only_account = only_account.map(normalized);
-    let routes = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default();
-    let mut flushed = 0_usize;
-    for (route_id, mut route) in routes {
-        let Some(pending) = field(&route, "pendingSourceRegistryReveal") else {
-            continue;
-        };
-        let witness = pending_witness(pending, kind)?;
-        let Some(counterparty) = route_leg_counterparty(state, &route, "source", kind)? else {
-            continue;
-        };
-        if only_account
-            .as_ref()
-            .is_some_and(|only| *only != counterparty)
-        {
-            continue;
-        }
-        remove(&mut route, "pendingSourceRegistryReveal")?;
-        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.clone(), route)?;
-        let result = queue_source_reveal(state, &route_id, &counterparty, witness, kind)?;
-        flushed += usize::from(result == RevealQueueResult::Queued);
-    }
-    Ok(flushed)
-}
-
-pub(crate) fn deferred_hash_ladder_reveal_count(
-    state: &EntityStateSlice,
-) -> Result<usize, EntityKernelError> {
-    Ok(state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default()
-        .iter()
-        .filter(|(_, route)| field(route, "pendingSourceRegistryReveal").is_some())
-        .count())
-}
-
+/// Target-side reveal port. The Hub cannot claim the Source leg on chain without publishing a
+/// portable proof there, and this handler publishes the same proof for the Target leg. The
+/// registry takes it from anyone, so this Entity signs nothing: a wallet, a watchtower and this
+/// Runtime may all send it, and the highest ratio wins.
+///
+/// The first witness goes out at once. A Hub that discloses higher ones step by step cannot make
+/// this Entity pay for each step: a raise waits until the Source slot is closed, and only the
+/// highest one is sent.
 fn apply_salvage(
     state: &mut EntityStateSlice,
     _account_views: &std::collections::BTreeMap<
@@ -4801,10 +4606,25 @@ fn apply_salvage(
             ..Default::default()
         });
     };
-    let target_pull = field(&route, "targetPull")
-        .ok_or_else(|| invalid(tx.kind, format!("TARGET_PULL_MISSING:{route_id}")))?;
-    // Owned mirror corruption stays fatal even after finality, as in TS.
-    if terminal_route(&route) {
+    let (Some(source_pull), Some(target_pull)) =
+        (field(&route, "sourcePull"), field(&route, "targetPull"))
+    else {
+        // A route this Entity owns without its Pull commitments is mirror
+        // corruption; porting against it would register garbage. Stay loud.
+        return Err(invalid(
+            tx.kind,
+            format!(
+                "CROSS_J_REVEAL_PORT_PULLS_MISSING:{route_id}:{}",
+                state.entity_id
+            ),
+        ));
+    };
+    let pull_deadline = |pull: &CanonicalValue| {
+        unsigned(pull, "deadline").ok_or_else(|| invalid(tx.kind, "PULL_DEADLINE_MISSING"))
+    };
+    // Reliable delivery may outlive the route it was created for, and the registry refuses a
+    // reveal after the deadline.
+    if terminal_route(&route) || state.timestamp / 1_000 > pull_deadline(target_pull)? {
         return Ok(CrossJurisdictionApplyResult::default());
     }
     if binary == "0x" {
@@ -4816,9 +4636,6 @@ fn apply_salvage(
         });
     }
     let binary = binary.to_lowercase();
-    let target_hub = nested_text(&route, "target", "entityId")
-        .map(normalized)
-        .ok_or_else(|| invalid(tx.kind, "TARGET_HUB_MISSING"))?;
     let full_hash = text(target_pull, "fullHash")
         .ok_or_else(|| invalid(tx.kind, "TARGET_PULL_FULL_HASH_MISSING"))?;
     let partial_root = text(target_pull, "partialRoot")
@@ -4868,61 +4685,39 @@ fn apply_salvage(
             ..Default::default()
         });
     }
-    let witness = salvage_witness(&binary, verified, tx.kind)?;
-    let registration = crate::j_batch::HashLadderRegistration {
-        counterparty_entity: word(&target_hub, tx.kind, "TARGET_COUNTERPARTY")?,
-        target_role: true,
-        full_hash: word(full_hash, tx.kind, "FULL_HASH")?,
-        partial_root: word(partial_root, tx.kind, "PARTIAL_ROOT")?,
-        witness,
-    };
-    let existing = field(&route, "pendingTargetRegistryReveal")
-        .and_then(|pending| unsigned(pending, "fillRatio"))
-        .or_else(|| unsigned(&route, "targetRegistryFillRatio"));
-    if let Some(existing) = existing.filter(|ratio| *ratio > 0) {
-        if existing != verified {
-            return Err(invalid(tx.kind, "J_HASH_LADDER_REGISTRATION_CONFLICT"));
-        }
+    let published = field(&route, "targetReveal").and_then(|reveal| unsigned(reveal, "fillRatio"));
+    let on_chain = unsigned(&route, "targetRegistryFillRatio");
+    if verified <= published.max(on_chain).unwrap_or(0) {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    let jurisdiction = authority
+    let witness = reveal_witness(&binary, verified, tx.kind)?;
+    let registration = pull_registration(target_pull, witness, tx.kind)?;
+    let timestamp = if published.is_none() {
+        state.timestamp
+    } else {
+        state
+            .timestamp
+            .max((pull_deadline(source_pull)? + 1) * 1_000)
+    };
+    let jurisdiction_name = authority
         .config
         .jurisdiction
         .as_ref()
-        .ok_or_else(|| invalid(tx.kind, "JURISDICTION_MISSING"))?;
-    let name =
-        text(jurisdiction, "name").ok_or_else(|| invalid(tx.kind, "JURISDICTION_NAME_MISSING"))?;
-    let signer = &authority.leader_state.active_validator_id;
-    let (chain, address) = parse_stack(
-        nested_text(&route, "target", "jurisdiction")
-            .ok_or_else(|| invalid(tx.kind, "TARGET_JURISDICTION_MISSING"))?,
-        tx.kind,
-    )?;
-    let address: [u8; 20] = hex::decode(address.trim_start_matches("0x"))
-        .map_err(|_| invalid(tx.kind, "DEPOSITORY"))?
-        .try_into()
-        .map_err(|_| invalid(tx.kind, "DEPOSITORY"))?;
-    let entity_id = word(&local, tx.kind, "BENEFICIARY")?;
-    let reveal_hash = crate::j_batch::hash_target_reveal(chain, address, entity_id, &registration);
+        .and_then(|jurisdiction| text(jurisdiction, "name"))
+        .ok_or_else(|| invalid(tx.kind, "CROSS_J_REVEAL_PORT_DOMAIN_MISSING"))?;
     set(
         &mut route,
-        "pendingTargetRegistryReveal",
-        pending_witness_value(&registration.witness, tx.kind)?,
+        "targetReveal",
+        witness_value(&registration.witness, tx.kind)?,
     )?;
-    collection(&mut state.cross_jurisdiction_swaps).insert(route_id.clone(), route)?;
+    collection(&mut state.cross_jurisdiction_swaps).insert(route_id, route)?;
     Ok(CrossJurisdictionApplyResult {
         j_outputs: vec![crate::EntityJOutput::TargetReveal {
-            jurisdiction_name: name.into(),
-            entity_id,
+            jurisdiction_name: jurisdiction_name.into(),
+            entity_id: word(&local, tx.kind, "BENEFICIARY")?,
             registration,
-            reveal_hash,
-            signer_id: signer.clone(),
-            timestamp: state.timestamp,
-        }],
-        hashes_to_sign: vec![crate::HashToSign {
-            hash: format!("0x{}", hex::encode(reveal_hash)),
-            kind: crate::HashType::HashLadderReveal,
-            context: format!("targetReveal:{route_id}"),
+            signer_id: authority.leader_state.active_validator_id.clone(),
+            timestamp,
         }],
         ..Default::default()
     })
@@ -5193,8 +4988,7 @@ fn apply_clear_request(
                 unsigned(pull, "deadline")
                     .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
             })
-            && field(&route, "sourceRegistryFillRatio").is_none()
-            && field(&route, "pendingSourceRegistryReveal").is_none();
+            && !is_source_reveal_underway(state, &route, tx.kind)?;
         if !view.active && !can_register_on_chain_reveal {
             // Never disclose the hash-ladder binary through cross_pull_close while
             // the source Account is frozen/disputed; the on-chain dispute owns it.
@@ -5258,7 +5052,6 @@ fn extend_cross_jurisdiction_result(
     next: CrossJurisdictionApplyResult,
 ) {
     target.j_outputs.extend(next.j_outputs);
-    target.hashes_to_sign.extend(next.hashes_to_sign);
     target.outputs.extend(next.outputs);
     target.proposal_work.extend(next.proposal_work);
     target.events.extend(next.events);
@@ -5853,6 +5646,7 @@ pub fn apply_cross_jurisdiction_entity_txs(
 
 #[cfg(test)]
 mod tests {
+    mod open_registry;
     mod review_counterexamples;
     mod sub_step;
     use super::*;
@@ -5926,7 +5720,6 @@ mod tests {
         assert!(
             matches!(&result.j_outputs[..], [crate::EntityJOutput::TargetReveal { signer_id, .. }] if signer_id == "target-signer")
         );
-        assert_eq!(result.hashes_to_sign.len(), 1);
         assert_eq!(state.j_batch_state, before);
         assert!(result.outputs.is_empty());
     }
@@ -7362,7 +7155,6 @@ mod tests {
                 Token::Uint(U256::from(unsigned(source_pull, "deadline").unwrap())),
                 Token::FixedBytes(full_hash.to_vec()),
                 Token::FixedBytes(partial_root.to_vec()),
-                Token::Bool(false),
             ])]),
             Token::Array(Vec::new()),
         ])]);
@@ -7378,7 +7170,8 @@ mod tests {
                 allowances: Vec::new(),
             }],
         };
-        let first_late_ms = (unsigned(source_pull, "deadline").unwrap() + 1) * 1_000;
+        let deadline = unsigned(source_pull, "deadline").unwrap();
+        let first_late_ms = (deadline + 1) * 1_000;
         let mut state = EntityStateSlice::empty(source_hub.clone(), 1_000);
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), prepared)])
@@ -7397,7 +7190,11 @@ mod tests {
         assert!(
             matches!(missed.as_slice(), [claim] if claim.result == RevealQueueResult::WindowExpired)
         );
-        assert_eq!(late.j_batch_state, state.j_batch_state);
+        assert_eq!(late, {
+            let mut untouched = state.clone();
+            untouched.timestamp = first_late_ms;
+            untouched
+        });
         let claims = queue_source_hub_claim_registrations(
             &mut state,
             &source_user,
@@ -7415,8 +7212,7 @@ mod tests {
             .batch
             .hash_ladder_registrations;
         assert!(matches!(registrations.as_slice(), [registration]
-            if !registration.target_role
-                && registration.counterparty_entity == [0x11; 32]
+            if registration.slot() == (crate::j_batch::ladder_hash(&full_hash, &partial_root), deadline)
                 && registration.witness.fill_ratio == 32_768));
     }
 

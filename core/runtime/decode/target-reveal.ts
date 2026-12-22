@@ -1,4 +1,4 @@
-import { toEntityId, toSignerId } from '../../protocol/identity';
+import { toSignerId } from '../../protocol/identity';
 import {
   requireArray,
   requireBoundaryInteger,
@@ -11,24 +11,17 @@ const word = (value: unknown, code: string): void => {
   if (!/^0x[0-9a-fA-F]{64}$/.test(requireString(value, code))) throw new Error(code);
 };
 
-/** Decode the current standalone beneficiary-authorized publication on restart. */
+/** Decode a pending registry publication on restart. */
 export const validateTargetRevealData = (value: unknown, code: string): void => {
   const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['registration', 'revealHash', 'signerId'],
-    ['hankoSignature', 'runtimeSubmitAttempt'], `${code}_FIELDS`);
-  word(data['revealHash'], `${code}_HASH`);
+  requireExactBoundaryKeys(data, ['registration', 'signerId'], ['runtimeSubmitAttempt'], `${code}_FIELDS`);
   toSignerId(requireString(data['signerId'], `${code}_SIGNER`));
-  if (data['hankoSignature'] !== undefined
-    && !/^0x(?:[0-9a-fA-F]{2})+$/.test(requireString(data['hankoSignature'], `${code}_HANKO`))) {
-    throw new Error(`${code}_HANKO`);
-  }
   const registration = requireBoundaryRecord(data['registration'], `${code}_REGISTRATION`);
   requireExactBoundaryKeys(registration,
-    ['counterpartyEntity', 'targetRole', 'fullHash', 'partialRoot', 'witness'], [], `${code}_REGISTRATION_FIELDS`);
-  toEntityId(requireString(registration['counterpartyEntity'], `${code}_COUNTERPARTY`));
-  if (registration['targetRole'] !== true) throw new Error(`${code}_TARGET_ROLE`);
+    ['fullHash', 'partialRoot', 'deadline', 'witness'], [], `${code}_REGISTRATION_FIELDS`);
   word(registration['fullHash'], `${code}_FULL_HASH`);
   word(registration['partialRoot'], `${code}_PARTIAL_ROOT`);
+  requireBoundaryInteger(registration['deadline'], `${code}_DEADLINE`, 1);
   const witness = requireBoundaryRecord(registration['witness'], `${code}_WITNESS`);
   requireExactBoundaryKeys(witness, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_WITNESS_FIELDS`);
   const ratio = requireBoundaryInteger(witness['fillRatio'], `${code}_RATIO`, 1);

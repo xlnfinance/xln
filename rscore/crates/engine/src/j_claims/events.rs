@@ -142,11 +142,10 @@ pub(crate) fn validate_event(event: &JurisdictionEvent) -> Result<(), StateError
             validate_proof_body(&value.counter_proofbody)
         }
         JurisdictionEvent::HashLadderRevealRegistered(value) => {
-            validate_entity_pair(&value.entity, &value.counterparty_entity)?;
-            if value.fill_ratio == 0 || value.revealed_at == 0 {
+            if value.fill_ratio == 0 || value.deadline == 0 {
                 return Err(j_error("HASH_LADDER_REVEAL_INVALID"));
             }
-            validate_u64(value.revealed_at, "HASH_LADDER_REVEALED_AT")
+            validate_u64(value.deadline, "HASH_LADDER_REVEAL_DEADLINE")
         }
         JurisdictionEvent::DebtEnforced(value) => {
             validate_entity_pair(&value.debtor, &value.creditor)?;

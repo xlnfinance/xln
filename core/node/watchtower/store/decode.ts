@@ -16,7 +16,7 @@ import {
   requireExactBoundaryKeys,
 } from '../../../protocol/boundary-validation';
 
-export type WatchtowerStoredSchema = 'lookup' | 'action-receipt' | 'meta-stats' | 'board-expiry';
+export type WatchtowerStoredSchema = 'lookup' | 'action-receipt' | 'meta-stats' | 'board-expiry' | 'reveal-port';
 
 /**
  * LevelDB corruption must identify both the physical key and the schema that

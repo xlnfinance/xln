@@ -232,7 +232,6 @@ const buildProofPulls = (account: Pick<AccountReplica, 'state'>, deltaIndex: Rea
     deadline: pull.deadline,
     fullHash: pull.fullHash,
     partialRoot: pull.partialRoot,
-    targetRole: pull.crossJurisdiction?.leg === 'target',
   }));
 
 const buildSubcontractTransformers = (
@@ -293,7 +292,7 @@ const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex:
   });
 
 const EMPTY_BATCH_HEX_LENGTH = 2 + 9 * 64;
-const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 8, loan: 10 } as const;
+const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 7, loan: 10 } as const;
 
 const computeMaxItemsPerBatchAtom = (itemWords: number): number => {
   const perItemHex = itemWords * 64;
@@ -642,7 +641,6 @@ function runtimeToBatchStruct(batch: RuntimeBatch): ClauseEvaluator.BatchStruct 
       deadline: p.deadline,
       fullHash: p.fullHash,
       partialRoot: p.partialRoot,
-      targetRole: p.targetRole === true,
     })),
     loans: batch.loans.map(s => ({ ...s, deltaIndex: BigInt(s.deltaIndex), interestBps: BigInt(s.interestBps), openedAt: BigInt(s.openedAt), accruedAt: BigInt(s.accruedAt), termMs: BigInt(s.termMs), lateMs: BigInt(s.lateMs) })),
   };

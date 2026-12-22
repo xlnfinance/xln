@@ -336,6 +336,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<string | 
       '1000',
     ],
     {
+      XLN_JURISDICTIONS_PATH: join(input.workDir, 'prod-mesh', 'jurisdictions.json'),
       XLN_WATCHTOWER_PRIVATE_KEY: towerSigner.privateKey,
       XLN_WATCHTOWER_ALLOWED_RPC_URLS: networks.flatMap(({ rpcUrl, route }) => [
         rpcUrl,

@@ -5,13 +5,14 @@ import { BATCH_ABI } from '../../core/protocol/dispute/proof-body';
 import { encodeSignedAmount } from '../../core/protocol/crypto/abi-money';
 
 // Independent expected ratios; TS and Rust consume identical signed ABI bytes.
+// `registry` is the highest ratio in the slot of this ladder and deadline.
 const vectors = [
-  { targetRole: false, start: 110, deadline: 120, revealedAt: 120, claimed: 0, ratio: 65535, expected: 65535 },
-  { targetRole: true, start: 100, deadline: 353, revealedAt: 130, claimed: 0, ratio: 65535, expected: 65535 },
-  { targetRole: true, start: 200, deadline: 353, revealedAt: 130, claimed: 0, ratio: 65535, expected: 65535 },
-  { targetRole: true, start: 100, deadline: 353, revealedAt: 353, claimed: 17, ratio: 65535, expected: 65535 },
-  { targetRole: true, start: 100, deadline: 353, revealedAt: 354, claimed: 17, ratio: 65535, expected: 17 },
-  { targetRole: false, start: 110, deadline: 120, revealedAt: 121, claimed: 17, ratio: 65535, expected: 17 },
+  { start: 110, deadline: 120, claimed: 0, registry: 65535, expected: 65535 },
+  { start: 200, deadline: 353, claimed: 0, registry: 1, expected: 1 },
+  { start: 100, deadline: 353, claimed: 17, registry: 0, expected: 17 },
+  { start: 100, deadline: 353, claimed: 17, registry: 16, expected: 17 },
+  { start: 100, deadline: 353, claimed: 17, registry: 18, expected: 18 },
+  { start: 100, deadline: 353, claimed: 65535, registry: 65534, expected: 65535 },
 ].map(vector => ({
   ...vector,
   encodedBatch: ethers.AbiCoder.defaultAbiCoder().encode(
@@ -27,7 +28,6 @@ const vectors = [
             amount: encodeSignedAmount(100n),
             claimedRatio: vector.claimed,
             deadline: vector.deadline,
-            targetRole: vector.targetRole,
             fullHash: `0x${'41'.repeat(32)}`,
             partialRoot: `0x${'42'.repeat(32)}`,
           },

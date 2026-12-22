@@ -2,7 +2,7 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import { ethers } from 'ethers';
 import type {
-  CrossJurisdictionPullLeg,
+  CrossJurisdictionRevealWitness,
   CrossJurisdictionSwapRoute,
 } from '../../../types/cross-jurisdiction';
 import type {
@@ -11,7 +11,7 @@ import type {
 } from '../../../types/account';
 import type { EntityInput, EntityState } from '../../types';
 import { addMessage } from '../../frame-events';
-import { decodeHashLadderBinary, verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
+import { encodeHashLadderPartialBinary } from '../../../protocol/htlc/hash-ladder';
 import {
   buildCrossJurisdictionPullReveal,
   CROSS_J_MAX_FILL_RATIO,
@@ -20,14 +20,10 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j';
+import { revealWitness } from '../../../protocol/htlc/registry-slot';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
 import { buildCrossJurisdictionEntityOutput, pushCrossJurisdictionEntityOutput } from './cross-j-outputs';
-import {
-  batchAddHashLadderRegistration,
-  hasHashLadderRegistrationRoom,
-  initJBatch,
-  isBatchEmpty,
-} from '../../../jurisdiction/machine/batch';
+import { batchAddHashLadderRegistration, initJBatch } from '../../../jurisdiction/machine/batch';
 import type { JEventAccountTx } from '../j-events-types';
 import { compareStableText } from '../../../protocol/serialization';
 import type { ProofBodyStruct } from '../../../../jurisdictions/typechain-types/Depository.sol/Depository';
@@ -131,304 +127,69 @@ export function decodeDisputeStarterInitialSecrets(
 }
 
 
-export const ladderHashForPull = (pull: { fullHash: string; partialRoot: string }): string =>
-  ethers.keccak256(
-    ethers.solidityPacked(['bytes32', 'bytes32'], [pull.fullHash, pull.partialRoot]),
-  ).toLowerCase();
-
-const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
-
-const pullMatchesLadder = (
-  pull: { fullHash: string; partialRoot: string } | undefined,
-  ladderHash: string,
-): boolean => Boolean(pull && ladderHashForPull(pull) === ladderHash);
-
-const counterpartyForRouteLeg = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  targetRole: boolean,
-): string => {
-  const self = String(state.entityId).toLowerCase();
-  const leg = targetRole ? route.target : route.source;
-  const entity = String(leg.entityId).toLowerCase();
-  const counterparty = String(leg.counterpartyEntityId).toLowerCase();
-  if (self === entity) return counterparty;
-  if (self === counterparty) return entity;
-  throw new Error(`J_HASH_LADDER_ACCOUNT_PARTY_MISMATCH:${route.orderId}:${self}`);
-};
-
-/** Queue one signed-role registry write: both roles preserve first-seen evidence. */
-export type HashLadderRevealQueueResult =
-  | 'queued'
-  | 'already-queued'
-  | 'deferred-batch-pending'
-  | 'source-window-expired';
-
 export const isSourceRevealWindowExpired = (
   runtimeTimestampMs: number,
   deadlineSec: number,
 ): boolean => unixMsToUnixSFloor(toUnixMs(runtimeTimestampMs)) > deadlineSec;
 
-const stashPendingRegistryReveal = (
-  state: EntityState,
-  counterpartyEntity: string,
-  pull: { fullHash: string; partialRoot: string },
-  decoded: { fillRatio: number; fullSecret?: string; reveals?: [string, string, string, string] },
-): void => {
-  const ladderHash = ladderHashForPull(pull);
-  const normalizedCounterparty = String(counterpartyEntity).toLowerCase();
-  let matchedRoutes = 0;
-  const routes = state.crossJurisdictionSwaps;
-  if (routes) {
-    for (const found of routes.values()) {
-      const rolePull = found.sourcePull;
-      if (!pullMatchesLadder(rolePull, ladderHash)) continue;
-      if (counterpartyForRouteLeg(state, found, false) !== normalizedCounterparty) continue;
-      matchedRoutes += 1;
-      const route = getEntityCollectionValueForWrite(routes, found.orderId);
-      if (!route) {
-        throw new Error(`J_HASH_LADDER_ROUTE_FORK_MISSING:${found.orderId}`);
-      }
-      const pending = {
-        fillRatio: decoded.fillRatio,
-        fullSecret: decoded.fullSecret ?? ZERO_BYTES32,
-        reveals: decoded.reveals ?? [ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32],
-      };
-      if (!route.pendingSourceRegistryReveal) {
-        // Never replace source evidence: a second witness can be combined with
-        // the first. The first queued source reveal is the only one publishable.
-        route.pendingSourceRegistryReveal = pending;
-      }
-      route.updatedAt = Number(state.timestamp || route.updatedAt || 0);
-    }
-  }
-  if (matchedRoutes === 0) {
-    throw new Error(
-      `J_HASH_LADDER_ROUTE_SLOT_MISSING:${state.entityId}:` +
-      `${ladderHash}:source`,
-    );
-  }
+/** The Source Hub's witness is on chain or in a batch. An operator who cleared the draft must see it queued again. */
+export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
+  const { sourceReveal, sourcePull } = route;
+  if (!sourceReveal || !sourcePull) return false;
+  if ((route.sourceRegistryFillRatio ?? 0) >= sourceReveal.fillRatio) return true;
+  const { batch, sentBatch } = state.jBatchState ?? {};
+  return [batch, sentBatch?.batch].some(queued => queued?.hashLadderRegistrations.some(registration => (
+    registration.fullHash === sourcePull.fullHash
+    && registration.partialRoot === sourcePull.partialRoot
+    && registration.deadline === sourcePull.deadline
+  )));
 };
 
-export const countDeferredHashLadderReveals = (state: EntityState): number => {
-  let pending = 0;
-  for (const route of state.crossJurisdictionSwaps?.values?.() ?? []) {
-    if (route.pendingSourceRegistryReveal) pending += 1;
-  }
-  return pending;
-};
+export type SourceRevealQueueResult = 'queued' | 'already-queued' | 'source-window-expired';
 
-/** Flush role-scoped reveals after the immutable in-flight batch clears. */
-export const flushDeferredHashLadderReveals = (
+/**
+ * The Source Hub discloses one ratio per ladder, ever: the digits of two witnesses combine into a third, larger ratio.
+ * So the route keeps the first witness this Entity decided to publish, and a later fill never replaces it. A reveal
+ * that someone else already carried here needs no second transaction.
+ */
+export const queueSourceReveal = (
   state: EntityState,
-  accountCounterparty?: string,
-): number => {
-  if (state.jBatchState?.sentBatch) return 0;
-  const scopedCounterparty = accountCounterparty?.toLowerCase();
-  let flushed = 0;
-  for (const found of state.crossJurisdictionSwaps?.values?.() ?? []) {
-    const sourcePending = found.pendingSourceRegistryReveal;
-    const sourceReady = Boolean(sourcePending && found.sourcePull);
-    if (!sourceReady) continue;
-    const routes = state.crossJurisdictionSwaps;
-    const route = Object.isFrozen(found) && routes
-      ? getEntityCollectionValueForWrite(routes, found.orderId)
-      : found;
-    if (!route) {
-      throw haltRuntimeFailure(
-        'CROSS_J_REVEAL_FLUSH_ROUTE_FORK_MISSING',
-        `CROSS_J_REVEAL_FLUSH_ROUTE_FORK_MISSING:${found.orderId}`,
-      );
-    }
-    if (sourcePending && route.sourcePull) {
-      const sourceCounterparty = counterpartyForRouteLeg(state, route, false);
-      if (scopedCounterparty && sourceCounterparty !== scopedCounterparty) continue;
-      delete route.pendingSourceRegistryReveal;
-      const result = queueHashLadderRevealRegistration(
-        state,
-        sourceCounterparty,
-        route.sourcePull,
-        sourcePending,
-        false,
-      );
-      if (result === 'queued') flushed += 1;
-    }
-    routes?.set(route.orderId, route);
-  }
-  return flushed;
-};
-
-const collectExistingRegistryRatios = (
-  state: EntityState,
-  normalizedCounterparty: string,
-  ladderHash: string,
-): {
-  jBatchState: NonNullable<EntityState['jBatchState']>;
-  confirmedRatios: number[];
-  queuedRatios: number[];
-} => {
-  const jBatchState = (state.jBatchState ??= initJBatch());
-  const confirmedRatios: number[] = [];
-  const queuedRatios: number[] = [];
-  for (const route of state.crossJurisdictionSwaps?.values?.() ?? []) {
-    const rolePull = route.sourcePull;
-    if (!pullMatchesLadder(rolePull, ladderHash)) continue;
-    if (counterpartyForRouteLeg(state, route, false) !== normalizedCounterparty) continue;
-    const confirmed = route.sourceRegistryFillRatio;
-    const pending = route.pendingSourceRegistryReveal;
-    if (confirmed !== undefined) confirmedRatios.push(confirmed);
-    if (pending) queuedRatios.push(pending.fillRatio);
-  }
-  const collectBatchRatios = (
-    registrations: typeof jBatchState.batch.hashLadderRegistrations,
-  ): void => {
-    for (const registration of registrations) {
-      if (
-        !registration.targetRole
-        && registration.counterpartyEntity.toLowerCase() === normalizedCounterparty
-        && ladderHashForPull(registration) === ladderHash
-      ) queuedRatios.push(registration.witness.fillRatio);
-    }
-  };
-  collectBatchRatios(jBatchState.batch.hashLadderRegistrations);
-  if (jBatchState.sentBatch) collectBatchRatios(jBatchState.sentBatch.batch.hashLadderRegistrations);
-  return { jBatchState, confirmedRatios, queuedRatios };
-};
-
-export const queueHashLadderRevealRegistration = (
-  state: EntityState,
-  counterpartyEntity: string,
-  pull: CrossJurisdictionPullLeg,
-  decoded: { fillRatio: number; fullSecret?: string; reveals?: [string, string, string, string] },
-  targetRole: boolean,
-): HashLadderRevealQueueResult => {
-  if (targetRole) throw new Error('TARGET_REVEAL_REQUIRES_STANDALONE_PUBLICATION');
-  if (!Number.isInteger(decoded.fillRatio) || decoded.fillRatio <= 0 || decoded.fillRatio > 0xffff) {
+  routeId: string,
+  decoded: Parameters<typeof revealWitness>[0],
+): SourceRevealQueueResult => {
+  if (!Number.isInteger(decoded.fillRatio) || decoded.fillRatio <= 0 || decoded.fillRatio > CROSS_J_MAX_FILL_RATIO) {
     throw new Error(`J_HASH_LADDER_FILL_RATIO_INVALID:${String(decoded.fillRatio)}`);
   }
-  const ladderHash = ladderHashForPull(pull);
-  const normalizedCounterparty = String(counterpartyEntity).toLowerCase();
-  if (!ethers.isHexString(normalizedCounterparty, 32)) {
-    throw new Error(`J_HASH_LADDER_COUNTERPARTY_INVALID:${counterpartyEntity}`);
+  const routes = state.crossJurisdictionSwaps;
+  const route = routes && getEntityCollectionValueForWrite(routes, routeId);
+  if (!route?.sourcePull) {
+    throw haltRuntimeFailure('CROSS_J_SOURCE_REVEAL_ROUTE_MISSING', `CROSS_J_SOURCE_REVEAL_ROUTE_MISSING:${routeId}`);
   }
-  // Both namespaces preserve the first witness. Include confirmed and deferred
-  // state so a retry after its batch receipt cannot erase timely evidence.
-  const { jBatchState, confirmedRatios, queuedRatios } = collectExistingRegistryRatios(
-    state,
-    normalizedCounterparty,
-    ladderHash,
-  );
-  if (queuedRatios.includes(decoded.fillRatio)) return 'already-queued';
-  if (confirmedRatios.includes(decoded.fillRatio)) return 'already-queued';
-  const existingRatios = [...confirmedRatios, ...queuedRatios];
-  if (existingRatios.length > 0) {
-    const currentRatio = Math.max(...existingRatios);
-    if (decoded.fillRatio !== currentRatio) {
-      throw new Error(
-        `J_HASH_LADDER_REGISTRATION_CONFLICT:${ladderHash}:` +
-        `${targetRole ? 'target' : 'source'}:` +
-        `${currentRatio}:${decoded.fillRatio}`,
-      );
-    }
-  }
-  if (isSourceRevealWindowExpired(Number(state.timestamp), pull.deadline)) {
-    return 'source-window-expired';
-  }
+  const { fullHash, partialRoot, deadline } = route.sourcePull;
+  if (isSourceRevealWindowExpired(Number(state.timestamp), deadline)) return 'source-window-expired';
+  const witness = (route.sourceReveal ??= revealWitness(decoded));
+  if (isSourceRevealUnderway(state, route)) return 'already-queued';
 
-  // The sent batch is immutable, but the next draft remains writable. Queue
-  // there whenever capacity exists: a Pull-bearing dispute start may already
-  // be holding its zero-window Source witnesses behind the sent nonce, and
-  // deferring those witnesses separately would break their atomicity.
-  const registration: Parameters<typeof batchAddHashLadderRegistration>[1] = {
-    counterpartyEntity: normalizedCounterparty,
-    targetRole,
-    fullHash: pull.fullHash,
-    partialRoot: pull.partialRoot,
-    witness: {
-      fillRatio: decoded.fillRatio,
-      fullSecret: decoded.fullSecret ?? ZERO_BYTES32,
-      reveals: decoded.reveals ?? [ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32],
-    },
-  };
-  if (!hasHashLadderRegistrationRoom(jBatchState.batch, registration)) {
-    stashPendingRegistryReveal(state, normalizedCounterparty, pull, decoded);
-    if (jBatchState.sentBatch && !isBatchEmpty(jBatchState.batch)) {
-      // The immutable batch's ACK must drain this already-full successor before
-      // the pending witness can enter the following batch. Without the latch,
-      // the editable draft and a time-sensitive reveal could remain stranded.
-      jBatchState.autoBroadcastDraft = true;
-    }
-    return 'deferred-batch-pending';
-  }
-
-  batchAddHashLadderRegistration(jBatchState, registration);
-  if (jBatchState.sentBatch) {
-    // The exact Hanko ACK owns the next broadcast continuation. Latch the
-    // nonempty draft now so an unrelated in-flight batch cannot strand it.
-    jBatchState.autoBroadcastDraft = true;
-  }
+  // The sent batch is immutable, but the next draft remains writable, and the
+  // ACK of the sent one owns the next broadcast: latch the draft for it.
+  const jBatchState = (state.jBatchState ??= initJBatch());
+  batchAddHashLadderRegistration(jBatchState, { fullHash, partialRoot, deadline, witness });
+  if (jBatchState.sentBatch) jBatchState.autoBroadcastDraft = true;
   return 'queued';
 };
 
 export type SourceHubClaimRegistration = {
   routeId: string;
   fillRatio: number;
-  result: HashLadderRevealQueueResult;
+  result: SourceRevealQueueResult;
 };
 
 /**
- * Publish the Source Hub's already-committed independent registry evidence.
- * The signed Pull supplies its absolute deadline. Registry admission
- * does not inspect or replay its ProofBody because processBatch already
- * authenticates the writing Entity.
+ * Queue every committed Source claim frozen by one Account dispute, at its exact committed ratio.
  *
  * A local starter must call this after installing its draft activeDispute. The registration leaves in the batch
  * before the start, and the contract counts one that is mined before its dispute.
  */
-const queueSourceHubClaimRegistrationForRoute = (
-  state: EntityState,
-  routeId: string,
-  counterpartyId: string,
-  runtimeSeed: string | undefined,
-): SourceHubClaimRegistration | undefined => {
-  const route = state.crossJurisdictionSwaps?.get(routeId);
-  if (!route) throw haltRuntimeFailure("CROSS_J_SOURCE_CLAIM_ROUTE_MISSING", `CROSS_J_SOURCE_CLAIM_ROUTE_MISSING:${routeId}`);
-  if (isCrossJurisdictionTerminalStatus(route.status) || !route.sourcePull) return undefined;
-  const self = String(state.entityId).toLowerCase();
-  if (
-    String(route.source.counterpartyEntityId).toLowerCase() !== self
-    || String(route.source.entityId).toLowerCase() !== counterpartyId.toLowerCase()
-  ) {
-    return undefined;
-  }
-  const fillRatio = getCrossJurisdictionCommittedProofRatio(route);
-  if (fillRatio <= 0) return undefined;
-  const sourceAccount = state.accounts.get(counterpartyId.toLowerCase());
-  if (!sourceAccount) {
-    throw haltRuntimeFailure("CROSS_J_SOURCE_CLAIM_ACCOUNT_MISSING", `CROSS_J_SOURCE_CLAIM_ACCOUNT_MISSING:${routeId}:${counterpartyId}`);
-  }
-  if (isSourceRevealWindowExpired(Number(state.timestamp), route.sourcePull.deadline)) {
-    return { routeId, fillRatio, result: 'source-window-expired' };
-  }
-  const reveal = buildCrossJurisdictionPullReveal(
-    route,
-    fillRatio,
-    deriveCrossJurisdictionPrivateSeed(runtimeSeed, route),
-  );
-  return {
-    routeId,
-    fillRatio,
-    result: queueHashLadderRevealRegistration(
-      state,
-      counterpartyId,
-      route.sourcePull,
-      decodeHashLadderBinary(reveal.binary),
-      false,
-    ),
-  };
-};
-
-/** Queue every committed Source claim frozen by one Account dispute. */
 export const queueSourceHubClaimRegistrationsForAccount = (
   state: EntityState,
   counterpartyId: string,
@@ -438,101 +199,55 @@ export const queueSourceHubClaimRegistrationsForAccount = (
 ): SourceHubClaimRegistration[] => {
   const self = String(state.entityId).toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
-  const routes = state.crossJurisdictionSwaps;
-  if (!routes) return [];
-  const routeIds = Array.from(routes.values())
-    .filter(route => (
-      !isCrossJurisdictionTerminalStatus(route.status)
-      && Boolean(route.sourcePull)
-      && route.source.counterpartyEntityId.toLowerCase() === self
-      && route.source.entityId.toLowerCase() === counterparty
-    ))
-    .map(route => route.orderId)
-    .sort(compareStableText);
   const claims: SourceHubClaimRegistration[] = [];
-  for (const routeId of routeIds) {
-    const route = routes.get(routeId);
-    if (!route?.sourcePull || !findExactSignedProofBodyPull(
-      signedProofbody,
-      route.sourcePull,
-      false,
-      canonicalClauseEvaluatorAddress,
-    )) continue;
-    const claim = queueSourceHubClaimRegistrationForRoute(
-      state,
-      routeId,
-      counterpartyId,
-      runtimeSeed,
+  const routes = [...(state.crossJurisdictionSwaps?.values() ?? [])]
+    .sort((left, right) => compareStableText(left.orderId, right.orderId));
+  for (const route of routes) {
+    if (
+      isCrossJurisdictionTerminalStatus(route.status)
+      || !route.sourcePull
+      || route.source.counterpartyEntityId.toLowerCase() !== self
+      || route.source.entityId.toLowerCase() !== counterparty
+      || !findExactSignedProofBodyPull(signedProofbody, route.sourcePull, canonicalClauseEvaluatorAddress)
+    ) continue;
+    const fillRatio = getCrossJurisdictionCommittedProofRatio(route);
+    if (fillRatio <= 0) continue;
+    const reveal = buildCrossJurisdictionPullReveal(
+      route,
+      fillRatio,
+      deriveCrossJurisdictionPrivateSeed(runtimeSeed, route),
     );
-    if (claim) claims.push(claim);
+    claims.push({ routeId: route.orderId, fillRatio, result: queueSourceReveal(state, route.orderId, reveal) });
   }
   return claims;
 };
 
 /**
- * The compact off-chain reveal encoding shared with the account close path:
- * 32-byte full secret for a 100% fill, otherwise 2-byte big-endian uint16
- * ratio followed by the four nibble reveal nodes.
- */
-const revealBinaryFromRegistryEvent = (event: {
-  fillRatio: number;
-  fullSecret: string;
-  reveals: readonly string[];
-}): string => {
-  if (event.fillRatio >= CROSS_J_MAX_FILL_RATIO) return event.fullSecret.toLowerCase();
-  const ratioHex = event.fillRatio.toString(16).padStart(4, '0');
-  return `0x${ratioHex}${event.reveals.map(reveal => reveal.slice(2)).join('')}`.toLowerCase();
-};
-
-/**
- * Registry-event driven cross-j recovery. A HashLadderRevealRegistered event on
- * the source chain is the ONLY recovery trigger: the hub cannot claim the
- * source pull on-chain without making the reveal publicly portable, so the
- * target user simply registers the same verified material on the target chain
- * under its own key. Exactly one local entity owns the source-user lane per
- * route, so exactly one port instruction is emitted per reveal.
+ * Registry-event driven cross-j recovery. The hub cannot claim the source pull
+ * on-chain without making the reveal publicly portable, so the source user hands
+ * the same material to the target user, who registers it for the Target leg.
+ * `routes` are the ones whose Source slot this event raised: a repeated or
+ * smaller reveal emits nothing.
  */
 export function queueCrossJurisdictionRevealPorts(
   state: EntityState,
   outputs: EntityInput[],
-  event: {
-    entity: string;
-    counterpartyEntity: string;
-    ladderHash: string;
-    fillRatio: number;
-    fullSecret: string;
-    reveals: [string, string, string, string];
-    targetRole: boolean;
-  },
+  routes: readonly CrossJurisdictionSwapRoute[],
+  witness: CrossJurisdictionRevealWitness,
   blockNumber: number,
 ): number {
   const self = String(state.entityId || '').toLowerCase();
-  const ladderHash = String(event.ladderHash || '').toLowerCase();
-  if (!self || !ladderHash || event.fillRatio <= 0 || event.targetRole) return 0;
-  const binary = revealBinaryFromRegistryEvent(event);
+  const { fillRatio } = witness;
+  const binary = fillRatio === CROSS_J_MAX_FILL_RATIO
+    ? witness.fullSecret.toLowerCase()
+    : encodeHashLadderPartialBinary(fillRatio, witness.reveals).toLowerCase();
   const batches = new Map<string, {
     entityId: string;
     signerId: string;
     txs: NonNullable<EntityInput['entityTxs']>;
   }>();
-  for (const route of state.crossJurisdictionSwaps?.values?.() ?? []) {
-    if (String(route.source?.entityId || '').toLowerCase() !== self) continue;
-    if (String(route.source?.counterpartyEntityId || '').toLowerCase() !== String(event.entity).toLowerCase()) continue;
-    if (String(route.source.entityId).toLowerCase() !== String(event.counterpartyEntity).toLowerCase()) continue;
-    if (!route.sourcePull || !route.targetPull) continue;
-    if (isCrossJurisdictionTerminalStatus(route.status)) continue;
-    if (ladderHashForPull(route.sourcePull) !== ladderHash) continue;
-    // The source chain already verified this material at registration; a
-    // mismatch against the target commitment here means the local route mirror
-    // is corrupt, and that must stay loud rather than silently dropped.
-    const verified = verifyHashLadderBinary({
-      fullHash: route.targetPull.fullHash,
-      partialRoot: route.targetPull.partialRoot,
-    }, binary);
-    if (verified.fillRatio !== event.fillRatio) {
-      throw haltRuntimeFailure("CROSS_J_REVEAL_PORT_RATIO_MISMATCH", `CROSS_J_REVEAL_PORT_RATIO_MISMATCH:${route.orderId}:` +
-        `event=${event.fillRatio}:verified=${verified.fillRatio}`);
-    }
+  for (const route of routes) {
+    if (route.source.entityId.toLowerCase() !== self || isCrossJurisdictionTerminalStatus(route.status)) continue;
     const entityId = String(route.target.counterpartyEntityId || '').toLowerCase();
     const signerId = String(route.targetSignerId || '').toLowerCase();
     if (!entityId || !signerId) {
@@ -545,7 +260,7 @@ export function queueCrossJurisdictionRevealPorts(
       data: {
         routeId: route.orderId,
         binary,
-        fillRatio: event.fillRatio,
+        fillRatio,
         sourceEntityId: route.source.entityId,
         sourceCounterpartyEntityId: route.source.counterpartyEntityId,
         observedAt: blockNumber,
@@ -559,7 +274,7 @@ export function queueCrossJurisdictionRevealPorts(
     outputs.push(buildCrossJurisdictionEntityOutput(batch.entityId, batch.signerId, batch.txs));
   }
   if (batches.size > 0) {
-    addMessage(state, `🌉 Cross-j reveal observed: porting ratio ${event.fillRatio} to ${batches.size} target lane(s)`);
+    addMessage(state, `🌉 Cross-j reveal observed: porting ratio ${fillRatio} to ${batches.size} target lane(s)`);
   }
   return batches.size;
 }
@@ -657,10 +372,8 @@ export function planCrossJurisdictionTargetRecovery(
   // Port-wait recovery stays local. Sibling dispute fanout is a separate
   // EntityTx path (`crossJurisdictionForceSiblingDispute`): observing any
   // DisputeStarted on a route leg asks every sibling to start its own clock
-  // (must-close — missing signer binder throws). Missing ports abandon only
-  // after a source-jurisdiction tip is past its beneficiary-side Source
-  // deadline. Target writes remain durable even when late, but settle as zero.
-  // No sealed pull.revealedUntilTimestamp market gate.
+  // (must-close — missing signer binder throws). A missing port holds the
+  // finalization until the local disputeTimeout and no longer.
   return {
     representativeRouteId: firstRoute.orderId,
     recovery: {
@@ -761,7 +474,7 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
         // clock to start. Authoritative Account dispute start cancels that
         // zero-exposure preparation instead of wedging J-event ingestion.
         // The committed leaf is sealed: claim the candidate's writable fork
-        // before transitioning, exactly like the reveal flush above.
+        // before transitioning.
         const writable = Object.isFrozen(route) && routes
           ? getEntityCollectionValueForWrite(routes, route.orderId)
           : route;

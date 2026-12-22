@@ -1,4 +1,3 @@
-import { hashTargetReveal } from '../../../core/protocol/htlc/target-reveal.ts';
 import { encodeInt512, encodeSignedAmount } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
@@ -112,8 +111,22 @@ function buildHashLadderProof(label: string, fillRatio: number) {
   };
 }
 
+type LadderProof = ReturnType<typeof buildHashLadderProof>;
+
 const ladderHashOf = (proof: { fullHash: string; partialRoot: string }): string =>
   ethers.keccak256(ethers.solidityPacked(['bytes32', 'bytes32'], [proof.fullHash, proof.partialRoot]));
+
+const NO_REVEALS = [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash];
+
+/** Everything the registry needs. No Entity, no Hanko: the witness is the authority. */
+const registrationOf = (proof: LadderProof, fillRatio: number, deadline: number) => ({
+  fullHash: proof.fullHash,
+  partialRoot: proof.partialRoot,
+  deadline,
+  witness: fillRatio === 0xffff
+    ? { fillRatio, fullSecret: proof.fullSecret, reveals: NO_REVEALS }
+    : { fillRatio, fullSecret: ethers.ZeroHash, reveals: proof.reveals },
+});
 
 async function disputeProofHashFor(
   depository: Depository,
@@ -134,9 +147,10 @@ async function disputeProofHashFor(
 describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
   let user0: HardhatEthersSigner;
   let user1: HardhatEthersSigner;
+  let stranger: HardhatEthersSigner;
 
   async function deployFixture() {
-    [user0, user1] = await ethers.getSigners();
+    [user0, user1, , , , stranger] = await ethers.getSigners();
     const entityRegistry = await deployEntityRegistry(user0.address);
     const AccountFactory = await ethers.getContractFactory('Court');
     const accountLib = await AccountFactory.deploy();
@@ -165,38 +179,6 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     return { depository, transformer };
   }
 
-  it('ports a beneficiary-signed Target witness independently of the batch nonce', async () => {
-    const { depository } = await loadFixture(deployFixture);
-    const actor = lazyActor(user0, 0);
-    const peer = lazyActor(user1, 1);
-    const proof = buildHashLadderProof('standalone-port', 65535);
-    const registration = { counterpartyEntity: peer.entityId, targetRole: true,
-      fullHash: proof.fullHash, partialRoot: proof.partialRoot,
-      witness: { fillRatio: 65535, fullSecret: proof.fullSecret, reveals: proof.reveals } };
-    const chainId = (await ethers.provider.getNetwork()).chainId;
-    const registrationType = 'tuple(bytes32 counterpartyEntity,bool targetRole,bytes32 fullHash,bytes32 partialRoot,tuple(uint16 fillRatio,bytes32 fullSecret,bytes32[4] reveals) witness)';
-    const digest = (chain = chainId, owner = actor.entityId, address = '') => ethers.keccak256(abi.encode(
-      ['bytes32', 'uint256', 'address', 'bytes32', registrationType],
-      [ethers.id('XLN_TARGET_HASH_LADDER_REVEAL'), chain, address || depository.target, owner, registration],
-    ));
-    const submit = depository.getFunction('registerTargetHashLadderReveal');
-    const nonce = await depository.entityNonces(actor.entityId);
-    for (const hash of [digest(chainId + 1n), digest(chainId, peer.entityId), digest(chainId, actor.entityId, user1.address)]) {
-      await expect(submit(actor.entityId, registration,
-        buildSingleSignerHanko(actor.entityId, hash, actor.privateKey))).to.revert(ethers);
-    }
-    const hanko = buildSingleSignerHanko(actor.entityId, digest(), actor.privateKey);
-    await submit(actor.entityId, registration, hanko);
-    const first = await depository.getHashLadderReveal(actor.entityId, peer.entityId, ladderHashOf(proof), true);
-    await time.increase(300);
-    await submit(actor.entityId, registration, hanko);
-    expect(await depository.getHashLadderReveal(actor.entityId, peer.entityId, ladderHashOf(proof), true)).to.deep.equal(first);
-    expect(await depository.entityNonces(actor.entityId)).to.equal(nonce);
-    await expect(submit(actor.entityId, { ...registration, targetRole: false }, hanko)).to.revert(ethers);
-    await expect(submit(actor.entityId, { ...registration, counterpartyEntity: actor.entityId }, hanko)).to.revert(ethers);
-    await expect(submit(actor.entityId, { ...registration, witness: { ...registration.witness, fillRatio: 1 } }, hanko)).to.revert(ethers);
-  });
-
   type PullDispute = Awaited<ReturnType<typeof openPullDispute>>;
 
   // Opens a funded account and starts a dispute whose proofbody carries one
@@ -208,12 +190,11 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     startAt?: number;
     deployment?: Awaited<ReturnType<typeof deployFixture>>;
     responseSeconds?: number;
-    registerBeforeStart?: boolean;
     pullAmount?: bigint;
-    /** Target role: opens at its own dispute start; beneficiary window counts. */
-    targetRole?: boolean;
-    /** Register Target in the exact processBatch/block that opens the dispute. */
+    /** Publish the reveal in the exact processBatch/block that opens the dispute. */
     registerWithStart?: boolean;
+    /** Publish the reveal before the dispute exists. */
+    registerBeforeStart?: boolean;
     starter?: 'left' | 'right';
     proposerIsLeft?: boolean;
   }) {
@@ -245,11 +226,12 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
           deadline,
           fullHash: pullProof.fullHash,
           partialRoot: pullProof.partialRoot,
-          targetRole: options.targetRole === true,
         },
       ],
     });
-    const maxApplied = (pullAmount < 0n ? -pullAmount : pullAmount) * BigInt(options.fillRatio) / MAX_FILL_RATIO;
+    // The signed allowance covers a complete fill, so a payout below shows
+    // exactly which ratio the registry held.
+    const maxApplied = pullAmount < 0n ? -pullAmount : pullAmount;
     const body = proofBody(
       [0n],
       [tokenId],
@@ -283,6 +265,8 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       startHash,
       counterparty.privateKey,
     );
+    const registration = registrationOf(pullProof, options.fillRatio, deadline);
+    if (options.registerBeforeStart) await publish(depository, registration);
     const startBatch = emptyBatch({
       disputeStarts: [
         {
@@ -298,36 +282,8 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
         starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
         },
       ],
-      ...(options.registerWithStart ? {
-        hashLadderRegistrations: [{
-          counterpartyEntity: counterparty.entityId,
-          targetRole: options.targetRole === true,
-          fullHash: pullProof.fullHash,
-          partialRoot: pullProof.partialRoot,
-          witness: {
-            fillRatio: options.fillRatio,
-            fullSecret: options.fillRatio === 0xffff ? pullProof.fullSecret : ethers.ZeroHash,
-            reveals: options.fillRatio === 0xffff
-              ? [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash]
-              : pullProof.reveals,
-          },
-        }],
-      } : {}),
+      ...(options.registerWithStart ? { hashLadderRegistrations: [registration] } : {}),
     });
-    if (options.registerBeforeStart || (options.registerWithStart && options.targetRole)) {
-      if (options.targetRole) {
-        const registration = startBatch.hashLadderRegistrations[0]!;
-        const hash = hashTargetReveal(Number((await ethers.provider.getNetwork()).chainId),
-          await depository.getAddress(), starter.entityId, registration);
-        await depository.registerTargetHashLadderReveal(starter.entityId, registration,
-          buildSingleSignerHanko(starter.entityId, hash, starter.privateKey));
-      } else {
-        const registration = await signDepositoryBatch(depository, starter.entityId, starter.privateKey,
-          emptyBatch({ hashLadderRegistrations: startBatch.hashLadderRegistrations }));
-        await depository.connect(starter.signer).processBatch(registration.entityId, registration.encodedBatch, registration.hankoData, registration.nonce);
-      }
-      startBatch.hashLadderRegistrations = [];
-    }
     const start = await signDepositoryBatch(
       depository,
       starter.entityId,
@@ -345,55 +301,40 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       proofbody: body,
       proofbodyHash: bodyHash,
       disputeNonce: nonce,
+      label: options.label,
       pullProof,
       fillRatio: options.fillRatio,
       pullAmount,
       deadline,
-      targetRole: options.targetRole === true,
       startedByLeft: starter === left,
       initialProposerIsLeft: proposerIsLeft,
     };
   }
 
-  async function registerReveal(
+  /** Permissionless path. The caller owns no Entity in these tests. */
+  const publish = async (depository: Depository, registration: ReturnType<typeof registrationOf>) =>
+    depository.connect(stranger).registerHashLadderReveal(registration);
+
+  /** Batch path: how a Source hub discloses its fill next to other operations. */
+  const publishInBatch = async (
     dispute: PullDispute,
-    signer: TestActor,
-    overrides: {
-      counterpartyEntity?: string;
-      fillRatio?: number;
-      reveals?: string[];
-      fullSecret?: string;
-    },
-  ) {
-    const revealBatch = emptyBatch({
-      hashLadderRegistrations: [
-        {
-          counterpartyEntity: overrides.counterpartyEntity ?? (
-            signer.entityId === dispute.left.entityId
-              ? dispute.right.entityId
-              : dispute.left.entityId
-          ),
-          targetRole: dispute.targetRole,
-          fullHash: dispute.pullProof.fullHash,
-          partialRoot: dispute.pullProof.partialRoot,
-          witness: {
-            fillRatio: overrides.fillRatio ?? dispute.fillRatio,
-            fullSecret: overrides.fullSecret ?? ethers.ZeroHash,
-            reveals: overrides.reveals ?? dispute.pullProof.reveals,
-          },
-        },
-      ],
-    });
-    if (dispute.targetRole) {
-      const registration = revealBatch.hashLadderRegistrations[0]!;
-      const hash = hashTargetReveal(Number((await ethers.provider.getNetwork()).chainId),
-        await dispute.depository.getAddress(), signer.entityId, registration);
-      return dispute.depository.registerTargetHashLadderReveal(signer.entityId, registration,
-        buildSingleSignerHanko(signer.entityId, hash, signer.privateKey));
-    }
-    const signed = await signDepositoryBatch(dispute.depository, signer.entityId, signer.privateKey, revealBatch);
-    return dispute.depository.connect(signer.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
-  }
+    by: TestActor,
+    registration: ReturnType<typeof registrationOf>,
+    others: Record<string, unknown> = {},
+  ) => {
+    const signed = await signDepositoryBatch(dispute.depository, by.entityId, by.privateKey,
+      emptyBatch({ ...others, hashLadderRegistrations: [registration] }));
+    return dispute.depository.connect(by.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
+  };
+
+  const revealOf = (dispute: PullDispute, fillRatio = dispute.fillRatio, deadline = dispute.deadline) =>
+    registrationOf(buildHashLadderProof(dispute.label, fillRatio), fillRatio, deadline);
+
+  const slotOf = (dispute: PullDispute, deadline = dispute.deadline) =>
+    dispute.depository.hashLadderReveals(ladderHashOf(dispute.pullProof), deadline);
+
+  const paidTo = (dispute: PullDispute, actor: TestActor) =>
+    dispute.depository._reserves(actor.entityId, 1n);
 
   async function finalizeDispute(dispute: PullDispute, by: TestActor) {
     const finalization = {
@@ -428,6 +369,46 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     await time.increaseTo(base + responseWindow + 1);
   }
 
+  it('an offline beneficiary is paid in full after anyone carries the Source reveal', async function () {
+    // Two Depositories stand for two networks. LEFT is the user: Source payer,
+    // Target beneficiary. RIGHT is the hub. The user signed the Pulls and left.
+    const sourceStack = await deployFixture();
+    const targetStack = await deployFixture();
+    const sourceDeadline = (await time.latest()) + 1_000;
+    const targetDeadline = sourceDeadline + 3_600;
+    // An honest hub starts both disputes (sibling fanout) and claims Source at
+    // the last admissible second.
+    const source = await openPullDispute({ label: 'offline-user', fillRatio: 65535,
+      pullAmount: -1000n, deployment: sourceStack, deadline: sourceDeadline });
+    const target = await openPullDispute({ label: 'offline-user', fillRatio: 65535,
+      pullAmount: 1000n, deployment: targetStack, deadline: targetDeadline });
+    await time.setNextBlockTimestamp(sourceDeadline);
+    const claim = await publishInBatch(source, source.right, revealOf(source));
+
+    // The carrier needs only the public Source event and the Target deadline.
+    const logs = await source.depository.queryFilter(
+      source.depository.filters.HashLadderRevealRegistered(ladderHashOf(source.pullProof), sourceDeadline),
+      claim.blockNumber!,
+    );
+    expect(logs).to.have.length(1);
+    const { fillRatio, fullSecret, reveals } = logs[0]!.args;
+    await time.setNextBlockTimestamp(targetDeadline);
+    await publish(target.depository, {
+      fullHash: target.pullProof.fullHash,
+      partialRoot: target.pullProof.partialRoot,
+      deadline: targetDeadline,
+      witness: { fillRatio: Number(fillRatio), fullSecret, reveals: [...reveals] },
+    });
+
+    await minePastStarterPullTimeout(target.depository, target.acctKey, targetDeadline);
+    await finalizeDispute(source, source.right);
+    await finalizeDispute(target, target.right);
+    expect(await paidTo(source, source.right)).to.equal(1000n);
+    expect(await paidTo(target, target.left)).to.equal(1000n);
+    // The user's Entity never acted on either network.
+    expect(await target.depository.entityNonces(target.left.entityId)).to.equal(0n);
+  });
+
   it('absolute deadline: asymmetric starts cannot refund Target before Source witness arrives', async function () {
     const sourceStack = await deployFixture();
     const targetStack = await deployFixture();
@@ -435,48 +416,21 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     // Hub is Source beneficiary and Target payer. Target starts at 100, its
     // old W=10 lapses, Source starts at 110 and the hub reveals at 120.
     const target = await openPullDispute({ label: 'absolute-attack', fillRatio: 65535,
-      pullAmount: 1000n, targetRole: true, deployment: targetStack,
+      pullAmount: 1000n, deployment: targetStack,
       responseSeconds: 10, startAt: base + 100, deadline: base + 353 });
     const source = await openPullDispute({ label: 'absolute-attack', fillRatio: 65535,
       pullAmount: -1000n, deployment: sourceStack,
       responseSeconds: 20, startAt: base + 110, deadline: base + 120 });
     await time.setNextBlockTimestamp(base + 120);
-    await registerReveal(source, source.right, { fullSecret: source.pullProof.fullSecret });
+    await publishInBatch(source, source.right, revealOf(source));
     await time.setNextBlockTimestamp(base + 121);
     await expect(finalizeDispute(target, target.right)).to.revert(ethers);
-    await registerReveal(target, target.left, { fullSecret: source.pullProof.fullSecret });
+    await publish(target.depository, revealOf(target));
     await time.increaseTo(base + 364);
     await finalizeDispute(source, source.right);
     await finalizeDispute(target, target.right);
-    expect(await source.depository._reserves(source.right.entityId, 1n)).to.equal(1000n);
-    expect(await target.depository._reserves(target.left.entityId, 1n)).to.equal(1000n);
-  });
-
-  it('pending Target batch ACK at 1297 cannot delay the port past D_target=1233', async () => {
-    const sourceStack = await deployFixture();
-    const targetStack = await deployFixture();
-    const base = (await time.latest()) + 100;
-    const target = await openPullDispute({ label: 'pending-batch-timeline', fillRatio: 65535,
-      pullAmount: 1000n, targetRole: true, deployment: targetStack,
-      responseSeconds: 10, startAt: base + 100, deadline: base + 1233 });
-    const source = await openPullDispute({ label: 'pending-batch-timeline', fillRatio: 65535,
-      pullAmount: -1000n, deployment: sourceStack,
-      responseSeconds: 10, startAt: base + 110, deadline: base + 1000 });
-    await time.setNextBlockTimestamp(base + 1000);
-    await registerReveal(source, source.right, { fullSecret: source.pullProof.fullSecret });
-    const unrelated = await signDepositoryBatch(target.depository, target.left.entityId, target.left.privateKey, emptyBatch());
-    await time.setNextBlockTimestamp(base + 1148);
-    await target.depository.processBatch(unrelated.entityId, unrelated.encodedBatch, unrelated.hankoData, unrelated.nonce);
-    // The watcher will ACK at 1148+144+5=1297. Port observed at 1149 includes
-    // at 1173 under the 24s inclusion bound, independently of that ACK.
-    await time.setNextBlockTimestamp(base + 1173);
-    await registerReveal(target, target.left, { fullSecret: source.pullProof.fullSecret });
-    expect(await target.depository.entityNonces(target.left.entityId)).to.equal(unrelated.nonce);
-    await time.increaseTo(base + 1244);
-    await finalizeDispute(source, source.right);
-    await finalizeDispute(target, target.right);
-    expect(await source.depository._reserves(source.right.entityId, 1n)).to.equal(1000n);
-    expect(await target.depository._reserves(target.left.entityId, 1n)).to.equal(1000n);
+    expect(await paidTo(source, source.right)).to.equal(1000n);
+    expect(await paidTo(target, target.left)).to.equal(1000n);
   });
 
   it('absolute deadline: finalization waits strictly beyond D when T expired', async function () {
@@ -486,306 +440,157 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     await expect(finalizeDispute(dispute, dispute.left)).to.be.revertedWithCustomError(dispute.transformer, 'RevealWindowActive');
     await time.setNextBlockTimestamp(deadline + 1);
     await finalizeDispute(dispute, dispute.left);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0n);
   });
 
-  for (const offset of [0, 1]) it(`absolute deadline: D+${offset} settlement boundary`, async function () {
+  for (const path of ['standalone', 'batch'] as const) it(`counts evidence at the deadline itself, ${path}`, async function () {
     const deadline = (await time.latest()) + 200;
-    const dispute = await openPullDispute({ label: `absolute-boundary-${offset}`, fillRatio: 291,
-      targetRole: true, deadline });
-    await time.setNextBlockTimestamp(deadline + offset);
-    await registerReveal(dispute, dispute.right, {});
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(offset === 0 ? 291n : 0n);
-  });
-
-  it('absolute deadline: Target retry preserves timely evidence after D', async function () {
-    const deadline = (await time.latest()) + 200;
-    const dispute = await openPullDispute({ label: 'absolute-retry', fillRatio: 291, targetRole: true, deadline });
+    const dispute = await openPullDispute({ label: `boundary-${path}`, fillRatio: 291, deadline });
     await time.setNextBlockTimestamp(deadline);
-    await registerReveal(dispute, dispute.right, {});
-    await time.increaseTo(deadline + 1);
-    await registerReveal(dispute, dispute.right, {});
+    await (path === 'batch'
+      ? publishInBatch(dispute, dispute.right, revealOf(dispute))
+      : publish(dispute.depository, revealOf(dispute)));
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, deadline);
     await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(291n);
+    expect(await paidTo(dispute, dispute.right)).to.equal(291n);
   });
 
-  it('settles a partial fill from a verified registry record and emits the portable material', async function () {
-    const dispute = await openPullDispute({ label: 'registry-partial', fillRatio: 0x0123 });
-    await expect(registerReveal(dispute, dispute.right, {}))
+  it('refuses evidence one second late without blocking the rest of a batch', async function () {
+    const deadline = (await time.latest()) + 200;
+    const dispute = await openPullDispute({ label: 'registry-late', fillRatio: 291, deadline });
+    await mintListedReserve(dispute.depository, dispute.right.entityId, 1n, 7n);
+    await time.setNextBlockTimestamp(deadline + 1);
+    await expect(publish(dispute.depository, revealOf(dispute)))
+      .to.be.revertedWithCustomError(dispute.depository, 'E12');
+    // The hub's batch waited in the mempool past the deadline. Its transfer must
+    // still execute, or the same dead reveal would revert every retry.
+    await expect(publishInBatch(dispute, dispute.right, revealOf(dispute), {
+      reserveToReserve: [{ receivingEntity: dispute.left.entityId, tokenId: 1n, amount: 7n }],
+    })).to.not.emit(dispute.depository, 'HashLadderRevealRegistered');
+    expect(await paidTo(dispute, dispute.left)).to.equal(7n);
+    expect(await slotOf(dispute)).to.equal(0n);
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, deadline);
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0n);
+  });
+
+  it('a stranger cannot reduce a fill: a lower ratio changes nothing', async function () {
+    const dispute = await openPullDispute({ label: 'griefer-later', fillRatio: 0x0234 });
+    await publishInBatch(dispute, dispute.right, revealOf(dispute));
+    // 0x0123 is derivable by everyone from the public 0x0234 witness.
+    await expect(publish(dispute.depository, revealOf(dispute, 0x0123)))
+      .to.not.emit(dispute.depository, 'HashLadderRevealRegistered');
+    expect(await slotOf(dispute)).to.equal(0x0234n);
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0234n);
+  });
+
+  it('a stranger cannot block a fill: a lower first write is replaced by the higher one', async function () {
+    const dispute = await openPullDispute({ label: 'griefer-first', fillRatio: 0x0234 });
+    await publish(dispute.depository, revealOf(dispute, 0x0123));
+    await expect(publishInBatch(dispute, dispute.right, revealOf(dispute)))
       .to.emit(dispute.depository, 'HashLadderRevealRegistered');
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0234n);
+  });
+
+  it('late higher evidence cannot replace timely evidence', async function () {
+    // The hub knows the whole ladder, so only the deadline stops it from
+    // raising its own Source fill after the user can no longer mirror it.
+    const dispute = await openPullDispute({ label: 'hub-raises-late', fillRatio: 0x0123 });
+    await publishInBatch(dispute, dispute.right, revealOf(dispute));
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
+    await publishInBatch(dispute, dispute.right, revealOf(dispute, 0xffff));
+    await expect(publish(dispute.depository, revealOf(dispute, 0xffff)))
+      .to.be.revertedWithCustomError(dispute.depository, 'E12');
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
+  });
+
+  it('evidence under another deadline settles nothing', async function () {
+    const dispute = await openPullDispute({ label: 'registry-deadline-scope', fillRatio: 0x0123 });
+    await publish(dispute.depository, revealOf(dispute, 0x0123, dispute.deadline + 3_600));
+    expect(await slotOf(dispute, dispute.deadline + 3_600)).to.equal(0x0123n);
+    expect(await slotOf(dispute)).to.equal(0n);
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0n);
+    expect(await paidTo(dispute, dispute.left)).to.equal(100_000n);
+  });
+
+  it('settles a partial fill and emits the portable material', async function () {
+    const dispute = await openPullDispute({ label: 'registry-partial', fillRatio: 0x0123 });
+    await expect(publish(dispute.depository, revealOf(dispute)))
+      .to.emit(dispute.depository, 'HashLadderRevealRegistered')
+      .withArgs(ladderHashOf(dispute.pullProof), dispute.deadline, 0x0123, ethers.ZeroHash, dispute.pullProof.reveals);
 
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
     await finalizeDispute(dispute, dispute.right);
 
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(BigInt(dispute.fillRatio));
-    expect(await dispute.depository._reserves(dispute.left.entityId, 1n)).to.equal(100_000n - BigInt(dispute.fillRatio));
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
+    expect(await paidTo(dispute, dispute.left)).to.equal(100_000n - 0x0123n);
   });
 
   it('settles a full fill from the one-hash full-secret fast path', async function () {
     const dispute = await openPullDispute({ label: 'registry-full', fillRatio: 0xffff });
-    await registerReveal(dispute, dispute.right, { reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash], fullSecret: dispute.pullProof.fullSecret });
+    await publish(dispute.depository, revealOf(dispute));
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
     await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(MAX_FILL_RATIO);
+    expect(await paidTo(dispute, dispute.right)).to.equal(MAX_FILL_RATIO);
   });
 
   it('reverts registration on an unverifiable ratio, an off-by-one ratio, and a zero ratio', async function () {
     const dispute = await openPullDispute({ label: 'registry-invalid', fillRatio: 0x0123 });
-    await expect(registerReveal(dispute, dispute.right, { fillRatio: 0x0124 }))
-      .to.be.revertedWithCustomError(dispute.depository, 'E9');
-    await expect(
-      registerReveal(dispute, dispute.right, { reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash] }),
-    ).to.be.revertedWithCustomError(dispute.depository, 'E9');
-    const zeroBatch = emptyBatch({ hashLadderRegistrations: [{
-      counterpartyEntity: dispute.left.entityId,
-      targetRole: false,
-      fullHash: dispute.pullProof.fullHash,
-      partialRoot: dispute.pullProof.partialRoot,
-      witness: {
-        fillRatio: 0,
-        fullSecret: ethers.ZeroHash,
-        reveals: [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash],
-      },
-    }] });
-    const signed = await signDepositoryBatch(dispute.depository, dispute.right.entityId, dispute.right.privateKey, zeroBatch);
-    await expect(
-      dispute.depository.connect(dispute.right.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
-    ).to.be.revertedWithCustomError(dispute.depository, 'E1');
+    const valid = revealOf(dispute);
+    const forged = [
+      { witness: { ...valid.witness, fillRatio: 0x0124 }, error: 'E9' },
+      { witness: { ...valid.witness, reveals: NO_REVEALS }, error: 'E9' },
+      { witness: { ...valid.witness, fillRatio: 0xffff }, error: 'E9' },
+      { witness: { fillRatio: 0, fullSecret: ethers.ZeroHash, reveals: NO_REVEALS }, error: 'E1' },
+    ];
+    for (const { witness, error } of forged) {
+      await expect(publish(dispute.depository, { ...valid, witness }))
+        .to.be.revertedWithCustomError(dispute.depository, error);
+      await expect(publishInBatch(dispute, dispute.right, { ...valid, witness }))
+        .to.be.revertedWithCustomError(dispute.depository, error);
+    }
   });
 
-  it('authenticates only the batch writer; routing metadata cannot write another entity record', async function () {
-    const dispute = await openPullDispute({ label: 'registry-wrong-key', fillRatio: 0x0123 });
-    await registerReveal(dispute, dispute.left, {});
-    const ladder = ladderHashOf(dispute.pullProof);
-    expect((await dispute.depository.getHashLadderReveal(
-      dispute.left.entityId, dispute.right.entityId, ladder, false,
-    ))[0]).to.equal(0x0123n);
-    expect((await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, false,
-    ))[0]).to.equal(0n);
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);
-  });
-
-  it('a pre-dispute Source write in a different pair cannot authorize this Pull', async function () {
-    const dispute = await openPullDispute({ label: 'registry-account-scope', fillRatio: 0x0123 });
-    const falseCounterparty = ethers.zeroPadValue('0xbeef', 32);
-    await registerReveal(dispute, dispute.right, { counterpartyEntity: falseCounterparty });
-
-    const ladder = ladderHashOf(dispute.pullProof);
-    expect((await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, false,
-    ))[0]).to.equal(0n);
-    expect((await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, falseCounterparty, ladder, false,
-    ))[0]).to.equal(0x0123n);
-
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);
-  });
-
-  it('single-shot: a higher ratio overwrite on the same ladder reverts', async function () {
-    const dispute = await openPullDispute({ label: 'registry-overwrite', fillRatio: 0x0123 });
-    await registerReveal(dispute, dispute.right, { fillRatio: 0x0123 });
-    const ladder = ladderHashOf(dispute.pullProof);
-    const [firstRatio, firstAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladder,
-      false,
-    );
-    await time.increase(5);
-    const higherProof = buildHashLadderProof('registry-overwrite', 0x0234);
-    await expect(registerReveal(dispute, dispute.right, {
-      fillRatio: 0x0234,
-      reveals: higherProof.reveals,
-    })).to.be.revertedWithCustomError(dispute.depository, 'E12');
-    const [ratio, raisedAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladder,
-      false,
-    );
-    expect(ratio).to.equal(firstRatio);
-    expect(raisedAt).to.equal(firstAt);
-  });
-
-  it('target conflicting retry after D cannot erase timely evidence', async function () {
-    const dispute = await openPullDispute({ label: 'registry-target-overwrite', fillRatio: 0x0123, targetRole: true });
-    await registerReveal(dispute, dispute.right, {});
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    const higherProof = buildHashLadderProof('registry-target-overwrite', 0x0234);
-    await expect(registerReveal(dispute, dispute.right, { fillRatio: 0x0234, reveals: higherProof.reveals }))
-      .to.be.revertedWithCustomError(dispute.depository, 'E12');
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0x0123n);
-  });
-
-  for (const targetRole of [false, true]) it(`absolute deadline: accepts pre-dispute evidence, target=${targetRole}`, async function () {
-    const startAt = (await time.latest()) + 100;
-    const dispute = await openPullDispute({ label: 'pre-dispute', fillRatio: 291, targetRole,
-      startAt, deadline: startAt + 20, registerWithStart: true, registerBeforeStart: true });
-    const [, revealedAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladderHashOf(dispute.pullProof), targetRole);
-    const account = await dispute.depository._accounts(dispute.acctKey);
-    expect(revealedAt).to.be.lt(account.disputeStartTimestamp);
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(291n);
-  });
-
-  it('source exact retry preserves its timely record after the response window', async function () {
-    const dispute = await openPullDispute({ label: 'registry-source-sticky', fillRatio: 0x0123 });
-    await registerReveal(dispute, dispute.right, { fillRatio: 0x0123 });
-    const ladder = ladderHashOf(dispute.pullProof);
-    const [, firstAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, false,
-    );
-    expect(firstAt).to.be.gt(0n);
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    // Same-ratio retry remains a no-op (idempotent), not a raise path.
-    await registerReveal(dispute, dispute.right, { fillRatio: 0x0123 });
-    const [ratio, secondAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladder,
-      false,
-    );
-    expect(ratio).to.equal(0x0123);
-    expect(secondAt).to.equal(firstAt);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0x0123n);
-  });
-
-  it('target same-ratio late redelivery preserves timely settlement', async function () {
-    const dispute = await openPullDispute({ label: 'registry-same-ratio', fillRatio: 0x0123, targetRole: true });
-    await registerReveal(dispute, dispute.right, { fillRatio: 0x0123 });
-    const ladder = ladderHashOf(dispute.pullProof);
-    const [, firstAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, true,
-    );
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await registerReveal(dispute, dispute.right, { fillRatio: 0x0123 });
-    const [ratio, secondAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, true,
-    );
-    expect(ratio).to.equal(0x0123);
-    expect(secondAt).to.equal(firstAt);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0x0123n);
-  });
-
-  it('reads a missing record as a zero fill and releases the payer collateral', async function () {
-    const dispute = await openPullDispute({ label: 'registry-silent', fillRatio: 0x0123 });
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);
-    expect(await dispute.depository._reserves(dispute.left.entityId, 1n)).to.equal(100_000n);
-  });
+  for (const moment of ['before the dispute', 'in the batch that starts it'] as const) {
+    it(`accepts evidence published ${moment}`, async function () {
+      const dispute = await openPullDispute({ label: 'pre-dispute', fillRatio: 291,
+        registerBeforeStart: moment === 'before the dispute',
+        registerWithStart: moment !== 'before the dispute' });
+      expect(await slotOf(dispute)).to.equal(291n);
+      await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
+      await finalizeDispute(dispute, dispute.right);
+      expect(await paidTo(dispute, dispute.right)).to.equal(291n);
+    });
+  }
 
   it('cross-j residual model: reveal leg settles, silent sibling leg settles 0', async function () {
     // Two independent Depository snapshots (= two Js). Legs are not atomic 2PC:
     // a timely registry reveal credits the beneficiary; silence releases collateral
     // at 0. Fanout only starts clocks — it does not couple settlement amounts.
     const source = await openPullDispute({ label: 'residual-source', fillRatio: 0x0123 });
-    await registerReveal(source, source.right, {});
+    await publish(source.depository, revealOf(source));
     await minePastStarterPullTimeout(source.depository, source.acctKey, source.deadline);
     await finalizeDispute(source, source.right);
-    expect(await source.depository._reserves(source.right.entityId, 1n)).to.equal(0x0123n);
-    expect(await source.depository._reserves(source.left.entityId, 1n)).to.equal(100_000n - 0x0123n);
+    expect(await paidTo(source, source.right)).to.equal(0x0123n);
+    expect(await paidTo(source, source.left)).to.equal(100_000n - 0x0123n);
 
     const target = await openPullDispute({ label: 'residual-target', fillRatio: 0x0123 });
     await minePastStarterPullTimeout(target.depository, target.acctKey, target.deadline);
     await finalizeDispute(target, target.right);
-    expect(await target.depository._reserves(target.right.entityId, 1n)).to.equal(0n);
-    expect(await target.depository._reserves(target.left.entityId, 1n)).to.equal(100_000n);
-  });
-
-  it('a late first Source record is inert at settlement', async function () {
-    const dispute = await openPullDispute({ label: 'registry-late', fillRatio: 0x0123 });
-    await time.setNextBlockTimestamp(dispute.deadline + 1);
-    await registerReveal(dispute, dispute.right, {});
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);
-  });
-
-  it('accepts a first Source registration at the inclusive absolute deadline', async function () {
-    const dispute = await openPullDispute({ label: 'registry-source-deadline', fillRatio: 0x0123 });
-    const account = await dispute.depository._accounts(dispute.acctKey);
-    await time.setNextBlockTimestamp(dispute.deadline);
-    await expect(registerReveal(dispute, dispute.right, {}))
-      .to.emit(dispute.depository, 'HashLadderRevealRegistered');
-    const [, revealedAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladderHashOf(dispute.pullProof),
-      false,
-    );
-    expect(revealedAt).to.equal(BigInt(dispute.deadline));
-  });
-
-  it('accepts Source registration in the exact batch and block that starts its dispute', async function () {
-    const dispute = await openPullDispute({
-      label: 'registry-source-same-block',
-      fillRatio: 0x0123,
-      registerWithStart: true,
-    });
-    const account = await dispute.depository._accounts(dispute.acctKey);
-    const [ratio, revealedAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladderHashOf(dispute.pullProof),
-      false,
-    );
-    expect(ratio).to.equal(0x0123n);
-    expect(revealedAt).to.equal(account.disputeStartTimestamp);
-  });
-
-  it('settles a target registration immediately after its dispute starts', async function () {
-    const dispute = await openPullDispute({
-      label: 'registry-target-after-source-window',
-      fillRatio: 0x0123,
-      targetRole: true,
-    });
-    // Target opens immediately with its own dispute; it does not wait for a
-    // synthetic second phase on this Account.
-    await registerReveal(dispute, dispute.right, {});
-    const ladder = ladderHashOf(dispute.pullProof);
-    expect((await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId, dispute.left.entityId, ladder, true,
-    ))[0]).to.equal(BigInt(dispute.fillRatio));
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(BigInt(dispute.fillRatio));
-  });
-
-  it('publishes target evidence independently before its dispute starts', async function () {
-    const dispute = await openPullDispute({
-      label: 'registry-target-same-block',
-      fillRatio: 0x0123,
-      targetRole: true,
-      registerWithStart: true,
-    });
-    const account = await dispute.depository._accounts(dispute.acctKey);
-    const [ratio, revealedAt] = await dispute.depository.getHashLadderReveal(
-      dispute.right.entityId,
-      dispute.left.entityId,
-      ladderHashOf(dispute.pullProof),
-      true,
-    );
-    expect(ratio).to.equal(0x0123n);
-    expect(revealedAt).to.be.lt(account.disputeStartTimestamp);
+    expect(await paidTo(target, target.right)).to.equal(0n);
+    expect(await paidTo(target, target.left)).to.equal(100_000n);
   });
 
   it('blocks early finalization on both the timeout path and the counterparty-signed path', async function () {
     const dispute = await openPullDispute({ label: 'registry-barrier', fillRatio: 0x0123 });
-    await registerReveal(dispute, dispute.right, {});
+    await publish(dispute.depository, revealOf(dispute));
 
     // Starter timeout path before T is rejected at Account (E2) before the
     // transformer runs; the pull barrier is what stops the counterparty path.
@@ -981,16 +786,6 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     ).to.be.revertedWithCustomError(accountErrorAbi, 'E2');
   });
 
-  it('counts a registration written inside this dispute window', async function () {
-    const dispute = await openPullDispute({ label: 'registry-late-start', fillRatio: 0x0123 });
-    // The lower bound is this exact dispute start; registration after the
-    // start and before the role deadline is valid.
-    await registerReveal(dispute, dispute.right, {});
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(BigInt(dispute.fillRatio));
-  });
-
   it('applies one dispute-T barrier to every pull in the proofbody', async function () {
     const { depository, transformer } = await loadFixture(deployFixture);
     const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
@@ -1011,8 +806,8 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       payment: [],
       swap: [],
       loans: [], pull: [
-        { deltaIndex: 0, amount: encodeSignedAmount(-MAX_FILL_RATIO), claimedRatio: 0, deadline: pullDeadline, fullHash: proofA.fullHash, partialRoot: proofA.partialRoot, targetRole: false },
-        { deltaIndex: 0, amount: encodeSignedAmount(-MAX_FILL_RATIO), claimedRatio: 0, deadline: pullDeadline, fullHash: proofB.fullHash, partialRoot: proofB.partialRoot, targetRole: false },
+        { deltaIndex: 0, amount: encodeSignedAmount(-MAX_FILL_RATIO), claimedRatio: 0, deadline: pullDeadline, fullHash: proofA.fullHash, partialRoot: proofA.partialRoot },
+        { deltaIndex: 0, amount: encodeSignedAmount(-MAX_FILL_RATIO), claimedRatio: 0, deadline: pullDeadline, fullHash: proofB.fullHash, partialRoot: proofB.partialRoot },
       ],
     });
     const body = proofBody(
@@ -1050,36 +845,10 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const start = await signDepositoryBatch(depository, right.entityId, right.privateKey, startBatch);
     await depository.connect(right.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
 
-    const register = async (
-      proof: ReturnType<typeof buildHashLadderProof>,
-      ratio: number,
-    ) => {
-      const batch = emptyBatch({
-        hashLadderRegistrations: [{
-          counterpartyEntity: left.entityId,
-          targetRole: false,
-          fullHash: proof.fullHash,
-          partialRoot: proof.partialRoot,
-          witness: {
-            fillRatio: ratio,
-            fullSecret: ethers.ZeroHash,
-            reveals: proof.reveals,
-          },
-        }],
-      });
-      const signedReveal = await signDepositoryBatch(depository, right.entityId, right.privateKey, batch);
-      await depository.connect(right.signer).processBatch(signedReveal.entityId, signedReveal.encodedBatch, signedReveal.hankoData, signedReveal.nonce);
-    };
-    await register(proofA, 0x0100);
-    await register(proofB, 0x0200);
-    const [ratioA] = await depository.getHashLadderReveal(
-      right.entityId, left.entityId, ladderHashOf(proofA), false,
-    );
-    const [ratioB] = await depository.getHashLadderReveal(
-      right.entityId, left.entityId, ladderHashOf(proofB), false,
-    );
-    expect(ratioA).to.equal(0x0100);
-    expect(ratioB).to.equal(0x0200);
+    for (const [proof, ratio] of [[proofA, 0x0100], [proofB, 0x0200]] as const) {
+      await publish(depository, registrationOf(proof, ratio, pullDeadline));
+      expect(await depository.hashLadderReveals(ladderHashOf(proof), pullDeadline)).to.equal(ratio);
+    }
 
     const finalization = {
       counterentity: left.entityId,
@@ -1111,7 +880,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
 
   it('matches floor(amount * ratio / 65535) dust semantics exactly', async function () {
     const dispute = await openPullDispute({ label: 'registry-dust', fillRatio: 32767, pullAmount: -1_000n });
-    await registerReveal(dispute, dispute.right, { fillRatio: 32767, reveals: buildHashLadderProof('registry-dust', 32767).reveals });
+    await publish(dispute.depository, revealOf(dispute));
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
     await finalizeDispute(dispute, dispute.right);
     expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(499n);
@@ -1120,7 +889,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
 
   it('cannot claim twice: a second finalization of the same dispute reverts', async function () {
     const dispute = await openPullDispute({ label: 'registry-double', fillRatio: 0x0123 });
-    await registerReveal(dispute, dispute.right, {});
+    await publish(dispute.depository, revealOf(dispute));
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.deadline);
     await finalizeDispute(dispute, dispute.right);
     // Account is a linked library, so its bubbled E5 selector is absent from

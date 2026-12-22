@@ -181,7 +181,11 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React cross swap E2E', 'e2e-cross-swap.spec.ts', 'cross-swap'],
     ['React partial cross swap E2E', 'e2e-cross-swap-partial.spec.ts', 'cross-swap-partial'],
     ['React dispute E2E', 'e2e-dispute-finality.spec.ts', 'dispute'],
-    ['React offline protection E2E', 'e2e-dispute-protection.spec.ts', 'protection'],
+    [
+      'React offline protection E2E',
+      'e2e-dispute-protection.spec.ts,e2e-cross-swap-cover.spec.ts',
+      'protection',
+    ],
     // Separate real fresh-device restores keep each stand inside its existing
     // budget; the combined four-test group measured 242.5s against 240s.
     ['React file recovery E2E', 'e2e-file-restore.spec.ts', 'file-recovery'],
@@ -266,7 +270,7 @@ const svelteWalletE2eUnits: GateStep[][] = (
     ],
     [
       'Svelte cross-swap and lending E2E',
-      'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
+      'e2e-svelte-cross-tutorial.spec.ts,e2e-svelte-cross-swap-cover.spec.ts,lending/e2e-svelte-principal.spec.ts',
       'cross-lending',
     ],
     [

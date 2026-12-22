@@ -181,7 +181,6 @@ const closeProof = {
   cumulativeSourceAmount: 1n, cumulativeTargetAmount: 1n, binaryHash: HASH, closeMode: 'pure_cancel' as const,
 };
 const reveal = { fillRatio: 1, fullSecret: HASH, reveals: [HASH, HASH, HASH, HASH] as [string, string, string, string] };
-const record = { fillRatio: 1, revealedAt: 1 };
 
 test('an intent states opening terms only', () => {
   // The route hash covers none of these, and a stored one stopped the hub at its expiry sweep.
@@ -190,8 +189,7 @@ test('an intent states opening terms only', () => {
     filledTargetAmount: 1n, executionSourceAmount: 1n, executionTargetAmount: 1n, claimedRatio: 1,
     sourceClaimed: 1n, targetClaimed: 1n, sourceCloseProof: closeProof, targetCloseProof: closeProof,
     pendingClearRequestedAt: 1, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
-    sourceRegistryRecord: record, targetRegistryRecord: record, pendingSourceRegistryReveal: reveal,
-    pendingTargetRegistryReveal: reveal, settledAt: 1,
+    sourceReveal: reveal, targetReveal: reveal, settledAt: 1,
   };
   for (const [field, value] of Object.entries(progress)) {
     const supplied = { ...complete(), [field]: value };

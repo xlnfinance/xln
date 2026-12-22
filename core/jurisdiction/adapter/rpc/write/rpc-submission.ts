@@ -1,4 +1,4 @@
-import { hashHashLadderReveal } from '../../../../protocol/htlc/target-reveal';
+import { ladderHashForPull } from '../../../../protocol/htlc/registry-slot';
 import { prepareDurableTransaction } from './prepared/durable-transaction';
 import { compactHankoForChain } from '../../../../hanko/short';
 import { ethers, type Signer } from 'ethers';
@@ -553,26 +553,19 @@ export const createRpcSubmitTx = (
   if (jTx.type === 'hashLadderReveal') {
     if (context.watchOnly && !options.signerPrivateKey) return { success: false, error: 'TARGET_REVEAL_WATCH_ONLY' };
     try {
-      const expected = hashHashLadderReveal(context.config.chainId, await context.stack.getDepositoryAddress(),
-        jTx.entityId, jTx.data.registration);
-      if (expected !== jTx.data.revealHash || !jTx.data.hankoSignature) throw new Error('TARGET_REVEAL_AUTHORITY_INVALID');
+      const { registration } = jTx.data;
+      // It stays pending until the slot is final, and anyone may have filled the slot: pay for it once.
+      const written = await context.stack.depository.hashLadderReveals(
+        ladderHashForPull(registration), registration.deadline);
+      if (Number(written) >= registration.witness.fillRatio) return { success: true };
       const signer = options.signerPrivateKey
         ? await context.chainIo.signerForPrivateKey(ethers.hexlify(options.signerPrivateKey)) : context.signer;
       const contract = context.stack.depository.connect(signer);
-      const args = [jTx.entityId, jTx.data.registration,
-        compactHankoForChain(jTx.data.hankoSignature, expected)] as const;
-      const isTarget = jTx.data.registration.targetRole;
-      const gasLimit = await context.chainIo.estimateGas(() => (
-        isTarget
-          ? contract.registerTargetHashLadderReveal.estimateGas(...args)
-          : contract.registerSourceHashLadderReveal.estimateGas(...args)
-      ));
+      const gasLimit = await context.chainIo.estimateGas(() =>
+        contract.registerHashLadderReveal.estimateGas(registration));
       const receipt = await context.sequencer.runFor(signer, () =>
-        context.sequencer.send(signer, isTarget ? 'target-reveal' : 'source-reveal', (nonce, fees) => (
-          isTarget
-            ? contract.registerTargetHashLadderReveal(...args, { gasLimit, nonce, ...fees })
-            : contract.registerSourceHashLadderReveal(...args, { gasLimit, nonce, ...fees })
-        )));
+        context.sequencer.send(signer, 'target-reveal', (nonce, fees) =>
+          contract.registerHashLadderReveal(registration, { gasLimit, nonce, ...fees })));
       const events = parseReceiptLogsToJEvents(receipt, eventCarriers(context.stack.depository, context.stack.entityRegistry));
       return { success: true, txHash: receipt.hash, blockNumber: receipt.blockNumber, events };
     } catch (error) { return makeJAdapterFailureResult(error); }

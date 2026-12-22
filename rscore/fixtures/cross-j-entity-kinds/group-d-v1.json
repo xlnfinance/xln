@@ -5786,16 +5786,6 @@
                 "hubEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
                 "makerEntityId": "0x3131313131313131313131313131313131313131313131313131313131313131",
                 "orderId": "cross-j-group-d-order",
-                "pendingTargetRegistryReveal": {
-                  "fillRatio": 32768,
-                  "fullSecret": "0x0000000000000000000000000000000000000000000000000000000000000000",
-                  "reveals": [
-                    "0x33d1314f2efffc82ed4b1f3e4a8b569a8153afd4a4d703aafa0feabdffb8b8de",
-                    "0x521f24c27f47a436392e9616035a4acbb5a93b6930c276dcdfa77206de2b240b",
-                    "0x37022e0cd50db39271318cff2e5c158a4f03201dcc523bf34eadcc4ec5deb5e0",
-                    "0x4d52913b9d44f64c1eb2effd2335a40970f9d43d382044df9098a49663662df9"
-                  ]
-                },
                 "riskMode": "fully_collateralized",
                 "routeHash": "0x64ff2815a05f6d3430c3f037c0d0490f1262a0d7402f80acbcb370e4f0e0569b",
                 "source": {
@@ -5868,6 +5858,16 @@
                   },
                   "tokenId": 1
                 },
+                "targetReveal": {
+                  "fillRatio": 32768,
+                  "fullSecret": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                  "reveals": [
+                    "0x33d1314f2efffc82ed4b1f3e4a8b569a8153afd4a4d703aafa0feabdffb8b8de",
+                    "0x521f24c27f47a436392e9616035a4acbb5a93b6930c276dcdfa77206de2b240b",
+                    "0x37022e0cd50db39271318cff2e5c158a4f03201dcc523bf34eadcc4ec5deb5e0",
+                    "0x4d52913b9d44f64c1eb2effd2335a40970f9d43d382044df9098a49663662df9"
+                  ]
+                },
                 "targetSignerId": "0x5252525252525252525252525252525252525252",
                 "timePolicy": {
                   "deadlineConversion": "floor_ms_to_unix_seconds",
@@ -5881,7 +5881,7 @@
               }
             ]
           ],
-          "root": "0x9e08a4af17b19138348c921c49e03848423f4aff8e06d34a38a795eb8b6dea1b"
+          "root": "0xc59de6efda859f69a182789273d4a86794be56f5bd90da7e64b5779d94ba87ce"
         },
         "entityId": "0x3232323232323232323232323232323232323232323232323232323232323232",
         "knownAccounts": [
@@ -6059,7 +6059,7 @@
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
         "events": "0x4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "outbox": "0x69368509bb16c1b63aa1d99f9ef6bbc1b122d6f39f6df6b92a41b28fe23ade18"
+        "outbox": "0x929107487d79ca0281d6c7f1587f23cfdc3f7f1b2d434ea19e720cd781cf3569"
       },
       "effects": {
         "candidateEffects": [],
@@ -6070,22 +6070,15 @@
       "name": "crossJurisdictionSalvage",
       "outbox": {
         "accountTxs": [],
-        "hashesToSign": [
-          {
-            "context": "targetReveal:cross-j-group-d-order",
-            "hash": "0xbd653f15b988f5e45c37952b9cf78e57fef1b9e89f9b58f7cb6054d87f0d486e",
-            "type": "hashLadderReveal"
-          }
-        ],
+        "hashesToSign": [],
         "outputs": [],
         "targetReveals": [
           {
             "data": {
               "registration": {
-                "counterpartyEntity": "0x4242424242424242424242424242424242424242424242424242424242424242",
+                "deadline": 7270,
                 "fullHash": "0x2763547454abadf67e653d59700f806383e56ee03f01f86509af1f94c9209605",
                 "partialRoot": "0xa871852cc520fc0dffe8a251bafcac7c7f69890e1a79deebfe438cdc10a665c1",
-                "targetRole": true,
                 "witness": {
                   "fillRatio": 32768,
                   "fullSecret": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -6097,7 +6090,6 @@
                   ]
                 }
               },
-              "revealHash": "0xbd653f15b988f5e45c37952b9cf78e57fef1b9e89f9b58f7cb6054d87f0d486e",
               "signerId": "0x5252525252525252525252525252525252525252"
             },
             "entityId": "0x3232323232323232323232323232323232323232323232323232323232323232",

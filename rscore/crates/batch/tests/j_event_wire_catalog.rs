@@ -202,14 +202,11 @@ fn catalog() -> Vec<JurisdictionEvent> {
         }),
         JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
             metadata: metadata(),
-            entity: left_text.clone(),
-            counterparty_entity: right_text.clone(),
             ladder_hash: b32(38),
+            deadline: 45,
             fill_ratio: 39,
             full_secret: b32(40),
             reveals: [b32(41), b32(42), b32(43), b32(44)],
-            target_role: true,
-            revealed_at: 45,
         }),
         JurisdictionEvent::DebtEnforced(DebtEnforcedEvent {
             metadata: metadata(),
@@ -246,7 +243,7 @@ fn all_eighteen_events_round_trip_and_match_typescript_hash() {
     // Action names (EntityRegistryActionExecuted/Cancelled) are part of the key.
     assert_eq!(
         hex_bytes(&canonical_events_hash(&events).expect("events hash")),
-        "0xed56a055a7ce15c0b6fda58a59bc54f13041abd15be9b81d3ddfbaadb25edd1d",
+        "0x36f980f1338061df1bb08b62d4554a8ab17737da89c449d0a766bafa43be2d8a",
     );
 }
 

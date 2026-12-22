@@ -808,8 +808,8 @@ describe('Depository', () => {
 
     const fillRatio = 0x0123;
     const pullProof = buildHashLadderProof('depository-cross-pull', fillRatio);
-    // Negative amount: the pull credits the RIGHT side, so only RIGHT's own
-    // registry record may settle it.
+    const pullDeadline = (await time.latest()) + 100;
+    // Negative amount: the pull credits the RIGHT side.
     const encodedPullBatch = await transformer.encodeBatch({
       payment: [],
       swap: [],
@@ -818,10 +818,9 @@ describe('Depository', () => {
           deltaIndex: 1,
           amount: encodeSignedAmount(-MAX_FILL_RATIO),
           claimedRatio: 0,
-          deadline: (await time.latest()) + 100,
+          deadline: pullDeadline,
           fullHash: pullProof.fullHash,
           partialRoot: pullProof.partialRoot,
-          targetRole: false,
         },
       ],
     });
@@ -859,15 +858,14 @@ describe('Depository', () => {
     const start = await signDepositoryBatch(depository, right.entityId, right.privateKey, startBatch);
     await depository.connect(right.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
 
-    // The beneficiary publishes independent Sprites-like evidence. The outer
-    // batch authenticates the writer; the signed Pull later assigns meaning.
+    // The beneficiary publishes independent Sprites-like evidence. The signed
+    // Pull later assigns meaning.
     const revealBatch = emptyBatch({
       hashLadderRegistrations: [
         {
-          counterpartyEntity: left.entityId,
-          targetRole: false,
           fullHash: pullProof.fullHash,
           partialRoot: pullProof.partialRoot,
+          deadline: pullDeadline,
           witness: {
             fillRatio,
             fullSecret: ethers.ZeroHash,

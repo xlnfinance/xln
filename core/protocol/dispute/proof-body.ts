@@ -103,8 +103,6 @@ export interface RuntimePull {
   deadline: number;
   fullHash: string;
   partialRoot: string;
-  /** Signed registry role. */
-  targetRole: boolean;
 }
 
 /**
@@ -201,7 +199,6 @@ export const BATCH_ABI = {
         { name: 'deadline', type: 'uint256' },
         { name: 'fullHash', type: 'bytes32' },
         { name: 'partialRoot', type: 'bytes32' },
-        { name: 'targetRole', type: 'bool' },
       ],
     },
     {

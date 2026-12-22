@@ -379,10 +379,9 @@ pub fn canonical_j_batch(value: &JBatch) -> Result<CanonicalValue, JBatchError> 
             "hashLadderRegistrations",
             array(&value.hash_ladder_registrations, |op| {
                 Ok(object([
-                    ("counterpartyEntity", text(hex(&op.counterparty_entity))),
-                    ("targetRole", CanonicalValue::Bool(op.target_role)),
                     ("fullHash", text(hex(&op.full_hash))),
                     ("partialRoot", text(hex(&op.partial_root))),
+                    ("deadline", number(op.deadline, "hashLadder.deadline")?),
                     (
                         "witness",
                         object([
@@ -1063,13 +1062,7 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                 let x = Fields::new(
                     v,
                     c,
-                    &[
-                        "counterpartyEntity",
-                        "targetRole",
-                        "fullHash",
-                        "partialRoot",
-                        "witness",
-                    ],
+                    &["fullHash", "partialRoot", "deadline", "witness"],
                     &[],
                 )?;
                 let w = Fields::new(
@@ -1081,10 +1074,9 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                 let ratio = safe_u64(w.get("fillRatio")?, c)?;
                 let reveals = decode_vec(w.get("reveals")?, c, fixed::<32>)?;
                 Ok(HashLadderRegistration {
-                    counterparty_entity: fixed(x.get("counterpartyEntity")?, c)?,
-                    target_role: boolean(x.get("targetRole")?, c)?,
                     full_hash: fixed(x.get("fullHash")?, c)?,
                     partial_root: fixed(x.get("partialRoot")?, c)?,
+                    deadline: safe_u64(x.get("deadline")?, c)?,
                     witness: HashLadderWitness {
                         fill_ratio: u16::try_from(ratio).map_err(|_| err(format!("U16:{c}")))?,
                         full_secret: fixed(w.get("fullSecret")?, c)?,

@@ -190,13 +190,7 @@ pub(super) fn time_policy(value: Option<&CanonicalValue>, code: &str) -> Result<
     )
 }
 
-pub(super) fn registry(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
-    let fields = shape(value, &["fillRatio", "revealedAt"], &[], code)?;
-    integer(get(fields, "fillRatio"), &format!("{code}_RATIO"), 0)?;
-    integer(get(fields, "revealedAt"), &format!("{code}_REVEALED_AT"), 0)
-}
-
-pub(super) fn pending_reveal(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
+pub(super) fn reveal_witness(value: Option<&CanonicalValue>, code: &str) -> Result<(), String> {
     let fields = shape(value, &["fillRatio", "fullSecret", "reveals"], &[], code)?;
     integer(get(fields, "fillRatio"), &format!("{code}_RATIO"), 0)?;
     string(get(fields, "fullSecret"), &format!("{code}_SECRET"))?;

@@ -10,6 +10,7 @@ This folder owns the standalone recovery/watchtower API service.
 - serves restore/discovery APIs
 - stores delayed last-resort appointments
 - executes delayed counter-dispute sweeps from a standalone service boundary
+- carries the hash-ladder reveal of a cross-network swap to its second network
 - records tower action receipts for audit/debug
 
 ## Main files
@@ -21,6 +22,10 @@ This folder owns the standalone recovery/watchtower API service.
 - `action.ts`
   Delayed last-resort sweep engine. Reads last-resort appointments, watches dispute
   state, and submits tower-only counter-disputes in the final rescue window.
+- `reveal-port.ts`
+  The order that covers one cross-network swap: what a wallet sends and a tower accepts.
+- `client.ts`
+  The wallet side: receipt checks and the offer of live swaps to every tower.
 - `standalone-server.ts`
   Bun server entrypoint. Equivalent in spirit to `core/network/relay/standalone-server.ts`.
   Publishes `towerId`, `signerAddress`, and quota limits on `/` and `/healthz`
@@ -33,6 +38,7 @@ This folder owns the standalone recovery/watchtower API service.
 ## Called by
 
 - `frontend/src/lib/stores/vault/vaultStore.ts`
+- `ui/src/runtime/recovery-sync.ts`
 - external operators running `bun run watchtower`
 
 ## Boundary
@@ -45,5 +51,6 @@ Current boundary:
 
 - yes: blind backup / restore
 - yes: delayed tower counter-dispute execution path
+- yes: permissionless reveal ports between the stacks of the tower's own deployment
 - no: runtime-embedded tower logs or side effects
 - no: general-purpose on-chain spending authority

@@ -7,7 +7,6 @@ import { applyAccountInput, proposeAccountFrame } from '../../../account/consens
 import { deriveDelta } from '../../../account/utils';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { applySourceHubCrossJurisdictionFillProgress } from '../../../entity/tx/handlers/account-cross-j-followups';
-import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration } from '../../../entity/tx/j-events-htlc';
 import { processOrderbookCancels } from '../../../entity/tx/handlers/account/index';
 import { crossJurisdictionBookAdmissionKeyFor } from '../../../extensions/cross-j/orderbook';
 import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handlers/cross-j/salvage';
@@ -236,7 +235,7 @@ for (const role of ['sourceUser', 'targetUser'] as const) {
   });
 }
 
-test('review 3: confirmed equal target ratio cannot republish a timestamp refresh', async () => {
+test('review 3: a target ratio already in the registry is never published again', async () => {
   const { state } = context('targetUser');
   const route = { ...resting(), targetRegistryFillRatio: 65535 };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
@@ -245,7 +244,6 @@ test('review 3: confirmed equal target ratio cannot republish a timestamp refres
   expect(result.jOutputs ?? []).toEqual([]);
   expect(result.hashesToSign ?? []).toEqual([]);
   expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
-  expect(() => queueHashLadderRevealRegistration(state, entity('03'), route.targetPull!, { fillRatio: 65535 }, true)).toThrow('TARGET_REVEAL_REQUIRES_STANDALONE_PUBLICATION');
 });
 
 test('review 4: late registration cannot resurrect a terminal route', async () => {
@@ -364,7 +362,7 @@ test('review 7: salvage publishes independently of a full draft', async () => {
   };
   state.jBatchState = initJBatch();
   for (let i = 0; i < 32; i++) {
-    state.jBatchState.batch.hashLadderRegistrations.push({ counterpartyEntity: entity('03'), targetRole: true,
+    state.jBatchState.batch.hashLadderRegistrations.push({ deadline: 100,
       fullHash: `0x${i.toString(16).padStart(64, '0')}`, partialRoot: `0x${'00'.repeat(32)}`,
       witness: { fillRatio: 65535, fullSecret: `0x${'00'.repeat(32)}`, reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`] } });
   }
@@ -372,10 +370,10 @@ test('review 7: salvage publishes independently of a full draft', async () => {
   const result = await handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary, fillRatio: 65535 } });
   expect(result.outputs).toEqual([]);
   expect(result.jOutputs).toHaveLength(1);
-  expect(result.hashesToSign).toHaveLength(1);
+  expect(result.hashesToSign ?? []).toEqual([]);
   expect(result.newState.jBatchState).toEqual(state.jBatchState);
   expect(readEntityFrameEvents(result.newState)).toEqual([]);
-  expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)!.pendingTargetRegistryReveal).toBeDefined();
+  expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)!.targetReveal).toBeDefined();
 });
 
 test('review 8: same-stack explicit market is a typed prepare reject', async () => {
@@ -440,7 +438,7 @@ for (const sent of [false, true]) {
         starterCounterProofCommitment: `0x${'00'.repeat(32)}`, observedOnChain: true,
       };
       state.jBatchState = initJBatch();
-      const unrelated: ReturnType<typeof createEmptyBatch>['hashLadderRegistrations'][number] = { counterpartyEntity: entity('03'), targetRole: true,
+      const unrelated: ReturnType<typeof createEmptyBatch>['hashLadderRegistrations'][number] = { deadline: 100,
         fullHash: `0x${'00'.repeat(32)}`, partialRoot: `0x${'00'.repeat(32)}`,
         witness: { fillRatio: 65535, fullSecret: `0x${'00'.repeat(32)}`,
           reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`] } };
@@ -458,18 +456,17 @@ for (const sent of [false, true]) {
       expect(result.outputs).toEqual([]);
       expect(readEntityFrameEvents(result.newState)).toEqual([]);
       expect(result.jOutputs).toHaveLength(1);
-      expect(result.hashesToSign).toHaveLength(1);
+      expect(result.hashesToSign ?? []).toEqual([]);
       expect(result.newState.jBatchState).toEqual(beforeBatch);
       const witness = { fillRatio: 65535, fullSecret: binary, reveals: unrelated.witness.reveals };
       expect(result.jOutputs![0]!.jTxs[0]).toMatchObject({ type: 'hashLadderReveal', entityId: state.entityId,
-        data: { registration: { counterpartyEntity: entity('03'), targetRole: true,
-          fullHash: route.targetPull!.fullHash, partialRoot: route.targetPull!.partialRoot, witness } } });
-      expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual({ ...route, pendingTargetRegistryReveal: witness });
+        data: { registration: { fullHash: route.targetPull!.fullHash, partialRoot: route.targetPull!.partialRoot,
+          deadline: route.targetPull!.deadline, witness } } });
+      expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual({ ...route, targetReveal: witness });
       clearEntityFrameEvents(result.newState);
       const retry = await handleCrossJurisdictionSalvageEntityTx(result.newState, tx);
       expect(retry.outputs).toEqual([]);
       expect(retry.jOutputs ?? []).toEqual([]);
-      expect(retry.hashesToSign ?? []).toEqual([]);
       expect(readEntityFrameEvents(retry.newState)).toEqual([]);
       expect(retry.newState.jBatchState).toEqual(result.newState.jBatchState);
       expect(retry.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(result.newState.crossJurisdictionSwaps!.get(route.orderId));
@@ -501,8 +498,7 @@ for (const prefix of ['001g', '0x01', '+001', '  01']) {
     expect(result.outputs).toEqual([]);
     expect(readEntityFrameEvents(result.newState)).toEqual([]);
     expect(result.jOutputs).toHaveLength(1);
-    expect(result.hashesToSign).toHaveLength(1);
-    expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)!.pendingTargetRegistryReveal).toEqual({ fillRatio: 1, fullSecret: `0x${'00'.repeat(32)}`, reveals: reveal.reveals });
+    expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)!.targetReveal).toEqual({ fillRatio: 1, fullSecret: `0x${'00'.repeat(32)}`, reveals: reveal.reveals });
     expect(result.newState.jBatchState).toEqual(state.jBatchState);
   });
 }
@@ -540,7 +536,7 @@ test('q48 salvage: uppercase-prefix full evidence publishes before the target di
   const result = await handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary: binary.toUpperCase(), fillRatio: 65535 } });
   expect(result.outputs).toEqual([]);
   expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual({
-    ...route, pendingTargetRegistryReveal: {
+    ...route, targetReveal: {
       fillRatio: 65535, fullSecret: binary,
       reveals: Array.from({ length: 4 }, () => `0x${'00'.repeat(32)}`),
     },
@@ -549,7 +545,6 @@ test('q48 salvage: uppercase-prefix full evidence publishes before the target di
   expect(computeEntityConsensusSectionDigestsCold(state)).toEqual(before);
   expect(readEntityFrameEvents(result.newState)).toEqual([]);
   expect(result.jOutputs).toHaveLength(1);
-  expect(result.hashesToSign).toHaveLength(1);
 });
 
 test('q48 salvage: raw uppercase empty prefix is zero fill without state mutation', async () => {
@@ -578,7 +573,7 @@ for (const status of ['resting', 'settled'] as const) {
       const before = computeEntityConsensusSectionDigestsCold(state);
       const result = handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary: '0x', fillRatio: 1 } });
       if (missingPull) {
-        await expect(result).rejects.toThrow('CROSS_J_REVEAL_PORT_TARGET_PULL_MISSING');
+        await expect(result).rejects.toThrow('CROSS_J_REVEAL_PORT_PULLS_MISSING');
       } else {
         const applied = await result;
         expect(applied.outputs).toEqual([]);
@@ -617,37 +612,6 @@ test('review 13: private seed whitespace canonicalizes before hashing', () => {
   expect(deriveCrossJurisdictionPrivateSeed(' review-seed\n', intent())).toBe(deriveCrossJurisdictionPrivateSeed('review-seed', intent()));
 });
 
-for (const existing of ['confirmed', 'queued', 'pending'] as const) {
-  test(`review 3 amend: retry 100 remains a no-op with ${existing} 100 and queued 200`, () => {
-    const { state } = context('sourceHub');
-    const route = resting();
-    const seed = deriveCrossJurisdictionPrivateSeed('review-seed', route);
-    const reveal = (ratio: number) => buildCrossJurisdictionPullReveal(route, ratio, seed);
-    state.crossJurisdictionSwaps!.set(route.orderId, route);
-    if (existing === 'confirmed') route.sourceRegistryFillRatio = 100;
-    if (existing === 'pending') route.pendingSourceRegistryReveal = reveal(100);
-    state.jBatchState = initJBatch();
-    for (const ratio of existing === 'queued' ? [100, 200] : [200]) {
-      state.jBatchState.batch.hashLadderRegistrations.push({ counterpartyEntity: entity('01'), targetRole: false,
-        fullHash: route.sourcePull!.fullHash, partialRoot: route.sourcePull!.partialRoot,
-        witness: { fillRatio: ratio, fullSecret: `0x${'00'.repeat(32)}`, reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`] } });
-    }
-    const before = structuredClone(state.jBatchState);
-    expect(queueHashLadderRevealRegistration(state, entity('01'), route.sourcePull!, reveal(100), false)).toBe('already-queued');
-    expect(state.jBatchState).toEqual(before);
-    expect(() => queueHashLadderRevealRegistration(state, entity('01'), route.sourcePull!, reveal(150), false)).toThrow('REGISTRATION_CONFLICT');
-  });
-}
-
-test('review 3 amend: pending 200 prevents a new stale ratio 150', () => {
-  const { state } = context('sourceHub');
-  const route = resting();
-  const seed = deriveCrossJurisdictionPrivateSeed('review-seed', route);
-  route.pendingSourceRegistryReveal = buildCrossJurisdictionPullReveal(route, 200, seed);
-  state.crossJurisdictionSwaps!.set(route.orderId, route);
-  expect(() => queueHashLadderRevealRegistration(state, entity('01'), route.sourcePull!, buildCrossJurisdictionPullReveal(route, 150, seed), false)).toThrow('REGISTRATION_CONFLICT');
-});
-
 for (const fillRatio of [-1, -0.25, -1e-7, 0, 0.75, 65536, 65536.75, 1e21]) {
   test(`review 12 amend: valid salvage binary with claimed ${fillRatio} is a status without route mutation`, async () => {
     const { state } = context('targetUser');
@@ -672,47 +636,8 @@ for (const status of ['resting', 'settled'] as const) {
     route.status = status;
     state.crossJurisdictionSwaps!.set(route.orderId, route);
     const before = computeEntityConsensusSectionDigestsCold(state);
-    await expect(handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary, fillRatio: 65536 } })).rejects.toThrow('CROSS_J_REVEAL_PORT_TARGET_PULL_MISSING');
+    await expect(handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary, fillRatio: 65536 } })).rejects.toThrow('CROSS_J_REVEAL_PORT_PULLS_MISSING');
     expect(computeEntityConsensusSectionDigestsCold(state)).toEqual(before);
-  });
-}
-
-for (const freeSlot of [false, true]) {
-  test(`review 3 reamend: salvage retry preserves a deferred witness with ${freeSlot ? 'available' : 'full'} capacity`, async () => {
-    const { state } = context('targetUser');
-    const route = resting();
-    const reveal = buildCrossJurisdictionPullReveal(route, 100, deriveCrossJurisdictionPrivateSeed('review-seed', route));
-    const pending = { fillRatio: 100, fullSecret: `0x${'00'.repeat(32)}`, reveals: reveal.reveals! };
-    route.pendingTargetRegistryReveal = pending;
-    state.crossJurisdictionSwaps!.set(route.orderId, route);
-    getTestAccountForWrite(state, entity('03')).activeDispute = {
-      startedByLeft: false, initialProofbodyHash: `0x${'00'.repeat(32)}`, initialNonce: 1, initialProposerIsLeft: false,
-      disputeTimeout: 21, disputeStartTimestamp: 1, jNonce: 1, starterInitialArguments: '0x', starterCounterArguments: '0x',
-      starterCounterProofCommitment: `0x${'00'.repeat(32)}`, observedOnChain: true,
-    };
-    state.jBatchState = initJBatch();
-    for (let i = 0; i < 32; i++) {
-      state.jBatchState.batch.hashLadderRegistrations.push({ counterpartyEntity: entity('03'), targetRole: true,
-        fullHash: `0x${i.toString(16).padStart(64, '0')}`, partialRoot: `0x${'00'.repeat(32)}`,
-        witness: { fillRatio: 65535, fullSecret: `0x${'00'.repeat(32)}`, reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`] } });
-    }
-    expect(flushDeferredHashLadderReveals(state, entity('03'))).toBe(0);
-    expect(state.crossJurisdictionSwaps!.get(route.orderId)!.pendingTargetRegistryReveal).toEqual(pending);
-    if (freeSlot) state.jBatchState.batch.hashLadderRegistrations.pop();
-    const before = computeEntityConsensusSectionDigestsCold(state);
-    const beforeBatch = structuredClone(state.jBatchState);
-    const result = await handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary: reveal.binary, fillRatio: 100 } });
-    expect(computeEntityConsensusSectionDigestsCold(result.newState)).toEqual(before);
-    expect(result.newState.jBatchState).toEqual(beforeBatch);
-    expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual({ ...route, pendingTargetRegistryReveal: pending });
-    expect(result.outputs).toEqual([]);
-    expect(readEntityFrameEvents(result.newState)).toEqual([]);
-    if (!freeSlot) result.newState.jBatchState!.batch.hashLadderRegistrations.pop();
-    expect(flushDeferredHashLadderReveals(result.newState, entity('03'))).toBe(0);
-    expect(result.newState.jBatchState!.batch.hashLadderRegistrations).toEqual(beforeBatch.batch.hashLadderRegistrations.slice(0, 31));
-    expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)!.pendingTargetRegistryReveal).toEqual(pending);
-    expect(result.jOutputs ?? []).toEqual([]);
-    expect(result.hashesToSign ?? []).toEqual([]);
   });
 }
 

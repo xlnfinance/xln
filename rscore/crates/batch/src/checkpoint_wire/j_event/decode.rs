@@ -260,8 +260,8 @@ fn decode_dispute_finalized(fields: &[AbiValue]) -> Result<JurisdictionEvent, JE
 }
 
 fn decode_hash_ladder(fields: &[AbiValue]) -> Result<JurisdictionEvent, JEventWireError> {
-    let row = exact(fields, 10, "HASH_LADDER_REVEAL")?;
-    let reveals = exact(list(&row[7], "REVEALS")?, 4, "REVEALS")?;
+    let row = exact(fields, 7, "HASH_LADDER_REVEAL")?;
+    let reveals = exact(list(&row[6], "REVEALS")?, 4, "REVEALS")?;
     let reveals = [
         fixed(&reveals[0], "REVEAL")?,
         fixed(&reveals[1], "REVEAL")?,
@@ -271,14 +271,11 @@ fn decode_hash_ladder(fields: &[AbiValue]) -> Result<JurisdictionEvent, JEventWi
     Ok(JurisdictionEvent::HashLadderRevealRegistered(
         HashLadderRevealRegisteredEvent {
             metadata: metadata(&row[1])?,
-            entity: text(&row[2], "ENTITY")?,
-            counterparty_entity: text(&row[3], "COUNTERPARTY_ENTITY")?,
-            ladder_hash: fixed(&row[4], "LADDER_HASH")?,
-            fill_ratio: u16_value(&row[5], "FILL_RATIO")?,
-            full_secret: fixed(&row[6], "FULL_SECRET")?,
+            ladder_hash: fixed(&row[2], "LADDER_HASH")?,
+            deadline: u64_value(&row[3], "DEADLINE")?,
+            fill_ratio: u16_value(&row[4], "FILL_RATIO")?,
+            full_secret: fixed(&row[5], "FULL_SECRET")?,
             reveals,
-            target_role: boolean(&row[8], "TARGET_ROLE")?,
-            revealed_at: u64_value(&row[9], "REVEALED_AT")?,
         },
     ))
 }

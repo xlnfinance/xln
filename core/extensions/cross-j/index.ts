@@ -4,7 +4,7 @@ import { rejectFailure, haltRuntimeFailure } from '../../protocol/errors/failure
 
 import { ethers } from 'ethers';
 import { isLeftEntity } from '../../entity/id';
-import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionRouteDomain, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus, CrossJurisdictionTimePolicy } from '../../types/cross-jurisdiction';
+import type { CrossJurisdictionBookAdmission, CrossJurisdictionCloseProof, CrossJurisdictionRouteDomain, CrossJurisdictionPullBinding, CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapLeg, CrossJurisdictionSwapRoute, CrossJurisdictionSwapStatus, CrossJurisdictionTimePolicy } from '../../types/cross-jurisdiction';
 import type { RuntimeReplica } from '../../runtime/types';
 import {
   buildHashLadderProof,
@@ -571,6 +571,12 @@ const cloneCrossJurisdictionSwapLeg = (value: CrossJurisdictionSwapLeg): CrossJu
   amount: BigInt(value.amount),
 });
 
+const cloneCrossJurisdictionRevealWitness = (witness: CrossJurisdictionRevealWitness): CrossJurisdictionRevealWitness => ({
+  fillRatio: witness.fillRatio,
+  fullSecret: witness.fullSecret,
+  reveals: [...witness.reveals],
+});
+
 const cloneCrossJurisdictionPullLeg = (value: CrossJurisdictionPullLeg | undefined): CrossJurisdictionPullLeg | undefined => {
   if (!value) return undefined;
   return {
@@ -788,32 +794,8 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (claimedRatio !== undefined) clone.claimedRatio = claimedRatio;
   if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
   if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
-  if (route.sourceRegistryRecord) {
-    clone.sourceRegistryRecord = {
-      fillRatio: route.sourceRegistryRecord.fillRatio,
-      revealedAt: route.sourceRegistryRecord.revealedAt,
-    };
-  }
-  if (route.targetRegistryRecord) {
-    clone.targetRegistryRecord = {
-      fillRatio: route.targetRegistryRecord.fillRatio,
-      revealedAt: route.targetRegistryRecord.revealedAt,
-    };
-  }
-  if (route.pendingSourceRegistryReveal) {
-    clone.pendingSourceRegistryReveal = {
-      fillRatio: route.pendingSourceRegistryReveal.fillRatio,
-      fullSecret: route.pendingSourceRegistryReveal.fullSecret,
-      reveals: [...route.pendingSourceRegistryReveal.reveals] as [string, string, string, string],
-    };
-  }
-  if (route.pendingTargetRegistryReveal) {
-    clone.pendingTargetRegistryReveal = {
-      fillRatio: route.pendingTargetRegistryReveal.fillRatio,
-      fullSecret: route.pendingTargetRegistryReveal.fullSecret,
-      reveals: [...route.pendingTargetRegistryReveal.reveals] as [string, string, string, string],
-    };
-  }
+  if (route.sourceReveal) clone.sourceReveal = cloneCrossJurisdictionRevealWitness(route.sourceReveal);
+  if (route.targetReveal) clone.targetReveal = cloneCrossJurisdictionRevealWitness(route.targetReveal);
   if (sourceClaimed !== undefined) clone.sourceClaimed = sourceClaimed;
   if (targetClaimed !== undefined) clone.targetClaimed = targetClaimed;
   if (expiresAt !== undefined) clone.expiresAt = expiresAt;

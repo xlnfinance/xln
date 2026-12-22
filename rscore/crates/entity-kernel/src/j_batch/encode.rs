@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use ethabi::Token;
 use ethabi::ethereum_types::{H160, U256};
 use num_bigint::{BigInt, Sign};
+use sha3::{Digest, Keccak256};
 
 use super::JSubmitError;
 use super::types::*;
@@ -336,20 +337,35 @@ pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
                 .iter()
                 .map(|v| tuple([address(&v.transformer), fixed(&v.secret)])),
         ),
-        array(batch.hash_ladder_registrations.iter().map(|v| {
-            tuple([
-                fixed(&v.counterparty_entity),
-                Token::Bool(v.target_role),
-                fixed(&v.full_hash),
-                fixed(&v.partial_root),
-                tuple([
-                    uint(U256::from(v.witness.fill_ratio)),
-                    fixed(&v.witness.full_secret),
-                    Token::FixedArray(v.witness.reveals.iter().map(|r| fixed(r)).collect()),
-                ]),
-            ])
-        })),
+        array(
+            batch
+                .hash_ladder_registrations
+                .iter()
+                .map(hash_ladder_registration_token),
+        ),
     ]))
+}
+
+fn hash_ladder_registration_token(value: &HashLadderRegistration) -> Token {
+    tuple([
+        fixed(&value.full_hash),
+        fixed(&value.partial_root),
+        uint(U256::from(value.deadline)),
+        tuple([
+            uint(U256::from(value.witness.fill_ratio)),
+            fixed(&value.witness.full_secret),
+            Token::FixedArray(value.witness.reveals.iter().map(|r| fixed(r)).collect()),
+        ]),
+    ])
+}
+
+/// Anyone may write a reveal outside a batch, so the call carries no Hanko.
+pub fn register_hash_ladder_reveal_calldata(value: &HashLadderRegistration) -> Vec<u8> {
+    let signature =
+        b"registerHashLadderReveal((bytes32,bytes32,uint256,(uint16,bytes32,bytes32[4])))";
+    let mut bytes = Keccak256::digest(signature)[..4].to_vec();
+    bytes.extend(ethabi::encode(&[hash_ladder_registration_token(value)]));
+    bytes
 }
 
 pub(crate) fn encoded_batch_too_large(batch: &JBatch) -> Result<bool, JSubmitError> {
@@ -372,7 +388,6 @@ pub fn encode_proof_body(body: &ProofBody) -> Result<Vec<u8>, JSubmitError> {
 mod money_abi_tests {
     use super::*;
     use crate::j_batch::decode::decode_j_batch;
-    use sha3::{Digest, Keccak256};
 
     #[test]
     fn reserve_to_reserve_accepts_full_uint256_without_policy_cap() {

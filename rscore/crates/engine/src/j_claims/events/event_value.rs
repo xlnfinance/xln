@@ -202,17 +202,14 @@ pub(crate) fn canonical_event_data_value(
             ("counterProofbody", proof_body(&value.counter_proofbody)?),
         ]),
         JurisdictionEvent::HashLadderRevealRegistered(value) => object(vec![
-            ("entity", text(&value.entity)),
-            ("counterpartyEntity", text(&value.counterparty_entity)),
             ("ladderHash", hash(&value.ladder_hash)),
+            ("deadline", u64_number(value.deadline)?),
             ("fillRatio", u64_number(u64::from(value.fill_ratio))?),
             ("fullSecret", hash(&value.full_secret)),
             (
                 "reveals",
                 CanonicalValue::Array(value.reveals.iter().map(hash).collect()),
             ),
-            ("targetRole", boolean(value.target_role)),
-            ("revealedAt", u64_number(value.revealed_at)?),
         ]),
         JurisdictionEvent::DebtEnforced(value) => object(vec![
             ("debtor", text(&value.debtor)),

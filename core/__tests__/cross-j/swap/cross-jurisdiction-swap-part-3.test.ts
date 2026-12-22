@@ -1,4 +1,5 @@
-import { finalizedTargetReveal } from '../../../runtime/registration/target-reveal-finality';
+import { isTargetRevealRetired } from '../../../runtime/registration/target-reveal-finality';
+import { ladderHashForPull } from '../../../protocol/htlc/registry-slot';
 import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
 import { registerPendingCommittedJOutbox, splitJOutboxForDurableSubmit } from '../../../runtime/j-submit/j-submit-state';
 import { buildDurableRuntimeMachineSnapshot, buildRuntimeRecoveryCheckpointSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
@@ -106,6 +107,7 @@ import {
   putTestAccountPull,
   putTestAccountSwapOffer,
   registerTestSigner,
+  registryRevealEvent,
   secret,
   prepareJEventInput,
 } from '../../helpers/cross-j';
@@ -317,26 +319,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         fillRatio,
         deriveCrossJurisdictionPrivateSeed(scenario, route),
       );
-      const event: JurisdictionEvent = {
-        type: 'HashLadderRevealRegistered',
-        data: {
-          entity: sourceHub,
-          counterpartyEntity: sourceUser,
-          ladderHash: ethers.keccak256(
-            ethers.solidityPacked(['bytes32', 'bytes32'], [route.sourcePull!.fullHash, route.sourcePull!.partialRoot]),
-          ),
-          fillRatio,
-          fullSecret: reveal.fullSecret ?? `0x${'00'.repeat(32)}`,
-          reveals: reveal.reveals ?? [
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-            `0x${'00'.repeat(32)}`,
-          ],
-          targetRole: false,
-          revealedAt: 30,
-        },
-      };
+      const event = registryRevealEvent(route.sourcePull!, { ...reveal, fillRatio });
       const range = buildJEventRangeData(
         sourceState,
         {
@@ -454,7 +437,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(batchSec + 144 + 5 + 24).toBeGreaterThan(targetDeadline);
     expect(result.jOutputs?.flatMap(output => output.jTxs).map(tx => tx.type)).toEqual(['hashLadderReveal']);
     expect(result.jOutputs?.[0]?.jTxs[0]?.data).toMatchObject({ signerId: nextLeader });
-    expect(result.hashesToSign).toHaveLength(1);
+    // The reveal proves itself on chain: the board has nothing to sign.
+    expect(result.hashesToSign ?? []).toEqual([]);
     expect(result.newState.jBatchState).toEqual(before);
     expect(result.outputs).toEqual([]);
   });
@@ -1038,10 +1022,9 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(result.newState.jBatchState?.batch.counterDisputes).toHaveLength(1);
     expect(result.newState.jBatchState?.batch.hashLadderRegistrations).toEqual([
       expect.objectContaining({
-        counterpartyEntity: sourceUser,
-        targetRole: false,
         fullHash: route.sourcePull!.fullHash,
         partialRoot: route.sourcePull!.partialRoot,
+        deadline: route.sourcePull!.deadline,
       }),
     ]);
 
@@ -1170,12 +1153,13 @@ describe('cross-jurisdiction hashledger swap', () => {
         { ...publication.data, unexpected: true },
         { ...publication.data, signerId: '' },
         { ...publication.data, revealHash: '0x12' },
-        { ...publication.data, hankoSignature: '0x1' },
+        { ...publication.data, hankoSignature: '0x12' },
         { ...publication.data, runtimeSubmitAttempt: { attemptNumber: 1 } },
         ...[
-          { ...registration, targetRole: false },
+          { ...registration, targetRole: true },
           { ...registration, fullHash: '0x12' },
-          { ...registration, counterpartyEntity: 'invalid' },
+          { ...registration, counterpartyEntity: targetUser },
+          ...[0, -1, 1.5, '100'].map(deadline => ({ ...registration, deadline })),
           ...[0, 65536, 1.5].map(fillRatio => ({ ...registration,
             witness: { ...registration.witness, fillRatio } })),
           { ...registration, witness: { ...registration.witness, reveals: [] } },
@@ -1191,11 +1175,9 @@ describe('cross-jurisdiction hashledger swap', () => {
       const txHash = mined.txHash;
       expect(txHash).toMatch(/^0x[0-9a-f]{64}$/);
       if (!txHash) throw new Error('TEST_MINED_REVEAL_HASH_MISSING');
-      const onChain = await adapter.depository.getHashLadderReveal(targetUser, registration.counterpartyEntity,
-        ethers.keccak256(ethers.concat([registration.fullHash, registration.partialRoot])), true);
-      expect(onChain[0]).toBe(BigInt(fillRatio));
-      expect(onChain[1]).toBe(30n);
-      // Mining commits only a submit result; the signed reveal remains the retry source.
+      expect(await adapter.depository.hashLadderReveals(ladderHashForPull(registration), registration.deadline))
+        .toBe(BigInt(fillRatio));
+      // Mining commits only a submit result; the publication stays until the slot is final.
       applyGovernanceSubmitResultRuntimeTx(env,
         makeGovernanceSubmitResultRuntimeTx(input.jurisdictionName, publication, 'submitted', { txHash }));
       expect(env.infrastructure!.pendingCommittedJOutbox).toHaveLength(1);
@@ -1220,22 +1202,15 @@ describe('cross-jurisdiction hashledger swap', () => {
       expect(applyCommittedCrossJurisdictionAccountTxFollowup(env, state, route.target.entityId,
         close, closeOutputs, env.state.timestamp, [], [])).toBe(true);
       expect(state.crossJurisdictionSwaps!.get(route.orderId)!.status).toBe('settled');
-      expect(finalizedTargetReveal(env, input.jurisdictionName, publication)).toBe(false);
+      expect(isTargetRevealRetired(env, input.jurisdictionName, publication)).toBe(false);
       const before = cloneCrossJurisdictionRoute(state.crossJurisdictionSwaps!.get(route.orderId)!);
       const finalized = await applyJEventRange(state, {
         from: targetSigner, observedAt: env.state.timestamp, blockNumber: 2,
         blockHash: secret('e1'), transactionHash: secret('e2'),
-        event: { type: 'HashLadderRevealRegistered', data: {
-          entity: targetUser, counterpartyEntity: registration.counterpartyEntity,
-          ladderHash: ethers.keccak256(ethers.concat([registration.fullHash, registration.partialRoot])),
-          targetRole: true, ...registration.witness, revealedAt: 30,
-        } },
+        event: registryRevealEvent(route.targetPull!, registration.witness),
       }, env);
       const projected = finalized.newState.crossJurisdictionSwaps!.get(route.orderId)!;
-      expect(projected.targetRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
-      expect(projected.targetRegistryFillRatio).toBe(fillRatio);
-      expect(projected).toEqual({ ...before, targetRegistryRecord: { fillRatio, revealedAt: 30 },
-        targetRegistryFillRatio: fillRatio });
+      expect(projected).toEqual({ ...before, targetRegistryFillRatio: fillRatio });
       expect(finalized.outputs).toEqual([]);
       expect(finalized.accountTxs).toEqual([]);
       env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state = finalized.newState;
@@ -1247,7 +1222,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       }
       const restarted = await restoreEnvFromCheckpointSnapshot(buildRuntimeRecoveryCheckpointSnapshot(env), { readOnly: true });
       restarted.scenarioMode = true;
-      expect(finalizedTargetReveal(restarted, input.jurisdictionName, publication)).toBe(true);
+      expect(isTargetRevealRetired(restarted, input.jurisdictionName, publication)).toBe(true);
       restarted.state.timestamp += 10_000;
       const results: RuntimeTx[] = [];
       const deps = { enqueueRuntimeInputs: (_env: unknown, _inputs?: EntityInput[], txs?: RuntimeTx[]) => {
@@ -1280,8 +1255,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       const observed = finalized.newState.crossJurisdictionSwaps!.get(route.orderId)!;
       expect(finalized.newState.entityId).toBe(sourceUser);
       expect(observed.status).toBe(status);
-      expect(observed.sourceRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
-      expect(observed.sourceRegistryFillRatio).toBeUndefined();
+      expect(observed.sourceRegistryFillRatio).toBe(fillRatio);
       expect(finalized.outputs).toEqual([]);
       expect(finalized.accountTxs).toEqual([]);
     }
@@ -1311,7 +1285,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       [],
       { isReplay: false, routingDeps: makeLocalCrossJRoutingDeps() },
     );
-    // The port produces one quorum-signed standalone J output in this transition.
+    // The port produces one standalone J output in this transition.
     expect(result.localCrossJurisdictionEventTrace.map(input => input.entityId)).toEqual([
       targetUser,
     ]);
@@ -1330,10 +1304,9 @@ describe('cross-jurisdiction hashledger swap', () => {
     // The port never injects dispute arguments: it queues a registry write.
     expect(committedTarget.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     const queuedReveals = result.jOutbox.flatMap(input => input.jTxs).flatMap(tx => tx.type === 'hashLadderReveal' ? [tx.data.registration] : []);
-    expect(result.jOutbox[0]!.jTxs[0]!.data).toHaveProperty('hankoSignature');
     expect(queuedReveals).toHaveLength(1);
     expect(queuedReveals[0]).toMatchObject({
-      targetRole: true,
+      deadline: route.targetPull!.deadline,
       witness: { fillRatio },
     });
     const split = splitJOutboxForDurableSubmit(result.jOutbox);
@@ -1356,7 +1329,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(nextAttempt.attemptNumber).toBe(firstAttempt.attemptNumber + 1);
     expect(nextAttempt.attemptId).not.toBe(firstAttempt.attemptId);
     const corrupted = structuredClone(pending);
-    corrupted.data.registration.counterpartyEntity = entity('ff');
+    corrupted.data.registration.partialRoot = secret('ff');
     expect(() => requireCanonicalGovernanceAttempt(pendingInput.jurisdictionName, corrupted)).toThrow('ATTEMPT_ID_MISMATCH');
     const submitted = makeGovernanceSubmitResultRuntimeTx(pendingInput.jurisdictionName, pending, 'submitted');
     applyGovernanceSubmitResultRuntimeTx(recovered, submitted);
@@ -1370,37 +1343,32 @@ describe('cross-jurisdiction hashledger swap', () => {
     registerPendingCommittedJOutbox(env, split.durable);
     const ownPublication = split.durable[0]!.jTxs[0]!;
     if (ownPublication.type !== 'hashLadderReveal') throw new Error('TEST_TARGET_REVEAL_MISSING');
-    expect(finalizedTargetReveal(env, pendingInput.jurisdictionName, ownPublication)).toBe(false);
+    expect(isTargetRevealRetired(env, pendingInput.jurisdictionName, ownPublication)).toBe(false);
     const registration = ownPublication.data.registration;
     const finalized = await applyJEventRange(committedTarget, {
       from: targetSigner, observedAt: env.state.timestamp, blockNumber: 2,
       blockHash: secret('e1'), transactionHash: secret('e2'),
-      event: { type: 'HashLadderRevealRegistered', data: {
-        entity: targetUser, counterpartyEntity: registration.counterpartyEntity,
-        ladderHash: ethers.keccak256(ethers.concat([registration.fullHash, registration.partialRoot])),
-        targetRole: true, ...registration.witness, revealedAt: 30,
-      } },
+      event: registryRevealEvent(route.targetPull!, registration.witness),
     }, env);
     env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state = finalized.newState;
-    expect(finalizedTargetReveal(env, pendingInput.jurisdictionName, ownPublication)).toBe(true);
-    expect(finalizedTargetReveal(env, 'foreign-jurisdiction', ownPublication)).toBe(false);
+    expect(isTargetRevealRetired(env, pendingInput.jurisdictionName, ownPublication)).toBe(true);
+    expect(isTargetRevealRetired(env, 'foreign-jurisdiction', ownPublication)).toBe(false);
     for (const foreign of [
-      { ...registration, counterpartyEntity: entity('ff') },
+      { ...registration, deadline: registration.deadline + 1 },
       { ...registration, fullHash: secret('ee') },
       { ...registration, witness: { ...registration.witness, fillRatio: fillRatio + 1 } },
     ]) {
-      expect(finalizedTargetReveal(env, pendingInput.jurisdictionName,
+      expect(isTargetRevealRetired(env, pendingInput.jurisdictionName,
         { ...ownPublication, data: { ...ownPublication.data, registration: foreign } })).toBe(false);
     }
     applyGovernanceSubmitResultRuntimeTx(env,
       makeGovernanceSubmitResultRuntimeTx(pendingInput.jurisdictionName, ownPublication, 'reconciled'));
     expect(env.infrastructure?.pendingCommittedJOutbox).toEqual([]);
-    // Hub wrote on-chain — observer must NOT latch the user's own Source slot
-    // (shared ladderHash would make target salvage return already-queued).
+    // The Source slot is the Source leg's own: it says nothing about the Target one, which has another deadline.
     const sourceRoute = committedSource.crossJurisdictionSwaps?.get(route.orderId);
-    expect(sourceRoute?.sourceRegistryFillRatio).toBeUndefined();
+    expect(sourceRoute?.sourceRegistryFillRatio).toBe(fillRatio);
+    expect(sourceRoute?.targetRegistryFillRatio).toBeUndefined();
     expect(sourceRoute?.claimedRatio).toBeUndefined();
-    expect(sourceRoute?.sourceRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
     // The source mirror is not touched by a port at all.
     expect(sourceRoute?.status).toBe('target_prepared');
     expect(env.state.eReplicas.get(`${targetUser}:${alternateTargetSigner}`)!.state).toBe(alternateBefore);
@@ -1483,7 +1451,7 @@ describe('cross-jurisdiction hashledger swap', () => {
           },
         },
       ),
-    ).rejects.toThrow('CROSS_J_REVEAL_PORT_TARGET_PULL_MISSING');
+    ).rejects.toThrow('CROSS_J_REVEAL_PORT_PULLS_MISSING');
     expect(injected).toBe(true);
     const targetState = env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state;
     expect(targetState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
@@ -1540,26 +1508,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       0x2345,
       deriveCrossJurisdictionPrivateSeed('test-seed', route),
     );
-    const revealEvent: JurisdictionEvent = {
-      type: 'HashLadderRevealRegistered',
-      data: {
-        entity: sourceHub,
-        counterpartyEntity: sourceUser,
-        ladderHash: ethers.keccak256(
-          ethers.solidityPacked(['bytes32', 'bytes32'], [route.sourcePull!.fullHash, route.sourcePull!.partialRoot]),
-        ),
-        fillRatio: 0x2345,
-        fullSecret: reveal.fullSecret ?? `0x${'00'.repeat(32)}`,
-        reveals: reveal.reveals ?? [
-          `0x${'00'.repeat(32)}`,
-          `0x${'00'.repeat(32)}`,
-          `0x${'00'.repeat(32)}`,
-          `0x${'00'.repeat(32)}`,
-        ],
-        targetRole: false,
-        revealedAt: 30,
-      },
-    };
+    const revealEvent = registryRevealEvent(route.sourcePull!, { ...reveal, fillRatio: 0x2345 });
     const signed = prepareJEventInput(env, sourceUser, signer, {
       blockNumber: 3,
       blockHash: secret('9c'),

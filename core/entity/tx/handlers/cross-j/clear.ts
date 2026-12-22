@@ -30,7 +30,7 @@ import {
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
 import { pushCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
-import { queueHashLadderRevealRegistration } from '../../j-events-htlc';
+import { isSourceRevealUnderway, queueSourceReveal } from '../../j-events-htlc';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
 import type { AccountTxTarget } from '../account';
 
@@ -191,8 +191,7 @@ const requestFilledRouteReveal = (
     account.status === 'disputed'
     && Boolean(account.activeDispute)
     && Boolean(sourcePull)
-    && route.sourceRegistryFillRatio === undefined
-    && !route.pendingSourceRegistryReveal
+    && !isSourceRevealUnderway(newState, route)
     && Math.floor(Number(newState.timestamp) / 1000) <= Number(sourcePull?.deadline ?? 0);
   if ((account.status ?? 'active') !== 'active' && !canRegisterOnChainReveal) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} deferred: source Account ${accountId.slice(-4)} is not active`);
@@ -392,30 +391,15 @@ const handleInactiveSourceAccountClear = (
   const sourceAccountId = findAccountKey(newState, storedBefore.source.entityId);
   const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
   if (!sourceAccount || (sourceAccount.status ?? 'active') === 'active') return null;
-  const { route: validatedRoute, accountId: validatedAccountId } = validateClearMaterialization(newState, entityTx);
-  if (
-    sourceAccount.status === 'disputed'
-    && sourceAccount.activeDispute
-    && storedBefore.sourcePull
-    && storedBefore.sourceRegistryFillRatio === undefined
-    && !storedBefore.pendingSourceRegistryReveal
-    && Math.floor(Number(newState.timestamp) / 1000) <= Number(storedBefore.sourcePull.deadline)
-  ) {
-    if (validatedRoute.sourcePull) {
-      const queued = queueHashLadderRevealRegistration(
-        newState,
-        validatedAccountId,
-        validatedRoute.sourcePull,
-        decodeHashLadderBinary(binary),
-        false,
-      );
-      if (queued === 'queued') queueLocalJBatchBroadcast(newState, outputs);
-      addMessage(
-        newState,
-        `🌉 Cross-j clear ${orderId} queued on-chain source reveal (${queued}) for disputed Account ${validatedAccountId.slice(-4)}`,
-      );
-      return { newState, outputs, accountTxs: [] };
-    }
+  const { accountId } = validateClearMaterialization(newState, entityTx);
+  if (sourceAccount.status === 'disputed' && sourceAccount.activeDispute) {
+    const queued = queueSourceReveal(newState, orderId, decodeHashLadderBinary(binary));
+    if (queued === 'queued') queueLocalJBatchBroadcast(newState, outputs);
+    addMessage(
+      newState,
+      `🌉 Cross-j clear ${orderId} on-chain source reveal ${queued} for disputed Account ${accountId.slice(-4)}`,
+    );
+    return { newState, outputs, accountTxs: [] };
   }
   addMessage(
     newState,

@@ -1583,15 +1583,11 @@ export class BrowserVMProvider {
   }
 
   async submitTargetReveal(
-    beneficiary: string,
     registration: import('../../machine/batch').HashLadderRegistration,
-    hankoData: string,
   ): Promise<{ txHash: string; blockNumber: number; events: JEvent[] }> {
     if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
     const depository = this.depositoryAddress;
-    const fnName = registration.targetRole ? 'registerTargetHashLadderReveal' : 'registerSourceHashLadderReveal';
-    const callData = this.depositoryInterface.encodeFunctionData(fnName,
-      [beneficiary, registration, hankoData]);
+    const callData = this.depositoryInterface.encodeFunctionData('registerHashLadderReveal', [registration]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, nonce => createLegacyTx({
       to: depository, gasLimit: 3_000_000n, gasPrice: 10n,
       data: hexToBytes(callData as `0x${string}`), nonce,

@@ -65,7 +65,6 @@ struct Pull {
     deadline: u64,
     full_hash: [u8; 32],
     partial_root: [u8; 32],
-    target_role: bool,
 }
 
 /// What one clause may move on each side, ascending by delta index.
@@ -187,18 +186,6 @@ fn canonical_hex32(value: &CanonicalValue, field: &'static str) -> Result<[u8; 3
     };
     decode_canonical_hex_array::<32>(value)
         .ok_or_else(|| StateError::DisputeProof(format!("pull:{field}")))
-}
-
-fn pull_target_role(value: &CanonicalValue) -> Result<bool, StateError> {
-    let binding = object_field(value, "crossJurisdiction")?;
-    let CanonicalValue::String(leg) = object_field(binding, "leg")? else {
-        return Err(StateError::DisputeProof("pull:leg".into()));
-    };
-    match leg.as_str() {
-        "source" => Ok(false),
-        "target" => Ok(true),
-        _ => Err(StateError::DisputeProof("pull:leg".into())),
-    }
 }
 
 /// The proof body's hash, and the dispute hash a validator signs over it.
@@ -536,7 +523,6 @@ pub fn build_dispute_proof_body(
             deadline: canonical_u64(object_field(value, "deadline")?, "deadline")?,
             full_hash: canonical_hex32(object_field(value, "fullHash")?, "fullHash")?,
             partial_root: canonical_hex32(object_field(value, "partialRoot")?, "partialRoot")?,
-            target_role: pull_target_role(value)?,
         });
     }
 
@@ -800,7 +786,6 @@ fn encode_batch(
         pull_bytes.extend_from_slice(&word_from_u64(pull.deadline));
         pull_bytes.extend_from_slice(&pull.full_hash);
         pull_bytes.extend_from_slice(&pull.partial_root);
-        pull_bytes.extend_from_slice(&word_from_u64(u64::from(pull.target_role)));
     }
 
     let head = 32 * 4;
@@ -1228,7 +1213,6 @@ mod chunk_parity_tests {
                     deadline: 120,
                     full_hash,
                     partial_root: [0x33; 32],
-                    target_role: index % 2 == 0,
                 }
             })
             .collect::<Vec<_>>();
@@ -1245,12 +1229,12 @@ mod chunk_parity_tests {
                 .iter()
                 .map(|clause| clause.encoded_batch.len() * 2 + 26)
                 .collect::<Vec<_>>(),
-            [9818, 2650]
+            [9562, 1498]
         );
         body.transformers.extend(clauses);
         assert_eq!(
             prefixed_hex(&Keccak256::digest(encode_proof_body(&body).unwrap())),
-            "0xb6629a9d80d27f57313b86769d1dfce129a18e49bba2a6e59d73257047d225b8"
+            "0xe9e6b52f4bf8d7fd8869215c974f9915639d5989ae85903e689ef76c258ac7de"
         );
     }
 

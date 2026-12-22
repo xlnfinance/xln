@@ -545,7 +545,6 @@ fn an_intent_states_opening_terms_only() {
             ("closeMode", string("pure_cancel")),
         ])
     };
-    let record = || object(vec![("fillRatio", one()), ("revealedAt", one())]);
     let reveal = || {
         object(vec![
             ("fillRatio", one()),
@@ -570,10 +569,8 @@ fn an_intent_states_opening_terms_only() {
         ("pendingClearRequestedAt", one()),
         ("sourceRegistryFillRatio", one()),
         ("targetRegistryFillRatio", one()),
-        ("sourceRegistryRecord", record()),
-        ("targetRegistryRecord", record()),
-        ("pendingSourceRegistryReveal", reveal()),
-        ("pendingTargetRegistryReveal", reveal()),
+        ("sourceReveal", reveal()),
+        ("targetReveal", reveal()),
         ("settledAt", one()),
     ] {
         let mut supplied = canonical.clone();

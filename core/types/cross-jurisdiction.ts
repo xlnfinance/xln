@@ -31,6 +31,13 @@ export interface CrossJurisdictionPullLeg {
   partialRoot: string;
 }
 
+/** What opens a hash ladder at one ratio: the full secret at 65535, four nibble nodes below it. */
+export interface CrossJurisdictionRevealWitness {
+  fillRatio: number;
+  fullSecret: string;
+  reveals: [string, string, string, string];
+}
+
 interface CrossJurisdictionDisputeConfig {
   leftResponseSeconds: number;
   rightResponseSeconds: number;
@@ -136,32 +143,13 @@ export interface CrossJurisdictionSwapRoute {
   clearingPolicy?: 'manual' | 'full_fill' | 'cancel_and_clear';
   riskMode?: 'fully_collateralized' | 'partially_collateralized' | 'credit_line' | 'unsecured_internalized';
   claimedRatio?: number;
-  /** Sticky ratio from this entity's single-shot Source registry slot. */
+  /** Highest ratio in each leg's registry slot, whoever wrote it. The registry refuses late writes, so it always counts. */
   sourceRegistryFillRatio?: number;
-  /** Latest ratio from this entity's replaceable Target registry slot. */
   targetRegistryFillRatio?: number;
-  /** Raw finalized Source record; settlement validity is dispute-relative. */
-  sourceRegistryRecord?: {
-    fillRatio: number;
-    revealedAt: number;
-  };
-  /** Raw finalized Target record, including deliberately stored late writes. */
-  targetRegistryRecord?: {
-    fillRatio: number;
-    revealedAt: number;
-  };
-  /** First source reveal waiting for the current J-batch to clear. */
-  pendingSourceRegistryReveal?: {
-    fillRatio: number;
-    fullSecret: string;
-    reveals: [string, string, string, string];
-  };
-  /** First certified Target witness; the WAL outbox owns standalone publication and retries. */
-  pendingTargetRegistryReveal?: {
-    fillRatio: number;
-    fullSecret: string;
-    reveals: [string, string, string, string];
-  };
+  /** The one witness the Source Hub discloses on chain: two ratios of one ladder combine into a larger one. */
+  sourceReveal?: CrossJurisdictionRevealWitness;
+  /** The highest witness the Target user sent or scheduled. The WAL outbox owns its publication and retries. */
+  targetReveal?: CrossJurisdictionRevealWitness;
   sourceClaimed?: bigint;
   targetClaimed?: bigint;
   status: CrossJurisdictionSwapStatus;

@@ -10,7 +10,7 @@ Deterministic key derivation (`BrainVault`) restores an Entity's signing keys on
 |---|---|---|
 | **Layer 0 · Identity** | `BrainVault` deterministic key derivation | Restores `runtimeId`, signer keys, Entity IDs, and domain-separated recovery keys locally; holds zero bilateral state. |
 | **Layer 1 · Blind Backup** | Encrypted `K`-slot ring (`blind_backup`) | `AES-256-GCM` (`12 B` random IV, optional `gzip`) encrypted under `backupKey = keccak256("xln:recovery:key:v1|" || lower(runtimeId) || "|" || runtimeSeed)` (`K = 3` default, clamped `2..8`, `4 MiB` quota). Opaque to tower permanently; `< 60 s` restore target. |
-| **Layer 2 · Watchtower Rescue** | `Depository.watchtowerCounterDispute` & `watchtowerStartDispute` | Tower holds zero spend keys. `delayed_last_resort` remedies stay `AES-256-GCM` sealed under `watchSeedKey` until `DisputeStarted` (unless co-hosted with a `board_expiry` upload for that same pair; see §2 & §3.2). |
+| **Layer 2 · Watchtower Rescue** | `Depository.watchtowerCounterDispute`, `watchtowerStartDispute` & `registerHashLadderReveal` | Tower holds zero spend keys. A reveal port (§5) carries no authority at all. `delayed_last_resort` remedies stay `AES-256-GCM` sealed under `watchSeedKey` until `DisputeStarted` (unless co-hosted with a `board_expiry` upload for that same pair; see §2 & §3.2). |
 | **Layer 3 · Peer Refresh** | Optional authenticated runtime/peer bundle fetch | Candidate bundles are verified locally against `stateHash`, both frame Hankos, `proofBodyHash`, and on-chain `account.nonce`; launch safety never depends on a hub answering. |
 
 ---
@@ -90,6 +90,19 @@ $$\max(T - W_{\text{lastResort}},\; S + t_{\text{obs}}) + \Delta_{\text{sweep}} 
 $$W_{\text{expiry}} > (W_L + W_R - W_{\text{lastResort}}) + t_{\text{obs}} + \Delta_{\text{sweep}} + t_{\text{incl}} \quad \text{and} \quad W_{\text{expiry}} \le 604{,}800\text{ s}$$
 
 3. **Restore candidate selection:** On device loss, the restoring client verifies `accountId`, `frame.stateHash`, both frame Hankos, `proofBodyHash`, `disputeHash`, both dispute Hankos, and on-chain `account.nonce`, selecting the highest valid committed height and refusing to initialize a blank `AccountState` silently when any discovered Account fails recovery.
+
+---
+
+## 5. Reveal ports for cross-network swaps
+
+One hash ladder pays the hub on the Source network and the user on the Target network. When the hub claims on chain while the user is offline, somebody has to carry the reveal to the Target registry within the hour between $D_{\text{source}}$ and $D_{\text{target}}$. The registry takes it from anyone ([hashladder-registry-spec.md §3](hashladder-registry-spec.md#3-the-registry-is-open-to-every-writer)), so the wallet hands this job to its towers.
+
+- **Order.** `PUT /api/tower/reveal-port` carries `{fullHash, partialRoot, sourceDeadline, source, target}`, where `source` and `target` are stack ids. The Target deadline is `sourceDeadline + 3,600`. There is no signature, key, Entity, amount or RPC URL. The order's content is its name, so nobody can replace or cancel it, and sending it again changes nothing. A tower takes orders that end within 31 days.
+- **Privacy.** The tower learns that somebody at this network address has a live swap between two networks, its hash and its deadline. It does not learn whose swap it is or what it is worth.
+- **Action.** While $D_{\text{source}} < t \le D_{\text{target}}$ the Source slot is final. The tower compares both slots. If Source is higher, it finds the witness in the `HashLadderRevealRegistered` log and sends `registerHashLadderReveal` to Target. The slots are the whole evidence, so a restarted tower continues without repeating a transaction.
+- **Guarantee.** A user who is offline for the whole swap is paid the ratio the hub took, provided that one of their towers lands one transaction in that hour. A dishonest tower can only do nothing. The user's own Runtime does the same work whenever it is online.
+
+Both wallets offer every live swap to each of the user's towers (`offerRevealPorts` in `core/node/watchtower/client.ts`) and tell the user that an order is covered only while a tower confirms it. Every other swap keeps the "Stay online" advice.
 
 ## Wallet network history conflicts
 

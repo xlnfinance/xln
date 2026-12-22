@@ -601,10 +601,9 @@ describe('audit fail-fast regressions', () => {
           secret: `0x${index.toString(16).padStart(64, '0')}`,
         })),
         hashLadderRegistrations: [{
-          counterpartyEntity: counterpartyId,
-          targetRole: true,
           fullHash: `0x${'01'.repeat(32)}`,
           partialRoot: `0x${'02'.repeat(32)}`,
+          deadline: 1700000123,
           witness: {
             fillRatio: 1,
             fullSecret: `0x${'00'.repeat(32)}`,
@@ -643,10 +642,9 @@ describe('audit fail-fast regressions', () => {
             },
           ],
           hashLadderRegistrations: [{
-            counterpartyEntity: counterpartyId,
-            targetRole: true,
             fullHash: `0x${'01'.repeat(32)}`,
             partialRoot: `0x${'02'.repeat(32)}`,
+            deadline: 1700000123,
             witness: {
               fillRatio: 1,
               fullSecret: `0x${'00'.repeat(32)}`,

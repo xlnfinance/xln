@@ -12,7 +12,7 @@ use super::lifecycle::{
 };
 
 const RETRY_MS: u64 = 60_000;
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GovernanceSupporterVote {
@@ -31,7 +31,6 @@ pub enum PublicationPayload {
     },
     TargetReveal {
         registration: xln_rscore_entity_kernel::j_batch::HashLadderRegistration,
-        hanko: Vec<u8>,
     },
 }
 
@@ -139,14 +138,11 @@ fn unsigned_payload(attempt: &DurableGovernanceAttempt) -> Value {
                 "signerId":hex(&attempt.signer_id),
             }),
         ),
-        PublicationPayload::TargetReveal {
-            registration,
-            hanko,
-        } => (
+        PublicationPayload::TargetReveal { registration } => (
             "hashLadderReveal",
             json!({
                 "registration":super::target_reveal::registration_value(registration),
-                "revealHash":hex(&attempt.proposal_hash), "hankoSignature":hex(hanko), "signerId":hex(&attempt.signer_id),
+                "signerId":hex(&attempt.signer_id),
             }),
         ),
     };
@@ -323,13 +319,6 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
                 data.get("registration")
                     .ok_or_else(|| error("REVEAL_REGISTRATION"))?,
             )?,
-            hanko: hex::decode(
-                data.get("hankoSignature")
-                    .and_then(Value::as_str)
-                    .and_then(|v| v.strip_prefix("0x"))
-                    .ok_or_else(|| error("REVEAL_HANKO"))?,
-            )
-            .map_err(|_| error("REVEAL_HANKO"))?,
         }
     } else {
         let votes = data
@@ -393,18 +382,15 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
     let mut attempt = DurableGovernanceAttempt {
         jurisdiction_name,
         shareholder_entity_id: entity_id,
-        proposal_hash: fixed_hex(
-            data.get(
-                if matches!(&payload, PublicationPayload::TargetReveal { .. }) {
-                    "revealHash"
-                } else {
-                    "proposalHash"
-                },
-            )
-            .and_then(Value::as_str)
-            .ok_or_else(|| error("PUBLICATION_HASH"))?,
-            "PUBLICATION_HASH",
-        )?,
+        proposal_hash: match &payload {
+            PublicationPayload::TargetReveal { registration } => registration.slot().0,
+            PublicationPayload::ControlBoard { .. } => fixed_hex(
+                data.get("proposalHash")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| error("PUBLICATION_HASH"))?,
+                "PUBLICATION_HASH",
+            )?,
+        },
         payload,
         signer_id: fixed_hex(
             data.get("signerId")
@@ -437,6 +423,11 @@ fn parse_pending(value: &Value) -> Result<DurableGovernanceAttempt, JSubmitLifec
         || attempt.eligible_at < attempt.attempted_at
     {
         return Err(error("GOVERNANCE_ATTEMPT_ID_MISMATCH"));
+    }
+    if matches!(&attempt.payload, PublicationPayload::TargetReveal { .. })
+        && pending_value(&attempt)? != *value
+    {
+        return Err(error("REVEAL_NONCANONICAL"));
     }
     Ok(attempt)
 }
@@ -616,7 +607,7 @@ pub fn apply_governance_result(
         return Err(error("GOVERNANCE_SUBMIT_RESULT_IDENTITY_MISMATCH"));
     }
     let reveal = matches!(current.payload, PublicationPayload::TargetReveal { .. });
-    let finalized = super::target_reveal::finalized_target_reveal(replica, &current)?;
+    let retired = super::target_reveal::is_target_reveal_retired(replica, &current, timestamp)?;
     let pending = infrastructure_pending_mut(&mut replica.durable)?;
     let index = pending
         .iter()
@@ -624,7 +615,7 @@ pub fn apply_governance_result(
             parse_pending(row).is_ok_and(|attempt| attempt.attempt_id == result.attempt_id)
         })
         .ok_or_else(|| error("GOVERNANCE_SUBMIT_RESULT_ATTEMPT_MISSING"))?;
-    if (reveal && !finalized)
+    if (reveal && !retired)
         || (!reveal && result.outcome == GovernanceResultOutcome::TransientFailure)
     {
         let mut next = current;
@@ -649,35 +640,36 @@ pub fn apply_governance_result(
 
 #[cfg(test)]
 mod target_publication_tests {
+    use super::super::target_reveal::{due_target_reveals, prepare_target_reveal};
     use super::*;
-    use xln_rscore_entity_kernel::j_batch::{
-        HashLadderRegistration, HashLadderWitness, hash_target_reveal,
-    };
+    use xln_rscore_entity_kernel::j_batch::{HashLadderRegistration, HashLadderWitness};
 
-    #[test]
-    fn mined_target_result_survives_reorg_restart_and_is_due_before_1233() {
-        let mut replica = crate::machine::tests::replica(crate::RuntimeLimits::default()).unwrap();
+    fn publication() -> DurableGovernanceAttempt {
         let registration = HashLadderRegistration {
-            counterparty_entity: [0x33; 32],
-            target_role: true,
             full_hash: Keccak256::digest([0x22; 32]).into(),
             partial_root: [0; 32],
+            deadline: 1_233,
             witness: HashLadderWitness {
                 fill_ratio: 65535,
                 full_secret: [0x22; 32],
                 reveals: [[0; 32]; 4],
             },
         };
-        let attempt = super::super::target_reveal::prepare_target_reveal(
+        let signer_id = hex(&[0x55; 20]);
+        prepare_target_reveal(
             "Target".into(),
             [0x44; 32],
             registration,
-            [0x66; 32],
-            hex(&[0x55; 20]),
+            signer_id,
             1_149_000,
-            vec![0x12, 0x34],
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn mined_target_result_survives_reorg_restart_and_is_due_until_the_deadline() {
+        let mut replica = crate::machine::tests::replica(crate::RuntimeLimits::default()).unwrap();
+        let attempt = publication();
         register_governance_attempt(&mut replica, &attempt).unwrap();
         let result = GovernanceResultData {
             jurisdiction_name: attempt.jurisdiction_name.clone(),
@@ -703,69 +695,61 @@ mod target_publication_tests {
         assert_eq!(recovered[0].payload, attempt.payload);
         assert_eq!(recovered[0].attempt_number, 2);
         assert_eq!(recovered[0].eligible_at, 1_174_000);
-        assert!(recovered[0].eligible_at < 1_233_000);
         let mut queued = std::collections::VecDeque::new();
         assert!(
-            super::super::target_reveal::due_target_reveals(&replica, 1_173_999, &queued)
+            due_target_reveals(&replica, 1_173_999, &queued)
                 .unwrap()
                 .is_empty()
         );
-        let due =
-            super::super::target_reveal::due_target_reveals(&replica, 1_174_000, &queued).unwrap();
+        let due = due_target_reveals(&replica, 1_174_000, &queued).unwrap();
         assert_eq!(due, recovered);
-        let mut next_result = result;
-        next_result.attempt_id = due[0].attempt_id.clone();
-        queued.push_back(crate::RuntimeTx::RecordGovernanceJSubmitResult(next_result));
+        let next_result = GovernanceResultData {
+            attempt_id: due[0].attempt_id.clone(),
+            attempt_number: 2,
+            attempted_at: due[0].attempted_at,
+            ..result
+        };
+        queued.push_back(crate::RuntimeTx::RecordGovernanceJSubmitResult(
+            next_result.clone(),
+        ));
         assert!(
-            super::super::target_reveal::due_target_reveals(&replica, 1_174_000, &queued)
+            due_target_reveals(&replica, 1_174_000, &queued)
                 .unwrap()
                 .is_empty()
         );
+        // The registry takes nothing after the deadline second: the publication leaves the outbox.
+        apply_governance_result(&mut replica, &next_result, 1_234_000).unwrap();
+        let pending = decode_pending_governance_attempts(replica.durable.infrastructure()).unwrap();
+        assert!(pending.is_empty());
     }
 
     #[test]
     fn target_publication_matches_ts_hash_and_recovers_exact_immutable_outbox() {
-        let registration = HashLadderRegistration {
-            counterparty_entity: [0x33; 32],
-            target_role: true,
-            full_hash: Keccak256::digest([0x22; 32]).into(),
-            partial_root: [0; 32],
-            witness: HashLadderWitness {
-                fill_ratio: 65535,
-                full_secret: [0x22; 32],
-                reveals: [[0; 32]; 4],
-            },
-        };
-        let digest = hash_target_reveal(2, [0x11; 20], [0x44; 32], &registration);
-        assert_eq!(
-            hex(&digest),
-            "0x308ddc17f20601e25e786d51461ac3531fc61ffd018470aba1e8a0dcf892aa29"
-        );
-        // Signature bytes are opaque in this serialization vector; chain verification owns authentication.
-        let attempt = super::super::target_reveal::prepare_target_reveal(
-            "Target".into(),
-            [0x44; 32],
-            registration,
-            digest,
-            hex(&[0x55; 20]),
-            1_149_000,
-            vec![0x12, 0x34],
-        )
-        .unwrap();
+        let attempt = publication();
         assert_eq!(
             hex(&attempt.payload_hash),
-            "0xe8ce4fea7bde518087cd57e2b8255ccc3e884943156681c50923502a40f4199f"
+            "0xb9923499ee0679f8a6810650aa13fbd924b3cd8137e71458b9683e34e202c538"
         );
         assert_eq!(
             attempt.attempt_id,
-            "0x46c16654ebcee7b78393eb90d4ca1d6ee6a6dcf7353dace6805f293c40282e3e"
+            "0x431ac00d3cf3c34cb48ca0524e7ba5505392a5536856fca217be9788ea90ce79"
         );
         let saved = pending_value(&attempt).unwrap();
         let restored: Value = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
         assert_eq!(parse_pending(&restored).unwrap(), attempt);
-        let mut tampered = restored;
-        tampered["jTxs"][0]["data"]["registration"]["counterpartyEntity"] =
-            Value::String(hex(&[0x66; 32]));
-        assert!(parse_pending(&tampered).is_err());
+        for deadline in [json!(1_234), json!(0), json!(-1), json!(1.5), json!("1233")] {
+            let mut tampered = restored.clone();
+            tampered["jTxs"][0]["data"]["registration"]["deadline"] = deadline;
+            assert!(parse_pending(&tampered).is_err());
+        }
+        // The registry knows no signer and no party: an outbox row that names one is not ours.
+        for (at, name) in [
+            ("/jTxs/0/data", "hankoSignature"),
+            ("/jTxs/0/data/registration", "counterpartyEntity"),
+        ] {
+            let mut tampered = restored.clone();
+            tampered.pointer_mut(at).unwrap()[name] = json!(hex(&[0x66; 32]));
+            assert!(parse_pending(&tampered).is_err());
+        }
     }
 }

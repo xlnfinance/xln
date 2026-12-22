@@ -88,7 +88,7 @@ describe('proof-builder dispute hash', () => {
     );
 
   test('keeps every growing transformer atom inside the physical storage-row budget', () => {
-    const proof = proofWithSameJOffers(20, 18, 32);
+    const proof = proofWithSameJOffers(20, 21, 32);
     // The complete object exceeds the retired 9 KB pseudo-leaf limit, but it
     // is a Patricia graph whose actual scalar records remain independently
     // storable. This is the exact MM + cross-j combination that wedged H3.
@@ -98,7 +98,8 @@ describe('proof-builder dispute hash', () => {
       [29, 0, 0],
       [3, 0, 0],
       [0, 20, 0],
-      [0, 0, 18],
+      [0, 0, 20],
+      [0, 0, 1],
     ]);
     const expectedHashes = Array.from({ length: 32 }, (_, index) => `lock-${index}`)
       .sort()
@@ -383,7 +384,7 @@ describe('proof-builder dispute hash', () => {
     ]);
   });
 
-  test('encodes source vs target registry roles on pulls', () => {
+  test('both legs of one route encode as plain Pulls that differ by their own deadline', () => {
     const accountMachine = proofAccount({
       deltas: new Map([[1, { offdelta: 0n }]]),
       locks: new Map(),
@@ -411,8 +412,9 @@ describe('proof-builder dispute hash', () => {
             tokenId: 1,
             amount: -13n,
             claimedRatio: 0,
-            deadline: 120, fullHash: '0x' + '33'.repeat(32),
-            partialRoot: '0x' + '44'.repeat(32),
+            deadline: 3_720,
+            fullHash: '0x' + '11'.repeat(32),
+            partialRoot: '0x' + '22'.repeat(32),
             crossJurisdiction: {
               orderId: 'order-1',
               routeHash: '0x' + 'aa'.repeat(32),
@@ -426,9 +428,11 @@ describe('proof-builder dispute hash', () => {
 
     const proof = buildAccountProofBody(accountMachine, DEPOSITORY);
     const pulls = proof.runtimeProofBody.transformers[0]?.batch?.pulls ?? [];
-    const byHash = new Map(pulls.map(pull => [pull.fullHash.toLowerCase(), pull]));
-    expect(byHash.get(('0x' + '11'.repeat(32)).toLowerCase())?.targetRole).toBe(false);
-    expect(byHash.get(('0x' + '33'.repeat(32)).toLowerCase())?.targetRole).toBe(true);
+    // The deadline picks the registry slot, so no signed byte has to name the leg.
+    expect(pulls.map(({ amount, deadline }) => [BigInt(amount), Number(deadline)]).sort((left, right) => Number(left[1]) - Number(right[1])))
+      .toEqual([[11n, 120], [-13n, 3_720]]);
+    expect(new Set(pulls.map(({ fullHash, partialRoot }) => `${fullHash}${partialRoot}`)).size).toBe(1);
+    expect(pulls.every(pull => !('targetRole' in pull))).toBe(true);
     expect(proof.proofBodyStruct.leftResponseSeconds).toBe(3_600);
     expect(proof.proofBodyStruct.rightResponseSeconds).toBe(86_400);
   });

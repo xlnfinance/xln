@@ -336,13 +336,13 @@ describe('audit dispute and HTLC regressions', () => {
       signedAmount: 10n,
     };
     const emptyProof = { watchSeed: ethers.ZeroHash, offdeltas: [], transformers: [] };
-    expect(findExactSignedProofBodyPull(emptyProof, pull, true, auditTransformerAddress)).toBeUndefined();
+    expect(findExactSignedProofBodyPull(emptyProof, pull, auditTransformerAddress)).toBeUndefined();
     const opaqueOnly = {
       watchSeed: ethers.ZeroHash,
       offdeltas: [],
       transformers: [{ transformerAddress: addr('99'), encodedBatch: '0x' }],
     };
-    expect(() => findExactSignedProofBodyPull(opaqueOnly, pull, true, auditTransformerAddress)).toThrow(
+    expect(() => findExactSignedProofBodyPull(opaqueOnly, pull, auditTransformerAddress)).toThrow(
       'CROSS_J_FINAL_CLAUSE_EVALUATOR_MISSING',
     );
 

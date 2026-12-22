@@ -10,15 +10,8 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 /// chain) with the settling Depository as the immediate caller, so the registry
 /// read is always scoped to the jurisdiction that owns the disputed account.
 interface IHashLadderRevealRegistry {
-  function getHashLadderReveal(
-    bytes32 ownerEntity,
-    bytes32 counterpartyEntity,
-    bytes32 ladderHash,
-    bool targetRole
-  )
-    external
-    view
-    returns (uint16 fillRatio, uint256 revealedAt);
+  /// @return fillRatio Highest ratio proven no later than `deadline`, or 0.
+  function hashLadderReveals(bytes32 ladderHash, uint256 deadline) external view returns (uint16 fillRatio);
 }
 
 /// @notice The Depository's canonical payment-secret reveal registry.
@@ -106,12 +99,10 @@ contract ClauseEvaluator {
     SignedAmount amount;
     uint16 claimedRatio;
     // Absolute Unix-second reveal deadline, authenticated by the Account proof.
+    // It also separates the Source and Target legs of one hash ladder.
     uint256 deadline;
     bytes32 fullHash;
     bytes32 partialRoot;
-    // Signed semantic role. Source is cryptographically single-shot; Target
-    // ports the same immutable public Source witness.
-    bool targetRole;
   }
 
   // Dispute arguments carry only same-jurisdiction evidence. Pulls (cross-j)
@@ -177,8 +168,8 @@ contract ClauseEvaluator {
     bytes calldata rightArguments,
     uint leftArgumentsTimestamp,
     uint rightArgumentsTimestamp,
-    bytes32 leftEntity,
-    bytes32 rightEntity,
+    bytes32 /* leftEntity */,
+    bytes32 /* rightEntity */,
     uint256 disputeStartTimestamp,
     uint256 disputeTimeout,
     uint32 leftResponseSeconds,
@@ -192,8 +183,6 @@ contract ClauseEvaluator {
       rightArguments,
       leftArgumentsTimestamp,
       rightArgumentsTimestamp,
-      leftEntity,
-      rightEntity,
       disputeStartTimestamp,
       disputeTimeout,
       leftResponseSeconds,
@@ -208,8 +197,6 @@ contract ClauseEvaluator {
     bytes calldata rightArguments,
     uint leftArgumentsTimestamp,
     uint rightArgumentsTimestamp,
-    bytes32 leftEntity,
-    bytes32 rightEntity,
     uint256 disputeStartTimestamp,
     uint256 disputeTimeout,
     uint32 leftResponseSeconds,
@@ -255,8 +242,6 @@ contract ClauseEvaluator {
       applyPull(
         deltas,
         decodedBatch.pull[i],
-        leftEntity,
-        rightEntity,
         disputeStartTimestamp,
         disputeTimeout,
         leftResponseSeconds,
@@ -426,8 +411,6 @@ contract ClauseEvaluator {
   function applyPull(
     Int768[] memory deltas,
     Pull memory pull,
-    bytes32 leftEntity,
-    bytes32 rightEntity,
     uint256 disputeStartTimestamp,
     uint256 disputeTimeout,
     uint32 leftResponseSeconds,
@@ -444,32 +427,19 @@ contract ClauseEvaluator {
         disputeTimeout != disputeStartTimestamp + uint256(leftResponseSeconds) + uint256(rightResponseSeconds) ||
         block.timestamp <= finalizeAfter) revert RevealWindowActive(finalizeAfter);
 
-    // Pulls settle exclusively from independent public registry evidence,
-    // never dispute calldata. Signed left/right entities derive the exact
-    // bilateral Account namespace; the signed Pull then supplies beneficiary,
-    // ladder and role. A record published under a false counterparty is inert.
-    bytes32 beneficiary = pull.amount.negative ? rightEntity : leftEntity;
-    bytes32 counterparty = beneficiary == leftEntity ? rightEntity : leftEntity;
+    // Pulls settle exclusively from public registry evidence, never dispute
+    // calldata. The registry accepts nothing after this deadline, so the ratio
+    // is final once the check above passes. The signed Pull alone says who pays.
     bytes32 ladderHash = keccak256(abi.encodePacked(pull.fullHash, pull.partialRoot));
-    (bool registryOk, bytes memory registryData) = msg.sender.staticcall(
-      abi.encodeWithSelector(
-        IHashLadderRevealRegistry.getHashLadderReveal.selector,
-        beneficiary,
-        counterparty,
-        ladderHash,
-        pull.targetRole
-      )
+    (bool registryOk, uint256 fillRatio) = readUint256(
+      msg.sender,
+      abi.encodeWithSelector(IHashLadderRevealRegistry.hashLadderReveals.selector, ladderHash, pull.deadline),
+      gasleft()
     );
-    if (!registryOk || registryData.length != 64) {
-      revert PullRevealRegistryUnavailable(msg.sender);
-    }
-    (uint16 ratio, uint256 revealedAt) = abi.decode(registryData, (uint16, uint256));
-    // Pre-dispute publication is valid; retries cannot move its first-seen time.
-    uint16 fillRatio = revealedAt != 0 && revealedAt <= pull.deadline ? ratio : 0;
+    if (!registryOk || fillRatio > type(uint16).max) revert PullRevealRegistryUnavailable(msg.sender);
+    if (fillRatio <= pull.claimedRatio) return;
 
-    if (fillRatio == 0 || fillRatio <= pull.claimedRatio) return;
-
-    uint newClaim = WideMath.fill(pull.amount.magnitude, fillRatio);
+    uint newClaim = WideMath.fill(pull.amount.magnitude, uint16(fillRatio));
     uint previousClaim = WideMath.fill(pull.amount.magnitude, pull.claimedRatio);
     if (newClaim <= previousClaim) return;
     uint256 applied = newClaim - previousClaim;

@@ -1,8 +1,4 @@
 pub(crate) mod broadcast;
-mod target_reveal;
-pub use target_reveal::{
-    hash_hash_ladder_reveal, hash_source_reveal, hash_target_reveal, target_reveal_calldata,
-};
 mod decode;
 mod encode;
 pub(crate) mod recovery;
@@ -23,7 +19,7 @@ pub(crate) use encode::{
     MAX_BATCH_OPS, MAX_COUNTER_DISPUTES, MAX_DISPUTE_STARTS, MAX_HASH_LADDER_REGISTRATIONS,
     MAX_SECRET_REVEALS, MAX_SETTLEMENTS, encoded_batch_too_large,
 };
-pub use encode::{encode_j_batch, encode_proof_body};
+pub use encode::{encode_j_batch, encode_proof_body, register_hash_ladder_reveal_calldata};
 pub(crate) use reserve::draft_free_reserves;
 pub use reserve::{
     DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation, LockedOwnControl,
@@ -36,7 +32,7 @@ pub(crate) use scrub::{
     prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
-    scrub_settlement_ops_for_counterparty, scrub_source_registrations_for_counterparty,
+    scrub_settlement_ops_for_counterparty, scrub_source_registrations,
 };
 pub(crate) use superseded::{restore_mined_batch, supersede_sent_batch};
 pub use types::*;

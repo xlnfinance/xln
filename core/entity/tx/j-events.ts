@@ -49,8 +49,6 @@ import { createStructuredLogger, shortHash, shortId } from '../../support/logger
 import {
   applyKnownHtlcSecret,
   decodeDisputeStarterInitialSecrets,
-  flushDeferredHashLadderReveals,
-  ladderHashForPull,
   planCrossJurisdictionTargetRecovery,
   queueCrossJurisdictionRevealPorts,
   queueCrossJurisdictionSiblingDisputeFanout,
@@ -61,6 +59,7 @@ import {
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../extensions/cross-j';
+import { routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
 import { transitionTargetLegTerminal } from './handlers/account-cross-j-followups';
 import { mergeJEventClaimOps } from './j-events-account';
 import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
@@ -97,7 +96,6 @@ import {
   findExactSignedProofBodyPull,
   resolveFinalizedCrossJurisdictionRouteLeg,
   resolveFinalizedPullFillRatio,
-  type HashLadderRegistryRecord,
 } from '../../account/pull-registry-settlement';
 import { selectFinalProof, verifyCounterProofIdentity } from './handlers/dispute/finalize-proof';
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
@@ -157,7 +155,7 @@ const retireSentBatchInvalidatedByDisputeFinality = (
   const remainingBatch = cloneJBatch(sentBatch.batch);
   const removed = scrubDisputeFinalizationsForCounterparty(remainingBatch, counterpartyId)
     + scrubCounterDisputesForCounterparty(remainingBatch, counterpartyId)
-    + scrubSourceHashLadderRegistrationsForCounterparty(remainingBatch, counterpartyId)
+    + scrubSourceHashLadderRegistrationsForCounterparty(state, remainingBatch, counterpartyId)
     + scrubSettlementOpsForCounterparty(remainingBatch, state.entityId, counterpartyId, {
       maxNonce: postEpochNonce,
     }).removed;
@@ -886,10 +884,9 @@ const initializeStartedDispute = async (
   if (outranked || ownPendingSelected) {
     queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked, preFreezeSwapFills);
   }
-  const flushedReveals = flushDeferredHashLadderReveals(newState);
   // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast
   // itself, after all of it is queued.
-  if (removedSigned > 0 || flushedReveals > 0 || counterProofQueued) {
+  if (removedSigned > 0 || counterProofQueued) {
     queueLocalJBatchBroadcast(newState, context.outputs);
   }
   dirtyAccounts.add(counterpartyId.toLowerCase());
@@ -1356,7 +1353,7 @@ const retireFinalizedDisputeState = (
   const scrubFinal = (batch: NonNullable<EntityState['jBatchState']>['batch']): number =>
     scrubDisputeFinalizationsForCounterparty(batch, candidateCounterpartyId)
     + scrubCounterDisputesForCounterparty(batch, candidateCounterpartyId)
-    + scrubSourceHashLadderRegistrationsForCounterparty(batch, candidateCounterpartyId)
+    + scrubSourceHashLadderRegistrationsForCounterparty(newState, batch, candidateCounterpartyId)
     + scrubSettlementOpsForCounterparty(batch, newState.entityId, candidateCounterpartyId, { maxNonce: postEpochNonce }).removed;
   const removedDraft = jBatchState
     ? scrubFinal(jBatchState.batch) + editRecoveryBatches(jBatchState, scrubFinal)
@@ -1527,22 +1524,11 @@ const applyResolvedDisputeFinality = async (
   terminalizeCrossJurisdictionRoutesOnFinality(newState, crossJSettlements);
 };
 
-type HashLadderRevealRegisteredEventData = {
-  entity: string;
-  counterpartyEntity: string;
-  ladderHash: string;
-  fillRatio: number;
-  fullSecret: string;
-  reveals: [string, string, string, string];
-  targetRole: boolean;
-  revealedAt: number;
-};
-
 /**
  * Resolve economics before Account finality retires the active clock/body.
- * The exact signed Pull contributes claimedRatio; only a timestamped record
- * at or before this Pull's absolute deadline may raise it. Queue latches and
- * raw event ratios are deliberately not settlement authority.
+ * The exact signed Pull contributes claimedRatio; only its registry slot may
+ * raise it. The registry closes a slot at the Pull's deadline and the contract
+ * finalizes after it, so every event of the slot precedes this one.
  */
 type CrossJurisdictionFinalitySettlement = Readonly<{
   route: CrossJurisdictionSwapRoute;
@@ -1585,13 +1571,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
       }
       throw haltRuntimeFailure("CROSS_J_FINALITY_PULL_MISSING", `CROSS_J_FINALITY_PULL_MISSING:${route.orderId}:${role}`);
     }
-    const record = role === 'source' ? route.sourceRegistryRecord : route.targetRegistryRecord;
-    const signedPull = findExactSignedProofBodyPull(
-      finalProofbody,
-      expectedPull,
-      role === 'target',
-      canonicalClauseEvaluatorAddress,
-    );
+    const signedPull = findExactSignedProofBodyPull(finalProofbody, expectedPull, canonicalClauseEvaluatorAddress);
     settlements.push({
       route,
       // A valid older bilateral proof may predate a route that exists only in
@@ -1604,8 +1584,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
             proofbody: finalProofbody,
             canonicalClauseEvaluatorAddress,
             expectedPull,
-            targetRole: role === 'target',
-            ...(record ? { record } : {}),
+            registryFillRatio: (role === 'source' ? route.sourceRegistryFillRatio : route.targetRegistryFillRatio) ?? 0,
           })
         : 0,
     });
@@ -1636,8 +1615,8 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
     // same processBatch transaction. Registry evidence remains independently
     // publishable, but this route has no future financial consumer after
     // finality, so retaining deferred work would be useless state and gas.
-    delete writable.pendingSourceRegistryReveal;
-    delete writable.pendingTargetRegistryReveal;
+    delete writable.sourceReveal;
+    delete writable.targetReveal;
     if (writable.status === 'intent' && !writable.sourcePull && !writable.targetPull) {
       transitionCrossJurisdictionRouteStatus(
         writable,
@@ -1658,119 +1637,60 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
   }
 };
 
-const updateRegistryRecord = (
-  existing: HashLadderRegistryRecord | undefined,
-  data: HashLadderRevealRegisteredEventData,
-  orderId: string,
-): HashLadderRegistryRecord => {
-  const next = { fillRatio: Math.floor(Number(data.fillRatio)), revealedAt: Number(data.revealedAt) };
-  if (!Number.isSafeInteger(next.revealedAt) || next.revealedAt <= 0) {
-    throw haltRuntimeFailure("CROSS_J_REGISTRY_REVEALED_AT_INVALID", `CROSS_J_REGISTRY_REVEALED_AT_INVALID:${orderId}:${String(data.revealedAt)}`);
-  }
-  if (!existing) return next;
-  if (existing.fillRatio !== next.fillRatio || existing.revealedAt !== next.revealedAt) {
-    throw haltRuntimeFailure("CROSS_J_REGISTRY_RECORD_CONFLICT", `CROSS_J_REGISTRY_RECORD_CONFLICT:${orderId}:${existing.fillRatio}:${next.fillRatio}`);
-  }
-  return existing;
+const recordTargetRecoveryResult = (
+  context: FinalizedJEventContext,
+  route: CrossJurisdictionSwapRoute,
+  fillRatio: number,
+): void => {
+  const { newState, dirtyAccounts } = context;
+  const pullId = route.targetPull?.pullId;
+  const accountId = normalizeEntityRef(route.target.entityId);
+  const visible = newState.accounts.get(accountId)?.activeDispute?.crossJurisdictionRecovery;
+  if (!pullId || !visible?.requiredPullIds.includes(pullId)) return;
+  const account = getEntityAccountForWrite(newState.accounts, accountId);
+  const recovery = account?.activeDispute?.crossJurisdictionRecovery;
+  if (!account || !recovery) throw new Error(`HASH_LADDER_RECOVERY_WRITE_ACCOUNT_MISSING:${accountId}`);
+  replaceDisputeRecovery(context.env, accountId, account, {
+    ...recovery,
+    resultsByPullId: { ...recovery.resultsByPullId, [pullId]: String(fillRatio) },
+  });
+  dirtyAccounts.add(accountId);
 };
 
 /**
- * The hash-ladder reveal registry event — the only cross-j settlement trigger.
- * Roles, self-selected per entity:
- *  1. source-user lane: emit the port instruction to the target user.
- *  2. registering entity: confirm a pending port result on its own dispute.
- *  3. every route mirror: store the raw timestamped registry record; latch the
- *     queue-only role-specific fill-ratio latch when this entity was writer.
- *
- * Invariant: the role-specific fill-ratio field means "my Depository slot is
- * already written" (exact-once queue guard). Source and target pulls share the
- * same ladderHash — latching from a *foreign* entity's reveal (e.g. hub) would
- * make the target-user salvage return already-queued and skip the port write,
- * settling the target leg at 0 on the honest path. claimedRatio remains only
- * the signed close-proof value; observed records never overwrite it.
+ * A reveal reached this chain's registry. Anyone may write one, so this event only ever raises what a route already
+ * knows. A repeated or smaller ratio changes nothing, and no writer can stop this Runtime.
+ *  1. Every party of the leg keeps the slot's highest ratio: ClauseEvaluator pays exactly that.
+ *  2. The source user hands a raised Source reveal to the target user, who publishes it for the Target leg.
+ *  3. A Target dispute that waits for this evidence receives it.
  */
-const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext): void => {
-  const { newState, outputs, blockNumber, dirtyAccounts } = context;
-  const data = context.event.data as HashLadderRevealRegisteredEventData;
-  queueCrossJurisdictionRevealPorts(newState, outputs, data, Number(blockNumber || 0));
-
-  const self = String(newState.entityId || '').toLowerCase();
-  const ladderHash = String(data.ladderHash || '').toLowerCase();
-  const writerIsSelf = String(data.entity || '').toLowerCase() === self;
-  if (writerIsSelf) {
-    const accountId = String(data.counterpartyEntity || '').toLowerCase();
-    const visibleRecovery = newState.accounts.get(accountId)?.activeDispute?.crossJurisdictionRecovery;
-    if (visibleRecovery) {
-      for (const pullId of visibleRecovery.requiredPullIds) {
-        if (Object.hasOwn(visibleRecovery.resultsByPullId, pullId)) continue;
-        const route = [...(newState.crossJurisdictionSwaps?.values?.() ?? [])]
-          .find(candidate =>
-            candidate.targetPull?.pullId === pullId || candidate.sourcePull?.pullId === pullId,
-          );
-        if (!route) continue;
-        const pull = route.targetPull?.pullId === pullId ? route.targetPull : route.sourcePull;
-        if (!pull || ladderHashForPull(pull) !== ladderHash) continue;
-        const expectedTargetRole = route.targetPull?.pullId === pullId;
-        if (data.targetRole !== expectedTargetRole) continue;
-        const account = getEntityAccountForWrite(newState.accounts, accountId);
-        const recovery = account?.activeDispute?.crossJurisdictionRecovery;
-        if (!account || !recovery) throw new Error(`HASH_LADDER_RECOVERY_WRITE_ACCOUNT_MISSING:${accountId}`);
-        replaceDisputeRecovery(context.env, accountId, account, {
-          ...recovery,
-          resultsByPullId: { ...recovery.resultsByPullId, [pullId]: String(data.fillRatio) },
-        });
-        dirtyAccounts.add(accountId);
-      }
-    }
-  }
-
+const applyHashLadderRevealRegisteredJEvent = (
+  context: FinalizedJEventContext,
+  data: Extract<JurisdictionEvent, { type: 'HashLadderRevealRegistered' }>['data'],
+): void => {
+  const { newState, outputs, blockNumber } = context;
   const routes = newState.crossJurisdictionSwaps;
+  const stackId = getJurisdictionStackId(newState.config.jurisdiction);
+  const raisedAtSource: CrossJurisdictionSwapRoute[] = [];
   for (const found of routes?.values?.() ?? []) {
     // A bilateral close may settle before this finalized event arrives. Keep
-    // its authenticated slot evidence so Runtime can retire the signed reveal;
-    // queueCrossJurisdictionRevealPorts still excludes terminal financial work.
-    const rolePull = data.targetRole ? found.targetPull : found.sourcePull;
-    const roleLeg = data.targetRole ? found.target : found.source;
-    const matches = Boolean(
-      rolePull
-      && ladderHashForPull(rolePull) === ladderHash
-      && String(roleLeg.counterpartyEntityId).toLowerCase() === String(data.entity).toLowerCase()
-      && String(roleLeg.entityId).toLowerCase() === String(data.counterpartyEntity).toLowerCase()
-    );
-    if (!matches) continue;
-    const observed = Math.floor(Number(data.fillRatio));
-    let dirty = false;
-    const route = routes ? getEntityCollectionValueForWrite(routes, found.orderId) : undefined;
-    if (!routes || !route) {
+    // its authenticated slot evidence so Runtime can retire the pending
+    // publication; the ports below still exclude terminal financial work.
+    const leg = routeLegOfRegistrySlot(found, stackId, data);
+    const field = leg === 'source' ? 'sourceRegistryFillRatio' : 'targetRegistryFillRatio';
+    if (!routes || !leg || (found[field] ?? 0) >= data.fillRatio) continue;
+    const route = getEntityCollectionValueForWrite(routes, found.orderId);
+    if (!route) {
       throw haltRuntimeFailure(
         'CROSS_J_REGISTRY_ROUTE_FORK_MISSING',
         `CROSS_J_REGISTRY_ROUTE_FORK_MISSING:${found.orderId}`,
       );
     }
-    // Own-slot latch only — foreign reveals must not block our port/claim queue.
-    if (writerIsSelf) {
-      if (data.targetRole) {
-        route.targetRegistryFillRatio = observed;
-        dirty = true;
-      } else if (route.sourceRegistryFillRatio === undefined) {
-        route.sourceRegistryFillRatio = observed;
-        dirty = true;
-      } else if (route.sourceRegistryFillRatio !== observed) {
-        throw haltRuntimeFailure("CROSS_J_SOURCE_REGISTRY_CONFLICT", `CROSS_J_SOURCE_REGISTRY_CONFLICT:${route.orderId}:` +
-          `${route.sourceRegistryFillRatio}:${observed}`);
-      }
-    }
-    if (data.targetRole) {
-      const next = updateRegistryRecord(route.targetRegistryRecord, data, route.orderId);
-      if (next !== route.targetRegistryRecord) route.targetRegistryRecord = next;
-      dirty = true;
-    } else {
-      const next = updateRegistryRecord(route.sourceRegistryRecord, data, route.orderId);
-      if (next !== route.sourceRegistryRecord) route.sourceRegistryRecord = next;
-      dirty = true;
-    }
-    if (dirty) routes.set(route.orderId, route);
+    route[field] = data.fillRatio;
+    if (leg === 'source') raisedAtSource.push(route);
+    else recordTargetRecoveryResult(context, route, data.fillRatio);
   }
+  queueCrossJurisdictionRevealPorts(newState, outputs, raisedAtSource, data, Number(blockNumber || 0));
 };
 
 /**
@@ -1793,15 +1713,9 @@ const queueSourceHubClaimRegistration = (
     signedProofbody,
     canonicalClauseEvaluatorAddress,
   )) {
-    const { fillRatio: ratio, result: queued } = claim;
-    if (queued !== 'queued' && queued !== 'deferred-batch-pending') continue;
+    if (claim.result !== 'queued') continue;
     queueLocalJBatchBroadcast(newState, outputs);
-    addMessage(
-      newState,
-      queued === 'queued'
-        ? `🌉 Cross-j claim ${claim.routeId}: registering source reveal ratio ${ratio}`
-        : `⏳ Cross-j claim ${claim.routeId}: reveal deferred until disputeFinalizations leave the jBatch`,
-    );
+    addMessage(newState, `🌉 Cross-j claim ${claim.routeId}: registering source reveal ratio ${claim.fillRatio}`);
   }
 };
 
@@ -1846,7 +1760,7 @@ const dispatchFinalizedJEvent = async (
       await applyDisputeFinalizedJEvent(context, disputeFinalizationEvidence);
       return;
     case 'HashLadderRevealRegistered':
-      applyHashLadderRevealRegisteredJEvent(context);
+      applyHashLadderRevealRegisteredJEvent(context, event.data);
       return;
     case 'HankoBatchProcessed':
       await applyHankoBatchProcessedEvent({ newState, event, blockNumber, outputs });

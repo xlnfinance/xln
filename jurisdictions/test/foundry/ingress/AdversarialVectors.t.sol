@@ -6,11 +6,9 @@ import {XlnHanko} from "../helpers/XlnHanko.sol";
 import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 import "../../../solidity/EntityTypes.sol";
 import "../../../solidity/HankoVerifier.sol";
-import "../../../solidity/HashLadder.sol";
-import "../../../solidity/HashLadderRegistry.sol";
 import "../../../solidity/Types.sol";
 
-/// @notice Explicit adversarial boundary vectors for Hanko, HashLadder, Debt FIFO, and Dispute deadlines.
+/// @notice Explicit adversarial boundary vectors for Hanko, Debt FIFO, and Dispute deadlines.
 contract AdversarialVectorsTest is XlnFixture {
   uint256 internal constant SECP256K1_N =
     0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
@@ -158,118 +156,6 @@ contract AdversarialVectorsTest is XlnFixture {
     (bytes32 verifiedMulti, bool okMulti) = ep.verifyCurrentHankoSignature(multiHanko, multiHash);
     assertTrue(okMulti, "valid 2-of-2 board hanko failed");
     assertEq(verifiedMulti, entityId);
-  }
-
-  function test_hashLadderRejectsConflictingRetryBothRoles() public {
-    bytes32 fullSecret = keccak256("hl-adv-secret");
-    bytes32 fullHash = HashLadder.hashFullSecret(fullSecret);
-    uint16 partialRatio = 1000;
-    bytes32[4] memory reveals;
-    for (uint8 i = 0; i < 4; i++) {
-      bytes32 base = keccak256(abi.encode("hl-adv-nib", i));
-      reveals[i] = HashLadder.revealForNibble(base, HashLadder.nibbleAt(partialRatio, i));
-    }
-    bytes32 partialRoot = HashLadder.partialRootFromReveals(partialRatio, reveals);
-
-    ProofBody memory pb;
-    pb.watchSeed = keccak256("hl-adv-watch");
-    pb.leftResponseSeconds = LEFT_RESPONSE_SECONDS;
-    pb.rightResponseSeconds = RIGHT_RESPONSE_SECONDS;
-    pb.tokenIds = new uint256[](1);
-    pb.tokenIds[0] = TOKEN_ERC20;
-    pb.offdeltas = new Int512[](1);
-    pb.offdeltas[0] = WideMath.fromInt(0);
-    bytes32 pbHash = keccak256(abi.encode(pb));
-    bytes memory key = XlnHanko.accountKey(entity[0], entity[1]);
-    Batch memory start = XlnHanko.emptyBatch();
-    start.disputeStarts = new InitialDisputeProof[](1);
-    start.disputeStarts[0] = InitialDisputeProof({
-      counterentity: entity[1],
-      nonce: 1,
-      proposerIsLeft: entity[1] < entity[0],
-      proofbodyHash: pbHash,
-      initialProofbody: pb,
-      watchSeed: pb.watchSeed,
-      sig: _hanko(1, XlnHanko.disputeProofHash(address(dep), key, 1, entity[1] < entity[0], pbHash, pb.watchSeed)),
-      starterInitialArguments: "",
-      starterCounterArguments: "",
-      starterCounterProofCommitment: bytes32(0)
-    });
-    assertTrue(_submit(0, start));
-
-    HashLadderWitness memory wPartial = HashLadderWitness({
-      fillRatio: partialRatio,
-      fullSecret: bytes32(0),
-      reveals: reveals
-    });
-    HashLadderWitness memory wFull = HashLadderWitness({
-      fillRatio: type(uint16).max,
-      fullSecret: fullSecret,
-      reveals: [bytes32(0), bytes32(0), bytes32(0), bytes32(0)]
-    });
-    HashLadderRegistration memory regSrc = HashLadderRegistration({
-      counterpartyEntity: entity[1],
-      targetRole: false,
-      fullHash: fullHash,
-      partialRoot: partialRoot,
-      witness: wPartial
-    });
-    Batch memory bSrc = XlnHanko.emptyBatch();
-    bSrc.hashLadderRegistrations = new HashLadderRegistration[](1);
-    bSrc.hashLadderRegistrations[0] = regSrc;
-    assertTrue(_submit(0, bSrc));
-
-    // Conflicting valid-witness Source ratio on same ladder must revert (E12)
-    regSrc.witness = wFull;
-    Batch memory bSrcBad = XlnHanko.emptyBatch();
-    bSrcBad.hashLadderRegistrations = new HashLadderRegistration[](1);
-    bSrcBad.hashLadderRegistrations[0] = regSrc;
-    bytes memory badSrcEncoded = abi.encode(bSrcBad);
-    uint256 badSrcNonce = dep.entityNonces(entity[0]) + 1;
-    bytes memory badSrcHanko = _hanko(
-      0,
-      XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], badSrcEncoded, badSrcNonce)
-    );
-    vm.expectRevert(HashLadderRegistry.E12.selector);
-    dep.processBatch(entity[0], badSrcEncoded, badSrcHanko, badSrcNonce);
-
-    // Independent ladder accepts clean full Source reveal (proves Source path is live, not universally reverting)
-    bytes32 cleanFullSecret = keccak256("hl-adv-clean-full");
-    Batch memory bSrcClean = XlnHanko.emptyBatch();
-    bSrcClean.hashLadderRegistrations = new HashLadderRegistration[](1);
-    bSrcClean.hashLadderRegistrations[0] = HashLadderRegistration({
-      counterpartyEntity: entity[1],
-      targetRole: false,
-      fullHash: HashLadder.hashFullSecret(cleanFullSecret),
-      partialRoot: keccak256("hl-adv-clean-partial"),
-      witness: HashLadderWitness({
-        fillRatio: type(uint16).max,
-        fullSecret: cleanFullSecret,
-        reveals: [bytes32(0), bytes32(0), bytes32(0), bytes32(0)]
-      })
-    });
-    assertTrue(_submit(0, bSrcClean));
-
-    // Target role: accept partial, then conflicting valid-witness full must revert (E12)
-    HashLadderRegistration memory regTgt = HashLadderRegistration({
-      counterpartyEntity: entity[0],
-      targetRole: true,
-      fullHash: fullHash,
-      partialRoot: partialRoot,
-      witness: wPartial
-    });
-    bytes32 tgtDigest = keccak256(abi.encode(
-      keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(dep), entity[1], regTgt
-    ));
-    dep.registerTargetHashLadderReveal(entity[1], regTgt, _hanko(1, tgtDigest));
-
-    regTgt.witness = wFull;
-    bytes32 tgtBadDigest = keccak256(abi.encode(
-      keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(dep), entity[1], regTgt
-    ));
-    bytes memory badTargetSig = _hanko(1, tgtBadDigest);
-    vm.expectRevert(HashLadderRegistry.E12.selector);
-    dep.registerTargetHashLadderReveal(entity[1], regTgt, badTargetSig);
   }
 
   function _openShortfallDebt(uint256 debtorIdx, uint256 creditorIdx, uint256 debtAmount) internal {

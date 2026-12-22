@@ -11,6 +11,8 @@ import { addMessage } from '../frame-events';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import { hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
+import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
+import { ladderHashForPull, routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
 
 const normalizeCounterpartyId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
@@ -118,22 +120,22 @@ export function scrubOpsSupersededByObservedCounter(
 /**
  * The contract accepts a Source write with or without a dispute, but once this
  * bilateral dispute is final the write changes no payout and only costs gas.
- * Target evidence stays: it is a public observation independent of this clock.
  */
 export function scrubSourceHashLadderRegistrationsForCounterparty(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
+  state: EntityState,
+  batch: JBatch,
+  counterpartyEntityId: string,
 ): number {
-  if (!batch) return 0;
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  if (!counterpartyId) return 0;
+  const self = state.entityId.toLowerCase();
+  const counterparty = counterpartyEntityId.toLowerCase();
+  const stackId = getJurisdictionStackId(state.config.jurisdiction);
+  const routes = [...(state.crossJurisdictionSwaps?.values() ?? [])].filter(route =>
+    route.source.counterpartyEntityId.toLowerCase() === self && route.source.entityId.toLowerCase() === counterparty);
   const before = batch.hashLadderRegistrations.length;
-  batch.hashLadderRegistrations = batch.hashLadderRegistrations.filter(
-    registration => !(
-      registration.targetRole === false
-      && normalizeCounterpartyId(registration.counterpartyEntity) === counterpartyId
-    ),
-  );
+  batch.hashLadderRegistrations = batch.hashLadderRegistrations.filter(registration => {
+    const slot = { ladderHash: ladderHashForPull(registration), deadline: registration.deadline };
+    return !routes.some(route => routeLegOfRegistrySlot(route, stackId, slot) === 'source');
+  });
   return before - batch.hashLadderRegistrations.length;
 }
 

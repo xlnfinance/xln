@@ -1,6 +1,9 @@
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { getKnownTokenIds } from '../../../../account/utils';
-import { withCanonicalCrossJurisdictionRouteHash } from '../../../../extensions/cross-j';
+import {
+  cloneCrossJurisdictionRoute,
+  withCanonicalCrossJurisdictionRouteHash,
+} from '../../../../extensions/cross-j';
 import {
   FailureDispositionError,
   rejectFailure,
@@ -24,6 +27,19 @@ export const assertCrossJurisdictionRouteTokensKnown = (route: CrossJurisdiction
 };
 
 /**
+ * What a registry shows and what this Entity disclosed are its own facts. A copy that claims a paid slot would make
+ * this Entity skip its own reveal, so a sibling's route never carries them in.
+ */
+export const withoutRegistryEvidence = (route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
+  const terms = cloneCrossJurisdictionRoute(route);
+  delete terms.sourceRegistryFillRatio;
+  delete terms.targetRegistryFillRatio;
+  delete terms.sourceReveal;
+  delete terms.targetReveal;
+  return terms;
+};
+
+/**
  * Canonicalize a route a sibling Entity sent. A hash or risk-policy mismatch
  * there is the sender's input (typed reject of its runtimeOutput); the same
  * check on a route this Entity stored stays a halt at its own call sites.
@@ -33,7 +49,7 @@ export const canonicalPeerCrossJurisdictionRoute = (
   code: string,
 ): CrossJurisdictionSwapRoute => {
   try {
-    return withCanonicalCrossJurisdictionRouteHash(route);
+    return withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(route));
   } catch (error) {
     if (error instanceof FailureDispositionError) {
       throw rejectFailure(code, `${code}:${route.orderId}:${error.code}`);

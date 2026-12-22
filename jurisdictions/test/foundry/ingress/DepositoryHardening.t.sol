@@ -4,17 +4,18 @@ pragma solidity ^0.8.24;
 import {Vm} from "forge-std/Vm.sol";
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
+import {Depository} from "../../../solidity/Depository.sol";
 import "../../../solidity/HashLadder.sol";
 import "../../../solidity/HashLadderRegistry.sol";
 import "../../../solidity/Types.sol";
 
-/// @notice Hardening tests for standalone Source hash-ladder reveal, permissionless
-///         secret reveal, and zero-reserve debt-sweep skip in `_settleShortfall`.
+/// @notice Hardening tests for the permissionless hash-ladder and secret reveals,
+///         and zero-reserve debt-sweep skip in `_settleShortfall`.
 contract DepositoryHardeningTest is XlnFixture {
   event SecretRevealed(bytes32 indexed hashlock, bytes32 indexed revealer, bytes32 secret);
-
-  bytes32 private constant SOURCE_HASH_LADDER_REVEAL_DOMAIN =
-    keccak256("XLN_SOURCE_HASH_LADDER_REVEAL");
+  event HashLadderRevealRegistered(
+    bytes32 indexed ladderHash, uint256 indexed deadline, uint16 fillRatio, bytes32 fullSecret, bytes32[4] reveals
+  );
 
   uint256 private constant FIRST_TS = 1_700_000_000;
 
@@ -23,112 +24,54 @@ contract DepositoryHardeningTest is XlnFixture {
     _deployXln();
   }
 
-  function _sourceRevealDigest(
-    bytes32 sourceHub,
-    HashLadderRegistration memory reg
-  ) private view returns (bytes32) {
-    return keccak256(abi.encode(
-      SOURCE_HASH_LADDER_REVEAL_DOMAIN, block.chainid, address(dep), sourceHub, reg
-    ));
-  }
-
-  function _buildFullSourceReg(
-    bytes32 counterparty,
-    bytes32 fullSecret,
-    bytes32 partialRoot,
-    bool targetRole
-  ) private pure returns (HashLadderRegistration memory) {
-    return HashLadderRegistration({
-      counterpartyEntity: counterparty,
-      targetRole: targetRole,
-      fullHash: HashLadder.hashFullSecret(fullSecret),
-      partialRoot: partialRoot,
-      witness: HashLadderWitness({
-        fillRatio: type(uint16).max,
-        fullSecret: fullSecret,
-        reveals: [bytes32(0), bytes32(0), bytes32(0), bytes32(0)]
-      })
-    });
-  }
-
-  function _buildPartialSourceReg(
-    bytes32 counterparty,
-    bytes32 fullHash,
-    bytes32 partialRoot,
-    uint16 fillRatio,
-    bytes32[4] memory reveals
-  ) private pure returns (HashLadderRegistration memory) {
-    return HashLadderRegistration({
-      counterpartyEntity: counterparty,
-      targetRole: false,
-      fullHash: fullHash,
-      partialRoot: partialRoot,
-      witness: HashLadderWitness({
-        fillRatio: fillRatio,
-        fullSecret: bytes32(0),
-        reveals: reveals
-      })
-    });
-  }
-
-  function test_registerSourceHashLadderReveal_validAndReplaySafe() public {
-    bytes32 fullSecret = keccak256("src-full-secret");
-    bytes32 partialRoot = keccak256("src-partial-root");
-    HashLadderRegistration memory reg = _buildFullSourceReg(entity[1], fullSecret, partialRoot, false);
+  function test_registerHashLadderReveal_permissionlessAndIdempotent() public {
+    bytes32 fullSecret = keccak256("ladder-full-secret");
+    uint256 deadline = FIRST_TS + 50;
+    HashLadderRegistration memory reg;
+    reg.fullHash = HashLadder.hashFullSecret(fullSecret);
+    reg.partialRoot = keccak256("ladder-partial-root");
+    reg.deadline = deadline;
+    reg.witness.fillRatio = type(uint16).max;
+    reg.witness.fullSecret = fullSecret;
     bytes32 ladderHash = keccak256(abi.encodePacked(reg.fullHash, reg.partialRoot));
-    bytes memory hanko = _hanko(0, _sourceRevealDigest(entity[0], reg));
 
-    dep.registerSourceHashLadderReveal(entity[0], reg, hanko);
-    (uint16 ratio, uint256 revealedAt) = dep.getHashLadderReveal(entity[0], entity[1], ladderHash, false);
-    assertEq(ratio, type(uint16).max);
-    assertEq(revealedAt, FIRST_TS);
+    vm.expectEmit(true, true, false, true, address(dep));
+    emit HashLadderRevealRegistered(ladderHash, deadline, type(uint16).max, fullSecret, reg.witness.reveals);
+    vm.prank(signer[2]);
+    dep.registerHashLadderReveal(reg);
+    assertEq(dep.hashLadderReveals(ladderHash, deadline), type(uint16).max);
 
-    // Exact replay after time advances preserves the original first-seen timestamp.
-    vm.warp(FIRST_TS + 30);
-    dep.registerSourceHashLadderReveal(entity[0], reg, hanko);
-    (ratio, revealedAt) = dep.getHashLadderReveal(entity[0], entity[1], ladderHash, false);
-    assertEq(ratio, type(uint16).max);
-    assertEq(revealedAt, FIRST_TS);
+    // A second carrier that lost the race succeeds without a duplicate log.
+    vm.warp(deadline);
+    vm.recordLogs();
+    vm.prank(signer[3]);
+    dep.registerHashLadderReveal(reg);
+    assertEq(vm.getRecordedLogs().length, 0, "duplicate reveal must not re-emit");
+
+    // Late evidence fails loudly, even when the slot already holds the ratio.
+    vm.warp(deadline + 1);
+    vm.expectRevert(Depository.E12.selector);
+    dep.registerHashLadderReveal(reg);
+    assertEq(dep.hashLadderReveals(ladderHash, deadline), type(uint16).max);
   }
 
-  function test_registerSourceHashLadderReveal_rejectsWrongRoleWrongSignerAndConflict() public {
-    bytes32 fullSecret = keccak256("src-reject-secret");
-    bytes32 fullHash = HashLadder.hashFullSecret(fullSecret);
-    uint16 partialRatio = 1000;
-    bytes32[4] memory reveals;
-    for (uint8 i = 0; i < 4; i++) {
-      bytes32 base = keccak256(abi.encode("src-reject-nib", i));
-      reveals[i] = HashLadder.revealForNibble(base, HashLadder.nibbleAt(partialRatio, i));
-    }
-    bytes32 partialRoot = HashLadder.partialRootFromReveals(partialRatio, reveals);
+  function test_registerHashLadderReveal_rejectsForgedAndEmptyWitness() public {
+    HashLadderRegistration memory reg;
+    reg.fullHash = HashLadder.hashFullSecret(keccak256("real-secret"));
+    reg.partialRoot = keccak256("real-root");
+    reg.deadline = FIRST_TS + 50;
 
-    // 1. targetRole == true must revert E1().
-    HashLadderRegistration memory wrongRole = _buildFullSourceReg(entity[1], fullSecret, partialRoot, true);
-    bytes memory wrongRoleHanko = _hanko(0, _sourceRevealDigest(entity[0], wrongRole));
-    vm.expectRevert(E1.selector);
-    dep.registerSourceHashLadderReveal(entity[0], wrongRole, wrongRoleHanko);
+    vm.expectRevert(HashLadderRegistry.E1.selector);
+    dep.registerHashLadderReveal(reg);
 
-    // 2. Wrong signer (entity[1] signing for sourceHub = entity[0]) must revert E4().
-    HashLadderRegistration memory validReg = _buildFullSourceReg(entity[1], fullSecret, partialRoot, false);
-    bytes memory wrongSignerHanko = _hanko(1, _sourceRevealDigest(entity[0], validReg));
-    vm.expectRevert(E4.selector);
-    dep.registerSourceHashLadderReveal(entity[0], validReg, wrongSignerHanko);
+    reg.witness.fillRatio = type(uint16).max;
+    reg.witness.fullSecret = keccak256("forged-secret");
+    vm.expectRevert(HashLadderRegistry.E9.selector);
+    dep.registerHashLadderReveal(reg);
 
-    // 3. Zero sourceHub must revert E4().
-    bytes memory zeroEntityHanko = _hanko(0, _sourceRevealDigest(bytes32(0), validReg));
-    vm.expectRevert(E4.selector);
-    dep.registerSourceHashLadderReveal(bytes32(0), validReg, zeroEntityHanko);
-
-    // 4. Register valid full reveal, then conflicting valid partial reveal on same ladder -> E12().
-    bytes memory validHanko = _hanko(0, _sourceRevealDigest(entity[0], validReg));
-    dep.registerSourceHashLadderReveal(entity[0], validReg, validHanko);
-
-    HashLadderRegistration memory conflictPart = _buildPartialSourceReg(
-      entity[1], fullHash, partialRoot, partialRatio, reveals
-    );
-    bytes memory conflictHanko = _hanko(0, _sourceRevealDigest(entity[0], conflictPart));
-    vm.expectRevert(HashLadderRegistry.E12.selector);
-    dep.registerSourceHashLadderReveal(entity[0], conflictPart, conflictHanko);
+    reg.witness.fillRatio = 1000;
+    vm.expectRevert(HashLadderRegistry.E9.selector);
+    dep.registerHashLadderReveal(reg);
   }
 
   function test_revealSecret_permissionlessAndIdempotent() public {

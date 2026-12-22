@@ -119,15 +119,16 @@ export interface JReplica {
 /** J-Machine transaction (settlement layer) */
 export type JTx =
   | {
+      /** Publish a cross-j witness in this chain's registry. Anyone may, so it needs no Hanko. */
       type: 'hashLadderReveal';
       entityId: string;
       data: {
         registration: JBatch['hashLadderRegistrations'][number];
-        revealHash: string;
-        hankoSignature?: string;
+        /** Pays the gas. */
         signerId: string;
         runtimeSubmitAttempt?: { attemptId: string; attemptNumber: number; attemptedAt: number; eligibleAt: number };
       };
+      /** Not sent before this moment. */
       timestamp: number;
     }
   | {

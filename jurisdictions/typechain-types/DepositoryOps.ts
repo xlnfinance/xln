@@ -417,24 +417,21 @@ export type HashLadderWitnessStructOutput = [
 };
 
 export type HashLadderRegistrationStruct = {
-  counterpartyEntity: BytesLike;
-  targetRole: boolean;
   fullHash: BytesLike;
   partialRoot: BytesLike;
+  deadline: BigNumberish;
   witness: HashLadderWitnessStruct;
 };
 
 export type HashLadderRegistrationStructOutput = [
-  counterpartyEntity: string,
-  targetRole: boolean,
   fullHash: string,
   partialRoot: string,
+  deadline: bigint,
   witness: HashLadderWitnessStructOutput
 ] & {
-  counterpartyEntity: string;
-  targetRole: boolean;
   fullHash: string;
   partialRoot: string;
+  deadline: bigint;
   witness: HashLadderWitnessStructOutput;
 };
 
@@ -485,7 +482,6 @@ export interface DepositoryOpsInterface extends Interface {
       | "computeBatchHankoHash"
       | "govReserveBalanceAt"
       | "isValidExternalToken"
-      | "verifyHashLadderReveal"
       | "verifyWatchtowerStartDispute"
   ): FunctionFragment;
 
@@ -511,16 +507,6 @@ export interface DepositoryOpsInterface extends Interface {
   encodeFunctionData(
     functionFragment: "isValidExternalToken",
     values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "verifyHashLadderReveal",
-    values: [
-      BytesLike,
-      HashLadderRegistrationStruct,
-      BytesLike,
-      AddressLike,
-      boolean
-    ]
   ): string;
   encodeFunctionData(
     functionFragment: "verifyWatchtowerStartDispute",
@@ -551,10 +537,6 @@ export interface DepositoryOpsInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "isValidExternalToken",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "verifyHashLadderReveal",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -723,18 +705,6 @@ export interface DepositoryOps extends BaseContract {
     "view"
   >;
 
-  verifyHashLadderReveal: TypedContractMethod<
-    [
-      entityId: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike,
-      entityRegistry: AddressLike,
-      expectTargetRole: boolean
-    ],
-    [void],
-    "view"
-  >;
-
   verifyWatchtowerStartDispute: TypedContractMethod<
     [
       domainSep: BytesLike,
@@ -787,19 +757,6 @@ export interface DepositoryOps extends BaseContract {
       entityRegistry: AddressLike
     ],
     [boolean],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "verifyHashLadderReveal"
-  ): TypedContractMethod<
-    [
-      entityId: BytesLike,
-      registration: HashLadderRegistrationStruct,
-      hankoData: BytesLike,
-      entityRegistry: AddressLike,
-      expectTargetRole: boolean
-    ],
-    [void],
     "view"
   >;
   getFunction(

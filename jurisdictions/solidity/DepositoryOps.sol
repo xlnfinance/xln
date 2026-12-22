@@ -35,8 +35,6 @@ library DepositoryOps {
   uint256 private constant MAX_BATCH_TOTAL_OPS = 50;
   uint256 private constant MAX_RESERVE_TO_COLLATERAL_PAIRS = 64;
   uint256 private constant MAX_BATCH_RESERVE_TO_COLLATERAL_PAIRS_TOTAL = 256;
-  bytes32 private constant TARGET_HASH_LADDER_REVEAL_DOMAIN = keccak256("XLN_TARGET_HASH_LADDER_REVEAL");
-  bytes32 private constant SOURCE_HASH_LADDER_REVEAL_DOMAIN = keccak256("XLN_SOURCE_HASH_LADDER_REVEAL");
 
   /// @dev The TypeScript batch codec also reads this tuple from the public ABI.
   function assertBatch(Batch calldata batch) external pure {
@@ -258,22 +256,6 @@ library DepositoryOps {
   /// @notice Historical settled reserve balance of a CONTROL or DIVIDEND share at `timestamp`.
   function govReserveBalanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) external view returns (uint256) {
     return GovReserveCheckpoints.balanceAt(entity, tokenId, timestamp);
-  }
-
-  /// @notice Verify standalone Source or Target hash-ladder reveal Hanko authorization.
-  /// @dev Runs via DELEGATECALL so `address(this)` is the owning Depository.
-  function verifyHashLadderReveal(
-    bytes32 entityId,
-    HashLadderRegistration calldata registration,
-    bytes calldata hankoData,
-    address entityRegistry,
-    bool expectTargetRole
-  ) external view {
-    if (registration.targetRole != expectTargetRole) revert E1();
-    bytes32 domain = expectTargetRole ? TARGET_HASH_LADDER_REVEAL_DOMAIN : SOURCE_HASH_LADDER_REVEAL_DOMAIN;
-    bytes32 digest = keccak256(abi.encode(domain, block.chainid, address(this), entityId, registration));
-    (bytes32 signerEntity, bool valid) = IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);
-    if (!valid || entityId == bytes32(0) || signerEntity != entityId) revert E4();
   }
 
   /// @notice True when moving `entity`'s own Class A CONTROL reserve must be

@@ -37,6 +37,7 @@ import {
   readSwapAccount,
   submitSwapPlan,
 } from '../runtime/financial/swap';
+import { useCoveredSwaps } from '../runtime/reveal-ports';
 import { PRICE_DECIMALS, amountInputText, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { openSwapOffers, useWallet } from '../runtime/views';
@@ -51,6 +52,15 @@ const normalizeId = (value: unknown): string =>
   String(value || '')
     .trim()
     .toLowerCase();
+
+function OfflineCover({ orderId, network }: { orderId: string; network: string }) {
+  const covered = useCoveredSwaps(state => state.swapIds.has(orderId));
+  return covered ? (
+    <span className="s" style={{ whiteSpace: 'normal' }} data-testid="cross-order-covered">
+      If you go offline, your watchtower carries the hub’s proof to {network}, so the filled part still pays you there.
+    </span>
+  ) : null;
+}
 
 export function Swap() {
   const [params, setParams] = useSearchParams();
@@ -1136,6 +1146,10 @@ export function Swap() {
                             ? `filled ${amountInputText(order.filledSourceAmount, sMeta.decimals)} ${sMeta.symbol} so far`
                             : 'nothing filled yet'}
                         </span>
+                        <OfflineCover
+                          orderId={order.orderId}
+                          network={networkLabel(order.targetJurisdiction) || 'the other network'}
+                        />
                       </span>
                       <span className="r">
                         <span className="cross-order-status">

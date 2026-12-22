@@ -1,6 +1,7 @@
 import { keccak256, toUtf8Bytes } from 'ethers';
 
-import { finalizedTargetReveal } from './target-reveal-finality';
+import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
+import { isTargetRevealRetired } from './target-reveal-finality';
 import { ENTITY_J_SUBMIT_RETRY_MS } from '../../entity/consensus/leader';
 import { normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
 import { safeStringify } from '../../protocol/serialization';
@@ -16,12 +17,11 @@ const LOCAL_GOVERNANCE_RESULT = Symbol.for('xln.runtime.governance-submit-result
 export const isGovernanceJTx = (jTx: JTx): jTx is GovernanceJTx =>
   jTx.type === 'entityRegistryProposeControlBoard' || jTx.type === 'hashLadderReveal';
 
-// Both publications carry immutable signed payloads in the WAL outbox and
+// Both publications carry immutable payloads in the WAL outbox and
 // require no mutable Entity nonce state for retry/recovery.
 const unsignedGovernancePayload = (jTx: GovernanceJTx) => jTx.type === 'hashLadderReveal' ? ({
   type: jTx.type, entityId: jTx.entityId,
-  data: { registration: jTx.data.registration, revealHash: jTx.data.revealHash,
-    hankoSignature: jTx.data.hankoSignature, signerId: jTx.data.signerId },
+  data: { registration: jTx.data.registration, signerId: jTx.data.signerId },
   timestamp: jTx.timestamp,
 }) : ({
   type: jTx.type,
@@ -80,7 +80,7 @@ const attemptIdentity = (jurisdictionName: string, jTx: GovernanceJTx) => {
     jurisdictionName,
     entityId: jTx.entityId,
     signerId,
-    proposalHash: jTx.type === 'hashLadderReveal' ? jTx.data.revealHash : jTx.data.proposalHash,
+    proposalHash: jTx.type === 'hashLadderReveal' ? ladderHashForPull(jTx.data.registration) : jTx.data.proposalHash,
     payloadHash: governancePayloadHash(jTx),
   };
 };
@@ -211,7 +211,7 @@ export const applyGovernanceSubmitResultRuntimeTx = (
   // RPC inclusion (or failure) is not registry finality. In particular, a
   // one-confirmation receipt may be orphaned after this result commits.
   const reveal = pending.jTx.type === 'hashLadderReveal';
-  if (reveal ? finalizedTargetReveal(env, pending.input.jurisdictionName, pending.jTx)
+  if (reveal ? isTargetRevealRetired(env, pending.input.jurisdictionName, pending.jTx)
     : tx.data.outcome !== 'transientFailure') {
     removePending(env, tx.data.attemptId);
     return;

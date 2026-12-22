@@ -5,7 +5,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::j_watcher::JsonRpc;
 use serde_json::Value;
-use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
 
 use crate::j_submit::{
@@ -1190,10 +1189,13 @@ impl ResidentRuntimeService {
                         attempt.payload,
                         crate::j_submit::PublicationPayload::TargetReveal { .. }
                     ) && !crate::j_submit::target_reveal::target_reveal_is_due(
+                        self.processor.replica()?,
                         &attempt,
                         wall_clock_ms()?,
                         &self.pending_runtime_txs,
-                    ) {
+                    )
+                    .map_err(|e| ResidentRuntimeServiceError::JSubmit(e.to_string()))?
+                    {
                         continue;
                     }
                     let operator_key = self.j_submit_operator_key.ok_or_else(|| {
@@ -1336,7 +1338,7 @@ fn recover_pending_j_actions(
         .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?
         .into_iter()
         .filter(|attempt| !crate::j_submit::lifecycle::prepared_attempt_completed(replica, attempt))
-        .map(DurableJAttempt::Batch)
+        .map(DurableJAttempt::from)
         .collect::<Vec<_>>();
     actions.extend(
         crate::j_submit::decode_pending_entity_registry_attempts(replica.durable.infrastructure())
@@ -2034,7 +2036,8 @@ fn submit_committed_governance_attempt(
         adapter_failure: None,
         transaction_hash: None,
     };
-    match crate::j_submit::target_reveal::finalized_target_reveal(replica, attempt) {
+    let now = replica.state.timestamp;
+    match crate::j_submit::target_reveal::is_target_reveal_retired(replica, attempt, now) {
         Ok(true) => {
             let mut result = base();
             result.outcome = GovernanceResultOutcome::Reconciled;
@@ -2081,17 +2084,9 @@ fn submit_committed_governance_attempt(
                 == Some(board_hash)
         };
         match &attempt.payload {
-            crate::j_submit::PublicationPayload::TargetReveal {
-                registration,
-                hanko,
-            } => submitter.submit_target_reveal(
-                &attempt.shareholder_entity_id,
-                registration,
-                &attempt.proposal_hash,
-                hanko,
-                &operator_private_key,
-                Some(&authority),
-            ),
+            crate::j_submit::PublicationPayload::TargetReveal { registration } => {
+                submitter.submit_target_reveal(registration, &operator_private_key)
+            }
             crate::j_submit::PublicationPayload::ControlBoard {
                 target_entity_id,
                 new_board_hash,
@@ -2146,6 +2141,15 @@ fn submit_committed_governance_attempt(
             result.outcome = GovernanceResultOutcome::Reconciled;
             result.transaction_hash = Some(format!("0x{}", hex::encode(evidence.transaction_hash)));
             result
+        }
+        // Someone already filled the slot. It is not final yet, so the reveal counts as sent.
+        Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence)
+            if matches!(
+                attempt.payload,
+                crate::j_submit::PublicationPayload::TargetReveal { .. }
+            ) =>
+        {
+            base()
         }
         Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence) => {
             let mut result = base();
@@ -2334,10 +2338,11 @@ fn live_j_watchers(
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite() && *value >= 0.0)
             .unwrap_or(1_000.0);
-        let hash_ladders = watched_hash_ladders(
+        let registry_slots = xln_rscore_entity_kernel::watched_registry_slots(
             &entity_state.entity,
-            &format!("0x{}", hex::encode(entity_key.entity_id)),
-        )?;
+            Some(&entity_replica.entity_consensus.state.authority),
+        )
+        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
         let rpc = HttpJsonRpc::for_committed_j(endpoint, j_replica)
             .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
         let cursor_hash = if unobserved_deployment_boundary(
@@ -2380,7 +2385,7 @@ fn live_j_watchers(
                 .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?,
                 erc20_tokens,
                 external_wallets,
-                hash_ladders,
+                registry_slots,
                 confirmation_depth,
                 max_blocks_per_poll: J_WATCHER_MAX_BLOCKS_PER_POLL,
                 last_finalized_j_height: entity_state.entity.last_finalized_j_height,
@@ -2539,85 +2544,6 @@ fn canonical_field<'a>(
             .find_map(|(key, value)| (key == name).then_some(value)),
         _ => None,
     }
-}
-
-fn canonical_nested_text<'a>(
-    value: &'a xln_rscore_protocol::CanonicalValue,
-    parent: &str,
-    name: &str,
-) -> Option<&'a str> {
-    match canonical_field(canonical_field(value, parent)?, name)? {
-        xln_rscore_protocol::CanonicalValue::String(value) => Some(value),
-        _ => None,
-    }
-}
-
-fn watched_hash_ladders(
-    state: &xln_rscore_entity_kernel::EntityStateSlice,
-    entity_id: &str,
-) -> Result<BTreeSet<crate::WatchedHashLadder>, ResidentRuntimeServiceError> {
-    let mut watched = BTreeSet::new();
-    let Some(routes) = state.cross_jurisdiction_swaps.as_ref() else {
-        return Ok(watched);
-    };
-    for (_, route) in routes.keyed_values() {
-        for (leg_name, pull_name, target_role) in [
-            ("source", "sourcePull", false),
-            ("target", "targetPull", true),
-        ] {
-            let Some(local) = canonical_nested_text(route, leg_name, "entityId") else {
-                continue;
-            };
-            let Some(writer) = canonical_nested_text(route, leg_name, "counterpartyEntityId")
-            else {
-                continue;
-            };
-            let Some(pull) = canonical_field(route, pull_name) else {
-                continue;
-            };
-            if !local.eq_ignore_ascii_case(entity_id) {
-                continue;
-            }
-            let full_hash = canonical_field(pull, "fullHash")
-                .and_then(|value| match value {
-                    xln_rscore_protocol::CanonicalValue::String(value) => parse_digest(value),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    ResidentRuntimeServiceError::JWatcher(format!(
-                        "HASH_LADDER_FULL_HASH_INVALID:{leg_name}"
-                    ))
-                })?;
-            let partial_root = canonical_field(pull, "partialRoot")
-                .and_then(|value| match value {
-                    xln_rscore_protocol::CanonicalValue::String(value) => parse_digest(value),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    ResidentRuntimeServiceError::JWatcher(format!(
-                        "HASH_LADDER_PARTIAL_ROOT_INVALID:{leg_name}"
-                    ))
-                })?;
-            let writer = xln_rscore_engine::EntityId::parse(writer).map_err(|error| {
-                ResidentRuntimeServiceError::JWatcher(format!("HASH_LADDER_WRITER_INVALID:{error}"))
-            })?;
-            let counterparty = xln_rscore_engine::EntityId::parse(local).map_err(|error| {
-                ResidentRuntimeServiceError::JWatcher(format!(
-                    "HASH_LADDER_COUNTERPARTY_INVALID:{error}"
-                ))
-            })?;
-            let mut bytes = [0_u8; 64];
-            bytes[..32].copy_from_slice(&full_hash);
-            bytes[32..].copy_from_slice(&partial_root);
-            watched.insert(crate::WatchedHashLadder {
-                writer,
-                counterparty,
-                ladder_hash: Keccak256::digest(bytes).into(),
-                target_role,
-            });
-        }
-    }
-    Ok(watched)
 }
 
 fn committed_entity_j_height(

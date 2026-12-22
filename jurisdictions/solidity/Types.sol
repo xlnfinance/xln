@@ -344,26 +344,20 @@ struct SecretReveal {
   bytes32 secret;
 }
 
-// One hash-ladder witness. Commitments and semantic role are never supplied by
-// this wrapper: Depository derives them from the indexed Pull in the exact
-// active, bilaterally signed initial ProofBody.
 struct HashLadderWitness {
   uint16 fillRatio;      // asserted ratio, verified against the commitment
   bytes32 fullSecret;    // used iff fillRatio == 65535
   bytes32[4] reveals;    // nibble reveal nodes, used iff 0 < fillRatio < 65535
 }
 
+// Public evidence that opens a hub's hash-ladder commitment. It names no Entity:
+// payer, beneficiary and amount stay signed inside ClauseEvaluator.Pull.
 struct HashLadderRegistration {
-  // The outer processBatch Hanko authenticates the writing Entity. The other
-  // participant selects the exact ordered Account namespace that
-  // ClauseEvaluator later derives from its signed left/right entities. A
-  // false counterparty creates an inert record; it cannot settle the real Account.
-  bytes32 counterpartyEntity;
-  // Role selects an independent write-policy namespace. Financial role,
-  // beneficiary and ladder commitments remain signed inside ClauseEvaluator.Pull.
-  bool targetRole;
   bytes32 fullHash;
   bytes32 partialRoot;
+  // Reveal deadline of the Pull this evidence serves, in Unix seconds. Only a
+  // Pull signed with the same ladder and deadline reads it.
+  uint256 deadline;
   HashLadderWitness witness;
 }
 

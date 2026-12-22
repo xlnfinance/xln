@@ -3,7 +3,7 @@
 ## Claim and scope
 
 The tests cover value conservation, transformer allowances, Entity nonce
-monotonicity, Hanko thresholds, and ordered hash-ladder slots on the current
+monotonicity, Hanko thresholds, and hash-ladder reveal slots on the current
 contract bytecode. Claims are bounded by the stated fuzz and symbolic models.
 No Solidity production source was changed.
 
@@ -133,7 +133,7 @@ forge test --match-path 'test/foundry/TransformerFaultModes.t.sol'
 
 halmos --match-test 'allowanceGate' --loop 20 --solver-timeout-assertion 120s
 halmos --match-test 'clampExact' --loop 20 --solver-timeout-assertion 120s
-halmos --match-test 'orderedPairIsolation' --loop 20 --solver-timeout-assertion 120s
+halmos --match-test 'revealSlotIsolation' --loop 20 --solver-timeout-assertion 120s
 halmos --match-test 'rootRoundTrip' --loop 20 --solver-timeout-assertion 120s
 halmos --match-test 'nibbleReconstruct' --loop 20 --solver-timeout-assertion 120s
 # Expected FAIL (the gas artifact itself):
@@ -203,15 +203,10 @@ clamping of an oversized requested value.
 
 ### Hash-ladder slots
 
-- `(revealer, counterparty, ladder, role)` is ordered; writing A→B never writes
-  B→A.
-- Source reveals are single-shot and exact retries are sticky no-ops.
-- Target reveals never decrease and equal/higher publication refreshes time.
-- A first Source write is accepted only inside the active response window —
-  under ASYMMETRIC windows (LEFT=50/RIGHT=70), so window side-selection is
-  observable: the writer's own side governs, the stored windows sit on the
-  correct AccountInfo fields, a closed dispute re-enables the E12 branch,
-  and invalid witnesses are rejected (wave 2).
+- A `(ladder, deadline)` slot holds the highest ratio proven by its deadline,
+  whoever wrote it.
+- Late evidence changes no slot, and timely evidence is always accepted.
+- Writing one deadline never writes another, and invalid witnesses are rejected.
 
 ## Halmos results
 
@@ -219,7 +214,7 @@ clamping of an oversized requested value.
 |---|---:|---:|---|
 | allowance gate | 97 | 0.79s | pass |
 | exact allowance clamp | 1016 | 10.88s | pass |
-| ordered-pair isolation | 4 | 0.18s | pass |
+| reveal-slot isolation | | | Forge fuzz only; not yet run under Halmos |
 | hash-ladder root round trip | 17 | 0.45s | pass |
 | nibble reconstruction | 2 | 0.00s | pass |
 | gate-zero concrete (artifact) | 4 | 0.15s | **expected fail** |

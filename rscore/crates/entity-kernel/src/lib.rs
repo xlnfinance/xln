@@ -106,9 +106,9 @@ pub use cross_j::{
     CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
     CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult,
     apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
-    can_propose_beside_waiting_legs, cross_j_opening_account_ids,
+    can_propose_beside_waiting_legs, cross_j_opening_account_ids, is_target_reveal_settled,
     proposer_materialization_account_view_requests, proposer_materialization_key,
-    proposer_opening_legs, select_cross_j_opening_proposal,
+    proposer_opening_legs, select_cross_j_opening_proposal, watched_registry_slots,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,

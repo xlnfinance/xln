@@ -22,8 +22,7 @@ const OPTIONAL = [
   'executionSourceAmount', 'executionTargetAmount',
   'pendingClearRequestedAt', 'domain',
   'timePolicy', 'clearingPolicy', 'riskMode', 'claimedRatio',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceRegistryRecord',
-  'targetRegistryRecord', 'pendingSourceRegistryReveal', 'pendingTargetRegistryReveal',
+  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal', 'targetReveal',
   'sourceClaimed', 'targetClaimed', 'expiresAt', 'settledAt', 'error', 'memo',
 ] as const;
 
@@ -49,8 +48,7 @@ const PROGRESS = [
   'filledSourceAmount', 'filledTargetAmount', 'executionSourceAmount', 'executionTargetAmount',
   'claimedRatio', 'sourceClaimed', 'targetClaimed', 'sourceCloseProof', 'targetCloseProof',
   'pendingClearRequestedAt', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
-  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
-  'pendingTargetRegistryReveal', 'settledAt',
+  'sourceReveal', 'targetReveal', 'settledAt',
 ] as const;
 
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
@@ -148,14 +146,7 @@ const validateTimePolicy = (value: unknown, code: string): void => {
   requireBoundaryInteger(policy['runtimeExpiresAtMs'], `${code}_EXPIRES`, 0);
 };
 
-const validateRegistryRecord = (value: unknown, code: string): void => {
-  const record = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(record, ['fillRatio', 'revealedAt'], [], `${code}_FIELDS`);
-  requireBoundaryInteger(record['fillRatio'], `${code}_RATIO`, 0);
-  requireBoundaryInteger(record['revealedAt'], `${code}_REVEALED_AT`, 0);
-};
-
-const validatePendingReveal = (value: unknown, code: string): void => {
+const validateRevealWitness = (value: unknown, code: string): void => {
   const reveal = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(reveal, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_FIELDS`);
   requireBoundaryInteger(reveal['fillRatio'], `${code}_RATIO`, 0);
@@ -185,10 +176,8 @@ export function assertCrossJurisdictionSwapRoute(
   if (route['targetCloseProof'] !== undefined) validateCloseProof(route['targetCloseProof'], `${code}_TARGET_CLOSE`);
   if (route['domain'] !== undefined) validateDomain(route['domain'], `${code}_DOMAIN`);
   if (route['timePolicy'] !== undefined) validateTimePolicy(route['timePolicy'], `${code}_TIME`);
-  if (route['sourceRegistryRecord'] !== undefined) validateRegistryRecord(route['sourceRegistryRecord'], `${code}_SOURCE_REGISTRY`);
-  if (route['targetRegistryRecord'] !== undefined) validateRegistryRecord(route['targetRegistryRecord'], `${code}_TARGET_REGISTRY`);
-  if (route['pendingSourceRegistryReveal'] !== undefined) validatePendingReveal(route['pendingSourceRegistryReveal'], `${code}_PENDING_SOURCE`);
-  if (route['pendingTargetRegistryReveal'] !== undefined) validatePendingReveal(route['pendingTargetRegistryReveal'], `${code}_PENDING_TARGET`);
+  if (route['sourceReveal'] !== undefined) validateRevealWitness(route['sourceReveal'], `${code}_SOURCE_REVEAL`);
+  if (route['targetReveal'] !== undefined) validateRevealWitness(route['targetReveal'], `${code}_TARGET_REVEAL`);
   const timePolicy = route['timePolicy'] as CrossJurisdictionSwapRoute['timePolicy'];
   if (timePolicy && timePolicy.runtimeExpiresAtMs !== (route['expiresAt'] ?? 0)) throw new Error(`${code}_TIME_EXPIRES`);
   requireLiteral(route['status'], [

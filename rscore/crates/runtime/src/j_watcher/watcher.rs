@@ -2,7 +2,7 @@ use super::dispute_reference::DisputeReferences;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::abi::{
-    ContractEventKind, address_word, bigint, bool_word, decode_account_settled, decode_dispute_log,
+    ContractEventKind, address_word, bigint, decode_account_settled, decode_dispute_log,
     decode_dispute_started, decode_static_words, entity_word_value, event_kind, hex, into_event,
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
@@ -572,38 +572,27 @@ fn collect_single_event(
             })
         }
         ContractEventKind::HashLadderRevealRegistered => {
-            let words = decode_static_words(log, 2, 9)?;
-            let writer = entity_word_value(&words.topics[0], "ladderWriter")?;
-            let counterparty = entity_word_value(&words.topics[1], "ladderCounterparty")?;
-            let fill_ratio = u16::try_from(safe_uint(&words.data[1], "fillRatio")?)
-                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?;
-            let target_role = bool_word(&words.data[7], "targetRole")?;
-            let revealed_at = safe_uint(&words.data[8], "revealedAt")?;
-            if fill_ratio == 0 || revealed_at == 0 {
-                return Err(JWatcherError::EventAbi("hashLadderDomain"));
-            }
-            let relevant = writer == config.entity_id
-                || config
-                    .hash_ladders
-                    .contains(&super::types::WatchedHashLadder {
-                        writer: writer.clone(),
-                        counterparty: counterparty.clone(),
-                        ladder_hash: words.data[0],
-                        target_role,
-                    });
-            if !relevant {
+            let words = decode_static_words(log, 2, 6)?;
+            // Any deadline can be written, also one that fits no route and no u64.
+            let Ok(deadline) = safe_uint(&words.topics[1], "deadline") else {
                 return Ok(());
+            };
+            let ladder_hash = words.topics[0];
+            if !config.registry_slots.contains(&(ladder_hash, deadline)) {
+                return Ok(());
+            }
+            let fill_ratio = u16::try_from(safe_uint(&words.data[0], "fillRatio")?)
+                .map_err(|_| JWatcherError::SafeInteger("fillRatio"))?;
+            if fill_ratio == 0 {
+                return Err(JWatcherError::EventAbi("hashLadderDomain"));
             }
             JurisdictionEvent::HashLadderRevealRegistered(HashLadderRevealRegisteredEvent {
                 metadata,
-                entity: writer.as_hex(),
-                counterparty_entity: counterparty.as_hex(),
-                ladder_hash: words.data[0],
+                ladder_hash,
+                deadline,
                 fill_ratio,
-                full_secret: words.data[2],
-                reveals: [words.data[3], words.data[4], words.data[5], words.data[6]],
-                target_role,
-                revealed_at,
+                full_secret: words.data[1],
+                reveals: [words.data[2], words.data[3], words.data[4], words.data[5]],
             })
         }
         ContractEventKind::DebtCreated => {

@@ -1,63 +1,47 @@
 use super::*;
 
-// Same inclusive deadline and signed claimed-ratio floor as ClauseEvaluator
-// and TS resolveFinalizedPullFillRatio. Dispute start never bounds publication.
-fn settled_ratio(
-    pull: &SignedProofPull,
-    record: Option<&CanonicalValue>,
-) -> Result<u16, EntityKernelError> {
-    let Some(record) = record else {
-        return Ok(pull.claimed_ratio);
-    };
-    let time = unsigned(record, "revealedAt")
-        .ok_or_else(|| invalid(EntityTxKind::DisputeFinalize, "REGISTRY_TIME"))?;
-    let ratio = unsigned(record, "fillRatio")
-        .filter(|ratio| *ratio <= u64::from(u16::MAX))
-        .ok_or_else(|| invalid(EntityTxKind::DisputeFinalize, "REGISTRY_RATIO"))?
-        as u16;
-    Ok(if time > 0 && time <= pull.deadline {
-        ratio.max(pull.claimed_ratio)
-    } else {
-        pull.claimed_ratio
-    })
+// Mirrors ClauseEvaluator.applyPull: the signed claimed ratio or the ratio in the Pull's registry
+// slot, whichever is higher. The registry takes nothing after the deadline, so there is no late
+// record to exclude here.
+fn settled_ratio(pull: &SignedProofPull, registry: Option<u64>) -> Result<u16, EntityKernelError> {
+    let registry = u16::try_from(registry.unwrap_or(0))
+        .map_err(|_| invalid(EntityTxKind::DisputeFinalize, "REGISTRY_RATIO"))?;
+    Ok(registry.max(pull.claimed_ratio))
 }
 
-fn matching_role(
+fn finalized_leg(
     route: &CanonicalValue,
     local: &str,
     peer: &str,
-    stack: Option<&str>,
-) -> Result<Option<bool>, EntityKernelError> {
+    stack: &str,
+) -> Result<Option<&'static str>, EntityKernelError> {
     let mut matches = Vec::new();
-    for (leg_name, target) in [("source", false), ("target", true)] {
+    for leg_name in ["source", "target"] {
         let leg = field(route, leg_name)
             .ok_or_else(|| invalid(EntityTxKind::DisputeFinalize, "FINALITY_LEG"))?;
         let entity = normalized(text(leg, "entityId").unwrap_or(""));
         let counterparty = normalized(text(leg, "counterpartyEntityId").unwrap_or(""));
         if (entity == local && counterparty == peer) || (entity == peer && counterparty == local) {
-            matches.push((target, text(leg, "jurisdiction").unwrap_or("")));
+            matches.push((leg_name, text(leg, "jurisdiction").unwrap_or("")));
         }
     }
     if matches.is_empty() {
         return Ok(None);
     }
-    let stack = stack.ok_or_else(|| {
-        invalid(
+    if stack.is_empty() {
+        return Err(invalid(
             EntityTxKind::DisputeFinalize,
             "FINALITY_JURISDICTION_MISSING",
-        )
-    })?;
-    let exact: Vec<_> = matches
-        .into_iter()
-        .filter(|(_, jurisdiction)| normalized(jurisdiction) == stack)
-        .collect();
-    if exact.len() != 1 {
+        ));
+    }
+    matches.retain(|(_, jurisdiction)| normalized(jurisdiction) == stack);
+    let [(leg_name, _)] = matches[..] else {
         return Err(invalid(
             EntityTxKind::DisputeFinalize,
             "FINALITY_LEG_MISSING_OR_AMBIGUOUS",
         ));
-    }
-    Ok(Some(exact[0].0))
+    };
+    Ok(Some(leg_name))
 }
 
 pub(crate) fn terminalize_finalized_routes(
@@ -76,26 +60,17 @@ pub(crate) fn terminalize_finalized_routes(
         return Ok(());
     }
     let kind = EntityTxKind::DisputeFinalize;
-    let stack = authority
-        .and_then(|value| value.config.jurisdiction.as_ref())
-        .map(|jurisdiction| {
-            let chain =
-                unsigned(jurisdiction, "chainId").ok_or_else(|| invalid(kind, "FINALITY_CHAIN"))?;
-            let depository = text(jurisdiction, "depositoryAddress")
-                .ok_or_else(|| invalid(kind, "FINALITY_DEPOSITORY"))?;
-            Ok::<_, EntityKernelError>(format!("stack:{chain}:{}", normalized(depository)))
-        })
-        .transpose()?;
+    let stack = own_stack(authority);
     let local = normalized(&state.entity_id);
     let peer = normalized(peer);
     for (id, mut route) in rows {
         if terminal_route(&route) {
             continue;
         }
-        let Some(target) = matching_role(&route, &local, &peer, stack.as_deref())? else {
+        let Some(leg) = finalized_leg(&route, &local, &peer, &stack)? else {
             continue;
         };
-        let expected = field(&route, if target { "targetPull" } else { "sourcePull" });
+        let expected = field(&route, &format!("{leg}Pull"));
         let raw_intent = text(&route, "status") == Some("intent")
             && expected.is_none()
             && field(&route, "sourcePull").is_none()
@@ -107,15 +82,17 @@ pub(crate) fn terminalize_finalized_routes(
             let transformer = view
                 .clause_evaluator
                 .ok_or_else(|| invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"))?;
-            if !body
-                .transformers
-                .iter()
-                .any(|clause| clause.transformer_address == transformer)
+            // A valid older proof may have no clause at all: it predates this route.
+            if !body.transformers.is_empty()
+                && !body
+                    .transformers
+                    .iter()
+                    .any(|clause| clause.transformer_address == transformer)
             {
                 return Err(invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"));
             }
             let pulls = decode_signed_clauses(body, transformer, kind)?.pulls;
-            match exact_signed_pull(&pulls, expected, target, kind)? {
+            match exact_signed_pull(&pulls, expected, kind)? {
                 None => 0,
                 Some(pull) => {
                     let active = view
@@ -133,22 +110,12 @@ pub(crate) fn terminalize_finalized_routes(
                     {
                         return Err(invalid(kind, "FINAL_CLOCK_MISMATCH"));
                     }
-                    settled_ratio(
-                        &pull,
-                        field(
-                            &route,
-                            if target {
-                                "targetRegistryRecord"
-                            } else {
-                                "sourceRegistryRecord"
-                            },
-                        ),
-                    )?
+                    settled_ratio(&pull, unsigned(&route, &format!("{leg}RegistryFillRatio")))?
                 }
             }
         };
-        remove(&mut route, "pendingSourceRegistryReveal")?;
-        remove(&mut route, "pendingTargetRegistryReveal")?;
+        remove(&mut route, "sourceReveal")?;
+        remove(&mut route, "targetReveal")?;
         let terminal = if raw_intent {
             "cancelled"
         } else if ratio > 0 {
@@ -187,7 +154,7 @@ pub(crate) fn terminalize_finalized_routes(
 mod tests {
     use super::*;
     #[test]
-    fn absolute_deadline_boundaries_and_asymmetric_starts_match_typescript() {
+    fn registry_ratio_raises_the_signed_claim_as_in_typescript() {
         let kind = EntityTxKind::DisputeFinalize;
         let vectors: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../fixtures/cross-j-absolute-deadline.json"
@@ -215,20 +182,11 @@ mod tests {
             let pulls = decode_signed_clauses(&body, [0x44; 20], kind)
                 .unwrap()
                 .pulls;
-            let record = CanonicalValue::Object(vec![
-                (
-                    "fillRatio".into(),
-                    number(vector["ratio"].as_u64().unwrap(), kind, "RATIO").unwrap(),
-                ),
-                (
-                    "revealedAt".into(),
-                    number(vector["revealedAt"].as_u64().unwrap(), kind, "TIME").unwrap(),
-                ),
-            ]);
             assert_eq!(
-                u64::from(settled_ratio(&pulls[0], Some(&record)).unwrap()),
+                u64::from(settled_ratio(&pulls[0], vector["registry"].as_u64()).unwrap()),
                 vector["expected"].as_u64().unwrap()
             );
+            assert!(settled_ratio(&pulls[0], Some(65_536)).is_err());
             assert_eq!(pulls[0].deadline, vector["deadline"].as_u64().unwrap());
         }
     }
