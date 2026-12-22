@@ -8,12 +8,10 @@ import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
  * J-batch mutations can be audited independently.
  */
 
-import { normalizeEntityRef } from '../../account-key';
 import type {
   AccountReplica,
   CrossJurisdictionDisputeRecovery,
   RuntimeOverlayRecord,
-  SwapOffer,
 } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -28,7 +26,10 @@ import {
   crossJurisdictionBookOwnerRef,
   markCrossJurisdictionBookAdmissionClosed,
 } from '../../../../extensions/cross-j/orderbook';
+import { liveSourceOrderIds } from '../../../../extensions/cross-j/pull-binding';
+import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
+import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
@@ -38,50 +39,10 @@ export { canonicalizeProofBodyStruct } from './shared';
 export { handleDisputeFinalize } from './finalize';
 export { handleDisputeStart } from './start';
 
-const removeOrderbookRowForDispute = (
-  state: EntityState,
-  outputs: EntityInput[],
-  counterpartyEntityId: string,
-  offerId: string,
-  offer: SwapOffer,
-  storageChanges: RuntimeOverlayRecord[],
-): { localRemoved: boolean; remoteQueued: boolean } => {
-  // Once preparation freezes Account consensus, its resting orders must stop
-  // matching before calldata is committed. A later fill could otherwise target
-  // a ProofBody that this frozen account can no longer acknowledge.
-  if (!offer.crossJurisdiction) {
-    return {
-      localRemoved: removeBookOrderById(
-        state,
-        swapKey(counterpartyEntityId, offerId),
-        storageChanges,
-      ),
-      remoteQueued: false,
-    };
-  }
-  const route = offer.crossJurisdiction;
-  const bookOwnerEntityId = crossJurisdictionBookOwnerRef(route);
-  const sourceEntityId = route.source.entityId;
-  if (bookOwnerEntityId === String(state.entityId).toLowerCase()) {
-    // The order never trades again, so nothing keeps its admission open.
-    markCrossJurisdictionBookAdmissionClosed(state, sourceEntityId, offerId, state.timestamp);
-    return {
-      localRemoved: removeBookOrderById(
-        state,
-        swapKey(sourceEntityId, offerId),
-        storageChanges,
-      ),
-      remoteQueued: false,
-    };
-  }
-  // Only the source Hub answers for fills, and only it gets the confirmation. A user who waited for one could not dispute.
-  if (normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(state.entityId)) {
-    return { localRemoved: false, remoteQueued: false };
-  }
-  outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
-  return { localRemoved: false, remoteQueued: true };
-};
-
+/**
+ * Once preparation freezes Account consensus, its resting orders must stop matching before calldata is committed.
+ * A later fill could otherwise target a ProofBody that this frozen Account can no longer acknowledge.
+ */
 export const removeDisputedAccountOrdersFromBook = (
   state: EntityState,
   outputs: EntityInput[],
@@ -90,28 +51,29 @@ export const removeDisputedAccountOrdersFromBook = (
   storageChanges: RuntimeOverlayRecord[],
 ): { remoteOrderIds: string[] } => {
   let localRemoved = 0;
-  let remoteQueued = 0;
+  const removeLocalRow = (accountId: string, orderId: string): void => {
+    if (removeBookOrderById(state, swapKey(accountId, orderId), storageChanges)) localRemoved++;
+  };
+  for (const offerId of account.state.swapOffers.keys()) removeLocalRow(counterpartyEntityId, offerId);
   const remoteOrderIds: string[] = [];
-  for (const [offerId, offer] of account.state.swapOffers ?? new Map<string, SwapOffer>()) {
-    const result = removeOrderbookRowForDispute(
-      state,
-      outputs,
-      counterpartyEntityId,
-      offerId,
-      offer,
-      storageChanges,
-    );
-    if (result.localRemoved) localRemoved++;
-    if (result.remoteQueued) {
-      remoteQueued++;
-      remoteOrderIds.push(offerId);
+  for (const orderId of liveSourceOrderIds(account.state)) {
+    const route = liveSourceOrderRoute(state, counterpartyEntityId, orderId);
+    if (!route) continue;
+    if (crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId)) {
+      // The order never trades again, so nothing keeps its admission open.
+      markCrossJurisdictionBookAdmissionClosed(state, route.source.entityId, orderId, state.timestamp);
+      removeLocalRow(route.source.entityId, orderId);
+    } else if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
+      // Only the source Hub answers for fills, and only it gets the confirmation. A user who waited for one could not dispute.
+      outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
+      remoteOrderIds.push(orderId);
     }
   }
-  if (localRemoved > 0 || remoteQueued > 0) {
+  if (localRemoved > 0 || remoteOrderIds.length > 0) {
     addMessage(
       state,
       `⚔️ Dispute removed ${localRemoved} local orderbook row(s), ` +
-      `queued ${remoteQueued} remote row removal(s)`,
+      `queued ${remoteOrderIds.length} remote row removal(s)`,
     );
   }
   return { remoteOrderIds };

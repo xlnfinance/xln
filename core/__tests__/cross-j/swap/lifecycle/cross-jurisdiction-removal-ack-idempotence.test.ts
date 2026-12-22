@@ -15,7 +15,6 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j';
 import { openCrossJurisdictionBookAdmission } from '../../../../extensions/cross-j/orderbook';
-import { getStaticSwapTokenDimensions } from '../../../../books/swap/types';
 import { createEmptyEnv } from '../../../../runtime';
 import type { AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -28,7 +27,7 @@ import {
   makeState,
   putTestAccountDelta,
   putTestAccountPull,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
 } from '../../../helpers/cross-j';
 
 const NOW = 10_000;
@@ -113,21 +112,6 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     createdHeight: 0,
     createdTimestamp: NOW,
   });
-  putTestAccountSwapOffer(account, {
-    offerId: route.orderId,
-    ...getStaticSwapTokenDimensions(1, 1),
-    giveTokenId: 1,
-    giveAmount: 1_000n,
-    wantTokenId: 1,
-    wantAmount: 900n,
-    maxFee: 0n,
-    minNetReceive: 900n,
-    priceTicks: 900n,
-    timeInForce: 0,
-    makerIsLeft: account.state.leftEntity === sourceUser,
-    createdHeight: 0,
-    crossJurisdiction: route,
-  });
 
   const closeTx: Extract<AccountTx, { type: 'cross_pull_close' }> = {
     type: 'cross_pull_close',
@@ -145,7 +129,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     1,
   );
   expect(closed.ok).toBe(true);
-  expect(account.state.swapOffers.has(route.orderId)).toBe(false);
+  expect(account.state.pulls?.has(sourcePull.pullId)).toBe(false);
   const closeOutputs = [];
   applyCommittedCrossJurisdictionAccountTxFollowup(
     env,
@@ -214,21 +198,7 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   sourceState.crossJurisdictionSwaps?.set(route.orderId, { ...route });
   openCrossJurisdictionBookAdmission(sourceState, route, NOW).status = 'resolving';
   const account = getTestAccountForWrite(sourceState, sourceUser);
-  putTestAccountSwapOffer(account, {
-    offerId: route.orderId,
-    ...getStaticSwapTokenDimensions(1, 1),
-    giveTokenId: 1,
-    giveAmount: 1_000n,
-    wantTokenId: 1,
-    wantAmount: 900n,
-    maxFee: 0n,
-    minNetReceive: 900n,
-    priceTicks: 900n,
-    timeInForce: 0,
-    makerIsLeft: account.state.leftEntity === sourceUser,
-    createdHeight: 0,
-    crossJurisdiction: route,
-  });
+  putTestCrossPull(account, route);
 
   const acked = await handleCrossJurisdictionBookOrderRemovedEntityTx(env, sourceState, ack);
   const mirror = acked.newState.crossJurisdictionSwaps?.get(route.orderId);

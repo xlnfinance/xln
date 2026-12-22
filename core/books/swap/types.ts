@@ -283,7 +283,7 @@ export function computePriceTicksForBaseQuote(
   );
 }
 
-export function computePriceTicksForBaseQuoteDecimals(
+function computePriceTicksForBaseQuoteDecimals(
   side: 0 | 1,
   baseTokenId: number,
   quoteTokenId: number,

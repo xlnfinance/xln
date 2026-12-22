@@ -14,7 +14,7 @@ use crate::consensus::incoming::deadline::{
 };
 use crate::consensus::replica::{AccountConsensus, PendingFrame};
 use crate::consensus::signing::SigningIdentity;
-use crate::cross_j_route::{field, text};
+use crate::cross_j_route::text;
 use crate::error::StateError;
 use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
 use crate::tx::apply::apply_to_candidate;
@@ -76,36 +76,6 @@ fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
     }
 }
 
-fn queued_pull_ids<'a>(txs: impl IntoIterator<Item = &'a AccountTx>) -> Vec<String> {
-    txs.into_iter()
-        .filter_map(|tx| match tx {
-            AccountTx::CrossPullLock { data } => text(data, "pullId").map(str::to_owned),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A source lock that waits keeps its offer waiting: dropping either one loses
-/// the paired cohort.
-fn offer_awaits_deferred_pull(
-    candidate: &AccountReplica,
-    queued_pulls: &[String],
-    tx: &AccountTx,
-) -> bool {
-    let AccountTx::SwapOffer {
-        cross_jurisdiction: Some(route),
-        ..
-    } = tx
-    else {
-        return false;
-    };
-    field(route, "sourcePull")
-        .and_then(|pull| text(pull, "pullId"))
-        .is_some_and(|id| {
-            candidate.state().pull(id).is_none() && queued_pulls.iter().any(|queued| queued == id)
-        })
-}
-
 /// Transactions whose rejection is a fault of the machine that queued them,
 /// not of the payer.
 ///
@@ -118,9 +88,6 @@ fn offer_awaits_deferred_pull(
 fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'static str> {
     let critical = match tx {
         AccountTx::SwapResolve { .. } | AccountTx::CrossPullLock { .. } => true,
-        AccountTx::SwapOffer {
-            cross_jurisdiction, ..
-        } => cross_jurisdiction.is_some(),
         // The peer chooses when its ACK arrives, so a close queued in time can
         // come up after D_source. From then on only a dispute settles the pull.
         AccountTx::CrossPullClose { .. } => {
@@ -265,13 +232,11 @@ pub(crate) fn execute_window(
     base: &AccountReplica,
     proposer: Side,
     window: Vec<AccountTx>,
-    unselected: &[AccountTx],
     context: &AccountExecutionContext,
     stop_on_rejection: bool,
     creditor: Option<&crate::credit_policy::CreditorContext>,
 ) -> Result<WindowExecution, StateError> {
     let mut candidate = base.clone();
-    let queued_pulls = queued_pull_ids(window.iter().chain(unselected));
     let mut applied = Vec::with_capacity(window.len());
     let mut outputs_by_tx = Vec::with_capacity(window.len());
     let mut events = Vec::new();
@@ -340,9 +305,7 @@ pub(crate) fn execute_window(
                 rejection,
                 events: _,
             } => {
-                let disposition = if is_retryable(&tx, &rejection)
-                    || offer_awaits_deferred_pull(&candidate, &queued_pulls, &tx)
-                {
+                let disposition = if is_retryable(&tx, &rejection) {
                     Disposition::Deferred
                 } else {
                     Disposition::Removed
@@ -439,7 +402,6 @@ pub fn propose_account_frame_with_selection(
         account.replica(),
         proposer,
         window,
-        account.mempool(),
         &context,
         false,
         account.creditor.as_deref(),
@@ -580,7 +542,7 @@ mod tests {
     use crate::CanonicalValue;
     use num_bigint::BigInt;
 
-    fn swap_offer(route: Option<CanonicalValue>) -> AccountTx {
+    fn swap_offer() -> AccountTx {
         AccountTx::SwapOffer {
             offer_id: "offer-1".into(),
             give_token_id: 1,
@@ -593,7 +555,6 @@ mod tests {
             min_net_receive: BigInt::from(1),
             time_in_force: None,
             price_ticks: None,
-            cross_jurisdiction: route,
         }
     }
 
@@ -639,12 +600,11 @@ mod tests {
         let invalid = AccountRejection::from(crate::ValidationRejection::SwapOfferId);
         let expired = AccountRejection::CrossJSourceCloseExpired;
         let close = AccountTx::CrossPullClose { data: pull.clone() };
-        let lock = AccountTx::CrossPullLock { data: pull.clone() };
+        let lock = AccountTx::CrossPullLock { data: pull };
         for (tx, rejection, expected) in [
             (swap_resolve(), &invalid, Some("swap_resolve")),
             (lock, &invalid, Some("cross_pull_lock")),
-            (swap_offer(Some(pull)), &invalid, Some("swap_offer")),
-            (swap_offer(None), &invalid, None),
+            (swap_offer(), &invalid, None),
             (close.clone(), &invalid, Some("cross_pull_close")),
             (close, &expired, None),
             (settle("sign"), &invalid, Some("settle_transition")),

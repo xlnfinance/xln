@@ -1815,7 +1815,6 @@ fn replay_pending(
         &active,
         proposer,
         pending.frame.txs.clone(),
-        &[],
         &context,
         true,
         None,

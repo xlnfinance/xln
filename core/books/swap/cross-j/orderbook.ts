@@ -8,7 +8,6 @@ import {
   crossJurisdictionBookAdmissionKeyFor,
   crossJurisdictionBookOwnerRef,
   findCrossJurisdictionBookAdmissionKeyByRoute,
-  markCrossJurisdictionBookAdmissionClosed,
 } from '../../../extensions/cross-j/orderbook';
 import { createStructuredLogger, shortOrder } from '../../../support/logger';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
@@ -23,7 +22,6 @@ export const deterministicEntityTimestamp = (state: EntityState, env?: EntityRun
   Number(state.timestamp || env?.state.timestamp || 0);
 
 export const applyCommittedSwapCancelsToOrderbook = (
-  env: EntityRuntimeContext,
   state: EntityState,
   cancels: readonly CommittedSwapCancel[],
   storageChanges: RuntimeOverlayRecord[] = [],
@@ -38,15 +36,6 @@ export const applyCommittedSwapCancelsToOrderbook = (
     const pairId = removeBookOrderByIdWithPair(state, namespacedOrderId, storageChanges);
     if (pairId) {
       touchedPairs.add(pairId);
-      const offer = findAccountByCounterparty(state, accountId)?.state.swapOffers?.get(offerId);
-      if (offer?.crossJurisdiction) {
-        markCrossJurisdictionBookAdmissionClosed(
-          state,
-          offer.crossJurisdiction.source.entityId,
-          offerId,
-          deterministicEntityTimestamp(state, env),
-        );
-      }
       crossJBookLog.trace('committed_cancel.removed', { order: shortOrder(offerId) });
     }
   }

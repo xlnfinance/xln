@@ -143,7 +143,7 @@ export const buildLiveSameOfferMeta = (
   const { accountId, offerId } = parseNamespacedOrderId(namespacedOrderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER');
   const account = pass.hubState.accounts.get(accountId);
   const liveOffer = account?.state.swapOffers?.get(offerId);
-  if (!account || !liveOffer || liveOffer.crossJurisdiction) return null;
+  if (!account || !liveOffer) return null;
   const entityRefs = resolveStoredOfferEntityRefs(account.state);
   return normalizeSwapOfferForOrderbook(
     {
@@ -197,8 +197,7 @@ export const outboundDebit = (
     case 'set_credit_limit':
       return { tokenId: tx.data.tokenId, amount: 0n };
     case 'swap_offer':
-      // The cross-j source lock already holds its offer's funds.
-      return { tokenId: tx.data.giveTokenId, amount: tx.data.crossJurisdiction ? 0n : tx.data.giveAmount };
+      return { tokenId: tx.data.giveTokenId, amount: tx.data.giveAmount };
     case 'swap_resolve':
       return { tokenId: tx.data.wantTokenId, amount: tx.data.wantAmount };
     case 'settle_transition':

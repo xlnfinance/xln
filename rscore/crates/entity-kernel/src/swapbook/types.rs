@@ -47,7 +47,7 @@ impl From<SwapOfferSnapshot> for SameJOffer {
             time_in_force: offer.time_in_force,
             maker_is_left: offer.maker_is_left,
             created_height: offer.created_height,
-            cross_jurisdiction: offer.cross_jurisdiction,
+            cross_jurisdiction: None,
         }
     }
 }

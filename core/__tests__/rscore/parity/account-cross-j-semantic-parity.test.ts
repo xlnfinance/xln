@@ -12,7 +12,7 @@ import {
 } from '../../../../rscore/fixtures/account-semantics/cross-j';
 import { executeCrossJRouteHashAccountSemanticVector } from '../../../../rscore/fixtures/account-semantics/cross-j-route-hash';
 
-test('cross-j Account lock, offer retirement, and close match the shared semantic vector', async () => {
+test('cross-j Account lock and close match the shared semantic vector', async () => {
   const actual = await executeCrossJAccountSemanticVector();
   const expected = readFileSync(
     join(import.meta.dir, '../../../../rscore/fixtures/account-semantics/cross-j-v1.json'),
@@ -21,13 +21,9 @@ test('cross-j Account lock, offer retirement, and close match the shared semanti
   expect(`${safeStringify(actual, 2)}\n`).toBe(expected);
   expect(actual.cases.flatMap(testCase => testCase.steps).map(step => step.txType)).toEqual([
     'cross_pull_lock',
-    'swap_offer',
-    'cross_pull_close',
-    'cross_pull_lock',
     'cross_pull_close',
     'cross_pull_lock',
     'cross_pull_lock',
-    'swap_offer',
     'cross_pull_close',
   ]);
   const buyer = actual.cases.find(testCase => testCase.name === 'source-buyer-price-improvement');
@@ -55,7 +51,7 @@ test('cross_pull_close with a malformed binary is a typed rejection, matching Ru
   expect(account.state.pulls?.size).toBe(1);
 });
 
-test('malformed and non-canonical cross-j offer routes are the same typed rejection as Rust', async () => {
+test('malformed and non-canonical cross-j Pull routes are the same typed rejection as Rust', async () => {
   // Rust replays this file in account_cross_j_semantic_parity.rs and must
   // reach the identical rejection text without mutating the Account.
   const actual = await executeCrossJRouteHashAccountSemanticVector();
@@ -65,12 +61,11 @@ test('malformed and non-canonical cross-j offer routes are the same typed reject
   );
   expect(`${safeStringify(actual, 2)}\n`).toBe(expected);
   expect(actual.cases.map(testCase => testCase.rejection)).toEqual([
-    'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1',
-    'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1',
-    'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=updatedAt:extra=none',
-    'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField',
-    'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1',
+    'Cross-j pull route invalid: CROSS_J_ROUTE_HASH_MISMATCH:order-1',
+    'Cross-j pull route invalid: CROSS_J_ROUTE_HASH_MISMATCH:order-1',
+    'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=updatedAt:extra=none',
+    'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField',
+    'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1',
   ]);
-  expect(actual.lockRejection).toBe('Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=settledAt');
   expect(actual.cases.every(testCase => testCase.rejectionCode === 'ACCOUNT_TX_VALIDATION')).toBe(true);
 });

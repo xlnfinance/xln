@@ -151,7 +151,6 @@ fn offer_tx_at(offer_id: &str, ask: bool, units: u32, price_ticks: u64) -> Accou
         min_net_receive,
         time_in_force: Some(0),
         price_ticks: Some(BigInt::from(price_ticks)),
-        cross_jurisdiction: None,
     }
 }
 

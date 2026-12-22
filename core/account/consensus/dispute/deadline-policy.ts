@@ -227,7 +227,7 @@ export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
 /**
  * Pure risk-increasing proposals a peer may refuse under its local USD credit
  * policy without starting a dispute. Eviction removes `direct_payment` (via
- * `failedDirectPayments`), `htlc_lock` (via `failedHtlcLocks`), same-J
+ * `failedDirectPayments`), `htlc_lock` (via `failedHtlcLocks`),
  * `swap_offer` (zero pre-commit Entity book state), and `settle_transition`
  * `upsert` (`selectSettlementContinuation` discards any pending continuation
  * once `hasPendingSettlementTransition` clears).
@@ -235,7 +235,7 @@ export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
 export const isCreditRefusableAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'direct_payment'
   || tx.type === 'htlc_lock'
-  || (tx.type === 'swap_offer' && !tx.data.crossJurisdiction)
+  || tx.type === 'swap_offer'
   || (tx.type === 'settle_transition' && tx.data.kind === 'upsert');
 
 /**
@@ -252,8 +252,7 @@ export const isClockCreditRefusableAccountTx = (tx: AccountTx): boolean =>
  * its unchanged state without evicting either signed opening.
  */
 export const isNonEvictableCrossJCreditAccountTx = (tx: AccountTx): boolean =>
-  tx.type === 'cross_pull_lock'
-  || (tx.type === 'swap_offer' && Boolean(tx.data.crossJurisdiction));
+  tx.type === 'cross_pull_lock';
 
 /** Only the target hub's isolated pull can wait behind a repayment. */
 export const isolatedTargetPull = (frame: AccountFrame) => {
@@ -281,7 +280,7 @@ export const isTargetRepayment = (state: AccountState, tokenId: number, frame: A
  * `settle_transition{kind:'hanko'|'clear'}`, `lending_disburse`,
  * `lending_close_payout`) are intentionally excluded so stale/missing quotes
  * never deadlock committed work. Cross-jurisdiction proposals
- * (`cross_pull_lock`, cross-J `swap_offer`) are gated here but cannot be
+ * (`cross_pull_lock`) are gated here but cannot be
  * evicted via refusal proofs (`isNonEvictableCrossJCreditAccountTx`).
  */
 export const isIncomingCreditGatedAccountTx = (tx: AccountTx): boolean =>

@@ -129,7 +129,6 @@ const makeCanonicalAccountFixture = () => ({
       timeInForce: 0,
       makerIsLeft: true,
       createdHeight: 1,
-      crossJurisdiction: makeCrossJurisdictionRoute(),
     }]]),
     pulls: PersistentAccountStateMap.empty('pulls'),
     pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
@@ -559,7 +558,6 @@ describe('state cloning', () => {
         timeInForce: 0,
         makerIsLeft: true,
         createdHeight: 1,
-        crossJurisdiction: route,
       },
     ]]);
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);

@@ -296,9 +296,6 @@ fn is_cross_j_opening(tx: &AccountTx) -> bool {
             data.field("crossJurisdiction").is_some()
                 && data.field("crossJurisdictionRoute").is_some()
         }
-        AccountTx::SwapOffer {
-            cross_jurisdiction, ..
-        } => cross_jurisdiction.is_some(),
         _ => false,
     }
 }
@@ -373,28 +370,16 @@ fn blocked_pull_ids(
     Ok(opening
         .iter()
         .filter_map(|tx| {
-            if let AccountTx::SwapOffer {
-                offer_id,
-                cross_jurisdiction: Some(route),
-                ..
-            } = tx
-            {
-                let CanonicalValue::String(pull_id) = route.field("sourcePull")?.field("pullId")?
-                else {
-                    return None;
-                };
-                let place = xln_rscore_engine::cross_j_offer_has_place(account.replica(), offer_id);
-                return (!place).then(|| pull_id.clone());
-            }
             let AccountTx::CrossPullLock { data } = tx else {
                 return None;
             };
             let CanonicalValue::String(pull_id) = data.field("pullId")? else {
                 return None;
             };
-            if closed
-                || xln_rscore_engine::validate_new_pull_slot(account.replica(), pull_id).is_err()
-            {
+            let order_id = tx.cross_j_order_id()?;
+            let slot =
+                xln_rscore_engine::validate_new_pull_slot(account.replica(), pull_id, order_id);
+            if closed || slot.is_err() {
                 return Some(pull_id.clone());
             }
             let (token, amount) = cross_pull_terms(data)?;
@@ -451,17 +436,8 @@ pub fn orderbook_debit(tx: &AccountTx, payer_is_left: bool) -> Option<OrderbookD
         SwapOffer {
             give_token_id,
             give_amount,
-            cross_jurisdiction,
             ..
-        } => Token(
-            *give_token_id,
-            // The cross-j source lock already holds its offer's funds.
-            if cross_jurisdiction.is_some() {
-                zero()
-            } else {
-                Cow::Borrowed(give_amount)
-            },
-        ),
+        } => Token(*give_token_id, Cow::Borrowed(give_amount)),
         SwapResolve {
             want_token_id,
             want_amount,
@@ -675,10 +651,21 @@ fn financial_view(
     } else {
         Vec::new()
     };
-    let pulls = pull_ids
+    let mut pulls: BTreeMap<_, _> = pull_ids
         .into_iter()
         .filter_map(|pull_id| state.pull(&pull_id).cloned().map(|pull| (pull_id, pull)))
         .collect();
+    // An order id names a same-chain offer or the source Pull of a cross-chain order.
+    for (_, pull) in state.pulls() {
+        let asked = xln_rscore_engine::live_source_order(pull)
+            .is_some_and(|(live, _)| swap_offer_ids.iter().any(|asked| asked == live));
+        if let (true, Some(pull_id)) = (
+            asked,
+            xln_rscore_engine::cross_j_route::text(pull, "pullId"),
+        ) {
+            pulls.insert(pull_id.to_string(), pull.clone());
+        }
+    }
     let left = state.identity().left().as_hex();
     let right = state.identity().right().as_hex();
     let queued_order_ids = account
@@ -709,6 +696,12 @@ fn financial_view(
                 .swap_offers()
                 .map(|offer| offer.snapshot(left.clone(), right.clone()))
                 .collect();
+            let mut source_orders: Vec<_> = state
+                .pulls()
+                .filter_map(|(_, pull)| xln_rscore_engine::live_source_order(pull))
+                .map(|(order_id, route_hash)| (order_id.to_string(), route_hash.to_string()))
+                .collect();
+            source_orders.sort();
             let payment_hashlocks = state
                 .htlc_locks()
                 .map(|lock| lock.hashlock().as_str().to_string())
@@ -807,6 +800,7 @@ fn financial_view(
                     .map_err(|error| BatchError::FinancialView(error.to_string()))?,
                 pull_count: state.pull_count(),
                 swap_offers,
+                source_orders,
                 pending_swap_fills,
                 post_pending,
             })
@@ -1015,6 +1009,8 @@ pub struct ResidentAccountDisputeView {
     pub pull_ids: Vec<String>,
     pub pull_count: usize,
     pub swap_offers: Vec<SwapOfferSnapshot>,
+    /// `(order id, route hash)` of every open cross-chain order this Account funds, by order id.
+    pub source_orders: Vec<(String, String)>,
     /// Exact `(give, want)` the ClauseEvaluator may execute per offer.
     pub pending_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
     /// The Account as our unanswered proposal leaves it: the state of the proof the peer may
@@ -1048,7 +1044,7 @@ fn pending_swap_fills<'a>(
         let Some(offer) = state.swap_offer(offer_id) else {
             continue;
         };
-        if offer.cross_jurisdiction().is_some() || offer.maker_is_left() == owner_is_left {
+        if offer.maker_is_left() == owner_is_left {
             continue;
         }
         if give_amount > &zero && want_amount > &zero && give_amount <= offer.give_amount() {

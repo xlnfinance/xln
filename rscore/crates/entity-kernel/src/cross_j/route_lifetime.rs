@@ -141,7 +141,6 @@ fn account_needs(view: &LocalAccountFinancialView, route: &CanonicalValue, order
     !view.active
         || pull_open("sourcePull")
         || pull_open("targetPull")
-        || view.swap_offers.contains_key(order_id)
         || view.queued_order_ids.contains(order_id)
         || view
             .staged

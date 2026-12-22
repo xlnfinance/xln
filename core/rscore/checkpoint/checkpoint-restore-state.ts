@@ -212,7 +212,7 @@ const decodeLendingKind = (value: unknown, index: number): AccountLendingIntentK
 };
 
 const decodeOffer = (value: unknown, index: number): SwapOffer => {
-  const row = rscoreCheckpointTuple(value, 14, `RESTORE_OFFER_${index}`);
+  const row = rscoreCheckpointTuple(value, 13, `RESTORE_OFFER_${index}`);
   const timeInForce = row[10] === null ? undefined : checkpointSafeInt(row[10], `OFFER_${index}_TIME_IN_FORCE`);
   if (timeInForce !== undefined && timeInForce !== 0 && timeInForce !== 1 && timeInForce !== 2) {
     return checkpointRestoreFail(`OFFER_${index}_TIME_IN_FORCE`);
@@ -231,13 +231,6 @@ const decodeOffer = (value: unknown, index: number): SwapOffer => {
     ...(timeInForce === undefined ? {} : { timeInForce }),
     makerIsLeft: !checkpointFlag(row[11], `OFFER_${index}_MAKER`),
     createdHeight: checkpointSafeInt(row[12], `OFFER_${index}_CREATED_HEIGHT`),
-    ...(row[13] === null
-      ? {}
-      : {
-          crossJurisdiction: decodeRscoreCanonicalValue(row[13], `OFFER_${index}_CROSS_JURISDICTION`) as NonNullable<
-            SwapOffer['crossJurisdiction']
-          >,
-        }),
   };
   if (offer.giveAmount <= 0n || offer.wantAmount <= 0n) return checkpointRestoreFail(`OFFER_${index}_AMOUNTS`);
   return offer;
@@ -500,7 +493,7 @@ export const decodeRscoreAccountStateTrees = (sectionValues: readonly unknown[])
   if (
     deltas.length > LIMITS.MAX_ACCOUNT_TOKEN_ROWS ||
     locks.length > LIMITS.MAX_ACCOUNT_HTLC_LOCKS ||
-    offers.length > LIMITS.MAX_ACCOUNT_SWAP_OFFERS
+    offers.length > LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS
   ) {
     checkpointRestoreFail('SECTION_LIMIT');
   }

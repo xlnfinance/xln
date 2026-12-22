@@ -17,6 +17,7 @@ import type {
   SwapCancelRequestEvent,
   SwapOfferEvent,
 } from '../../tx/handlers/account';
+import { liveSourceOrderRoute } from '../../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { markProposableAccount } from '../account/canonical-worklist';
 
 const recordAccountChange = (
@@ -89,14 +90,8 @@ const collectSwapEvents = (
   if (created) context.allSwapOffersCreated.push(...created);
   if (cancelRequests) {
     for (const cancel of cancelRequests) {
-      const offer = state.accounts.get(cancel.accountId)?.state.swapOffers?.get(cancel.offerId);
-      if (
-        offer?.crossJurisdiction &&
-        normalizeEntityRef(state.entityId) !==
-          normalizeEntityRef(offer.crossJurisdiction.source.counterpartyEntityId)
-      ) {
-        continue;
-      }
+      const route = liveSourceOrderRoute(state, cancel.accountId, cancel.offerId);
+      if (route && normalizeEntityRef(state.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) continue;
       context.allSwapCancelRequests.push(cancel);
     }
   }

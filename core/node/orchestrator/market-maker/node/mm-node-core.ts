@@ -63,8 +63,8 @@ import { type RuntimeAdapterSocket } from '../../../api/runtime-adapter/session/
 import { enqueueRuntimeInput, getP2P } from '../../../../runtime';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import { hasCertifiedCurrentProfileWitness } from '../../../../runtime/frame/dispatch';
-import type { AccountReplica, SwapOffer } from '../../../../types/account';
-import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { AccountReplica } from '../../../../types/account';
+import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { hasLocalSignerForEntitySigner } from '../../../../runtime/loop/loop-identity';
@@ -1074,20 +1074,27 @@ export const getMarketMakerTokenIds = (
   context: MarketMakerEntityContext,
 ): number[] => tokenIdsByContext.get(marketMakerContextKey(context)) ?? contextTokenIds(context);
 
+/** Same-chain offers and cross-chain orders of one Account together. */
+export const MAX_OPEN_ORDERS_PER_ACCOUNT =
+  LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS + LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS;
+
 /** Offers this side proposed and that still await their Account frame. */
 const collectProposedOfferIds = (account: AccountReplica): string[] =>
   [...(account.mempool ?? []), ...(account.pendingFrame?.accountTxs ?? [])].flatMap(tx => {
-    if (tx?.type !== 'swap_offer') return [];
-    const offerId = String(tx?.data?.offerId || '');
-    return offerId ? [offerId] : [];
+    if (tx.type === 'swap_offer') return [tx.data.offerId];
+    return tx.type === 'cross_pull_lock' ? [tx.data.crossJurisdiction.orderId] : [];
   });
 
-/** Every offerId on the Account, whichever party made it: placement must never collide. */
+/** Every open order id on the Account, whichever party made it: placement must never collide. */
 export const collectOfferIdsForAccount = (
   account: AccountReplica | null | undefined,
 ): Set<string> => {
   if (!account) return new Set();
-  return new Set([...[...account.state.swapOffers.keys()].map(String), ...collectProposedOfferIds(account)]);
+  return new Set([
+    ...account.state.swapOffers.keys(),
+    ...[...account.state.pulls?.values() ?? []].map(pull => pull.crossJurisdiction.orderId),
+    ...collectProposedOfferIds(account),
+  ]);
 };
 
 /**
@@ -2037,7 +2044,7 @@ export const planMarketMakerQuoteEntityInputs = (
     for (const offerId of collectQueuedSwapOfferIds(env, mmEntityId, hubEntityId)) {
       existingOfferIds.add(offerId);
     }
-    const remainingOpenSlots = Math.max(0, LIMITS.MAX_ACCOUNT_SWAP_OFFERS - existingOfferIds.size);
+    const remainingOpenSlots = Math.max(0, MAX_OPEN_ORDERS_PER_ACCOUNT - existingOfferIds.size);
     const allowedNewOffers = Math.min(
       Math.max(1, Math.floor(maxOffersPerAccount)),
       remainingOpenSlots,
@@ -2163,47 +2170,23 @@ export const hasCrossRouteRegistered = (env: RuntimeReplica, entityId: string, o
   return Boolean(route && route.status !== 'intent');
 };
 
-const isMatchingCrossOfferRoute = (
-  candidate: CrossJurisdictionSwapRoute | null | undefined,
-  expected: CrossJurisdictionSwapRoute,
-): boolean => {
-  if (!candidate) return false;
-  return (
-    String(candidate.orderId || '') === String(expected.orderId || '') &&
-    String(candidate.routeHash || '').toLowerCase() === String(expected.routeHash || '').toLowerCase()
-  );
-};
+const isMatchingCrossOrder = (binding: CrossJurisdictionPullBinding, route: CrossJurisdictionSwapRoute): boolean =>
+  binding.leg === 'source' && binding.orderId === route.orderId &&
+  binding.routeHash.toLowerCase() === String(route.routeHash || '').toLowerCase();
 
 const hasCommittedSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {
   const account = getAccountReplica(env, route.source.entityId, route.source.counterpartyEntityId);
-  if (!account) return false;
-  const committed = account.state.swapOffers?.get(route.orderId);
-  return isMatchingCrossOfferRoute(committed?.crossJurisdiction, route);
+  return [...account?.state.pulls?.values() ?? []].some(pull => isMatchingCrossOrder(pull.crossJurisdiction, route));
 };
 
 const hasPendingSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean => {
   const account = getAccountReplica(env, route.source.entityId, route.source.counterpartyEntityId);
-  if (!account) return false;
-  const pendingTxs = [...(account.mempool ?? []), ...(account.pendingFrame?.accountTxs ?? [])];
-  return pendingTxs.some(
-    tx =>
-      tx?.type === 'swap_offer' &&
-      String(tx.data?.offerId || '') === route.orderId &&
-      isMatchingCrossOfferRoute(tx.data?.crossJurisdiction, route),
-  );
+  return [...account?.mempool ?? [], ...account?.pendingFrame?.accountTxs ?? []]
+    .some(tx => tx.type === 'cross_pull_lock' && isMatchingCrossOrder(tx.data.crossJurisdiction, route));
 };
 
 const hasSourceAccountCrossOffer = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): boolean =>
   hasCommittedSourceAccountCrossOffer(env, route) || hasPendingSourceAccountCrossOffer(env, route);
-
-const getCommittedSourceAccountCrossOffer = (
-  env: RuntimeReplica,
-  route: CrossJurisdictionSwapRoute,
-): SwapOffer | null => {
-  const account = getAccountReplica(env, route.source.entityId, route.source.counterpartyEntityId);
-  const committed = account?.state.swapOffers?.get(route.orderId);
-  return isMatchingCrossOfferRoute(committed?.crossJurisdiction, route) ? (committed ?? null) : null;
-};
 
 export const collectPendingCrossRequestOrderIds = (env: RuntimeReplica, entityId: string): Set<string> => {
   const normalizedEntityId = normalizeEntityRef(entityId);
@@ -2228,7 +2211,7 @@ export const hasMarketMakerCrossOffer = (env: RuntimeReplica, spec: MarketMakerO
 export const hasFinalizedMarketMakerCrossOffer = (env: RuntimeReplica, spec: MarketMakerOfferSpec): boolean => {
   const route = spec.crossJurisdiction;
   if (!route) return false;
-  return Boolean(getCommittedSourceAccountCrossOffer(env, route));
+  return hasCommittedSourceAccountCrossOffer(env, route);
 };
 
 export const hasUncommittedMarketMakerCrossOffer = (

@@ -91,6 +91,14 @@ fn htlc_lock(byte: u8) -> AccountTx {
 }
 
 /// A cross-market opening lock as the readiness views see it.
+/// The part of a cross-chain opening that names its order.
+fn order_binding(order_id: &str) -> CanonicalValue {
+    CanonicalValue::Object(vec![(
+        "orderId".into(),
+        CanonicalValue::String(order_id.into()),
+    )])
+}
+
 fn opening_lock(pull_id: &str) -> AccountTx {
     AccountTx::CrossPullLock {
         data: CanonicalValue::Object(vec![
@@ -100,7 +108,7 @@ fn opening_lock(pull_id: &str) -> AccountTx {
                 CanonicalValue::Number(CanonicalNumber::from_u32(1)),
             ),
             ("amount".into(), CanonicalValue::BigInt(0.into())),
-            ("crossJurisdiction".into(), CanonicalValue::Null),
+            ("crossJurisdiction".into(), order_binding(pull_id)),
             ("crossJurisdictionRoute".into(), CanonicalValue::Null),
         ]),
     }
@@ -310,7 +318,7 @@ fn waiting_opening_lets_other_account_work_go() {
                 CanonicalValue::Number(CanonicalNumber::from_u32(1)),
             ),
             ("amount".into(), CanonicalValue::BigInt(amount)),
-            ("crossJurisdiction".into(), CanonicalValue::Null),
+            ("crossJurisdiction".into(), order_binding(pull_id)),
             ("crossJurisdictionRoute".into(), CanonicalValue::Null),
         ]),
     };

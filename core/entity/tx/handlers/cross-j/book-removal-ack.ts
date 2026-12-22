@@ -10,6 +10,7 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { ApplyEntityTxOptions } from '../../apply';
 import { normalizeEntityRef } from '../../account-key';
+import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { prepareEntityTxState } from '../../../state-clone';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
@@ -31,7 +32,6 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
     throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_SOURCE_HUB_REQUIRED', `CROSS_J_BOOK_REMOVAL_ACK_SOURCE_HUB_REQUIRED:order=${route.orderId}:entity=${newState.entityId}`);
   }
   const visible = newState.accounts.get(entityTx.data.sourceAccountId);
-  const offer = visible?.state.swapOffers?.get(route.orderId);
   const currentRoute = newState.crossJurisdictionSwaps?.get(route.orderId);
   if (!currentRoute) {
     throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING', `CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING:order=${route.orderId}:account=${entityTx.data.sourceAccountId}`);
@@ -80,7 +80,7 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
   if (isCrossJurisdictionTerminalStatus(currentRoute.status)) {
     return { newState, outputs: [], accountTxs: [] };
   }
-  if (!visible || !offer?.crossJurisdiction) {
+  if (!liveSourceOrderRoute(newState, entityTx.data.sourceAccountId, route.orderId)) {
     throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING', `CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING:order=${route.orderId}:account=${entityTx.data.sourceAccountId}`);
   }
   markCrossJurisdictionBookAdmissionClosed(

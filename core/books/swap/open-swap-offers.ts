@@ -18,7 +18,6 @@ export function listOpenSwapOffers(state: {
         wantAmount: offer.wantAmount,
         createdHeight,
         priceTicks: offer.priceTicks,
-        ...(offer.crossJurisdiction ? { crossJurisdiction: offer.crossJurisdiction } : {}),
       });
     }
   }

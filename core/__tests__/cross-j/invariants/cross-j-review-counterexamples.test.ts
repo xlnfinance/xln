@@ -14,12 +14,10 @@ import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handl
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import type { AccountTx } from '../../../types/account';
-import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta, putTestAccountPull, putTestAccountSwapOffer } from '../../helpers/cross-j';
+import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta, putTestAccountPull } from '../../helpers/cross-j';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { hasProposableAccount } from '../../../entity/consensus/account/work-index';
-import { getStaticSwapTokenDimensions } from '../../../books/swap/types';
-import { validateCrossJurisdictionSourceBinding } from '../../../account/tx/handlers/swap/offer/cross-j-binding';
 import { LIMITS } from '../../../config/constants';
 import type { EntityState } from '../../../entity/types';
 import { handleOrderbookSweepCrossJurisdictionEntityTx } from '../../../entity/tx/handlers/cross-j/sweep';
@@ -107,7 +105,7 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
     if (txs.length > 0) await applyAccountInput(consensus, getTestAccountForWrite(hub, peer), { kind: 'enqueue', txs });
     return { txs: txs.map(tx => tx.type), events: readEntityFrameEvents(result.newState) };
   };
-  expect((await register(state, entity('01'), 'first')).txs).toEqual(['cross_pull_lock', 'swap_offer']);
+  expect((await register(state, entity('01'), 'first')).txs).toEqual(['cross_pull_lock']);
   expect((await register(target, entity('04'), 'first')).txs).toEqual(['cross_pull_lock']);
   const second = await register(state, entity('01'), 'second');
   expect(second.txs).toEqual([]);
@@ -120,7 +118,7 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
     await applyAccountInput(consensus, getTestAccountForWrite(hub, entity(peer)), { kind: 'enqueue', txs: [work] });
   }
   const account = getTestAccountForWrite(state, entity('01'));
-  const opening = account.mempool.slice(0, 2);
+  const opening = account.mempool.slice(0, 1);
   expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual(opening);
   putTestAccountDelta(account, { ...funded, leftCreditLimit: 0n });
   expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual([work]);
@@ -330,17 +328,19 @@ test('a cancel beside a late opening waits for the sweep, and one for a same-cha
   const accountId = entity('01');
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   state.orderbookExt = { books: new Map(), orderPairs: new Map() } as never;
-  const cancelled = (crossJurisdiction?: CrossJurisdictionSwapRoute) => {
-    getTestAccountForWrite(state, accountId).state.swapOffers =
-      new Map([[route.orderId, { offerId: route.orderId, crossJurisdiction }]]) as never;
+  const cancelled = (isCrossChain: boolean) => {
+    const account = getTestAccountForWrite(state, accountId).state;
+    account.swapOffers = new Map(isCrossChain ? [] : [[route.orderId, { offerId: route.orderId }]]) as never;
+    account.pulls = new Map(isCrossChain
+      ? [[route.sourcePull!.pullId, { crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source') }]] : []) as never;
     const { accountTxs, crossJurisdictionFills } = processOrderbookCancels(state, [{ accountId, offerId: route.orderId }]);
     return { resolves: accountTxs.map(({ tx }) => tx.type), fills: crossJurisdictionFills.length };
   };
-  expect(cancelled(route)).toEqual({ resolves: [], fills: 0 });
-  expect(cancelled()).toEqual({ resolves: ['swap_resolve'], fills: 0 });
+  expect(cancelled(true)).toEqual({ resolves: [], fills: 0 });
+  expect(cancelled(false)).toEqual({ resolves: ['swap_resolve'], fills: 0 });
   state.crossJurisdictionBookAdmissions =
     new Map([[crossJurisdictionBookAdmissionKeyFor(accountId, route.orderId), { route }]]) as never;
-  expect(cancelled(route)).toEqual({ resolves: [], fills: 1 });
+  expect(cancelled(true)).toEqual({ resolves: [], fills: 1 });
 });
 
 test('review 5: route clock differing from the source Account is not stored', async () => {
@@ -894,9 +894,6 @@ test('an expired order in the book of another Entity closes only after the remov
   const pull = route.sourcePull!;
   putTestAccountPull(account, pull.pullId, { ...pull, amount: pull.signedAmount, claimedRatio: 0,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
-  putTestAccountSwapOffer(account, { offerId: route.orderId, ...getStaticSwapTokenDimensions(1, 1),
-    giveTokenId: 1, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 900n, maxFee: 0n, minNetReceive: 900n,
-    priceTicks: 900n, timeInForce: 0, makerIsLeft: true, createdHeight: 0, crossJurisdiction: route });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, state, { type: 'orderbookSweepCrossJurisdiction', data: { orderId: route.orderId } });
   expect(swept.accountTxs).toEqual([]);
@@ -919,17 +916,4 @@ test('a fill notice without its step or totals never reaches the reducer', () =>
     const { [field]: _missing, ...rest } = data;
     expect(() => validateEntityTx({ type: 'crossJurisdictionFillNotice', data: rest }, 'T')).toThrow();
   }
-});
-
-test('a source offer names the id and the tokens of its route', () => {
-  const route = resting();
-  const { state } = context('sourceHub');
-  const account = getTestAccountForWrite(state, entity('01')).state;
-  const offer = (giveTokenId: number, wantTokenId: number, offerId = route.orderId) => validateCrossJurisdictionSourceBinding(account, { type: 'swap_offer', data: {
-    offerId, ...getStaticSwapTokenDimensions(1, 1), giveTokenId, giveAmount: 1_000n, wantTokenId, wantAmount: 900n,
-    maxFee: 0n, minNetReceive: 900n, priceTicks: 900n, timeInForce: 0, crossJurisdiction: route } });
-  expect(offer(1, 3)).toBe('Cross-j offer token route mismatch');
-  expect(offer(3, 1)).toBe('Cross-j offer token route mismatch');
-  expect(offer(1, 1)).not.toBe('Cross-j offer token route mismatch');
-  expect(offer(1, 1, 'another')).toBe('Cross-j offer id is not the route order id');
 });

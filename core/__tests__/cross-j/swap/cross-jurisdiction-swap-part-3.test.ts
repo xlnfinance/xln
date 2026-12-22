@@ -73,7 +73,6 @@ const buildPreparedCrossJurisdictionRoute = (
     options,
   );
 
-import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE } from '../../../books/swap/types';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
@@ -104,7 +103,7 @@ import {
   getTestAccountForWrite,
   openWritableEntityAccounts,
   putTestAccountPull,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
   registerTestSigner,
   secret,
   prepareJEventInput,
@@ -504,21 +503,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
     const account = getTestAccountForWrite(state, sourceHub);
     account.currentFrame.prevFrameHash = 'genesis';
-    putTestAccountSwapOffer(account, {
-      offerId: route.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: 1_000n,
-      wantTokenId: 1,
-      wantAmount: 900n,
-      maxFee: 0n,
-      minNetReceive: 900n,
-      priceTicks: 900n,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...route, status: 'resting' },
-    });
+    putTestCrossPull(account, { ...route, status: 'resting' });
     addReplica(env, state, signer);
     const replica = env.state.eReplicas.get(`${state.entityId}:${signer}`)!;
 
@@ -667,21 +652,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       state.crossJurisdictionSwaps?.set(route.orderId, { ...route, status: 'resting' });
       const counterparty = state.entityId === sourceUser ? sourceHub : sourceUser;
       const account = getTestAccountForWrite(state, counterparty);
-      putTestAccountSwapOffer(account, {
-        offerId: route.orderId,
-        ...getStaticSwapTokenDimensions(1, 1),
-        giveTokenId: 1,
-        giveAmount: sourceTotal,
-        wantTokenId: 1,
-        wantAmount: targetTotal,
-        maxFee: 0n,
-        minNetReceive: targetTotal,
-        priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
-        timeInForce: 0,
-        makerIsLeft: account.state.leftEntity === sourceUser,
-        createdHeight: 0,
-        crossJurisdiction: { ...route, status: 'resting' },
-      });
+      putTestCrossPull(account, { ...route, status: 'resting' });
     }
 
     addReplica(env, sourceUserState, sourceUserSigner);
@@ -708,7 +679,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     ).toBe(false);
 
     const hubState = hubResult.workingReplica.state;
-    expect(hubState.accounts.get(sourceUser)?.state.swapOffers.has(route.orderId)).toBe(true);
+    expect(hubState.accounts.get(sourceUser)?.state.pulls?.has(route.sourcePull!.pullId)).toBe(true);
     const updatedRoute = hubState.crossJurisdictionSwaps?.get(route.orderId);
     expect(updatedRoute?.status).toBe('partially_filled');
     expect(updatedRoute?.cumulativeFillRatio).toBe(16_384);

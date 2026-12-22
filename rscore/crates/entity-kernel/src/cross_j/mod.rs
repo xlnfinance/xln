@@ -2473,6 +2473,44 @@ fn routed_for_route(
     Ok(routed(entity_id, Some(signer), txs))
 }
 
+/// The route of an order that lives in this Account as a source Pull. The Entity record owns the
+/// route, so a live Pull without its exact record is corrupted committed state.
+/// TS `liveSourceOrderRoute`.
+pub(crate) fn live_source_order_route<'a>(
+    state: &'a EntityStateSlice,
+    account: Option<&crate::local_financial::LocalAccountFinancialView>,
+    order_id: &str,
+) -> Result<Option<&'a CanonicalValue>, EntityKernelError> {
+    let live = account.into_iter().flat_map(|view| view.pulls.values());
+    match live
+        .filter_map(xln_rscore_engine::live_source_order)
+        .find(|(live, _)| *live == order_id)
+    {
+        Some((_, route_hash)) => recorded_route(state, order_id, route_hash).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The stored route that a live Pull is bound to.
+pub(crate) fn recorded_route<'a>(
+    state: &'a EntityStateSlice,
+    order_id: &str,
+    route_hash: &str,
+) -> Result<&'a CanonicalValue, EntityKernelError> {
+    let routes = state.cross_jurisdiction_swaps.as_ref();
+    routes
+        .and_then(|routes| routes.get(order_id))
+        .filter(|route| {
+            text(route, "routeHash").is_some_and(|hash| hash.eq_ignore_ascii_case(route_hash))
+        })
+        .ok_or_else(|| {
+            invalid(
+                EntityTxKind::RemoveCrossJurisdictionBookOrder,
+                format!("CROSS_J_LIVE_ORDER_ROUTE_MISSING:{order_id}"),
+            )
+        })
+}
+
 pub(crate) fn plan_dispute_book_removal(
     local_entity_id: &str,
     counterparty_entity_id: &str,
@@ -2730,15 +2768,9 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
     state: &mut EntityStateSlice,
     account_id: &str,
     offer_id: &str,
-    account_view: Option<&crate::local_financial::LocalAccountFinancialView>,
+    route: CanonicalValue,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
-    let route = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(offer_id))
-        .cloned()
-        .ok_or_else(|| invalid(kind, format!("ROUTE_MISSING:{offer_id}")))?;
     let local = normalized(&state.entity_id);
     let source_hub = nested_text(&route, "source", "counterpartyEntityId")
         .map(normalized)
@@ -2783,11 +2815,8 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         });
     }
     // Local book: only the matcher owns the canonical book (TS returns without
-    // an orderbook extension), and a cancel for an offer that is already gone
-    // is a no-op.
-    if state.orderbook.is_none()
-        || !account_view.is_some_and(|view| view.swap_offers.contains_key(offer_id))
-    {
+    // an orderbook extension).
+    if state.orderbook.is_none() {
         return Ok(CrossJurisdictionApplyResult::default());
     }
     // A late opening never enters this Hub's book; its scheduled sweep clears the order.
@@ -3107,35 +3136,12 @@ fn registration_work(
     );
     if local == source_hub {
         let source = field(route, "source").ok_or_else(|| invalid(kind, "SOURCE_MISSING"))?;
-        let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
         let account_id =
             text(source, "entityId").ok_or_else(|| invalid(kind, "SOURCE_USER_MISSING"))?;
         let account_id = registration_account(state, route, account_id, kind)?;
-        let give_token_id = required_u32(source, "tokenId", kind)?;
-        let want_token_id = required_u32(target, "tokenId", kind)?;
-        let give_amount = required_bigint(source, "amount", kind)?;
-        let want_amount = required_bigint(target, "amount", kind)?;
         return Ok(vec![AccountProposalWork {
             account_id,
-            txs: vec![
-                cross_pull_lock(route, "source", kind)?,
-                AccountTx::SwapOffer {
-                    offer_id: route_order_id(kind, route)?.to_string(),
-                    give_token_id,
-                    give_token_decimals: crate::canonical_token_decimals(give_token_id)
-                        .ok_or_else(|| invalid(kind, "GIVE_TOKEN_METADATA_MISSING"))?,
-                    give_amount,
-                    want_token_id,
-                    want_token_decimals: crate::canonical_token_decimals(want_token_id)
-                        .ok_or_else(|| invalid(kind, "WANT_TOKEN_METADATA_MISSING"))?,
-                    want_amount: want_amount.clone(),
-                    max_fee: BigInt::from(0),
-                    min_net_receive: want_amount,
-                    time_in_force: Some(0),
-                    price_ticks: bigint(route, "priceTicks"),
-                    cross_jurisdiction: Some(route.clone()),
-                },
-            ],
+            txs: vec![cross_pull_lock(route, "source", kind)?],
         }]);
     }
     if local == target_hub {
@@ -3698,11 +3704,7 @@ fn apply_book_order_removed(
     if terminal_route(&current) {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    if account_views
-        .get(&source_account)
-        .and_then(|view| view.swap_offers.get(&order_id))
-        .is_none_or(|offer| offer.cross_jurisdiction.is_none())
-    {
+    if live_source_order_route(state, account_views.get(&source_account), &order_id)?.is_none() {
         return Err(rejected(
             tx.kind,
             "CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING",
@@ -4916,16 +4918,10 @@ fn apply_clear_request(
                 format!("SOURCE_PARTICIPANT_REQUIRED:{order_id}:{local}"),
             ));
         }
-        let view = account_views
-            .get(&source_hub)
-            .ok_or_else(|| invalid(tx.kind, format!("ACCOUNT_VIEW_MISSING:{source_hub}")))?;
-        if view
-            .swap_offers
-            .get(&order_id)
-            .and_then(|offer| offer.cross_jurisdiction.as_ref())
-            .is_none()
-        {
-            return Err(invalid(tx.kind, format!("SOURCE_OFFER_MISSING:{order_id}")));
+        if live_source_order_route(state, account_views.get(&source_hub), &order_id)?.is_none() {
+            return Ok(status_only(format!(
+                "🌉 Cross-j clear {order_id} ignored: no live source pull"
+            )));
         }
         if !cancel_remainder && committed_fill(&route, tx.kind)?.0 == 0 {
             return Ok(status_only(format!(
@@ -4980,7 +4976,7 @@ fn apply_clear_request(
     let (ratio, _, _) = committed_fill(&route, tx.kind)?;
     let view = account_views.get(&source_user);
     if (cancel_remainder || ratio > 0)
-        && view.is_some_and(|view| view.swap_offers.contains_key(&order_id))
+        && live_source_order_route(state, view, &order_id)?.is_some()
         && awaits_book_removal(&local, &route)
     {
         return Ok(CrossJurisdictionApplyResult {
@@ -4995,8 +4991,7 @@ fn apply_clear_request(
             ))
         });
     }
-    // The user-side Account offer stays open until the pull close deletes it;
-    // only a still-resting local book row has to leave before the reveal.
+    // Only a still-resting local book row has to leave before the reveal.
     let mut prelude = CrossJurisdictionApplyResult::default();
     if view.is_some()
         && state.orderbook.as_ref().is_some_and(|orderbook| {

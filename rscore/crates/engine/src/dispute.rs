@@ -501,9 +501,6 @@ pub fn build_dispute_proof_body(
     offers.sort_by(|left, right| left.offer_id().cmp(right.offer_id()));
     let mut swaps = Vec::with_capacity(offers.len());
     for offer in offers {
-        if offer.cross_jurisdiction().is_some() {
-            continue;
-        }
         swaps.push(Swap {
             owner_is_left: offer.maker_is_left(),
             fill_or_kill: offer.time_in_force() == Some(2),

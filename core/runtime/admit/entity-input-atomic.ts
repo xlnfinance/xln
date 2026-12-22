@@ -247,10 +247,9 @@ const targetCreditRefusal = (
   const to = openingProposal(target);
   if (!from || from.ack || !to || !stagedAtomicLegCommitted(source)
     || !target.result.entityFrameCommitted || !isCommittedEntityInput(target.result.outcome)) return false;
-  const [lock, offer, extra] = from.proposal.frame.accountTxs;
+  const [lock, extra] = from.proposal.frame.accountTxs;
   const pull = isolatedTargetPull(to.proposal.frame);
   if (extra || lock?.type !== 'cross_pull_lock' || lock.data.crossJurisdiction.leg !== 'source'
-    || offer?.type !== 'swap_offer' || !offer.data.crossJurisdiction
     || !pull || pull.crossJurisdiction.orderId !== lock.data.crossJurisdiction.orderId
     || pull.crossJurisdiction.routeHash !== lock.data.crossJurisdiction.routeHash) return false;
   const original = env.state.eReplicas.get(source.replicaKey)?.state.accounts.get(from.fromEntityId);

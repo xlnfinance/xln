@@ -69,7 +69,6 @@ export const HASHABLE_SWAP_OFFER_FIELDS = [
   'timeInForce',
   'makerIsLeft',
   'createdHeight',
-  'crossJurisdiction',
 ] as const satisfies readonly (keyof SwapOffer)[];
 
 export const HASHABLE_SETTLEMENT_DIFF_FIELDS = [

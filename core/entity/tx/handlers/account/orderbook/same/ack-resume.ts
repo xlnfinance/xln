@@ -71,7 +71,7 @@ export const releasedSamePairs = (
     const resolving = new Set<string>();
     for (const tx of current.mempool) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
     for (const [offerId, offer] of current.state.swapOffers) {
-      if (offer.crossJurisdiction || !previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
       if (!released.has('all') && !released.has(offer.wantTokenId)) continue;
       if (blocked?.has('all') || blocked?.has(offer.wantTokenId)) continue;
       collectCrossedOrder(ext, swapKey(id, offerId), quotes, pairs);

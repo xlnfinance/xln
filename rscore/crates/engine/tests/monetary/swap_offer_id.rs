@@ -86,7 +86,6 @@ fn swap_offer(offer_id: &str) -> AccountTx {
         min_net_receive: 2_475_000.into(),
         time_in_force: Some(0),
         price_ticks: Some(25_000.into()),
-        cross_jurisdiction: None,
     }
 }
 

@@ -80,6 +80,7 @@ import {
 } from '../../extensions/cross-j';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { parseCrossJDeadlines } from '../../extensions/cross-j/deadlines';
+import { isOrderIdLive } from '../../extensions/cross-j/pull-binding';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import { LIMITS } from '../../config/constants';
 import type { AccountInput, AccountReplica, AccountTx } from '../../types/account';
@@ -436,9 +437,10 @@ class BilateralHarness {
    */
   buildPullLockTx(side: HarnessSide, orderNum: number, tokenId: number, amount: bigint): Extract<AccountTx, { type: 'cross_pull_lock' }> {
     const account = this.committed(side);
-    const orderId = `ord${orderNum}`;
-    const fullHash = `0x${((orderNum * 17 + 3) & 0xff).toString(16).padStart(2, '0').repeat(32)}`;
-    const partialRoot = `0x${((orderNum * 29 + 7) & 0xff).toString(16).padStart(2, '0').repeat(32)}`;
+    const orderId = `${side}-ord${orderNum}`;
+    const ladder = side === 'alpha' ? orderNum : orderNum + 100;
+    const fullHash = `0x${((ladder * 17 + 3) & 0xff).toString(16).padStart(2, '0').repeat(32)}`;
+    const partialRoot = `0x${((ladder * 29 + 7) & 0xff).toString(16).padStart(2, '0').repeat(32)}`;
     const left = account.state.leftEntity;
     const right = account.state.rightEntity;
     const expiresAt = 20_000;
@@ -513,7 +515,7 @@ class BilateralHarness {
    * a deterministic no-op — the same precondition discipline the audit asked
    * for instead of blind type-dropping.
    */
-  private instantiate(side: HarnessSide, spec: HarnessTxSpec, batchPullIds: Set<string>): readonly AccountTx[] {
+  private instantiate(side: HarnessSide, spec: HarnessTxSpec, batchOrderIds: Set<string>): readonly AccountTx[] {
     const self = this.sides[side];
     const peer = this.sides[PEER_OF[side]];
     const byLeft = isLeftEntity(self.entityId, peer.entityId);
@@ -581,25 +583,23 @@ class BilateralHarness {
       case 'swap_cancel': {
         const offerId = `offer${spec.offerId}`;
         const offer = this.committed(side).state.swapOffers.get(offerId);
-        if (!offer || offer.crossJurisdiction) return [];
+        if (!offer) return [];
         if (byLeft === offer.makerIsLeft) return []; // only the counterparty resolves
         return [swapResolveTx(offer)];
       }
       case 'cross_pull_lock': {
         const account = this.committed(side);
         const tx = this.buildPullLockTx(side, spec.orderId, spec.tokenId, spec.amount);
-        const pullId = tx.data.pullId;
-        // Model bound (finding C2-H2): the Entity command planner never emits
-        // two live pulls for one order leg, and a second same-pullId
-        // cross_pull_lock — which local enqueue DOES admit (fingerprint dedup
-        // only catches exact bytes) — trips the proposal halt_runtime
+        const { orderId } = tx.data.crossJurisdiction;
+        // Model bound (finding C2-H2): the Entity planner proposes a lock only
+        // while its order id is free in the Account, and local enqueue admits a
+        // second one of the same order, which trips the proposal halt_runtime
         // tripwire CROSS_J_PULL_LOCK_PROPOSAL_FAILED. The random model keeps
         // the planner invariant; the halt itself is pinned in its own test.
-        const queuedDuplicate = [...account.mempool, ...(account.pendingFrame?.accountTxs ?? [])]
-          .some(tx => tx.type === 'cross_pull_lock' && tx.data.pullId === pullId)
-          || batchPullIds.has(pullId);
-        if (account.state.pulls?.has(pullId) || queuedDuplicate) return [];
-        batchPullIds.add(pullId);
+        const queued = [...account.mempool, ...(account.pendingFrame?.accountTxs ?? [])]
+          .some(tx => tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction.orderId === orderId);
+        if (queued || batchOrderIds.has(orderId) || isOrderIdLive(account.state, orderId)) return [];
+        batchOrderIds.add(orderId);
         return [tx];
       }
       case 'rebalance_policy':
@@ -657,8 +657,8 @@ class BilateralHarness {
     this.coverage.opCounts.set(op.kind, (this.coverage.opCounts.get(op.kind) ?? 0) + 1);
     switch (op.kind) {
       case 'admit': {
-        const batchPullIds = new Set<string>();
-        const txs = op.txs.flatMap(tx => this.instantiate(op.side, tx, batchPullIds));
+        const batchOrderIds = new Set<string>();
+        const txs = op.txs.flatMap(tx => this.instantiate(op.side, tx, batchOrderIds));
         await this.admitRaw(op.side, txs);
         return undefined;
       }
@@ -907,7 +907,7 @@ const txSpecArb = fc.oneof(
   { weight: 8, arbitrary: fc.record({ kind: fc.constant('htlc_resolve' as const), lockId: lockIdArb, outcome: fc.constantFrom('secret' as const, 'error' as const) }) },
   { weight: 8, arbitrary: fc.record({ kind: fc.constant('swap_offer' as const), offerId: offerIdArb, giveTokenId: swapTokenPairArb.map(([give]) => give), wantTokenId: swapTokenPairArb.map(([, want]) => want), amount: swapAmountArb }) },
   { weight: 5, arbitrary: fc.record({ kind: fc.constant('swap_cancel' as const), offerId: offerIdArb }) },
-  { weight: 4, arbitrary: fc.record({ kind: fc.constant('cross_pull_lock' as const), orderId: fc.integer({ min: 1, max: 3 }), tokenId: tokenIdArb, amount: fc.bigInt({ min: 10n, max: 2_000n }) }) },
+  { weight: 4, arbitrary: fc.record({ kind: fc.constant('cross_pull_lock' as const), orderId: fc.integer({ min: 1, max: 3 }), tokenId: fc.constantFrom(1, 3), amount: fc.bigInt({ min: 10n, max: 2_000n }) }) },
   { weight: 5, arbitrary: fc.record({ kind: fc.constant('rebalance_policy' as const), tokenId: tokenIdArb, policyVersion: fc.integer({ min: 1, max: 3 }), baseFee: fc.bigInt({ min: 0n, max: 5n }), liquidityFeeBps: fc.bigInt({ min: 0n, max: 100n }), gasFee: fc.bigInt({ min: 0n, max: 3n }) }) },
   { weight: 6, arbitrary: fc.record({ kind: fc.constant('request_collateral' as const), tokenId: tokenIdArb, amount: fc.bigInt({ min: 20n, max: 500n }), feeAmount: fc.bigInt({ min: 1n, max: 9n }) }) },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('rebalance_refund' as const), tokenId: tokenIdArb }) },

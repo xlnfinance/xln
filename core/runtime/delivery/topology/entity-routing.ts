@@ -19,10 +19,9 @@ import { validateDeliverableEntityInput } from './routing-validation';
 import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
-import { getTokenDecimalsOrNull } from '../../../account/utils';
 import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
-import { cloneCrossJurisdictionRoute, verifyCrossJurisdictionRouteHashMatches } from '../../../extensions/cross-j';
+import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
@@ -173,14 +172,8 @@ const sourceAdmissionResolved = (accountInput: AccountInput): boolean => {
   if (!proposal) return false;
   const pulls = crossPulls(proposal.frame.accountTxs, 'source');
   if (pulls.length === 0) return false;
-  const bindings = pulls.map(pull => pull.data.crossJurisdiction);
-  const routeKeys = bindings.map(binding => admissionKey(binding.orderId, binding.routeHash));
-  if (new Set(routeKeys).size !== routeKeys.length) return false;
-  return bindings.every(binding => proposal.frame.accountTxs.some(tx =>
-    tx.type === 'swap_offer' &&
-    tx.data.crossJurisdiction?.orderId === binding.orderId &&
-    String(tx.data.crossJurisdiction?.routeHash || '').toLowerCase() ===
-      String(binding.routeHash || '').toLowerCase()));
+  const routeKeys = pulls.map(({ data }) => admissionKey(data.crossJurisdiction.orderId, data.crossJurisdiction.routeHash));
+  return new Set(routeKeys).size === routeKeys.length;
 };
 
 const findInputReplica = (
@@ -271,52 +264,6 @@ const ancestorPullCloseCommitted = (
     proof.closeMode === committed.closeMode);
 };
 
-const sameRoutePull = (
-  left: CrossJurisdictionSwapRoute['sourcePull'] | undefined,
-  right: CrossJurisdictionSwapRoute['sourcePull'] | undefined,
-): boolean => {
-  if (!left || !right || typeof left.pullId !== 'string' || left.pullId.length === 0) return false;
-  const fullHash = normalizeNonEmptyHex(right.fullHash);
-  const partialRoot = normalizeNonEmptyHex(right.partialRoot);
-  return Boolean(fullHash && partialRoot &&
-    left.pullId === right.pullId &&
-    left.tokenId === right.tokenId &&
-    left.amount === right.amount &&
-    left.signedAmount === right.signedAmount &&
-    left.deadline === right.deadline &&
-    normalizeNonEmptyHex(left.fullHash) === fullHash &&
-    normalizeNonEmptyHex(left.partialRoot) === partialRoot);
-};
-
-const ancestorSwapOfferCommitted = (
-  replica: EntityReplica,
-  tx: Extract<AccountTx, { type: 'swap_offer' }>,
-): boolean => {
-  const b = tx.data?.crossJurisdiction;
-  if (!b || typeof b.orderId !== 'string' || typeof b.routeHash !== 'string') return false;
-  const stored = replica.state.crossJurisdictionSwaps?.get(b.orderId);
-  if (!stored || !stored.source || !stored.target || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
-  const routeHash = normalizeNonEmptyHex(stored.routeHash);
-  const giveDecimals = getTokenDecimalsOrNull(stored.source.tokenId);
-  const wantDecimals = getTokenDecimalsOrNull(stored.target.tokenId);
-  return Boolean(routeHash && giveDecimals !== null && wantDecimals !== null &&
-    normalizeNonEmptyHex(b.routeHash) === routeHash &&
-    verifyCrossJurisdictionRouteHashMatches(b, routeHash) &&
-    sameRoutePull(b.sourcePull, stored.sourcePull) &&
-    sameRoutePull(b.targetPull, stored.targetPull) &&
-    tx.data.offerId === stored.orderId &&
-    tx.data.giveTokenId === stored.source.tokenId &&
-    tx.data.giveTokenDecimals === giveDecimals &&
-    tx.data.giveAmount === stored.source.amount &&
-    tx.data.wantTokenId === stored.target.tokenId &&
-    tx.data.wantTokenDecimals === wantDecimals &&
-    tx.data.wantAmount === stored.target.amount &&
-    tx.data.maxFee === 0n &&
-    tx.data.minNetReceive === stored.target.amount &&
-    tx.data.priceTicks === stored.priceTicks &&
-    tx.data.timeInForce === 0);
-};
-
 const ancestorFrameTxsAllCommitted = (
   replica: EntityReplica,
   account: AccountReplica,
@@ -327,18 +274,9 @@ const ancestorFrameTxsAllCommitted = (
   const locks = accountTxs.filter((tx): tx is Extract<AccountTx, { type: 'cross_pull_lock' }> => tx.type === 'cross_pull_lock');
   const closes = accountTxs.filter((tx): tx is CrossJCloseTx => tx.type === 'cross_pull_close');
   if ((locks.length > 0) === (closes.length > 0)) return false;
-  const lockKeys = new Set(locks.flatMap(lock => {
-    const b = lock.data?.crossJurisdiction;
-    return b ? [admissionKey(b.orderId, b.routeHash)] : [];
-  }));
   return accountTxs.every(tx => {
     if (tx.type === 'cross_pull_lock') return ancestorPullLockCommitted(replica, counterpartyId, tx);
     if (tx.type === 'cross_pull_close') return ancestorPullCloseCommitted(replica, account, counterpartyId, tx);
-    if (tx.type === 'swap_offer') {
-      const b = tx.data?.crossJurisdiction;
-      return Boolean(b && b.routeHash && lockKeys.has(admissionKey(b.orderId, b.routeHash)) &&
-        ancestorSwapOfferCommitted(replica, tx));
-    }
     return false;
   });
 };

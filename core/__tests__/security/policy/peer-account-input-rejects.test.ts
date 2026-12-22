@@ -23,7 +23,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import { createEmptyEnv } from '../../../runtime';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import { entity, jref, makeAccount, makeJurisdiction, putTestAccountDelta, putTestAccountPull } from '../../helpers/cross-j';
+import { entity, jref, makeAccount, makeJurisdiction, putTestAccountDelta } from '../../helpers/cross-j';
 import { parseCrossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 const SELF = entity('11');
@@ -125,15 +125,6 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     }
   });
 
-  const crossOffer = (route: Record<string, unknown>): AccountTx => ({
-    type: 'swap_offer',
-    data: {
-      offerId: 'cross-offer-1', giveTokenId: 1, giveTokenDecimals: 18, giveAmount: 10n ** 18n,
-      wantTokenId: 2, wantTokenDecimals: 18, wantAmount: 10n ** 18n, maxFee: 0n, minNetReceive: 10n ** 18n,
-      crossJurisdiction: route as never,
-    },
-  });
-
   const expiresAt = 20_000;
   const deadlines = parseCrossJDeadlines({ expiresAt });
   const pull = { pullId: `0x${'aa'.repeat(32)}`, tokenId: 1, amount: 10n ** 18n, signedAmount: 10n ** 18n, deadline: deadlines.source,
@@ -148,20 +139,24 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
     sourcePull: { ...pull }, targetPull: { ...pull, pullId: `0x${'dd'.repeat(32)}`, tokenId: 2, deadline: deadlines.target },
   });
 
-  test('swap_offer: a record-only cross-j route without makerEntityId is a shape reject, not a TypeError', async () => {
-    const { makerEntityId: _omitted, ...route } = validRoute();
-    await expectTypedFrameRejection(makeAccount(SELF, PEER), crossOffer(route), 'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=makerEntityId');
+  const crossLock = (route: Record<string, unknown>): AccountTx => ({
+    type: 'cross_pull_lock',
+    data: {
+      pullId: pull.pullId, deadline: pull.deadline, tokenId: 1, amount: pull.signedAmount,
+      fullHash: pull.fullHash, partialRoot: pull.partialRoot,
+      crossJurisdiction: { leg: 'source', orderId: 'order-1', routeHash: `0x${'ee'.repeat(32)}`, status: 'resting' },
+      crossJurisdictionRoute: route as never,
+    },
   });
 
-  test('swap_offer: a claimed route hash that is not canonical rejects instead of haltRuntimeFailure', async () => {
-    const account = makeAccount(SELF, PEER);
-    putTestAccountDelta(account, createDefaultDelta(2));
-    putTestAccountPull(account, pull.pullId, {
-      ...pull,
-      crossJurisdiction: { leg: 'source', orderId: 'order-1', routeHash: `0x${'ee'.repeat(32)}` },
-    } as never);
+  test('cross_pull_lock: a record-only cross-j route without makerEntityId is a shape reject, not a TypeError', async () => {
+    const { makerEntityId: _omitted, ...route } = validRoute();
+    await expectTypedFrameRejection(makeAccount(SELF, PEER), crossLock(route), 'Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=makerEntityId');
+  });
+
+  test('cross_pull_lock: a claimed route hash that is not canonical rejects instead of haltRuntimeFailure', async () => {
     const route = { ...validRoute(), routeHash: `0x${'ee'.repeat(32)}` };
-    await expectTypedFrameRejection(account, crossOffer(route), 'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH');
+    await expectTypedFrameRejection(makeAccount(SELF, PEER), crossLock(route), 'Cross-j pull route invalid: CROSS_J_ROUTE_HASH_MISMATCH');
   });
 
   test.each([

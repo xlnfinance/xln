@@ -1,9 +1,7 @@
 //! Resting swap offers.
 //!
-//! Parity target: `core/account/tx/handlers/swap/offer/*.ts`. A cross-j offer
-//! is not represented here — its route, pulls and settlement live outside the
-//! payment profile — and the wire refuses to encode one rather than pretending
-//! to execute it.
+//! Parity target: `core/account/tx/handlers/swap/offer/*.ts`. Only same-chain
+//! orders are offers: a cross-chain order is its Pull.
 
 use num_bigint::BigInt;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -29,14 +27,11 @@ pub struct SwapOfferSnapshot {
     pub time_in_force: Option<u8>,
     pub maker_is_left: bool,
     pub created_height: u64,
-    pub cross_jurisdiction: Option<CanonicalValue>,
 }
 
-/// Total, same-j and per-side-per-market ceilings (core/config/constants.ts).
-pub const MAX_ACCOUNT_SWAP_OFFERS: usize = 50;
+/// Same-chain offers and cross-chain Pulls of one Account (core/config/constants.ts).
 pub const MAX_ACCOUNT_SAME_J_SWAP_OFFERS: usize = 32;
 pub const MAX_ACCOUNT_CROSS_J_SWAP_OFFERS: usize = 18;
-pub const MAX_ACCOUNT_SWAP_OFFERS_PER_SIDE_PER_MARKET: usize = 32;
 /// `LIMITS.MAX_SWAP_OFFER_ID_LENGTH`; offerIds are ASCII, so bytes = chars.
 pub const MAX_SWAP_OFFER_ID_BYTES: usize = 256;
 
@@ -67,7 +62,6 @@ pub struct SwapOffer {
     time_in_force: Option<u8>,
     maker_is_left: bool,
     created_height: u64,
-    cross_jurisdiction: Option<CanonicalValue>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +95,6 @@ impl SwapOffer {
             time_in_force,
             maker_is_left,
             created_height,
-            cross_jurisdiction: None,
         }
     }
 
@@ -157,14 +150,6 @@ impl SwapOffer {
         self.created_height
     }
 
-    pub const fn cross_jurisdiction(&self) -> Option<&CanonicalValue> {
-        self.cross_jurisdiction.as_ref()
-    }
-
-    pub fn set_cross_jurisdiction(&mut self, route: Option<CanonicalValue>) {
-        self.cross_jurisdiction = route;
-    }
-
     /// The snapshot the Entity layer consumes, read from the committed row.
     pub fn snapshot(&self, left_entity: String, right_entity: String) -> SwapOfferSnapshot {
         SwapOfferSnapshot {
@@ -183,14 +168,7 @@ impl SwapOffer {
             time_in_force: self.time_in_force,
             maker_is_left: self.maker_is_left,
             created_height: self.created_height,
-            cross_jurisdiction: self.cross_jurisdiction.clone(),
         }
-    }
-
-    /// The market this offer rests in, for the per-side ceiling. Same-j only,
-    /// so the key is the directed token pair.
-    pub fn market_key(&self) -> String {
-        format!("same:{}>{}", self.give_token_id, self.want_token_id)
     }
 
     /// Field-for-field the TypeScript SwapOffer object; absent optional keys
@@ -251,9 +229,6 @@ impl SwapOffer {
                 "timeInForce".into(),
                 CanonicalValue::Number(CanonicalNumber::from_u32(u32::from(time_in_force))),
             ));
-        }
-        if let Some(route) = &self.cross_jurisdiction {
-            fields.push(("crossJurisdiction".into(), route.clone()));
         }
         Ok(CanonicalValue::Object(fields))
     }

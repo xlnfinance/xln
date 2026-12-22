@@ -57,6 +57,7 @@ import { ensureLiveJAdapterForReplica } from '../../runtime/recovery/j-adapter-r
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
 import { hasCrossJurisdictionBookOrder } from '../../books/swap/cross-j';
+import { findLiveSourcePull } from '../../extensions/cross-j/pull-binding';
 import type { AccountReplica } from '../../types/account';
 import {
   assertAccountsOpenPhase,
@@ -525,7 +526,7 @@ const runHubs = async (): Promise<void> => {
   }, env, 180_000);
   console.log(`CROSS_J_MATERIALIZED orderId=${orderId}`);
 
-  // ── PHASE 4: orderbooks (same-j offer + cross-j book + pulls) ───────
+  // ── PHASE 4: orderbooks (cross-j book + pulls) ───────
   let orderbookLogs = 0;
   await waitUntil('hub-orderbook-ready', () => {
     orderbookLogs += 1;
@@ -534,7 +535,7 @@ const runHubs = async (): Promise<void> => {
     const tgt = findReplica(env, hubTgt.id).state.crossJurisdictionSwaps?.get(orderId);
     const sourceUser = String(src?.source?.entityId || '').toLowerCase();
     const sourceAccount = sourceUser ? getAccount(findReplica(env, hubSrc.id), sourceUser) : undefined;
-    const offer = Boolean(sourceAccount?.state.swapOffers?.get(orderId)?.crossJurisdiction);
+    const offer = Boolean(sourceAccount && findLiveSourcePull(sourceAccount.state, orderId));
     const book = Boolean(src && hasCrossJurisdictionBookOrder(hubSrcState, src));
     const ready =
       src?.status === 'resting' &&
@@ -741,7 +742,7 @@ const runUsers = async (): Promise<void> => {
   await waitUntil('user-source-pull', () => {
     const src = getAccount(findReplica(env, mm.id), hubSrc.id);
     const tgt = getAccount(findReplica(env, mmt.id), hubTgt.id);
-    const route = src?.state.swapOffers.get(orderId)?.crossJurisdiction;
+    const route = findReplica(env, mm.id).state.crossJurisdictionSwaps?.get(orderId);
     return !!route?.sourcePull && !!route.targetPull &&
       src?.state.pulls?.has(route.sourcePull.pullId) === true &&
       tgt?.state.pulls?.has(route.targetPull.pullId) === true;

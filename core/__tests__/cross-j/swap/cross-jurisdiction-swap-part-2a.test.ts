@@ -7,7 +7,6 @@ import { applyAccountTxToMutableReplica as applyAccountTx } from '../../../accou
 
 import { createEmptyEnv } from '../../../runtime';
 
-import type { AccountReplica, SwapOffer } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
 import {
@@ -43,11 +42,6 @@ const withCanonicalCrossJurisdictionRouteHash = (
   withFixtureDisputeConfig(route),
 );
 
-const installSwapOffer = (account: AccountReplica, offer: SwapOffer): void => {
-  putTestAccountSwapOffer(account, offer);
-};
-
-import { getStaticSwapTokenDimensions } from '../../../books/swap/types';
 
 import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
 
@@ -61,7 +55,6 @@ import {
   makeJurisdiction,
   makeState,
   putTestAccountPull,
-  putTestAccountSwapOffer,
 } from '../../helpers/cross-j';
 
 const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
@@ -151,85 +144,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     return { env, state, sourceUser, sourceHub, targetHub, sourceSigner, buildRoute };
   };
 
-  test('swap_offer created event carries only public cross-j route', async () => {
-    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const base = makeJurisdiction('Base', 8453, '21', '22');
-    const sourceUser = entity('d1');
-    const sourceHub = entity('d2');
-    const targetHub = entity('d3');
-    const targetUser = entity('d4');
-    const account = makeAccount(sourceHub, sourceUser);
-    const preparedRoute = buildPreparedCrossJurisdictionRoute(
-      {
-        orderId: 'cross-public-created-event',
-        makerEntityId: sourceUser,
-        hubEntityId: sourceHub,
-        source: {
-          jurisdiction: jref(eth),
-          entityId: sourceUser,
-          counterpartyEntityId: sourceHub,
-          tokenId: 1,
-          amount: 1_000_000_000_000_000_000n,
-        },
-        target: {
-          jurisdiction: jref(base),
-          entityId: targetHub,
-          counterpartyEntityId: targetUser,
-          tokenId: 2,
-          amount: 1_000_000_000_000_000_000n,
-        },
-        status: 'resting',
-        createdAt: 1_000,
-        updatedAt: 1_000,
-        expiresAt: 61_000,
-      },
-      { runtimeSeed: 'cross-public-created-event', now: 1_000 },
-    );
-    const route = {
-      ...preparedRoute,
-      status: 'resting' as const,
-    };
-    putTestAccountPull(account, route.sourcePull!.pullId, {
-      pullId: route.sourcePull!.pullId,
-      tokenId: route.sourcePull!.tokenId,
-      amount: route.sourcePull!.signedAmount,
-      claimedRatio: 0,
-      fullHash: route.sourcePull!.fullHash,
-      partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
-      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
-      createdHeight: 1,
-      createdTimestamp: 1_000,
-    });
-    const result = await applyAccountTx(
-      account,
-      {
-        type: 'swap_offer',
-        data: {
-          offerId: route.orderId,
-          giveTokenId: route.source.tokenId,
-          ...getStaticSwapTokenDimensions(route.source.tokenId, route.target.tokenId),
-          giveAmount: route.source.amount,
-          wantTokenId: route.target.tokenId,
-          wantAmount: route.target.amount,
-          maxFee: 0n,
-          minNetReceive: route.target.amount,
-          crossJurisdiction: route,
-        },
-      },
-      account.state.leftEntity === sourceUser,
-      1_000,
-      1,
-    );
-
-    if (!result.ok || result.outcome !== 'swap_offer_created') {
-      throw new Error('EXPECTED_CROSS_J_SWAP_OFFER_CREATED');
-    }
-    expect(result.swapOfferCreated.crossJurisdiction).toEqual(route);
-    expect(result.swapOfferCreated.maxFee).toBe(0n);
-    expect(result.swapOfferCreated.minNetReceive).toBe(route.target.amount);
-    expect(account.state.swapOffers.get(route.orderId)?.crossJurisdiction).toEqual(route);
-  });
-
   test('account layer rejects invented fill in both cross-j opening and close', async () => {
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
     const base = makeJurisdiction('Base', 8453, '21', '22');
@@ -277,18 +191,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
       createdHeight: 1,
       createdTimestamp: 1_000,
-    });
-    installSwapOffer(account, {
-      offerId: route.orderId,
-      giveTokenId: route.source.tokenId,
-      giveAmount: route.source.amount,
-      wantTokenId: route.target.tokenId,
-      wantAmount: route.target.amount,
-      maxFee: 0n,
-      minNetReceive: route.target.amount,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 1,
-      crossJurisdiction: route,
     });
     const before = account.state.deltas.get(route.source.tokenId)!.offdelta;
     const privateSeed = deriveCrossJurisdictionPrivateSeed('cross-early-source-reveal', route);

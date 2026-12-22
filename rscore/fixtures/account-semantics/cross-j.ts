@@ -29,24 +29,19 @@ type CrossJStep = Readonly<{
   accountStateRoot: string;
   deltasRoot: string;
   pullsRoot: string;
-  swapOffersRoot: string;
   offdelta: string;
   leftHold: string;
   rightHold: string;
   pullCount: number;
-  offerCount: number;
   events: readonly string[];
   outputCount: number;
-  offer?: unknown;
 }>;
 
 type CrossJInputs = Readonly<{
   sourceLock: Extract<AccountTx, { type: 'cross_pull_lock' }>;
   targetLock: Extract<AccountTx, { type: 'cross_pull_lock' }>;
-  swapOffer: Extract<AccountTx, { type: 'swap_offer' }>;
   sourceClose: Extract<AccountTx, { type: 'cross_pull_close' }>;
   buyerSourceLock: Extract<AccountTx, { type: 'cross_pull_lock' }>;
-  buyerSwapOffer: Extract<AccountTx, { type: 'swap_offer' }>;
   buyerSourceClose: Extract<AccountTx, { type: 'cross_pull_close' }>;
 }>;
 
@@ -69,7 +64,7 @@ export const route = (buyer = false): CrossJurisdictionSwapRoute => {
       entityId: TARGET_HUB,
       counterpartyEntityId: TARGET_USER,
       tokenId: 2,
-      amount: buyer ? 30_000_000_000_000_000n : 200n,
+      amount: buyer ? 30_000_000_000_000_000n : 1_000_000_000_000n,
     },
     status: 'resting',
     createdAt: 1_000,
@@ -79,7 +74,7 @@ export const route = (buyer = false): CrossJurisdictionSwapRoute => {
   return { ...prepared, status: 'resting' };
 };
 
-export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs, 'sourceLock' | 'targetLock' | 'swapOffer' | 'sourceClose'> => {
+export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs, 'sourceLock' | 'targetLock' | 'sourceClose'> => {
   const sourcePull = prepared.sourcePull;
   const targetPull = prepared.targetPull;
   if (!sourcePull || !targetPull) throw new Error('CROSS_J_VECTOR_PULLS_MISSING');
@@ -104,22 +99,6 @@ export const inputs = (prepared: CrossJurisdictionSwapRoute): Pick<CrossJInputs,
   return {
     sourceLock,
     targetLock,
-    swapOffer: {
-      type: 'swap_offer',
-      data: {
-        offerId: prepared.orderId,
-        giveTokenId: 1,
-        giveTokenDecimals: 6,
-        giveAmount: 100n,
-        wantTokenId: 2,
-        wantTokenDecimals: 6,
-        wantAmount: 200n,
-        maxFee: 0n,
-        minNetReceive: 200n,
-        priceTicks: 20_000n,
-        crossJurisdiction: prepared,
-      },
-    },
     sourceClose: {
       type: 'cross_pull_close',
       data: {
@@ -192,19 +171,14 @@ const applyStep = async (
     accountStateRoot: computeAccountStateRootCold(account.state),
     deltasRoot: account.state.deltas.coldRootHash(),
     pullsRoot: account.state.pulls?.coldRootHash() ?? ZERO_ROOT,
-    swapOffersRoot: account.state.swapOffers.coldRootHash(),
     offdelta: delta.offdelta.toString(),
     leftHold: delta.leftHold.toString(),
     rightHold: delta.rightHold.toString(),
     pullCount: account.state.pulls?.size ?? 0,
-    offerCount: account.state.swapOffers.size,
     events: result.events,
     // Cross-j orderbook lifecycle is projected by the Entity transition. Only
     // explicit Account candidate effects belong in the cross-language outbox.
     outputCount: result.candidateEffects?.length ?? 0,
-    ...(account.state.swapOffers.get('order-1')
-      ? { offer: account.state.swapOffers.get('order-1') }
-      : {}),
   };
 };
 
@@ -220,30 +194,19 @@ export const executeCrossJAccountSemanticVector = async () => {
   const txs: CrossJInputs = {
     ...inputs(prepared),
     buyerSourceLock: buyerBase.sourceLock,
-    buyerSwapOffer: { ...buyerBase.swapOffer, data: {
-      ...buyerBase.swapOffer.data, offerId: buyer.orderId,
-      giveAmount: 78_000_000n, wantAmount: 30_000_000_000_000_000n, wantTokenDecimals: 18,
-      minNetReceive: 30_000_000_000_000_000n, priceTicks: 26_000_000n,
-    } },
     buyerSourceClose: { type: 'cross_pull_close', data: {
       pullId: buyer.sourcePull!.pullId, binary: buyerBinary,
       proof: buyerProof, executionAmount: 75_000_000n,
     } },
   };
-  const sourceOffer = makeAccount(SOURCE_USER, SOURCE_HUB, 1, 31_337, address('88'));
   const sourceClose = makeAccount(SOURCE_USER, SOURCE_HUB, 1, 31_337, address('88'));
-  const targetLock = makeAccount(TARGET_HUB, TARGET_USER, 2, 31_338, address('77'));
+  const targetLock = makeAccount(TARGET_HUB, TARGET_USER, 2, 31_338, address('77'), true);
   const buyerAccount = makeAccount(SOURCE_USER, SOURCE_HUB, 1, 31_337, address('88'), true);
   return {
     version: 1,
     canonicalSource: 'TypeScript applyAccountTxToMutableReplica',
     inputs: txs,
     cases: [
-      { name: 'source-offer', steps: [
-        await applyStep(sourceOffer, 'sourceLock', txs.sourceLock, false, 1, 1_000, 10),
-        await applyStep(sourceOffer, 'swapOffer', txs.swapOffer, true, 1, 1_000, 10),
-        await applyStep(sourceOffer, 'sourceClose', txs.sourceClose, false, 1, 2_000, 20),
-      ] },
       { name: 'source-zero-close', steps: [
         await applyStep(sourceClose, 'sourceLock', txs.sourceLock, false, 1, 1_000, 10),
         await applyStep(sourceClose, 'sourceClose', txs.sourceClose, false, 1, 2_000, 20),
@@ -253,7 +216,6 @@ export const executeCrossJAccountSemanticVector = async () => {
       ] },
       { name: 'source-buyer-price-improvement', steps: [
         await applyStep(buyerAccount, 'buyerSourceLock', txs.buyerSourceLock, false, 1, 1_000, 10),
-        await applyStep(buyerAccount, 'buyerSwapOffer', txs.buyerSwapOffer, true, 1, 1_000, 10),
         await applyStep(buyerAccount, 'buyerSourceClose', txs.buyerSourceClose, false, 1, 2_000, 20),
       ] },
     ],

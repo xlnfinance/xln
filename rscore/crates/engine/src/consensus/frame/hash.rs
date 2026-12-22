@@ -480,7 +480,6 @@ fn projected_tx_value(
             min_net_receive,
             time_in_force,
             price_ticks,
-            cross_jurisdiction,
         } => {
             let mut fields = vec![
                 ("offerId".to_string(), text(offer_id)),
@@ -505,7 +504,6 @@ fn projected_tx_value(
                 time_in_force.map(|value| number_u32(u32::from(value))),
             );
             push_optional(&mut fields, "priceTicks", price_ticks.as_ref().map(big));
-            push_optional(&mut fields, "crossJurisdiction", cross_jurisdiction.clone());
             ("swap_offer", fields)
         }
         AccountTx::SwapResolve {
@@ -763,7 +761,6 @@ mod tests {
             } else {
                 None
             },
-            cross_jurisdiction: None,
         }
     }
 

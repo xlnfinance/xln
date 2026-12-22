@@ -13,7 +13,7 @@ import { appendDefaultProposerCrossJMaterializations } from '../../../entity/tra
 
 import { createEmptyEnv } from '../../../runtime';
 
-import type { AccountReplica, AccountTx, SwapOffer } from '../../../types/account';
+import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityReplica } from '../../../entity/types';
 
@@ -58,11 +58,6 @@ const withCanonicalCrossJurisdictionRouteHash = (
   withFixtureDisputeConfig(route),
 );
 
-const installSwapOffer = (account: AccountReplica, offer: SwapOffer): void => {
-  putTestAccountSwapOffer(account, offer);
-};
-
-import { getStaticSwapTokenDimensions } from '../../../books/swap/types';
 
 import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
 
@@ -77,7 +72,7 @@ import {
   getTestAccountForWrite,
   putTestAccountDelta,
   putTestAccountPull,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
 } from '../../helpers/cross-j';
 
 const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
@@ -775,20 +770,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     state.crossJurisdictionSwaps?.set(restingRoute.orderId, restingRoute);
     const account = getTestAccountForWrite(state, sourceHub);
-    putTestAccountSwapOffer(account, {
-      offerId: restingRoute.orderId,
-      giveTokenId: 1,
-      giveAmount: 1_000n,
-      wantTokenId: 1,
-      wantAmount: 900n,
-      maxFee: 0n,
-      minNetReceive: 900n,
-      priceTicks: 900n,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...restingRoute },
-    });
+    putTestCrossPull(account, { ...restingRoute });
 
     const ignored = await applyEntityTx(env, state, {
       type: 'requestCrossJurisdictionClear',
@@ -804,21 +786,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       cumulativeFillRatio: 32_768,
     };
     state.crossJurisdictionSwaps?.set(route.orderId, route);
-    installSwapOffer(getTestAccountForWrite(state, sourceHub), {
-      offerId: route.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: 500n,
-      wantTokenId: 1,
-      wantAmount: 450n,
-      maxFee: 0n,
-      minNetReceive: 450n,
-      priceTicks: 900n,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...route },
-    });
+    putTestCrossPull(getTestAccountForWrite(state, sourceHub), { ...route });
 
     const result = await applyEntityTx(env, state, {
       type: 'requestCrossJurisdictionClear',

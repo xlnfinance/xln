@@ -19,7 +19,6 @@ import {
 } from '../../../../../books/swap';
 import {
   getSwapPairPolicyForDimensions,
-  getTokenInfo,
   hasSwapPairPolicyForDimensions,
   type SwapPairPolicy,
 } from '../../../../../account/utils';
@@ -39,13 +38,12 @@ import {
 import {
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionBookAdmissionKeyFor,
-  getCrossJurisdictionRouteRemainingAmounts,
+  crossJurisdictionRouteOffer,
   type CrossMarketOffer,
 } from '../../../../../extensions/cross-j/orderbook';
 import type { AccountTx } from '../../../../../types/account';
 import type { EntityCandidateEffect, EntityState } from '../../../../types';
 import { normalizeSwapOfferForOrderbook } from '../../../../../books/swap/swap-execution';
-import { resolveStoredOfferEntityRefs } from './offers';
 import type { SwapResolveEnqueueData } from './queue';
 
 export type OrderbookProcessOptions = {
@@ -340,71 +338,16 @@ export const evaluateSameOrderbookPriceBand = (input: {
 };
 
 export const buildCrossMarketOfferFromBookOrder = (
-  state: Pick<EntityState, 'entityId' | 'accounts' | 'crossJurisdictionBookAdmissions'>,
+  state: Pick<EntityState, 'entityId' | 'crossJurisdictionBookAdmissions'>,
   namespacedOrderId: string,
 ): CrossMarketOffer | null => {
   const { accountId, offerId } = parseNamespacedOrderId(namespacedOrderId, 'ORDERBOOK_CROSS_J_MALFORMED_BOOK_ORDER');
-  const account = state.accounts.get(accountId);
-  const offer = account?.state.swapOffers?.get(offerId);
   const admission = state.crossJurisdictionBookAdmissions?.get(
     crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
   );
-  if (account && offer?.crossJurisdiction) {
-    const entityRefs = resolveStoredOfferEntityRefs(account.state);
-    // The Account offer carries the route as opened; fill progress is
-    // Hub-internal and lives on the admitted route. The book row must be
-    // validated against the progressed remainder, never the frozen opening.
-    const progressedRoute = admission?.route ?? offer.crossJurisdiction;
-    return buildCrossJurisdictionMarketOffer(
-      normalizeSwapOfferForOrderbook(
-        {
-          offerId,
-          makerIsLeft: offer.makerIsLeft,
-          fromEntity: entityRefs.fromEntity,
-          toEntity: entityRefs.toEntity,
-          createdHeight: offer.createdHeight,
-          giveTokenId: offer.giveTokenId,
-          giveTokenDecimals: offer.giveTokenDecimals,
-          giveAmount: offer.giveAmount,
-          wantTokenId: offer.wantTokenId,
-          wantTokenDecimals: offer.wantTokenDecimals,
-          wantAmount: offer.wantAmount,
-          maxFee: offer.maxFee,
-          minNetReceive: offer.minNetReceive,
-          priceTicks: offer.priceTicks,
-          timeInForce: offer.timeInForce,
-          crossJurisdiction: progressedRoute,
-        },
-        accountId,
-      ),
-      state.entityId,
-    );
-  }
-
   if (!admission || admission.status !== 'admitted') return null;
-
-  const remaining = getCrossJurisdictionRouteRemainingAmounts(admission.route);
   return buildCrossJurisdictionMarketOffer(
-    normalizeSwapOfferForOrderbook(
-      {
-        offerId,
-        makerIsLeft: true,
-        fromEntity: admission.route.source.entityId,
-        toEntity: admission.route.source.counterpartyEntityId,
-        createdHeight: 0,
-        giveTokenId: Number(admission.route.source.tokenId),
-        giveTokenDecimals: getTokenInfo(Number(admission.route.source.tokenId)).decimals,
-        giveAmount: remaining.sourceRemaining,
-        wantTokenId: Number(admission.route.target.tokenId),
-        wantTokenDecimals: getTokenInfo(Number(admission.route.target.tokenId)).decimals,
-        wantAmount: remaining.targetRemaining,
-        maxFee: 0n,
-        minNetReceive: remaining.targetRemaining,
-        ...(admission.route.priceTicks !== undefined ? { priceTicks: BigInt(admission.route.priceTicks) } : {}),
-        crossJurisdiction: admission.route,
-      },
-      accountId,
-    ),
+    normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(admission.route), accountId),
     state.entityId,
   );
 };

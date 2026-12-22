@@ -98,7 +98,7 @@ export class BoundedSameWindow {
         if (tx.type !== 'swap_offer') continue;
         const data = tx.data;
         const offer = this.#active.get(data.offerId);
-        if (!offer || placed.has(data.offerId) || data.crossJurisdiction ||
+        if (!offer || placed.has(data.offerId) ||
             data.giveTokenId !== offer.giveTokenId || data.wantTokenId !== offer.wantTokenId ||
             data.giveAmount !== offer.giveAmount || data.wantAmount !== offer.wantAmount ||
             data.maxFee !== offer.maxFee || data.minNetReceive !== offer.minNetReceive) {

@@ -11,6 +11,8 @@ import {
 import { safeStringify } from '../../../protocol/serialization';
 import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import { findLiveSourcePull } from '../../../extensions/cross-j/pull-binding';
+import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import * as crossJurisdictionBoundary from '../../../extensions/cross-j/boundary';
 import type { EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -39,29 +41,23 @@ export const crossJurisdictionPullRole = (
   return undefined;
 };
 
-export const findCrossJurisdictionOfferRoute = (
-  state: EntityState,
+/**
+ * The route of an order that lives in this Account as a source Pull, or undefined when no such Pull is live.
+ * The Entity record owns the route, so a live Pull without its exact record is corrupted committed state.
+ */
+export const liveSourceOrderRoute = (
+  state: Pick<EntityState, 'accounts' | 'crossJurisdictionSwaps'>,
+  accountId: string,
   orderId: string,
-): { accountId: string; route: CrossJurisdictionSwapRoute } | null => {
-  const mirroredRoute = state.crossJurisdictionSwaps?.get(orderId);
-  if (!mirroredRoute) return null;
-  const self = normalizeEntityRef(state.entityId);
-  const sourceEntity = normalizeEntityRef(mirroredRoute.source.entityId);
-  const sourceCounterparty = normalizeEntityRef(
-    mirroredRoute.source.counterpartyEntityId,
-  );
-  const accountId = self === sourceEntity
-    ? sourceCounterparty
-    : self === sourceCounterparty
-      ? sourceEntity
-      : '';
-  if (!accountId) return null;
-  const route = state.accounts
-    .get(accountId)
-    ?.state.swapOffers
-    ?.get(orderId)
-    ?.crossJurisdiction;
-  return route ? { accountId, route } : null;
+): CrossJurisdictionSwapRoute | undefined => {
+  const account = state.accounts.get(accountId);
+  const binding = account && findLiveSourcePull(account.state, orderId)?.crossJurisdiction;
+  if (!binding) return undefined;
+  const route = state.crossJurisdictionSwaps?.get(orderId);
+  if (route?.routeHash?.toLowerCase() !== binding.routeHash.toLowerCase()) {
+    throw haltRuntimeFailure('CROSS_J_LIVE_ORDER_ROUTE_MISSING', `CROSS_J_LIVE_ORDER_ROUTE_MISSING:${orderId}`);
+  }
+  return route;
 };
 
 export const mergeCrossJurisdictionRoute = (

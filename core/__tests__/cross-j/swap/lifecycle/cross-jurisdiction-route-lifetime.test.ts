@@ -38,7 +38,7 @@ import {
   makeJurisdiction,
   makeState,
   putTestAccountPull,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
   registerTestSigner,
 } from '../../../helpers/cross-j';
 
@@ -371,10 +371,7 @@ describe('the life of a cross-chain order in Entity state', () => {
     storeCrossJurisdictionRoute(source, route);
     openCrossJurisdictionBookAdmission(source, route, CREATED_AT);
     const account = getTestAccountForWrite(source, sourceUser);
-    putTestAccountSwapOffer(account, {
-      offerId: 'disputed', makerIsLeft: true, giveTokenId: 1, giveAmount: 1n, wantTokenId: 1, wantAmount: 1n,
-      createdHeight: 0, crossJurisdiction: route,
-    } as never);
+    putTestCrossPull(account, route);
     removeDisputedAccountOrdersFromBook(source, [], sourceUser, account, []);
     expect([...source.crossJurisdictionBookAdmissions?.values() ?? []].map(row => row.status)).toEqual(['closed']);
   });
@@ -501,10 +498,6 @@ describe('the life of a cross-chain order in Entity state', () => {
         ...order.sourcePull!, amount: order.sourcePull!.signedAmount, claimedRatio: 0,
         crossJurisdiction: buildCrossJurisdictionPullBinding(order, 'source'), createdHeight: 0, createdTimestamp: CREATED_AT,
       });
-      putTestAccountSwapOffer(account, {
-        offerId: 'resting', makerIsLeft: true, giveTokenId: 1, giveAmount: 1n, wantTokenId: 1, wantAmount: 1n,
-        createdHeight: 0, crossJurisdiction: order,
-      } as never);
       const { newState, outputs } = await applyEntityTx(env, user, {
         type: 'prepareDispute', data: { counterpartyEntityId: sourceHub },
       });

@@ -827,7 +827,6 @@ fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
         min_net_receive: BigInt::from(100),
         time_in_force: None,
         price_ticks: None,
-        cross_jurisdiction: None,
     };
     user.account
         .admit_txs(vec![offer], "rc6-swap-offer")

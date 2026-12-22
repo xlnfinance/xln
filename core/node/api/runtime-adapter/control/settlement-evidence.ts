@@ -8,6 +8,7 @@ import { keccak256, toUtf8Bytes } from 'ethers';
 import { findAccountByCounterparty } from '../../../../account/state/account-lookup';
 import { isLeftEntity } from '../../../../account/utils';
 import { accountInputAck, accountInputProposal } from '../../../../account/consensus/flush';
+import { isOrderIdLive } from '../../../../extensions/cross-j/pull-binding';
 import { getEntityReplicaById } from '../../../../entity/replica/replica-lookup';
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
@@ -190,7 +191,7 @@ const accountEvidence = (
   if (!account) throw new Error(`RADAPTER_SETTLEMENT_ACCOUNT_NOT_FOUND:${request.entityId}:${request.counterpartyEntityId}`);
   const offers = request.offerIds.map(offerId => ({
     offerId,
-    live: account.state.swapOffers.has(offerId),
+    live: isOrderIdLive(account.state, offerId),
   }));
   return {
     entityId: request.entityId,

@@ -109,21 +109,6 @@ const pullLockTx = (
   };
 };
 
-/** Source legs require a sibling swap_offer or admission marks the candidate invalid. */
-const swapOfferTx = (
-  route: CrossJurisdictionSwapRoute,
-): Extract<AccountTx, { type: 'swap_offer' }> => ({
-  type: 'swap_offer',
-  data: {
-    offerId: route.orderId,
-    giveTokenId: route.source.tokenId,
-    giveAmount: route.source.amount,
-    wantTokenId: route.target.tokenId,
-    wantAmount: route.target.amount,
-    crossJurisdiction: cloneCrossJurisdictionRoute(route),
-  },
-});
-
 /**
  * Mirrored dual-pull fat frame for two orders:
  * - left carries source(A) + target(B)
@@ -155,7 +140,6 @@ const mirroredFatFrameInputs = (
             jHeight: 0,
             accountTxs: [
               pullLockTx(routeAsSourceOnLeft, 'source'),
-              swapOfferTx(routeAsSourceOnLeft),
               pullLockTx(routeAsSourceOnRight, 'target'),
             ],
             prevFrameHash: 'genesis',
@@ -188,7 +172,6 @@ const mirroredFatFrameInputs = (
             accountTxs: [
               pullLockTx(routeAsSourceOnLeft, 'target'),
               pullLockTx(routeAsSourceOnRight, 'source'),
-              swapOfferTx(routeAsSourceOnRight),
             ],
             prevFrameHash: 'genesis',
             accountStateRoot: secret('21'),
@@ -356,7 +339,7 @@ describe('cross-j pull hash material durability', () => {
         entityId: targetHub,
         counterpartyEntityId: targetUser,
         tokenId: 2,
-        amount: 20n,
+        amount: 20_000_000_000_000n,
       },
       sourcePull: {
         pullId: 'order-b-source',
@@ -371,8 +354,8 @@ describe('cross-j pull hash material durability', () => {
         pullId: 'order-b-target',
         deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 2,
-        amount: 20n,
-        signedAmount: -20n,
+        amount: 20_000_000_000_000n,
+        signedAmount: -20_000_000_000_000n,
         fullHash: secret('aa'),
         partialRoot: secret('cc'),
       },

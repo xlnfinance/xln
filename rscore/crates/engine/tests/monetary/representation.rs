@@ -173,7 +173,6 @@ fn swap_offer_and_resolve_full_uint256_preserve_both_token_deltas() {
             min_net_receive: amount.clone(),
             time_in_force: None,
             price_ticks: None,
-            cross_jurisdiction: None,
         },
         &context,
     )

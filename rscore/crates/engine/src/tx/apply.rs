@@ -242,7 +242,6 @@ pub(crate) fn apply_to_candidate(
             min_net_receive,
             time_in_force,
             price_ticks,
-            cross_jurisdiction,
         } => {
             let context = context.ok_or(TransitionError::ExecutionContextRequired("swap_offer"))?;
             crate::swap::apply_offer(
@@ -260,7 +259,6 @@ pub(crate) fn apply_to_candidate(
                     min_net_receive,
                     time_in_force: *time_in_force,
                     price_ticks: price_ticks.as_ref(),
-                    cross_jurisdiction: cross_jurisdiction.as_ref(),
                 },
                 proposer,
                 // core/account/tx/mutation.ts routes swap_offer with the
