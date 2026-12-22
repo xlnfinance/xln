@@ -4,16 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::json_read::{InvalidJson, bigint, exact_fields, object, unsigned, unsigned_usize};
 use num_bigint::{BigInt, Sign};
-use serde_json::{Map, Number, Value};
-use sha2::{Digest as _, Sha256};
+use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
     BookPricePageEntrySnapshot, BookPricePageSnapshot, BookStateSnapshot,
     OrderbookConsensusMetadata, OrderbookStateSnapshot,
 };
-use xln_rscore_protocol::hex_util::{encode_hex_prefixed as hex, is_canonical_hex};
-use xln_rscore_protocol::{PersistentNodeRecord, PersistentRadixMap, pack_path16};
+use xln_rscore_protocol::PersistentRadixMap;
+use xln_rscore_protocol::hex_util::is_canonical_hex;
 
+use crate::radix_branch::verify_radix_branches;
 use crate::{StorageMessagePackError, decode_storage_payload};
 
 use super::orderbook_accounts::RestoredOrderbookAccounts;
@@ -178,79 +178,6 @@ fn page_snapshot(
     })
 }
 
-fn unsigned_bytes(value: &BigInt) -> Result<Vec<u8>, OrderbookGraphRestoreError> {
-    let (sign, mut bytes) = value.to_bytes_be();
-    if sign == Sign::Minus {
-        return Err(invalid("PAGE_NEGATIVE"));
-    }
-    if bytes.is_empty() {
-        bytes.push(0);
-    }
-    Ok(bytes)
-}
-
-fn framed(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), OrderbookGraphRestoreError> {
-    let length = u16::try_from(bytes.len()).map_err(|_| invalid("PAGE_FIELD_LENGTH"))?;
-    output.extend_from_slice(&length.to_be_bytes());
-    output.extend_from_slice(bytes);
-    Ok(())
-}
-
-fn page_digest(page: &BookPricePageSnapshot) -> Result<[u8; 32], OrderbookGraphRestoreError> {
-    let mut encoded = Vec::new();
-    for value in [page.head_slot, page.next_slot, page.live_count] {
-        encoded.extend_from_slice(
-            &u16::try_from(value)
-                .map_err(|_| invalid("PAGE_COUNTER"))?
-                .to_be_bytes(),
-        );
-    }
-    framed(&mut encoded, &unsigned_bytes(&page.total_qty_lots)?)?;
-    for entry in &page.slots {
-        let Some(entry) = entry else {
-            encoded.push(0);
-            continue;
-        };
-        encoded.push(1);
-        framed(&mut encoded, entry.order_id.as_bytes())?;
-        framed(&mut encoded, entry.owner_id.as_bytes())?;
-        framed(&mut encoded, &unsigned_bytes(&entry.qty_lots)?)?;
-        framed(&mut encoded, &unsigned_bytes(&BigInt::from(entry.seq))?)?;
-    }
-    Ok(Sha256::digest(encoded).into())
-}
-
-fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {
-    let PersistentNodeRecord::Branch { children, .. } = record else {
-        return None;
-    };
-    Some(Value::Object(Map::from_iter([(
-        "children".into(),
-        Value::Array(
-            children
-                .iter()
-                .map(|child| {
-                    Value::Object(Map::from_iter([
-                        ("slot".into(), Value::Number(Number::from(child.slot))),
-                        ("kind".into(), Value::String(child.kind.into())),
-                        (
-                            "path".into(),
-                            Value::Array(
-                                child
-                                    .path
-                                    .iter()
-                                    .map(|slot| Value::Number(Number::from(*slot)))
-                                    .collect(),
-                            ),
-                        ),
-                        ("edgeHash".into(), Value::String(hex(&child.edge_hash))),
-                    ]))
-                })
-                .collect(),
-        ),
-    )])))
-}
-
 fn restore_page_tree(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
     owner: &[u8; 32],
@@ -274,7 +201,11 @@ fn restore_page_tree(
         let value = decode_storage_payload(bytes)?;
         let page = page_snapshot(&value, key)?;
         tree = tree
-            .updated(key.to_vec(), value, page_digest(&page)?)
+            .updated(
+                key.to_vec(),
+                (),
+                page.digest().map_err(|error| invalid(error.to_string()))?,
+            )
             .map_err(|error| OrderbookGraphRestoreError::Radix(error.to_string()))?;
         leaves.push(page);
         used.insert(storage_key.clone());
@@ -284,31 +215,7 @@ fn restore_page_tree(
         return Err(invalid(format!("TREE_ROOT:{pair}:{side}")));
     }
     let branch_prefix = owner_prefix(BRANCH_TAG, owner, pair, side)?;
-    let mut expected_keys = BTreeSet::new();
-    for record in tree.node_records() {
-        let PersistentNodeRecord::Branch { path, .. } = &record else {
-            continue;
-        };
-        let mut key = branch_prefix.clone();
-        key.extend(
-            pack_path16(path)
-                .map_err(|error| OrderbookGraphRestoreError::Radix(error.to_string()))?,
-        );
-        let stored = rows.get(&key).ok_or_else(|| invalid("BRANCH_MISSING"))?;
-        if branch_value(&record).as_ref() != Some(&decode_storage_payload(stored)?) {
-            return Err(invalid(format!("BRANCH_VALUE:{}", hex(&key))));
-        }
-        expected_keys.insert(key.clone());
-        used.insert(key);
-    }
-    let actual_keys = rows
-        .range(branch_prefix.clone()..)
-        .take_while(|(key, _)| key.starts_with(&branch_prefix))
-        .map(|(key, _)| key.clone())
-        .collect::<BTreeSet<_>>();
-    if actual_keys != expected_keys {
-        return Err(invalid(format!("BRANCH_SET:{pair}:{side}")));
-    }
+    verify_radix_branches(rows, &branch_prefix, &tree, used).map_err(invalid)?;
     Ok(leaves)
 }
 
@@ -480,6 +387,7 @@ pub fn hydrate_orderbook_graph(
 #[cfg(test)]
 mod tests {
     use xln_rscore_entity_kernel::BookState;
+    use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
     use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
     use super::*;

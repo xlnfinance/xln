@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use num_bigint::{BigInt, Sign};
+use num_bigint::BigInt;
 use serde_json::{Map, Number, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -12,7 +12,9 @@ use xln_rscore_protocol::{
     encode_canonical_consensus_bytes, pack_path16,
 };
 
+use crate::radix_branch::radix_branch_value;
 use crate::storage::native::{PathNodeChange, PathNodeKey};
+use crate::transport::msgpack::encode_framed;
 use crate::{
     EntityCheckpointProjectionMetadata, EntityFieldProjectionDescriptor,
     EntityTreeProjectionDescriptor, StorageReplicaMetaEntry,
@@ -329,7 +331,7 @@ fn write_orderbook_graph(
         ]);
         changes.insert(
             orderbook_header_key(owner, pair)?,
-            Some(crate::transport::msgpack::encode_framed(&header)?),
+            Some(encode_framed(&header)?),
         );
     }
     Ok(())
@@ -344,47 +346,20 @@ fn write_orderbook_page_tree(
 ) -> Result<(), EntityCheckpointProjectionError> {
     let mut tree = PersistentRadixMap::empty();
     for page in pages {
-        let key = orderbook_page_key(&page.price_ticks, page.page_sequence)?;
-        let value = orderbook_page_value(page)?;
-        tree = tree.updated(key, value, orderbook_page_digest(page)?)?;
+        tree = tree.updated(page.key()?, orderbook_page_value(page)?, page.digest()?)?;
     }
     for record in tree.node_records() {
         match record {
             PersistentNodeRecord::Branch { path, children } => {
-                let value = object([(
-                    "children",
-                    Value::Array(
-                        children
-                            .into_iter()
-                            .map(|child| {
-                                object([
-                                    ("slot", Value::Number(Number::from(child.slot))),
-                                    ("kind", Value::String(child.kind.into())),
-                                    (
-                                        "path",
-                                        Value::Array(
-                                            child
-                                                .path
-                                                .into_iter()
-                                                .map(|slot| Value::Number(Number::from(slot)))
-                                                .collect(),
-                                        ),
-                                    ),
-                                    ("edgeHash", Value::String(hex(&child.edge_hash))),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                )]);
                 changes.insert(
                     orderbook_branch_key(owner, pair, side, &path)?,
-                    Some(crate::transport::msgpack::encode_framed(&value)?),
+                    Some(encode_framed(&radix_branch_value(&children))?),
                 );
             }
             PersistentNodeRecord::Leaf { key, value, .. } => {
                 changes.insert(
                     orderbook_leaf_key(owner, pair, side, &key)?,
-                    Some(crate::transport::msgpack::encode_framed(&value)?),
+                    Some(encode_framed(&value)?),
                 );
             }
         }
@@ -423,67 +398,6 @@ fn orderbook_page_value(
         ("totalQtyLots", tagged_bigint(&page.total_qty_lots)),
         ("slots", Value::Array(slots)),
     ]))
-}
-
-fn unsigned_bigint(value: &BigInt) -> Result<Vec<u8>, EntityCheckpointProjectionError> {
-    let (sign, mut bytes) = value.to_bytes_be();
-    if sign == Sign::Minus {
-        return Err(EntityCheckpointProjectionError::Orderbook(
-            "NEGATIVE_BIGINT",
-        ));
-    }
-    if bytes.is_empty() {
-        bytes.push(0);
-    }
-    Ok(bytes)
-}
-
-fn digest_field(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), EntityCheckpointProjectionError> {
-    let length = u16::try_from(bytes.len())
-        .map_err(|_| EntityCheckpointProjectionError::Orderbook("DIGEST_FIELD_LENGTH"))?;
-    output.extend_from_slice(&length.to_be_bytes());
-    output.extend_from_slice(bytes);
-    Ok(())
-}
-
-fn orderbook_page_digest(
-    page: &xln_rscore_entity_kernel::BookPricePageSnapshot,
-) -> Result<[u8; 32], EntityCheckpointProjectionError> {
-    let mut encoded = Vec::new();
-    for value in [page.head_slot, page.next_slot, page.live_count] {
-        encoded.extend_from_slice(
-            &u16::try_from(value)
-                .map_err(|_| EntityCheckpointProjectionError::Orderbook("PAGE_COUNTER"))?
-                .to_be_bytes(),
-        );
-    }
-    digest_field(&mut encoded, &unsigned_bigint(&page.total_qty_lots)?)?;
-    for entry in &page.slots {
-        let Some(entry) = entry else {
-            encoded.push(0);
-            continue;
-        };
-        encoded.push(1);
-        digest_field(&mut encoded, entry.order_id.as_bytes())?;
-        digest_field(&mut encoded, entry.owner_id.as_bytes())?;
-        digest_field(&mut encoded, &unsigned_bigint(&entry.qty_lots)?)?;
-        digest_field(&mut encoded, &unsigned_bigint(&BigInt::from(entry.seq))?)?;
-    }
-    Ok(Sha256::digest(encoded).into())
-}
-
-fn orderbook_page_key(
-    price_ticks: &BigInt,
-    sequence: u16,
-) -> Result<Vec<u8>, EntityCheckpointProjectionError> {
-    let bytes = unsigned_bigint(price_ticks)?;
-    let length = u8::try_from(bytes.len())
-        .map_err(|_| EntityCheckpointProjectionError::Orderbook("PAGE_KEY_LENGTH"))?;
-    let mut key = Vec::with_capacity(bytes.len() + 3);
-    key.push(length);
-    key.extend_from_slice(&bytes);
-    key.extend_from_slice(&sequence.to_be_bytes());
-    Ok(key)
 }
 
 fn orderbook_prefix(
@@ -599,34 +513,9 @@ fn write_tree(
     for record in tree.node_records() {
         match record {
             PersistentNodeRecord::Branch { path, children } => {
-                let value = Value::Object(Map::from_iter([(
-                    "children".into(),
-                    Value::Array(
-                        children
-                            .into_iter()
-                            .map(|child| {
-                                Value::Object(Map::from_iter([
-                                    ("slot".into(), Value::Number(u64::from(child.slot).into())),
-                                    ("kind".into(), Value::String(child.kind.into())),
-                                    (
-                                        "path".into(),
-                                        Value::Array(
-                                            child
-                                                .path
-                                                .into_iter()
-                                                .map(|slot| Value::Number(u64::from(slot).into()))
-                                                .collect(),
-                                        ),
-                                    ),
-                                    ("edgeHash".into(), Value::String(hex(&child.edge_hash))),
-                                ]))
-                            })
-                            .collect(),
-                    ),
-                )]));
                 changes.insert(
                     entity_tree_branch_key(owner, namespace_tag, &path)?,
-                    Some(crate::transport::msgpack::encode_framed(&value)?),
+                    Some(encode_framed(&radix_branch_value(&children))?),
                 );
             }
             PersistentNodeRecord::Leaf { key, value, .. } => {
@@ -637,7 +526,7 @@ fn write_tree(
                 ]));
                 changes.insert(
                     entity_tree_leaf_key(owner, namespace_tag, &key),
-                    Some(crate::transport::msgpack::encode_framed(&value)?),
+                    Some(encode_framed(&value)?),
                 );
             }
         }
@@ -676,7 +565,7 @@ fn manifest_bytes(
             ]))
         })
         .collect::<Result<Vec<_>, EntityCheckpointProjectionError>>()?;
-    let bytes = crate::transport::msgpack::encode_framed(&object([
+    let bytes = encode_framed(&object([
         (
             "schemaVersion",
             Value::Number(crate::storage::STORAGE_SCHEMA_VERSION.into()),
@@ -693,9 +582,7 @@ fn manifest_bytes(
 fn encode_canonical_storage(
     value: CanonicalValue,
 ) -> Result<Vec<u8>, EntityCheckpointProjectionError> {
-    Ok(crate::transport::msgpack::encode_framed(
-        &super::output::canonical_json(value)?,
-    )?)
+    Ok(encode_framed(&super::output::canonical_json(value)?)?)
 }
 
 fn entity_manifest_key(owner: [u8; 32]) -> Vec<u8> {
@@ -885,9 +772,9 @@ mod tests {
         let mut tree = PersistentRadixMap::empty();
         tree = tree
             .updated(
-                orderbook_page_key(&page.price_ticks, page.page_sequence).expect("page key"),
+                page.key().expect("page key"),
                 orderbook_page_value(&page).expect("page value"),
-                orderbook_page_digest(&page).expect("page digest"),
+                page.digest().expect("page digest"),
             )
             .expect("page tree");
         assert_eq!(

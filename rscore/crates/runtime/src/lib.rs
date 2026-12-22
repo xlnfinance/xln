@@ -43,6 +43,8 @@ mod machine_graph;
 mod mesh_seed;
 mod outbox;
 pub mod processor;
+#[path = "codec/radix_branch.rs"]
+mod radix_branch;
 mod recording;
 pub mod restore;
 pub mod rheader;

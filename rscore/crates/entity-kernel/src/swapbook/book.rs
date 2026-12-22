@@ -3,7 +3,7 @@ use num_bigint::BigInt;
 use crate::EntityKernelError;
 
 use super::math::exact_quote_lot_multiple;
-use super::page::{BookPricePageEntry, BookPricePageLocation, page_tree_mut};
+use super::page::{BookPricePageEntrySnapshot, BookPricePageLocation, page_tree_mut};
 use super::{BookOrder, BookState, PairDimensions, Side};
 
 const PRIME: u64 = 0x0100_0001;
@@ -203,7 +203,7 @@ pub(crate) fn add_resting(state: &mut BookState, input: AddOrder) -> Result<(), 
     let (location, relocated) =
         page_tree_mut(&mut state.bid_pages, &mut state.ask_pages, input.side).append(
             &input.price_ticks,
-            BookPricePageEntry {
+            BookPricePageEntrySnapshot {
                 order_id: input.order_id.clone(),
                 owner_id: input.owner_id.clone(),
                 qty_lots: input.qty_lots.clone(),

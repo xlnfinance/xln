@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
-use xln_rscore_protocol::{
-    PersistentNodeRecord, PersistentRadixMap, encode_canonical_consensus_bytes, pack_path16,
-};
+use xln_rscore_protocol::{PersistentRadixMap, encode_canonical_consensus_bytes};
 
+use crate::radix_branch::verify_radix_branches;
 use crate::{
     EntityTreeProjectionDescriptor, StorageMessagePackError, TaggedJsonError,
     canonical_value_from_tagged_json, decode_storage_payload,
@@ -29,37 +28,6 @@ pub enum EntityTreeRestoreError {
 
 fn invalid(detail: impl Into<String>) -> EntityTreeRestoreError {
     EntityTreeRestoreError::Invalid(detail.into())
-}
-
-fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {
-    let PersistentNodeRecord::Branch { children, .. } = record else {
-        return None;
-    };
-    Some(Value::Object(Map::from_iter([(
-        "children".into(),
-        Value::Array(
-            children
-                .iter()
-                .map(|child| {
-                    Value::Object(Map::from_iter([
-                        ("slot".into(), Value::Number(Number::from(child.slot))),
-                        ("kind".into(), Value::String(child.kind.into())),
-                        (
-                            "path".into(),
-                            Value::Array(
-                                child
-                                    .path
-                                    .iter()
-                                    .map(|slot| Value::Number(Number::from(*slot)))
-                                    .collect(),
-                            ),
-                        ),
-                        ("edgeHash".into(), Value::String(hex(&child.edge_hash))),
-                    ]))
-                })
-                .collect(),
-        ),
-    )])))
 }
 
 fn exact_leaf(
@@ -147,31 +115,7 @@ pub fn hydrate_entity_tree(
         )));
     }
     let branch_prefix = prefix(0x37, owner, namespace_tag);
-    let mut expected_branches = BTreeSet::new();
-    for record in tree.node_records() {
-        let PersistentNodeRecord::Branch { path, .. } = &record else {
-            continue;
-        };
-        let mut key = branch_prefix.clone();
-        key.extend(
-            pack_path16(path).map_err(|error| EntityTreeRestoreError::Radix(error.to_string()))?,
-        );
-        let stored = rows.get(&key).ok_or_else(|| invalid("BRANCH_MISSING"))?;
-        let actual = decode_storage_payload(stored)?;
-        if branch_value(&record).as_ref() != Some(&actual) {
-            return Err(invalid(format!("BRANCH_VALUE:{}", hex(&key))));
-        }
-        expected_branches.insert(key.clone());
-        used_keys.insert(key);
-    }
-    let actual_branches = rows
-        .range(branch_prefix.clone()..)
-        .take_while(|(key, _)| key.starts_with(&branch_prefix))
-        .map(|(key, _)| key.clone())
-        .collect::<BTreeSet<_>>();
-    if actual_branches != expected_branches {
-        return Err(invalid("BRANCH_SET"));
-    }
+    verify_radix_branches(rows, &branch_prefix, &tree, &mut used_keys).map_err(invalid)?;
     Ok(HydratedEntityTree {
         tagged_map: Value::Object(Map::from_iter([
             ("__xlnType".into(), Value::String("Map".into())),
