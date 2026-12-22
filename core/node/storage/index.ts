@@ -805,23 +805,19 @@ type PreparedStorageFrameSave = Exclude<
 const FRAME_ENCODE_SUBSTAGE_PROFILE =
   typeof process !== 'undefined' && process.env?.['XLN_STORAGE_FRAME_ENCODE_PROFILE'] === '1';
 
-// The previous frame record is read back only for its hash; the frame this
-// process just wrote is that record. Multi-megabyte Hub frames cost ~27 ms
-// per decode, so the last written (height, hash) per WAL db is remembered.
-const lastWrittenFrameHash = new Map<RuntimeDbLike, { height: number; hash: string }>();
-
-// The next frame stores only the outputs that differ from its parent's index.
-// Walking the stored deltas back on every frame would repeat that read.
-const lastWrittenOutputIndex = new Map<RuntimeDbLike, { frameHash: string; index: RuntimeOutputIndex }>();
+// The frame this process just wrote is the parent of the next one. Its hash and
+// outbox index are remembered per WAL db: decoding a multi-megabyte Hub frame
+// costs ~27 ms, and the index would otherwise be walked back on every frame.
+const lastWrittenFrame = new Map<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
 
 const resolveParentOutputIndex = async (
   walDb: RuntimeDbLike,
   height: number,
   prevFrameHash: string,
 ): Promise<RuntimeOutputIndex | null> => {
-  const remembered = lastWrittenOutputIndex.get(walDb);
-  return remembered?.frameHash === prevFrameHash && remembered.index.height === height - 1
-    ? remembered.index
+  const remembered = lastWrittenFrame.get(walDb);
+  return remembered?.hash === prevFrameHash && remembered.height === height - 1
+    ? remembered.outputIndex
     : readRuntimeOutputIndex(walDb, height - 1);
 };
 
@@ -851,7 +847,7 @@ const resolveStorageAppendPosition = async (
       `${options.env.state.height} after persisted head ${head.latestHeight}`,
     );
   }
-  const remembered = lastWrittenFrameHash.get(walDb);
+  const remembered = lastWrittenFrame.get(walDb);
   if (remembered && remembered.height === head.latestHeight && head.latestHeight > 0) {
     return { prevFrameHash: remembered.hash };
   }
@@ -1311,18 +1307,9 @@ const buildStorageFrameRecordPlan = (
   mark('frameEncode.frameBuffer');
   const authoritativeBaseBytes =
     boundedStorageRowsBytes(frameRows) +
-    outputPayloads.rows.reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
-    entityContextPayloads.rows.reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
-    (runtimeMachineGraph?.rows ?? []).reduce(
-      (total, row) => total + row.key.byteLength + row.value.byteLength,
-      0,
-    ) +
+    boundedStorageRowsBytes(outputPayloads.rows) +
+    boundedStorageRowsBytes(entityContextPayloads.rows) +
+    boundedStorageRowsBytes(runtimeMachineGraph?.rows ?? []) +
     (runtimeMachineGraph?.dels ?? []).reduce((total, key) => total + key.byteLength, 0);
   return {
     record: frameRecord,
@@ -1359,6 +1346,16 @@ const buildStorageFrameRecordPlan = (
 
 type RuntimeFramePlan = ReturnType<typeof buildStorageFrameRecordPlan>;
 
+/** Deletes go first, so a row that is both removed and rewritten stays. */
+const queueRows = (
+  batch: ReturnType<RuntimeDbLike['batch']>,
+  dels: readonly Buffer[],
+  puts: readonly Readonly<{ key: Buffer; value: Buffer }>[],
+): void => {
+  for (const key of dels) batch.del(key);
+  for (const row of puts) batch.put(row.key, row.value);
+};
+
 const buildStorageCommitBatches = async (
   options: StorageFrameSaveOptions,
   prepared: PreparedStorageFrameSave,
@@ -1367,22 +1364,12 @@ const buildStorageCommitBatches = async (
   frame: RuntimeFramePlan,
 ) => {
   const walBatch = prepared.walDb.batch();
-  for (const key of commitments.staleReplicaMetaKeys) walBatch.del(key);
-  for (const key of pendingNodes.dels) walBatch.del(key);
-  for (const entry of pendingNodes.puts) walBatch.put(entry.key, entry.value);
-  for (const row of frame.frameRows) walBatch.put(row.key, row.value);
-  for (const row of frame.outputPayloadRows) {
-    walBatch.put(row.key, row.value);
-  }
-  for (const row of frame.entityContextPayloadRows) {
-    walBatch.put(row.key, row.value);
-  }
-  for (const key of frame.runtimeMachineGraphDels) {
-    walBatch.del(key);
-  }
-  for (const row of frame.runtimeMachineGraphRows) {
-    walBatch.put(row.key, row.value);
-  }
+  queueRows(walBatch, commitments.staleReplicaMetaKeys, []);
+  queueRows(walBatch, pendingNodes.dels, pendingNodes.puts);
+  queueRows(walBatch, [], frame.frameRows);
+  queueRows(walBatch, [], frame.outputPayloadRows);
+  queueRows(walBatch, [], frame.entityContextPayloadRows);
+  queueRows(walBatch, frame.runtimeMachineGraphDels, frame.runtimeMachineGraphRows);
   // The synced WAL DB also owns the latest materialized direct state graph.
   // Mirroring the exact graph mutations here prevents a crash between the
   // authoritative commit and the disposable current-cache write from losing
@@ -1390,30 +1377,17 @@ const buildStorageCommitBatches = async (
   if (prepared.shouldMaterialize) {
     const graph = commitments.liveStateGraph;
     if (!graph) throw new Error('STORAGE_MATERIALIZED_GRAPH_MISSING');
-    for (const key of graph.dels) walBatch.del(key);
-    for (const row of graph.puts) walBatch.put(row.key, row.value);
-    for (const key of commitments.bookGraphWrites.dels) walBatch.del(key);
-    for (const row of commitments.bookGraphWrites.puts) {
-      walBatch.put(row.key, row.value);
-    }
+    queueRows(walBatch, graph.dels, graph.puts);
+    queueRows(walBatch, commitments.bookGraphWrites.dels, commitments.bookGraphWrites.puts);
   }
-  for (const entry of commitments.replicaMetaEntries) {
-    // Recovery metadata shares the authoritative batch with frame and HEAD.
-    walBatch.put(entry.key, entry.value);
-  }
+  // Recovery metadata shares the authoritative batch with frame and HEAD.
+  queueRows(walBatch, [], commitments.replicaMetaEntries);
 
   const currentBatch = prepared.db.batch();
-  for (const key of pendingNodes.dels) currentBatch.del(key);
-  for (const entry of pendingNodes.puts) currentBatch.put(entry.key, entry.value);
+  queueRows(currentBatch, pendingNodes.dels, pendingNodes.puts);
   const graph = commitments.liveStateGraph;
-  if (graph) {
-    for (const key of graph.dels) currentBatch.del(key);
-    for (const item of graph.puts) {
-      currentBatch.put(item.key, item.value);
-    }
-  }
-  for (const key of commitments.bookGraphWrites.dels) currentBatch.del(key);
-  for (const row of commitments.bookGraphWrites.puts) currentBatch.put(row.key, row.value);
+  if (graph) queueRows(currentBatch, graph.dels, graph.puts);
+  queueRows(currentBatch, commitments.bookGraphWrites.dels, commitments.bookGraphWrites.puts);
 
   const committedFrameBytes = frame.authoritativeBaseBytes;
   // Permanent checkpoint paths overwrite earlier values. Retention measures bytes
@@ -1753,8 +1727,9 @@ export const saveRuntimeFrameToStorage = async (
     writeStartedAt,
     prepareMarks,
   );
-  lastWrittenFrameHash.set(walDb, { height: options.env.state.height, hash: framePlan.frameHash });
-  lastWrittenOutputIndex.set(walDb, { frameHash: framePlan.frameHash, index: framePlan.outputIndex });
+  lastWrittenFrame.set(walDb, {
+    height: options.env.state.height, hash: framePlan.frameHash, outputIndex: framePlan.outputIndex,
+  });
   if (prepared.shouldMaterialize && pendingNodes.auxiliaryRootsFingerprint !== undefined) {
     options.env.infrastructure ??= {};
     options.env.infrastructure.storageAuxiliaryRootsState = {
