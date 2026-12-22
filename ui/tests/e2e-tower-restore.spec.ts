@@ -11,7 +11,7 @@ import { enterStack, fundFromHub, readWalletCheckpoint, reopenStack, LOCAL_PASSW
 const hashModule = fileURLToPath(new URL('../../.logs/qa/browser-helpers/canonical-hash.mjs', import.meta.url));
 test.beforeAll(() => {
   mkdirSync(fileURLToPath(new URL('../../.logs/qa/browser-helpers/', import.meta.url)), { recursive: true });
-  execFileSync('bun', ['build', fileURLToPath(new URL('../../core/node/storage/canonical-hash.ts', import.meta.url)),
+  execFileSync('bun', ['build', fileURLToPath(new URL('./tower-recovery-hashes.ts', import.meta.url)),
     '--target=browser', '--outfile', hashModule], { timeout: 60_000, stdio: 'pipe' });
 });
 
@@ -29,7 +29,7 @@ async function canonicalRoot(page: Page, height: number): Promise<string> {
     const debug = (window as Window & { __xln: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica; xln(): Promise<import('../../core/node/api/public/runtime-module').XLNModule> } }).__xln;
     const xln = await debug.xln();
     const env = debug.env();
-    const canonical = await import(/* @vite-ignore */ moduleUrl);
+    const canonical: typeof import('./tower-recovery-hashes') = await import(/* @vite-ignore */ moduleUrl);
     const frame = await xln.readPersistedFrameJournal(env, height);
     if (!frame) throw new Error('Missing recovery frame');
     const hashes = [];
