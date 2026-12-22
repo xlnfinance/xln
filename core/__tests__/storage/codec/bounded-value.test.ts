@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
-  deleteBoundedStorageValue,
   deleteBoundedStorageValues,
   prepareBoundedStorageValueRows,
   readBoundedEncodedValue,
@@ -115,7 +114,7 @@ describe('bounded physical storage values', () => {
     const rows = prepareBoundedStorageValueRows(ownerKey, encodeBuffer({ bytes: Buffer.alloc(23_000, 0x22) }));
     const { db, store } = makeMemoryDb(rows);
     let committed = 0;
-    const result = await deleteBoundedStorageValue(db, ownerKey, () => {
+    const result = await deleteBoundedStorageValues(db, [ownerKey], () => {
       committed += 1;
       expect(store.size).toBe(0);
     });
