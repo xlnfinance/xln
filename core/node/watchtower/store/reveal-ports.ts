@@ -1,21 +1,12 @@
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 import { revealPortDeadline, revealPortOrderKey, type RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
 import { decodeRevealPortOrder, MAX_REVEAL_PORT_SECONDS } from '../reveal-port';
 import { ensureWatchtowerStoreOpen, putWithinWatchtowerQuota, REVEAL_PORT_PREFIX, runSerializedAppointmentWrite } from './db';
 import { decodeWatchtowerStoredValue } from './decode';
-import type { WatchtowerStoreContext } from './types';
+import type { StoredRevealPort, WatchtowerStoreContext } from './types';
 
-/** `txHash` is the last broadcast for this order, so a restarted tower waits for it instead of paying again. */
-export type StoredRevealPort = { order: RevealPortOrder; txHash?: string };
-
-/** Keys sort by the Source deadline, so a sweep reads the orders whose hour has come and no others. */
-const deadlineKey = (sourceDeadline: number): string =>
-  `${REVEAL_PORT_PREFIX}${String(Math.max(0, sourceDeadline)).padStart(16, '0')}`;
-
-const storageKey = (order: RevealPortOrder): string =>
-  `${deadlineKey(order.sourceDeadline)}:${revealPortOrderKey(order)}`;
+const storageKey = (order: RevealPortOrder): string => `${REVEAL_PORT_PREFIX}${revealPortOrderKey(order)}`;
 
 const decodeStoredRevealPort = (raw: string): StoredRevealPort => {
   const record = requireBoundaryRecord(deserializeTaggedJson(raw), 'TOWER_STORED_REVEAL_PORT_INVALID');
@@ -27,38 +18,54 @@ const decodeStoredRevealPort = (raw: string): StoredRevealPort => {
   return { order: decodeRevealPortOrder(record['order']), ...(txHash === undefined ? {} : { txHash }) };
 };
 
+/** Every order this tower holds. It is read from disk once, because each new order is counted against all the others. */
+const readRevealPorts = async (context: WatchtowerStoreContext): Promise<Map<string, StoredRevealPort>> => {
+  await ensureWatchtowerStoreOpen(context);
+  const ports = new Map<string, StoredRevealPort>();
+  for await (const [key, raw] of context.db.iterator({ gte: REVEAL_PORT_PREFIX, lte: `${REVEAL_PORT_PREFIX}\xff` })) {
+    ports.set(key, decodeWatchtowerStoredValue('reveal-port', key, raw, decodeStoredRevealPort));
+  }
+  return ports;
+};
+
+const keptRevealPorts = (context: WatchtowerStoreContext): Promise<Map<string, StoredRevealPort>> =>
+  context.revealPorts ??= readRevealPorts(context);
+
+const writeRevealPort = async (context: WatchtowerStoreContext, port: StoredRevealPort): Promise<void> => {
+  const key = storageKey(port.order);
+  const ports = await keptRevealPorts(context);
+  await putWithinWatchtowerQuota(context, key, serializeTaggedJson(port));
+  ports.set(key, port);
+};
+
 /**
- * Accept an order and return its key. A wallet sends its open orders again after every restart, and that must not
- * erase the broadcast already made for one of them.
+ * Accept an order and return its key, if the wallet can pay for it and for every other order that waits on the same
+ * Target network. `payable` is how many it can pay for now. A wallet sends its open orders again and again: that must
+ * not erase the broadcast already made for one of them, and the answer is the one that is true today.
  */
-export const putRevealPort = (context: WatchtowerStoreContext, order: RevealPortOrder): Promise<string> =>
+export const putRevealPort = (context: WatchtowerStoreContext, order: RevealPortOrder, payable: number): Promise<string> =>
   runSerializedAppointmentWrite(context, async () => {
     const now = Math.floor(context.now() / 1_000);
     if (revealPortDeadline(order) < now) throw new Error('TOWER_REVEAL_PORT_EXPIRED');
     if (order.sourceDeadline > now + MAX_REVEAL_PORT_SECONDS) throw new Error('TOWER_REVEAL_PORT_TOO_LONG');
-    await ensureWatchtowerStoreOpen(context);
-    const key = storageKey(order);
-    if (await context.db.get(key) === undefined) {
-      await putWithinWatchtowerQuota(context, key, serializeTaggedJson({ order } satisfies StoredRevealPort));
+    const ports = await keptRevealPorts(context);
+    const kept = ports.get(storageKey(order));
+    const isWaiting = (port: StoredRevealPort): boolean => !port.txHash && port !== kept && port.order.target === order.target;
+    if (!kept?.txHash && [...ports.values()].filter(isWaiting).length >= payable) {
+      throw new Error(`TOWER_REVEAL_PORT_UNFUNDED:${order.target}`);
     }
+    if (!kept) await writeRevealPort(context, { order });
     return revealPortOrderKey(order);
   });
 
 export const recordRevealPortTx = (context: WatchtowerStoreContext, order: RevealPortOrder, txHash: string): Promise<void> =>
-  runSerializedAppointmentWrite(context, () => putWithinWatchtowerQuota(
-    context, storageKey(order), serializeTaggedJson({ order, txHash: txHash.toLowerCase() } satisfies StoredRevealPort),
-  ));
+  runSerializedAppointmentWrite(context, () => writeRevealPort(context, { order, txHash: txHash.toLowerCase() }));
 
 /** Orders whose Source registry takes no more writes while the Target registry still does. */
-export const listDueRevealPorts = async (context: WatchtowerStoreContext, now: number): Promise<StoredRevealPort[]> => {
-  await ensureWatchtowerStoreOpen(context);
-  const due: StoredRevealPort[] = [];
-  for await (const [key, raw] of context.db.iterator({ gte: deadlineKey(now - CROSS_J_LEG_MARGIN), lt: deadlineKey(now) })) {
-    due.push(decodeWatchtowerStoredValue('reveal-port', key, raw, decodeStoredRevealPort));
-  }
-  return due;
-};
+export const listDueRevealPorts = async (context: WatchtowerStoreContext, now: number): Promise<StoredRevealPort[]> =>
+  [...(await keptRevealPorts(context)).values()]
+    .filter(({ order }) => order.sourceDeadline < now && now <= revealPortDeadline(order));
 
 /** Orders that no registry would take anything for. */
-export const expiredRevealPortKeys = (context: WatchtowerStoreContext, now: number): Promise<string[]> =>
-  context.db.keys({ gte: REVEAL_PORT_PREFIX, lt: deadlineKey(now - CROSS_J_LEG_MARGIN) }).all();
+export const expiredRevealPortKeys = async (context: WatchtowerStoreContext, now: number): Promise<string[]> =>
+  [...await keptRevealPorts(context)].flatMap(([key, { order }]) => revealPortDeadline(order) < now ? [key] : []);

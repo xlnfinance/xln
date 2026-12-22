@@ -101,7 +101,10 @@ test('offline CLI plans exactly the operator pair consumed by every supervised h
     expect(await run([cli, ...flags], {})).toEqual({ code: 1, out: '', err: 'ATTACHED_SEED_REQUIRED' });
     expect(await run([cli, ...flags], { ...seedEnv, XLN_WATCHTOWER_PRIVATE_KEY: '' }))
       .toEqual({ code: 1, out: '', err: 'ATTACHED_WATCHTOWER_KEY_REQUIRED' });
-    expect(report.watchtower.tronAddress).toMatch(/^T[1-9A-HJ-NP-Za-km-z]{33}$/);
+    for (const { tronAddress } of [report.watchtower, report.watchtowerRevealWallet]) {
+      expect(tronAddress).toMatch(/^T[1-9A-HJ-NP-Za-km-z]{33}$/);
+    }
+    expect(report.watchtowerRevealWallet.address).not.toBe(report.watchtower.address);
     expect(preview.out).not.toContain('5a'.repeat(32));
     writeFileSync(recordPath, text.replace('https://native.example/jsonrpc', 'https://changed.example/jsonrpc'));
     const drift = await run(['-e', select], invocation.env);

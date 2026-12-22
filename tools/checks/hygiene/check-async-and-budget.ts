@@ -17,7 +17,7 @@ const FETCH_GUARD_DIRS = [
 
 const MODULE_BUDGETS: ReadonlyArray<Readonly<{ dir: string; exts: readonly string[]; maxLines: number }>> = [
   { dir: 'core/node/storage', exts: ['.ts'], maxLines: 24345 },
-  { dir: 'core/node/watchtower', exts: ['.ts'], maxLines: 7889 },
+  { dir: 'core/node/watchtower', exts: ['.ts'], maxLines: 7928 },
   { dir: 'rscore/crates/runtime/src/storage', exts: ['.rs'], maxLines: 4831 },
   { dir: 'frontend/src/lib/stores/vault', exts: ['.ts'], maxLines: 4224 },
 ];

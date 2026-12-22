@@ -218,7 +218,7 @@ so each command refuses a host that runs the other stack.
    | `h1.seed`, `h2.seed`, `h3.seed` | All money of that hub on both chains: its signing keys and its identity. |
    | `mm.seed` | All money of the market maker. |
    | `h1.access`, `h2.access`, `h3.access`, `mm.access` | Remote administration of that process. Its holder can send it financial commands. |
-   | `watchtower.key` | The chain account that pays fees for last-resort dispute answers. Keep only fee money on it. |
+   | `watchtower.key` | Two chain accounts: one pays fees for last-resort dispute answers, the other for reveals that the tower carries between networks. Keep only fee money on them. |
    | `operator.token` | The operator API of the orchestrator: incidents, diagnostics and full health. |
 
 4. Get a certificate for the public host, then install its complete nginx site:
@@ -251,8 +251,8 @@ Then, from a clean checkout of a published commit:
 
 3. Fund them. The `entityId` of each hub (H1, H2, H3) needs a reserve above zero of every listed token on its chain;
    the market maker's needs none. Until then health stays red with `bootstrapReserves` and the command fails.
-   Deposits made later are picked up. Each `signerId` (`signerTronAddress` on TRON) and the watchtower address need
-   ETH or TRX for fees.
+   Deposits made later are picked up. Each `signerId` (`signerTronAddress` on TRON) and both watchtower addresses
+   (`watchtower`, `watchtowerRevealWallet`) need ETH or TRX for fees.
 
    **No command makes these deposits.** A deposit is an `externalTokenToReserve` entry in a batch that some Entity
    signs, so a plain token transfer to the Depository or to an `entityId` does not work and would lose the money.

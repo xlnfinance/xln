@@ -7,10 +7,10 @@ import { Wallet } from 'ethers';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { CROSS_J_LEG_MARGIN } from '../../../../extensions/cross-j/deadlines';
 import { revealPortDeadline, type RevealPortOrder } from '../../../../extensions/cross-j/reveal-port';
-import { DISPUTE_GAS_CEILING } from '../../../../jurisdiction/adapter/chain-ids';
 import { runWatchtowerSweep } from '../../../../node/watchtower/action';
 import { offerRevealPorts } from '../../../../node/watchtower/client';
 import { MAX_REVEAL_PORT_SECONDS } from '../../../../node/watchtower/reveal-port';
+import { revealWalletOf } from '../../../../node/watchtower/reveal-wallet';
 import {
   startStandaloneWatchtowerServer,
   type StandaloneWatchtowerOptions,
@@ -29,8 +29,8 @@ import {
 const root = mkdtempSync(join(tmpdir(), 'xln-reveal-port-'));
 const recordPath = join(root, 'jurisdictions.json');
 const previousRecordPath = process.env['XLN_JURISDICTIONS_PATH'];
-const towerKey = Wallet.createRandom().privateKey;
-const towerAddress = new Wallet(towerKey).address;
+const towerWallet = Wallet.createRandom();
+const revealWallet = revealWalletOf(towerWallet).address;
 const towers: StandaloneWatchtowerServer[] = [];
 let source: RevealChain;
 let target: RevealChain;
@@ -50,7 +50,7 @@ const writeRecord = (chains: RevealChain[]): void => writeFileSync(recordPath, s
 const startTower = (options: Partial<StandaloneWatchtowerOptions> = {}): StandaloneWatchtowerServer => {
   towerCount += 1;
   const tower = startStandaloneWatchtowerServer({
-    host: '127.0.0.1', port: 0, towerId: 'reveal-port', dbPath: join(root, `tower-${towerCount}`), towerPrivateKey: towerKey,
+    host: '127.0.0.1', port: 0, towerId: 'reveal-port', dbPath: join(root, `tower-${towerCount}`), towerPrivateKey: towerWallet.privateKey,
     // The tests below sweep by hand, at the hour they choose.
     enableLastResortAgent: true, sweepIntervalMs: 3_600_000, allowedRpcUrls: [source.rpcUrl, target.rpcUrl],
     ...options,
@@ -69,18 +69,18 @@ const accept = async (tower: StandaloneWatchtowerServer, order: unknown): Promis
 };
 
 const sweepAt = (tower: StandaloneWatchtowerServer, seconds: number, allowedRpcUrls = [source.rpcUrl, target.rpcUrl]) =>
-  runWatchtowerSweep(tower.store, { towerPrivateKey: towerKey, allowedRpcUrls, now: () => seconds * 1_000 });
+  runWatchtowerSweep(tower.store, { towerPrivateKey: towerWallet.privateKey, allowedRpcUrls, now: () => seconds * 1_000 });
 
-const makeSwap = async (seed: string) => {
+const makeSwap = async (seed: string, from = source, to = target) => {
   const ladder = buildHashLadderProof(`reveal-port:${seed}`);
   const order: RevealPortOrder = {
     fullHash: ladder.fullHash, partialRoot: ladder.partialRoot,
-    sourceDeadline: await chainTime(source, target) + 600, source: source.stackId, target: target.stackId,
+    sourceDeadline: await chainTime(source, target) + 600, source: from.stackId, target: to.stackId,
   };
   return {
     order,
     reveal: (chain: RevealChain, fillRatio: number) => registerReveal(chain, order, revealHashLadder(ladder, fillRatio)),
-    paidRatio: () => paidRatio(target, order),
+    paidRatio: () => paidRatio(to, order),
   };
 };
 
@@ -94,7 +94,7 @@ const nodeOf = ({ rpcUrl }: RevealChain, beforeAnswer: (request: string) => Prom
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 };
 
-const towerTransactions = (): Promise<number> => target.provider.getTransactionCount(towerAddress, 'pending');
+const paidTransactions = (): Promise<number> => target.provider.getTransactionCount(revealWallet, 'pending');
 
 beforeAll(async () => {
   [source, target] = await Promise.all([startRevealChain(31_337, root), startRevealChain(31_338, root)]);
@@ -103,7 +103,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   writeRecord([source, target]);
-  await fund(target, towerAddress);
+  await fund(target, revealWallet);
 });
 
 afterAll(async () => {
@@ -134,7 +134,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     const tower = startTower();
     await accept(tower, order);
     await reveal(source, 0x1234);
-    const before = await towerTransactions();
+    const before = await paidTransactions();
     expect(await sweepAt(tower, order.sourceDeadline)).toMatchObject({ scanned: 0, submitted: 0 });
     expect(await sweepAt(tower, order.sourceDeadline + 1)).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
     expect(await paidRatio()).toBe(0x1234);
@@ -142,17 +142,17 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     expect(await accept(tower, order)).toMatchObject({ ok: true });
     expect(await sweepAt(tower, order.sourceDeadline + 60)).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
     expect(await sweepAt(tower, revealPortDeadline(order) + 1)).toMatchObject({ scanned: 0, submitted: 0 });
-    expect(await towerTransactions()).toBe(before + 1);
+    expect(await paidTransactions()).toBe(before + 1);
   });
 
   test('a swap that was never revealed costs nothing', async () => {
     const { order, paidRatio } = await makeSwap('silent');
     const tower = startTower();
     await accept(tower, order);
-    const before = await towerTransactions();
+    const before = await paidTransactions();
     expect(await sweepAt(tower, order.sourceDeadline + 1)).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
     expect(await paidRatio()).toBe(0);
-    expect(await towerTransactions()).toBe(before);
+    expect(await paidTransactions()).toBe(before);
   });
 
   test('a lower reveal of a stranger on the second chain does not lower the payout', async () => {
@@ -183,7 +183,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     const first = startTower({ dbPath });
     await accept(first, order);
     await reveal(source, 0x4321);
-    const before = await towerTransactions();
+    const before = await paidTransactions();
     await target.provider.send('evm_setAutomine', [false]);
     try {
       expect(await sweepAt(first, order.sourceDeadline + 1)).toMatchObject({ submitted: 1, errors: 0 });
@@ -191,7 +191,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
       const second = startTower({ dbPath });
       expect(await accept(second, order)).toMatchObject({ ok: true });
       expect(await sweepAt(second, order.sourceDeadline + 30)).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
-      expect(await towerTransactions()).toBe(before + 1);
+      expect(await paidTransactions()).toBe(before + 1);
     } finally {
       await target.provider.send('evm_mine', []);
       await target.provider.send('evm_setAutomine', [true]);
@@ -207,7 +207,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     const tower = startTower({ allowedRpcUrls: urls });
     await accept(tower, order);
     await reveal(source, 0x4321);
-    const before = await towerTransactions();
+    const before = await paidTransactions();
     await target.provider.send('evm_setAutomine', [false]);
     try {
       expect(await sweepAt(tower, order.sourceDeadline + 1, urls)).toMatchObject({ submitted: 1, errors: 0 });
@@ -218,7 +218,7 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
       await node.stop();
     }
     expect(await paidRatio()).toBe(0x4321);
-    expect(await towerTransactions()).toBe(before + 1);
+    expect(await paidTransactions()).toBe(before + 1);
   });
 
   test('an endpoint that is dead or serves another chain does not stop it', async () => {
@@ -236,35 +236,71 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     const tower = startTower();
     await accept(tower, order);
     await reveal(source, 0x7000);
-    const before = await towerTransactions();
+    const before = await paidTransactions();
     writeRecord([source]);
     expect(await sweepAt(tower, order.sourceDeadline + 1)).toEqual({ scanned: 1, submitted: 0, skipped: 0, errors: 1 });
     expect(await paidRatio()).toBe(0);
-    expect(await towerTransactions()).toBe(before);
+    expect(await paidTransactions()).toBe(before);
   });
 
-  test('orders cost their sender nothing, so they never spend the gas kept for a dispute', async () => {
+  test('orders cost their sender nothing, so they never touch the wallet that answers disputes', async () => {
     const swaps = [await makeSwap('first free order'), await makeSwap('second free order')] as const;
     const tower = startTower();
+    await fund(target, towerWallet.address, 12_345n);
     for (const { order, reveal } of swaps) {
       expect(await accept(tower, order)).toMatchObject({ ok: true });
       await reveal(source, 0x8000);
     }
-    const lastDeadline = swaps[1].order.sourceDeadline;
-    const before = await towerTransactions();
-    const gasPrice = BigInt(await target.provider.send('eth_gasPrice', []));
-    // Enough for one largest dispute and for one reveal above it.
-    await fund(target, towerAddress, gasPrice * (DISPUTE_GAS_CEILING + 300_000n));
-    expect(await sweepAt(tower, lastDeadline + 1)).toEqual({ scanned: 2, submitted: 1, skipped: 0, errors: 1 });
-    await fund(target, towerAddress, gasPrice * DISPUTE_GAS_CEILING / 2n);
-    expect(await sweepAt(tower, lastDeadline + 30)).toEqual({ scanned: 2, submitted: 0, skipped: 1, errors: 1 });
-    expect(await towerTransactions()).toBe(before + 1);
-    // Meanwhile nobody is told that this tower covers a new swap.
-    const { order: refused } = await makeSwap('late free order');
-    expect((await accept(tower, refused))['error']).toBe('WATCHTOWER_GAS_KEPT_FOR_DISPUTES:31338');
-    await fund(target, towerAddress);
-    expect(await sweepAt(tower, lastDeadline + 60)).toEqual({ scanned: 2, submitted: 1, skipped: 1, errors: 0 });
-    expect(await Promise.all(swaps.map(swap => swap.paidRatio()))).toEqual([0x8000, 0x8000]);
+    const before = await paidTransactions();
+    expect(await sweepAt(tower, swaps[1].order.sourceDeadline + 1)).toEqual({ scanned: 2, submitted: 2, skipped: 0, errors: 0 });
+    expect(await paidTransactions()).toBe(before + 2);
+    expect(await target.provider.getBalance(towerWallet.address)).toBe(12_345n);
+    expect(await target.provider.getTransactionCount(towerWallet.address, 'pending')).toBe(0);
+  });
+
+  test('an order is accepted only if the wallet can pay for it and for all that still wait', async () => {
+    const [first, second, third] = [await makeSwap('first'), await makeSwap('second'), await makeSwap('third')];
+    const tower = startTower();
+    const answer = async ({ order }: typeof first) => (await accept(tower, order))['error'] ?? 'covered';
+    const unfunded = `TOWER_REVEAL_PORT_UNFUNDED:${target.stackId}`;
+    // Two and a half times what one order sets aside.
+    await fund(target, revealWallet, BigInt(await target.provider.send('eth_gasPrice', [])) * 500_000n);
+    expect([await answer(first), await answer(second), await answer(third)]).toEqual(['covered', 'covered', unfunded]);
+    await first.reveal(source, 0x8000);
+    expect(await sweepAt(tower, third.order.sourceDeadline + 1)).toEqual({ scanned: 2, submitted: 1, skipped: 1, errors: 0 });
+    // The wallet of a user asks again and again. It hears what is true now.
+    expect([await answer(first), await answer(second)]).toEqual(['covered', 'covered']);
+    await fund(target, revealWallet, 0n);
+    expect([await answer(first), await answer(second)]).toEqual(['covered', unfunded]);
+  });
+
+  test('the dearest reveal uses less than half of what one order sets aside', async () => {
+    const { reveal } = await makeSwap('dearest');
+    await reveal(target, 0xfffe);
+    expect(Number((await target.provider.getBlock('latest'))!.gasUsed)).toBeLessThan(100_000);
+  });
+
+  test('a reveal that a dearer network left behind is outbid, and only one of the two is paid for', async () => {
+    const { order, reveal, paidRatio } = await makeSwap('fee rise');
+    const { provider } = target;
+    const tower = startTower();
+    await accept(tower, order);
+    await reveal(source, 0x4321);
+    const before = await paidTransactions();
+    await provider.send('evm_setAutomine', [false]);
+    try {
+      expect(await sweepAt(tower, order.sourceDeadline + 1)).toMatchObject({ submitted: 1, errors: 0 });
+      // This node forgets a transaction once it mines a block above its fee. A real one keeps it, so no block comes yet.
+      const gasPrice = BigInt(await provider.send('eth_gasPrice', []));
+      await provider.send('anvil_setNextBlockBaseFeePerGas', [`0x${(8n * gasPrice).toString(16)}`]);
+      expect(await sweepAt(tower, order.sourceDeadline + 30)).toMatchObject({ submitted: 1, errors: 0 });
+      expect(await sweepAt(tower, order.sourceDeadline + 60)).toMatchObject({ submitted: 0, skipped: 1, errors: 0 });
+      await provider.send('evm_mine', []);
+    } finally {
+      await provider.send('evm_setAutomine', [true]);
+    }
+    expect(await paidRatio()).toBe(0x4321);
+    expect(await paidTransactions()).toBe(before + 1);
   });
 
   test('an order that is slow to read does not hold up the others', async () => {
@@ -292,11 +328,37 @@ describe('a watchtower carries a hash-ladder reveal to the second chain', () => 
     }
   });
 
+  test('a network that answers slowly holds up only its own orders', async () => {
+    const slow: Awaited<ReturnType<typeof makeSwap>>[] = [];
+    while (slow.length < 20) slow.push(await makeSwap(`slow network ${slow.length}`));
+    const otherWay = await makeSwap('other way', target, source);
+    let answer = (): void => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    const slowReads = slow.map(({ order }) => ladderHashForPull(order).slice(2));
+    const node = nodeOf(source, async request => slowReads.some(read => request.includes(read)) && answered);
+    try {
+      const urls = [node.url, target.rpcUrl];
+      const tower = startTower({ allowedRpcUrls: urls });
+      await fund(source, revealWallet);
+      for (const { order, reveal } of [...slow, otherWay]) {
+        expect(await accept(tower, order)).toMatchObject({ ok: true });
+        await reveal(order.source === source.stackId ? source : target, 0x8000);
+      }
+      const sweep = sweepAt(tower, otherWay.order.sourceDeadline + 1, urls);
+      await until('other way', async () => await otherWay.paidRatio() === 0x8000, 5_000);
+      answer();
+      expect(await sweep).toEqual({ scanned: 21, submitted: 21, skipped: 0, errors: 0 });
+    } finally {
+      answer();
+      await node.stop();
+    }
+  });
+
   test('an order is refused when this tower could not carry it out', async () => {
     const { order } = await makeSwap('refused');
     const tower = startTower();
     const refusal = async (changed: Record<string, unknown>, by = tower) => (await accept(by, { ...order, ...changed }))['error'];
-    const now = await chainTime(source, target);
+    const now = Math.floor(Date.now() / 1_000);
     expect(await refusal({ target: `stack:31338:0x${'ab'.repeat(20)}` })).toStartWith('WATCHTOWER_STACK_NOT_SERVED');
     expect(await refusal({ target: order.source })).toBe('TOWER_REVEAL_PORT_TWO_STACKS_REQUIRED');
     expect(await refusal({ target: 'https://example.com' })).toBe('TOWER_REVEAL_PORT_STACK_INVALID');

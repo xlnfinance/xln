@@ -19,7 +19,7 @@ import {
   handleWatchtowerSweep,
   resolveAppointmentBodyLimit,
 } from './http';
-import { assertRevealPortServed, assertWatchtowerRpcUrlAllowed, runWatchtowerSweep } from './action';
+import { assertWatchtowerRpcUrlAllowed, countPayableReveals, runWatchtowerSweep } from './action';
 import { parseWatchtowerTronChainIds } from './submission-support';
 import { runDisputeWatchSweep } from './dispute-watch';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
@@ -269,6 +269,7 @@ const handleHealth = async (
     service: 'xln-watchtower',
     towerId: store.towerId,
     signerAddress: store.signerAddress,
+    revealWalletAddress: store.revealWalletAddress,
     maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey,
     maxAppointmentBytes: resolveAppointmentBodyLimit(store),
     maxLookupKeys: store.maxLookupKeys,
@@ -326,7 +327,7 @@ const handlePublicTowerRoute = async (
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
     return withCors(await handleTowerRevealPort(request, store, order => {
       if (enableLastResortAgent !== true) throw new Error('TOWER_REVEAL_PORT_NOT_SERVED');
-      return assertRevealPortServed(order, store.signerAddress, allowedRpcUrls);
+      return countPayableReveals(order, store.revealWalletAddress, allowedRpcUrls);
     }));
   }
   if (pathname === '/api/tower/restore' && request.method === 'POST') {
@@ -485,6 +486,8 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
 
   watchtowerLog.info('service.listen', {
     towerId: store.towerId,
+    signerAddress: store.signerAddress,
+    revealWalletAddress: store.revealWalletAddress,
     host: bindHost,
     port: server.port,
     maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey,

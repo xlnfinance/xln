@@ -1,5 +1,6 @@
 import type { Wallet } from 'ethers';
 import type { Level } from 'level';
+import type { RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
   TowerLastResortPayloadV1,
@@ -72,6 +73,9 @@ export type StoredBoardExpiryStartRecord = {
   updatedAt: number;
 };
 
+/** `txHash` is the last broadcast for this order, so a restarted tower waits for it instead of paying again. */
+export type StoredRevealPort = { order: RevealPortOrder; txHash?: string };
+
 export type LastResortTowerAppointment = {
   lookupKey: string;
   runtimeId: string;
@@ -113,5 +117,6 @@ export type WatchtowerStoreContext = {
   opened: boolean;
   cachedStats: { cachedAt: number; value: WatchtowerStoreStats } | null;
   lookupUsage: { bytesByKey: Map<string, number>; totalStoredBytes: number } | null;
+  revealPorts: Promise<Map<string, StoredRevealPort>> | null;
   appointmentWriteQueue: Promise<void>;
 };

@@ -96,6 +96,7 @@ export const createWatchtowerStoreContext = (options: WatchtowerStoreOptions = {
     opened: false,
     cachedStats: null,
     lookupUsage: null,
+    revealPorts: null,
     appointmentWriteQueue: Promise.resolve(),
   };
 };

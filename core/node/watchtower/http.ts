@@ -463,16 +463,16 @@ export const handleTowerBoardExpiry = async (
   }
 };
 
-/** An order has no owner and no secret, so nothing in it is signed. `assertServed` refuses what this tower cannot do. */
+/** An order has no owner and no secret, so nothing in it is signed. `countPayable` refuses what this tower cannot reach. */
 export const handleTowerRevealPort = async (
   req: Request,
   store: WatchtowerStore,
-  assertServed: (order: RevealPortOrder) => Promise<void>,
+  countPayable: (order: RevealPortOrder) => Promise<number>,
 ): Promise<Response> => {
   try {
     const order = decodeRevealPortOrder(await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES));
-    await assertServed(order);
-    return new Response(serializeTaggedJson({ ok: true, orderKey: await store.putRevealPort(order) }), {
+    const orderKey = await store.putRevealPort(order, await countPayable(order));
+    return new Response(serializeTaggedJson({ ok: true, orderKey }), {
       headers: { 'content-type': 'application/json' },
     });
   } catch (error) {

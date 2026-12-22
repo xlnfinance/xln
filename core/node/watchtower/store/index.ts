@@ -13,11 +13,12 @@ import {
 import { listDueRevealPorts, putRevealPort, recordRevealPortTx } from './reveal-ports';
 import type { StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
 import type { RevealPortOrder } from '../../../extensions/cross-j/reveal-port';
+import { revealWalletOf } from '../reveal-wallet';
 
-export type { StoredRevealPort } from './reveal-ports';
 export type {
   LastResortTowerAppointment,
   StoredBoardExpiryStartRecord,
+  StoredRevealPort,
   StoredTowerActionReceipt,
   WatchtowerStoreOptions,
 } from './types';
@@ -32,6 +33,7 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     maxLookupKeys: context.maxLookupKeys,
     maxTotalStoredBytes: context.maxTotalStoredBytes,
     signerAddress: context.signer.address.toLowerCase(),
+    revealWalletAddress: revealWalletOf(context.signer).address.toLowerCase(),
     upsertAppointment: (appointment: TowerAppointmentV1) => upsertAppointment(context, appointment),
     upsertRecoveryArchive: (appointments: readonly [TowerAppointmentV1, TowerAppointmentV1]) => upsertRecoveryArchive(context, appointments),
     getLatest: (lookupKey: string) => getLatest(context, lookupKey),
@@ -41,7 +43,7 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     listActionReceipts: (lookupKey: string) => listActionReceipts(context, lookupKey),
     upsertBoardExpiryStart: (record: StoredBoardExpiryStartRecord) => upsertBoardExpiryStart(context, record),
     listBoardExpiryStarts: (lookupKey?: string) => listBoardExpiryStarts(context, lookupKey),
-    putRevealPort: (order: RevealPortOrder) => putRevealPort(context, order),
+    putRevealPort: (order: RevealPortOrder, payable: number) => putRevealPort(context, order, payable),
     listDueRevealPorts: (now: number) => listDueRevealPorts(context, now),
     recordRevealPortTx: (order: RevealPortOrder, txHash: string) => recordRevealPortTx(context, order, txHash),
     appendComplaint: (payload: Record<string, unknown>) => appendComplaint(context, payload),

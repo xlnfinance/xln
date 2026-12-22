@@ -28,7 +28,7 @@ const native = await loadVerifiedStand(data);
 const { ethereum } = (await Bun.file(configurationPath).json()).jurisdictions;
 assert.equal(ethereum.rpc, ETHEREUM_RPC);
 assert.equal(ethereum.chainId, 31_337);
-const { towerKey, towerAddress } = deriveDrillParties();
+const { towerKey, revealWalletAddress } = deriveDrillParties();
 process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS'] = String(native.chainId);
 process.env['XLN_WATCHTOWER_TRON_FULL_HOST'] = native.fullHost;
 process.env['XLN_WATCHTOWER_TRON_SOLIDITY_HOST'] = native.solidityHost;
@@ -56,7 +56,7 @@ const openChain = async (config: Parameters<typeof createJAdapter>[0], payerKey:
   const towerTransactions = async (): Promise<string[]> => {
     const count = Number((await readBlock('latest')).number) - firstBlock + 1;
     const blocks = await Promise.all(Array.from({ length: count }, (_, index) => readBlock(`0x${(firstBlock + index).toString(16)}`)));
-    return blocks.flatMap(block => block.transactions).filter(({ from }) => from.toLowerCase() === towerAddress).map(({ hash }) => hash);
+    return blocks.flatMap(block => block.transactions).filter(({ from }) => from.toLowerCase() === revealWalletAddress).map(({ hash }) => hash);
   };
   const stackId = getJurisdictionStackId({ chainId: adapter.chainId, depositoryAddress: adapter.addresses.depository });
   return { adapter, provider, stackId, payerKey: getBytes(payerKey), towerTransactions, close: async () => { provider.destroy(); await adapter.close(); } };
@@ -99,8 +99,8 @@ const evm = await openChain({
 }, evmPayer.privateKey);
 let tower = startTower();
 try {
-  assert(await tron.provider.getBalance(towerAddress) > 0n, 'NATIVE_REVEAL_PORT_NEEDS_WATCHTOWER_PHASE');
-  for (const address of [towerAddress, evmPayer.address]) {
+  assert(await tron.provider.getBalance(revealWalletAddress) > 0n, 'NATIVE_REVEAL_PORT_NEEDS_WATCHTOWER_PHASE');
+  for (const address of [revealWalletAddress, evmPayer.address]) {
     await evm.provider.send('anvil_setBalance', [address, `0x${(10n ** 18n).toString(16)}`]);
   }
   // A full fill travels as one secret and a partial one as four, so the two directions cover both.
@@ -120,7 +120,7 @@ try {
     assert.equal(transactions.length, 1, `NATIVE_REVEAL_PORT_PAID:${order.target}:${transactions.length}`);
     return { ...order, fillRatio, transaction: transactions[0] };
   }));
-  await Bun.write(`${data}/reveal-port.json`, safeStringify({ stage: 'reveals-ported', tower: towerAddress, ported }, 2));
+  await Bun.write(`${data}/reveal-port.json`, safeStringify({ stage: 'reveals-ported', payer: revealWalletAddress, ported }, 2));
   console.log('NATIVE_REVEAL_PORT_VERIFIED', safeStringify(ported));
 } finally {
   await tower.close();

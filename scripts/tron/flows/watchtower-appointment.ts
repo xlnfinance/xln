@@ -15,11 +15,14 @@ import type {
   TowerLastResortPayloadV1,
 } from '../../../core/node/storage/recovery/bundle/types';
 import { encodeTowerCounterDisputeRemedy } from '../../../core/node/watchtower/action';
+import { revealWalletOf } from '../../../core/node/watchtower/reveal-wallet';
 
 // Synthetic, deterministic identities for the native TVM watchtower drill. They hold no value outside
 // the disposable stand ledger and are never a user wallet. The watched party is always the Left entity.
 export type DrillParty = Readonly<{ entityId: string; privateKey: string; address: string }>;
-export type DrillParties = Readonly<{ watched: DrillParty; counterparty: DrillParty; towerKey: string; towerAddress: string }>;
+export type DrillParties = Readonly<{
+  watched: DrillParty; counterparty: DrillParty; towerKey: string; towerAddress: string; revealWalletAddress: string;
+}>;
 
 export const DISPUTE_PROOF = 1;
 export const RESPONSE_SECONDS = 15;
@@ -50,8 +53,11 @@ export const deriveDrillParties = (): DrillParties => {
     BigInt(left.entityId) < BigInt(right.entityId) ? -1 : 1,
   );
   if (!watched || !counterparty) throw new Error('NATIVE_WATCHTOWER_PARTIES_MISSING');
-  const towerKey = syntheticKey('tower');
-  return { watched, counterparty, towerKey, towerAddress: new Wallet(towerKey).address.toLowerCase() };
+  const tower = new Wallet(syntheticKey('tower'));
+  return {
+    watched, counterparty, towerKey: tower.privateKey, towerAddress: tower.address.toLowerCase(),
+    revealWalletAddress: revealWalletOf(tower).address.toLowerCase(),
+  };
 };
 
 export type DrillProofBody = Readonly<{
