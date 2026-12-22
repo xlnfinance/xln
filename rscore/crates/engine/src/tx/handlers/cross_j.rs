@@ -373,6 +373,8 @@ fn validate_pull_route(
     // TS `validateCrossJurisdictionPullRoute`: the supplied route must be
     // its own canonical form (defaults filled, routeHash recomputed).
     let supplied = CanonicalValue::Object(route.to_vec());
+    super::cross_j_route_shape::validate(&supplied)
+        .map_err(|detail| format!("Cross-j pull route invalid: {detail}"))?;
     let canonical = crate::cross_j_route::canonical_route(&supplied)
         .map_err(|detail| format!("Cross-j pull route invalid: {detail}"))?;
     if !same_canonical_object(&canonical, &supplied)? {
@@ -1046,6 +1048,8 @@ mod tests {
             ("sourceDisputeConfig", dispute()),
             ("targetDisputeConfig", dispute()),
             ("status", text("resting")),
+            ("createdAt", number(1).expect("number")),
+            ("updatedAt", number(1).expect("number")),
         ]))
         .expect("canonical route");
         let hash = string(fields(&route).unwrap(), "routeHash").unwrap();

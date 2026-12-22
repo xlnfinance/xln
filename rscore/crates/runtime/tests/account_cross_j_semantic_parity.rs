@@ -253,6 +253,7 @@ struct RouteHashFixture {
     version: u64,
     canonical_source: String,
     inputs: Value,
+    lock_rejection: String,
     cases: Vec<RouteHashCase>,
 }
 
@@ -282,6 +283,23 @@ fn non_canonical_cross_j_offer_route_hash_matches_the_typescript_rejection() {
         "TypeScript applyAccountTxToMutableReplica"
     );
     assert_eq!(fixture.cases.len(), 5);
+    let refused = SequentialAccountEngine::apply_with_context(
+        &account(true, false),
+        Side::Right,
+        &tx(&fixture.inputs["lockUnknownField"], "cross_pull_lock"),
+        &context(1_000, 10),
+    )
+    .expect("an unknown route field is a rejection, not an engine error");
+    assert!(
+        matches!(
+            refused.verdict(),
+            AccountVerdict::Rejected(AccountRejection::Validation(
+                ValidationRejection::AccountTx { message }
+            )) if *message == fixture.lock_rejection
+        ),
+        "{:?}",
+        refused.verdict()
+    );
     for test_case in fixture.cases {
         assert_eq!(test_case.rejection_code, "ACCOUNT_TX_VALIDATION");
         let mut replica = account(true, false);

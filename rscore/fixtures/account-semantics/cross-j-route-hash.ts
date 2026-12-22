@@ -30,6 +30,11 @@ export const executeCrossJRouteHashAccountSemanticVector = async () => {
     unknownField: tampered({ ...prepared, ...{ unknownField: true } }),
     malformedNestedField: tampered({ ...prepared, sourceDisputeConfig: { ...prepared.sourceDisputeConfig, leftResponseSeconds: -1 } }),
   } as const;
+  // The lock that opens the Pull carries the same route and gets the same shape check.
+  const lockUnknownField: AccountTx = {
+    ...base.sourceLock,
+    data: { ...base.sourceLock.data, crossJurisdictionRoute: { ...prepared, ...{ settledAt: 1 } } },
+  };
   const cases = [];
   for (const [name, offer] of Object.entries(offers)) {
     const account = makeAccount(entity('11'), entity('22'), 1, 31_337, address('88'));
@@ -43,10 +48,14 @@ export const executeCrossJRouteHashAccountSemanticVector = async () => {
     }
     cases.push({ name, input: name, accountStateRoot, rejectionCode: result.rejection.code, rejection: result.rejection.message });
   }
+  const account = makeAccount(entity('11'), entity('22'), 1, 31_337, address('88'));
+  const lock = await applyAccountTxToMutableReplica(account, lockUnknownField, false, 1_000, 10);
+  if (lock.ok) throw new Error('CROSS_J_ROUTE_HASH_VECTOR_ACCEPTED:lockUnknownField');
   return {
     version: 1,
     canonicalSource: 'TypeScript applyAccountTxToMutableReplica',
-    inputs: { sourceLock: base.sourceLock, ...offers },
+    inputs: { sourceLock: base.sourceLock, lockUnknownField, ...offers },
+    lockRejection: lock.rejection.message,
     cases,
   };
 };

@@ -71,5 +71,6 @@ test('malformed and non-canonical cross-j offer routes are the same typed reject
     'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField',
     'CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1',
   ]);
+  expect(actual.lockRejection).toBe('Cross-j pull route invalid: CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=settledAt');
   expect(actual.cases.every(testCase => testCase.rejectionCode === 'ACCOUNT_TX_VALIDATION')).toBe(true);
 });

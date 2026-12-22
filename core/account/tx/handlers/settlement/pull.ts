@@ -29,6 +29,7 @@ import {
   accountTxValidationRejected,
 } from '../../apply-result';
 import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
+import { assertCrossJurisdictionSwapRoute } from '../../../../extensions/cross-j/route-shape';
 
 type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
 type CrossPullCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
@@ -118,6 +119,7 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (!binding || !supplied) return 'Cross-j pull requires both route and binding';
   let route: CrossJurisdictionSwapRoute;
   try {
+    assertCrossJurisdictionSwapRoute(supplied, 'CROSS_J_SWAP_OFFER_ROUTE');
     route = withCanonicalCrossJurisdictionRouteHash(supplied);
   } catch (error) {
     return `Cross-j pull route invalid: ${error instanceof Error ? error.message : String(error)}`;
