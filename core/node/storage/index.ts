@@ -436,7 +436,6 @@ type StoragePersistencePerf = {
   open: number;
   planning: number;
   planningStages: Record<string, number>;
-  diff: number;
   prepare: number;
   prepareStages: Record<string, number>;
   authoritativeWrite: number;
@@ -1562,7 +1561,6 @@ const finishStorageFrameSave = (
     openDecision: prepared.openDecision,
     planning: prepared.planningMs,
     planningStages: prepared.planningStages,
-    diff: 0,
     prepare: committed.prepareMs,
     prepareStages: committed.prepareStages,
     authoritativeWrite: committed.authoritativeWriteMs,
@@ -1572,6 +1570,8 @@ const finishStorageFrameSave = (
     total: options.getPerfMs() - prepared.openStartedAt,
   };
   if (prepared.overlayStats) {
+    const formatStages = (stages: Record<string, number>) =>
+      Object.fromEntries(Object.entries(stages).map(([stage, duration]) => [stage, options.formatPerfMs(duration)]));
     storageLog.info('persist.frame', {
       runtimeId: String(options.env.runtimeId || '').slice(0, 12),
       frame: options.env.state.height,
@@ -1592,24 +1592,9 @@ const finishStorageFrameSave = (
       perfMs: {
         open: options.formatPerfMs(persistencePerfMs.open),
         planning: options.formatPerfMs(persistencePerfMs.planning),
-        planningStages: Object.fromEntries(
-          Object.entries(persistencePerfMs.planningStages).map(
-            ([stage, duration]) => [
-              stage,
-              options.formatPerfMs(duration),
-            ],
-          ),
-        ),
-        diff: options.formatPerfMs(persistencePerfMs.diff),
+        planningStages: formatStages(persistencePerfMs.planningStages),
         prepare: options.formatPerfMs(persistencePerfMs.prepare),
-        prepareStages: Object.fromEntries(
-          Object.entries(persistencePerfMs.prepareStages).map(
-            ([stage, duration]) => [
-              stage,
-              options.formatPerfMs(duration),
-            ],
-          ),
-        ),
+        prepareStages: formatStages(persistencePerfMs.prepareStages),
         authoritativeWrite: options.formatPerfMs(
           persistencePerfMs.authoritativeWrite,
         ),
