@@ -203,8 +203,6 @@ fn every_signed_swap_clause_gets_its_own_exact_fills() {
                 time_in_force: None,
                 maker_is_left: index % 2 == 0,
                 created_height: 1,
-                quantized_give: 100.into(),
-                quantized_want: 200.into(),
                 cross_jurisdiction: None,
             })
             .collect(),
@@ -289,7 +287,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
             right_entity: peer.clone(),
             give_token_id: 1,
             give_token_decimals: 6,
-            give_amount: 100.into(),
+            give_amount: 0.into(),
             want_token_id: 2,
             want_token_decimals: 6,
             want_amount: 200.into(),
@@ -299,8 +297,6 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
             time_in_force: None,
             maker_is_left: false,
             created_height: 1,
-            quantized_give: 0.into(),
-            quantized_want: 200.into(),
             cross_jurisdiction: None,
         }],
         pending_swap_fills: BTreeMap::from([("offer-zero".into(), (50.into(), 100.into()))]),
@@ -327,7 +323,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
     assert!(result.is_empty());
 
     // Positive control: flags = 4 (giveIsBase, ownerIsLeft = false) decodes as Uint(8)
-    // and matches when quantized_give / quantized_want are positive and exact.
+    // and matches when both offer amounts are positive and exact.
     let positive_batch = ethabi::encode(&[Token::Tuple(vec![
         Token::Array(Vec::new()),
         Token::Array(vec![Token::Tuple(vec![
@@ -343,7 +339,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
     let mut positive_body = body.clone();
     positive_body.transformers[0].encoded_batch = positive_batch;
     let mut positive_view = view;
-    positive_view.swap_offers[0].quantized_give = 100.into();
+    positive_view.swap_offers[0].give_amount = 100.into();
     let matched =
         started_exit_swap_arguments(&positive_body, &positive_view, [0x44; 20], false).unwrap();
     assert!(!matched.is_empty());

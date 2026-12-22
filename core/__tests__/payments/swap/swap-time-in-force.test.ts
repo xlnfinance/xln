@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { exactFillRatioToUint16, MAX_SWAP_FILL_RATIO } from '../../../books/swap/swap-execution';
 import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
-import type { AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountReplica } from '../../../types/account';
 import { makeAccount } from '../../helpers/cross-j';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const CLOCK = { timestamp: 1_000, jHeight: 7 };
 const AMOUNT = 2n * SWAP_LOT_SCALE;
@@ -47,14 +47,11 @@ const accountWithOffer = async (timeInForce: 0 | 1 | 2, amount = AMOUNT): Promis
 const resolve = (
   account: AccountReplica,
   offerId: string,
-  data: Partial<Extract<AccountTx, { type: 'swap_resolve' }>['data']>,
+  fill: Parameters<typeof swapResolveTx>[1] = {},
 ) =>
   applyAccountTxToMutableReplica(
     account,
-    {
-      type: 'swap_resolve',
-      data: { offerId, fillRatio: 0, cancelRemainder: false, ...data },
-    },
+    swapResolveTx({ offerId, giveTokenId: 1, wantTokenId: 2, giveAmount: account.state.swapOffers.get(offerId)?.giveAmount ?? 0n }, fill),
     false,
     2_000,
     8,
@@ -65,11 +62,8 @@ const resolve = (
   );
 
 const halfFill = {
-  fillRatio: exactFillRatioToUint16({ numerator: 1n, denominator: 2n }),
-  fillNumerator: 1n,
-  fillDenominator: 2n,
-  executionGiveAmount: HALF,
-  executionWantAmount: HALF,
+  giveAmount: HALF,
+  wantAmount: HALF,
 };
 
 describe('swap_resolve time-in-force', () => {
@@ -95,11 +89,8 @@ describe('swap_resolve time-in-force', () => {
     expect(partial.rejection.message).toContain('FOK');
 
     const full = await resolve(account, 'tif-2', {
-      fillRatio: MAX_SWAP_FILL_RATIO,
-      fillNumerator: 1n,
-      fillDenominator: 1n,
-      executionGiveAmount: AMOUNT,
-      executionWantAmount: AMOUNT,
+      giveAmount: AMOUNT,
+      wantAmount: AMOUNT,
     });
     expect(full.ok).toBe(true);
     expect(account.state.swapOffers.has('tif-2')).toBe(false);
@@ -108,20 +99,17 @@ describe('swap_resolve time-in-force', () => {
   test('swap_resolve.pure_cancel_closes_ioc_and_fok_offers', async () => {
     for (const tif of [1, 2] as const) {
       const account = await accountWithOffer(tif);
-      const cancelled = await resolve(account, `tif-${tif}`, { fillRatio: 0, cancelRemainder: true });
+      const cancelled = await resolve(account, `tif-${tif}`);
       expect(cancelled.ok).toBe(true);
       expect(account.state.swapOffers.has(`tif-${tif}`)).toBe(false);
     }
   });
 
-  test('swap_resolve.rejects_a_fok_partial_fill_that_rounds_to_the_maximum_wire_ratio', async () => {
+  test('swap_resolve.rejects_a_fok_fill_one_unit_short', async () => {
     const account = await accountWithOffer(2);
     const partial = await resolve(account, 'tif-2', {
-      fillRatio: exactFillRatioToUint16({ numerator: AMOUNT - 1n, denominator: AMOUNT }),
-      executionGiveAmount: AMOUNT - 1n,
-      executionWantAmount: AMOUNT - 1n,
-      fillNumerator: AMOUNT - 1n,
-      fillDenominator: AMOUNT,
+      giveAmount: AMOUNT - 1n,
+      wantAmount: AMOUNT - 1n,
       cancelRemainder: true,
     });
     expect(partial.ok).toBe(false);
@@ -137,16 +125,14 @@ describe('swap_resolve time-in-force', () => {
     expect(account.state.swapOffers.get('tif-0')?.giveAmount).toBe(HALF);
   });
 
-  test('swap_resolve.gtc_maximum_wire_ratio_preserves_a_tradable_partial_remainder', async () => {
-    const amount = 65_536n * SWAP_LOT_SCALE;
+  test('swap_resolve.gtc_fill_one_lot_short_leaves_that_lot_resting', async () => {
+    // 99,999 of 100,000 lots is 65,535 of 65,535 as a rounded ratio, but one lot is still for sale.
+    const amount = 100_000n * SWAP_LOT_SCALE;
     const filled = amount - SWAP_LOT_SCALE;
-    const fillRatio = exactFillRatioToUint16({ numerator: filled, denominator: amount });
-    expect(fillRatio).toBe(MAX_SWAP_FILL_RATIO);
     const account = await accountWithOffer(0, amount);
     const partial = await resolve(account, 'tif-0', {
-      fillRatio,
-      executionGiveAmount: filled,
-      executionWantAmount: filled,
+      giveAmount: filled,
+      wantAmount: filled,
       cancelRemainder: false,
     });
     expect(partial.ok).toBe(true);
@@ -158,10 +144,38 @@ describe('swap_resolve time-in-force', () => {
 
   test('swap_resolve.rejects_resting_token_ids_that_mismatch_the_live_offer', async () => {
     const account = await accountWithOffer(0);
-    const mismatch = await resolve(account, 'tif-0', { ...halfFill, restingGiveTokenId: 2, restingWantTokenId: 1 });
+    const mismatch = await resolve(account, 'tif-0', { ...halfFill, giveTokenId: 2, wantTokenId: 1 });
     expect(mismatch.ok).toBe(false);
     if (mismatch.ok) throw new Error('expected resting mismatch');
     expect(mismatch.rejection.message).toBe('Resting swap terms mismatch live offer');
+  });
+
+  // Two fills computed for one remainder: once the first commits, the second
+  // must not land on what is left.
+  test('swap_resolve.a_delayed_fill_never_lands_on_a_later_remainder', async () => {
+    const account = await accountWithOffer(0);
+    const delayed = { ...halfFill, cancelRemainder: true, expectedRestingGiveAmount: AMOUNT };
+    expect((await resolve(account, 'tif-0', halfFill)).ok).toBe(true);
+    const late = await resolve(account, 'tif-0', delayed);
+    expect(late.ok).toBe(false);
+    if (late.ok) throw new Error('expected a stale fill rejection');
+    expect(late.rejection.message).toBe('Resting swap terms mismatch live offer');
+    expect(account.state.swapOffers.get('tif-0')?.giveAmount).toBe(HALF);
+    expect(account.state.deltas.get(1)?.leftHold).toBe(HALF);
+  });
+
+  test.each([
+    [{ cancelRemainder: false }, 'Swap resolve without a fill must cancel the offer'],
+    [{ feeAmount: 1n }, 'Swap taker fee requires a non-zero fill'],
+    [{ giveAmount: HALF }, 'Swap fill amounts must both be positive'],
+    [{ wantAmount: HALF, cancelRemainder: true }, 'Swap fill amounts must both be positive'],
+  ])('swap_resolve.is_a_two_sided_fill_or_a_cancellation %#', async (fill, reason) => {
+    const account = await accountWithOffer(0);
+    const refused = await resolve(account, 'tif-0', fill);
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error('expected a malformed resolve rejection');
+    expect(refused.rejection.message).toBe(reason);
+    expect(account.state.swapOffers.get('tif-0')?.giveAmount).toBe(AMOUNT);
   });
 });
 
@@ -183,8 +197,7 @@ test('FOK bid at 2500 accepts its entire base leg at 2400', async () => {
   }, true, 1000, 7, false, undefined, undefined, CLOCK);
   expect(offered.ok).toBe(true);
   const result = await resolve(account, 'improved-fok', {
-    fillRatio: exactFillRatioToUint16({ numerator: 24n, denominator: 25n }),
-    executionGiveAmount: 2400n * quoteUnit, executionWantAmount: base,
+    giveAmount: 2400n * quoteUnit, wantAmount: base,
     cancelRemainder: true,
   });
   expect(result.ok).toBe(true);

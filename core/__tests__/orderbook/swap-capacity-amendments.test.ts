@@ -84,24 +84,14 @@ test.each(vector.cases)('TS/Rust capacity amendment: $name', async row => {
     });
     account.state.swapOffers = requirePersistentAccountStateMap(account.state.swapOffers, 'swapOffers').updated(
       offer.offerId,
-      { ...offer, quantizedGive: offer.giveAmount, quantizedWant: offer.wantAmount },
+      { ...offer},
     );
     return offer;
   });
   const result = processOrderbookSwaps(state, offers, { tokenRegistry: catalogTokenRegistry });
-  // Compare every field and its position: comments and optional execution evidence
+  // Compare every field and its position: comments and amounts
   // are signed Account-frame inputs, not diagnostic-only metadata.
-  const bigintFields = new Set([
-    'fillNumerator',
-    'fillDenominator',
-    'executionGiveAmount',
-    'executionWantAmount',
-    'restingPriceTicks',
-    'restingGiveAmount',
-    'restingWantAmount',
-    'restingQuantizedGive',
-    'restingQuantizedWant',
-  ]);
+  const bigintFields = new Set(['expectedRestingGiveAmount', 'giveAmount', 'wantAmount', 'feeAmount']);
   const expectedResolves = row.resolves.map(({ accountId, tx }) => ({
     accountId,
     tx: {

@@ -272,8 +272,6 @@ test('summarizeCanonicalProofFootprint matches buildCanonicalProofBatches across
         wantAmount: 10n,
         makerIsLeft: true,
         createdHeight: 1,
-        quantizedGive: huge,
-        quantizedWant: 10n,
       },
     ] as const;
   });

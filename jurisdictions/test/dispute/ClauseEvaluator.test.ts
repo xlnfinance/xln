@@ -43,8 +43,6 @@ function makeSwapOffer(
     wantAmount,
     makerIsLeft,
     createdHeight: 0,
-    quantizedGive: giveAmount,
-    quantizedWant: wantAmount,
   };
 }
 
@@ -1321,13 +1319,13 @@ describe("ClauseEvaluator", function () {
 
     const cases = [
       // (a) GTC ask (giveIsBase=true, token 2 WETH -> token 1 USDC): partial exact wei fill
-      { label: "gtc-ask-partial", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 250n, execWant: 505n, fillRatio: 16_384, cancelRemainder: false, expectTsOk: true },
+      { label: "gtc-ask-partial", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 250n, execWant: 505n, cancelRemainder: false, expectTsOk: true },
       // (b) Price-improved FOK bid (giveIsBase=false, token 1 USDC -> token 2 WETH): want == wantAmount, give < giveAmount
-      { label: "fok-bid-improved", makerIsLeft: false, giveTokenId: 1, giveAmount: 2_000n, wantTokenId: 2, wantAmount: 1_000n, timeInForce: 2 as const, execGive: 1_800n, execWant: 1_000n, fillRatio: 58_982, cancelRemainder: false, expectTsOk: true },
+      { label: "fok-bid-improved", makerIsLeft: false, giveTokenId: 1, giveAmount: 2_000n, wantTokenId: 2, wantAmount: 1_000n, timeInForce: 2 as const, execGive: 1_800n, execWant: 1_000n, cancelRemainder: false, expectTsOk: true },
       // (c) Partial FOK ask (giveIsBase=true, token 2 WETH -> token 1 USDC): give < giveAmount rejected in TS and 0 in Solidity
-      { label: "fok-ask-partial-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 2 as const, execGive: 999n, execWant: 2_000n, fillRatio: 65_469, cancelRemainder: false, expectTsOk: false },
+      { label: "fok-ask-partial-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 2 as const, execGive: 999n, execWant: 2_000n, cancelRemainder: false, expectTsOk: false },
       // (d) Maker limit violation (want * giveAmount < give * wantAmount): rejected in TS and 0 in Solidity
-      { label: "limit-violation-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 500n, execWant: 999n, fillRatio: 32_768, cancelRemainder: false, expectTsOk: false },
+      { label: "limit-violation-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 500n, execWant: 999n, cancelRemainder: false, expectTsOk: false },
     ];
 
     for (const c of cases) {
@@ -1344,8 +1342,6 @@ describe("ClauseEvaluator", function () {
         minNetReceive: c.wantAmount,
         createdHeight: 0,
         priceTicks: 20_000n,
-        quantizedGive: c.giveAmount,
-        quantizedWant: c.wantAmount,
         timeInForce: c.timeInForce,
       };
       const replica: AccountReplica = {
@@ -1376,9 +1372,12 @@ describe("ClauseEvaluator", function () {
           type: "swap_resolve",
           data: {
             offerId: c.label,
-            fillRatio: c.fillRatio,
-            executionGiveAmount: c.execGive,
-            executionWantAmount: c.execWant,
+            giveTokenId: c.giveTokenId,
+            wantTokenId: c.wantTokenId,
+            expectedRestingGiveAmount: c.giveAmount,
+            giveAmount: c.execGive,
+            wantAmount: c.execWant,
+            feeAmount: 0n,
             cancelRemainder: c.cancelRemainder,
           },
         },

@@ -29,8 +29,8 @@ const receipt = (): RuntimeAdapterFrameReceiptResponse => ({
             entityId: 'maker',
             counterpartyId: 'hub',
             offerId: 'order',
-            executionGiveAmount: 25n,
-            executionWantAmount: 1n,
+            giveAmount: 25n,
+            wantAmount: 1n,
           },
         },
       ],
@@ -44,9 +44,9 @@ test('only a committed execution of the tutorial order completes trade', () => {
     ['entityId', 'other'],
     ['counterpartyId', 'other'],
     ['offerId', 'old-order'],
-    ['executionGiveAmount', 0n],
-    ['executionWantAmount', 0n],
-    ['executionWantAmount', '-1'],
+    ['giveAmount', 0n],
+    ['wantAmount', 0n],
+    ['wantAmount', '-1'],
   ] as const) {
     const page = receipt();
     page.receipts[0]!.logs[0]!.data![field] = value;

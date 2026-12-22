@@ -243,15 +243,11 @@ export type PersistedAccountSwapHistoryPage = Readonly<{
 }>;
 
 type PersistedAccountSwapResolve = Readonly<{
-  fillRatio: number;
-  fillNumerator: bigint | null;
-  fillDenominator: bigint | null;
   height: number;
   cancelRemainder: boolean;
-  executionGiveAmount: bigint | null;
-  executionWantAmount: bigint | null;
-  feeTokenId: number | null;
-  feeAmount: bigint | null;
+  giveAmount: bigint;
+  wantAmount: bigint;
+  feeAmount: bigint;
   comment: string;
 }>;
 
@@ -315,15 +311,11 @@ const applySwapTx = (
   }
   if (tx.type === 'swap_resolve') {
     row.resolves.push({
-      fillRatio: tx.data.fillRatio,
-      fillNumerator: tx.data.fillNumerator ?? null,
-      fillDenominator: tx.data.fillDenominator ?? null,
       height,
       cancelRemainder: tx.data.cancelRemainder,
-      executionGiveAmount: tx.data.executionGiveAmount ?? null,
-      executionWantAmount: tx.data.executionWantAmount ?? null,
-      feeTokenId: tx.data.feeTokenId ?? null,
-      feeAmount: tx.data.feeAmount ?? null,
+      giveAmount: tx.data.giveAmount,
+      wantAmount: tx.data.wantAmount,
+      feeAmount: tx.data.feeAmount,
       comment: tx.data.comment ?? '',
     });
   }

@@ -287,7 +287,7 @@ const validateStorageAccountStateMaps = (state: AccountState, code: string): voi
       }
     }
     // Zero persisted offers are inert financial state and must not survive hydration.
-    const giveAmount = requireStorageBigInt(
+    requireStorageBigInt(
       row['giveAmount'],
       `${code}_OFFER_GIVE`,
       FINANCIAL.MIN_PAYMENT_AMOUNT,
@@ -302,8 +302,6 @@ const validateStorageAccountStateMaps = (state: AccountState, code: string): voi
     requireStorageBigInt(row['maxFee'], `${code}_OFFER_MAX_FEE`, 0n, wantAmount);
     requireStorageBigInt(row['minNetReceive'], `${code}_OFFER_MIN_NET`, 0n, wantAmount);
     requireStorageBigInt(row['priceTicks'], `${code}_OFFER_PRICE_TICKS`, 1n);
-    requireStorageBigInt(row['quantizedGive'], `${code}_OFFER_QUANTIZED_GIVE`, 1n, giveAmount);
-    requireStorageBigInt(row['quantizedWant'], `${code}_OFFER_QUANTIZED_WANT`, 1n, wantAmount);
     requireStorageBoolean(row['makerIsLeft'], `${code}_OFFER_MAKER_SIDE`);
     requireBoundaryInteger(row['createdHeight'], `${code}_OFFER_CREATED_HEIGHT`);
     if (row['timeInForce'] !== undefined) {

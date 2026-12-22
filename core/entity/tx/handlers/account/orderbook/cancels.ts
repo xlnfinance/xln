@@ -32,7 +32,7 @@ import type {
   MatchResult,
   SwapCancelRequestEvent,
 } from './offers';
-import { swapKey } from '../../../../../books/swap/swap-execution';
+import { buildSwapCancellation, swapKey } from '../../../../../books/swap/swap-execution';
 
 const orderbookLog = createStructuredLogger('orderbook');
 
@@ -126,8 +126,8 @@ export function processOrderbookCancels(
 
   for (const { offerId, accountId } of cancels) {
     const account = hubState.accounts.get(accountId);
-    const hasOffer = Boolean(account?.state.swapOffers?.has(offerId));
-    if (!hasOffer) continue;
+    const offer = account?.state.swapOffers.get(offerId);
+    if (!offer) continue;
 
     const namespacedOrderId = swapKey(accountId, offerId);
     let orderbookCancelled = false;
@@ -163,8 +163,7 @@ export function processOrderbookCancels(
       orderbookCancelled = true;
     }
 
-    const offer = account?.state.swapOffers?.get(offerId);
-    if (offer?.crossJurisdiction) {
+    if (offer.crossJurisdiction) {
       const admission = hubState.crossJurisdictionBookAdmissions?.get(
         crossJurisdictionBookAdmissionKeyFor(accountId, offerId),
       );
@@ -182,12 +181,7 @@ export function processOrderbookCancels(
       continue;
     }
 
-    if (queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, {
-      offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: 'cancel_request',
-    })) {
+    if (queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, buildSwapCancellation(offer, 'cancel_request'))) {
       if (!orderbookCancelled) {
         orderbookLog.debug('resolve.queued_cancel_missing_book_order', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       } else {

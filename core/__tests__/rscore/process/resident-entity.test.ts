@@ -97,8 +97,6 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
         timeInForce: 0,
         makerIsLeft: account.state.leftEntity === owner,
         createdHeight: 1,
-        quantizedGive: lotScale,
-        quantizedWant: wantAmount,
       });
       account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [
         ['offer-a', offer('offer-a')],

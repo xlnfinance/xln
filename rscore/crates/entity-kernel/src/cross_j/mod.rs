@@ -5548,8 +5548,6 @@ pub(crate) fn cross_jurisdiction_working_offer(
             time_in_force: Some(0),
             maker_is_left: true,
             created_height: 0,
-            quantized_give: give_amount,
-            quantized_want: want_amount,
             cross_jurisdiction: Some(route.clone()),
         },
     ))

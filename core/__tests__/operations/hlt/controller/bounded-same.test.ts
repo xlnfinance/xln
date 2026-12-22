@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../../account/consensus/frame/hash';
-import { MAX_SWAP_FILL_RATIO } from '../../../../books/swap/swap-execution';
 import { LIMITS } from '../../../../config/constants';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { AccountFrame, AccountTx } from '../../../../types/account';
@@ -14,6 +13,7 @@ import {
   buildIndependentMakerTakerPlan, requiredReceiveCreditForOffers,
 } from '../../../../scripts/operations/hlt/workload/worker-same-plan';
 import { HLT_FAUCET_AMOUNT } from '../../../../scripts/operations/hlt/lanes/worker-lanes';
+import { swapResolveTx } from '../../../helpers/consensus/swap-resolve';
 
 const trader = '0x' + '11'.repeat(32);
 const hub = '0x' + '22'.repeat(32);
@@ -51,14 +51,9 @@ function placement(parent: AccountFrame, first: number, count: number) {
 function fill(index: number): Extract<AccountTx, { type: 'swap_resolve' }> {
   const data = offers[index]?.data;
   if (!data) throw new Error('HLT_BOUNDED_TEST_FILL');
-  return {
-    type: 'swap_resolve',
-    data: {
-      offerId: data.offerId, fillRatio: MAX_SWAP_FILL_RATIO, fillNumerator: 1n, fillDenominator: 1n,
-      executionGiveAmount: data.giveAmount, executionWantAmount: data.wantAmount, cancelRemainder: true,
-      restingGiveTokenId: data.giveTokenId, restingWantTokenId: data.wantTokenId,
-    },
-  };
+  return swapResolveTx(data, {
+    giveAmount: data.giveAmount, wantAmount: data.wantAmount, cancelRemainder: true,
+  });
 }
 
 function ack(head: AccountFrame) {
@@ -179,7 +174,7 @@ test('wrong, missing, unsigned or misrouted ACK and partial fills cannot retire 
     expect(() => window.assertComplete()).toThrow('INCOMPLETE');
   }
   const partial = fill(0);
-  partial.data.fillDenominator = 2n;
+  partial.data.giveAmount /= 2n;
   const head = frame(6, placed.stateHash, [partial]);
   expect(() => window.committed(head, undefined, ack(head), [])).toThrow('FILL_INVALID');
   expect(() => window.committed(resolved, undefined, good, ids.slice(0, 1))).toThrow('OPEN_INVALID');

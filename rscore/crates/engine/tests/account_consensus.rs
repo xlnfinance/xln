@@ -788,22 +788,14 @@ fn payment(from: &EntityId, to: &EntityId, amount: i64) -> AccountTx {
 fn swap_resolve_evidence() -> AccountTx {
     AccountTx::SwapResolve {
         offer_id: "evidence-offer".into(),
-        fill_ratio: 0,
-        fill_numerator: None,
-        fill_denominator: None,
+        give_token_id: 1,
+        want_token_id: 2,
+        expected_resting_give_amount: BigInt::from(1),
+        give_amount: BigInt::from(0),
+        want_amount: BigInt::from(0),
+        fee_amount: BigInt::from(0),
         cancel_remainder: true,
         comment: None,
-        fee_token_id: None,
-        fee_amount: None,
-        execution_give_amount: None,
-        execution_want_amount: None,
-        resting_give_token_id: None,
-        resting_want_token_id: None,
-        resting_price_ticks: None,
-        resting_give_amount: None,
-        resting_want_amount: None,
-        resting_quantized_give: None,
-        resting_quantized_want: None,
     }
 }
 
@@ -3572,22 +3564,14 @@ fn the_proposal_window_defers_a_swap_resolve_frozen_by_a_signed_settlement() {
     let (mut left, _right) = parties_with_signed_workspace();
     let resolve = AccountTx::SwapResolve {
         offer_id: "offer-1".to_string(),
-        fill_ratio: 10_000,
-        fill_numerator: None,
-        fill_denominator: None,
-        cancel_remainder: false,
+        give_token_id: 1,
+        want_token_id: 2,
+        expected_resting_give_amount: BigInt::from(1),
+        give_amount: BigInt::from(0),
+        want_amount: BigInt::from(0),
+        fee_amount: BigInt::from(0),
+        cancel_remainder: true,
         comment: None,
-        fee_token_id: None,
-        fee_amount: None,
-        execution_give_amount: None,
-        execution_want_amount: None,
-        resting_give_token_id: None,
-        resting_want_token_id: None,
-        resting_price_ticks: None,
-        resting_give_amount: None,
-        resting_want_amount: None,
-        resting_quantized_give: None,
-        resting_quantized_want: None,
     };
     left.account
         .admit_txs(vec![resolve.clone()], "signed-workspace")

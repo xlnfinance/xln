@@ -31,8 +31,6 @@ const offer = (index: number): SwapOffer => ({
   timeInForce: 0,
   makerIsLeft: true,
   createdHeight: index + 1,
-  quantizedGive: 1_000_000n + BigInt(index),
-  quantizedWant: 2_000_000n + BigInt(index),
 });
 
 const account = (offerCount: number) => {

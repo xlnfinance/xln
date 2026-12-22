@@ -2,6 +2,7 @@ import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
 
 import { compareCanonicalText, swapKey } from './swap-keys.ts';
 import { computeSwapPriceTicksForDimensions, deriveSide } from './types.ts';
+import type { AccountTx, SwapOffer } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import { UINT16_MAX } from '../../config/constants.ts';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
@@ -23,14 +24,12 @@ export function deriveSwapOffdeltaChanges(
   };
 }
 
-export interface SwapOfferLike {
+interface SwapOfferLike {
   giveTokenId: number;
   giveTokenDecimals: number;
   wantTokenId: number;
   wantTokenDecimals: number;
   giveAmount: bigint;
-  quantizedGive?: bigint;
-  quantizedWant?: bigint;
   maxFee: bigint;
   minNetReceive: bigint;
 }
@@ -213,7 +212,7 @@ export function exactFillRatioToUint16(ratio: ExactFillRatio): number {
   return coarse;
 }
 
-export function deriveExactSwapFillRatio(effectiveGive: bigint, filledGive: bigint): ExactFillRatio {
+function deriveExactSwapFillRatio(effectiveGive: bigint, filledGive: bigint): ExactFillRatio {
   if (effectiveGive <= 0n || filledGive <= 0n) return { numerator: 0n, denominator: 1n };
   return reduceExactFillRatio(filledGive, effectiveGive);
 }
@@ -222,34 +221,31 @@ export function deriveCanonicalSwapFillRatio(effectiveGive: bigint, filledGive: 
   return exactFillRatioToUint16(deriveExactSwapFillRatio(effectiveGive, filledGive));
 }
 
+type SwapResolveData = Extract<AccountTx, { type: 'swap_resolve' }>['data'];
+type RestingSwapTerms = Pick<SwapOffer, 'offerId' | 'giveTokenId' | 'wantTokenId' | 'giveAmount'>;
+
+/** A fill in the maker's direction, before the taker fee. */
 export function buildSwapResolveDataFromOrderbookFill(
-  offer: SwapOfferLike,
+  offer: RestingSwapTerms,
   executionBaseWei: bigint,
   executionQuoteWei: bigint,
   cancelRemainder: boolean,
-): {
-  fillRatio: number;
-  fillNumerator: bigint;
-  fillDenominator: bigint;
-  cancelRemainder: boolean;
-  executionGiveAmount?: bigint;
-  executionWantAmount?: bigint;
-} {
-  const offerSide = deriveSide(offer.giveTokenId, offer.wantTokenId);
-  const executionGiveAmount = offerSide === 0 ? executionQuoteWei : executionBaseWei;
-  const executionWantAmount = offerSide === 0 ? executionBaseWei : executionQuoteWei;
-  const effectiveGive = offer.quantizedGive ?? offer.giveAmount;
-  const exactFillRatio =
-    executionGiveAmount > 0n && executionWantAmount > 0n
-      ? deriveExactSwapFillRatio(effectiveGive, executionGiveAmount)
-      : { numerator: 0n, denominator: 1n };
-  const fillRatio = exactFillRatioToUint16(exactFillRatio);
-
+): SwapResolveData {
+  const givesBase = deriveSide(offer.giveTokenId, offer.wantTokenId) === 1;
   return {
-    fillRatio: Math.min(fillRatio, MAX_SWAP_FILL_RATIO),
-    fillNumerator: exactFillRatio.numerator,
-    fillDenominator: exactFillRatio.denominator,
+    offerId: offer.offerId,
+    giveTokenId: offer.giveTokenId,
+    wantTokenId: offer.wantTokenId,
+    expectedRestingGiveAmount: offer.giveAmount,
+    giveAmount: givesBase ? executionBaseWei : executionQuoteWei,
+    wantAmount: givesBase ? executionQuoteWei : executionBaseWei,
+    feeAmount: 0n,
     cancelRemainder,
-    ...(executionGiveAmount > 0n && executionWantAmount > 0n ? { executionGiveAmount, executionWantAmount } : {}),
   };
 }
+
+/** Close an offer without a fill. */
+export const buildSwapCancellation = (offer: RestingSwapTerms, comment: string): SwapResolveData => ({
+  ...buildSwapResolveDataFromOrderbookFill(offer, 0n, 0n, true),
+  comment,
+});

@@ -90,8 +90,6 @@ export const commitSwapOffer = (
     ...(timeInForce !== undefined ? { timeInForce } : {}),
     makerIsLeft: admission.makerIsLeft,
     createdHeight: currentHeight,
-    quantizedGive: effectiveGiveAmount,
-    quantizedWant: effectiveWantAmount,
     ...(publicRoute ? { crossJurisdiction: publicRoute } : {}),
   };
   // Holds and swapOffers are both hashed Account state. Validation and commit

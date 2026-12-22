@@ -44,14 +44,11 @@ export type NetworkTrailCue = {
   endsPresentation?: true;
 };
 
-type SnapshotSwapOffer = { giveTokenId?: unknown; wantTokenId?: unknown };
-
 type SnapshotAccount = {
   state?: {
     leftEntity?: unknown;
     rightEntity?: unknown;
     deltas?: ReadonlyMap<number, unknown>;
-    swapOffers?: { get(offerId: string): SnapshotSwapOffer | undefined };
   };
   status?: unknown;
   mempool?: SnapshotAccountActivity[];
@@ -85,31 +82,23 @@ const integer = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-type SwapOfferLookup = (offerId: string) => SnapshotSwapOffer | undefined;
-
 const tokenIdField = (value: unknown): number | undefined => {
   const tokenId = Number(value);
   return Number.isSafeInteger(tokenId) && tokenId > 0 ? tokenId : undefined;
 };
 
-/**
- * Both legs of a swap, maker's view: an offer states them, a fill states its execution amounts
- * against the resting offer. A replay labels the trade with these; a partial leg is omitted.
- */
-const swapLegs = (type: string, data: Record<string, unknown>, offerOf: SwapOfferLookup): Record<string, unknown> => {
-  const offer = type === 'swap_resolve' ? offerOf(String(data['offerId'] ?? '')) : undefined;
-  const legs = type === 'swap_offer'
-    ? [data['giveTokenId'], data['giveAmount'], data['wantTokenId'], data['wantAmount']]
-    : type === 'swap_resolve'
-      ? [offer?.giveTokenId, data['executionGiveAmount'], offer?.wantTokenId, data['executionWantAmount']]
-      : [];
-  const [giveTokenId, giveAmount, wantTokenId, wantAmount] = [tokenIdField(legs[0]), legs[1], tokenIdField(legs[2]), legs[3]];
+/** Both legs of a swap, maker's view: an offer states what rests, a fill what changed hands. */
+const swapLegs = (type: string, data: Record<string, unknown>): Record<string, unknown> => {
+  if (type !== 'swap_offer' && type !== 'swap_resolve') return {};
+  const [giveTokenId, giveAmount, wantTokenId, wantAmount] = [
+    tokenIdField(data['giveTokenId']), data['giveAmount'], tokenIdField(data['wantTokenId']), data['wantAmount'],
+  ];
   if (giveTokenId === undefined || wantTokenId === undefined) return {};
   if (typeof giveAmount !== 'bigint' || typeof wantAmount !== 'bigint') return {};
   return { giveTokenId, giveAmount, wantTokenId, wantAmount };
 };
 
-const graphAccountActivity = (tx: SnapshotAccountActivity, offerOf: SwapOfferLookup): Record<string, unknown> => {
+const graphAccountActivity = (tx: SnapshotAccountActivity): Record<string, unknown> => {
   const data = typeof tx.data === 'object' && tx.data !== null
     ? tx.data as Record<string, unknown>
     : {};
@@ -121,23 +110,21 @@ const graphAccountActivity = (tx: SnapshotAccountActivity, offerOf: SwapOfferLoo
     ...(typeof data['amount'] === 'bigint' ? { amount: data['amount'] } : {}),
     ...(typeof data['fromEntityId'] === 'string' ? { fromEntityId: data['fromEntityId'] } : {}),
     ...(typeof data['toEntityId'] === 'string' ? { toEntityId: data['toEntityId'] } : {}),
-    ...swapLegs(type, data, offerOf),
+    ...swapLegs(type, data),
   };
 };
 
-const graphAccountActivities = (
-  txs: readonly SnapshotAccountActivity[],
-  offerOf: SwapOfferLookup,
-): Record<string, unknown>[] => txs.slice(-2).map((tx) => graphAccountActivity(tx, offerOf));
+const graphAccountActivities = (txs: readonly SnapshotAccountActivity[]): Record<string, unknown>[] =>
+  txs.slice(-2).map(graphAccountActivity);
 
-const graphAccountFrame = (frame: SnapshotAccountFrame, offerOf: SwapOfferLookup): Record<string, unknown> => ({
+const graphAccountFrame = (frame: SnapshotAccountFrame): Record<string, unknown> => ({
   height: integer(frame.height),
   timestamp: integer(frame.timestamp),
   jHeight: integer(frame.jHeight),
   ...(typeof frame.prevFrameHash === 'string' ? { prevFrameHash: frame.prevFrameHash } : {}),
   ...(frame.accountStateRoot !== undefined ? { accountStateRoot: frame.accountStateRoot } : {}),
   ...(frame.stateHash !== undefined ? { stateHash: frame.stateHash } : {}),
-  accountTxs: graphAccountActivities(frame.accountTxs ?? [], offerOf),
+  accountTxs: graphAccountActivities(frame.accountTxs ?? []),
   accountTxCount: frame.accountTxs?.length ?? 0,
 });
 
@@ -150,17 +137,15 @@ const graphAccountFromSnapshot = (
   const [leftEntity, rightEntity] = observerEntityId < other
     ? [observerEntityId, other]
     : [other, observerEntityId];
-  const offers = account.state?.swapOffers;
-  const offerOf: SwapOfferLookup = (offerId) => offers?.get(offerId);
-  const mempool = graphAccountActivities(account.mempool ?? [], offerOf);
+  const mempool = graphAccountActivities(account.mempool ?? []);
   return {
     leftEntity: normalizeId(account.state?.leftEntity) || leftEntity,
     rightEntity: normalizeId(account.state?.rightEntity) || rightEntity,
     status: account.status ?? 'open',
     mempool,
     mempoolCount: mempool.length,
-    ...(account.currentFrame ? { currentFrame: graphAccountFrame(account.currentFrame, offerOf) } : {}),
-    ...(account.pendingFrame ? { pendingFrame: graphAccountFrame(account.pendingFrame, offerOf) } : {}),
+    ...(account.currentFrame ? { currentFrame: graphAccountFrame(account.currentFrame) } : {}),
+    ...(account.pendingFrame ? { pendingFrame: graphAccountFrame(account.pendingFrame) } : {}),
     deltas: new Map(account.state?.deltas ?? []),
     currentHeight: integer(account.currentHeight),
     rollbackCount: integer(account.rollbackCount),

@@ -29,8 +29,6 @@ pub struct SwapOfferSnapshot {
     pub time_in_force: Option<u8>,
     pub maker_is_left: bool,
     pub created_height: u64,
-    pub quantized_give: BigInt,
-    pub quantized_want: BigInt,
     pub cross_jurisdiction: Option<CanonicalValue>,
 }
 
@@ -69,8 +67,6 @@ pub struct SwapOffer {
     time_in_force: Option<u8>,
     maker_is_left: bool,
     created_height: u64,
-    quantized_give: BigInt,
-    quantized_want: BigInt,
     cross_jurisdiction: Option<CanonicalValue>,
 }
 
@@ -95,11 +91,9 @@ impl SwapOffer {
             offer_id,
             give_token_id,
             give_token_decimals,
-            quantized_give: give_amount.clone(),
             give_amount,
             want_token_id,
             want_token_decimals,
-            quantized_want: want_amount.clone(),
             want_amount,
             max_fee,
             min_net_receive,
@@ -133,14 +127,6 @@ impl SwapOffer {
 
     pub const fn want_amount(&self) -> &BigInt {
         &self.want_amount
-    }
-
-    pub const fn quantized_give(&self) -> &BigInt {
-        &self.quantized_give
-    }
-
-    pub const fn quantized_want(&self) -> &BigInt {
-        &self.quantized_want
     }
 
     pub const fn price_ticks(&self) -> &BigInt {
@@ -179,31 +165,6 @@ impl SwapOffer {
         self.cross_jurisdiction = route;
     }
 
-    /// Restore the exact committed quantized lots. They normally equal the
-    /// effective resting amounts, but are committed fields in their own right
-    /// and a checkpoint must not infer them.
-    pub fn restore_quantized(
-        &mut self,
-        quantized_give: BigInt,
-        quantized_want: BigInt,
-    ) -> Result<(), crate::StateError> {
-        let zero = BigInt::from(0);
-        if quantized_give <= zero
-            || quantized_want <= zero
-            || quantized_give > self.give_amount
-            || quantized_want > self.want_amount
-        {
-            return Err(crate::StateError::CheckpointRestore(
-                "SWAP_OFFER_QUANTIZED_BOUNDS".to_string(),
-            ));
-        }
-        self.quantized_give = quantized_give;
-        self.quantized_want = quantized_want;
-        Ok(())
-    }
-
-    /// The market this offer rests in, for the per-side ceiling. Same-j only,
-    /// so the key is the directed token pair.
     /// The snapshot the Entity layer consumes, read from the committed row.
     pub fn snapshot(&self, left_entity: String, right_entity: String) -> SwapOfferSnapshot {
         SwapOfferSnapshot {
@@ -222,12 +183,12 @@ impl SwapOffer {
             time_in_force: self.time_in_force,
             maker_is_left: self.maker_is_left,
             created_height: self.created_height,
-            quantized_give: self.quantized_give.clone(),
-            quantized_want: self.quantized_want.clone(),
             cross_jurisdiction: self.cross_jurisdiction.clone(),
         }
     }
 
+    /// The market this offer rests in, for the per-side ceiling. Same-j only,
+    /// so the key is the directed token pair.
     pub fn market_key(&self) -> String {
         format!("same:{}>{}", self.give_token_id, self.want_token_id)
     }
@@ -284,14 +245,6 @@ impl SwapOffer {
                 CanonicalValue::Bool(self.maker_is_left),
             ),
             ("createdHeight".into(), created_height),
-            (
-                "quantizedGive".into(),
-                CanonicalValue::BigInt(self.quantized_give.clone()),
-            ),
-            (
-                "quantizedWant".into(),
-                CanonicalValue::BigInt(self.quantized_want.clone()),
-            ),
         ];
         if let Some(time_in_force) = self.time_in_force {
             fields.push((
@@ -340,7 +293,7 @@ mod tests {
         .expect("canonical offer");
         assert_eq!(
             hex::encode(Sha256::digest(encoded)),
-            "2bcadbbf04f98b128428cb9e48e45e156ff000977c4f306c211a0386ec05c534",
+            "6b7007e3b14d5d024b0dbb9569ac5021b737ec37238a95666864fe6f938b7651",
         );
     }
 }

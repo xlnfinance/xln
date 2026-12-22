@@ -1651,7 +1651,7 @@ pub fn can_auto_approve_settlement_workspace(
                 && offer.maker_is_left() == viewer_is_left
                 && offer.want_token_id() == u32::from(diff.token_id.get())
             {
-                peer_swap_want_obligation += offer.quantized_want();
+                peer_swap_want_obligation += offer.want_amount();
             }
         }
         let obligations_to_us = before.allowance(peer_side)

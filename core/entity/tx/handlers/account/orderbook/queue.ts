@@ -7,25 +7,7 @@ export interface AccountTxTarget {
   tx: AccountTx;
 }
 
-export type SwapResolveEnqueueData = {
-  offerId: string;
-  fillRatio: number;
-  fillNumerator?: bigint;
-  fillDenominator?: bigint;
-  cancelRemainder: boolean;
-  comment?: string;
-  feeTokenId?: number;
-  feeAmount?: bigint;
-  executionGiveAmount?: bigint;
-  executionWantAmount?: bigint;
-  restingGiveTokenId?: number;
-  restingWantTokenId?: number;
-  restingPriceTicks?: bigint;
-  restingGiveAmount?: bigint;
-  restingWantAmount?: bigint;
-  restingQuantizedGive?: bigint;
-  restingQuantizedWant?: bigint;
-};
+export type SwapResolveEnqueueData = Extract<AccountTx, { type: 'swap_resolve' }>['data'];
 
 export function hasQueuedSwapResolveForEntityState(
   hubState: EntityState,

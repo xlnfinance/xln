@@ -109,33 +109,30 @@ export async function executeBookFill(
     expect(order.originalWantAmount).toBe(BigInt(prepared.want));
     expect(order.resolves).toHaveLength(1);
     const [fill] = order.resolves;
-    if (!fill || fill.executionGiveAmount === null || fill.executionWantAmount === null || fill.feeAmount === null)
-      throw new Error('SIGNED_FILL_AMOUNTS_MISSING');
-    expect(fill.fillRatio).toBe(65535);
-    expect(fill.executionGiveAmount).toBe(order.originalGiveAmount);
-    expect(fill.executionWantAmount).toBe(order.originalWantAmount);
+    if (!fill) throw new Error('SIGNED_FILL_AMOUNTS_MISSING');
+    expect(fill.giveAmount).toBe(order.originalGiveAmount);
+    expect(fill.wantAmount).toBe(order.originalWantAmount);
     const debit = side === 'ask' ? BigInt(before.usdc) - BigInt(after.usdc) : BigInt(before.weth) - BigInt(after.weth);
     const received =
       side === 'ask' ? BigInt(after.weth) - BigInt(before.weth) : BigInt(after.usdc) - BigInt(before.usdc);
-    expect(debit).toBe(fill.executionGiveAmount);
+    expect(debit).toBe(fill.giveAmount);
     const signed = await expectManualSwapHistory(page, entityId, hubId, after);
     const fills = signed.frames.filter(frame => frame.height > before.height).flatMap(frame => frame.fills);
     expect(fills).toHaveLength(1);
     expect(fills[0]).toMatchObject({
       offerId: order.offerId,
-      fillRatio: 65535,
-      executionGiveAmount: debit,
-      executionWantAmount: fill.executionWantAmount,
-      feeTokenId: wantTokenId,
+      giveAmount: debit,
+      wantAmount: fill.wantAmount,
+      giveTokenId: order.giveTokenId,
+      wantTokenId,
       feeAmount: fill.feeAmount,
     });
-    expect(received).toBe(fill.executionWantAmount - fill.feeAmount);
-    expect(fill.feeTokenId).toBe(wantTokenId);
+    expect(received).toBe(fill.wantAmount - fill.feeAmount);
     expect(fill.feeAmount).toBe(
       deriveSwapFillPolicyFee(
         { giveAmount: order.originalGiveAmount, wantAmount: order.originalWantAmount },
-        fill.executionGiveAmount,
-        fill.executionWantAmount,
+        fill.giveAmount,
+        fill.wantAmount,
         feeBps,
         fill.cancelRemainder,
       ),
@@ -186,11 +183,11 @@ export async function executeBookFill(
     await history.locator('summary').click();
     await expect(history.locator('[data-field="gave"]')).toHaveAttribute(
       'data-amount',
-      String(fill.executionGiveAmount),
+      String(fill.giveAmount),
     );
     await expect(history.locator('[data-field="received"]')).toHaveAttribute(
       'data-amount',
-      String(fill.executionWantAmount),
+      String(fill.wantAmount),
     );
     await expect(history.locator('[data-field="fee"]')).toHaveAttribute('data-amount', String(fill.feeAmount));
     const idleStartMs = Date.now() - started;
@@ -226,7 +223,7 @@ export async function executeBookFill(
       orders,
       debit,
       received,
-      gross: fill.executionWantAmount,
+      gross: fill.wantAmount,
       swapFee: fill.feeAmount,
       collateralFee: 0n,
     };

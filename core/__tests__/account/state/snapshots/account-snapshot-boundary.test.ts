@@ -16,8 +16,6 @@ const offer = (offerId: string) => ({
   priceTicks: 10_000n,
   makerIsLeft: true,
   createdHeight: 1,
-  quantizedGive: 20n,
-  quantizedWant: 20n,
 });
 const account = () => makeAccount(entity('11'), entity('22'));
 

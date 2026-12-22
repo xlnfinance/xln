@@ -44,31 +44,30 @@ const pageWire = () => ({
     closed: true,
     resolves: [
       {
-        fillRatio: 32768,
-        fillNumerator: 1n,
-        fillDenominator: 2n,
         cancelRemainder: false,
         height: 2,
-        executionGiveAmount: 2n * WEI / 100n,
-        executionWantAmount: 50n * USDC_UNIT,
-        feeTokenId: null,
-        feeAmount: null,
+        giveAmount: 2n * WEI / 100n,
+        wantAmount: 50n * USDC_UNIT,
+        feeAmount: 0n,
         comment: '',
       },
       {
-        fillRatio: 0,
-        fillNumerator: 0n,
-        fillDenominator: 1n,
         cancelRemainder: true,
         height: 3,
-        executionGiveAmount: null,
-        executionWantAmount: null,
-        feeTokenId: null,
-        feeAmount: null,
+        giveAmount: 0n,
+        wantAmount: 0n,
+        feeAmount: 0n,
         comment: 'cancel_request',
       },
     ],
   }],
+});
+
+const resting = (offer: { offerId: string; giveTokenId: number; wantTokenId: number; giveAmount: bigint }) => ({
+  offerId: offer.offerId,
+  giveTokenId: offer.giveTokenId,
+  wantTokenId: offer.wantTokenId,
+  expectedRestingGiveAmount: offer.giveAmount,
 });
 
 describe('swap order history', () => {
@@ -109,10 +108,9 @@ test('live completion preserves exact execution and ignores duplicate committed 
     height: 2, timestamp: 1000, jHeight: 1,
     prevFrameHash: '', accountStateRoot: '', stateHash: '',
     accountTxs: [{ type: 'swap_resolve' as const, data: {
-      offerId: pending.offerId, fillRatio: 32768, cancelRemainder: false,
-      fillNumerator: 1n, fillDenominator: 2n,
-      executionGiveAmount: 2n * WEI / 100n, executionWantAmount: 50n * USDC_UNIT,
-      feeTokenId: USDC, feeAmount: 10_000n,
+      ...resting(pending), cancelRemainder: false,
+      giveAmount: 2n * WEI / 100n, wantAmount: 50n * USDC_UNIT,
+      feeAmount: 10_000n,
     } }],
   };
   const partial = observeSwapCompletion(pending, frame, false);
@@ -122,7 +120,7 @@ test('live completion preserves exact execution and ignores duplicate committed 
   const closed = observeSwapCompletion(partial, {
     ...frame, height: 3, timestamp: 2000,
     accountTxs: [{ type: 'swap_resolve', data: {
-      offerId: pending.offerId, fillRatio: 0, cancelRemainder: true,
+      ...resting(pending), giveAmount: 0n, wantAmount: 0n, feeAmount: 0n, cancelRemainder: true,
     } }],
   }, true);
   expect(closed.complete).toBe(true);
@@ -142,9 +140,9 @@ test('live completion marks a skipped first fill and capped frame as incomplete'
     height: 3, timestamp: 1000, jHeight: 1,
     prevFrameHash: '', accountStateRoot: '', stateHash: '',
     accountTxs: [{ type: 'swap_resolve' as const, data: {
-      offerId: pending.offerId, fillRatio: 65535, cancelRemainder: false,
-      executionGiveAmount: 2n * WEI / 100n, executionWantAmount: 50n * USDC_UNIT,
-      feeTokenId: USDC, feeAmount: 10_000n,
+      ...resting(pending), cancelRemainder: false,
+      giveAmount: 2n * WEI / 100n, wantAmount: 50n * USDC_UNIT,
+      feeAmount: 10_000n,
     } }],
   };
   const skipped = observeSwapCompletion(pending, frame, true);
@@ -174,9 +172,9 @@ test('continuous single fill remains eligible for the exact Filled modal', () =>
     height: 2, timestamp: 1000, jHeight: 1,
     prevFrameHash: '', accountStateRoot: '', stateHash: '',
     accountTxs: [{ type: 'swap_resolve', data: {
-      offerId: pending.offerId, fillRatio: 65535, cancelRemainder: false,
-      executionGiveAmount: pending.giveAmount, executionWantAmount: pending.wantAmount,
-      feeTokenId: USDC, feeAmount: 10_000n,
+      ...resting(pending), cancelRemainder: false,
+      giveAmount: pending.giveAmount, wantAmount: pending.wantAmount,
+      feeAmount: 10_000n,
     } }],
   }, true);
   expect(completed.complete).toBe(true);
@@ -197,9 +195,9 @@ test('coalesced full fill proves exact give exhaustion without confusing partial
     height: 4, timestamp: 1000, jHeight: 1,
     prevFrameHash: '', accountStateRoot: '', stateHash: '',
     accountTxs: [{ type: 'swap_resolve', data: {
-      offerId: pending.offerId, fillRatio: 65535, cancelRemainder: true,
-      executionGiveAmount: pending.giveAmount, executionWantAmount: pending.wantAmount,
-      feeTokenId: USDC, feeAmount: 10_000n,
+      ...resting(pending), cancelRemainder: true,
+      giveAmount: pending.giveAmount, wantAmount: pending.wantAmount,
+      feeAmount: 10_000n,
     } }],
   }, true);
   expect(completed.complete).toBe(false);
@@ -207,19 +205,19 @@ test('coalesced full fill proves exact give exhaustion without confusing partial
   const [full] = completed.resolves;
   if (!full) throw new Error('Expected committed fill');
   const partialCancel = { ...completed, resolves: [{ ...full,
-    executionGiveAmount: pending.giveAmount / 2n,
+    giveAmount: pending.giveAmount / 2n,
     // A better ask price can deliver the original quote amount with only half the base sold.
-    executionWantAmount: pending.wantAmount,
+    wantAmount: pending.wantAmount,
   }] };
   expect(hasCompleteSwapCompletion(partialCancel)).toBe(false);
 });
 
 
-test('positive swap fills cannot fabricate execution totals from ratios', () => {
+test('a fill with one empty side is not swap history', () => {
   const page = pageWire();
   const item = page.items[0]!;
-  for (const field of ['executionGiveAmount', 'executionWantAmount'] as const) {
-    const bad = { ...page, items: [{ ...item, resolves: [{ ...item.resolves[0]!, fillRatio: 1, [field]: null }] }] };
-    expect(() => decodeSwapHistoryPage(bad)).toThrow('SWAP_EXECUTION_EVIDENCE_MISSING');
+  for (const field of ['giveAmount', 'wantAmount'] as const) {
+    const bad = { ...page, items: [{ ...item, resolves: [{ ...item.resolves[0]!, [field]: 0n }] }] };
+    expect(() => decodeSwapHistoryPage(bad)).toThrow('SWAP_HISTORY_RESOLVE_ONE_SIDED');
   }
 });

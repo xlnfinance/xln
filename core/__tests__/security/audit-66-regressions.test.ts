@@ -486,8 +486,6 @@ describe('Audit 66-item closing regressions', () => {
       priceTicks: 1_000_000n,
       makerIsLeft: false,
       createdHeight: 1,
-      quantizedGive: 80n,
-      quantizedWant: 80n,
     });
 
     const buildC2R = (amount: bigint) => {

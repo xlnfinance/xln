@@ -236,8 +236,6 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
             time_in_force: None,
             maker_is_left: false,
             created_height: 1,
-            quantized_give: 100.into(),
-            quantized_want: 200.into(),
             cross_jurisdiction,
         };
         state.orderbook = Some(crate::OrderbookState::empty(10_000));
@@ -293,22 +291,14 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
     // The committed resolve then frees the same-chain row beside the waiting order.
     let resolve = AccountTx::SwapResolve {
         offer_id: "order-1".into(),
-        fill_ratio: 0,
-        fill_numerator: None,
-        fill_denominator: None,
+        give_token_id: 1,
+        want_token_id: 2,
+        expected_resting_give_amount: BigInt::from(1),
+        give_amount: BigInt::from(0),
+        want_amount: BigInt::from(0),
+        fee_amount: BigInt::from(0),
         cancel_remainder: true,
         comment: None,
-        fee_token_id: None,
-        fee_amount: None,
-        execution_give_amount: None,
-        execution_want_amount: None,
-        resting_give_token_id: None,
-        resting_want_token_id: None,
-        resting_price_ticks: None,
-        resting_give_amount: None,
-        resting_want_amount: None,
-        resting_quantized_give: None,
-        resting_quantized_want: None,
     };
     let removed = xln_rscore_engine::AccountOutput::SwapOfferRemove {
         offer_id: "order-1".into(),

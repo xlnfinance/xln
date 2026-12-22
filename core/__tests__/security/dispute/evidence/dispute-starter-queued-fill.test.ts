@@ -24,6 +24,7 @@ import { validateStorageAccountDocValue } from '../../../../node/storage/schema/
 import { createEmptyEnv } from '../../../../runtime';
 import type { AccountTx } from '../../../../types/account';
 import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
+import { swapResolveTx } from '../../../helpers/consensus/swap-resolve';
 
 // The hub fills Bob's order while its own frame N+1 waits for Bob's ACK, then Bob goes
 // silent and the hub starts a dispute on N (proof 7). Bob may answer with 7 and the start arguments,
@@ -78,7 +79,6 @@ test.each<[number, Fill]>([
     for (const offerId of offerIds) account.state.swapOffers = account.state.swapOffers.updated(offerId, {
       offerId, giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 50n, wantTokenId: 2, wantTokenDecimals: 6,
       wantAmount: 60n, maxFee: 0n, minNetReceive: 0n, priceTicks: 12_000n, makerIsLeft: false, createdHeight: 1,
-      quantizedGive: 50n, quantizedWant: 60n,
     });
     const domain = { chainId: 31337n, depositoryAddress: depository };
     const signedN = buildAccountProofBodyFromJurisdictions(env.state, account);
@@ -89,9 +89,7 @@ test.each<[number, Fill]>([
     account.counterpartyDisputeProofProposerIsLeft = false;
     [account.counterpartyDisputeProofHanko] = await signEntityHashes(env, bob.id, bob.wallet.address.toLowerCase(), [hashN]);
     account.proofHeader.nextProofNonce = 8;
-    const resolve: AccountTx = { type: 'swap_resolve', data: {
-      offerId: 'order', fillRatio: 65_535, cancelRemainder: false, executionGiveAmount: 50n, executionWantAmount: 60n,
-    } };
+    const resolve = swapResolveTx({ offerId: 'order', giveTokenId: 1, wantTokenId: 2, giveAmount: 50n }, { giveAmount: 50n, wantAmount: 60n });
     account.mempool = [{ type: 'direct_payment', data: {
       tokenId: 1, amount: 1n, route: [bob.id], fromEntityId: hub.id, toEntityId: bob.id, deliveryMode: 'direct',
     } }];

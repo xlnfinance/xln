@@ -70,8 +70,6 @@ export const HASHABLE_SWAP_OFFER_FIELDS = [
   'timeInForce',
   'makerIsLeft',
   'createdHeight',
-  'quantizedGive',
-  'quantizedWant',
   'crossJurisdiction',
 ] as const satisfies readonly (keyof SwapOffer)[];
 

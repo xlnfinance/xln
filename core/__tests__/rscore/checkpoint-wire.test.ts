@@ -76,8 +76,6 @@ const offer: SwapOffer = {
   timeInForce: 0,
   makerIsLeft: true,
   createdHeight: 2,
-  quantizedGive: 20n,
-  quantizedWant: 30n,
 };
 
 const policy: BilateralRebalanceFeePolicy = {
@@ -215,8 +213,6 @@ const restoreFixture = (
         offer.timeInForce,
         0,
         offer.createdHeight,
-        offer.quantizedGive.toString(),
-        offer.quantizedWant.toString(),
         offer.crossJurisdiction === undefined
           ? null
           : canonicalWire(offer.crossJurisdiction),

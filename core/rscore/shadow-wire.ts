@@ -157,14 +157,8 @@ export const accountEnvelopeWire = (account: AccountReplica): RscoreWireValue =>
  * as `settlementWorkspaceWithoutHankos` when computing the Account root.
  */
 export const shadowIneligibilityReason = (state: AccountState): string | null => {
-  // Live cutover imports complete same-j and cross-j offers. Quantized amounts
-  // must still equal the live resting amounts; exact checkpoint recovery owns
-  // the independently committed quantized fields.
   for (const offer of (state.swapOffers ?? new Map<string, SwapOffer>()).values()) {
     if (offer.priceTicks === undefined) return 'SWAP_OFFER_WITHOUT_PRICE';
-    if (offer.quantizedGive !== offer.giveAmount || offer.quantizedWant !== offer.wantAmount) {
-      return 'SWAP_OFFER_QUANTIZED_MISMATCH';
-    }
   }
   return null;
 };
@@ -590,8 +584,6 @@ export type ShadowOutputRow =
       timeInForce: number | null,
       makerSide: number,
       createdHeight: number,
-      quantizedGive: string,
-      quantizedWant: string,
       crossJurisdiction: RscoreWireValue | null,
     ]
   | readonly [kind: 'offerRemove', offerId: string]
@@ -690,25 +682,15 @@ export const accountTxWire = (tx: AccountTx): RscoreWireValue[] => {
       return [
         8,
         tx.data.offerId,
-        tx.data.fillRatio,
-        optionalAmount(tx.data.fillNumerator),
-        optionalAmount(tx.data.fillDenominator),
+        tx.data.giveTokenId,
+        tx.data.wantTokenId,
+        tx.data.expectedRestingGiveAmount.toString(),
+        tx.data.giveAmount.toString(),
+        tx.data.wantAmount.toString(),
+        tx.data.feeAmount.toString(),
         tx.data.cancelRemainder ? 1 : 0,
-        // Carried, never interpreted: TypeScript hashes whatever the matcher
-        // wrote, so a wire that dropped these would make the engine sign a
-        // frame TypeScript cannot reproduce.
+        // Carried, never interpreted: TypeScript hashes whatever the matcher wrote.
         tx.data.comment ?? null,
-        tx.data.restingGiveTokenId ?? null,
-        tx.data.restingWantTokenId ?? null,
-        tx.data.feeTokenId ?? null,
-        optionalAmount(tx.data.feeAmount),
-        optionalAmount(tx.data.executionGiveAmount),
-        optionalAmount(tx.data.executionWantAmount),
-        optionalAmount(tx.data.restingPriceTicks),
-        optionalAmount(tx.data.restingGiveAmount),
-        optionalAmount(tx.data.restingWantAmount),
-        optionalAmount(tx.data.restingQuantizedGive),
-        optionalAmount(tx.data.restingQuantizedWant),
       ];
     case 'htlc_resolve':
       return tx.data.outcome === 'secret'

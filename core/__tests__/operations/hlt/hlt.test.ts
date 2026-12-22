@@ -93,6 +93,7 @@ import { createAccountConsensusContext } from '../../../entity/account/account-c
 import { createEmptyEnv } from '../../../runtime';
 import type { AccountTx } from '../../../types/account';
 import { LIMITS } from '../../../config/constants';
+import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const root = (byte: string): string => `0x${byte.repeat(64)}`;
 const histogram = (...counts: Array<readonly [number, number]>): number[] => {
@@ -197,10 +198,7 @@ describe('production swap load evidence', () => {
   });
   test('matcher settlements enter one Account lane atomically', async () => {
     const account = makeCanonicalAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
-    const txs: AccountTx[] = Array.from({ length: 5 }, (_, index) => ({
-      type: 'swap_resolve',
-      data: { offerId: `offer-${index}`, fillRatio: 65_535, cancelRemainder: true },
-    }));
+    const txs: AccountTx[] = Array.from({ length: 5 }, (_, index) => queuedSwapCancellation(`offer-${index}`));
     await admitOrderbookAccountTxBatch(
       createAccountConsensusContext(createEmptyEnv('orderbook-account-batch')),
       account,
@@ -231,9 +229,7 @@ describe('production swap load evidence', () => {
     putTestAccountDelta(account, delta);
     account.state.disputeConfig.rightResponseSeconds = 20;
     account.pendingFrame = pendingFrame;
-    account.mempool = Array.from({ length: 3 }, (_, index) => ({
-      type: 'swap_resolve', data: { offerId: `pending-${index}`, fillRatio: 0, cancelRemainder: true },
-    }));
+    account.mempool = Array.from({ length: 3 }, (_, index) => queuedSwapCancellation(`pending-${index}`));
     const item = compactAccountDocForView(account);
     const page = singleAccountViewPage(rightEntity, item, 1);
     const decoded = decodeAccountPage(page);

@@ -16,10 +16,10 @@ import { validateAccountReplica } from '../../../account/validation/state-valida
 import { buildEntityTransactionProposalAction } from '../../../entity/auth/authorization';
 import { validateEntityTx } from '../../../entity/tx-validation';
 import { computeSwapPriceTicks, getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
-import { exactFillRatioToUint16 } from '../../../books/swap/swap-execution';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 import { makeAccount } from '../../helpers/cross-j';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const authorizationOffer = (overrides: Partial<SwapOffer> = {}): SwapOffer => ({
   offerId: 'net-authorized-offer',
@@ -33,8 +33,6 @@ const authorizationOffer = (overrides: Partial<SwapOffer> = {}): SwapOffer => ({
   priceTicks: 1n,
   makerIsLeft: true,
   createdHeight: 1,
-  quantizedGive: 100n,
-  quantizedWant: 100n,
   ...overrides,
 });
 
@@ -46,8 +44,6 @@ const resolvableAccount = (): AccountReplica => {
     maxFee: 200n,
     minNetReceive: amount - 200n,
     priceTicks: computeSwapPriceTicks(2, 1, amount, amount),
-    quantizedGive: amount,
-    quantizedWant: amount,
   });
   const account = makeAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
   const giveDelta = createDefaultDelta(offer.giveTokenId);
@@ -62,6 +58,11 @@ const resolvableAccount = (): AccountReplica => {
   account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', [[offer.offerId, offer]]);
   return account;
 };
+
+const halfFill = (feeAmount: bigint) => swapResolveTx(
+  { offerId: 'net-authorized-offer', giveTokenId: 2, wantTokenId: 1, giveAmount: 2n * SWAP_LOT_SCALE },
+  { giveAmount: SWAP_LOT_SCALE, wantAmount: SWAP_LOT_SCALE, feeAmount },
+);
 
 describe('swap net authorization', () => {
   test('swap_resolve accepts final net int512 state when its fee cancels an oversized intermediate receive', async () => {
@@ -78,20 +79,7 @@ describe('swap net authorization', () => {
     const draft = beginAccountStateDraft(account).draft;
     const result = await handleSwapResolve(
       draft,
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'net-authorized-offer',
-          fillRatio: exactFillRatioToUint16({ numerator: 1n, denominator: 2n }),
-          fillNumerator: 1n,
-          fillDenominator: 2n,
-          cancelRemainder: false,
-          executionGiveAmount: SWAP_LOT_SCALE,
-          executionWantAmount: SWAP_LOT_SCALE,
-          feeTokenId: 1,
-          feeAmount: 100n,
-        },
-      },
+      halfFill(100n),
       false,
       2,
     );
@@ -114,20 +102,7 @@ describe('swap net authorization', () => {
     const draft = beginAccountStateDraft(account).draft;
     const result = await handleSwapResolve(
       draft,
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'net-authorized-offer',
-          fillRatio: exactFillRatioToUint16({ numerator: 1n, denominator: 2n }),
-          fillNumerator: 1n,
-          fillDenominator: 2n,
-          cancelRemainder: false,
-          executionGiveAmount: SWAP_LOT_SCALE,
-          executionWantAmount: SWAP_LOT_SCALE,
-          feeTokenId: 1,
-          feeAmount: 100n,
-        },
-      },
+      halfFill(100n),
       false,
       2,
     );
@@ -336,23 +311,9 @@ describe('swap net authorization', () => {
   test('rejects an over-cap Account fill and scales authorization on the committed remainder', async () => {
     const overCap = beginAccountStateDraft(resolvableAccount()).draft;
     const amount = SWAP_LOT_SCALE;
-    const fillRatio = exactFillRatioToUint16({ numerator: 1n, denominator: 2n });
     const rejected = await handleSwapResolve(
       overCap,
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'net-authorized-offer',
-          fillRatio,
-          fillNumerator: 1n,
-          fillDenominator: 2n,
-          cancelRemainder: false,
-          executionGiveAmount: amount,
-          executionWantAmount: amount,
-          feeTokenId: 1,
-          feeAmount: 101n,
-        },
-      },
+      halfFill(101n),
       false,
       2,
     );
@@ -364,20 +325,7 @@ describe('swap net authorization', () => {
     const accepted = beginAccountStateDraft(resolvableAccount()).draft;
     const result = await handleSwapResolve(
       accepted,
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'net-authorized-offer',
-          fillRatio,
-          fillNumerator: 1n,
-          fillDenominator: 2n,
-          cancelRemainder: false,
-          executionGiveAmount: amount,
-          executionWantAmount: amount,
-          feeTokenId: 1,
-          feeAmount: 100n,
-        },
-      },
+      halfFill(100n),
       false,
       2,
     );

@@ -106,7 +106,6 @@ const install = (account: AccountReplica, id: string, tx: EntityTx): SwapOffer =
   const offer: SwapOffer = {
     ...terms, makerIsLeft: account.state.leftEntity === id,
     createdHeight: 1, priceTicks: price, timeInForce: 0,
-    quantizedGive: terms.giveAmount, quantizedWant: terms.wantAmount,
   };
   putTestAccountSwapOffer(account, offer);
   for (const tokenId of [1, 2]) {
@@ -185,7 +184,6 @@ const fixture = async () => {
   const resolve: AccountTx = { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret } };
   a.mempool = [{
     type: 'swap_resolve', data: {
-      offerId: prior.offerId,
       ...buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
     },
   }];

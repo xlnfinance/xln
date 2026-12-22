@@ -412,8 +412,6 @@ fn blocked_pull_ids(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderbookDebit<'a> {
     Token(u32, Cow<'a, BigInt>),
-    /// Debits the want token of a resting offer. `None` leaves the amount unbounded.
-    Offer(&'a str, Option<Cow<'a, BigInt>>),
     /// The tx data bounds neither the token nor the amount.
     All,
 }
@@ -463,18 +461,10 @@ pub fn orderbook_debit(tx: &AccountTx, payer_is_left: bool) -> Option<OrderbookD
             },
         ),
         SwapResolve {
-            offer_id,
-            fill_ratio,
-            execution_want_amount,
+            want_token_id,
+            want_amount,
             ..
-        } => Offer(
-            offer_id,
-            if *fill_ratio == 0 {
-                Some(zero())
-            } else {
-                execution_want_amount.as_ref().map(Cow::Borrowed)
-            },
-        ),
+        } => Token(*want_token_id, Cow::Borrowed(want_amount)),
         SettleTransition { .. } => All,
         JEventClaim(_)
         | AddDelta { .. }
@@ -530,10 +520,6 @@ fn resolved_debits<'a>(
         .filter_map(move |tx| orderbook_debit(tx, payer == Side::Left))
         .map(|debit| match debit {
             OrderbookDebit::Token(token, amount) => Some((token, amount)),
-            OrderbookDebit::Offer(id, amount) => {
-                let offer = account.replica().state().swap_offer(id)?;
-                Some((offer.want_token_id(), amount?))
-            }
             OrderbookDebit::All => None,
         })
 }
@@ -1033,14 +1019,12 @@ fn pending_swap_fills<'a>(
     txs: impl Iterator<Item = &'a AccountTx>,
 ) -> BTreeMap<String, (BigInt, BigInt)> {
     let zero = BigInt::from(0);
-    let full = BigInt::from(u16::MAX);
     let mut fills = BTreeMap::new();
     for tx in txs {
         let AccountTx::SwapResolve {
             offer_id,
-            fill_ratio,
-            execution_give_amount,
-            execution_want_amount,
+            give_amount,
+            want_amount,
             ..
         } = tx
         else {
@@ -1055,21 +1039,10 @@ fn pending_swap_fills<'a>(
         if offer.cross_jurisdiction().is_some() || offer.maker_is_left() == owner_is_left {
             continue;
         }
-        let (max_give, max_want) = (offer.quantized_give(), offer.quantized_want());
-        let (give, want) = match (execution_give_amount, execution_want_amount) {
-            (Some(give), Some(want)) if give <= &zero || want <= &zero || give > max_give => {
-                continue;
-            }
+        if give_amount > &zero && want_amount > &zero && give_amount <= offer.give_amount() {
             // The signed offer caps what the peer allowed to leave.
-            (Some(give), Some(want)) => (give.clone(), want.min(max_want).clone()),
-            _ if *fill_ratio == 0 || *fill_ratio > u32::from(u16::MAX) => continue,
-            _ => (
-                max_give * fill_ratio / &full,
-                (max_want * fill_ratio + &full - 1) / &full,
-            ),
-        };
-        if give > zero && want > zero {
-            fills.insert(offer_id.clone(), (give, want));
+            let want = want_amount.min(offer.want_amount()).clone();
+            fills.insert(offer_id.clone(), (give_amount.clone(), want));
         }
     }
     fills

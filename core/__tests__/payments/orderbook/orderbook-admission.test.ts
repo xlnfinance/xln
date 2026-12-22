@@ -39,8 +39,6 @@ const committedOffer = (overrides: Partial<SwapOffer> = {}): SwapOffer => ({
   timeInForce: 0,
   makerIsLeft: MAKER.toLowerCase() < TAKER.toLowerCase(),
   createdHeight: 1,
-  quantizedGive: LOT,
-  quantizedWant: LOT,
   ...overrides,
 });
 
@@ -53,7 +51,7 @@ const makeAdmissionState = (
   account.state.swapOffers = account.state.swapOffers.updated(offer.offerId, offer);
   // The maker's hold must already be committed for a same-jurisdiction offer.
   const giveDelta = account.state.deltas.get(1)!;
-  const hold = options.hold ?? offer.quantizedGive ?? offer.giveAmount;
+  const hold = options.hold ?? offer.giveAmount;
   account.state.deltas = account.state.deltas.updated(offer.giveTokenId, {
     ...giveDelta,
     tokenId: offer.giveTokenId,
@@ -157,33 +155,6 @@ describe('orderbook admission', () => {
   });
 
   test.each([
-    ['priceTicks', { priceTicks: undefined }],
-    ['quantizedGive', { quantizedGive: undefined }],
-    ['quantizedWant', { quantizedWant: undefined }],
-  ])(
-    'rejects a committed offer missing %s instead of adopting the candidate value',
-    (field, override) => {
-      const offer = committedOffer(override as Partial<SwapOffer>);
-      // The candidate still carries a well-formed price, which is exactly the
-      // value a permissive reader would have silently accepted as "committed".
-      expect(() => admitOrderbookOfferForMatching(
-        env,
-        makeAdmissionState(offer),
-        candidateFor(committedOffer()),
-      )).toThrow(`ORDERBOOK_ORDER_COMMITTED_INCOMPLETE: account=${TAKER} offer=${offer.offerId} field=${field}`);
-    },
-  );
-
-  test('rejects a committed offer whose quantized amounts drifted from its live amounts', () => {
-    const offer = committedOffer({ quantizedGive: LOT / 2n });
-    expect(() => admitOrderbookOfferForMatching(
-      env,
-      makeAdmissionState(offer),
-      candidateFor(committedOffer()),
-    )).toThrow('ORDERBOOK_ORDER_COMMITTED_QUANTIZATION_DRIFT');
-  });
-
-  test.each([
     ['priceTicks', { priceTicks: PRICE_TICKS * 2n }],
     ['giveAmount', { giveAmount: LOT * 2n }],
     ['wantAmount', { wantAmount: LOT * 2n }],
@@ -199,15 +170,6 @@ describe('orderbook admission', () => {
       makeAdmissionState(offer),
       candidateFor(offer, override),
     )).toThrow('ORDERBOOK_ORDER_COMMITTED_MISMATCH');
-  });
-
-  test('rejects a candidate that restates quantized amounts inconsistently', () => {
-    const offer = committedOffer();
-    expect(() => admitOrderbookOfferForMatching(
-      env,
-      makeAdmissionState(offer),
-      candidateFor(offer, { quantizedGive: LOT / 2n }),
-    )).toThrow('ORDERBOOK_ORDER_CANDIDATE_QUANTIZATION_DRIFT');
   });
 
   test('rejects an offer whose maker hold is not committed on the Account', () => {

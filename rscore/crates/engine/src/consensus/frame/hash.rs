@@ -510,96 +510,35 @@ fn projected_tx_value(
         }
         AccountTx::SwapResolve {
             offer_id,
-            fill_ratio,
-            fill_numerator,
-            fill_denominator,
+            give_token_id,
+            want_token_id,
+            expected_resting_give_amount,
+            give_amount,
+            want_amount,
+            fee_amount,
             cancel_remainder,
             comment,
-            fee_token_id,
-            fee_amount,
-            execution_give_amount,
-            execution_want_amount,
-            resting_give_token_id,
-            resting_want_token_id,
-            resting_price_ticks,
-            resting_give_amount,
-            resting_want_amount,
-            resting_quantized_give,
-            resting_quantized_want,
         } => {
             let mut fields = vec![
                 ("offerId".to_string(), text(offer_id)),
-                ("fillRatio".to_string(), number_u32(*fill_ratio)),
+                ("giveTokenId".to_string(), number_u32(*give_token_id)),
+                ("wantTokenId".to_string(), number_u32(*want_token_id)),
+                (
+                    "expectedRestingGiveAmount".to_string(),
+                    big(expected_resting_give_amount),
+                ),
+                ("giveAmount".to_string(), big(give_amount)),
+                ("wantAmount".to_string(), big(want_amount)),
+                ("feeAmount".to_string(), big(fee_amount)),
+                (
+                    "cancelRemainder".to_string(),
+                    CanonicalValue::Bool(*cancel_remainder),
+                ),
             ];
-            push_optional(
-                &mut fields,
-                "fillNumerator",
-                fill_numerator.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "fillDenominator",
-                fill_denominator.as_ref().map(big),
-            );
-            // TypeScript declares this field required and hashes whatever it
-            // holds, including `false`. Omitting the false case produced a
-            // frame hash TypeScript could not reproduce for every partial fill
-            // that keeps an offer open — which is most of them.
-            fields.push((
-                "cancelRemainder".to_string(),
-                CanonicalValue::Bool(*cancel_remainder),
-            ));
             push_optional(
                 &mut fields,
                 "comment",
                 comment.as_ref().map(|value| text(value)),
-            );
-            push_optional(
-                &mut fields,
-                "restingGiveTokenId",
-                resting_give_token_id.map(number_u32),
-            );
-            push_optional(
-                &mut fields,
-                "restingWantTokenId",
-                resting_want_token_id.map(number_u32),
-            );
-            push_optional(&mut fields, "feeTokenId", fee_token_id.map(number_u32));
-            push_optional(&mut fields, "feeAmount", fee_amount.as_ref().map(big));
-            push_optional(
-                &mut fields,
-                "executionGiveAmount",
-                execution_give_amount.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "executionWantAmount",
-                execution_want_amount.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "restingPriceTicks",
-                resting_price_ticks.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "restingGiveAmount",
-                resting_give_amount.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "restingWantAmount",
-                resting_want_amount.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "restingQuantizedGive",
-                resting_quantized_give.as_ref().map(big),
-            );
-            push_optional(
-                &mut fields,
-                "restingQuantizedWant",
-                resting_quantized_want.as_ref().map(big),
             );
             ("swap_resolve", fields)
         }
@@ -828,58 +767,32 @@ mod tests {
         }
     }
 
-    fn swap_resolve(full: bool) -> AccountTx {
-        let value = |amount: i64| {
-            if full {
-                Some(BigInt::from(amount))
-            } else {
-                None
-            }
-        };
+    fn swap_cancellation() -> AccountTx {
         AccountTx::SwapResolve {
             offer_id: offer_id(),
-            fill_ratio: if full { 5000 } else { 10_000 },
-            fill_numerator: value(1),
-            fill_denominator: value(2),
-            cancel_remainder: full,
+            give_token_id: 1,
+            want_token_id: 2,
+            expected_resting_give_amount: BigInt::from(1_000_000),
+            give_amount: BigInt::from(0),
+            want_amount: BigInt::from(0),
+            fee_amount: BigInt::from(0),
+            cancel_remainder: true,
             comment: None,
-            fee_token_id: if full { Some(2) } else { None },
-            fee_amount: value(3),
-            execution_give_amount: value(500),
-            execution_want_amount: value(1000),
-            resting_give_token_id: None,
-            resting_want_token_id: None,
-            resting_price_ticks: value(999),
-            resting_give_amount: value(500),
-            resting_want_amount: value(1000),
-            resting_quantized_give: value(500),
-            resting_quantized_want: value(1000),
         }
     }
 
-    /// What a matcher actually writes for a partial fill that keeps the offer
-    /// open: the cancel flag present and false, its own comment, and the
-    /// book's view of the remainder including both token ids. Every one of
-    /// those is hashed by TypeScript.
+    /// What a matcher writes for a partial fill that keeps the offer open.
     fn swap_resolve_partial_fill() -> AccountTx {
         AccountTx::SwapResolve {
             offer_id: offer_id(),
-            fill_ratio: 3_333,
-            fill_numerator: Some(BigInt::from(1)),
-            fill_denominator: Some(BigInt::from(3)),
+            give_token_id: 1,
+            want_token_id: 2,
+            expected_resting_give_amount: BigInt::from(1_000_000),
+            give_amount: BigInt::from(333_333),
+            want_amount: BigInt::from(666_666),
+            fee_amount: BigInt::from(1),
             cancel_remainder: false,
             comment: Some("book:partial".to_string()),
-            fee_token_id: Some(2),
-            fee_amount: Some(BigInt::from(1)),
-            execution_give_amount: Some(BigInt::from(333_333)),
-            execution_want_amount: Some(BigInt::from(666_666)),
-            resting_give_token_id: Some(1),
-            resting_want_token_id: Some(2),
-            resting_price_ticks: Some(BigInt::from(20_000)),
-            resting_give_amount: Some(BigInt::from(666_667)),
-            resting_want_amount: Some(BigInt::from(1_333_334)),
-            resting_quantized_give: Some(BigInt::from(666_667)),
-            resting_quantized_want: Some(BigInt::from(1_333_334)),
         }
     }
 
@@ -985,18 +898,11 @@ mod tests {
                 swap_offer(false),
             ),
             (
-                "fd1ec22d1ff0b7e459d49a1fde41005b6c5d0016451b55adc479202fa2ecdcd4",
-                swap_resolve(true),
+                "cc27a6be667fe1c6a01672e6ecb666cf1d40e92e8005da4535f3a6b430ac7ee6",
+                swap_cancellation(),
             ),
             (
-                // `cancelRemainder: false` is hashed, not omitted. The old
-                // vector here reproduced a TypeScript object that simply did
-                // not carry the field, which real traffic always does.
-                "5bdf0a99946a59fef974e27b322622c888f355c89cc832613449eed01bb8f08f",
-                swap_resolve(false),
-            ),
-            (
-                "efc691408f6df868fe04a1a9e324a6e28568effa1ef5ab8b4666f035301b7b52",
+                "0e8483df004ddd5fb6897e74be104379b3c88725cd7619de348b77d017ef43d7",
                 swap_resolve_partial_fill(),
             ),
             (

@@ -64,7 +64,7 @@ pub(crate) fn apply_swap_resolve_financials(
     } else {
         Side::Right
     };
-    if give_delta.hold(maker_hold_side) < &resolve.canonical_quantized_give {
+    if give_delta.hold(maker_hold_side) < resolve.offer.give_amount() {
         return Ok(Err(rejected("SWAP_RESOLVE_HOLD_UNDERFLOW")));
     }
     let mut events = Vec::new();
@@ -90,7 +90,8 @@ pub(crate) fn apply_swap_resolve_financials(
         // The fee moves on the want leg from the maker to the taker.
         events.push(format!(
             "💸 Swap taker fee: {} token{}",
-            resolve.fee_amount, resolve.effective_fee_token_id,
+            resolve.fee_amount,
+            resolve.offer.want_token_id(),
         ));
     }
     // Fill and fee settle as one net want-token movement. Checking the gross

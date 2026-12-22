@@ -46,6 +46,7 @@ import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { prepareLocallyAuthoredEntityTxs } from '../../entity/command';
 import { runAccountAuthorityEntityStage } from '../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../runtime/workers/account';
+import { swapResolveTx } from '../helpers/consensus/swap-resolve';
 
 const price = 25_000_000n;
 const setup = () => {
@@ -96,8 +97,6 @@ const install = (account: AccountReplica, id: string, tx: EntityTx) => {
     createdHeight: 1,
     priceTicks: price,
     timeInForce: 0,
-    quantizedGive: terms.giveAmount,
-    quantizedWant: terms.wantAmount,
   };
   putTestAccountSwapOffer(account, offer);
   for (const tokenId of [1, 2]) {
@@ -164,10 +163,7 @@ const crossed = async (spareCredit?: (ask: SwapOffer) => bigint) => {
   a.mempool = [
     {
       type: 'swap_resolve',
-      data: {
-        offerId: prior.offerId,
-        ...buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
-      },
+      data: buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
     },
   ];
   const context = () => createAccountConsensusContext(env);
@@ -312,7 +308,7 @@ test('resumed matching respects capacity consumed by the acknowledged fill', asy
   assert(cancellation, 'Missing maker cancellation after capacity rejection');
   expect(buyer.pendingFrame).toBeUndefined();
   expect(cancellation.accountTxs).toMatchObject([
-    { type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } },
+    { type: 'swap_resolve', data: { offerId: ask.offerId, giveAmount: 0n, cancelRemainder: true } },
   ]);
 });
 
@@ -353,7 +349,7 @@ test('a maker that revokes credit under a queued fill delays its own settlement,
   const account = getTestAccountForWrite(before, maker.id);
   const fill = {
     type: 'swap_resolve' as const,
-    data: { offerId: ask.offerId, ...buildSwapResolveDataFromOrderbookFill(ask, ask.giveAmount, ask.wantAmount, false) },
+    data: buildSwapResolveDataFromOrderbookFill(ask, ask.giveAmount, ask.wantAmount, false),
   };
   expect((await applyAccountInput(createAccountConsensusContext(env), account, { kind: 'enqueue', txs: [fill] })).ok).toBe(true);
   const revoke = await input({ tokenId: ask.wantTokenId, amount: 0n });
@@ -407,7 +403,7 @@ test('only a released debit with a live crossing schedules its indexed pair', as
   const missing = project(after, book);
   missing.orderbookExt.books = new Map();
   expect(() => releasedSamePairs(initial, missing, acknowledged)).toThrow('ORDERBOOK_CACHE_MISMATCH');
-  current.mempool = [{ type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } }];
+  current.mempool = [swapResolveTx(ask)];
   expect(releasedSamePairs(initial, committed, acknowledged)).toEqual([]);
 });
 

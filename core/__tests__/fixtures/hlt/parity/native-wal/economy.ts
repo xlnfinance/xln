@@ -2,7 +2,6 @@
 import { accountInputProposal } from '../../../../../account/consensus/flush';
 import { assertAccountFrameHash } from '../../../../../account/consensus/frame/hash';
 import { deriveDelta } from '../../../../../account/utils';
-import { MAX_SWAP_FILL_RATIO } from '../../../../../books/swap/swap-execution';
 import { isLeftEntity } from '../../../../../protocol/identity/entity-id';
 import { deriveTransferOffdeltaChange } from '../../../../../protocol/transform/delta-movement';
 import type { AccountFrame, AccountReplica, AccountTx, Delta } from '../../../../../types/account';
@@ -38,15 +37,13 @@ function add(map: Map<number, bigint>, id: number, amount: bigint) {
 }
 
 function checkFill(offer: Offer, fill: Fill): bigint {
-  const fee = fill.feeAmount ?? 0n;
+  const fee = fill.feeAmount;
   if (offer.crossJurisdiction || offer.giveTokenId === offer.wantTokenId ||
       offer.giveAmount <= 0n || offer.wantAmount <= 0n ||
-      fill.restingGiveTokenId !== offer.giveTokenId || fill.restingWantTokenId !== offer.wantTokenId ||
-      fill.fillRatio !== MAX_SWAP_FILL_RATIO || !fill.cancelRemainder ||
-      fill.fillNumerator === undefined || fill.fillNumerator <= 0n || fill.fillDenominator !== fill.fillNumerator ||
-      fill.executionGiveAmount !== offer.giveAmount || fill.executionWantAmount !== offer.wantAmount ||
-      fee < 0n || fee > offer.maxFee || offer.wantAmount - fee < offer.minNetReceive ||
-      (fee > 0n && fill.feeTokenId !== offer.wantTokenId)) {
+      fill.giveTokenId !== offer.giveTokenId || fill.wantTokenId !== offer.wantTokenId || !fill.cancelRemainder ||
+      fill.expectedRestingGiveAmount !== offer.giveAmount ||
+      fill.giveAmount !== offer.giveAmount || fill.wantAmount !== offer.wantAmount ||
+      fee < 0n || fee > offer.maxFee || offer.wantAmount - fee < offer.minNetReceive) {
     throw new Error('NATIVE_WAL_FULL_FILL');
   }
   return fee;

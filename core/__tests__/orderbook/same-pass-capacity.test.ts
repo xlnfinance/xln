@@ -95,7 +95,7 @@ const match = (
     const delta = account.state.deltas.get(giveTokenId);
     assert(delta, `Missing delta for token ${giveTokenId} on order ${offerId}`);
     putTestAccountDelta(account, { ...delta, rightHold: delta.rightHold + giveAmount });
-    putTestAccountSwapOffer(account, { ...offer, quantizedGive: giveAmount, quantizedWant: wantAmount });
+    putTestAccountSwapOffer(account, { ...offer});
     const working = markWorkingOrderbookOffer(offer);
     assert(working.orderbookKind === 'same-jurisdiction', `Expected a local offer for ${offerId}`);
     return working;
@@ -150,7 +150,7 @@ test('FOK releases both reservations, queued debits follow account and token acr
   const resolved: [string, bigint | string | undefined][] = [];
   for (const entry of accountTxs) {
     const { data } = await settle(accounts, entry);
-    resolved.push([data.offerId, data.executionWantAmount ?? data.comment]);
+    resolved.push([data.offerId, data.wantAmount || data.comment]);
   }
   expect(resolved).toStrictEqual([
     ['fok', 'post-only-reject:FOK cannot fill entirely'],
@@ -221,7 +221,7 @@ test('a resumed resting order trades after a partial fill left it below the mini
     tokenRegistry: catalogTokenRegistry,
     resumeSamePairIds: ['1/2'],
   });
-  expect(resumed.accountTxs.map(({ accountId, tx }) => [accountId, tx.type === 'swap_resolve' && tx.data.executionWantAmount]))
+  expect(resumed.accountTxs.map(({ accountId, tx }) => [accountId, tx.type === 'swap_resolve' && tx.data.wantAmount]))
     .toEqual([[seller, quote], [buyer, base]]);
   expect([...(resumed.bookUpdates[0]?.book.orders.keys() ?? [])]).toEqual([`${seller}:held`]);
 });

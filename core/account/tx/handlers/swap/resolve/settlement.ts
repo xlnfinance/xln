@@ -40,11 +40,8 @@ export const applySwapResolveFinancials = (
 
   const makerHoldSide = resolve.offer.makerIsLeft ? 'left' : 'right';
   const currentMakerHold = getHold(giveDelta, makerHoldSide);
-  if (currentMakerHold < resolve.canonicalQuantizedGive) {
-    return failure(
-      events,
-      `Hold underflow: current=${currentMakerHold} ` + `< required=${resolve.canonicalQuantizedGive}`,
-    );
+  if (currentMakerHold < resolve.offer.giveAmount) {
+    return failure(events, `Hold underflow: current=${currentMakerHold} < required=${resolve.offer.giveAmount}`);
   }
   if (resolve.filledGive > 0n) {
     const change = deriveSwapOffdeltaChanges(resolve.offer.makerIsLeft, resolve.filledGive, resolve.filledWant);
@@ -70,6 +67,6 @@ export const applySwapResolveFinancials = (
         `for ${resolve.filledWant} token${resolve.offer.wantTokenId}`,
     );
   if (resolve.feeAmount > 0n)
-    events.push(`💸 Swap taker fee: ${resolve.feeAmount} token${resolve.effectiveFeeTokenId}`);
+    events.push(`💸 Swap taker fee: ${resolve.feeAmount} token${resolve.offer.wantTokenId}`);
   return { ...resolve, giveDelta, wantDelta, makerHoldSide };
 };

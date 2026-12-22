@@ -129,8 +129,6 @@ const makeCanonicalAccountFixture = () => ({
       timeInForce: 0,
       makerIsLeft: true,
       createdHeight: 1,
-      quantizedGive: 10n,
-      quantizedWant: 20n,
       crossJurisdiction: makeCrossJurisdictionRoute(),
     }]]),
     pulls: PersistentAccountStateMap.empty('pulls'),
@@ -561,8 +559,6 @@ describe('state cloning', () => {
         timeInForce: 0,
         makerIsLeft: true,
         createdHeight: 1,
-        quantizedGive: 10n,
-        quantizedWant: 20n,
         crossJurisdiction: route,
       },
     ]]);

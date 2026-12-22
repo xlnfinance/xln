@@ -322,8 +322,6 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
             wantAmount: 200n,
             makerIsLeft: false,
             createdHeight: 1,
-            quantizedGive: 100n,
-            quantizedWant: 200n,
           },
         ]]),
         pulls: new Map([[
@@ -352,9 +350,13 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         type: 'swap_resolve',
         data: {
           offerId: 'swap-parity-1',
-          fillRatio: 65_535,
-          executionGiveAmount: 100n,
-          executionWantAmount: 250n, // exceeds maxWant (200n) -> buildDisputeArgumentsFromState clamps to 200n
+          giveTokenId: 2,
+          wantTokenId: 1,
+          expectedRestingGiveAmount: 100n,
+          giveAmount: 100n,
+          feeAmount: 0n,
+          cancelRemainder: true,
+          wantAmount: 250n, // exceeds maxWant (200n) -> buildDisputeArgumentsFromState clamps to 200n
         },
       }],
       currentFrame: {
@@ -532,8 +534,6 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
               wantAmount,
               makerIsLeft,
               createdHeight: 1,
-              quantizedGive: giveAmount,
-              quantizedWant: wantAmount,
             },
           ]]),
           pulls: new Map(),
@@ -551,9 +551,13 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
           type: 'swap_resolve',
           data: {
             offerId: `swap-${index}`,
-            fillRatio: 65_535,
-            executionGiveAmount: giveAmount,
-            executionWantAmount: execWant,
+            giveTokenId: 2,
+            wantTokenId: 1,
+            expectedRestingGiveAmount: giveAmount,
+            giveAmount,
+            wantAmount: execWant,
+            feeAmount: 0n,
+            cancelRemainder: true,
           },
         }],
         currentFrame: {

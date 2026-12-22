@@ -302,8 +302,6 @@ fn held_account_views(
                         time_in_force: Some(0),
                         maker_is_left: true,
                         created_height: 0,
-                        quantized_give: BigInt::from(1_000),
-                        quantized_want: BigInt::from(900),
                         cross_jurisdiction: Some(route.clone()),
                     },
                 );

@@ -91,6 +91,7 @@ import {
   type HarnessSide,
   type HarnessTxSpec,
 } from './hot-vs-cold.regression';
+import { swapResolveTx } from '../helpers/consensus/swap-resolve';
 
 const RUNTIME_SEED = 'proofs-hot-vs-cold:runtime';
 const CHAIN = { name: 'proofs-hot-vs-cold-j', chainId: 31_337, depository: 'dd', provider: 'ee' } as const;
@@ -582,7 +583,7 @@ class BilateralHarness {
         const offer = this.committed(side).state.swapOffers.get(offerId);
         if (!offer || offer.crossJurisdiction) return [];
         if (byLeft === offer.makerIsLeft) return []; // only the counterparty resolves
-        return [{ type: 'swap_resolve', data: { offerId, fillRatio: 0, cancelRemainder: true } }];
+        return [swapResolveTx(offer)];
       }
       case 'cross_pull_lock': {
         const account = this.committed(side);

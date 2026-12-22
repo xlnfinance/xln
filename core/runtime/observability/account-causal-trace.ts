@@ -7,7 +7,6 @@ import { isRecord } from '../../support/boundary-guards';
 type AccountTxCausalTrace = {
   type: AccountTx['type'];
   offerId?: string;
-  fillRatio?: number;
 };
 
 type AccountEnvelopeCausalTrace = {
@@ -44,13 +43,10 @@ const offerIdFromData = (value: unknown): string | undefined => {
 };
 
 const summarizeAccountTx = (tx: AccountTx): AccountTxCausalTrace => {
-  const data = asRecord(tx.data);
   const offerId = offerIdFromData(tx.data);
-  const fillRatio = typeof data?.['fillRatio'] === 'number' ? data['fillRatio'] : undefined;
   return {
     type: tx.type,
     ...(offerId ? { offerId } : {}),
-    ...(fillRatio !== undefined ? { fillRatio } : {}),
   };
 };
 

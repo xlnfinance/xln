@@ -540,11 +540,11 @@ describe('audit dispute and HTLC regressions', () => {
   });
 });
 
-test('pre-freeze swap fill capture and matching reject missing or zero quantized amounts', () => {
+test('pre-freeze swap fill capture and matching claim nothing for an impossible fill or a foreign clause', () => {
   const coder = AbiCoder.defaultAbiCoder();
   const evaluator = addr('44');
   const offer = {
-    offerId: 'offer-zero',
+    offerId: 'zero-give',
     giveTokenId: 1,
     giveTokenDecimals: 6,
     giveAmount: 100n,
@@ -556,26 +556,20 @@ test('pre-freeze swap fill capture and matching reject missing or zero quantized
     priceTicks: 0n,
     makerIsLeft: false,
     createdHeight: 1,
-    quantizedGive: 0n,
-    quantizedWant: 200n,
-  };
-  const missingOffer = {
-    ...offer,
-    offerId: 'offer-missing',
-    quantizedGive: undefined as unknown as bigint,
-    quantizedWant: undefined as unknown as bigint,
   };
   const account = {
-    state: { swapOffers: new Map([['offer-zero', offer], ['offer-missing', missingOffer]]) },
+    state: { swapOffers: new Map(['zero-give', 'zero-want', 'over-give'].map(offerId => [offerId, { ...offer, offerId }])) },
     pendingFrame: {
       accountTxs: [
-        { type: 'swap_resolve', data: { offerId: 'offer-zero', executionGiveAmount: 50n, executionWantAmount: 100n } },
-        { type: 'swap_resolve', data: { offerId: 'offer-missing', executionGiveAmount: 50n, executionWantAmount: 100n } },
+        { type: 'swap_resolve', data: { offerId: 'zero-give', giveAmount: 0n, wantAmount: 100n } },
+        { type: 'swap_resolve', data: { offerId: 'zero-want', giveAmount: 50n, wantAmount: 0n } },
+        { type: 'swap_resolve', data: { offerId: 'over-give', giveAmount: 101n, wantAmount: 200n } },
       ],
     },
     mempool: [],
   } as unknown as Parameters<typeof capturePreFreezeSwapFills>[0];
   const candidates = capturePreFreezeSwapFills(account, true);
+  expect(candidates).toHaveLength(3);
   expect(candidates.every(item => item.fill.give === 0n && item.fill.want === 0n)).toBe(true);
 
   const body = {
@@ -594,8 +588,8 @@ test('pre-freeze swap fill capture and matching reject missing or zero quantized
             {
               payment: [],
               swap: [
-                { flags: 0n, addDeltaIndex: 0n, addAmount: 100n, subDeltaIndex: 1n, subAmount: 200n },
-                { flags: 0n, addDeltaIndex: 0n, addAmount: 0n, subDeltaIndex: 1n, subAmount: 200n },
+                { flags: 0n, addDeltaIndex: 0n, addAmount: 99n, subDeltaIndex: 1n, subAmount: 200n },
+                { flags: 0n, addDeltaIndex: 0n, addAmount: 100n, subDeltaIndex: 1n, subAmount: 201n },
               ],
               pull: [],
               loans: [],

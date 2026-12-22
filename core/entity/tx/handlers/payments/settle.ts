@@ -915,7 +915,7 @@ export function canAutoApproveWorkspace(
     let peerSwapWantObligation = 0n;
     for (const offer of account.state.swapOffers.values()) {
       if (!offer.crossJurisdiction && offer.makerIsLeft === iAmLeft && offer.wantTokenId === diff.tokenId) {
-        peerSwapWantObligation += offer.quantizedWant ?? offer.wantAmount;
+        peerSwapWantObligation += offer.wantAmount;
       }
     }
     const obligationsToUs =

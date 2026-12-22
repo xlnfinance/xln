@@ -120,7 +120,7 @@ export async function verifyRestingSwapCancellation(
   expect(closedOrder.resolves).toHaveLength(1);
   const [cancelResolution] = closedOrder.resolves;
   if (!cancelResolution) throw new Error('CANCEL_RESOLUTION_MISSING');
-  expect(cancelResolution.fillRatio).toBe(0);
+  expect(cancelResolution.giveAmount).toBe(0n);
   expect(cancelResolution.cancelRemainder).toBe(true);
   expect(cancelResolution.comment).toBe('cancel_request');
   await expect(cancel).toHaveCount(0);

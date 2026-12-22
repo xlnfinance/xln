@@ -131,8 +131,6 @@ const offerAtPrice = (
     wantTokenId: ask ? 1 : 2,
     wantTokenDecimals: ask ? 6 : 18,
     wantAmount,
-    quantizedGive: giveAmount,
-    quantizedWant: wantAmount,
     ...deriveSwapNetAuthorization(wantAmount, 1),
     priceTicks,
     timeInForce: 0,
@@ -169,9 +167,6 @@ const account = (remote: string, offers: readonly NormalizedOrderbookOffer[]): A
       swapOffers: PersistentAccountStateMap.fromEntries(
         'swapOffers',
         offers.map(row => {
-          if (row.quantizedGive === undefined || row.quantizedWant === undefined) {
-            throw new Error(`ENTITY_KERNEL_FIXTURE_UNQUANTIZED_OFFER:${row.offerId}`);
-          }
           const stored: SwapOffer = {
             offerId: row.offerId,
             makerIsLeft: row.makerIsLeft,
@@ -182,8 +177,6 @@ const account = (remote: string, offers: readonly NormalizedOrderbookOffer[]): A
             wantTokenId: row.wantTokenId,
             wantTokenDecimals: row.wantTokenDecimals,
             wantAmount: row.wantAmount,
-            quantizedGive: row.quantizedGive,
-            quantizedWant: row.quantizedWant,
             maxFee: row.maxFee,
             minNetReceive: row.minNetReceive,
             priceTicks: row.priceTicks,
@@ -286,8 +279,6 @@ const projectOffer = (row: NormalizedOrderbookOffer) => ({
   timeInForce: row.timeInForce,
   makerIsLeft: row.makerIsLeft,
   createdHeight: row.createdHeight,
-  quantizedGive: row.quantizedGive,
-  quantizedWant: row.quantizedWant,
 });
 
 const projectBook = (book: BookState) => ({

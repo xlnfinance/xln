@@ -315,8 +315,6 @@ test('five-token market maker depth remains canonical through Account and hub ad
         wantTokenId: offer.wantTokenId,
         wantTokenDecimals: offer.wantTokenDecimals,
         wantAmount: offer.wantAmount,
-        quantizedGive: offer.quantizedGive,
-        quantizedWant: offer.quantizedWant,
         priceTicks: offer.priceTicks,
         timeInForce: offer.timeInForce ?? 0,
       });
@@ -1079,8 +1077,6 @@ test('market maker finalized cross matching requires the exact immutable route h
     priceTicks: route.priceTicks,
     makerIsLeft: true,
     createdHeight: 1,
-    quantizedGive: spec.giveAmount,
-    quantizedWant: spec.wantAmount,
     crossJurisdiction: route,
   } satisfies SwapOffer]]);
 

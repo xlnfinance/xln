@@ -494,10 +494,22 @@ fn queue_cancel(
     comment: String,
 ) -> Result<(), EntityKernelError> {
     let key = (account_id.to_string(), offer_id.to_string());
-    let route = state
+    let offer = state
         .offers
         .get(&key)
-        .and_then(|offer| offer.cross_jurisdiction.clone());
+        .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_SAME_SNAPSHOT_MISSING"))?;
+    let route = offer.cross_jurisdiction.clone();
+    let tx = AccountTx::SwapResolve {
+        offer_id: offer_id.to_string(),
+        give_token_id: offer.give_token_id,
+        want_token_id: offer.want_token_id,
+        expected_resting_give_amount: offer.give_amount.clone(),
+        give_amount: BigInt::from(0),
+        want_amount: BigInt::from(0),
+        fee_amount: BigInt::from(0),
+        cancel_remainder: true,
+        comment: Some(comment),
+    };
     if !state.resolving_offers.insert(key) {
         return Ok(());
     }
@@ -509,28 +521,7 @@ fn queue_cancel(
         );
         return Ok(());
     }
-    effects.account_txs.push((
-        account_id.to_string(),
-        AccountTx::SwapResolve {
-            offer_id: offer_id.to_string(),
-            fill_ratio: 0,
-            fill_numerator: None,
-            fill_denominator: None,
-            cancel_remainder: true,
-            comment: Some(comment),
-            fee_token_id: None,
-            fee_amount: None,
-            execution_give_amount: None,
-            execution_want_amount: None,
-            resting_give_token_id: None,
-            resting_want_token_id: None,
-            resting_price_ticks: None,
-            resting_give_amount: None,
-            resting_want_amount: None,
-            resting_quantized_give: None,
-            resting_quantized_want: None,
-        },
-    ));
+    effects.account_txs.push((account_id.to_string(), tx));
     Ok(())
 }
 
@@ -2369,8 +2360,6 @@ mod tests {
             time_in_force: Some(0),
             maker_is_left: true,
             created_height,
-            quantized_give: give_amount,
-            quantized_want: want_amount,
             cross_jurisdiction: None,
         }
     }
@@ -2396,8 +2385,6 @@ mod tests {
             want_amount: ask.give_amount.clone(),
             min_net_receive: &ask.give_amount - &max_fee,
             max_fee,
-            quantized_give: ask.want_amount,
-            quantized_want: ask.give_amount,
             ..ask
         }
     }
@@ -2472,8 +2459,6 @@ mod tests {
         let scale = |mut offer: SameJOffer, divisor: u32| {
             offer.give_amount /= divisor;
             offer.want_amount /= divisor;
-            offer.quantized_give = offer.give_amount.clone();
-            offer.quantized_want = offer.want_amount.clone();
             offer.max_fee = &offer.want_amount / 100_u32;
             offer.min_net_receive = &offer.want_amount - &offer.max_fee;
             offer
@@ -2555,7 +2540,6 @@ mod tests {
             resumed.account_txs.as_slice(),
             [(account, AccountTx::SwapResolve {
                 offer_id,
-                fill_ratio: 0,
                 cancel_remainder: true,
                 comment: Some(comment),
                 ..
@@ -2772,7 +2756,6 @@ mod tests {
             effects.account_txs.as_slice(),
             [(account_id, AccountTx::SwapResolve {
                 offer_id,
-                fill_ratio: 0,
                 cancel_remainder: true,
                 comment: Some(comment),
                 ..
@@ -2997,8 +2980,6 @@ mod tests {
             time_in_force: Some(0),
             maker_is_left: true,
             created_height: 1,
-            quantized_give: give,
-            quantized_want: want,
             cross_jurisdiction: None,
         };
         let mut state = OrderbookState::empty(20_000);

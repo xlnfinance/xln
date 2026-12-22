@@ -214,16 +214,6 @@ const eventFromDirectPayment = (
   });
 };
 
-/** Executed want minus a fee charged in the want token; the gross alone overstates the fill. */
-const netFillWant = (data: RawRecord): string | undefined => {
-  const gross = bigintText(data['executionWantAmount']);
-  const fee = bigintText(data['feeAmount']);
-  if (gross === undefined || fee === undefined) return gross;
-  const wantTokenId = numberValue(data['restingWantTokenId']);
-  const feeTokenId = numberValue(data['feeTokenId']) ?? wantTokenId;
-  return feeTokenId === wantTokenId ? (BigInt(gross) - BigInt(fee)).toString() : gross;
-};
-
 const eventFromSwap = (
   journal: PersistedActivityJournal,
   index: number,
@@ -239,10 +229,12 @@ const eventFromSwap = (
     txType === 'placeSwapOffer'
       ? 'placed'
       : txType === 'swap_resolve'
-        ? Number(data['fillRatio'] ?? 0) > 0
+        ? BigInt(bigintText(data['giveAmount']) ?? 0) > 0n
           ? 'filled'
           : 'closed'
         : 'cancel requested';
+  const gross = bigintText(data['wantAmount']);
+  const fee = txType === 'swap_resolve' ? BigInt(bigintText(data['feeAmount']) ?? 0) : 0n;
   return makeEvent(journal, index, {
     kind: 'offchain',
     type: cross ? 'cross_swap' : 'swap',
@@ -255,25 +247,12 @@ const eventFromSwap = (
     status: action,
     entityId: viewedEntityId || inputEntityId,
     ...(counterpartyId ? { counterpartyId } : {}),
-    // A fill names the resting offer's tokens and what the maker actually received:
-    // settlement takes the hub fee out of the want token.
-    ...(txType === 'swap_resolve'
-      ? {
-          tokenId: numberValue(data['restingGiveTokenId']),
-          amount: bigintText(data['executionGiveAmount']),
-          quoteTokenId: numberValue(data['restingWantTokenId']),
-          quoteAmount: netFillWant(data),
-          ...(bigintText(data['feeAmount']) ? {
-            feeTokenId: numberValue(data['feeTokenId'] ?? data['restingWantTokenId']),
-            feeAmount: bigintText(data['feeAmount']),
-          } : {}),
-        }
-      : {
-          tokenId: numberValue(data['giveTokenId']),
-          amount: bigintText(data['giveAmount']),
-          quoteTokenId: numberValue(data['wantTokenId']),
-          quoteAmount: bigintText(data['wantAmount']),
-        }),
+    tokenId: numberValue(data['giveTokenId']),
+    amount: bigintText(data['giveAmount']),
+    quoteTokenId: numberValue(data['wantTokenId']),
+    // What the maker actually received: settlement takes the hub fee out of the want token.
+    quoteAmount: fee > 0n && gross !== undefined ? (BigInt(gross) - fee).toString() : gross,
+    ...(fee > 0n ? { feeTokenId: numberValue(data['wantTokenId']), feeAmount: fee.toString() } : {}),
     ...(orderId ? { orderId } : {}),
     rawType: txType,
   });

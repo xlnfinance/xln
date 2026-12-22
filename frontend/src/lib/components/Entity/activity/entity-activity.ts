@@ -232,16 +232,9 @@ function summarizeAccountTx(
     case 'swap_resolve': {
       const offerId = String(data['offerId'] || 'unknown');
       const cancelRemainder = Boolean(data['cancelRemainder']);
-      const executionGive = data['executionGiveAmount'];
-      const executionWant = data['executionWantAmount'];
-      const giveToken = data['restingGiveTokenId'] ?? data['giveTokenId'];
-      const wantToken = data['restingWantTokenId'] ?? data['wantTokenId'];
-      const filled = executionGive !== undefined && executionWant !== undefined
-        ? `${activityTokenAmount(giveToken, executionGive, options)} ↔ ${activityTokenAmount(wantToken, executionWant, options)}`
-        : offerId;
-      if (cancelRemainder && executionGive !== undefined && executionWant !== undefined) return `Resolved order · ${filled} and closed remainder`;
-      if (cancelRemainder) return `Closed order · ${offerId}`;
-      return `Resolved order · ${filled}`;
+      if (requireBigInt(data['giveAmount'], 'ACTIVITY_AMOUNT_INVALID') === 0n) return `Closed order · ${offerId}`;
+      const filled = `${activityTokenAmount(data['giveTokenId'], data['giveAmount'], options)} ↔ ${activityTokenAmount(data['wantTokenId'], data['wantAmount'], options)}`;
+      return `Resolved order · ${filled}${cancelRemainder ? ' and closed remainder' : ''}`;
     }
     case 'request_collateral': {
       const amount = activityTokenAmount(data['tokenId'], data['amount'], options);

@@ -283,18 +283,6 @@ fn optional_bigint(
         .transpose()
 }
 
-fn optional_token(
-    value: &Map<String, Value>,
-    name: &str,
-    operation_index: u64,
-    path: &str,
-) -> Result<Option<u32>, AccountInputJsonError> {
-    value
-        .get(name)
-        .map(|value| token_number(value, operation_index, &format!("{path}.{name}")))
-        .transpose()
-}
-
 fn optional_text(
     value: &Map<String, Value>,
     name: &str,
@@ -656,76 +644,43 @@ fn decode_swap_resolve(
 ) -> Result<AccountTx, AccountInputJsonError> {
     exact_fields(
         value,
-        &["offerId", "fillRatio", "cancelRemainder"],
         &[
-            "fillNumerator",
-            "fillDenominator",
-            "comment",
-            "feeTokenId",
+            "offerId",
+            "giveTokenId",
+            "wantTokenId",
+            "expectedRestingGiveAmount",
+            "giveAmount",
+            "wantAmount",
             "feeAmount",
-            "executionGiveAmount",
-            "executionWantAmount",
-            "restingGiveTokenId",
-            "restingWantTokenId",
-            "restingPriceTicks",
-            "restingGiveAmount",
-            "restingWantAmount",
-            "restingQuantizedGive",
-            "restingQuantizedWant",
+            "cancelRemainder",
         ],
+        &["comment"],
         operation_index,
         path,
     )?;
+    let required = |name: &'static str| {
+        field(value, name, operation_index, path).map(|field| (field, format!("{path}.{name}")))
+    };
+    let token = |name: &'static str| {
+        let (field, path) = required(name)?;
+        token_number(field, operation_index, &path)
+    };
+    let amount = |name: &'static str| {
+        let (field, path) = required(name)?;
+        tagged_bigint(field, operation_index, &path)
+    };
+    let (offer_id, offer_id_path) = required("offerId")?;
+    let (cancel_remainder, cancel_remainder_path) = required("cancelRemainder")?;
     Ok(AccountTx::SwapResolve {
-        offer_id: text(
-            field(value, "offerId", operation_index, path)?,
-            operation_index,
-            &format!("{path}.offerId"),
-        )?,
-        fill_ratio: u32_value(
-            field(value, "fillRatio", operation_index, path)?,
-            operation_index,
-            &format!("{path}.fillRatio"),
-        )?,
-        fill_numerator: optional_bigint(value, "fillNumerator", operation_index, path)?,
-        fill_denominator: optional_bigint(value, "fillDenominator", operation_index, path)?,
-        cancel_remainder: boolean(
-            field(value, "cancelRemainder", operation_index, path)?,
-            operation_index,
-            &format!("{path}.cancelRemainder"),
-        )?,
+        offer_id: text(offer_id, operation_index, &offer_id_path)?,
+        give_token_id: token("giveTokenId")?,
+        want_token_id: token("wantTokenId")?,
+        expected_resting_give_amount: amount("expectedRestingGiveAmount")?,
+        give_amount: amount("giveAmount")?,
+        want_amount: amount("wantAmount")?,
+        fee_amount: amount("feeAmount")?,
+        cancel_remainder: boolean(cancel_remainder, operation_index, &cancel_remainder_path)?,
         comment: optional_text(value, "comment", operation_index, path)?,
-        fee_token_id: optional_token(value, "feeTokenId", operation_index, path)?,
-        fee_amount: optional_bigint(value, "feeAmount", operation_index, path)?,
-        execution_give_amount: optional_bigint(
-            value,
-            "executionGiveAmount",
-            operation_index,
-            path,
-        )?,
-        execution_want_amount: optional_bigint(
-            value,
-            "executionWantAmount",
-            operation_index,
-            path,
-        )?,
-        resting_give_token_id: optional_token(value, "restingGiveTokenId", operation_index, path)?,
-        resting_want_token_id: optional_token(value, "restingWantTokenId", operation_index, path)?,
-        resting_price_ticks: optional_bigint(value, "restingPriceTicks", operation_index, path)?,
-        resting_give_amount: optional_bigint(value, "restingGiveAmount", operation_index, path)?,
-        resting_want_amount: optional_bigint(value, "restingWantAmount", operation_index, path)?,
-        resting_quantized_give: optional_bigint(
-            value,
-            "restingQuantizedGive",
-            operation_index,
-            path,
-        )?,
-        resting_quantized_want: optional_bigint(
-            value,
-            "restingQuantizedWant",
-            operation_index,
-            path,
-        )?,
     })
 }
 
@@ -2453,35 +2408,27 @@ mod tests {
             "type": "swap_resolve",
             "data": {
                 "offerId": "offer-1",
-                "fillRatio": 3333,
-                "fillNumerator": big("1"),
-                "fillDenominator": big("3"),
-                "cancelRemainder": false,
-                "comment": "partial",
-                "feeTokenId": 1,
+                "giveTokenId": 1,
+                "wantTokenId": 2,
+                "expectedRestingGiveAmount": big("400"),
+                "giveAmount": big("100"),
+                "wantAmount": big("200"),
                 "feeAmount": big("2"),
-                "executionGiveAmount": big("100"),
-                "executionWantAmount": big("200"),
-                "restingGiveTokenId": 1,
-                "restingWantTokenId": 2,
-                "restingPriceTicks": big("300"),
-                "restingGiveAmount": big("400"),
-                "restingWantAmount": big("500"),
-                "restingQuantizedGive": big("600"),
-                "restingQuantizedWant": big("700")
+                "cancelRemainder": false,
+                "comment": "partial"
             }
         });
         let decoded = decode_account_tx_json(&tx, 0);
         match decoded {
             Ok(AccountTx::SwapResolve {
                 cancel_remainder,
-                fill_numerator,
-                resting_want_token_id,
+                expected_resting_give_amount,
+                want_token_id,
                 ..
             }) => {
                 assert!(!cancel_remainder);
-                assert_eq!(fill_numerator, Some(BigInt::from(1)));
-                assert_eq!(resting_want_token_id, Some(2));
+                assert_eq!(expected_resting_give_amount, BigInt::from(400));
+                assert_eq!(want_token_id, 2);
             }
             Ok(other) => panic!("wrong tx: {other:?}"),
             Err(error) => panic!("decode failed: {error}"),

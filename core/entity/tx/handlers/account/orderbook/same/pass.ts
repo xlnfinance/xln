@@ -24,7 +24,7 @@ import type {
   NormalizedOrderbookOffer,
   SameJurisdictionWorkingOrderbookOffer,
 } from '../../../../../../books/swap/swap-execution';
-import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../../../books/swap/swap-execution';
+import { buildSwapCancellation, normalizeSwapOfferForOrderbook, swapKey } from '../../../../../../books/swap/swap-execution';
 import {
   hasQueuedSwapResolveForEntityState,
   queueUniqueSwapResolveForEntityState,
@@ -128,13 +128,12 @@ export const queueSameSwapResolve = (
 /** Cancel a committed offer without a fill. `reason` names its telemetry category when the signed comment does not. */
 export const cancelSameOffer = (
   pass: SameOrderbookPass,
-  accountId: string,
-  offerId: string,
+  offer: NormalizedOrderbookOffer,
   comment: string,
   reason = comment,
 ): boolean => {
   recordZeroFillCancel(pass, reason);
-  return queueSameSwapResolve(pass, accountId, { offerId, fillRatio: 0, cancelRemainder: true, comment });
+  return queueSameSwapResolve(pass, offer.accountId, buildSwapCancellation(offer, comment));
 };
 
 export const buildLiveSameOfferMeta = (
@@ -168,12 +167,17 @@ export const buildLiveSameOfferMeta = (
   );
 };
 
+export const requireSameOfferMeta = (pass: SameOrderbookPass, namespacedOrderId: string): NormalizedOrderbookOffer => {
+  const meta = pass.orderbookOfferMeta.get(namespacedOrderId) ?? buildLiveSameOfferMeta(pass, namespacedOrderId);
+  if (meta) return meta;
+  throw haltRuntimeFailure('ORDERBOOK_SAME_SNAPSHOT_MISSING', `ORDERBOOK_SAME_SNAPSHOT_MISSING: order=${namespacedOrderId}`);
+};
+
 /**
  * Most our outbound tx can take from this Account's outCapacity. We pay unless it names the payer.
  * 'all' means its data bounds neither the token nor the amount.
  */
 export const outboundDebit = (
-  account: AccountReplica,
   tx: AccountTx,
 ): { tokenId: number; amount: bigint; payerIsLeft?: boolean } | 'all' | undefined => {
   switch (tx.type) {
@@ -195,13 +199,8 @@ export const outboundDebit = (
     case 'swap_offer':
       // The cross-j source lock already holds its offer's funds.
       return { tokenId: tx.data.giveTokenId, amount: tx.data.crossJurisdiction ? 0n : tx.data.giveAmount };
-    case 'swap_resolve': {
-      const queuedOffer = account.state.swapOffers.get(tx.data.offerId);
-      const amount = tx.data.fillRatio === 0 ? 0n : tx.data.executionWantAmount;
-      return queuedOffer === undefined || amount === undefined
-        ? 'all'
-        : { tokenId: queuedOffer.wantTokenId, amount };
-    }
+    case 'swap_resolve':
+      return { tokenId: tx.data.wantTokenId, amount: tx.data.wantAmount };
     case 'settle_transition':
       return 'all';
     default:
@@ -212,7 +211,7 @@ export const outboundDebit = (
 /** True when an un-ACKed outbound frame on this Account may reduce outCapacity for tokenId. */
 export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
   Boolean(account.pendingFrame?.accountTxs.some(tx => {
-    const debit = outboundDebit(account, tx);
+    const debit = outboundDebit(tx);
     return debit === 'all' || debit?.tokenId === tokenId;
   }));
 
@@ -226,7 +225,7 @@ export const queuedTokenDebit = (
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
   let total = 0n;
   for (const tx of txs) {
-    const debit = outboundDebit(account, tx);
+    const debit = outboundDebit(tx);
     if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
       total += debit.amount;
     }
@@ -255,13 +254,7 @@ export const classifySameBookMaker = (
     );
   }
   if (account.status !== undefined && account.status !== 'active') return 'cancel';
-  const meta = pass.orderbookOfferMeta.get(order.orderId) ?? buildLiveSameOfferMeta(pass, order.orderId);
-  if (!meta) {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_SAME_SNAPSHOT_MISSING',
-      `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${pairId} order=${order.orderId}`,
-    );
-  }
+  const meta = requireSameOfferMeta(pass, order.orderId);
   if (
     hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)
     || awaitsTokenDebit(pass, accountId, account, meta.wantTokenId)
@@ -272,7 +265,7 @@ export const classifySameBookMaker = (
   pass.orderbookOfferMeta.set(order.orderId, meta);
   const side = deriveSide(meta.giveTokenId, meta.wantTokenId);
   const baseTokenDecimals = side === 1 ? meta.giveTokenDecimals : meta.wantTokenDecimals;
-  const baseAmount = side === 1 ? (meta.quantizedGive ?? meta.giveAmount) : meta.wantAmount;
+  const baseAmount = side === 1 ? meta.giveAmount : meta.wantAmount;
   const canonicalOwner = meta.makerIsLeft ? meta.fromEntity : meta.toEntity;
   const canonicalQtyLots = baseAmount / getSwapLotScaleForDecimals(baseTokenDecimals);
   if (
@@ -329,7 +322,6 @@ export const sweepSamePairOutOfBandOffers = (
     if (disposition === 'suspended') continue;
     const liveOffer = disposition === 'eligible' ? buildLiveSameOfferMeta(pass, order.orderId) : null;
     removed += 1;
-    recordZeroFillCancel(pass, 'outside-anchor-band');
     orderbookSameLog.debug('sweep.out_of_band', {
       offer: shortOrder(liveOffer?.offerId ?? order.orderId, 8),
       pair: pairId,
@@ -345,13 +337,8 @@ export const sweepSamePairOutOfBandOffers = (
         orderId: order.orderId,
       }).state,
     );
-    if (liveOffer)
-      queueSameSwapResolve(pass, liveOffer.accountId, {
-        offerId: liveOffer.offerId,
-        fillRatio: 0,
-        cancelRemainder: true,
-        comment: `outside-anchor-band:${order.priceTicks.toString()}`,
-      });
+    if (liveOffer) cancelSameOffer(pass, liveOffer, `outside-anchor-band:${order.priceTicks.toString()}`);
+    else recordZeroFillCancel(pass, 'outside-anchor-band');
   }
   if (removed === 0) return { book: currentBook, removed: 0 };
   pass.pairSweepCount += 1;

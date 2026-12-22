@@ -10,6 +10,7 @@ import type { AccountTx } from '../../../types/account';
 import { entity, makeAccount } from '../../helpers/cross-j';
 import { createEmptyEnv } from '../../../runtime';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
+import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const LEFT = entity('11');
 const RIGHT = entity('22');
@@ -88,10 +89,7 @@ describe('Account tx proposal disposition', () => {
     await expect(validateProposalTransactions({
       consensusContext: consensusContext(),
       account,
-      proposalWindow: [{
-        type: 'swap_resolve',
-        data: { offerId: 'missing-matcher-offer', fillRatio: 1, cancelRemainder: true },
-      }],
+      proposalWindow: [queuedSwapCancellation('missing-matcher-offer')],
       frameTimestamp: 1_000,
       frameJHeight: 0,
     })).rejects.toThrow('SWAP_RESOLVE_PROPOSAL_FAILED');

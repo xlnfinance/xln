@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use num_bigint::BigInt;
-use xln_rscore_engine::{AccountOutput, AccountTx, HtlcResolveOutcome, SwapOfferSnapshot, TokenId};
+use xln_rscore_engine::{AccountOutput, AccountTx, HtlcResolveOutcome, TokenId};
 use xln_rscore_protocol::CanonicalValue;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
@@ -212,29 +212,6 @@ fn validate_direct_outputs(outputs: &[AccountOutput]) -> Result<(), EntityKernel
     Ok(())
 }
 
-fn same_j_offer(offer: SwapOfferSnapshot) -> SameJOffer {
-    SameJOffer {
-        offer_id: offer.offer_id,
-        left_entity: offer.left_entity,
-        right_entity: offer.right_entity,
-        give_token_id: offer.give_token_id,
-        give_token_decimals: offer.give_token_decimals,
-        give_amount: offer.give_amount,
-        want_token_id: offer.want_token_id,
-        want_token_decimals: offer.want_token_decimals,
-        want_amount: offer.want_amount,
-        max_fee: offer.max_fee,
-        min_net_receive: offer.min_net_receive,
-        price_ticks: offer.price_ticks,
-        time_in_force: offer.time_in_force,
-        maker_is_left: offer.maker_is_left,
-        created_height: offer.created_height,
-        quantized_give: offer.quantized_give,
-        quantized_want: offer.quantized_want,
-        cross_jurisdiction: offer.cross_jurisdiction,
-    }
-}
-
 fn swap_offer_delta(
     state: &mut EntityStateSlice,
     account_id: &str,
@@ -293,7 +270,7 @@ fn swap_offer_delta(
     }
     Ok(Some(SameJOutputDelta::Upsert {
         account_id: account_id.to_string(),
-        offer: Box::new(same_j_offer(*offer)),
+        offer: Box::new(SameJOffer::from(*offer)),
     }))
 }
 
@@ -320,7 +297,7 @@ fn swap_resolve_delta(
         {
             Ok(SameJOutputDelta::Upsert {
                 account_id: account_id.to_string(),
-                offer: Box::new(same_j_offer(*offer)),
+                offer: Box::new(SameJOffer::from(*offer)),
             })
         }
         AccountOutput::SwapOfferRemove {

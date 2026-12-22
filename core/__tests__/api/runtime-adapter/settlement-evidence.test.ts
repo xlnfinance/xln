@@ -21,6 +21,7 @@ import {
   makeState,
   openWritableEntityAccounts,
 } from '../../helpers/cross-j';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const leftId = entity('11');
 const rightId = entity('22');
@@ -51,7 +52,7 @@ const makeSettlementEnv = (pending = false, orders = 1) => {
     offerId, giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 10n,
     wantTokenId: 2, wantTokenDecimals: 18, wantAmount: 20n,
     maxFee: 0n, minNetReceive: 20n, priceTicks: 1n,
-    makerIsLeft: true, createdHeight: 1, quantizedGive: 10n, quantizedWant: 20n,
+    makerIsLeft: true, createdHeight: 1,
   };
   account.currentHeight = 2;
   account.currentFrame = {
@@ -59,14 +60,7 @@ const makeSettlementEnv = (pending = false, orders = 1) => {
     height: 2,
     accountTxs: [{
       type: 'swap_offer', data: offer,
-    }, {
-      type: 'swap_resolve',
-      data: {
-        offerId,
-        fillRatio: 65_535,
-        cancelRemainder: true,
-      },
-    }],
+    }, swapResolveTx(offer, { giveAmount: 10n, wantAmount: 20n, cancelRemainder: true })],
     accountStateRoot: `0x${'12'.repeat(32)}`,
     stateHash: `0x${'34'.repeat(32)}`,
   };

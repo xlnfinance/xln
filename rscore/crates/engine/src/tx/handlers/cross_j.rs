@@ -1683,22 +1683,14 @@ mod tests {
         });
         let resolve = AccountTx::SwapResolve {
             offer_id: "order-1".into(),
-            fill_ratio: 0,
-            fill_numerator: None,
-            fill_denominator: None,
+            give_token_id: 1,
+            want_token_id: 2,
+            expected_resting_give_amount: BigInt::from(1),
+            give_amount: BigInt::from(0),
+            want_amount: BigInt::from(0),
+            fee_amount: BigInt::from(0),
             cancel_remainder: true,
             comment: None,
-            fee_token_id: None,
-            fee_amount: None,
-            execution_give_amount: None,
-            execution_want_amount: None,
-            resting_give_token_id: None,
-            resting_want_token_id: None,
-            resting_price_ticks: None,
-            resting_give_amount: None,
-            resting_want_amount: None,
-            resting_quantized_give: None,
-            resting_quantized_want: None,
         };
         let refused = SequentialAccountEngine::apply_with_context(
             &account,

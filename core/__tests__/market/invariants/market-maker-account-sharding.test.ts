@@ -52,8 +52,6 @@ const commitShardLadders = (
           minNetReceive: 0n,
           createdHeight: 1,
           createdTimestamp: 1,
-          quantizedGive: spec.giveAmount,
-          quantizedWant: spec.wantAmount,
         }]),
     );
     const account = makeAccount(maker.entityId, hub);

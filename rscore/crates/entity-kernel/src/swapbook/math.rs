@@ -5,7 +5,6 @@ use crate::EntityKernelError;
 use super::{PairDimensions, Side};
 
 pub const PRICE_SCALE: u64 = 10_000;
-pub(crate) const MAX_FILL_RATIO: u32 = 65_535;
 
 pub(crate) fn canonical_pair(give: u32, want: u32) -> (u32, u32, String) {
     let pair_id = format!("{}/{}", give.min(want), give.max(want));
@@ -105,31 +104,4 @@ pub(crate) fn quote_amount(
     }
     base_amount * price_ticks * ten_pow(dimensions.quote_token_decimals)
         / (BigInt::from(PRICE_SCALE) * ten_pow(dimensions.base_token_decimals))
-}
-
-pub(crate) fn reduced_ratio(numerator: BigInt, denominator: BigInt) -> (BigInt, BigInt) {
-    if numerator <= BigInt::from(0) {
-        return (BigInt::from(0), BigInt::from(1));
-    }
-    if numerator >= denominator {
-        return (BigInt::from(1), BigInt::from(1));
-    }
-    let divisor = gcd(numerator.clone(), denominator.clone());
-    (numerator / &divisor, denominator / divisor)
-}
-
-pub(crate) fn ratio_u16(numerator: &BigInt, denominator: &BigInt) -> u32 {
-    if numerator <= &BigInt::from(0) {
-        return 0;
-    }
-    if numerator >= denominator {
-        return MAX_FILL_RATIO;
-    }
-    let scaled = numerator * BigInt::from(MAX_FILL_RATIO);
-    let rounded = (&scaled + denominator - BigInt::from(1)) / denominator;
-    rounded.to_u32_digits().1.first().copied().unwrap_or(0)
-}
-
-pub(crate) fn ceil_div(numerator: BigInt, denominator: &BigInt) -> BigInt {
-    (numerator + denominator - BigInt::from(1)) / denominator
 }

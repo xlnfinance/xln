@@ -3,6 +3,7 @@ import { BATCH_ABI, type ProofBodyStruct } from '../protocol/dispute/proof-body'
 import {
   CLAUSE_EVALUATOR_ARGS_ABI_TYPE,
   encodeClauseEvaluatorArgs,
+  swapFillClaim,
   wrapTransformerArgs,
   type SwapFillArg,
 } from '../protocol/dispute/arguments';
@@ -89,62 +90,25 @@ export type PreFreezeSwapCandidate = Readonly<{
   fill: SwapFillArg;
 }>;
 
-const MAX_FILL_RATIO = 65_535;
 const ZERO_FILL: SwapFillArg = { give: 0n, want: 0n };
 
-const hasPositiveQuantized = (offer: SwapOffer): boolean => {
-  const give: bigint | undefined = offer.quantizedGive;
-  const want: bigint | undefined = offer.quantizedWant;
-  return give !== undefined && want !== undefined && give > 0n && want > 0n;
-};
-
-/**
- * Capture pre-freeze `swap_resolve` fills from uncommitted txs before dispute freeze deletes `pendingFrame`.
- * When `excludePendingFrame` is true (counterparty started with our unACKed `pendingFrame`), fills already
- * settled in `pendingFrame` are reflected in its offdeltas and MUST NOT be matched onto remaining open offers.
- */
+/** Capture `swap_resolve` fills of uncommitted txs before the dispute freeze deletes them. */
 export const capturePreFreezeSwapFills = (
   account: AccountReplica,
   callerIsLeft: boolean,
-  excludePendingFrame = false,
 ): PreFreezeSwapCandidate[] => {
-  const closedInPending = new Set<string>();
-  if (excludePendingFrame) {
-    for (const tx of account.pendingFrame?.accountTxs ?? []) {
-      if (tx.type === 'swap_resolve') {
-        closedInPending.add(tx.data.offerId);
-      }
-    }
-  }
-  const sourceTxs = excludePendingFrame
-    ? (account.mempool ?? [])
-    : [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])];
   const fills = new Map<string, SwapFillArg>();
-  const offers = account.state.swapOffers ?? new Map<string, SwapOffer>();
-  for (const tx of sourceTxs) {
+  const offers = account.state.swapOffers;
+  for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
     if (tx.type !== 'swap_resolve') continue;
     const offerId = tx.data.offerId;
-    if (fills.has(offerId) || closedInPending.has(offerId)) continue;
     const offer = offers.get(offerId);
-    if (!offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
-    if (!hasPositiveQuantized(offer)) continue;
-    const maxGive = offer.quantizedGive;
-    const maxWant = offer.quantizedWant;
-    const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
-    if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
-      if (executionGiveAmount <= 0n || executionWantAmount <= 0n || executionGiveAmount > maxGive) continue;
-      fills.set(offerId, { give: executionGiveAmount, want: executionWantAmount > maxWant ? maxWant : executionWantAmount });
-      continue;
-    }
-    if (!Number.isSafeInteger(fillRatio) || fillRatio <= 0 || fillRatio > MAX_FILL_RATIO) continue;
-    const ratio = BigInt(fillRatio);
-    const full = BigInt(MAX_FILL_RATIO);
-    const give = (maxGive * ratio) / full;
-    const want = (maxWant * ratio + full - 1n) / full;
-    if (give > 0n && want > 0n) fills.set(offerId, { give, want });
+    if (fills.has(offerId) || !offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
+    const claim = swapFillClaim(offer, tx.data);
+    if (claim) fills.set(offerId, claim);
   }
   return Array.from(offers.values())
-    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft && !closedInPending.has(offer.offerId))
+    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft)
     .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
 };
@@ -180,11 +144,11 @@ export const captureDisputeStartedPreFreezeSwapFills = async (
   ownPendingSelected: boolean,
 ): Promise<PreFreezeSwapCandidate[]> => {
   if (!ownPendingSelected) {
-    return capturePreFreezeSwapFills(account, callerIsLeft, false);
+    return capturePreFreezeSwapFills(account, callerIsLeft);
   }
   const candidate = await accountAfterOwnProposal(account);
   if (!candidate) return [];
-  return capturePreFreezeSwapFills(candidate, callerIsLeft, false);
+  return capturePreFreezeSwapFills(candidate, callerIsLeft);
 };
 
 /** Match pre-freeze `swap_resolve` fills against `body`'s open counterparty-owned `Swap` clauses. */
@@ -221,9 +185,8 @@ export const buildStartedExitSwapArguments = (
         && giveToken !== undefined && wantToken !== undefined
         && item.offer.giveTokenId === Number(giveToken)
         && item.offer.wantTokenId === Number(wantToken)
-        && hasPositiveQuantized(item.offer)
-        && item.offer.quantizedGive === giveAmount
-        && item.offer.quantizedWant === wantAmount
+        && item.offer.giveAmount === giveAmount
+        && item.offer.wantAmount === wantAmount
       ));
       if (matchIndex >= 0) {
         used[matchIndex] = true;

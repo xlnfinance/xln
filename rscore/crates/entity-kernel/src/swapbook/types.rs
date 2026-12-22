@@ -26,8 +26,6 @@ pub struct SameJOffer {
     pub time_in_force: Option<u8>,
     pub maker_is_left: bool,
     pub created_height: u64,
-    pub quantized_give: BigInt,
-    pub quantized_want: BigInt,
     pub cross_jurisdiction: Option<CanonicalValue>,
 }
 
@@ -49,8 +47,6 @@ impl From<SwapOfferSnapshot> for SameJOffer {
             time_in_force: offer.time_in_force,
             maker_is_left: offer.maker_is_left,
             created_height: offer.created_height,
-            quantized_give: offer.quantized_give,
-            quantized_want: offer.quantized_want,
             cross_jurisdiction: offer.cross_jurisdiction,
         }
     }

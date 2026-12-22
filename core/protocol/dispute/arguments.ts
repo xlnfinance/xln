@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import type { AccountReplica } from '../../types/account';
+import type { AccountReplica, AccountTx, SwapOffer } from '../../types/account';
 import { asOfferId, type OfferId } from '../../books/swap/swap-keys';
 import { sortTransformerEntries } from '../transform/transformer-ordering';
 import { buildCanonicalProofBatches } from './proof-builder';
@@ -23,16 +23,9 @@ export type DisputeArgumentPlan = Readonly<{
   rightPullIds: readonly string[];
 }>;
 
-const MAX_FILL_RATIO = 0xffff;
 const ZERO_SWAP_FILL: SwapFillArg = { give: 0n, want: 0n };
 
 export const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)';
-
-const clampFillRatio = (value: number): number => {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  if (value >= MAX_FILL_RATIO) return MAX_FILL_RATIO;
-  return Math.floor(value);
-};
 
 // Dispute arguments carry only same-jurisdiction evidence (exact swap fills,
 // payment secrets). Cross-j pulls are absent by design: their settlement reads
@@ -63,14 +56,20 @@ export const wrapTransformerArgs = (args: string[]): string => {
   return abiCoder.encode(['bytes[]'], [args]);
 };
 
-const fillForRatio = (totalGive: bigint, totalWant: bigint, ratioValue: number): SwapFillArg => {
-  const ratio = BigInt(clampFillRatio(ratioValue));
-  if (ratio === 0n) return ZERO_SWAP_FILL;
-  const max = BigInt(MAX_FILL_RATIO);
-  const give = ratio >= max ? totalGive : (totalGive * ratio) / max;
-  if (give === 0n) return ZERO_SWAP_FILL;
-  const want = ratio >= max ? totalWant : (totalWant * ratio + max - 1n) / max;
-  return { give, want };
+/**
+ * What a queued fill may claim on chain. Intentional unilateral-dispute bounds: the gross want
+ * amount (the Hub forfeits its unacknowledged taker fee rather than widening the 5-word Swap ABI),
+ * capped at the signed want so a price-improved fill still executes.
+ */
+export const swapFillClaim = (
+  offer: Pick<SwapOffer, 'giveAmount' | 'wantAmount'>,
+  resolve: Extract<AccountTx, { type: 'swap_resolve' }>['data'],
+): SwapFillArg | undefined => {
+  if (resolve.giveAmount <= 0n || resolve.wantAmount <= 0n || resolve.giveAmount > offer.giveAmount) return undefined;
+  return {
+    give: resolve.giveAmount,
+    want: resolve.wantAmount > offer.wantAmount ? offer.wantAmount : resolve.wantAmount,
+  };
 };
 
 const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPlan): Map<OfferId, SwapFillArg> => {
@@ -87,22 +86,8 @@ const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPla
     if (!planned.has(offerId) || fills.has(offerId)) continue;
     const offer = account.state.swapOffers.get(offerId) ?? account.state.swapOffers.get(tx.data.offerId);
     if (!offer) continue;
-    const maxGive = offer.quantizedGive ?? offer.giveAmount;
-    const maxWant = offer.quantizedWant ?? offer.wantAmount;
-    const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
-    if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
-      if (executionGiveAmount <= 0n || executionWantAmount <= 0n || executionGiveAmount > maxGive) continue;
-      // Intentional unilateral-dispute bounds: submit gross executionWantAmount
-      // (Hub forfeits unacknowledged taker fees rather than expanding the 5-word
-      // Swap ABI) and clamp want to signed maxWant (swap.subAmount) so price-improved
-      // fills execute up to the maker's signed allowance instead of degrading to 0%.
-      const clampedWant = executionWantAmount > maxWant ? maxWant : executionWantAmount;
-      fills.set(offerId, { give: executionGiveAmount, want: clampedWant });
-      continue;
-    }
-    if (!Number.isSafeInteger(fillRatio) || fillRatio <= 0 || fillRatio > MAX_FILL_RATIO) continue;
-    const derived = fillForRatio(maxGive, maxWant, fillRatio);
-    if (derived.give > 0n && derived.want > 0n) fills.set(offerId, derived);
+    const claim = swapFillClaim(offer, tx.data);
+    if (claim) fills.set(offerId, claim);
   }
   return fills;
 };

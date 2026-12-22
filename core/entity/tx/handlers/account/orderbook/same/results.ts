@@ -14,7 +14,7 @@ import {
 import {
   hasQueuedSwapResolveForEntityState,
 } from '../queue';
-import { cancelSameOffer, queueSameSwapResolve, type SameOrderbookPass } from './pass';
+import { cancelSameOffer, queueSameSwapResolve, requireSameOfferMeta, type SameOrderbookPass } from './pass';
 import type { PreparedSameOffer } from './offer-types';
 import { normalizeEntityRef } from '../../../../account-key';
 
@@ -84,9 +84,7 @@ const queueSameTradeFills = (
       namespacedOrderId,
       fill,
       currentNamespacedOrderId: offer.namespacedOrderId,
-      currentOffer: offer.offer,
-      batchOffer: pass.orderbookOfferMeta.get(namespacedOrderId) ?? null,
-      accountOffer: account.state.swapOffers?.get(offerId) ?? null,
+      offer: requireSameOfferMeta(pass, namespacedOrderId),
       book,
       bookKey: offer.bookKey,
       ...(resolveComment ? { resolveComment } : {}),
@@ -109,7 +107,6 @@ const queueSameTradeFills = (
         offer: shortOrder(plan.offerId, 8),
         fillPct: plan.fillPct,
         cancel: plan.cancelRemainder,
-        source: plan.offerSource,
       });
     }
   }
@@ -140,7 +137,7 @@ const rejectUnfilledOffer = (
     bestAsk: String(offer.bestAsk),
     reason: reasons || 'unknown',
   });
-  if (cancelSameOffer(pass, offer.accountId, offer.offer.offerId, resolveComment ?? reason, reasons || 'unknown')) {
+  if (cancelSameOffer(pass, offer.offer, resolveComment ?? reason, reasons || 'unknown')) {
     orderbookSameLog.debug('resolve.queued_cancel_reject', {
       offer: shortOrder(offer.offer.offerId, 8),
       account: shortId(offer.accountId, 8),
@@ -152,8 +149,7 @@ const queueCapacityCancels = (pass: SameOrderbookPass, events: Parameters<typeof
   // Capacity cancellations are published only with the accepted command preview.
   for (const event of events) {
     if (event.type !== 'CANCELED' || event.reason !== 'counterparty-capacity') continue;
-    const { accountId, offerId } = parseNamespacedOrderId(event.orderId, 'ORDERBOOK_FILL_LOOKUP_FAILED');
-    cancelSameOffer(pass, accountId, offerId, event.reason);
+    cancelSameOffer(pass, requireSameOfferMeta(pass, event.orderId), event.reason);
   }
 };
 

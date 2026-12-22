@@ -29,8 +29,8 @@ export const tutorialTradeFilled = (trade: TutorialTrade, page: RuntimeAdapterFr
           log.data?.['entityId'] === trade.entityId &&
           log.data?.['counterpartyId'] === trade.counterpartyId &&
           log.data?.['offerId'] === trade.offerId &&
-          positive(log.data?.['executionGiveAmount']) &&
-          positive(log.data?.['executionWantAmount']),
+          positive(log.data?.['giveAmount']) &&
+          positive(log.data?.['wantAmount']),
       ),
   );
 

@@ -9,7 +9,7 @@ const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
   const debits = new Set<number | 'all'>();
   if (!account.pendingFrame) return debits;
   for (const tx of account.pendingFrame.accountTxs) {
-    const debit = outboundDebit(account, tx);
+    const debit = outboundDebit(tx);
     if (debit) debits.add(debit === 'all' ? debit : debit.tokenId);
   }
   return debits;

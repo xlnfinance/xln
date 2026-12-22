@@ -65,28 +65,23 @@ export const applySwapResolveRemainder = (
   resolve: AppliedSwapResolve,
   events: string[],
 ): SwapResolveRemainderResult => {
-  const remainingGive = resolve.canonicalQuantizedGive - resolve.filledGive;
-  // The wire ratio can round a partial execution to 65535. Only exact amounts
-  // authorize a full close; a GTC maker retains every tradable residual lot.
+  const remainingGive = resolve.offer.giveAmount - resolve.filledGive;
   const fullyFilled = remainingGive === 0n;
-  if (resolve.effectiveCancelRemainder || fullyFilled) {
+  if (resolve.cancelRemainder || fullyFilled) {
     const releaseFailure = releaseGiveHold(resolve, remainingGive, events);
     if (releaseFailure) return releaseFailure;
     return closeSwapOffer(account, resolve, events, fullyFilled ? 'fully filled' : 'cancelled');
   }
 
   const side = deriveSide(resolve.offer.giveTokenId, resolve.offer.wantTokenId);
-  const canonicalBaseAmount = side === 1
-    ? resolve.canonicalQuantizedGive
-    : resolve.canonicalQuantizedWant;
-  const filledBaseAmount = side === 1 ? resolve.filledGive : resolve.filledWant;
-  const remainingBaseAmount = canonicalBaseAmount - filledBaseAmount;
-  const priceTicks = resolve.canonicalPriceTicks;
+  const remainingBaseAmount = side === 1
+    ? remainingGive
+    : resolve.offer.wantAmount - resolve.filledWant;
   const requantized = requantizeRemainingSwapBaseAtPriceForDimensions(
     resolve.offer.giveTokenId,
     resolve.offer.wantTokenId,
     remainingBaseAmount,
-    priceTicks,
+    resolve.offer.priceTicks,
     {
       giveTokenDecimals: resolve.offer.giveTokenDecimals,
       wantTokenDecimals: resolve.offer.wantTokenDecimals,
@@ -136,9 +131,6 @@ export const applySwapResolveRemainder = (
     wantAmount: requantized.effectiveWant,
     maxFee: authorization.maxFee,
     minNetReceive: authorization.minNetReceive,
-    priceTicks,
-    quantizedGive: requantized.effectiveGive,
-    quantizedWant: requantized.effectiveWant,
   };
   commitDeltaDraft(account, resolve.giveDelta);
   commitDeltaDraft(account, resolve.wantDelta);

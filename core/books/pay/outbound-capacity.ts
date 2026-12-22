@@ -216,7 +216,7 @@ export const localAvailableOutboundCapacity = (
         if (seenCrossPullLocks.has(tx.data.pullId)) continue;
         seenCrossPullLocks.add(tx.data.pullId);
       }
-      const debit = outboundDebit(account, tx);
+      const debit = outboundDebit(tx);
       if (debit === 'all') return 0n;
       if (debit && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === iAmLeft) {
         localQueuedDebit += debit.amount;

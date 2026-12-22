@@ -152,32 +152,19 @@ const SWAP_POSITIONS: Record<string, { x: number; y: number; z: number }> = {
   Dave: { x: 30, y: -98, z: 0 },
 };
 
-// Fill ratio constants (uint16)
-const MAX_FILL_RATIO = 65535;
-
-const ceilDiv = (numerator: bigint, denominator: bigint): bigint => {
-  if (denominator === 0n) return 0n;
-  return (numerator + denominator - 1n) / denominator;
-};
-
-const computeFilledAmounts = (giveAmount: bigint, wantAmount: bigint, fillRatio: number) => {
-  const filledGive = (giveAmount * BigInt(fillRatio)) / BigInt(MAX_FILL_RATIO);
-  const filledWant = giveAmount > 0n ? ceilDiv(filledGive * wantAmount, giveAmount) : 0n;
-  return { filledGive, filledWant };
-};
-
-const pendingAccountSwapFillRatio = (
+/** Give amount of the fill the Hub has queued or proposed for this order; zero before a match. */
+const pendingAccountSwapFill = (
   env: RuntimeReplica,
   entityId: string,
   accountId: string,
   offerId: string,
-): number => {
+): bigint => {
   const [, replica] = findReplica(env, entityId);
   const account = replica.state.accounts.get(accountId);
   const tx = [...(account?.pendingFrame?.accountTxs ?? []), ...(account?.mempool ?? [])].find(
     candidate => candidate.type === 'swap_resolve' && candidate.data.offerId === offerId,
   );
-  return tx?.type === 'swap_resolve' ? tx.data.fillRatio : 0;
+  return tx?.type === 'swap_resolve' ? tx.data.giveAmount : 0n;
 };
 
 function assert(condition: boolean, message: string, env?: RuntimeReplica): void {
@@ -731,17 +718,17 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     // Hub's entity layer sees swapOffersCreated events, runs processOrderbookSwaps,
     // which adds matching orders to the book, detects trades, and queues swap_resolve txs
     console.log('🔄 Step 3: Waiting for RJEA matching and settlement...');
-    let aliceFillRatio = 0;
-    let bobFillRatio = 0;
+    let aliceFillGive = 0n;
+    let bobFillGive = 0n;
     await processUntil(
       env,
       () => {
-        aliceFillRatio = pendingAccountSwapFillRatio(env, hub.id, alice.id, 'alice-sell-001');
-        bobFillRatio = pendingAccountSwapFillRatio(env, hub.id, bob.id, 'bob-buy-001');
-        return aliceFillRatio > 0 && bobFillRatio > 0;
+        aliceFillGive = pendingAccountSwapFill(env, hub.id, alice.id, 'alice-sell-001');
+        bobFillGive = pendingAccountSwapFill(env, hub.id, bob.id, 'bob-buy-001');
+        return aliceFillGive > 0n && bobFillGive > 0n;
       },
       20,
-      'RJEA fill ratios recorded',
+      'RJEA fills recorded',
     );
     await converge(env);
     const bobWallMs = getPerfMs() - bobWallStartedAt;
@@ -831,7 +818,7 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     // Bob should have traded via RJEA (has non-zero deltas)
     const bobTraded = (bobEth?.offdelta ?? 0n) !== 0n || (bobUsdc?.offdelta ?? 0n) !== 0n;
     assert(bobTraded, 'Bob should have traded via RJEA flow');
-    assert(bobFillRatio > 0, `Bob has a recorded fill ratio (got ${bobFillRatio})`);
+    assert(bobFillGive > 0n, `Bob has a recorded fill (got ${bobFillGive})`);
 
     // A taker buying at 3,100 against a resting 3,000 ask receives the full base
     // quantity while spending less than its quote limit. One proportional ratio
@@ -994,14 +981,14 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
       },
     ]);
 
-    // Process until orderbook match produces pending fill ratio (but before swap_resolve commits)
-    let pendingRatio = 0;
+    // Process until orderbook match produces a pending fill (but before swap_resolve commits)
+    let pendingGive = 0n;
     for (let i = 0; i < 8; i++) {
       await process(env);
-      pendingRatio = pendingAccountSwapFillRatio(env, hub.id, alice.id, disputeOfferId);
-      if (pendingRatio > 0) break;
+      pendingGive = pendingAccountSwapFill(env, hub.id, alice.id, disputeOfferId);
+      if (pendingGive > 0n) break;
     }
-    assert(pendingRatio > 0, `Pending fillRatio recorded for ${disputeOfferId}`);
+    assert(pendingGive > 0n, `Pending fill recorded for ${disputeOfferId}`);
 
     // Simulate offline Alice: continuously drop Entity ingress to her while Bob settles.
     // A blunt converge() here used to evaporate Hub's alice swap_resolve evidence and
@@ -1027,21 +1014,17 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     );
     dropAliceIngress();
 
-    const evidenceStillPending = pendingAccountSwapFillRatio(env, hub.id, alice.id, disputeOfferId);
+    const evidenceStillPending = pendingAccountSwapFill(env, hub.id, alice.id, disputeOfferId);
     assert(
-      evidenceStillPending === pendingRatio,
-      `Alice fill evidence must survive Bob settle (had ${pendingRatio}, now ${evidenceStillPending})`,
+      evidenceStillPending === pendingGive,
+      `Alice fill evidence must survive Bob settle (had ${pendingGive}, now ${evidenceStillPending})`,
     );
 
     const [, hubAfterBobSettle] = findReplica(env, hub.id);
     const bobAfterSettle = hubAfterBobSettle.state.accounts.get(bob.id);
     const bobSettledEth = bobAfterSettle?.state.deltas.get(ETH_TOKEN_ID)?.offdelta ?? 0n;
     const bobSettledUsdc = bobAfterSettle?.state.deltas.get(USDC_TOKEN_ID)?.offdelta ?? 0n;
-    const bobDisputeFilled = computeFilledAmounts(
-      usdcForEth(disputeFillEth, ETH_PRICE_MAIN),
-      eth(disputeFillEth),
-      MAX_FILL_RATIO,
-    );
+    const bobDisputeFilled = { filledGive: usdcForEth(disputeFillEth, ETH_PRICE_MAIN), filledWant: eth(disputeFillEth) };
     assert(
       bobSettledEth - bobDisputeBaselineEth === -bobDisputeFilled.filledWant,
       `Dispute Bob ETH delta = -${bobDisputeFilled.filledWant} (got ${bobSettledEth - bobDisputeBaselineEth})`,
@@ -1226,7 +1209,7 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
       { swapFills: readonly { give: bigint; want: bigint }[]; secrets: readonly string[] },
     ];
     const swapFill = decoded.swapFills[0];
-    assert(Boolean(swapFill && swapFill.give > 0n && swapFill.want > 0n), `swap fill present for pending ratio (${pendingRatio})`);
+    assert(Boolean(swapFill && swapFill.give > 0n && swapFill.want > 0n), `swap fill present for the pending fill (${pendingGive})`);
 
     const hubBatch = findReplica(env, hub.id)[1].state.jBatchState;
     const aliceBatch = findReplica(env, alice.id)[1].state.jBatchState;
@@ -1630,14 +1613,8 @@ export async function multiPartyTrading(env: RuntimeReplica): Promise<RuntimeRep
 
     // Dave bought ETH across multiple levels (partial + sweep)
     // Dave is Right relative to Hub (Hub = 0x0002..., Dave = 0x0005...)
-    const daveBuy1 = computeFilledAmounts(usdcForEth(DAVE_BUY_ETH, ETH_PRICE_MAIN), eth(DAVE_BUY_ETH), MAX_FILL_RATIO);
-    const daveSweep = computeFilledAmounts(
-      usdcForEth(DAVE_SWEEP_ETH, ETH_PRICE_SWEEP),
-      eth(DAVE_SWEEP_ETH),
-      MAX_FILL_RATIO,
-    );
-    const expectedDaveEth = daveBuy1.filledWant + daveSweep.filledWant;
-    const expectedDaveUsdc = daveBuy1.filledGive + daveSweep.filledGive;
+    const expectedDaveEth = eth(DAVE_BUY_ETH) + eth(DAVE_SWEEP_ETH);
+    const expectedDaveUsdc = usdcForEth(DAVE_BUY_ETH, ETH_PRICE_MAIN) + usdcForEth(DAVE_SWEEP_ETH, ETH_PRICE_SWEEP);
 
     const daveEthAbs = daveEth < 0n ? -daveEth : daveEth;
     assert(daveEth < 0n, `Dave ETH delta must be negative after buys (got ${daveEth})`);

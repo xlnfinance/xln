@@ -110,6 +110,33 @@ fn fill_authorization(
     }
 }
 
+/// The Hub's fee for one fill. It consumes the same signed progress as the
+/// authorization, so rounding can never exceed the maker's fee budget.
+/// Parity target: `deriveSwapFillPolicyFee`.
+pub fn fill_policy_fee(
+    give_amount: &BigInt,
+    want_amount: &BigInt,
+    filled_give: &BigInt,
+    filled_want: &BigInt,
+    bps: u16,
+    closes_remainder: bool,
+) -> BigInt {
+    let max_fee = want_amount * bps / 10_000;
+    let policy = SwapNetAuthorization {
+        min_net_receive: want_amount - &max_fee,
+        max_fee,
+    };
+    fill_authorization(
+        give_amount,
+        want_amount,
+        &policy,
+        filled_give,
+        filled_want,
+        closes_remainder,
+    )
+    .max_fee
+}
+
 /// Parity target: `assertSwapNetAuthorization`.
 pub fn assert_fill_authorization(
     give_amount: &BigInt,

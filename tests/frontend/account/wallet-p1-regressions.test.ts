@@ -749,14 +749,10 @@ describe('wallet P1 regressions', () => {
         cancelRequested: false,
         resolves: [
           {
-            fillRatio: 1,
-            fillNumerator: 1n,
-            fillDenominator: 1n,
             cancelRemainder: false,
             height: 2,
-            executionGiveAmount: 1_000n,
-            executionWantAmount: 2_500n,
-            feeTokenId: null,
+            giveAmount: 1_000n,
+            wantAmount: 2_500n,
             feeAmount: 0n,
             comment: '',
           },

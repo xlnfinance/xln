@@ -26,7 +26,6 @@ import {
 import {
   buildSwapResolveDataFromOrderbookFill,
   isWorkingOrderbookOffer,
-  MAX_SWAP_FILL_RATIO,
   type CrossJurisdictionWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
   type SameJurisdictionWorkingOrderbookOffer,
@@ -36,8 +35,6 @@ import {
 import {
   assertSwapNetAuthorization,
   deriveSwapFillPolicyFee,
-  requantizeSwapNetAuthorization,
-  type SwapNetAuthorization,
 } from '../../../../../account/swap/swap-net-authorization';
 import {
   buildCrossJurisdictionMarketOffer,
@@ -63,19 +60,6 @@ type NamespacedOrderRef = {
   offerId: string;
 };
 
-type CanonicalRestingOffer = {
-  giveTokenId: number;
-  giveTokenDecimals: number;
-  wantTokenId: number;
-  wantTokenDecimals: number;
-  giveAmount: bigint;
-  wantAmount: bigint;
-  quantizedGive: bigint;
-  quantizedWant: bigint;
-  priceTicks: bigint;
-};
-type AuthorizedCanonicalRestingOffer = CanonicalRestingOffer & SwapNetAuthorization;
-
 type SameTradeFillAggregate = {
   filledLots: bigint;
   originalLots: bigint;
@@ -87,23 +71,11 @@ type CrossTradeFillAggregate = {
   weightedCost: bigint;
 };
 
-type RestingOrderTerms = {
-  giveTokenId: number;
-  giveTokenDecimals: number;
-  wantTokenId: number;
-  wantTokenDecimals: number;
-  giveAmount: bigint;
-  wantAmount: bigint;
-  maxFee: bigint;
-  minNetReceive: bigint;
-};
-
 type SameFillResolvePlan = {
   accountId: string;
   offerId: string;
   fillPct: string;
   cancelRemainder: boolean;
-  offerSource: 'current-taker-offer' | 'committed-batch-state' | 'canonical-book-state';
   resolveEnqueueData: SwapResolveEnqueueData;
 };
 
@@ -113,9 +85,7 @@ type SameFillResolveInput = {
   namespacedOrderId: string;
   fill: SameTradeFillAggregate;
   currentNamespacedOrderId: string;
-  currentOffer: NormalizedOrderbookOffer;
-  batchOffer: RestingOrderTerms | null;
-  accountOffer: RestingOrderTerms | null;
+  offer: NormalizedOrderbookOffer;
   book: BookState;
   bookKey: string;
   resolveComment?: string;
@@ -439,45 +409,6 @@ export const buildCrossMarketOfferFromBookOrder = (
   );
 };
 
-const materializeCanonicalRestingOffer = (
-  giveTokenId: number,
-  giveTokenDecimals: number,
-  wantTokenId: number,
-  wantTokenDecimals: number,
-  priceTicks: bigint,
-  qtyLots: bigint,
-): CanonicalRestingOffer => {
-  const side = deriveSide(giveTokenId, wantTokenId);
-  const baseTokenDecimals = side === 1 ? giveTokenDecimals : wantTokenDecimals;
-  const quoteTokenDecimals = side === 1 ? wantTokenDecimals : giveTokenDecimals;
-  const baseAmount = baseAmountFromLotsForDecimals(baseTokenDecimals, qtyLots);
-  const quoteAmount = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, baseAmount, priceTicks);
-  if (side === 1) {
-    return {
-      giveTokenId,
-      giveTokenDecimals,
-      wantTokenId,
-      wantTokenDecimals,
-      giveAmount: baseAmount,
-      wantAmount: quoteAmount,
-      quantizedGive: baseAmount,
-      quantizedWant: quoteAmount,
-      priceTicks,
-    };
-  }
-  return {
-    giveTokenId,
-    giveTokenDecimals,
-    wantTokenId,
-    wantTokenDecimals,
-    giveAmount: quoteAmount,
-    wantAmount: baseAmount,
-    quantizedGive: quoteAmount,
-    quantizedWant: baseAmount,
-    priceTicks,
-  };
-};
-
 export const resolvePairBandReference = (
   pairPolicy: SwapPairPolicy,
   hasExplicitPairPolicy: boolean,
@@ -562,133 +493,74 @@ export const extractOfferIdForLog = (namespacedId: string): string => {
   return lastColon >= 0 ? namespacedId.slice(lastColon + 1) : namespacedId;
 };
 
-const resolveSameExecutionOffer = (
-  input: SameFillResolveInput,
-  isCurrentTakerOrder: boolean,
-  restingPriceTicks: bigint,
-  originalLots: bigint,
-): NormalizedOrderbookOffer | AuthorizedCanonicalRestingOffer => {
-  if (isCurrentTakerOrder) {
-    return {
-      ...input.currentOffer,
-      quantizedGive: input.currentOffer.giveAmount,
-      quantizedWant: input.currentOffer.wantAmount,
-    };
-  }
-  const resting = input.batchOffer ?? input.accountOffer;
-  if (!resting) {
+/** The book and the Account must describe one remainder, or this Hub would sell what the maker no longer offers. */
+const assertFillMatchesOffer = (input: SameFillResolveInput, limitPriceTicks: bigint): void => {
+  const { offer, fill } = input;
+  const givesBase = deriveSide(offer.giveTokenId, offer.wantTokenId) === 1;
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(givesBase ? 1 : 0, offer);
+  const base = baseAmountFromLotsForDecimals(baseTokenDecimals, fill.originalLots);
+  const quote = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, base, limitPriceTicks);
+  if (
+    offer.priceTicks !== limitPriceTicks ||
+    offer.giveAmount !== (givesBase ? base : quote) ||
+    offer.wantAmount !== (givesBase ? quote : base)
+  ) {
     throw haltRuntimeFailure(
-      'ORDERBOOK_FILL_SOURCE_MISSING',
-      `ORDERBOOK_FILL_SOURCE_MISSING: order=${input.namespacedOrderId} pair=${input.bookKey} ` +
-        `account=${input.accountId} offer=${input.offerId}`,
+      'ORDERBOOK_FILL_TERMS_MISMATCH',
+      `ORDERBOOK_FILL_TERMS_MISMATCH: order=${input.namespacedOrderId} pair=${input.bookKey} ` +
+        `price=${limitPriceTicks}/${offer.priceTicks} base=${base} quote=${quote} ` +
+        `give=${offer.giveAmount} want=${offer.wantAmount}`,
     );
   }
-  const canonical = materializeCanonicalRestingOffer(
-    resting.giveTokenId,
-    resting.giveTokenDecimals,
-    resting.wantTokenId,
-    resting.wantTokenDecimals,
-    restingPriceTicks,
-    originalLots,
-  );
-  return {
-    ...canonical,
-    ...requantizeSwapNetAuthorization(resting, canonical.giveAmount, canonical.wantAmount),
-  };
-};
-
-const applySameFillTakerFee = (
-  data: SwapResolveEnqueueData,
-  offer: NormalizedOrderbookOffer | AuthorizedCanonicalRestingOffer,
-  takerFeeBps: number,
-): void => {
-  // The policy fee consumes the same signed progress as authorization. Computing
-  // it from raw improved output would exceed the taker's limit-derived fee budget;
-  // recomputing bps per partial fill would also introduce a second rounding path.
-  const fee = deriveSwapFillPolicyFee(
-    offer,
-    data.executionGiveAmount ?? 0n,
-    data.executionWantAmount ?? 0n,
-    takerFeeBps,
-    data.cancelRemainder ?? false,
-  );
-  if (fee <= 0n) return;
-  data.feeTokenId = offer.wantTokenId;
-  data.feeAmount = fee;
 };
 
 export const buildSameFillResolvePlan = (input: SameFillResolveInput): SameFillResolvePlan => {
-  const { filledLots, originalLots, weightedCost } = input.fill;
-  const filledBig = BigInt(filledLots);
+  const { offer } = input;
+  const { filledLots, weightedCost } = input.fill;
   const isCurrentTakerOrder = input.namespacedOrderId === input.currentNamespacedOrderId;
-  if (filledBig <= 0n || weightedCost <= 0n) {
+  if (filledLots <= 0n || weightedCost <= 0n) {
     throw haltRuntimeFailure(
       'ORDERBOOK_FILL_LOOKUP_FAILED',
-      `ORDERBOOK_FILL_LOOKUP_FAILED: invalid fill aggregate weightedCost=${weightedCost.toString()} filledLots=${filledBig.toString()}`,
+      `ORDERBOOK_FILL_LOOKUP_FAILED: invalid fill aggregate weightedCost=${weightedCost} filledLots=${filledLots}`,
     );
   }
-  if (!isCurrentTakerOrder && weightedCost % filledBig !== 0n) {
+  if (!isCurrentTakerOrder && weightedCost % filledLots !== 0n) {
     throw haltRuntimeFailure(
       'ORDERBOOK_FILL_LOOKUP_FAILED',
-      `ORDERBOOK_FILL_LOOKUP_FAILED: non-integral resting price weightedCost=${weightedCost.toString()} filledLots=${filledBig.toString()}`,
+      `ORDERBOOK_FILL_LOOKUP_FAILED: non-integral resting price weightedCost=${weightedCost} filledLots=${filledLots}`,
     );
   }
+  // A maker trades at its own limit. A taker may trade at several better prices.
+  assertFillMatchesOffer(input, isCurrentTakerOrder ? offer.priceTicks : weightedCost / filledLots);
 
-  const restingPriceTicks = weightedCost / filledBig;
-  const offerForExecution = resolveSameExecutionOffer(input, isCurrentTakerOrder, restingPriceTicks, originalLots);
-  const executionSide = deriveSide(offerForExecution.giveTokenId, offerForExecution.wantTokenId);
-  const executionBaseDecimals =
-    executionSide === 1 ? offerForExecution.giveTokenDecimals : offerForExecution.wantTokenDecimals;
-  const executionQuoteDecimals =
-    executionSide === 1 ? offerForExecution.wantTokenDecimals : offerForExecution.giveTokenDecimals;
-  const executionBaseWei = baseAmountFromLotsForDecimals(executionBaseDecimals, filledBig);
-  const executionQuoteWei = quoteAmountFromWeightedLotsForDecimals(
-    executionBaseDecimals,
-    executionQuoteDecimals,
-    weightedCost,
-  );
-  const orderStillInBook = getBookOrder(input.book, input.namespacedOrderId) !== null;
-  const offerSource = isCurrentTakerOrder
-    ? 'current-taker-offer'
-    : input.batchOffer
-      ? 'committed-batch-state'
-      : 'canonical-book-state';
-  const resolveData = buildSwapResolveDataFromOrderbookFill(
-    offerForExecution,
-    executionBaseWei,
-    executionQuoteWei,
-    !orderStillInBook,
-  );
-
+  const side = deriveSide(offer.giveTokenId, offer.wantTokenId);
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(side, offer);
+  const cancelRemainder = getBookOrder(input.book, input.namespacedOrderId) === null;
   const resolveEnqueueData: SwapResolveEnqueueData = {
-    offerId: input.offerId,
-    restingGiveTokenId: offerForExecution.giveTokenId,
-    restingWantTokenId: offerForExecution.wantTokenId,
-    ...resolveData,
-    ...(offerForExecution.priceTicks !== undefined ? { restingPriceTicks: offerForExecution.priceTicks } : {}),
-    restingGiveAmount: offerForExecution.giveAmount,
-    restingWantAmount: offerForExecution.wantAmount,
-    ...(offerForExecution.quantizedGive !== undefined ? { restingQuantizedGive: offerForExecution.quantizedGive } : {}),
-    ...(offerForExecution.quantizedWant !== undefined ? { restingQuantizedWant: offerForExecution.quantizedWant } : {}),
+    ...buildSwapResolveDataFromOrderbookFill(
+      offer,
+      baseAmountFromLotsForDecimals(baseTokenDecimals, filledLots),
+      quoteAmountFromWeightedLotsForDecimals(baseTokenDecimals, quoteTokenDecimals, weightedCost),
+      cancelRemainder,
+    ),
     ...(isCurrentTakerOrder && input.resolveComment ? { comment: input.resolveComment } : {}),
   };
+  const { giveAmount, wantAmount } = resolveEnqueueData;
   if (isCurrentTakerOrder) {
-    applySameFillTakerFee(resolveEnqueueData, offerForExecution, input.takerFeeBps);
+    // The policy fee consumes the same signed progress as authorization. Computing
+    // it from raw improved output would exceed the taker's limit-derived fee budget;
+    // recomputing bps per partial fill would also introduce a second rounding path.
+    resolveEnqueueData.feeAmount = deriveSwapFillPolicyFee(
+      offer, giveAmount, wantAmount, input.takerFeeBps, cancelRemainder,
+    );
   }
-  assertSwapNetAuthorization(
-    offerForExecution,
-    resolveEnqueueData.executionGiveAmount ?? 0n,
-    resolveEnqueueData.executionWantAmount ?? 0n,
-    resolveEnqueueData.feeAmount ?? 0n,
-    resolveData.cancelRemainder,
-  );
+  assertSwapNetAuthorization(offer, giveAmount, wantAmount, resolveEnqueueData.feeAmount, cancelRemainder);
 
   return {
     accountId: input.accountId,
     offerId: input.offerId,
-    fillPct: ((resolveData.fillRatio / MAX_SWAP_FILL_RATIO) * 100).toFixed(1),
-    cancelRemainder: !orderStillInBook,
-    offerSource,
+    fillPct: (Number((giveAmount * 1_000n) / offer.giveAmount) / 10).toFixed(1),
+    cancelRemainder,
     resolveEnqueueData,
   };
 };

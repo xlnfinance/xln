@@ -7,15 +7,12 @@ import { requireExactKeys as requireExactKeysWithOptional, requireUnknownRecord 
 export type ClosedOrderStatus = 'filled' | 'partial' | 'canceled' | 'closed';
 
 export type ResolveRecord = {
-  fillRatio: number;
-  fillNumerator: bigint | null;
-  fillDenominator: bigint | null;
   cancelRemainder: boolean;
   height: number;
-  executionGiveAmount: bigint | null;
-  executionWantAmount: bigint | null;
-  feeTokenId: number | null;
-  feeAmount: bigint | null;
+  /** Exact fill; both zero when the order closed without one. The fee is in the received token. */
+  giveAmount: bigint;
+  wantAmount: bigint;
+  feeAmount: bigint;
   comment: string;
 };
 
@@ -51,15 +48,11 @@ export function observeSwapCompletion(
   const resolves: ResolveRecord[] = frame.accountTxs.flatMap((tx) => {
     if (tx.type !== 'swap_resolve' || tx.data.offerId !== lifecycle.offerId) return [];
     return [{
-      fillRatio: tx.data.fillRatio,
-      fillNumerator: tx.data.fillNumerator ?? null,
-      fillDenominator: tx.data.fillDenominator ?? null,
       cancelRemainder: tx.data.cancelRemainder,
       height: frame.height,
-      executionGiveAmount: tx.data.executionGiveAmount ?? null,
-      executionWantAmount: tx.data.executionWantAmount ?? null,
-      feeTokenId: tx.data.feeTokenId ?? null,
-      feeAmount: tx.data.feeAmount ?? null,
+      giveAmount: tx.data.giveAmount,
+      wantAmount: tx.data.wantAmount,
+      feeAmount: tx.data.feeAmount,
       comment: tx.data.comment ?? '',
     }];
   });
@@ -81,15 +74,8 @@ export function hasCompleteSwapCompletion(lifecycle: LiveSwapCompletion): boolea
   if (lifecycle.complete) return true;
   if (!lifecycle.closed) return false;
   const target = lifecycle.giveAmount;
-  let executed = 0n;
-  for (const resolve of lifecycle.resolves) {
-    if (resolve.fillRatio === 0) continue;
-    if (resolve.executionGiveAmount === null || resolve.executionWantAmount === null) return false;
-    if (resolve.executionGiveAmount <= 0n || resolve.executionWantAmount <= 0n) return false;
-    executed += resolve.executionGiveAmount;
-  }
-  // Equality is exact: a display threshold or fillRatio on the remaining
-  // order cannot rule out an omitted earlier fill (and its fee).
+  const executed = lifecycle.resolves.reduce((sum, resolve) => sum + resolve.giveAmount, 0n);
+  // Equality is exact: a display threshold cannot rule out an omitted earlier fill (and its fee).
   return target > 0n && executed === target;
 }
 
@@ -230,31 +216,20 @@ const requireBigInt = (value: unknown, code: string): bigint => {
 const decodeResolveRecord = (value: unknown, index: number): ResolveRecord => {
   const record = requireRecord(value, `SWAP_HISTORY_RESOLVE_INVALID:${index}`);
   requireExactKeys(record, [
-    'fillRatio', 'fillNumerator', 'fillDenominator', 'cancelRemainder', 'height',
-    'executionGiveAmount', 'executionWantAmount', 'feeTokenId', 'feeAmount', 'comment',
+    'cancelRemainder', 'height', 'giveAmount', 'wantAmount', 'feeAmount', 'comment',
   ], `SWAP_HISTORY_RESOLVE_FIELDS_INVALID:${index}`);
-  const fillNumerator = record['fillNumerator'];
-  const fillDenominator = record['fillDenominator'];
-  const executionGiveAmount = record['executionGiveAmount'];
-  const executionWantAmount = record['executionWantAmount'];
-  const feeTokenId = record['feeTokenId'];
-  const feeAmount = record['feeAmount'];
-  const fillRatio = requireUint(record['fillRatio'], `SWAP_HISTORY_RESOLVE_RATIO_INVALID:${index}`, 65535);
-  if (fillRatio > 0 && (executionGiveAmount === null || executionWantAmount === null))
-    throw new Error(`SWAP_EXECUTION_EVIDENCE_MISSING:${index}`);
+  const giveAmount = requireBigInt(record['giveAmount'], `SWAP_HISTORY_RESOLVE_GIVE_INVALID:${index}`);
+  const wantAmount = requireBigInt(record['wantAmount'], `SWAP_HISTORY_RESOLVE_WANT_INVALID:${index}`);
+  if ((giveAmount === 0n) !== (wantAmount === 0n)) throw new Error(`SWAP_HISTORY_RESOLVE_ONE_SIDED:${index}`);
   if (typeof record['cancelRemainder'] !== 'boolean' || typeof record['comment'] !== 'string') {
     throw new Error(`SWAP_HISTORY_RESOLVE_VALUE_INVALID:${index}`);
   }
   return {
-    fillRatio,
-    fillNumerator: fillNumerator === null ? null : requireBigInt(fillNumerator, `SWAP_HISTORY_RESOLVE_FILL_NUMERATOR_INVALID:${index}`),
-    fillDenominator: fillDenominator === null ? null : requireBigInt(fillDenominator, `SWAP_HISTORY_RESOLVE_FILL_DENOMINATOR_INVALID:${index}`),
     cancelRemainder: record['cancelRemainder'],
     height: requireUint(record['height'], `SWAP_HISTORY_RESOLVE_HEIGHT_INVALID:${index}`),
-    executionGiveAmount: executionGiveAmount === null ? null : requireBigInt(executionGiveAmount, `SWAP_HISTORY_RESOLVE_GIVE_INVALID:${index}`),
-    executionWantAmount: executionWantAmount === null ? null : requireBigInt(executionWantAmount, `SWAP_HISTORY_RESOLVE_WANT_INVALID:${index}`),
-    feeTokenId: feeTokenId === null ? null : requireUint(feeTokenId, `SWAP_HISTORY_RESOLVE_FEE_TOKEN_INVALID:${index}`, 0xffffffff),
-    feeAmount: feeAmount === null ? null : requireBigInt(feeAmount, `SWAP_HISTORY_RESOLVE_FEE_INVALID:${index}`),
+    giveAmount,
+    wantAmount,
+    feeAmount: requireBigInt(record['feeAmount'], `SWAP_HISTORY_RESOLVE_FEE_INVALID:${index}`),
     comment: record['comment'],
   };
 };
@@ -372,22 +347,17 @@ export function computeOfferExecutionSummary(
   let filledBaseAmount = 0n;
   let priceImprovementAmount = 0n;
   let feeAmount = 0n;
-  let feeTokenId: number | null = null;
 
   const resolves = Array.isArray(lifecycle.resolves) ? lifecycle.resolves : [];
   for (const resolve of resolves) {
-    const executionGiveAmount = resolve.executionGiveAmount;
-    const executionWantAmount = resolve.executionWantAmount;
-    if (resolve.fillRatio > 0 && (executionGiveAmount === null || executionWantAmount === null))
-      throw new Error('SWAP_EXECUTION_EVIDENCE_MISSING');
-    if (executionGiveAmount === null || executionWantAmount === null) continue;
-    if (executionGiveAmount <= 0n || executionWantAmount <= 0n) continue;
+    if (resolve.giveAmount === 0n) continue;
 
-    filledGiveAmount += executionGiveAmount;
-    filledWantAmount += executionWantAmount;
+    filledGiveAmount += resolve.giveAmount;
+    filledWantAmount += resolve.wantAmount;
+    feeAmount += resolve.feeAmount;
 
-    const filledBaseThisStep = isBuy ? executionWantAmount : executionGiveAmount;
-    const actualQuoteThisStep = isBuy ? executionGiveAmount : executionWantAmount;
+    const filledBaseThisStep = isBuy ? resolve.wantAmount : resolve.giveAmount;
+    const actualQuoteThisStep = isBuy ? resolve.giveAmount : resolve.wantAmount;
     filledBaseAmount += filledBaseThisStep;
 
     if (baseDecimals !== null && quoteDecimals !== null) {
@@ -405,11 +375,6 @@ export function computeOfferExecutionSummary(
         if (gained > 0n) priceImprovementAmount += gained;
       }
     }
-
-    if ((resolve.feeAmount ?? 0n) > 0n) {
-      feeAmount += resolve.feeAmount ?? 0n;
-      feeTokenId = resolve.feeTokenId ?? lifecycle.wantTokenId;
-    }
   }
 
   const boundedFilledBase = filledBaseAmount > targetBaseAmount ? targetBaseAmount : filledBaseAmount;
@@ -424,7 +389,7 @@ export function computeOfferExecutionSummary(
     priceImprovementAmount,
     priceImprovementTokenId: priceImprovementAmount > 0n ? pair.quoteTokenId : null,
     feeAmount,
-    feeTokenId,
+    feeTokenId: feeAmount > 0n ? lifecycle.wantTokenId : null,
   };
 }
 

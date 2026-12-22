@@ -339,48 +339,21 @@ const decodeCanonicalTx = (
   return { type, data } as AccountTx;
 };
 
-const optionalBig = (value: unknown, code: string): bigint | null =>
-  value === null ? null : rscoreWireBig(value, code);
-
-const optionalInt = (value: unknown, code: string): number | null =>
-  value === null ? null : rscoreWireInt(value, code);
-
 const decodeSwapResolve = (row: readonly unknown[]): AccountTx => {
-  const fields = rscoreWireTuple(row, 18, 'tx.swapResolve');
-  const fillNumerator = optionalBig(fields[3], 'tx.fillNumerator');
-  const fillDenominator = optionalBig(fields[4], 'tx.fillDenominator');
-  const comment = rscoreWireOptionalText(fields[6], 'tx.comment');
-  const restingGiveTokenId = optionalInt(fields[7], 'tx.restingGiveTokenId');
-  const restingWantTokenId = optionalInt(fields[8], 'tx.restingWantTokenId');
-  const feeTokenId = optionalInt(fields[9], 'tx.feeTokenId');
-  const feeAmount = optionalBig(fields[10], 'tx.feeAmount');
-  const executionGiveAmount = optionalBig(fields[11], 'tx.executionGiveAmount');
-  const executionWantAmount = optionalBig(fields[12], 'tx.executionWantAmount');
-  const restingPriceTicks = optionalBig(fields[13], 'tx.restingPriceTicks');
-  const restingGive = optionalBig(fields[14], 'tx.restingGiveAmount');
-  const restingWant = optionalBig(fields[15], 'tx.restingWantAmount');
-  const quantizedGive = optionalBig(fields[16], 'tx.restingQuantizedGive');
-  const quantizedWant = optionalBig(fields[17], 'tx.restingQuantizedWant');
+  const fields = rscoreWireTuple(row, 10, 'tx.swapResolve');
+  const comment = rscoreWireOptionalText(fields[9], 'tx.comment');
   return {
     type: 'swap_resolve',
     data: {
       offerId: rscoreWireText(fields[1], 'tx.offerId'),
-      fillRatio: rscoreWireInt(fields[2], 'tx.fillRatio'),
-      ...(fillNumerator === null ? {} : { fillNumerator }),
-      ...(fillDenominator === null ? {} : { fillDenominator }),
-      cancelRemainder: rscoreWireFlag(fields[5], 'tx.cancelRemainder'),
+      giveTokenId: rscoreWireInt(fields[2], 'tx.giveTokenId'),
+      wantTokenId: rscoreWireInt(fields[3], 'tx.wantTokenId'),
+      expectedRestingGiveAmount: rscoreWireBig(fields[4], 'tx.expectedRestingGiveAmount'),
+      giveAmount: rscoreWireBig(fields[5], 'tx.giveAmount'),
+      wantAmount: rscoreWireBig(fields[6], 'tx.wantAmount'),
+      feeAmount: rscoreWireBig(fields[7], 'tx.feeAmount'),
+      cancelRemainder: rscoreWireFlag(fields[8], 'tx.cancelRemainder'),
       ...(comment === null ? {} : { comment }),
-      ...(restingGiveTokenId === null ? {} : { restingGiveTokenId }),
-      ...(restingWantTokenId === null ? {} : { restingWantTokenId }),
-      ...(feeTokenId === null ? {} : { feeTokenId }),
-      ...(feeAmount === null ? {} : { feeAmount }),
-      ...(executionGiveAmount === null ? {} : { executionGiveAmount }),
-      ...(executionWantAmount === null ? {} : { executionWantAmount }),
-      ...(restingPriceTicks === null ? {} : { restingPriceTicks }),
-      ...(restingGive === null ? {} : { restingGiveAmount: restingGive }),
-      ...(restingWant === null ? {} : { restingWantAmount: restingWant }),
-      ...(quantizedGive === null ? {} : { restingQuantizedGive: quantizedGive }),
-      ...(quantizedWant === null ? {} : { restingQuantizedWant: quantizedWant }),
     },
-  } as AccountTx;
+  };
 };

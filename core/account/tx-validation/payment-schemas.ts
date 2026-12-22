@@ -50,14 +50,11 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
   },
   swap_cancel_request: { required: { offerId: 'string' } },
   swap_resolve: {
-    required: { offerId: 'string', fillRatio: 'integer', cancelRemainder: 'boolean' },
-    optional: {
-      fillNumerator: 'bigint', fillDenominator: 'bigint', comment: 'string',
-      feeTokenId: 'tokenId', feeAmount: 'bigint', executionGiveAmount: 'bigint',
-      executionWantAmount: 'bigint', restingGiveTokenId: 'tokenId',
-      restingWantTokenId: 'tokenId', restingPriceTicks: 'bigint',
-      restingGiveAmount: 'bigint', restingWantAmount: 'bigint',
-      restingQuantizedGive: 'bigint', restingQuantizedWant: 'bigint',
+    required: {
+      offerId: 'string', giveTokenId: 'tokenId', wantTokenId: 'tokenId',
+      expectedRestingGiveAmount: 'bigint', giveAmount: 'bigint', wantAmount: 'bigint',
+      feeAmount: 'bigint', cancelRemainder: 'boolean',
     },
+    optional: { comment: 'string' },
   },
 } as const satisfies Readonly<Record<string, AccountTxDataSchema>>;

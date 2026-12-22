@@ -212,7 +212,7 @@ const decodeLendingKind = (value: unknown, index: number): AccountLendingIntentK
 };
 
 const decodeOffer = (value: unknown, index: number): SwapOffer => {
-  const row = rscoreCheckpointTuple(value, 16, `RESTORE_OFFER_${index}`);
+  const row = rscoreCheckpointTuple(value, 14, `RESTORE_OFFER_${index}`);
   const timeInForce = row[10] === null ? undefined : checkpointSafeInt(row[10], `OFFER_${index}_TIME_IN_FORCE`);
   if (timeInForce !== undefined && timeInForce !== 0 && timeInForce !== 1 && timeInForce !== 2) {
     return checkpointRestoreFail(`OFFER_${index}_TIME_IN_FORCE`);
@@ -231,23 +231,15 @@ const decodeOffer = (value: unknown, index: number): SwapOffer => {
     ...(timeInForce === undefined ? {} : { timeInForce }),
     makerIsLeft: !checkpointFlag(row[11], `OFFER_${index}_MAKER`),
     createdHeight: checkpointSafeInt(row[12], `OFFER_${index}_CREATED_HEIGHT`),
-    quantizedGive: checkpointBigInt(row[13], `OFFER_${index}_QUANTIZED_GIVE`),
-    quantizedWant: checkpointBigInt(row[14], `OFFER_${index}_QUANTIZED_WANT`),
-    ...(row[15] === null
+    ...(row[13] === null
       ? {}
       : {
-          crossJurisdiction: decodeRscoreCanonicalValue(row[15], `OFFER_${index}_CROSS_JURISDICTION`) as NonNullable<
+          crossJurisdiction: decodeRscoreCanonicalValue(row[13], `OFFER_${index}_CROSS_JURISDICTION`) as NonNullable<
             SwapOffer['crossJurisdiction']
           >,
         }),
   };
-  if (
-    offer.quantizedGive <= 0n ||
-    offer.quantizedWant <= 0n ||
-    offer.quantizedGive > offer.giveAmount ||
-    offer.quantizedWant > offer.wantAmount
-  )
-    return checkpointRestoreFail(`OFFER_${index}_QUANTIZED_BOUNDS`);
+  if (offer.giveAmount <= 0n || offer.wantAmount <= 0n) return checkpointRestoreFail(`OFFER_${index}_AMOUNTS`);
   return offer;
 };
 

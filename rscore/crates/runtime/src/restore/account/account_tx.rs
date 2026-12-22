@@ -26,16 +26,6 @@ fn optional_bigint(
     }
 }
 
-fn optional_u32(
-    value: &AbiValue,
-    field: &'static str,
-) -> Result<Option<u32>, AccountWireRestoreError> {
-    match value {
-        AbiValue::Nil => Ok(None),
-        value => bounded_u32(value, field).map(Some),
-    }
-}
-
 fn lending_term(value: &AbiValue, savings: bool) -> Result<LendingTermId, AccountWireRestoreError> {
     match integer(value)? {
         0 => Ok(LendingTermId::OneHour),
@@ -210,30 +200,22 @@ fn swap_cancel_request(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRest
 }
 
 fn swap_resolve(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreError> {
-    let fields = exact(fields, 18, "swapResolve")?;
-    let cancel_remainder = match integer(&fields[5])? {
+    let fields = exact(fields, 10, "swapResolve")?;
+    let cancel_remainder = match integer(&fields[8])? {
         0 => false,
         1 => true,
         value => return Err(invalid(format!("CANCEL_REMAINDER:{value}"))),
     };
     Ok(AccountTx::SwapResolve {
         offer_id: text(&fields[1])?.to_owned(),
-        fill_ratio: bounded_u32(&fields[2], "fillRatio")?,
-        fill_numerator: optional_bigint(&fields[3], "fillNumerator")?,
-        fill_denominator: optional_bigint(&fields[4], "fillDenominator")?,
+        give_token_id: bounded_u32(&fields[2], "giveTokenId")?,
+        want_token_id: bounded_u32(&fields[3], "wantTokenId")?,
+        expected_resting_give_amount: bigint(&fields[4], "expectedRestingGiveAmount")?,
+        give_amount: bigint(&fields[5], "giveAmount")?,
+        want_amount: bigint(&fields[6], "wantAmount")?,
+        fee_amount: bigint(&fields[7], "feeAmount")?,
         cancel_remainder,
-        comment: optional_text(&fields[6])?,
-        resting_give_token_id: optional_u32(&fields[7], "restingGiveTokenId")?,
-        resting_want_token_id: optional_u32(&fields[8], "restingWantTokenId")?,
-        fee_token_id: optional_u32(&fields[9], "feeTokenId")?,
-        fee_amount: optional_bigint(&fields[10], "feeAmount")?,
-        execution_give_amount: optional_bigint(&fields[11], "executionGiveAmount")?,
-        execution_want_amount: optional_bigint(&fields[12], "executionWantAmount")?,
-        resting_price_ticks: optional_bigint(&fields[13], "restingPriceTicks")?,
-        resting_give_amount: optional_bigint(&fields[14], "restingGiveAmount")?,
-        resting_want_amount: optional_bigint(&fields[15], "restingWantAmount")?,
-        resting_quantized_give: optional_bigint(&fields[16], "restingQuantizedGive")?,
-        resting_quantized_want: optional_bigint(&fields[17], "restingQuantizedWant")?,
+        comment: optional_text(&fields[9])?,
     })
 }
 
@@ -501,11 +483,7 @@ pub fn lock(value: &AbiValue) -> Result<HtlcLock, AccountWireRestoreError> {
     .map_err(|error| invalid(format!("HTLC_LOCK:{error}")))
 }
 
-pub fn offer_fields(
-    row: &[AbiValue],
-    give_amount: BigInt,
-    want_amount: BigInt,
-) -> Result<SwapOffer, AccountWireRestoreError> {
+pub fn offer_fields(row: &[AbiValue]) -> Result<SwapOffer, AccountWireRestoreError> {
     let time_in_force = match &row[10] {
         AbiValue::Nil => None,
         value => Some(
@@ -517,10 +495,10 @@ pub fn offer_fields(
         text(&row[0])?.to_owned(),
         bounded_u32(&row[1], "giveTokenId")?,
         bounded_u32(&row[2], "giveTokenDecimals")?,
-        give_amount,
+        bigint(&row[3], "giveAmount")?,
         bounded_u32(&row[4], "wantTokenId")?,
         bounded_u32(&row[5], "wantTokenDecimals")?,
-        want_amount,
+        bigint(&row[6], "wantAmount")?,
         bigint(&row[7], "maxFee")?,
         bigint(&row[8], "minNetReceive")?,
         bigint(&row[9], "priceTicks")?,
@@ -535,19 +513,9 @@ pub fn offer_fields(
 }
 
 pub fn swap_offer_state(value: &AbiValue) -> Result<SwapOffer, AccountWireRestoreError> {
-    let row = exact(tuple(value)?, 16, "swapOffer")?;
-    let mut offer = offer_fields(
-        row,
-        bigint(&row[3], "giveAmount")?,
-        bigint(&row[6], "wantAmount")?,
-    )?;
-    offer
-        .restore_quantized(
-            bigint(&row[13], "quantizedGive")?,
-            bigint(&row[14], "quantizedWant")?,
-        )
-        .map_err(|error| invalid(format!("SWAP_OFFER_QUANTIZED:{error}")))?;
-    offer.set_cross_jurisdiction(match &row[15] {
+    let row = exact(tuple(value)?, 14, "swapOffer")?;
+    let mut offer = offer_fields(row)?;
+    offer.set_cross_jurisdiction(match &row[13] {
         AbiValue::Nil => None,
         value => Some(canonical_object(value, "swapOfferCrossJurisdiction")?),
     });

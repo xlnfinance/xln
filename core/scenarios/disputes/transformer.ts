@@ -171,7 +171,7 @@ const requirePendingResolution = (account: AccountReplica | undefined, side: str
 const requirePendingSwapResolution = (
   frame: AccountFrame,
   offerId: string,
-  expectedFillRatio: number,
+  expectedGiveAmount: bigint,
 ): void => {
   const resolution = frame.accountTxs.find((tx) =>
     tx.type === 'swap_resolve' && tx.data.offerId === offerId
@@ -179,10 +179,10 @@ const requirePendingSwapResolution = (
   if (resolution?.type !== 'swap_resolve') {
     throw new Error(`DISPUTE_TRANSFORMER_MATCHER_RESOLUTION_MISSING:${offerId}`);
   }
-  if (resolution.data.fillRatio !== expectedFillRatio) {
+  if (resolution.data.giveAmount !== expectedGiveAmount) {
     throw new Error(
-      `DISPUTE_TRANSFORMER_MATCHER_RATIO_MISMATCH:${offerId}:` +
-      `${resolution.data.fillRatio}:${expectedFillRatio}`,
+      `DISPUTE_TRANSFORMER_MATCHER_FILL_MISMATCH:${offerId}:` +
+      `${resolution.data.giveAmount}:${expectedGiveAmount}`,
     );
   }
 };
@@ -587,8 +587,8 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
     const alicePending = requirePendingResolution(alicePendingAccount, 'alice');
     const hubPending = requirePendingResolution(hubPendingAccount, 'hub');
     if (!alicePendingAccount || !hubPendingAccount) throw new Error('DISPUTE_TRANSFORMER_PENDING_ACCOUNT_MISSING');
-    requirePendingSwapResolution(alicePending, 'hub-maker-right', 65_535);
-    requirePendingSwapResolution(hubPending, 'alice-maker-left', 16_384);
+    requirePendingSwapResolution(alicePending, 'hub-maker-right', hubGiveAmount);
+    requirePendingSwapResolution(hubPending, 'alice-maker-left', 16_384n * WETH_LOT);
     console.log(`[DISPUTE_DEBUG:pending-evidence] ${safeStringify({
       alice: accountEvidenceSummary(findReplica(env, alice.id)[1].state.accounts.get(hub.id)),
       hub: accountEvidenceSummary(findReplica(env, hub.id)[1].state.accounts.get(alice.id)),

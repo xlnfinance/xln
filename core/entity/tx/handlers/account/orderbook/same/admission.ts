@@ -39,7 +39,7 @@ export const materializeSameOffer = (
     pass.tokenDecimals.get(offer.giveTokenId) !== offer.giveTokenDecimals ||
     pass.tokenDecimals.get(offer.wantTokenId) !== offer.wantTokenDecimals
   ) {
-    cancelSameOffer(pass, accountId, offer.offerId, 'token-decimals-mismatch');
+    cancelSameOffer(pass, offer, 'token-decimals-mismatch');
     return null;
   }
   const materialized = deriveSameOrderbookMaterialization(offer, pass.minTradeSize, pass.anchoredTokenIds);
@@ -50,7 +50,7 @@ export const materializeSameOffer = (
       reason: materialized.reason,
       message: materialized.message,
     });
-    cancelSameOffer(pass, accountId, offer.offerId, materialized.reason, `materialization-${materialized.reason}`);
+    cancelSameOffer(pass, offer, materialized.reason, `materialization-${materialized.reason}`);
     return null;
   }
   const order = materialized.order;
@@ -60,7 +60,7 @@ export const materializeSameOffer = (
       offer: shortOrder(offer.offerId, 8),
       account: shortId(accountId, 8),
     });
-    cancelSameOffer(pass, accountId, offer.offerId, 'pair-decimals-mismatch');
+    cancelSameOffer(pass, offer, 'pair-decimals-mismatch');
     return null;
   }
   return {
@@ -136,7 +136,7 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSam
       reason: band.rejectReason,
       message: band.rejectMessage,
     });
-    cancelSameOffer(pass, offer.accountId, offer.offer.offerId, band.rejectReason);
+    cancelSameOffer(pass, offer.offer, band.rejectReason);
     return null;
   }
   if (band.warnMessage) {

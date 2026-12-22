@@ -115,8 +115,6 @@ const makeFixture = async (): Promise<ValidationContext> => {
     timeInForce: 0,
     makerIsLeft: true,
     createdHeight: 1,
-    quantizedGive: 5n,
-    quantizedWant: 10n,
   });
   account.state.subcontracts = PersistentAccountStateMap.fromEntries('subcontracts', [
     [
@@ -367,17 +365,10 @@ const mutations: Mutation[] = [
     },
   },
   {
-    name: 'zero swap offer quantized give amount',
+    name: 'zero swap offer give amount',
     expected: 'reject',
     mutate: ({ doc }) => {
-      object(doc.state.swapOffers.get('offer-1'))['quantizedGive'] = 0n;
-    },
-  },
-  {
-    name: 'swap offer quantized want amount above its remaining authorization',
-    expected: 'reject',
-    mutate: ({ doc }) => {
-      object(doc.state.swapOffers.get('offer-1'))['quantizedWant'] = 11n;
+      object(doc.state.swapOffers.get('offer-1'))['giveAmount'] = 0n;
     },
   },
   {
@@ -557,9 +548,9 @@ describe('persisted AccountReplica semantic boundary', () => {
     expect(deriveDelta(admitted.state.deltas.get(1)!, true).outCapacity).toBe(baseline);
   });
 
-  test('the audited matrix remains 39 rejects plus 1 design-valid accept', () => {
+  test('the audited matrix remains 38 rejects plus 1 design-valid accept', () => {
     expect(mutations).toHaveLength(40);
-    expect(mutations.filter(({ expected }) => expected === 'reject')).toHaveLength(39);
+    expect(mutations.filter(({ expected }) => expected === 'reject')).toHaveLength(38);
     expect(mutations.filter(({ expected }) => expected === 'accept')).toHaveLength(1);
   });
 

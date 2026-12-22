@@ -36,7 +36,7 @@ pub(crate) fn apply_swap_resolve_remainder(
     } = settled;
     let resolve = applied.resolve;
     let hold_side = applied.maker_hold_side;
-    let remaining_give = &resolve.canonical_quantized_give - &resolve.filled_give;
+    let remaining_give = resolve.offer.give_amount() - &resolve.filled_give;
 
     let close = |message: &str| -> String {
         format!(
@@ -46,9 +46,8 @@ pub(crate) fn apply_swap_resolve_remainder(
         )
     };
 
-    // A rounded wire ratio cannot close an exact, tradable residual lot.
     let fully_filled = remaining_give == BigInt::from(0);
-    if resolve.effective_cancel_remainder || fully_filled {
+    if resolve.cancel_remainder || fully_filled {
         if let Err(rejection) = release(&mut give_delta, hold_side, &remaining_give) {
             return Ok(Err(rejection));
         }
@@ -67,12 +66,11 @@ pub(crate) fn apply_swap_resolve_remainder(
     }
 
     let side = policy.derive_side(resolve.offer.give_token_id(), resolve.offer.want_token_id());
-    let (canonical_base, filled_base) = if side == 1 {
-        (&resolve.canonical_quantized_give, &resolve.filled_give)
+    let remaining_base = if side == 1 {
+        remaining_give.clone()
     } else {
-        (&resolve.canonical_quantized_want, &resolve.filled_want)
+        resolve.offer.want_amount() - &resolve.filled_want
     };
-    let remaining_base = canonical_base - filled_base;
     let requantized = requantize_remaining_base_at_price(
         policy,
         resolve.offer.give_token_id(),
@@ -80,7 +78,7 @@ pub(crate) fn apply_swap_resolve_remainder(
         resolve.offer.give_token_decimals(),
         resolve.offer.want_token_decimals(),
         &remaining_base,
-        &resolve.canonical_price_ticks,
+        resolve.offer.price_ticks(),
     );
     let Some(requantized) = requantized else {
         if let Err(rejection) = release(&mut give_delta, hold_side, &remaining_give) {
@@ -129,7 +127,7 @@ pub(crate) fn apply_swap_resolve_remainder(
         requantized.effective_want.clone(),
         authorization.max_fee,
         authorization.min_net_receive,
-        resolve.canonical_price_ticks.clone(),
+        resolve.offer.price_ticks().clone(),
         resolve.offer.time_in_force(),
         resolve.offer.maker_is_left(),
         resolve.offer.created_height(),

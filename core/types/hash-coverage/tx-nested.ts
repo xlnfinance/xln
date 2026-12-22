@@ -44,10 +44,8 @@ export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
   ],
   swap_cancel_request: ['offerId'],
   swap_resolve: [
-    'offerId', 'fillRatio', 'fillNumerator', 'fillDenominator', 'cancelRemainder',
-    'comment', 'feeTokenId', 'feeAmount', 'executionGiveAmount', 'executionWantAmount',
-    'restingGiveTokenId', 'restingWantTokenId', 'restingPriceTicks', 'restingGiveAmount',
-    'restingWantAmount', 'restingQuantizedGive', 'restingQuantizedWant',
+    'offerId', 'giveTokenId', 'wantTokenId', 'expectedRestingGiveAmount',
+    'giveAmount', 'wantAmount', 'feeAmount', 'cancelRemainder', 'comment',
   ],
   settle_transition: [
     'kind', 'revision', 'previousWorkspaceHash', 'ops', 'executorIsLeft', 'memo',

@@ -695,8 +695,6 @@ fn offer(value: &SameJOffer) -> Result<CanonicalValue, EntityKernelError> {
             "createdHeight",
             number("createdHeight", value.created_height)?,
         ),
-        ("quantizedGive", big(&value.quantized_give)),
-        ("quantizedWant", big(&value.quantized_want)),
     ]))
 }
 

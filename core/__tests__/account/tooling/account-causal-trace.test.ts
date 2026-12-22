@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { summarizeRuntimeAccountCausality } from '../../../runtime/observability/account-causal-trace';
 import type { AccountInput } from '../../../types/account';
 import type { EntityInput } from '../../../entity/types';
+import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const ackFrame = {
   kind: 'ack_frame',
@@ -14,10 +15,7 @@ const ackFrame = {
       height: 11,
       timestamp: 123,
       jHeight: 4,
-      accountTxs: [{
-        type: 'swap_resolve',
-        data: { offerId: 'order-1', fillRatio: 65535, cancelRemainder: false },
-      }],
+      accountTxs: [queuedSwapCancellation('order-1')],
       prevFrameHash: '0xprev',
       accountStateRoot: '0xroot',
       stateHash: '0xstate',
@@ -41,7 +39,7 @@ describe('account causal trace', () => {
       to: '0xuser',
       ackHeight: 10,
       proposalHeight: 11,
-      proposalTxs: [{ type: 'swap_resolve', offerId: 'order-1', fillRatio: 65535 }],
+      proposalTxs: [{ type: 'swap_resolve', offerId: 'order-1' }],
       hasSwapTx: true,
     }]);
   });

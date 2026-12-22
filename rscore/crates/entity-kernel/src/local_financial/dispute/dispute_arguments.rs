@@ -451,8 +451,7 @@ pub(crate) fn started_exit_swap_arguments(
                 {
                     return false;
                 }
-                let (Ok(q_give), Ok(q_want)) =
-                    (word(&offer.quantized_give), word(&offer.quantized_want))
+                let (Ok(q_give), Ok(q_want)) = (word(&offer.give_amount), word(&offer.want_amount))
                 else {
                     return false;
                 };

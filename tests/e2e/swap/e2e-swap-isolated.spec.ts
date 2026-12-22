@@ -48,14 +48,10 @@ type SwapRuntimeWindow = Window & {
 
 type SwapResolveSnapshot = {
   offerId: string;
-  fillRatio: number;
-  fillNumerator: string;
-  fillDenominator: string;
   cancelRemainder: boolean;
-  executionGiveAmount: string | null;
-  executionWantAmount: string | null;
-  feeTokenId: number | null;
-  feeAmount: string | null;
+  giveAmount: string;
+  wantAmount: string;
+  feeAmount: string;
   comment: string;
 };
 
@@ -484,14 +480,10 @@ async function readSwapResolveSnapshotsFrom(
         for (const resolve of lifecycle.resolves ?? []) {
           out.push({
             offerId: String(lifecycle.offerId || ''),
-            fillRatio: Number(resolve.fillRatio || 0),
-            fillNumerator: String(resolve.fillNumerator ?? '0'),
-            fillDenominator: String(resolve.fillDenominator ?? '0'),
-            cancelRemainder: Boolean(resolve.cancelRemainder),
-            executionGiveAmount: resolve.executionGiveAmount === null ? null : resolve.executionGiveAmount.toString(),
-            executionWantAmount: resolve.executionWantAmount === null ? null : resolve.executionWantAmount.toString(),
-            feeTokenId: resolve.feeTokenId,
-            feeAmount: resolve.feeAmount === null ? null : resolve.feeAmount.toString(),
+            cancelRemainder: resolve.cancelRemainder,
+            giveAmount: resolve.giveAmount.toString(),
+            wantAmount: resolve.wantAmount.toString(),
+            feeAmount: resolve.feeAmount.toString(),
             comment: String(resolve.comment || ''),
           });
         }
@@ -925,12 +917,8 @@ test.describe('E2E Swap Isolated Flow', () => {
         const stpResolve = await waitForSwapResolveSnapshotByComment(alicePage, alice.entityId, hubId, /^STP:/);
         expect(stpResolve.cancelRemainder, 'self-trade taker must close without resting against own maker').toBe(true);
         expect(stpResolve.comment, 'self-trade resolve must identify STP in machine state').toMatch(/^STP:/);
-        expect(stpResolve.fillRatio, 'self-trade taker executes no fill').toBe(0);
-        expect(
-          stpResolve.executionGiveAmount,
-          'cancel-only history must not fabricate a monetary execution',
-        ).toBeNull();
-        expect(stpResolve.executionWantAmount).toBeNull();
+        expect(stpResolve.giveAmount, 'self-trade taker executes no fill').toBe('0');
+        expect(stpResolve.wantAmount).toBe('0');
 
         await expect
           .poll(async () => await readSwapOfferCount(alicePage, alice.entityId, alice.signerId, hubId), {
@@ -1099,26 +1087,20 @@ test.describe('E2E Swap Isolated Flow', () => {
         expect(bobToken2After).toBeGreaterThan(bobToken2Before);
 
         const aliceResolve = await waitForLatestSwapResolveSnapshot(alicePage, alice.entityId, hubId, 1);
-        expect(aliceResolve.executionGiveAmount, 'maker gives exactly 0.03 WETH').toBe('30000000000000000');
-        expect(aliceResolve.executionWantAmount, 'maker receives execution quote at resting ask, not taker limit').toBe(
+        expect(aliceResolve.giveAmount, 'maker gives exactly 0.03 WETH').toBe('30000000000000000');
+        expect(aliceResolve.wantAmount, 'maker receives execution quote at resting ask, not taker limit').toBe(
           wholeSwapTokenUnits(1, 75n).toString(),
         );
-        expect(aliceResolve.fillRatio, 'maker order is fully filled').toBe(65_535);
         expect(aliceResolve.cancelRemainder, 'maker order closes after full fill').toBe(true);
 
         const bobResolve = await waitForLatestSwapResolveSnapshot(bobPage, bob.entityId, hubId, 1);
-        expect(bobResolve.executionGiveAmount, 'buyer spends execution quote at 2500, not the 2600 limit').toBe(
+        expect(bobResolve.giveAmount, 'buyer spends execution quote at 2500, not the 2600 limit').toBe(
           wholeSwapTokenUnits(1, 75n).toString(),
         );
-        expect(bobResolve.executionWantAmount, 'buyer receives full 0.03 WETH target').toBe('30000000000000000');
-        if (bobResolve.executionGiveAmount === null) throw new Error('EXECUTED_GIVE_AMOUNT_MISSING');
-        expect(BigInt(bobResolve.executionGiveAmount), 'buyer source savings must be positive').toBeLessThan(
+        expect(bobResolve.wantAmount, 'buyer receives full 0.03 WETH target').toBe('30000000000000000');
+        expect(BigInt(bobResolve.giveAmount), 'buyer source savings must be positive').toBeLessThan(
           wholeSwapTokenUnits(1, 78n),
         );
-        expect(
-          BigInt(bobResolve.fillNumerator),
-          'source-savings exact ratio should be below full source spend',
-        ).toBeLessThan(BigInt(bobResolve.fillDenominator));
         expect(bobResolve.cancelRemainder, 'current taker closes unused source remainder after price improvement').toBe(
           true,
         );
@@ -1254,11 +1236,11 @@ test.describe('E2E Swap Isolated Flow', () => {
 
         const closed = await readClosedSwapResolveSnapshots(alicePage, alice.entityId, hubId);
         const filledGive = closed.reduce(
-          (sum, fill) => (fill.executionGiveAmount === null ? sum : sum + BigInt(fill.executionGiveAmount)),
+          (sum, fill) => sum + BigInt(fill.giveAmount),
           0n,
         );
         const filledWant = closed.reduce(
-          (sum, fill) => (fill.executionWantAmount === null ? sum : sum + BigInt(fill.executionWantAmount)),
+          (sum, fill) => sum + BigInt(fill.wantAmount),
           0n,
         );
         expect(filledGive, 'exactly half of the original0.04WETH maker order executes').toBe(20_000_000_000_000_000n);
@@ -1396,7 +1378,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         await expect(alicePage.getByTestId('swap-offer-cancel')).toHaveCount(0);
         const closed = await readClosedSwapResolveSnapshots(alicePage, alice.entityId, hubId);
         expect(closed).toHaveLength(2);
-        expect(closed.map(fill => [fill.executionGiveAmount, fill.executionWantAmount])).toEqual([
+        expect(closed.map(fill => [fill.giveAmount, fill.wantAmount])).toEqual([
           ['20000000000000000', '50000000'],
           ['40000000000000000', '100000000'],
         ]);
@@ -1409,9 +1391,9 @@ test.describe('E2E Swap Isolated Flow', () => {
         await expect(order.locator('summary')).toContainText('Closed · 2 executions');
         await order.locator('summary').click();
         for (const fill of closed) {
-          await expect(order.locator(`[data-field="gave"][data-amount="${fill.executionGiveAmount}"]`)).toBeVisible();
+          await expect(order.locator(`[data-field="gave"][data-amount="${fill.giveAmount}"]`)).toBeVisible();
           await expect(
-            order.locator(`[data-field="received"][data-amount="${fill.executionWantAmount}"]`),
+            order.locator(`[data-field="received"][data-amount="${fill.wantAmount}"]`),
           ).toBeVisible();
         }
         await alicePage.screenshot({ path: testInfo.outputPath('peer-swap-multi.png'), fullPage: true });
@@ -1518,10 +1500,9 @@ test.describe('E2E Swap Isolated Flow', () => {
             const closed = await readClosedSwapResolveSnapshots(peer.page, peer.entityId, hubId);
             expect(closed).toHaveLength(round);
             for (const fill of closed) {
-              expect(fill.executionGiveAmount).toBe(peer.give);
-              expect(fill.executionWantAmount).toBe(peer.want);
-              expect(fill.feeAmount).toBe(peer.fee);
-              expect(fill.feeTokenId).toBe(peer.fee === null ? null : 2);
+              expect(fill.giveAmount).toBe(peer.give);
+              expect(fill.wantAmount).toBe(peer.want);
+              expect(fill.feeAmount).toBe(peer.fee ?? '0');
             }
             const history = await openSwapHistory(peer.page, hubId);
             const rows = history.getByTestId('swap-history-order');
@@ -1674,7 +1655,7 @@ test.describe('E2E Swap Isolated Flow', () => {
         for (const peer of peerExecutions) {
           const closed = await readClosedSwapResolveSnapshots(peer.page, peer.entityId, hubId);
           expect(closed).toHaveLength(2);
-          expect(closed.map(fill => [fill.executionGiveAmount, fill.executionWantAmount])).toEqual(
+          expect(closed.map(fill => [fill.giveAmount, fill.wantAmount])).toEqual(
             expect.arrayContaining(peer.amounts),
           );
           await peer.page.getByTestId('nav-activity').locator('visible=true').first().click();

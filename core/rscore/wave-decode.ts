@@ -169,8 +169,6 @@ type WaveSwapOffer = {
   /** 0 when the maker is the LEFT entity, 1 when it is the RIGHT one. */
   makerIsRight: 0 | 1;
   createdHeight: number;
-  quantizedGive: string;
-  quantizedWant: string;
   crossJurisdiction: import('../types/cross-jurisdiction').CrossJurisdictionSwapRoute | null;
 };
 
@@ -820,7 +818,7 @@ const decodeOutput = (value: unknown): WaveOutput => {
       };
     }
     case 3: {
-      const fields = rscoreWireTuple(row, 19, 'output.swapOfferUpsert');
+      const fields = rscoreWireTuple(row, 17, 'output.swapOfferUpsert');
       const makerIsRight = rscoreWireInt(fields[14], 'output.makerIsRight');
       if (makerIsRight !== 0 && makerIsRight !== 1) return rscoreWireDecodeFail(`output.makerIsRight:${makerIsRight}`);
       return {
@@ -841,12 +839,10 @@ const decodeOutput = (value: unknown): WaveOutput => {
           timeInForce: fields[13] === null ? null : rscoreWireInt(fields[13], 'output.timeInForce'),
           makerIsRight,
           createdHeight: rscoreWireInt(fields[15], 'output.createdHeight'),
-          quantizedGive: rscoreWireBig(fields[16], 'output.quantizedGive').toString(),
-          quantizedWant: rscoreWireBig(fields[17], 'output.quantizedWant').toString(),
-          crossJurisdiction: fields[18] === null
+          crossJurisdiction: fields[16] === null
             ? null
             : decodeRscoreCanonicalValue(
-                fields[18],
+                fields[16],
                 'output.crossJurisdiction',
               ) as import('../types/cross-jurisdiction').CrossJurisdictionSwapRoute,
         },
@@ -942,8 +938,6 @@ export const waveOutputRow = (output: WaveOutput): ShadowOutputRow => {
         offer.timeInForce,
         offer.makerIsRight,
         offer.createdHeight,
-        offer.quantizedGive,
-        offer.quantizedWant,
         offer.crossJurisdiction === null ? null : canonicalValueWire(offer.crossJurisdiction),
       ];
     }
@@ -1043,8 +1037,6 @@ const outputWire = (output: WaveOutput): RscoreWireValue => {
         offer.timeInForce,
         offer.makerIsRight,
         offer.createdHeight,
-        offer.quantizedGive,
-        offer.quantizedWant,
         offer.crossJurisdiction === null ? null : canonicalValueWire(offer.crossJurisdiction),
       ];
     }

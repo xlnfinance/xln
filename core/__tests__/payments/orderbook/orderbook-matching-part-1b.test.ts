@@ -25,7 +25,6 @@ import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/index
 import { handleSwapResolve } from '../../../account/tx/handlers/swap/resolve/index';
 
 import {
-  deriveCanonicalSwapFillRatio,
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
 } from '../../../books/swap/swap-execution';
@@ -46,6 +45,7 @@ import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const TESTNET_STACK = `stack:31337:0x${'11'.repeat(20)}`;
 
@@ -144,7 +144,7 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
       deltas.set(tokenId, delta);
     }
     const giveDelta = deltas.get(offer.giveTokenId)!;
-    const heldGiveAmount = offer.quantizedGive ?? offer.giveAmount;
+    const heldGiveAmount = offer.giveAmount;
     if (offer.makerIsLeft) giveDelta.leftHold += heldGiveAmount;
     else giveDelta.rightHold += heldGiveAmount;
   }
@@ -291,10 +291,8 @@ const makeCrossLifecycleOffer = (
     createdHeight,
     giveTokenId: 1,
     giveAmount: lots * SWAP_LOT_SCALE,
-    quantizedGive: lots * SWAP_LOT_SCALE,
     wantTokenId: 1,
     wantAmount: lots * SWAP_LOT_SCALE,
-    quantizedWant: lots * SWAP_LOT_SCALE,
     timeInForce,
     priceTicks: ORDERBOOK_PRICE_SCALE,
     crossJurisdiction: route,
@@ -340,19 +338,10 @@ describe('orderbook matching execution mapping', () => {
       wantAmount: (2000n * lot) / 10_000n,
       createdHeight: 1,
       priceTicks: 1000n,
-      quantizedGive: 2n * lot,
-      quantizedWant: (2000n * lot) / 10_000n,
     } satisfies SwapOffer);
-    const accountTx: Extract<AccountTx, { type: 'swap_resolve' }> = {
-      type: 'swap_resolve',
-      data: {
-        offerId: 'maker-partial',
-        fillRatio: 32768,
-        cancelRemainder: false,
-        executionGiveAmount: lot,
-        executionWantAmount: (1000n * lot) / 10_000n,
-      },
-    };
+    const accountTx = swapResolveTx(accountMachine.state.swapOffers.get('maker-partial')!, {
+      giveAmount: lot, wantAmount: (1000n * lot) / 10_000n,
+    });
     const committedOffer = accountMachine.state.swapOffers.get('maker-partial');
     expect(Object.isFrozen(committedOffer)).toBe(true);
 
@@ -366,8 +355,6 @@ describe('orderbook matching execution mapping', () => {
     expect(remaining!.priceTicks).toBe(1000n);
     expect(remaining!.giveAmount).toBe(lot);
     expect(remaining!.wantAmount).toBe((1000n * lot) / 10_000n);
-    expect(remaining!.quantizedGive).toBe(lot);
-    expect(remaining!.quantizedWant).toBe((1000n * lot) / 10_000n);
   });
 
   test('price improvement releases savings without enlarging a GTC buy remainder', async () => {
@@ -381,21 +368,12 @@ describe('orderbook matching execution mapping', () => {
       wantAmount: 200n * lot,
       createdHeight: 1,
       priceTicks: 1100n,
-      quantizedGive: 22n * lot,
-      quantizedWant: 200n * lot,
     } satisfies SwapOffer);
     const result = await applyFixtureSwapResolve(
       accountMachine,
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'buyer-price-improvement-partial',
-          fillRatio: deriveCanonicalSwapFillRatio(22n * lot, 10n * lot),
-          cancelRemainder: false,
-          executionGiveAmount: 10n * lot,
-          executionWantAmount: 100n * lot,
-        },
-      },
+      swapResolveTx(accountMachine.state.swapOffers.get('buyer-price-improvement-partial')!, {
+        giveAmount: 10n * lot, wantAmount: 100n * lot,
+      }),
       false,
     );
 
@@ -405,79 +383,8 @@ describe('orderbook matching execution mapping', () => {
     expect(remaining).toMatchObject({
       giveAmount: 11n * lot,
       wantAmount: 100n * lot,
-      quantizedGive: 11n * lot,
-      quantizedWant: 100n * lot,
     });
     expect(accountMachine.state.deltas.get(5)!.leftHold).toBe(11n * lot);
-  });
-
-  test.each([
-    ['priceTicks', { priceTicks: undefined }],
-    ['quantizedGive', { quantizedGive: undefined }],
-    ['quantizedWant', { quantizedWant: undefined }],
-  ])(
-    'rejects swap_resolve against a committed offer missing %s instead of reconstructing it',
-    async (_field, override) => {
-      const lot = SWAP_LOT_SCALE;
-      const accountMachine = makeAccountMachine({
-        offerId: 'maker-incomplete',
-        makerIsLeft: true,
-        giveTokenId: 2,
-        giveAmount: 2n * lot,
-        wantTokenId: 5,
-        wantAmount: (2000n * lot) / 10_000n,
-        createdHeight: 1,
-        priceTicks: 1000n,
-        quantizedGive: 2n * lot,
-        quantizedWant: (2000n * lot) / 10_000n,
-        ...override,
-      } as SwapOffer);
-      const accountTx: Extract<AccountTx, { type: 'swap_resolve' }> = {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'maker-incomplete',
-          fillRatio: 32768,
-          cancelRemainder: false,
-          executionGiveAmount: lot,
-          executionWantAmount: (1000n * lot) / 10_000n,
-        },
-      };
-
-      const resolveResult = await applyFixtureSwapResolve(accountMachine, accountTx, false);
-      expect(resolveResult.ok).toBe(false);
-      expect(accountTxFailureMessage(resolveResult)).toContain('missing canonical price or quantized amounts');
-    },
-  );
-
-  test('rejects a resolve whose claimed resting price differs from the committed price', async () => {
-    const lot = SWAP_LOT_SCALE;
-    const accountMachine = makeAccountMachine({
-      offerId: 'maker-price-claim',
-      makerIsLeft: true,
-      giveTokenId: 2,
-      giveAmount: 2n * lot,
-      wantTokenId: 5,
-      wantAmount: (2000n * lot) / 10_000n,
-      createdHeight: 1,
-      priceTicks: 1000n,
-      quantizedGive: 2n * lot,
-      quantizedWant: (2000n * lot) / 10_000n,
-    } satisfies SwapOffer);
-    const accountTx: Extract<AccountTx, { type: 'swap_resolve' }> = {
-      type: 'swap_resolve',
-      data: {
-        offerId: 'maker-price-claim',
-        fillRatio: 32768,
-        cancelRemainder: false,
-        executionGiveAmount: lot,
-        executionWantAmount: (1000n * lot) / 10_000n,
-        restingPriceTicks: 900n,
-      },
-    };
-
-    const resolveResult = await applyFixtureSwapResolve(accountMachine, accountTx, false);
-    expect(resolveResult.ok).toBe(false);
-    expect(accountTxFailureMessage(resolveResult)).toContain('Resting swap terms mismatch live offer');
   });
 
   test('auto-cancels prices outside the 30% anchor band instead of resting them', () => {
@@ -559,7 +466,7 @@ describe('orderbook matching execution mapping', () => {
     const finalBook = result.bookUpdates.at(-1)?.book;
 
     expect(cancelOp).toBeDefined();
-    expect(cancelOp!.tx.data.fillRatio).toBe(0);
+    expect(cancelOp!.tx.data.giveAmount).toBe(0n);
     expect(cancelOp!.tx.data.cancelRemainder).toBe(true);
     expect(finalBook).toBeDefined();
     expect(getBookOrder(finalBook!, orderKey(TAKER_ACCOUNT, 'taker-buy-too-high'))).toBeNull();
@@ -680,7 +587,7 @@ describe('orderbook matching execution mapping', () => {
     const finalBook = result.bookUpdates.at(-1)?.book;
 
     expect(farCancel).toBeDefined();
-    expect(farCancel!.tx.data.fillRatio).toBe(0);
+    expect(farCancel!.tx.data.giveAmount).toBe(0n);
     expect(farCancel!.tx.data.cancelRemainder).toBe(true);
     expect(finalBook).toBeDefined();
     expect(getBookOrder(finalBook!, orderKey(FAR_MAKER_ACCOUNT, 'far-ask'))).toBeNull();
@@ -819,8 +726,6 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 1,
       timeInForce: 0,
       priceTicks: 1000n,
-      quantizedGive: SWAP_LOT_SCALE,
-      quantizedWant: (1000n * SWAP_LOT_SCALE) / 10_000n,
     } satisfies SwapOffer;
 
     const takerOffer = {
@@ -836,8 +741,6 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 2,
       timeInForce: 0,
       priceTicks: 1400n,
-      quantizedGive: (1400n * SWAP_LOT_SCALE) / 10_000n,
-      quantizedWant: SWAP_LOT_SCALE,
     } satisfies SwapOffer;
 
     const takerAccount = makeAccountMachine(takerOffer);
@@ -1117,10 +1020,7 @@ describe('orderbook matching execution mapping', () => {
     }
     const accounts = new Map(offers.map(offer => [offer.accountId, makeAccountMachine([offer])]));
     for (const pendingOffer of [offers[0]!, offers[3]!]) {
-      accounts.get(pendingOffer.accountId)!.mempool.push({
-        type: 'swap_resolve',
-        data: { offerId: pendingOffer.offerId, fillRatio: 0, cancelRemainder: true },
-      });
+      accounts.get(pendingOffer.accountId)!.mempool.push(swapResolveTx(pendingOffer));
     }
     const entityState = {
       config: catalogAnchoredConfig,
@@ -1569,10 +1469,8 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 2,
       giveTokenId: 2,
       giveAmount: remainingSource,
-      quantizedGive: remainingSource,
       wantTokenId: 1,
       wantAmount: remainingTarget,
-      quantizedWant: remainingTarget,
       timeInForce: 0,
       priceTicks: 25_000_000n,
       crossJurisdiction: route,
@@ -1685,10 +1583,8 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 2,
       giveTokenId: 1,
       giveAmount: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
-      quantizedGive: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
       wantTokenId: 2,
       wantAmount: lot,
-      quantizedWant: lot,
       timeInForce: 0,
       priceTicks: 25_000_000n,
       crossJurisdiction: takerRoute,
@@ -1800,10 +1696,8 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 1,
       giveTokenId: 2,
       giveAmount: lot,
-      quantizedGive: lot,
       wantTokenId: 1,
       wantAmount: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
-      quantizedWant: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
       timeInForce: 0,
       priceTicks: 25_000_000n,
       crossJurisdiction: staleRoute,
@@ -1836,10 +1730,8 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 2,
       giveTokenId: 1,
       giveAmount: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
-      quantizedGive: quoteAmountAtPrice(2, 1, lot, 25_000_000n),
       wantTokenId: 2,
       wantAmount: lot,
-      quantizedWant: lot,
       timeInForce: 0,
       priceTicks: 25_000_000n,
       crossJurisdiction: takerRoute,

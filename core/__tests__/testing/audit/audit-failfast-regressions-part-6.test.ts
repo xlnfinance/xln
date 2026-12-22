@@ -129,6 +129,7 @@ import type { EntityTx } from '../../../types/entity-tx';
 import {
   isProposedAccountFrame,
 } from '../../../account/consensus/result';
+import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const makeSingleSignerConfig = (): EntityState['config'] => ({
   mode: 'proposer-based',
@@ -403,8 +404,6 @@ describe('audit fail-fast regressions', () => {
       minNetReceive: 2_000n,
       makerIsLeft: false,
       createdHeight: 1,
-      quantizedGive: 1_000n,
-      quantizedWant: 2_000n,
       priceTicks: 2_000n,
     });
     hubState.accounts.set(userId, account);
@@ -558,8 +557,6 @@ describe('audit fail-fast regressions', () => {
       minNetReceive: 2_000n,
       makerIsLeft: false,
       createdHeight: 1,
-      quantizedGive: 1_000n,
-      quantizedWant: 2_000n,
       priceTicks: 2_000n,
     });
     hubState.accounts.set(userId, account);
@@ -720,10 +717,7 @@ describe('audit fail-fast regressions', () => {
       userId,
       makeProposalAccount(
         [
-          {
-            type: 'swap_resolve',
-            data: { offerId: 'pending-fill', fillRatio: 32_768, cancelRemainder: false },
-          } as AccountTx,
+          queuedSwapCancellation('pending-fill'),
         ],
         hubId,
         userId,

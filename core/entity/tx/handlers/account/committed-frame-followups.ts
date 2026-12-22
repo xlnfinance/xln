@@ -133,12 +133,8 @@ export function applyCommittedAccountFrameFollowups(
   for (const accountTx of committedFrame.accountTxs) {
     if (HEAVY_LOGS) accountFollowupLog.debug('frame.tx', { type: accountTx.type });
     // The bilateral commit already validated these exact execution amounts.
-    // A proposal, cancellation, balance change, or rounded ratio is not a fill.
-    if (
-      accountTx.type === 'swap_resolve' &&
-      (accountTx.data.executionGiveAmount ?? 0n) > 0n &&
-      (accountTx.data.executionWantAmount ?? 0n) > 0n
-    ) {
+    // A proposal, cancellation or balance change is not a fill.
+    if (accountTx.type === 'swap_resolve' && accountTx.data.giveAmount > 0n) {
       candidateEffects.push({
         kind: 'runtimeEvent',
         eventName: 'SwapFilled',
@@ -148,8 +144,8 @@ export function applyCommittedAccountFrameFollowups(
           offerId: accountTx.data.offerId,
           accountHeight: committedFrame.height,
           accountFrameHash: committedFrame.stateHash,
-          executionGiveAmount: accountTx.data.executionGiveAmount,
-          executionWantAmount: accountTx.data.executionWantAmount,
+          giveAmount: accountTx.data.giveAmount,
+          wantAmount: accountTx.data.wantAmount,
         },
       });
     }

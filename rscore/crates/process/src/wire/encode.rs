@@ -140,8 +140,6 @@ fn account_output(value: &AccountOutput) -> AbiValue {
             offer.time_in_force.map_or(AbiValue::Nil, integer),
             AbiValue::Integer(i128::from(!offer.maker_is_left)),
             integer(offer.created_height),
-            AbiValue::Text(offer.quantized_give.to_string()),
-            AbiValue::Text(offer.quantized_want.to_string()),
             offer
                 .cross_jurisdiction
                 .as_ref()

@@ -25,7 +25,7 @@ export type HarnessTxSpec =
    * stateful-command precondition at instantiate time). */
   | { kind: 'htlc_resolve'; lockId: number; outcome: 'secret' | 'error' }
   | { kind: 'swap_offer'; offerId: number; giveTokenId: number; wantTokenId: number; amount: bigint }
-  /** REMOVE op: `swap_resolve` fillRatio 0 + cancelRemainder → `swapOffers.del`.
+  /** REMOVE op: `swap_resolve` without a fill → `swapOffers.del`.
    * Only the maker's counterparty may resolve (preconditioned at instantiate). */
   | { kind: 'swap_cancel'; offerId: number }
   /** Cross-j pull lock → `pulls.put` (route+binding built by production builders). */

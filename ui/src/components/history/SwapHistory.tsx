@@ -27,9 +27,9 @@ function OrderRecord({ order }: { order: Order }) {
     {order.liveGiveAmount !== null && <div className="kv"><span className="k">Remaining</span><span className="v num">{amount(order.liveGiveAmount, order.giveTokenId)}</span></div>}
     {order.resolves.map((fill, index) => <div key={`${fill.height}:${index}`} className="card">
       <div className="caps">{fill.cancelRemainder ? 'Remainder cancelled' : 'Execution'}{proMode ? ` · frame #${fill.height}` : ''}</div>
-      <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.executionGiveAmount?.toString()}>{amount(fill.executionGiveAmount, order.giveTokenId)}</span></div>
-      <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.executionWantAmount?.toString()}>{amount(fill.executionWantAmount, order.wantTokenId)}</span></div>
-      {fill.feeTokenId !== null && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount?.toString()}>{amount(fill.feeAmount, fill.feeTokenId)}</span></div>}
+      <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.giveAmount.toString()}>{amount(fill.giveAmount, order.giveTokenId)}</span></div>
+      <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.wantAmount.toString()}>{amount(fill.wantAmount, order.wantTokenId)}</span></div>
+      {fill.feeAmount > 0n && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount.toString()}>{amount(fill.feeAmount, order.wantTokenId)}</span></div>}
       {fill.comment && <p className="note">{fill.comment}</p>}
     </div>)}
     {order.resolves.length === 0 && <p className="note">No execution recorded.</p>}

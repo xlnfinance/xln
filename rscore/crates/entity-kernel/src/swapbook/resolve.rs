@@ -1,15 +1,14 @@
 use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
-use xln_rscore_engine::AccountTx;
+use xln_rscore_engine::{
+    AccountTx, SwapNetAuthorization, assert_fill_authorization, fill_policy_fee,
+};
 
 use crate::EntityKernelError;
 
 use super::book::BookEvent;
-use super::math::{
-    base_amount_from_lots, ceil_div, quote_amount, quote_amount_from_weighted_lots, ratio_u16,
-    reduced_ratio, side_for,
-};
+use super::math::{base_amount_from_lots, quote_amount, quote_amount_from_weighted_lots, side_for};
 use super::{BookState, PairDimensions, SameJOffer, Side};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,21 +16,6 @@ struct FillAggregate {
     filled_lots: BigInt,
     original_lots: BigInt,
     weighted_cost: BigInt,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ExecutionOffer {
-    give_token_id: u32,
-    give_token_decimals: u32,
-    give_amount: BigInt,
-    want_token_id: u32,
-    want_token_decimals: u32,
-    want_amount: BigInt,
-    max_fee: BigInt,
-    min_net_receive: BigInt,
-    price_ticks: BigInt,
-    quantized_give: BigInt,
-    quantized_want: BigInt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,174 +78,30 @@ fn split_order_id(order_id: &str) -> Result<(String, String), EntityKernelError>
     Ok((account_id.to_string(), offer_id.to_string()))
 }
 
-fn authorization_valid(offer: &ExecutionOffer) -> bool {
-    offer.give_amount > BigInt::from(0)
-        && offer.want_amount > BigInt::from(0)
-        && offer.max_fee >= BigInt::from(0)
-        && offer.max_fee <= offer.want_amount
-        && offer.min_net_receive >= BigInt::from(0)
-        && offer.min_net_receive <= offer.want_amount
-        && &offer.max_fee + &offer.min_net_receive <= offer.want_amount
-}
-
-fn requantized_authorization(
-    source: &SameJOffer,
-    next_give: &BigInt,
-    next_want: &BigInt,
-) -> Result<(BigInt, BigInt), EntityKernelError> {
-    if next_give <= &BigInt::from(0)
-        || next_give > &source.give_amount
-        || next_want <= &BigInt::from(0)
-    {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_REMAINDER_INVALID",
-        });
-    }
-    let removed_give = &source.give_amount - next_give;
-    let removed_fee = &source.max_fee * &removed_give / &source.give_amount;
-    let removed_min = ceil_div(&source.min_net_receive * removed_give, &source.give_amount);
-    let min_net_receive = &source.min_net_receive - removed_min;
-    let raw_max_fee = &source.max_fee - removed_fee;
-    let max_allowed_fee = if next_want > &min_net_receive {
-        next_want - &min_net_receive
-    } else {
-        BigInt::from(0)
-    };
-    let max_fee = raw_max_fee.min(max_allowed_fee);
-    if max_fee < BigInt::from(0) || max_fee > *next_want {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_MAX_FEE_INVALID",
-        });
-    }
-    if min_net_receive < BigInt::from(0) || min_net_receive > *next_want {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_MIN_RECEIVE_INVALID",
-        });
-    }
-    if &max_fee + &min_net_receive > *next_want {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_SUM_EXCEEDS_WANT",
-        });
-    }
-    Ok((max_fee, min_net_receive))
-}
-
-fn current_execution_offer(snapshot: &SameJOffer) -> ExecutionOffer {
-    ExecutionOffer {
-        give_token_id: snapshot.give_token_id,
-        give_token_decimals: snapshot.give_token_decimals,
-        give_amount: snapshot.give_amount.clone(),
-        want_token_id: snapshot.want_token_id,
-        want_token_decimals: snapshot.want_token_decimals,
-        want_amount: snapshot.want_amount.clone(),
-        max_fee: snapshot.max_fee.clone(),
-        min_net_receive: snapshot.min_net_receive.clone(),
-        price_ticks: snapshot.price_ticks.clone(),
-        quantized_give: snapshot.give_amount.clone(),
-        quantized_want: snapshot.want_amount.clone(),
-    }
-}
-
-fn resting_execution_offer(
-    snapshot: &SameJOffer,
-    resting_price: &BigInt,
-    original_lots: &BigInt,
-    dimensions: PairDimensions,
-) -> Result<ExecutionOffer, EntityKernelError> {
-    let base = base_amount_from_lots(dimensions.base_token_decimals, original_lots);
-    let quote = quote_amount(dimensions, &base, resting_price);
-    let side = side_for(snapshot.give_token_id, snapshot.want_token_id);
-    let (give, want) = match side {
+/// Base and quote in the maker's direction.
+fn in_offer_direction(offer: &SameJOffer, base: BigInt, quote: BigInt) -> (BigInt, BigInt) {
+    match side_for(offer.give_token_id, offer.want_token_id) {
         Side::Ask => (base, quote),
         Side::Bid => (quote, base),
-    };
-    let (max_fee, min_net_receive) = requantized_authorization(snapshot, &give, &want)?;
-    Ok(ExecutionOffer {
-        give_token_id: snapshot.give_token_id,
-        give_token_decimals: snapshot.give_token_decimals,
-        give_amount: give.clone(),
-        want_token_id: snapshot.want_token_id,
-        want_token_decimals: snapshot.want_token_decimals,
-        want_amount: want.clone(),
-        max_fee,
-        min_net_receive,
-        price_ticks: resting_price.clone(),
-        quantized_give: give,
-        quantized_want: want,
-    })
-}
-
-fn fill_authorization(
-    offer: &ExecutionOffer,
-    filled_give: &BigInt,
-    filled_want: &BigInt,
-    closes: bool,
-) -> (BigInt, BigInt) {
-    let mut numerator = filled_give.clone();
-    let mut denominator = offer.give_amount.clone();
-    if closes {
-        let capped = filled_want.clone().min(offer.want_amount.clone());
-        if &capped * &denominator > &numerator * &offer.want_amount {
-            numerator = capped;
-            denominator = offer.want_amount.clone();
-        }
     }
-    (
-        &offer.max_fee * &numerator / &denominator,
-        ceil_div(&offer.min_net_receive * numerator, &denominator),
-    )
 }
 
-fn policy_fee(
-    offer: &ExecutionOffer,
-    give: &BigInt,
-    want: &BigInt,
-    bps: u16,
-    closes: bool,
-) -> BigInt {
-    let policy = ExecutionOffer {
-        max_fee: &offer.want_amount * BigInt::from(bps) / BigInt::from(10_000_u32),
-        min_net_receive: &offer.want_amount
-            - (&offer.want_amount * BigInt::from(bps) / BigInt::from(10_000_u32)),
-        ..offer.clone()
-    };
-    fill_authorization(&policy, give, want, closes).0
-}
-
-fn assert_authorized(
-    offer: &ExecutionOffer,
-    filled_give: &BigInt,
-    filled_want: &BigInt,
-    fee: &BigInt,
-    closes: bool,
+/// The book and the Account must describe one remainder, or this Hub would
+/// sell what the maker no longer offers.
+fn assert_fill_matches_offer(
+    order_id: &str,
+    offer: &SameJOffer,
+    limit_price: &BigInt,
+    original_lots: &BigInt,
+    dimensions: PairDimensions,
 ) -> Result<(), EntityKernelError> {
-    if !authorization_valid(offer)
-        || filled_give < &BigInt::from(0)
-        || filled_give > &offer.give_amount
-    {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_FILL_GIVE_INVALID",
-        });
-    }
-    if filled_want < &BigInt::from(0)
-        || fee < &BigInt::from(0)
-        || fee > filled_want
-        || (filled_want > &BigInt::from(0) && fee >= filled_want)
-    {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_FILL_WANT_INVALID",
-        });
-    }
-    let allowed = fill_authorization(offer, filled_give, filled_want, closes);
-    if fee > &allowed.0 {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_MAX_FEE_EXCEEDED",
-        });
-    }
-    if filled_want - fee < allowed.1 {
-        return Err(EntityKernelError::SwapRejected {
-            code: "SWAP_NET_AUTH_MIN_RECEIVE_NOT_MET",
-        });
+    let base = base_amount_from_lots(dimensions.base_token_decimals, original_lots);
+    let quote = quote_amount(dimensions, &base, limit_price);
+    let (give, want) = in_offer_direction(offer, base, quote);
+    if &offer.price_ticks != limit_price || offer.give_amount != give || offer.want_amount != want {
+        return Err(EntityKernelError::orderbook(format!(
+            "ORDERBOOK_FILL_TERMS_MISMATCH:{order_id}"
+        )));
     }
     Ok(())
 }
@@ -287,71 +127,75 @@ fn build_plan(
     if !current_taker && &fill.weighted_cost % &fill.filled_lots != BigInt::from(0) {
         return Err(EntityKernelError::orderbook("ORDERBOOK_FILL_LOOKUP_FAILED"));
     }
-    let resting_price = &fill.weighted_cost / &fill.filled_lots;
-    let execution = if current_taker {
-        current_execution_offer(current)
+    let offer = if current_taker {
+        current
     } else {
-        let source = batch
+        batch
             .get(order_id)
             .copied()
             .or_else(|| offers.get(&(account_id.clone(), offer_id.clone())))
-            .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_FILL_SOURCE_MISSING"))?;
-        resting_execution_offer(source, &resting_price, &fill.original_lots, dimensions)?
+            .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_SAME_SNAPSHOT_MISSING"))?
     };
-    let base = base_amount_from_lots(dimensions.base_token_decimals, &fill.filled_lots);
-    let quote = quote_amount_from_weighted_lots(dimensions, &fill.weighted_cost);
-    let (execution_give, execution_want) =
-        match side_for(execution.give_token_id, execution.want_token_id) {
-            Side::Bid => (quote, base),
-            Side::Ask => (base, quote),
-        };
-    let closes = !book.orders.contains_key(order_id);
-    let (numerator, denominator) =
-        reduced_ratio(execution_give.clone(), execution.quantized_give.clone());
-    let fill_ratio = ratio_u16(&numerator, &denominator);
-    let fee = current_taker
-        .then(|| {
-            policy_fee(
-                &execution,
-                &execution_give,
-                &execution_want,
-                taker_fee_bps,
-                closes,
-            )
-        })
-        .filter(|value| value > &BigInt::from(0));
-    let zero_fee = BigInt::from(0);
-    assert_authorized(
-        &execution,
-        &execution_give,
-        &execution_want,
-        fee.as_ref().unwrap_or(&zero_fee),
-        closes,
+    // A maker trades at its own limit. A taker may trade at several better prices.
+    let limit_price = if current_taker {
+        offer.price_ticks.clone()
+    } else {
+        &fill.weighted_cost / &fill.filled_lots
+    };
+    assert_fill_matches_offer(
+        order_id,
+        offer,
+        &limit_price,
+        &fill.original_lots,
+        dimensions,
     )?;
+    let (give_amount, want_amount) = in_offer_direction(
+        offer,
+        base_amount_from_lots(dimensions.base_token_decimals, &fill.filled_lots),
+        quote_amount_from_weighted_lots(dimensions, &fill.weighted_cost),
+    );
+    let cancel_remainder = !book.orders.contains_key(order_id);
+    let fee_amount = if current_taker {
+        fill_policy_fee(
+            &offer.give_amount,
+            &offer.want_amount,
+            &give_amount,
+            &want_amount,
+            taker_fee_bps,
+            cancel_remainder,
+        )
+    } else {
+        BigInt::from(0)
+    };
+    assert_fill_authorization(
+        &offer.give_amount,
+        &offer.want_amount,
+        &SwapNetAuthorization {
+            max_fee: offer.max_fee.clone(),
+            min_net_receive: offer.min_net_receive.clone(),
+        },
+        &give_amount,
+        &want_amount,
+        &fee_amount,
+        cancel_remainder,
+    )
+    .map_err(|error| EntityKernelError::SwapRejected { code: error.code() })?;
     Ok(ResolvePlan {
         account_id,
-        offer_id: offer_id.clone(),
         tx: AccountTx::SwapResolve {
-            offer_id,
-            fill_ratio,
-            fill_numerator: Some(numerator),
-            fill_denominator: Some(denominator),
-            cancel_remainder: closes,
+            offer_id: offer_id.clone(),
+            give_token_id: offer.give_token_id,
+            want_token_id: offer.want_token_id,
+            expected_resting_give_amount: offer.give_amount.clone(),
+            give_amount,
+            want_amount,
+            fee_amount,
+            cancel_remainder,
             comment: current_taker
                 .then(|| resolve_comment.map(str::to_string))
                 .flatten(),
-            fee_token_id: fee.as_ref().map(|_| execution.want_token_id),
-            fee_amount: fee,
-            execution_give_amount: Some(execution_give),
-            execution_want_amount: Some(execution_want),
-            resting_give_token_id: Some(execution.give_token_id),
-            resting_want_token_id: Some(execution.want_token_id),
-            resting_price_ticks: Some(execution.price_ticks),
-            resting_give_amount: Some(execution.give_amount),
-            resting_want_amount: Some(execution.want_amount),
-            resting_quantized_give: Some(execution.quantized_give),
-            resting_quantized_want: Some(execution.quantized_want),
         },
+        offer_id,
     })
 }
 

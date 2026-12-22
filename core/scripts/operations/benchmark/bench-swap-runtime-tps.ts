@@ -139,12 +139,13 @@ const sameResolveTx = (index: number): AccountTx => ({
   type: 'swap_resolve',
   data: {
     offerId: `same-${index}`,
-    fillRatio: 65_535,
-    fillNumerator: 1n,
-    fillDenominator: 1n,
+    giveTokenId: 2,
+    wantTokenId: 1,
+    expectedRestingGiveAmount: SWAP_LOT_SCALE,
+    giveAmount: SWAP_LOT_SCALE,
+    wantAmount,
+    feeAmount: 0n,
     cancelRemainder: true,
-    executionGiveAmount: SWAP_LOT_SCALE,
-    executionWantAmount: wantAmount,
   },
 });
 

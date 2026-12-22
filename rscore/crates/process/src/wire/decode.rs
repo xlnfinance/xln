@@ -11,7 +11,7 @@ use xln_rscore_engine::{
 use xln_rscore_runtime::restore::account_abi;
 
 use crate::wire_value::{
-    bigint, boolean, bounded_u32, entity, exact, fixed_bytes, hex_fixed, integer, js_number,
+    boolean, bounded_u32, entity, exact, fixed_bytes, hex_fixed, integer, js_number,
     optional_bytes, strict_boolean, text, token, tuple, unsigned,
 };
 use crate::{PROCESS_ABI_VERSION, PROCESS_PROFILE, ProcessError};
@@ -623,14 +623,10 @@ pub(crate) fn decode_swap_offers(value: &AbiValue) -> Result<Vec<SwapOffer>, Pro
         .collect()
 }
 
-/// Bootstrap receives the complete resting offer. Quantized lots equal the
-/// resting amounts only at live cutover; exact recovery preserves them below.
+/// Bootstrap receives the complete resting offer.
 fn decode_seed_swap_offer(value: &AbiValue) -> Result<SwapOffer, ProcessError> {
     let row = exact(tuple(value)?, 14, "seedSwapOffer")?;
-    let give_amount = bigint(&row[3], "giveAmount")?;
-    let want_amount = bigint(&row[6], "wantAmount")?;
-    let mut offer = account_abi::offer_fields(row, give_amount.clone(), want_amount.clone())?;
-    offer.restore_quantized(give_amount, want_amount)?;
+    let mut offer = account_abi::offer_fields(row)?;
     offer.set_cross_jurisdiction(match &row[13] {
         AbiValue::Nil => None,
         value => Some(account_abi::canonical_object(

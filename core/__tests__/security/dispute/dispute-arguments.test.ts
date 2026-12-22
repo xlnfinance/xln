@@ -11,6 +11,7 @@ import { LIMITS } from '../../../config/constants';
 import { buildCanonicalProofBatches } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 const TEST_WATCH_SEED = `0x${'d1'.repeat(32)}`;
 
 function offer(offerId: string, makerIsLeft: boolean, giveTokenId: number, wantTokenId: number): SwapOffer {
@@ -22,8 +23,6 @@ function offer(offerId: string, makerIsLeft: boolean, giveTokenId: number, wantT
     wantAmount: 200n,
     makerIsLeft,
     createdHeight: 1,
-    quantizedGive: 100n,
-    quantizedWant: 200n,
   };
 }
 
@@ -113,15 +112,8 @@ describe('frozen AccountState dispute arguments', () => {
       return [id, offer(id, index % 2 === 0, 1, 2)];
     });
     const account = accountWithSwaps(orders);
-    account.mempool = orders.map(([offerId], index) => ({
-      type: 'swap_resolve',
-      data: {
-        offerId,
-        fillRatio: index + 1_000,
-        executionGiveAmount: BigInt(index + 1),
-        executionWantAmount: BigInt((index + 1) * 2),
-        cancelRemainder: false,
-      },
+    account.mempool = orders.map(([, order], index) => swapResolveTx(order, {
+      giveAmount: BigInt(index + 1), wantAmount: BigInt((index + 1) * 2),
     }));
     const chunks = buildCanonicalProofBatches(account);
     expect(chunks.map(batch => batch.swaps.length)).toEqual([29, 5]);
@@ -300,9 +292,9 @@ describe('frozen AccountState dispute arguments', () => {
       ['a-left-owned', offer('a-left-owned', true, 1, 2)],
     ]);
     account.mempool = [
-      { type: 'swap_resolve', data: { offerId: 'a-left-owned', fillRatio: 111, executionGiveAmount: 11n, executionWantAmount: 22n, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'z-right-owned', fillRatio: 222, executionGiveAmount: 33n, executionWantAmount: 66n, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'unrelated', fillRatio: 333, executionGiveAmount: 44n, executionWantAmount: 88n, cancelRemainder: false } },
+      swapResolveTx(offer('a-left-owned', true, 1, 2), { giveAmount: 11n, wantAmount: 22n }),
+      swapResolveTx(offer('z-right-owned', false, 2, 1), { giveAmount: 33n, wantAmount: 66n }),
+      swapResolveTx(offer('unrelated', true, 1, 2), { giveAmount: 44n, wantAmount: 88n }),
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
 
@@ -326,10 +318,7 @@ describe('frozen AccountState dispute arguments', () => {
     expect(plan.paymentHashlocks).toHaveLength(1);
     expect(plan.leftSwapOfferIds.length + plan.rightSwapOfferIds.length).toBe(1);
     account.mempool = [
-      {
-        type: 'swap_resolve',
-        data: { offerId: 'right-owned', fillRatio: 32_768, cancelRemainder: false },
-      },
+      swapResolveTx(offer('right-owned', false, 2, 1), { giveAmount: 50n, wantAmount: 101n }),
     ];
     const secret = `0x${'cd'.repeat(32)}`;
     const built = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, [secret]);
@@ -359,8 +348,6 @@ describe('frozen AccountState dispute arguments', () => {
           ...offer('remaining-left-owned', true, 1, 2),
           giveAmount: 50n,
           wantAmount: 100n,
-          quantizedGive: 50n,
-          quantizedWant: 100n,
         },
       ],
     ]);
@@ -375,10 +362,7 @@ describe('frozen AccountState dispute arguments', () => {
       deltas: [],
     };
     account.mempool = [
-      {
-        type: 'swap_resolve',
-        data: { offerId: 'remaining-left-owned', fillRatio: 32_768, cancelRemainder: false },
-      },
+      swapResolveTx({ ...offer('remaining-left-owned', true, 1, 2), giveAmount: 50n }, { giveAmount: 25n, wantAmount: 51n }),
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
     expect(decodeSwapFills(args.rightArguments)).toEqual([{ give: 25n, want: 51n }]);
@@ -393,9 +377,9 @@ describe('frozen AccountState dispute arguments', () => {
       ['valid', offer('valid', true, 1, 2)],
     ]);
     account.mempool = [
-      { type: 'swap_resolve', data: { offerId: 'invalid', fillRatio: 65_536, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'valid', fillRatio: 32_768, executionGiveAmount: 50n, executionWantAmount: 100n, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'unplanned', fillRatio: 12_345, executionGiveAmount: 10n, executionWantAmount: 20n, cancelRemainder: false } },
+      swapResolveTx(offer('invalid', true, 1, 2), { giveAmount: 101n, wantAmount: 200n }),
+      swapResolveTx(offer('valid', true, 1, 2), { giveAmount: 50n, wantAmount: 100n }),
+      swapResolveTx(offer('unplanned', true, 1, 2), { giveAmount: 10n, wantAmount: 20n }),
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
     const abi = ethers.AbiCoder.defaultAbiCoder();
@@ -457,7 +441,7 @@ describe('frozen AccountState dispute arguments', () => {
     expect(args.leftArguments).toBe('0x');
   });
 
-  test('clamps price-improved executionWantAmount to signed offer wantAmount in unilateral dispute arguments', () => {
+  test('clamps a price-improved wantAmount to signed offer wantAmount in unilateral dispute arguments', () => {
     const askOffer: SwapOffer = {
       offerId: 'sell-improved',
       giveTokenId: 2,
@@ -466,21 +450,10 @@ describe('frozen AccountState dispute arguments', () => {
       wantAmount: 8_700n,
       makerIsLeft: true,
       createdHeight: 1,
-      quantizedGive: 3_000n,
-      quantizedWant: 8_700n,
     };
     const account = accountWithSwaps([['sell-improved', askOffer]]);
     account.mempool = [
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'sell-improved',
-          fillRatio: 65_535,
-          executionGiveAmount: 3_000n,
-          executionWantAmount: 9_000n,
-          cancelRemainder: true,
-        },
-      },
+      swapResolveTx(askOffer, { giveAmount: 3_000n, wantAmount: 9_000n, cancelRemainder: true }),
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, []);
     const abi = ethers.AbiCoder.defaultAbiCoder();
@@ -492,18 +465,9 @@ describe('frozen AccountState dispute arguments', () => {
       { give: 3_000n, want: 8_700n },
     ]);
 
-    // Over-limit executionGiveAmount (> maxGive) is dropped rather than emitted.
+    // A giveAmount above the signed offer is dropped rather than emitted.
     account.mempool = [
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId: 'sell-improved',
-          fillRatio: 65_535,
-          executionGiveAmount: 3_001n,
-          executionWantAmount: 9_000n,
-          cancelRemainder: true,
-        },
-      },
+      swapResolveTx(askOffer, { giveAmount: 3_001n, wantAmount: 9_000n, cancelRemainder: true }),
     ];
     const dropped = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, []);
     expect(dropped.rightArguments).toBe('0x');

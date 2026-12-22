@@ -80,6 +80,7 @@ import type { HankoString } from '../../../types/hanko';
 import type { ObservedMarketQuoteBookRecord } from '../../../account/credit-policy/types';
 import { HDNodeWallet } from 'ethers';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
@@ -1868,8 +1869,6 @@ describe('USD creditor credit policy', () => {
         minNetReceive: 100n * ONE_USDC,
         priceTicks: ORDERBOOK_PRICE_SCALE,
         createdHeight: 1,
-        quantizedGive: 100n * ONE_USDC,
-        quantizedWant: 100n * ONE_USDC,
       },
     ]]);
     leftAccount.currentFrame.accountStateRoot = computeAccountStateRoot(leftAccount.state);
@@ -1879,15 +1878,9 @@ describe('USD creditor credit policy', () => {
       policy: { usdCreditLimitMinor: 50n * USD_CREDIT_MINOR_SCALE },
     });
     const frameTxs: AccountTx[] = [
-      {
-        type: 'swap_resolve',
-        data: {
-          offerId,
-          fillRatio: 65_535,
-          executionGiveAmount: 100n * ONE_USDC,
-          executionWantAmount: 100n * ONE_USDC,
-        },
-      },
+      swapResolveTx({ offerId, giveTokenId: 1, wantTokenId: 3, giveAmount: 100n * ONE_USDC }, {
+        giveAmount: 100n * ONE_USDC, wantAmount: 100n * ONE_USDC,
+      }),
       {
         type: 'direct_payment',
         data: {

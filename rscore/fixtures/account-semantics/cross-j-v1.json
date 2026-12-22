@@ -25,7 +25,7 @@
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x90ffcc2be273738ebf20ce2542358754e2d881080589d6153a0af90c91d54b7e",
+          "accountStateRoot": "0x70405fd5e767847875991ff34f1dab59178865ad930feaa7e400be0e6e5fde7f",
           "byLeft": true,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -142,14 +142,6 @@
               "__xlnType": "BigInt",
               "value": "5000"
             },
-            "quantizedGive": {
-              "__xlnType": "BigInt",
-              "value": "100"
-            },
-            "quantizedWant": {
-              "__xlnType": "BigInt",
-              "value": "200"
-            },
             "wantAmount": {
               "__xlnType": "BigInt",
               "value": "200"
@@ -162,7 +154,7 @@
           "pullCount": 1,
           "pullsRoot": "0x34873b6501f4a80afb43f060d566c30342926eb38b2647c8a427de723efa5a1b",
           "rightHold": "0",
-          "swapOffersRoot": "0xcfba928c6fe91d17b157a9ad37ebd0aa721382b56c63ec3810e6e5ee9df1339d",
+          "swapOffersRoot": "0xd450fd1fa60bdc7e36a63237ef74f0f5f45d5cceaa7996f3dc0f9611f7e9b28b",
           "timestamp": 1000,
           "txType": "swap_offer"
         },
@@ -283,7 +275,7 @@
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x76611190c3201c3da724916a1f9d91ec82e6ad54c01c348c2d95593de60935f5",
+          "accountStateRoot": "0x51851ff0cfeee288ba00b32652031c53c42013eadd6a6bb065b186da45d839d7",
           "byLeft": true,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -298,7 +290,7 @@
           "pullCount": 1,
           "pullsRoot": "0xae3ac010bb1623759b768948d6768f4003271972cbb7174135c159e84796ced0",
           "rightHold": "0",
-          "swapOffersRoot": "0x851d2b0c08506166dc460be775004466c12ca93837d95394bd245dda7b511d9e",
+          "swapOffersRoot": "0x5b6e755e29cd099ab5b691facc0ef07029283ed96601880dcd03ff42e494cc22",
           "timestamp": 1000,
           "txType": "swap_offer"
         },

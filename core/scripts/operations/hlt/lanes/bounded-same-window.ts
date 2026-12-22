@@ -1,5 +1,4 @@
 /** Per-Account obligations from queue admission through a locally committed, signed full fill. */
-import { MAX_SWAP_FILL_RATIO } from '../../../../books/swap/swap-execution';
 import { LIMITS } from '../../../../config/constants';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { AccountAckFrame, AccountFrame, AccountTx } from '../../../../types/account';
@@ -17,13 +16,11 @@ type Ack = Readonly<{
 }>;
 
 function assertFullFill(offer: Offer | undefined, fill: Fill) {
-  const fee = fill.feeAmount ?? 0n;
-  if (!offer || fill.fillRatio !== MAX_SWAP_FILL_RATIO || !fill.cancelRemainder ||
-      fill.fillNumerator === undefined || fill.fillNumerator <= 0n || fill.fillDenominator !== fill.fillNumerator ||
-      fill.restingGiveTokenId !== offer.giveTokenId || fill.restingWantTokenId !== offer.wantTokenId ||
-      fill.executionGiveAmount !== offer.giveAmount || fill.executionWantAmount !== offer.wantAmount ||
-      fee < 0n || fee > offer.maxFee || offer.wantAmount - fee < offer.minNetReceive ||
-      (fee > 0n && fill.feeTokenId !== offer.wantTokenId)) {
+  const fee = fill.feeAmount;
+  if (!offer || !fill.cancelRemainder || fill.expectedRestingGiveAmount !== offer.giveAmount ||
+      fill.giveTokenId !== offer.giveTokenId || fill.wantTokenId !== offer.wantTokenId ||
+      fill.giveAmount !== offer.giveAmount || fill.wantAmount !== offer.wantAmount ||
+      fee < 0n || fee > offer.maxFee || offer.wantAmount - fee < offer.minNetReceive) {
     throw new Error(`HLT_BOUNDED_SAME_FILL_INVALID:${fill.offerId}`);
   }
 }

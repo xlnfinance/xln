@@ -21,6 +21,7 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 
 import { createDefaultDelta } from '../../../account/state/delta';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const TESTNET_STACK = `stack:31337:0x${'11'.repeat(20)}`;
 
@@ -96,7 +97,7 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
       deltas.set(tokenId, delta);
     }
     const giveDelta = deltas.get(offer.giveTokenId)!;
-    const heldGiveAmount = offer.quantizedGive ?? offer.giveAmount;
+    const heldGiveAmount = offer.giveAmount;
     if (offer.makerIsLeft) giveDelta.leftHold += heldGiveAmount;
     else giveDelta.rightHold += heldGiveAmount;
   }
@@ -518,14 +519,9 @@ describe('orderbook matching execution mapping', () => {
           {
             ...makeAccountMachine([makerOffer]),
             mempool: [
-              {
-                type: 'swap_resolve',
-                data: {
-                  offerId: 'maker-ask',
-                  fillRatio: 32768,
-                  cancelRemainder: false,
-                },
-              },
+              swapResolveTx(makerOffer, {
+                giveAmount: makerOffer.giveAmount / 2n, wantAmount: makerOffer.wantAmount / 2n,
+              }),
             ],
           },
         ],
@@ -689,7 +685,7 @@ describe('orderbook matching execution mapping', () => {
     );
     expect(cancelOp).toBeDefined();
     expect(cancelOp!.tx.data.cancelRemainder).toBe(true);
-    expect(cancelOp!.tx.data.fillRatio).toBe(0);
+    expect(cancelOp!.tx.data.giveAmount).toBe(0n);
   });
 
   test('fails fast on pair-local persisted book corruption', () => {
@@ -891,7 +887,7 @@ describe('orderbook matching execution mapping', () => {
       timestamp: 1,
       jHeight: 0,
       accountTxs: [
-        { type: 'swap_resolve', data: { offerId: 'offer-cancel-pending', fillRatio: 0, cancelRemainder: true } },
+        swapResolveTx(offer),
       ],
       prevFrameHash: '',
       deltas: [],

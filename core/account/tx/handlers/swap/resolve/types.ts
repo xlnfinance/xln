@@ -10,14 +10,9 @@ export type SwapResolveFailure = ApplyAccountTxRejected;
 export type ValidatedSwapResolve = {
   offerId: string;
   offer: SwapOffer;
-  canonicalQuantizedGive: bigint;
-  canonicalQuantizedWant: bigint;
-  canonicalPriceTicks: bigint;
-  effectiveCancelRemainder: boolean;
+  cancelRemainder: boolean;
   filledGive: bigint;
   filledWant: bigint;
-  canonicalFillRatio: number;
-  effectiveFeeTokenId: number;
   feeAmount: bigint;
 };
 

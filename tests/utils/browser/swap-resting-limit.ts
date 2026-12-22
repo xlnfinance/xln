@@ -161,7 +161,7 @@ export async function verifyRestingLimit(
   expect(closedOrder.closed).toBe(true);
   expect(closedOrder.cancelRequested).toBe(true);
   expect(closedOrder.resolves).toHaveLength(1);
-  expect(closedOrder.resolves[0]).toMatchObject({ fillRatio: 0, cancelRemainder: true, comment: 'cancel_request' });
+  expect(closedOrder.resolves[0]).toMatchObject({ giveAmount: 0n, cancelRemainder: true, comment: 'cancel_request' });
   expect(canceled.usdc).toBe(before.usdc);
   expect(canceled.weth).toBe(before.weth);
   expect(canceled.usdcSpendable).toBe(before.usdcSpendable);

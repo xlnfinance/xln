@@ -177,8 +177,8 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       amount: 'Amount',
       giveAmount: 'Sell Amount',
       wantAmount: 'Buy Amount',
+      expectedRestingGiveAmount: 'Remaining Before Fill',
       priceTicks: 'Limit Price',
-      fillRatio: 'Fill',
       cancelRemainder: 'Cancel Remainder',
       requestId: 'Request ID',
       approved: 'Approved',
@@ -244,17 +244,10 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
     return short;
   }
 
-  function fillRatioToPercent(ratioRaw: unknown): string {
-    const ratio = toNumberSafe(ratioRaw);
-    if (ratio === null) return '-';
-    const clamped = Math.max(0, Math.min(65535, ratio));
-    return `${((clamped / 65535) * 100).toFixed(2)}%`;
-  }
-
   function tokenIdForAmountKey(data: Record<string, unknown>, key: string): number | null {
-    if (key === 'giveAmount') return toTokenIdSafe(data['giveTokenId']);
+    if (key === 'giveAmount' || key === 'expectedRestingGiveAmount') return toTokenIdSafe(data['giveTokenId']);
     if (key === 'wantAmount') return toTokenIdSafe(data['wantTokenId']);
-    if (key === 'feeAmount') return toTokenIdSafe(data['feeTokenId']) ?? toTokenIdSafe(data['tokenId']);
+    if (key === 'feeAmount') return toTokenIdSafe(data['feeTokenId']) ?? toTokenIdSafe(data['tokenId']) ?? toTokenIdSafe(data['wantTokenId']);
     return toTokenIdSafe(data['tokenId']);
   }
 
@@ -315,9 +308,6 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       const tokenId = toTokenIdSafe(value);
       return { label, value: tokenId ? tokenLabel(tokenId) : '-' };
     }
-    if (key === 'fillRatio') {
-      return { label, value: fillRatioToPercent(value) };
-    }
     if (key === 'priceTicks') {
       const ticks = toBigIntSafe(value);
       if (ticks === null) return { label, value: String(value || '-') };
@@ -366,7 +356,6 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       'description',
       'route',
       'priceTicks',
-      'fillRatio',
       'cancelRemainder',
       'requestId',
       'approved',

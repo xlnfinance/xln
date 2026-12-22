@@ -126,29 +126,20 @@ pub enum AccountTx {
         price_ticks: Option<BigInt>,
         cross_jurisdiction: Option<CanonicalValue>,
     },
+    /// One fill in the maker's direction, or a cancellation with both amounts zero.
+    /// Parity target: `swap_resolve` (core/types/account.ts).
     SwapResolve {
         offer_id: String,
-        fill_ratio: u32,
-        fill_numerator: Option<BigInt>,
-        fill_denominator: Option<BigInt>,
+        give_token_id: u32,
+        want_token_id: u32,
+        /// The remainder this fill was computed for; any other remainder refuses it.
+        expected_resting_give_amount: BigInt,
+        give_amount: BigInt,
+        want_amount: BigInt,
+        /// Taken from the received amount, in the want token.
+        fee_amount: BigInt,
         cancel_remainder: bool,
-        /// Carried, never interpreted. TypeScript hashes whatever the matcher
-        /// wrote here, so an engine that dropped it would sign a frame the
-        /// other side cannot reproduce.
         comment: Option<String>,
-        fee_token_id: Option<u32>,
-        fee_amount: Option<BigInt>,
-        execution_give_amount: Option<BigInt>,
-        execution_want_amount: Option<BigInt>,
-        /// The book's own view of the resting remainder. Carried for the same
-        /// reason as `comment`: TypeScript hashes it.
-        resting_give_token_id: Option<u32>,
-        resting_want_token_id: Option<u32>,
-        resting_price_ticks: Option<BigInt>,
-        resting_give_amount: Option<BigInt>,
-        resting_want_amount: Option<BigInt>,
-        resting_quantized_give: Option<BigInt>,
-        resting_quantized_want: Option<BigInt>,
     },
     SwapCancelRequest {
         offer_id: String,

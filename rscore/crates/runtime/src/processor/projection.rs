@@ -331,10 +331,9 @@ fn zero_fill_swap_cancels(outputs: &[LocalEntityOutput]) -> usize {
             matches!(
                 tx,
                 AccountTx::SwapResolve {
-                    fill_ratio: 0,
-                    cancel_remainder: true,
+                    give_amount,
                     ..
-                }
+                } if give_amount == &num_bigint::BigInt::from(0)
             )
         })
         .count()

@@ -7,8 +7,8 @@ import {
 } from '../../../../../../books/swap';
 import {
   awaitsTokenDebit,
-  buildLiveSameOfferMeta,
   queuedTokenDebit,
+  requireSameOfferMeta,
   type SameOrderbookPass,
 } from './pass';
 
@@ -35,20 +35,17 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
       const entry = pass.accountTxs[pass.nextDebitTx];
       if (!entry) continue;
       const { accountId, tx } = entry;
-      if (tx.type !== 'swap_resolve' || tx.data.fillRatio === 0) continue;
+      if (tx.type !== 'swap_resolve' || tx.data.wantAmount === 0n) continue;
       const account = pass.hubState.accounts.get(accountId);
       const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
       if (!account || !queuedOffer) continue;
-      // Matcher resolutions always bind exact execution amounts.
-      if (tx.data.executionWantAmount === undefined) throw new Error('ORDERBOOK_RESOLVE_EXECUTION_MISSING');
       const queued = queuedDebit(account, accountId, queuedOffer.wantTokenId, !queuedOffer.makerIsLeft);
-      queuedDebits.set(`${accountId}:${queuedOffer.wantTokenId}`, queued + tx.data.executionWantAmount);
+      queuedDebits.set(`${accountId}:${queuedOffer.wantTokenId}`, queued + tx.data.wantAmount);
     }
   };
 
   const leg = (orderId: string, price: bigint, qty: bigint, reserve: boolean) => {
-    const offer = pass.orderbookOfferMeta.get(orderId) ?? buildLiveSameOfferMeta(pass, orderId);
-    if (!offer) throw new Error(`ORDERBOOK_SAME_SNAPSHOT_MISSING:${orderId}`);
+    const offer = requireSameOfferMeta(pass, orderId);
     const account = pass.hubState.accounts.get(offer.accountId);
     if (!account) throw new Error(`ORDERBOOK_ACCOUNT_LOOKUP_FAILED:${offer.accountId}`);
     const ask = deriveSide(offer.giveTokenId, offer.wantTokenId) === 1;

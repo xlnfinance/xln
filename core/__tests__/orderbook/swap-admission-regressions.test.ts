@@ -121,14 +121,12 @@ test.each([
     }
     account.state.swapOffers = account.state.swapOffers.updated(row.offerId, {
       ...row,
-      quantizedGive: row.giveAmount,
-      quantizedWant: row.wantAmount,
     });
     openWritableEntityAccounts(state).set(row.accountId, account);
   }
   const result = processOrderbookSwaps(state, [ask, bid], { tokenRegistry: catalogTokenRegistry });
-  expect(result.accountTxs.map(({ tx }) => (tx.type === 'swap_resolve' ? tx.data.fillRatio : -1))).toEqual(
-    tif === 2 ? [0, 0] : [0],
+  expect(result.accountTxs.map(({ tx }) => (tx.type === 'swap_resolve' ? tx.data.giveAmount : -1n))).toEqual(
+    tif === 2 ? [0n, 0n] : [0n],
   );
   expect(result.bookUpdates.every(update => update.book.tradeCount === 0)).toBe(true);
 });
@@ -196,8 +194,6 @@ test('TS/Rust capacity parity: consume once, cancel unfunded maker, continue nex
     });
     account.state.swapOffers = account.state.swapOffers.updated(row.offerId, {
       ...row,
-      quantizedGive: row.giveAmount,
-      quantizedWant: row.wantAmount,
     });
   }
   const result = processOrderbookSwaps(state, rows, { tokenRegistry: catalogTokenRegistry });
@@ -206,9 +202,8 @@ test('TS/Rust capacity parity: consume once, cancel unfunded maker, continue nex
       if (tx.type !== 'swap_resolve') throw new Error('unexpected tx');
       return {
         id: tx.data.offerId,
-        fill: tx.data.fillRatio,
-        give: String(tx.data.executionGiveAmount ?? 0n),
-        want: String(tx.data.executionWantAmount ?? 0n),
+        give: String(tx.data.giveAmount),
+        want: String(tx.data.wantAmount),
       };
     }),
   ).toEqual(capacityVector.resolves);

@@ -23,7 +23,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "ask",
-              "fillRatio": 0,
+              "giveTokenId": 2,
+              "wantTokenId": 1,
+              "expectedRestingGiveAmount": "1000000000000000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "counterparty-capacity"
             }
@@ -35,7 +40,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 0,
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "2500000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "post-only-reject:no fill"
             }
@@ -45,11 +55,11 @@
       "frames": [
         {
           "accountId": "0x2222222222222222222222222222222222222222222222222222222222222222",
-          "hash": "0xda829722ba26b35284310d82cd2d6547e3a938f1070565f662a9bc0b75c2e1d1"
+          "hash": "0xa31d80bc7934d58e1c032603eee5e956e1abec9a775dd159cd7765f92bd0e5af"
         },
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0x00e735c2bc064ec6984bd186b6e50a1ac86a7e3ebea341a1a8822c81e71f9507"
+          "hash": "0xc6bb33161e3c83bbcc737f9f7ec236d87a071cac4763a54dc16f221059c4e8db"
         }
       ]
     },
@@ -84,7 +94,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 0,
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "5000000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "post-only-reject:FOK cannot fill entirely"
             }
@@ -94,7 +109,7 @@
       "frames": [
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0x214d9dd93a19dc08de31753f8f6ceb696155a72c5984a59daea24b22be0b58c6"
+          "hash": "0x7c0fbfe4ff057a6a0fc754b996f4c75226f7de1cac4f9a599e470704df09ba22"
         }
       ]
     },
@@ -121,7 +136,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "ask",
-              "fillRatio": 0,
+              "giveTokenId": 2,
+              "wantTokenId": 1,
+              "expectedRestingGiveAmount": "1000000000000000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "counterparty-capacity"
             }
@@ -133,7 +153,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 0,
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "2500000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "post-only-reject:FOK cannot fill entirely"
             }
@@ -143,11 +168,11 @@
       "frames": [
         {
           "accountId": "0x2222222222222222222222222222222222222222222222222222222222222222",
-          "hash": "0xda829722ba26b35284310d82cd2d6547e3a938f1070565f662a9bc0b75c2e1d1"
+          "hash": "0xa31d80bc7934d58e1c032603eee5e956e1abec9a775dd159cd7765f92bd0e5af"
         },
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0x214d9dd93a19dc08de31753f8f6ceb696155a72c5984a59daea24b22be0b58c6"
+          "hash": "0x879ecb98e5d298889b5d6d8bb129c02f6f59f565438849ac44b531b85706377e"
         }
       ]
     },
@@ -181,7 +206,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "second",
-              "fillRatio": 0,
+              "giveTokenId": 2,
+              "wantTokenId": 1,
+              "expectedRestingGiveAmount": "2000000000000000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "counterparty-capacity"
             }
@@ -193,7 +223,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 0,
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "7500000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "post-only-reject:FOK cannot fill entirely"
             }
@@ -203,11 +238,11 @@
       "frames": [
         {
           "accountId": "0x2222222222222222222222222222222222222222222222222222222222222222",
-          "hash": "0xe08d6c475f9e4dc95626e2ae913f6bcbb7d75f1686d77cff7f0ad7f1a8cb41d7"
+          "hash": "0xeab6545602afc1b8d2157fbf09371210e2dd5caf2a7dc866c3d70065fdfdd489"
         },
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0x214d9dd93a19dc08de31753f8f6ceb696155a72c5984a59daea24b22be0b58c6"
+          "hash": "0x0339e9615bd62175ada50aac39565b1d7d367c674abb38e8bf277af380277ba6"
         }
       ]
     },
@@ -241,7 +276,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "ask",
-              "fillRatio": 0,
+              "giveTokenId": 2,
+              "wantTokenId": 1,
+              "expectedRestingGiveAmount": "1000000000000000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "counterparty-capacity"
             }
@@ -253,7 +293,12 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 0,
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "2500000000",
+              "giveAmount": "0",
+              "wantAmount": "0",
+              "feeAmount": "0",
               "cancelRemainder": true,
               "comment": "counterparty-capacity"
             }
@@ -263,11 +308,11 @@
       "frames": [
         {
           "accountId": "0x2222222222222222222222222222222222222222222222222222222222222222",
-          "hash": "0xda829722ba26b35284310d82cd2d6547e3a938f1070565f662a9bc0b75c2e1d1"
+          "hash": "0xa31d80bc7934d58e1c032603eee5e956e1abec9a775dd159cd7765f92bd0e5af"
         },
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0xc9392ea5a4814b2e4a14c9dee7b63bbd2347839851bbcb6bc1a9c951d883bc92"
+          "hash": "0x26eb3b7dd14e51a15ffc8532403ba6b42ff0ad7d3b1818ca0083627388b67fdf"
         }
       ]
     },
@@ -301,19 +346,13 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "first",
-              "fillRatio": 65535,
-              "fillNumerator": "1",
-              "fillDenominator": "1",
-              "cancelRemainder": true,
-              "executionGiveAmount": "1000000000000000000",
-              "executionWantAmount": "2500000000",
-              "restingGiveTokenId": 2,
-              "restingWantTokenId": 1,
-              "restingPriceTicks": "25000000",
-              "restingGiveAmount": "1000000000000000000",
-              "restingWantAmount": "2500000000",
-              "restingQuantizedGive": "1000000000000000000",
-              "restingQuantizedWant": "2500000000"
+              "giveTokenId": 2,
+              "wantTokenId": 1,
+              "expectedRestingGiveAmount": "1000000000000000000",
+              "giveAmount": "1000000000000000000",
+              "wantAmount": "2500000000",
+              "feeAmount": "0",
+              "cancelRemainder": true
             }
           }
         },
@@ -323,19 +362,13 @@
             "type": "swap_resolve",
             "data": {
               "offerId": "bid",
-              "fillRatio": 32768,
-              "fillNumerator": "1",
-              "fillDenominator": "2",
+              "giveTokenId": 1,
+              "wantTokenId": 2,
+              "expectedRestingGiveAmount": "5000000000",
+              "giveAmount": "2500000000",
+              "wantAmount": "1000000000000000000",
+              "feeAmount": "0",
               "cancelRemainder": true,
-              "executionGiveAmount": "2500000000",
-              "executionWantAmount": "1000000000000000000",
-              "restingGiveTokenId": 1,
-              "restingWantTokenId": 2,
-              "restingPriceTicks": "25000000",
-              "restingGiveAmount": "5000000000",
-              "restingWantAmount": "2000000000000000000",
-              "restingQuantizedGive": "5000000000",
-              "restingQuantizedWant": "2000000000000000000",
               "comment": "counterparty-capacity"
             }
           }
@@ -344,11 +377,11 @@
       "frames": [
         {
           "accountId": "0x2222222222222222222222222222222222222222222222222222222222222222",
-          "hash": "0xcd18e437741de8c84b20cbdd1a81bf591bbfb71626831f7a5a5bf105df16b671"
+          "hash": "0x36f943db766d44c7a76f01178f9912cf6ded462c7403e7b4d4ade918e5d34d3b"
         },
         {
           "accountId": "0x3333333333333333333333333333333333333333333333333333333333333333",
-          "hash": "0x0910902265c2e63b70ff461fd5de6d6baa850685bfc45b8454053995a013f681"
+          "hash": "0x8f23c13b9f005093379cf38efe4a22f5b75543e939da0fc174804e97071c57f9"
         }
       ]
     }

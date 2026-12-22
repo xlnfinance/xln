@@ -18,6 +18,7 @@ import {
   isProposedAccountFrame,
   proposeAccountFrameMessage,
 } from '../../../account/consensus/result';
+import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
 
 const accountContext = () =>
   createAccountConsensusContext(createEmptyEnv('account-local-tx-admission'));
@@ -85,10 +86,7 @@ describe('account mempool multiplicity', () => {
   });
 
   test('still deduplicates idempotent lifecycle transactions', () => {
-    const lifecycle: AccountTx = {
-      type: 'swap_resolve',
-      data: { offerId: 'offer-1', fillRatio: 1, cancelRemainder: true },
-    };
+    const lifecycle = queuedSwapCancellation('offer-1');
     const account = accountWithPending(lifecycle);
 
     const input = { kind: 'enqueue' as const, txs: [structuredClone(lifecycle)] };
@@ -98,10 +96,7 @@ describe('account mempool multiplicity', () => {
   });
 
   test('moves pending unilateral evidence back to mempool before dispute freeze', () => {
-    const fill: AccountTx = {
-      type: 'swap_resolve',
-      data: { offerId: 'offer-1', fillRatio: 32_768, cancelRemainder: false },
-    };
+    const fill = queuedSwapCancellation('offer-1');
     const account = accountWithPending(fill);
     account.mempool = [
       {

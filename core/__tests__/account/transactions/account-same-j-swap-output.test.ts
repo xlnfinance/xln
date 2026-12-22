@@ -3,14 +3,12 @@ import { describe, expect, test } from 'bun:test';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import {
-  exactFillRatioToUint16,
-} from '../../../books/swap/swap-execution';
-import {
   getStaticSwapTokenDimensions,
   SWAP_LOT_SCALE,
 } from '../../../books/swap/types';
 import type { AccountOutput, AccountReplica, AccountSwapOfferSnapshot } from '../../../types/account';
 import { makeAccount } from '../../helpers/cross-j';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 type SameJurisdictionSwapOutput = Extract<
   AccountOutput,
@@ -47,8 +45,6 @@ const expectedSnapshot = (
     ...(offer.timeInForce !== undefined ? { timeInForce: offer.timeInForce } : {}),
     makerIsLeft: offer.makerIsLeft,
     createdHeight: offer.createdHeight,
-    quantizedGive: offer.quantizedGive,
-    quantizedWant: offer.quantizedWant,
     accountOutputVerified: true,
   };
 };
@@ -95,20 +91,9 @@ describe('same-j Account outputs', () => {
     outputs.push(...sameJurisdictionSwapOutputs(cancelRequested.candidateEffects));
 
     const half = SWAP_LOT_SCALE;
-    const partiallyResolved = await applyAccountTxToMutableReplica(account, {
-      type: 'swap_resolve',
-      data: {
-        offerId,
-        fillRatio: exactFillRatioToUint16({ numerator: 1n, denominator: 2n }),
-        fillNumerator: 1n,
-        fillDenominator: 2n,
-        cancelRemainder: false,
-        executionGiveAmount: half,
-        executionWantAmount: half,
-        feeTokenId: 2,
-        feeAmount: 100n,
-      },
-    }, false, 3_000, 9);
+    const partiallyResolved = await applyAccountTxToMutableReplica(account, swapResolveTx(account.state.swapOffers.get(offerId)!, {
+      giveAmount: half, wantAmount: half, feeAmount: 100n,
+    }), false, 3_000, 9);
     expect(partiallyResolved.ok).toBe(true);
     outputs.push(...sameJurisdictionSwapOutputs(partiallyResolved.candidateEffects));
     expect(outputs[2]).toEqual({
@@ -118,10 +103,9 @@ describe('same-j Account outputs', () => {
     expect(originalSnapshot?.giveAmount).toBe(amount);
     expect(account.state.swapOffers.get(offerId)?.giveAmount).toBe(half);
 
-    const removed = await applyAccountTxToMutableReplica(account, {
-      type: 'swap_resolve',
-      data: { offerId, fillRatio: 0, cancelRemainder: true },
-    }, false, 4_000, 10);
+    const removed = await applyAccountTxToMutableReplica(
+      account, swapResolveTx(account.state.swapOffers.get(offerId)!), false, 4_000, 10,
+    );
     expect(removed.ok).toBe(true);
     outputs.push(...sameJurisdictionSwapOutputs(removed.candidateEffects));
 

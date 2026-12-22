@@ -1109,8 +1109,6 @@ const canonicalSwapOfferEconomics = (offer: SwapOffer): Record<string, unknown> 
   wantAmount: String(offer.wantAmount),
   priceTicks: offer.priceTicks === undefined ? null : String(offer.priceTicks),
   timeInForce: Number(offer.timeInForce ?? 0),
-  quantizedGive: offer.quantizedGive === undefined ? null : String(offer.quantizedGive),
-  quantizedWant: offer.quantizedWant === undefined ? null : String(offer.quantizedWant),
 });
 
 const parseMarketMakerSameOfferId = (

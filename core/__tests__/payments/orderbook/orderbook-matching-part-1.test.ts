@@ -17,7 +17,6 @@ import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/index
 import { handleSwapResolve } from '../../../account/tx/handlers/swap/resolve/index';
 
 import {
-  deriveCanonicalSwapFillRatio,
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
 } from '../../../books/swap/swap-execution';
@@ -32,7 +31,6 @@ import {
   discardAccountTransition,
   publishAccountTransition,
 } from '../../../account/state/candidate-overlay';
-import { accountTxFailureMessage } from '../../../account/tx/apply-result';
 import type { EntityState } from '../../../entity/types';
 import { initCrontab } from '../../../entity/scheduler';
 
@@ -125,7 +123,7 @@ function makeAccountMachine(input: SwapOffer | readonly SwapOffer[]): AccountRep
       deltas.set(tokenId, delta);
     }
     const giveDelta = deltas.get(offer.giveTokenId)!;
-    const heldGiveAmount = offer.quantizedGive ?? offer.giveAmount;
+    const heldGiveAmount = offer.giveAmount;
     if (offer.makerIsLeft) giveDelta.leftHold += heldGiveAmount;
     else giveDelta.rightHold += heldGiveAmount;
   }
@@ -389,9 +387,8 @@ describe('orderbook matching execution mapping', () => {
     const op = result.accountTxs.find(item => item.accountId === ALICE && item.tx.type === 'swap_resolve');
 
     expect(op).toBeDefined();
-    expect(op!.tx.data.fillRatio).toBe(deriveCanonicalSwapFillRatio(quoteAmount, 210_000_000_000n));
-    expect(op!.tx.data.executionGiveAmount).toBe(210_000_000_000n);
-    expect(op!.tx.data.executionWantAmount).toBe(baseQty);
+    expect(op!.tx.data.giveAmount).toBe(210_000_000_000n);
+    expect(op!.tx.data.wantAmount).toBe(baseQty);
   });
 
   test('uses maker execution terms instead of reusing the taker offer', () => {
@@ -472,13 +469,11 @@ describe('orderbook matching execution mapping', () => {
     expect(makerResolve).toBeDefined();
     expect(takerResolve).toBeDefined();
 
-    expect(makerResolve!.tx.data.fillRatio).toBe(65535);
-    expect(makerResolve!.tx.data.executionGiveAmount).toBe(makerBaseQty);
-    expect(makerResolve!.tx.data.executionWantAmount).toBe(makerQuoteQty);
+    expect(makerResolve!.tx.data.giveAmount).toBe(makerBaseQty);
+    expect(makerResolve!.tx.data.wantAmount).toBe(makerQuoteQty);
 
-    expect(takerResolve!.tx.data.fillRatio).toBe(deriveCanonicalSwapFillRatio(takerQuoteQty, makerQuoteQty));
-    expect(takerResolve!.tx.data.executionGiveAmount).toBe(makerQuoteQty);
-    expect(takerResolve!.tx.data.executionWantAmount).toBe(makerBaseQty);
+    expect(takerResolve!.tx.data.giveAmount).toBe(makerQuoteQty);
+    expect(takerResolve!.tx.data.wantAmount).toBe(makerBaseQty);
   });
 
   test('allows within-band buy prices to match available asks and rest the remainder', () => {
@@ -563,13 +558,12 @@ describe('orderbook matching execution mapping', () => {
     expect(takerResolve).toBeDefined();
     expect(finalBook).toBeDefined();
 
-    expect(makerResolve!.tx.data.fillRatio).toBe(65535);
-    expect(makerResolve!.tx.data.executionGiveAmount).toBe(makerBaseQty);
-    expect(makerResolve!.tx.data.executionWantAmount).toBe(makerQuoteQty);
+    expect(makerResolve!.tx.data.giveAmount).toBe(makerBaseQty);
+    expect(makerResolve!.tx.data.wantAmount).toBe(makerQuoteQty);
 
     expect(takerResolve!.tx.data.cancelRemainder).toBe(false);
-    expect(takerResolve!.tx.data.executionGiveAmount).toBe(makerQuoteQty);
-    expect(takerResolve!.tx.data.executionWantAmount).toBe(makerBaseQty);
+    expect(takerResolve!.tx.data.giveAmount).toBe(makerQuoteQty);
+    expect(takerResolve!.tx.data.wantAmount).toBe(makerBaseQty);
 
     expect(getBookOrder(finalBook!, orderKey(TAKER_ACCOUNT, 'taker-buy'))).not.toBeNull();
   });
@@ -668,9 +662,8 @@ describe('orderbook matching execution mapping', () => {
     expect(takerResolve).toBeDefined();
     expect(makerResolve1).toBeDefined();
     expect(makerResolve2).toBeDefined();
-    expect(takerResolve!.tx.data.executionGiveAmount).toBe(executionQuoteWei);
-    expect(takerResolve!.tx.data.executionWantAmount).toBe(3n * lot);
-    expect(takerResolve!.tx.data.fillRatio).toBe(deriveCanonicalSwapFillRatio(takerBuy.giveAmount, executionQuoteWei));
+    expect(takerResolve!.tx.data.giveAmount).toBe(executionQuoteWei);
+    expect(takerResolve!.tx.data.wantAmount).toBe(3n * lot);
   });
 
   test('preserves partial fills and tags STP when taker later hits own resting order', () => {
@@ -779,8 +772,8 @@ describe('orderbook matching execution mapping', () => {
 
     expect(takerResolve!.tx.data.cancelRemainder).toBe(true);
     expect(takerResolve!.tx.data.comment).toBe(`STP:${ALICE_MAKER_ACCOUNT}:self-ask`);
-    expect(takerResolve!.tx.data.executionGiveAmount).toBe(otherAskQuoteQty);
-    expect(takerResolve!.tx.data.executionWantAmount).toBe(otherAskBaseQty);
+    expect(takerResolve!.tx.data.giveAmount).toBe(otherAskQuoteQty);
+    expect(takerResolve!.tx.data.wantAmount).toBe(otherAskBaseQty);
   });
 
   test('preserves exact resting bid price when a lower-priced buy order expands the current book window', () => {
@@ -1087,8 +1080,6 @@ describe('orderbook matching execution mapping', () => {
             makerIsLeft: false,
             createdHeight: 1,
             priceTicks: 1000n,
-            quantizedGive: lot,
-            quantizedWant: (1000n * lot) / 10_000n,
           }),
         ],
         [TAKER_ACCOUNT, makeAccountMachine([takerOffer])],
@@ -1124,50 +1115,10 @@ describe('orderbook matching execution mapping', () => {
     );
 
     expect(makerResolve).toBeDefined();
-    expect(makerResolve!.tx.data.executionGiveAmount).toBe(lot);
-    expect(makerResolve!.tx.data.executionWantAmount).toBe((1000n * lot) / 10_000n);
+    expect(makerResolve!.tx.data.giveAmount).toBe(lot);
+    expect(makerResolve!.tx.data.wantAmount).toBe((1000n * lot) / 10_000n);
   });
 
-  test('swap_resolve rejects caller-supplied resting terms that differ from the live offer', async () => {
-    const lot = SWAP_LOT_SCALE;
-    const makerOffer = {
-      offerId: 'maker-snapped',
-      makerIsLeft: true,
-      giveTokenId: 2,
-      giveAmount: 2n * lot,
-      wantTokenId: 5,
-      wantAmount: (2006n * lot) / 10_000n,
-      createdHeight: 1,
-      priceTicks: 1003n,
-      quantizedGive: 2n * lot,
-      quantizedWant: (2006n * lot) / 10_000n,
-    } satisfies SwapOffer;
-    const accountMachine = makeAccountMachine({ ...makerOffer });
-    const accountTx: Extract<AccountTx, { type: 'swap_resolve' }> = {
-      type: 'swap_resolve',
-      data: {
-        offerId: 'maker-snapped',
-        fillRatio: 32768,
-        cancelRemainder: false,
-        executionGiveAmount: lot,
-        executionWantAmount: (1000n * lot) / 10_000n,
-        restingPriceTicks: 1000n,
-        restingGiveAmount: 2n * lot,
-        restingWantAmount: (2000n * lot) / 10_000n,
-        restingQuantizedGive: 2n * lot,
-        restingQuantizedWant: (2000n * lot) / 10_000n,
-      },
-    };
-
-    const resolveResult = await applyFixtureSwapResolve(accountMachine, accountTx, false);
-    expect(resolveResult.ok).toBe(false);
-    expect(accountTxFailureMessage(resolveResult)).toContain('Resting swap terms mismatch');
-    const remaining = accountMachine.state.swapOffers.get('maker-snapped');
-    expect(remaining).toBeDefined();
-    expect(remaining!.priceTicks).toBe(1003n);
-    expect(remaining!.giveAmount).toBe(2n * lot);
-    expect(remaining!.wantAmount).toBe((2006n * lot) / 10_000n);
-  });
 
   test('accepts resting offers with priceTicks above qty-lot limits', () => {
     const lot = SWAP_LOT_SCALE;
@@ -1185,8 +1136,6 @@ describe('orderbook matching execution mapping', () => {
       createdHeight: 1,
       timeInForce: 0,
       priceTicks: hugePriceTicks,
-      quantizedGive: lot,
-      quantizedWant: (hugePriceTicks * lot) / 10_000n,
     } satisfies SwapOffer;
 
     const entityState = {
@@ -1320,7 +1269,7 @@ describe('orderbook matching execution mapping', () => {
           type: 'swap_resolve',
           data: expect.objectContaining({
             offerId: 'taker-buy-with-fee',
-            fillRatio: 0,
+            giveAmount: 0n,
             cancelRemainder: true,
             comment: 'fee-authorization-exceeded',
           }),
@@ -1337,9 +1286,9 @@ describe('orderbook matching execution mapping', () => {
     );
 
     expect(takerResolve).toBeDefined();
-    expect(takerResolve!.tx.data.executionGiveAmount).toBe(makerQuoteQty);
-    expect(takerResolve!.tx.data.executionWantAmount).toBe(makerBaseQty);
-    expect(takerResolve!.tx.data.feeTokenId).toBe(2);
+    expect(takerResolve!.tx.data.giveAmount).toBe(makerQuoteQty);
+    expect(takerResolve!.tx.data.wantAmount).toBe(makerBaseQty);
+    expect(takerResolve!.tx.data.wantTokenId).toBe(2);
     expect(takerResolve!.tx.data.feeAmount).toBe(makerBaseQty / 10_000n);
 
     const improvedQuoteLimit = (makerQuoteQty * 11n) / 10n;
@@ -1365,8 +1314,8 @@ describe('orderbook matching execution mapping', () => {
     expect(improvedMakerResolve).toBeDefined();
     expect(improvedTakerResolve).toBeDefined();
     expect(improvedTakerResolve!.tx.data).toMatchObject({
-      executionGiveAmount: makerQuoteQty,
-      executionWantAmount: makerBaseQty,
+      giveAmount: makerQuoteQty,
+      wantAmount: makerBaseQty,
       feeAmount: makerBaseQty / 10_000n,
       cancelRemainder: true,
     });
@@ -1420,8 +1369,8 @@ describe('orderbook matching execution mapping', () => {
     expect(improvedSellMakerResolve).toBeDefined();
     expect(improvedSellTakerResolve).toBeDefined();
     expect(improvedSellTakerResolve!.tx.data).toMatchObject({
-      executionGiveAmount: makerBaseQty,
-      executionWantAmount: betterBidQuoteQty,
+      giveAmount: makerBaseQty,
+      wantAmount: betterBidQuoteQty,
       feeAmount: sellLimitQuoteQty / 10_000n,
       cancelRemainder: true,
     });
@@ -1437,8 +1386,6 @@ describe('orderbook matching execution mapping', () => {
       minNetReceive: makerBaseQty - makerBaseQty / 10_000n,
       createdHeight: 2,
       priceTicks: makerPriceTicks,
-      quantizedGive: makerQuoteQty,
-      quantizedWant: makerBaseQty,
     } satisfies SwapOffer);
     const resolveResult = await applyFixtureSwapResolve(
       accountMachine,
@@ -1603,7 +1550,7 @@ describe('orderbook matching execution mapping', () => {
         type: 'swap_resolve',
         data: {
           offerId: restingBid.offerId,
-          fillRatio: 0,
+          giveAmount: 0n,
           cancelRemainder: true,
           comment: 'fee-authorization-exceeded',
         },

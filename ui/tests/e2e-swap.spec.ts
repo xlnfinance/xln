@@ -210,9 +210,8 @@ async function swapAndLock(page: Page, screenshot: string) {
   expect(order.cancelRequested).toBe(false);
   expect(order.resolves).toHaveLength(1);
   const fill = order.resolves[0]!;
-  expect(fill.executionGiveAmount).toBe(debit);
-  expect(fill.executionWantAmount).toBe(gross);
-  expect(fill.feeTokenId).toBe(2);
+  expect(fill.giveAmount).toBe(debit);
+  expect(fill.wantAmount).toBe(gross);
   expect(fill.feeAmount).toBe(fee);
   expect(fee).toBe(
     deriveSwapFillPolicyFee(

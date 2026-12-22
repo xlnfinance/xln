@@ -342,8 +342,6 @@ const makeSameCase = (
       timeInForce: 0,
       makerIsLeft,
       createdHeight: 0,
-      quantizedGive: giveAmount,
-      quantizedWant: wantAmount,
     };
     base.state.swapOffers = requirePersistentAccountStateMap(base.state.swapOffers, 'swapOffers')
       .updated(offerId, offer);
@@ -351,12 +349,13 @@ const makeSameCase = (
       type: 'swap_resolve',
       data: {
         offerId,
-        fillRatio: 65_535,
-        fillNumerator: 1n,
-        fillDenominator: 1n,
+        giveTokenId: 2,
+        wantTokenId: 1,
+        expectedRestingGiveAmount: giveAmount,
+        giveAmount,
+        wantAmount,
+        feeAmount: 0n,
         cancelRemainder: true,
-        executionGiveAmount: giveAmount,
-        executionWantAmount: wantAmount,
       },
     });
   }

@@ -177,6 +177,7 @@ import {
   proposeAccountFrameMessage,
 } from '../../../account/consensus/result';
 import { catalogTokenRegistry } from '../../helpers/j-replica';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
 
 const makeSingleSignerConfig = (): EntityState['config'] => ({
   mode: 'proposer-based',
@@ -1737,18 +1738,10 @@ describe('audit fail-fast regressions', () => {
     const [leftEntity, rightEntity] = makerIsLeft ? [maker, hub] : [hub, maker];
     const giveAmount = SWAP_LOT_SCALE;
     const wantAmount = 3_000n * SWAP_LOT_SCALE;
-    const validTx: Extract<AccountTx, { type: 'swap_resolve' }> = {
-      type: 'swap_resolve',
-      data: {
-        offerId: 'valid-batch-fill',
-        fillRatio: 65_535,
-        fillNumerator: 1n,
-        fillDenominator: 1n,
-        cancelRemainder: true,
-        executionGiveAmount: giveAmount,
-        executionWantAmount: wantAmount,
-      },
-    };
+    const validTx = swapResolveTx(
+      { offerId: 'valid-batch-fill', giveTokenId: 2, wantTokenId: 1, giveAmount },
+      { giveAmount, wantAmount, cancelRemainder: true },
+    );
     // What forces the per-tx revalidation must be an optimistic-batch tx type whose rejection
     // is an ordinary `remove`. A rejected `swap_resolve` is deliberately NOT
     // that: it is matcher-emitted, so `throwCriticalProposalFailure` halts the
@@ -1792,8 +1785,6 @@ describe('audit fail-fast regressions', () => {
       timeInForce: 0,
       makerIsLeft,
       createdHeight: 0,
-      quantizedGive: giveAmount,
-      quantizedWant: wantAmount,
     };
     account.state.swapOffers = account.state.swapOffers.updated(liveOffer.offerId, liveOffer);
 

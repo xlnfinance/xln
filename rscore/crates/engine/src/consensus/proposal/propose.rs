@@ -604,22 +604,14 @@ mod tests {
     fn swap_resolve() -> AccountTx {
         AccountTx::SwapResolve {
             offer_id: "offer-1".to_string(),
-            fill_ratio: 10_000,
-            fill_numerator: None,
-            fill_denominator: None,
+            give_token_id: 1,
+            want_token_id: 2,
+            expected_resting_give_amount: BigInt::from(1),
+            give_amount: BigInt::from(1),
+            want_amount: BigInt::from(1),
+            fee_amount: BigInt::from(0),
             cancel_remainder: false,
             comment: None,
-            fee_token_id: None,
-            fee_amount: None,
-            execution_give_amount: None,
-            execution_want_amount: None,
-            resting_give_token_id: None,
-            resting_want_token_id: None,
-            resting_price_ticks: None,
-            resting_give_amount: None,
-            resting_want_amount: None,
-            resting_quantized_give: None,
-            resting_quantized_want: None,
         }
     }
 

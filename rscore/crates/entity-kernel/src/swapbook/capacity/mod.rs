@@ -67,18 +67,9 @@ pub(crate) fn admit_match(
 }
 
 /// `None` when the tx data cannot bound the debit.
-fn bounded_debit<'a>(
-    state: &crate::EntityStateSlice,
-    account_id: &str,
-    debit: OrderbookDebit<'a>,
-) -> Option<(u32, Cow<'a, BigInt>)> {
+fn bounded_debit(debit: OrderbookDebit<'_>) -> Option<(u32, Cow<'_, BigInt>)> {
     match debit {
         OrderbookDebit::Token(token, amount) => Some((token, amount)),
-        OrderbookDebit::Offer(id, amount) => {
-            let key = (account_id.to_owned(), id.to_owned());
-            let offer = state.orderbook.as_ref()?.offers.get(&key)?;
-            Some((offer.want_token_id, amount?))
-        }
         OrderbookDebit::All => None,
     }
 }
@@ -98,7 +89,7 @@ pub(crate) fn staged_token_debit(
         .iter()
         .filter(|tx| we_pay || matches!(tx, AccountTx::CrossPullLock { .. }))
         .filter_map(|tx| orderbook_debit(tx, payer_is_left))
-        .filter_map(|debit| bounded_debit(state, account_id, debit))
+        .filter_map(bounded_debit)
         .filter(|(token, _)| *token == token_id)
         .map(|(_, amount)| amount.into_owned())
         .sum()
@@ -140,7 +131,7 @@ impl OrderbookDebits {
                 if debit == OrderbookDebit::All {
                     self.settling.insert(work.account_id.clone());
                 }
-                let Some((token, amount)) = bounded_debit(state, &work.account_id, debit) else {
+                let Some((token, amount)) = bounded_debit(debit) else {
                     continue;
                 };
                 if let Some(available) = capacity.get_mut(&(work.account_id.clone(), token)) {
@@ -189,14 +180,6 @@ impl OrderbookDebits {
                     None => continue,
                     Some(OrderbookDebit::Token(token, _)) => {
                         tokens.insert(token);
-                    }
-                    Some(OrderbookDebit::Offer(offer_id, amount)) => {
-                        match book.offers.get(&(id.clone(), offer_id.to_owned())) {
-                            Some(offer) if amount.is_some() => {
-                                tokens.insert(offer.want_token_id);
-                            }
-                            _ => all = true,
-                        }
                     }
                     Some(OrderbookDebit::All) => all = true,
                 }

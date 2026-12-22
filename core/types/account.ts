@@ -63,7 +63,7 @@ export interface SwapOffer {
   offerId: string;              // UUID for this offer
   giveTokenId: number;          // Token maker is giving
   giveTokenDecimals: number;    // Signed unit scale used by deterministic orderbook math
-  giveAmount: bigint;           // Original amount (partial fills reduce this)
+  giveAmount: bigint;           // Remaining amount in whole lots (partial fills reduce this)
   wantTokenId: number;          // Token maker wants in return
   wantTokenDecimals: number;    // Signed unit scale used by deterministic orderbook math
   wantAmount: bigint;           // Corresponding want amount (maintains ratio)
@@ -73,10 +73,6 @@ export interface SwapOffer {
   timeInForce?: 0 | 1 | 2;      // 0 = GTC, 1 = IOC, 2 = FOK
   makerIsLeft: boolean;         // Who created this offer (canonical direction)
   createdHeight: number;        // AccountFrame height when created
-  // Quantized amounts for orderbook consistency.
-  // These ensure fill ratios computed from lots match settlement amounts exactly
-  quantizedGive: bigint;        // giveAmount rounded to LOT_SCALE multiple
-  quantizedWant: bigint;        // wantAmount scaled proportionally
   crossJurisdiction?: CrossJurisdictionSwapRoute;
 }
 
@@ -502,8 +498,6 @@ export type AccountSwapOfferSnapshot = Readonly<{
   timeInForce?: 0 | 1 | 2;
   makerIsLeft: boolean;
   createdHeight: number;
-  quantizedGive: bigint;
-  quantizedWant: bigint;
   crossJurisdiction?: CrossJurisdictionSwapRoute;
   /** Internal proof that this row came from the authoritative child engine. */
   accountOutputVerified?: true;
@@ -904,28 +898,14 @@ export type AccountTx =
       type: 'swap_resolve';
       data: {
         offerId: string;
-        fillRatio: number;        // Coarse 0-65535 ratio; this is the on-chain uint16 dispute form.
-        fillNumerator?: bigint;   // Exact fill ratio numerator.
-        fillDenominator?: bigint; // Exact fill ratio denominator.
-        cancelRemainder: boolean; // true = fill + cancel, false = fill + keep open
+        giveTokenId: number;               // The maker pays this token
+        wantTokenId: number;               // The maker receives this token and pays the fee in it
+        expectedRestingGiveAmount: bigint; // The remainder this fill was computed for
+        giveAmount: bigint;                // Exact fill, or 0 for a cancellation without a fill
+        wantAmount: bigint;
+        feeAmount: bigint;
+        cancelRemainder: boolean;          // true = close the offer, false = keep the remainder open
         comment?: string;
-        feeTokenId?: number;
-        feeAmount?: bigint;
-        // Optional exact execution amounts from orderbook fills.
-        // Settlement uses these amounts directly.
-        executionGiveAmount?: bigint;
-        executionWantAmount?: bigint;
-        // Canonical resting offer state from the matcher/book.
-        // Used to keep partial-fill remainder math identical to the book view.
-        // These fields let the disk-backed lifecycle reader render an exact
-        // historical price without inventing a second orderbook formula.
-        restingGiveTokenId?: number;
-        restingWantTokenId?: number;
-        restingPriceTicks?: bigint;
-        restingGiveAmount?: bigint;
-        restingWantAmount?: bigint;
-        restingQuantizedGive?: bigint;
-        restingQuantizedWant?: bigint;
       };
     }
   // === ATOMIC SETTLEMENT WORKSPACE TRANSITION ===

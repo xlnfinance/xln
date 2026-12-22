@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { computeFrameHash } from '../../../../account/consensus/frame/hash';
 import { createDefaultDelta } from '../../../../account/state/delta';
-import { MAX_SWAP_FILL_RATIO } from '../../../../books/swap/swap-execution';
 import type { AccountFrame, AccountTx } from '../../../../types/account';
 import { proveAccountExecution } from '../../../fixtures/hlt/parity/native-wal/economy';
 
@@ -15,9 +14,8 @@ const offer: Extract<AccountTx, { type: 'swap_offer' }> = {
 const fill: Extract<AccountTx, { type: 'swap_resolve' }> = {
   type: 'swap_resolve',
   data: {
-    offerId: 'placed', restingGiveTokenId: 1, restingWantTokenId: 2, fillRatio: MAX_SWAP_FILL_RATIO,
-    fillNumerator: 1n, fillDenominator: 1n, cancelRemainder: true, executionGiveAmount: 100n,
-    executionWantAmount: 200n, feeAmount: 2n, feeTokenId: 2,
+    offerId: 'placed', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount: 100n,
+    giveAmount: 100n, wantAmount: 200n, feeAmount: 2n, cancelRemainder: true,
   },
 };
 
@@ -80,8 +78,8 @@ test('duplicate offers, replayed resolves and stale IDs cannot inflate proof', (
 
 test('a partial, overcharged or unpaid order fails even when counts match', () => {
   for (const change of [
-    { executionGiveAmount: 99n }, { executionWantAmount: 199n }, { feeAmount: 3n },
-    { fillRatio: 0 }, { fillDenominator: 2n }, { feeTokenId: 1 },
+    { giveAmount: 99n }, { wantAmount: 199n }, { feeAmount: 3n },
+    { cancelRemainder: false }, { expectedRestingGiveAmount: 101n }, { wantTokenId: 1 },
   ]) {
     expect(() => execute({ outgoing: [{ ...fill, data: { ...fill.data, ...change } }] })).toThrow('FULL_FILL');
   }

@@ -25,8 +25,6 @@ function makeSwapOffer(
     wantAmount,
     makerIsLeft,
     createdHeight: 0,
-    quantizedGive: giveAmount,
-    quantizedWant: wantAmount,
   };
 }
 

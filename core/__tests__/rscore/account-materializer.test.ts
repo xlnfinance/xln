@@ -88,8 +88,6 @@ const offerWire = (value: SwapOffer): RscoreWireValue[] => [
   value.timeInForce ?? null,
   value.makerIsLeft ? 0 : 1,
   value.createdHeight,
-  value.quantizedGive?.toString() ?? failTest('offer quantized give'),
-  value.quantizedWant?.toString() ?? failTest('offer quantized want'),
   value.crossJurisdiction === undefined ? null : canonicalValueWire(value.crossJurisdiction),
 ];
 
@@ -417,8 +415,6 @@ const nonemptyState = (): AccountState => {
     timeInForce: 0,
     makerIsLeft: true,
     createdHeight: 2,
-    quantizedGive: 20n,
-    quantizedWant: 30n,
   };
   const policy: BilateralRebalanceFeePolicy = {
     left: {

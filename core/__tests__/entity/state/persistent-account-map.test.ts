@@ -60,8 +60,6 @@ describe('PersistentEntityAccountMap', () => {
       priceTicks: 2_500_000n,
       makerIsLeft: true,
       createdHeight: 7,
-      quantizedGive: 10_000_000n,
-      quantizedWant: 4_000_000_000_000_000n,
     });
     const accounts = PersistentEntityAccountMap.fromMap(
       new Map([[RIGHT, replica]]),

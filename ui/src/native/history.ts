@@ -65,9 +65,9 @@ export async function walletOrders(wallet: WalletView, accountId: unknown, curso
       fills: order.resolves.map((fill, index) => ({
         id: `${fill.height}:${index}`,
         height: fill.height,
-        gave: amount(fill.executionGiveAmount, order.giveTokenId),
-        received: amount(fill.executionWantAmount, order.wantTokenId),
-        fee: fill.feeTokenId === null ? 'Not recorded' : amount(fill.feeAmount, fill.feeTokenId),
+        gave: amount(fill.giveAmount, order.giveTokenId),
+        received: amount(fill.wantAmount, order.wantTokenId),
+        fee: amount(fill.feeAmount, order.wantTokenId),
         comment: fill.comment ?? '',
       })),
     })),

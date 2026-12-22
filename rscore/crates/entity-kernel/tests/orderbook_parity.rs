@@ -357,40 +357,33 @@ fn same_j_offer_match_and_committed_resolve_lifecycle() {
     );
     for tx in [&maker_resolve, &taker_resolve] {
         let AccountTx::SwapResolve {
-            fill_ratio,
-            fill_numerator,
-            fill_denominator,
+            expected_resting_give_amount,
+            give_amount,
             cancel_remainder,
             ..
         } = tx
         else {
             panic!("match must emit swap_resolve")
         };
-        assert_eq!(*fill_ratio, 65_535);
-        assert_eq!(fill_numerator.as_ref(), Some(&BigInt::from(1)));
-        assert_eq!(fill_denominator.as_ref(), Some(&BigInt::from(1)));
+        assert_eq!(give_amount, expected_resting_give_amount);
         assert!(*cancel_remainder);
     }
     let AccountTx::SwapResolve {
-        fee_token_id: maker_fee_token,
         fee_amount: maker_fee,
         ..
     } = &maker_resolve
     else {
         unreachable!()
     };
-    assert_eq!(*maker_fee_token, None);
-    assert!(maker_fee.is_none());
+    assert_eq!(maker_fee, &BigInt::from(0));
     let AccountTx::SwapResolve {
-        fee_token_id: taker_fee_token,
         fee_amount: taker_fee,
         ..
     } = &taker_resolve
     else {
         unreachable!()
     };
-    assert_eq!(*taker_fee_token, Some(2));
-    assert_eq!(taker_fee.as_ref(), Some(&BigInt::from(10_u8).pow(14)));
+    assert_eq!(taker_fee, &BigInt::from(10_u8).pow(14));
     assert_trader_without_book(MAKER, &[&ask, &maker_resolve]);
     assert_trader_without_book(TAKER, &[&bid, &taker_resolve]);
     let (_, maker_remove) = apply_account(&maker_account, Side::Left, &maker_resolve, 1, 3);
@@ -461,39 +454,29 @@ fn same_j_partial_fill_rests_exact_remainder_after_committed_resolve() {
         fixture_text(&oracle, &["sameJPartialMatch", "takerResolveDigest"])
     );
     let AccountTx::SwapResolve {
-        fill_ratio,
-        fill_numerator,
-        fill_denominator,
+        expected_resting_give_amount,
+        give_amount,
         cancel_remainder,
         ..
     } = &maker_resolve
     else {
         panic!("maker match must emit swap_resolve")
     };
-    assert_eq!(*fill_ratio, 32_768);
-    assert_eq!(fill_numerator.as_ref(), Some(&BigInt::from(1)));
-    assert_eq!(fill_denominator.as_ref(), Some(&BigInt::from(2)));
+    assert_eq!(&(give_amount * 2), expected_resting_give_amount);
     assert!(!cancel_remainder);
     let AccountTx::SwapResolve {
-        fill_ratio,
+        expected_resting_give_amount,
+        give_amount,
+        fee_amount,
         cancel_remainder,
         ..
     } = &taker_resolve
     else {
         panic!("taker match must emit swap_resolve")
     };
-    assert_eq!(*fill_ratio, 65_535);
+    assert_eq!(give_amount, expected_resting_give_amount);
     assert!(*cancel_remainder);
-    let AccountTx::SwapResolve {
-        fee_token_id,
-        fee_amount,
-        ..
-    } = &taker_resolve
-    else {
-        unreachable!()
-    };
-    assert_eq!(*fee_token_id, Some(2));
-    assert_eq!(fee_amount.as_ref(), Some(&BigInt::from(10_u8).pow(14)));
+    assert_eq!(fee_amount, &BigInt::from(10_u8).pow(14));
     let book = &matched.state.orderbook.as_ref().expect("orderbook").books["1/2"];
     assert_book_commitment(book, &oracle, "sameJPartialMatch");
     let maker_order = &book.orders[&format!("{MAKER}:partial-maker")];
@@ -592,31 +575,25 @@ fn same_j_hlt_sweep_matches_two_price_levels_with_weighted_taker_resolution() {
         fixture_text(&oracle, &["sameJSweepMatch", "takerResolveDigest"])
     );
     let AccountTx::SwapResolve {
-        fill_ratio,
-        fill_numerator,
-        fill_denominator,
-        fee_token_id,
+        expected_resting_give_amount,
         fee_amount,
-        execution_give_amount,
-        execution_want_amount,
+        give_amount,
+        want_amount,
         cancel_remainder,
         ..
     } = &taker_resolve
     else {
         panic!("sweep taker must resolve")
     };
-    assert_eq!(*fill_ratio, 65_533);
-    assert_eq!(fill_numerator.as_ref(), Some(&BigInt::from(25_000_u32)));
-    assert_eq!(fill_denominator.as_ref(), Some(&BigInt::from(25_001_u32)));
-    assert_eq!(*fee_token_id, Some(2));
-    let expected_fee = BigInt::from(2_u8) * BigInt::from(10_u8).pow(14);
-    assert_eq!(fee_amount.as_ref(), Some(&expected_fee));
     assert_eq!(
-        execution_give_amount.as_ref(),
-        Some(&BigInt::from(5_000_000_000_u64))
+        expected_resting_give_amount,
+        &BigInt::from(5_000_200_000_u64)
     );
+    let expected_fee = BigInt::from(2_u8) * BigInt::from(10_u8).pow(14);
+    assert_eq!(fee_amount, &expected_fee);
+    assert_eq!(give_amount, &BigInt::from(5_000_000_000_u64));
     let expected_want = BigInt::from(2_u8) * BigInt::from(10_u8).pow(18);
-    assert_eq!(execution_want_amount.as_ref(), Some(&expected_want));
+    assert_eq!(want_amount, &expected_want);
     assert!(*cancel_remainder);
     let book = &matched.state.orderbook.as_ref().expect("orderbook").books["1/2"];
     assert_book_commitment(book, &oracle, "sameJSweepMatch");
@@ -680,7 +657,8 @@ fn same_j_cancel_request_is_resolved_then_removed() {
     .expect("cancel pass");
     let resolve = proposal(&cancel_pass, MAKER).clone();
     let AccountTx::SwapResolve {
-        fill_ratio,
+        give_amount,
+        want_amount,
         cancel_remainder,
         comment,
         ..
@@ -688,7 +666,7 @@ fn same_j_cancel_request_is_resolved_then_removed() {
     else {
         panic!("cancel must emit swap_resolve")
     };
-    assert_eq!(*fill_ratio, 0);
+    assert_eq!((give_amount, want_amount), (&0.into(), &0.into()));
     assert!(*cancel_remainder);
     assert_eq!(comment.as_deref(), Some("cancel_request"));
     assert_eq!(
@@ -782,7 +760,6 @@ fn assert_capacity_cancel(capacity: u64, tif: u8) {
     assert!(matches!(
         proposal(&result, MAKER),
         AccountTx::SwapResolve {
-            fill_ratio: 0,
             cancel_remainder: true,
             comment: Some(reason),
             ..
@@ -901,9 +878,8 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
         for tx in &group.txs {
             let AccountTx::SwapResolve {
                 offer_id,
-                fill_ratio,
-                execution_give_amount,
-                execution_want_amount,
+                give_amount,
+                want_amount,
                 comment,
                 ..
             } = tx
@@ -912,9 +888,8 @@ fn capacity_consumption_cancellation_and_next_level_match_typescript() {
             };
             observed.insert(
                 offer_id.clone(),
-                serde_json::json!({ "id": offer_id, "fill": fill_ratio,
-                "give": execution_give_amount.clone().unwrap_or_default().to_string(),
-                "want": execution_want_amount.clone().unwrap_or_default().to_string() }),
+                serde_json::json!({ "id": offer_id,
+                "give": give_amount.to_string(), "want": want_amount.to_string() }),
             );
             if offer_id == "unfunded" {
                 assert_eq!(comment.as_deref(), Some("counterparty-capacity"));

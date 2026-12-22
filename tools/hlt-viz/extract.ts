@@ -308,7 +308,7 @@ function main(): void {
           } else if (atype === 'swap_offer') {
             amountStr = bigIntStr(adata.giveAmount) ?? null;
           } else if (atype === 'swap_resolve') {
-            amountStr = bigIntStr(adata.executionGiveAmount) ?? null;
+            amountStr = bigIntStr(adata.giveAmount) ?? null;
           }
 
           if (atype === 'htlc_lock') {

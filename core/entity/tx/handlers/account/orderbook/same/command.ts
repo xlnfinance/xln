@@ -26,7 +26,7 @@ const rejectFullBook = (
     offer: shortOrder(offer.offer.offerId, 8),
     account: shortId(offer.accountId, 8),
   });
-  if (cancelSameOffer(pass, offer.accountId, offer.offer.offerId, `book-full:${offer.book.params.maxOrders}`)) {
+  if (cancelSameOffer(pass, offer.offer, `book-full:${offer.book.params.maxOrders}`)) {
     orderbookSameLog.debug('resolve.queued_cancel_full_book', {
       offer: shortOrder(offer.offer.offerId, 8),
       account: shortId(offer.accountId, 8),
