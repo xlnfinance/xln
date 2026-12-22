@@ -1051,7 +1051,7 @@ pub fn build_proposer_materializations(
         )?);
     }
     let has_source_reveal_queued = |route: &CanonicalValue, source_user: &str| -> bool {
-        if field(route, "sourceRegistryFillRatio").is_some()
+        if field(route, "sourceRegistryRecord").is_some()
             || field(route, "pendingSourceRegistryReveal").is_some()
         {
             return true;
@@ -1625,27 +1625,6 @@ pub(crate) fn apply_hash_ladder_reveal_registered(
         }
 
         let mut route = found;
-        if writer_is_self {
-            let latch = if event.target_role {
-                "targetRegistryFillRatio"
-            } else {
-                "sourceRegistryFillRatio"
-            };
-            if !event.target_role
-                && let Some(prior) = unsigned(&route, latch)
-                && prior != u64::from(event.fill_ratio)
-            {
-                return Err(cross_j_event_invalid(format!(
-                    "CROSS_J_SOURCE_REGISTRY_CONFLICT:{order_id}:{prior}:{}",
-                    event.fill_ratio
-                )));
-            }
-            set(
-                &mut route,
-                latch,
-                canonical_event_number(u64::from(event.fill_ratio), "CROSS_J_REGISTRY_LATCH")?,
-            )?;
-        }
         let record_name = if event.target_role {
             "targetRegistryRecord"
         } else {
@@ -1932,7 +1911,7 @@ fn apply_materialize_clear(
             .dispute
             .as_ref()
             .is_some_and(|dispute| dispute.status == "disputed" && dispute.active_dispute.is_some())
-            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "sourceRegistryRecord").is_none()
             && field(&route, "pendingSourceRegistryReveal").is_none()
             && state.timestamp / 1_000 <= deadline
         {
@@ -2529,13 +2508,10 @@ fn route_hash_matches(data: &CanonicalValue, route: &CanonicalValue) -> bool {
 fn mark_admission_closed(
     admission: &mut CanonicalValue,
     closed_at: u64,
-    reason: &str,
     kind: EntityTxKind,
 ) -> Result<(), EntityKernelError> {
     let now = number(closed_at, kind, "TIMESTAMP")?;
     set(admission, "status", string("closed"))?;
-    set(admission, "closedAt", now.clone())?;
-    set(admission, "closeReason", string(reason))?;
     set(admission, "updatedAt", now)?;
     Ok(())
 }
@@ -2597,7 +2573,7 @@ fn apply_book_fill_to_state(
     if current_seq == incoming_seq && committed::same_execution(&route, data, kind)? {
         set(&mut admission, "updatedAt", now.clone())?;
         if cancel {
-            mark_admission_closed(&mut admission, state.timestamp, "cancel_request", kind)?;
+            mark_admission_closed(&mut admission, state.timestamp, kind)?;
         }
         collection(&mut state.cross_jurisdiction_book_admissions)
             .insert(admission_key, admission)?;
@@ -2671,16 +2647,7 @@ fn apply_book_fill_to_state(
             offer: Box::new(offer),
         }]
     } else {
-        mark_admission_closed(
-            &mut admission,
-            state.timestamp,
-            if cancel {
-                "cancel_request"
-            } else {
-                "fill_closed"
-            },
-            kind,
-        )?;
+        mark_admission_closed(&mut admission, state.timestamp, kind)?;
         vec![SameJOutputDelta::Remove {
             account_id: source_entity.to_string(),
             offer_id: order_id,
@@ -2742,7 +2709,6 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         {
             let now = number(state.timestamp, kind, "TIMESTAMP")?;
             set(&mut admission, "status", string("resolving"))?;
-            set(&mut admission, "resolvingAt", now.clone())?;
             set(&mut admission, "updatedAt", now)?;
             collection(&mut state.cross_jurisdiction_book_admissions)
                 .insert(admission_key, admission)?;
@@ -3438,9 +3404,6 @@ fn apply_admit(
     ] {
         set(&mut admission, name, value)?;
     }
-    if field(&admission, "admittedAt").is_none() {
-        set(&mut admission, "admittedAt", now)?;
-    }
     if let Some(crontab) = state.crontab.as_mut()
         && let Some(expires_at) = unsigned(&admitted_route, "expiresAt")
         && expires_at > 0
@@ -3583,8 +3546,6 @@ fn apply_remove_book_order(
     };
     if let Some(mut admission) = admission {
         set(&mut admission, "status", string("closed"))?;
-        set(&mut admission, "closedAt", now.clone())?;
-        set(&mut admission, "closeReason", string(reason))?;
         set(&mut admission, "updatedAt", now)?;
         collection(&mut state.cross_jurisdiction_book_admissions)
             .insert(admission_key, admission)?;
@@ -3623,7 +3584,6 @@ fn apply_book_order_removed(
     let source_account = required_text(data, "sourceAccountId", tx)?;
     let removed_at =
         unsigned(data, "removedAt").ok_or_else(|| invalid(tx.kind, "REMOVED_AT_MISSING"))?;
-    let reason = text(data, "reason").unwrap_or("cancel_request");
     let source_hub = nested_text(&route, "source", "counterpartyEntityId")
         .map(normalized)
         .ok_or_else(|| invalid(tx.kind, "SOURCE_HUB_MISSING"))?;
@@ -3696,8 +3656,6 @@ fn apply_book_order_removed(
                 .map_err(|_| invalid(tx.kind, "REMOVED_AT_UNSAFE"))?,
         );
         set(&mut admission, "status", string("closed"))?;
-        set(&mut admission, "closedAt", now.clone())?;
-        set(&mut admission, "closeReason", string(reason))?;
         set(&mut admission, "updatedAt", now)?;
         collection(&mut state.cross_jurisdiction_book_admissions)
             .insert(admission_key, admission)?;
@@ -4409,7 +4367,9 @@ fn queue_hash_ladder_registration(
         {
             continue;
         }
-        if let Some(ratio) = unsigned(&route, "sourceRegistryFillRatio") {
+        if let Some(ratio) =
+            field(&route, "sourceRegistryRecord").and_then(|record| unsigned(record, "fillRatio"))
+        {
             ratios.insert(
                 u16::try_from(ratio).map_err(|_| invalid(kind, "CONFIRMED_RATIO_INVALID"))?,
             );
@@ -4814,7 +4774,9 @@ fn apply_salvage(
     };
     let existing = field(&route, "pendingTargetRegistryReveal")
         .and_then(|pending| unsigned(pending, "fillRatio"))
-        .or_else(|| unsigned(&route, "targetRegistryFillRatio"));
+        .or_else(|| {
+            field(&route, "targetRegistryRecord").and_then(|record| unsigned(record, "fillRatio"))
+        });
     if let Some(existing) = existing.filter(|ratio| *ratio > 0) {
         if existing != verified {
             return Err(invalid(tx.kind, "J_HASH_LADDER_REGISTRATION_CONFLICT"));
@@ -5107,7 +5069,7 @@ fn apply_clear_request(
                 unsigned(pull, "deadline")
                     .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
             })
-            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "sourceRegistryRecord").is_none()
             && field(&route, "pendingSourceRegistryReveal").is_none();
         if !view.active && !can_register_on_chain_reveal {
             // Never disclose the hash-ladder binary through cross_pull_close while

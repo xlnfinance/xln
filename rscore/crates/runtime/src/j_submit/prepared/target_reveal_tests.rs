@@ -52,7 +52,7 @@ fn only_matching_finalized_registry_projection_retires_target_witness() {
     let route = json!({"target":{"jurisdiction":format!("stack:2:{}",hex(&[0x11;20])),
         "entityId":hex(&registration.counterparty_entity),"counterpartyEntityId":hex(&key.entity_id)},
         "targetPull":{"fullHash":hex(&registration.full_hash),"partialRoot":hex(&registration.partial_root)},
-        "targetRegistryFillRatio":65535,"targetRegistryRecord":{"fillRatio":65535,"revealedAt":1174}});
+        "targetRegistryRecord":{"fillRatio":65535,"revealedAt":1174}});
     let mut routes = EntityCanonicalCollection::empty();
     routes
         .insert(
@@ -72,7 +72,6 @@ fn only_matching_finalized_registry_projection_retires_target_witness() {
         ("/target/jurisdiction", json!("stack:3:wrong")),
         ("/target/entityId", json!(hex(&[0x99; 32]))),
         ("/targetPull/fullHash", json!(hex(&[0x88; 32]))),
-        ("/targetRegistryFillRatio", json!(1)),
         ("/targetRegistryRecord/fillRatio", json!(1)),
     ] {
         let mut wrong = route.clone();

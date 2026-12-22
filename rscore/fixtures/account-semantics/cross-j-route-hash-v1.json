@@ -2,35 +2,35 @@
   "canonicalSource": "TypeScript applyAccountTxToMutableReplica",
   "cases": [
     {
-      "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+      "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
       "input": "claimedHashChanged",
       "name": "claimedHashChanged",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+      "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
       "input": "hashedFieldChanged",
       "name": "hashedFieldChanged",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:order-1",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+      "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
       "input": "missingUpdatedAt",
       "name": "missingUpdatedAt",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=updatedAt:extra=none",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+      "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
       "input": "unknownField",
       "name": "unknownField",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_FIELDS:missing=none:extra=unknownField",
       "rejectionCode": "ACCOUNT_TX_VALIDATION"
     },
     {
-      "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+      "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
       "input": "malformedNestedField",
       "name": "malformedNestedField",
       "rejection": "CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_SWAP_OFFER_ROUTE_SOURCE_DISPUTE_LEFT:-1",

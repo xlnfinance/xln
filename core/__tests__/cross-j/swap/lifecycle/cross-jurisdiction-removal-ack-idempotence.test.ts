@@ -108,7 +108,6 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     ...sourcePull,
     amount: sourcePull.signedAmount,
     claimedRatio: 0,
-    claimedAmount: 0n,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'),
     createdHeight: 0,
     createdTimestamp: NOW,

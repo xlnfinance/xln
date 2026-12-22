@@ -66,7 +66,6 @@ export const applyCommittedSwapCancelsToOrderbook = (
           offer.crossJurisdiction.source.entityId,
           offerId,
           deterministicEntityTimestamp(state, env),
-          'committed_cancel',
         );
       }
       crossJBookLog.trace('committed_cancel.removed', { order: shortOrder(offerId) });

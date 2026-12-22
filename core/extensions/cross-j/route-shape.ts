@@ -19,8 +19,7 @@ const OPTIONAL = [
   'targetHubSignerId', 'targetSignerId', 'bookHubSignerId', 'sourcePull', 'targetPull',
   'sourceCloseProof', 'targetCloseProof', 'priceTicks', 'fillSeq', 'cumulativeFillRatio',
   'executionSourceAmount', 'executionTargetAmount', 'domain', 'timePolicy',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceRegistryRecord',
-  'targetRegistryRecord', 'pendingSourceRegistryReveal', 'pendingTargetRegistryReveal',
+  'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal', 'pendingTargetRegistryReveal',
   'expiresAt',
 ] as const;
 
@@ -31,7 +30,7 @@ const identityFields = [
 ] as const;
 const integerFields = [
   'createdAt', 'updatedAt', 'fillSeq', 'cumulativeFillRatio',
-  'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'expiresAt',
+  'expiresAt',
 ] as const;
 const bigintFields = [
   'priceTicks', 'executionSourceAmount', 'executionTargetAmount',
@@ -41,7 +40,7 @@ const bigintFields = [
 // fields, and a stored claim of progress stopped the hub at its expiry sweep.
 const PROGRESS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
-  'sourceCloseProof', 'targetCloseProof', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
+  'sourceCloseProof', 'targetCloseProof',
   'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
   'pendingTargetRegistryReveal',
 ] as const;

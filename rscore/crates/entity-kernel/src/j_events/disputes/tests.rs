@@ -372,7 +372,12 @@ fn hash_ladder_event_updates_registry_and_dispute_recovery() {
 
     let routes = range.state.cross_jurisdiction_swaps.as_ref().unwrap();
     let stored = routes.get("route-1").expect("updated route");
-    assert_eq!(stored.u64_field("sourceRegistryFillRatio"), Some(65_535));
+    assert_eq!(
+        stored
+            .field("sourceRegistryRecord")
+            .and_then(|record| record.u64_field("fillRatio")),
+        Some(65_535)
+    );
     assert_eq!(
         stored
             .field("sourceRegistryRecord")

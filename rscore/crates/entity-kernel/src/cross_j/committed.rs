@@ -289,7 +289,6 @@ fn cancel_route_expiry(
 fn close_local_book(
     state: &mut EntityStateSlice,
     route: &CanonicalValue,
-    reason: &str,
 ) -> Result<Vec<SameJOutputDelta>, EntityKernelError> {
     let order_id = required_text(route, "orderId", "cross_pull_close")?.to_string();
     let source_entity = nested_text(route, "source", "entityId")
@@ -303,16 +302,6 @@ fn close_local_book(
         .cloned()
     {
         set(&mut admission, "status", string("closed"))?;
-        set(
-            &mut admission,
-            "closedAt",
-            number(
-                state.timestamp,
-                EntityTxKind::RemoveCrossJurisdictionBookOrder,
-                "TIMESTAMP",
-            )?,
-        )?;
-        set(&mut admission, "closeReason", string(reason))?;
         set(
             &mut admission,
             "updatedAt",
@@ -339,7 +328,7 @@ fn remove_book(
     let owner = route_book_owner(route);
     if owner == local {
         return Ok(CrossJurisdictionApplyResult {
-            orderbook_deltas: close_local_book(state, route, reason)?,
+            orderbook_deltas: close_local_book(state, route)?,
             ..Default::default()
         });
     }
@@ -664,7 +653,7 @@ pub(super) fn apply_source_hub_fill_progress(
     // local book still needs the removal and the admission close here.
     let owner = route_book_owner(&route);
     if owner.is_empty() || owner == local {
-        result.orderbook_deltas = close_local_book(state, &route, "fill_closed")?;
+        result.orderbook_deltas = close_local_book(state, &route)?;
     }
     let source_user = nested_text(&route, "source", "entityId").map(normalized);
     let source_view = source_user
@@ -680,7 +669,7 @@ pub(super) fn apply_source_hub_fill_progress(
                 unsigned(pull, "deadline")
                     .is_some_and(|deadline| state.timestamp / 1_000 <= deadline)
             })
-            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "sourceRegistryRecord").is_none()
             && field(&route, "pendingSourceRegistryReveal").is_none();
         if !can_register_on_chain_reveal {
             let tail = source_user

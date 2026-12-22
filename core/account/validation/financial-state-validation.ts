@@ -89,28 +89,24 @@ const validatePullBinding = (value: unknown, context: string): void => {
   if (binding['leg'] !== 'source' && binding['leg'] !== 'target') corrupt(context, 'leg is invalid');
 };
 
-const PULL_OPTIONAL = new Set(['claimedRatio', 'claimedAmount']);
 const validatePull = (key: unknown, value: unknown, context: string): void => {
   const pull = validateObject(value, context);
   requireExactBoundaryKeys(
     pull,
-    HASHABLE_PULL_COMMITMENT_FIELDS.filter(field => !PULL_OPTIONAL.has(field)),
-    ['claimedRatio', 'claimedAmount'],
+    HASHABLE_PULL_COMMITMENT_FIELDS.filter(field => field !== 'claimedRatio'),
+    ['claimedRatio'],
     `${context}.fields`,
   );
   const pullId = validateString(pull['pullId'], `${context}.pullId`);
   if (key !== pullId || pullId.includes(':')) corrupt(context, 'Map key/pullId is invalid');
   requireTokenId(pull['tokenId'], `${context}.tokenId`);
-  const amount = requireSignedAssetAmount(pull['amount'], `${context}.amount`);
+  requireSignedAssetAmount(pull['amount'], `${context}.amount`);
   requireHash(pull['fullHash'], `${context}.fullHash`);
   requireHash(pull['partialRoot'], `${context}.partialRoot`);
   requireBoundaryInteger(pull['deadline'], `${context}.deadline`, 1);
   requireBoundaryInteger(pull['createdHeight'], `${context}.createdHeight`);
   requireBoundaryInteger(pull['createdTimestamp'], `${context}.createdTimestamp`);
   if (pull['claimedRatio'] !== undefined) requireBoundaryInteger(pull['claimedRatio'], `${context}.claimedRatio`);
-  if (pull['claimedAmount'] !== undefined && requireAmount(pull['claimedAmount'], `${context}.claimedAmount`, true) > absAmount(amount)) {
-    corrupt(context, 'claimedAmount exceeds amount');
-  }
   validatePullBinding(pull['crossJurisdiction'], `${context}.crossJurisdiction`);
 };
 

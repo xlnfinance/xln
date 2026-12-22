@@ -274,7 +274,7 @@ const collectExistingRegistryRatios = (
     const rolePull = route.sourcePull;
     if (!pullMatchesLadder(rolePull, ladderHash)) continue;
     if (counterpartyForRouteLeg(state, route, false) !== normalizedCounterparty) continue;
-    const confirmed = route.sourceRegistryFillRatio;
+    const confirmed = route.sourceRegistryRecord?.fillRatio;
     const pending = route.pendingSourceRegistryReveal;
     if (confirmed !== undefined) confirmedRatios.push(confirmed);
     if (pending) queuedRatios.push(pending.fillRatio);

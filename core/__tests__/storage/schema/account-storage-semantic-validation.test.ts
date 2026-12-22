@@ -549,7 +549,7 @@ describe('persisted AccountReplica semantic boundary', () => {
   });
 
   test('the audited matrix remains 38 rejects plus 1 design-valid accept', () => {
-    expect(mutations).toHaveLength(40);
+    expect(mutations).toHaveLength(39);
     expect(mutations.filter(({ expected }) => expected === 'reject')).toHaveLength(38);
     expect(mutations.filter(({ expected }) => expected === 'accept')).toHaveLength(1);
   });

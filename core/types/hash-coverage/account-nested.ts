@@ -47,7 +47,6 @@ export const HASHABLE_PULL_COMMITMENT_FIELDS = [
   'tokenId',
   'amount',
   'claimedRatio',
-  'claimedAmount',
   'fullHash',
   'partialRoot',
   'deadline',

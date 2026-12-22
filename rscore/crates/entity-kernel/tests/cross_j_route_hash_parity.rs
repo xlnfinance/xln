@@ -560,8 +560,6 @@ fn an_intent_states_opening_terms_only() {
         ("executionTargetAmount", amount()),
         ("sourceCloseProof", close_proof(1)),
         ("targetCloseProof", close_proof(1)),
-        ("sourceRegistryFillRatio", one()),
-        ("targetRegistryFillRatio", one()),
         ("sourceRegistryRecord", record()),
         ("targetRegistryRecord", record()),
         ("pendingSourceRegistryReveal", reveal()),

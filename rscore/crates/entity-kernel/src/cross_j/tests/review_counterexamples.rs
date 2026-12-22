@@ -452,7 +452,13 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         .unwrap()
         .get("order-1")
         .unwrap();
-    assert_eq!(unsigned(projected, "targetRegistryFillRatio"), Some(65535));
+    assert_eq!(
+        unsigned(
+            field(projected, "targetRegistryRecord").unwrap(),
+            "fillRatio"
+        ),
+        Some(65535)
+    );
     assert_eq!(
         unsigned(
             field(projected, "targetRegistryRecord").unwrap(),
@@ -461,12 +467,6 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         Some(1)
     );
     let mut expected = before;
-    set(
-        &mut expected,
-        "targetRegistryFillRatio",
-        number(65535, command.kind, "RATIO").unwrap(),
-    )
-    .unwrap();
     let record = registry_record(&expected, &event, true, "order-1").unwrap();
     set(&mut expected, "targetRegistryRecord", record).unwrap();
     assert_eq!(projected, &expected);
@@ -503,7 +503,6 @@ fn finalized_reveal_after_bilateral_target_close_records_evidence_without_follow
         .unwrap()
         .get("order-1")
         .unwrap();
-    assert!(field(mirror, "sourceRegistryFillRatio").is_none());
     assert_eq!(
         unsigned(field(mirror, "sourceRegistryRecord").unwrap(), "fillRatio"),
         Some(65535)
@@ -522,8 +521,17 @@ fn review_3_confirmed_equal_target_ratio_is_not_requeued() {
         .clone();
     set(
         &mut prior,
-        "targetRegistryFillRatio",
-        number(65535, command.kind, "RATIO").unwrap(),
+        "targetRegistryRecord",
+        CanonicalValue::Object(vec![
+            (
+                "fillRatio".into(),
+                number(65535, command.kind, "RATIO").unwrap(),
+            ),
+            (
+                "revealedAt".into(),
+                number(1, command.kind, "REVEALED_AT").unwrap(),
+            ),
+        ]),
     )
     .unwrap();
     stored(&mut state, prior);
@@ -1066,8 +1074,17 @@ fn review_3_amend_membership_precedes_maximum_conflict() {
         if existing == "confirmed" {
             set(
                 &mut prior,
-                "sourceRegistryFillRatio",
-                number(100, command.kind, "RATIO").unwrap(),
+                "sourceRegistryRecord",
+                CanonicalValue::Object(vec![
+                    (
+                        "fillRatio".into(),
+                        number(100, command.kind, "RATIO").unwrap(),
+                    ),
+                    (
+                        "revealedAt".into(),
+                        number(1, command.kind, "REVEALED_AT").unwrap(),
+                    ),
+                ]),
             )
             .unwrap();
         } else if existing == "pending" {

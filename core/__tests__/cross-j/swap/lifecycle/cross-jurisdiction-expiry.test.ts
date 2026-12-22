@@ -89,7 +89,6 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
       ...pull,
       amount: pull.signedAmount,
       claimedRatio: 0,
-      claimedAmount: 0n,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg),
       createdHeight: 0,
       createdTimestamp: createdAt,

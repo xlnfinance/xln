@@ -92,10 +92,6 @@ export interface CrossJurisdictionBookAdmission {
   bookOwnerEntityId: string;
   status: CrossJurisdictionBookStatus;
   route: CrossJurisdictionSwapRoute;
-  admittedAt?: number;
-  resolvingAt?: number;
-  closedAt?: number;
-  closeReason?: string;
   updatedAt: number;
 }
 
@@ -129,16 +125,12 @@ export interface CrossJurisdictionSwapRoute {
   executionTargetAmount?: bigint;
   domain?: CrossJurisdictionRouteDomain;
   timePolicy?: CrossJurisdictionTimePolicy;
-  /** Sticky ratio from this entity's single-shot Source registry slot. */
-  sourceRegistryFillRatio?: number;
-  /** Latest ratio from this entity's replaceable Target registry slot. */
-  targetRegistryFillRatio?: number;
-  /** Raw finalized Source record; settlement validity is dispute-relative. */
+  /** Finalized Source slot of the source Hub; settlement validity is dispute-relative. */
   sourceRegistryRecord?: {
     fillRatio: number;
     revealedAt: number;
   };
-  /** Raw finalized Target record, including deliberately stored late writes. */
+  /** Finalized Target slot of the target user, including deliberately stored late writes. */
   targetRegistryRecord?: {
     fillRatio: number;
     revealedAt: number;

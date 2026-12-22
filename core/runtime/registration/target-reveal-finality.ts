@@ -29,7 +29,6 @@ export const finalizedTargetReveal = (
         && route.target.entityId.toLowerCase() === peer
         && route.targetPull?.fullHash === registration.fullHash
         && route.targetPull.partialRoot === registration.partialRoot
-        && route.targetRegistryFillRatio === registration.witness.fillRatio
         && route.targetRegistryRecord?.fillRatio === registration.witness.fillRatio;
     }
     return route.source.jurisdiction === stackId
@@ -37,7 +36,6 @@ export const finalizedTargetReveal = (
       && route.source.entityId.toLowerCase() === peer
       && route.sourcePull?.fullHash === registration.fullHash
       && route.sourcePull.partialRoot === registration.partialRoot
-      && route.sourceRegistryFillRatio === registration.witness.fillRatio
       && route.sourceRegistryRecord?.fillRatio === registration.witness.fillRatio;
   });
 };

@@ -318,7 +318,6 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4141414141414141414141414141414141414141414141414141414141414141",
                 "orderId": "cross-j-group-d-order",
                 "route": {
@@ -418,7 +417,7 @@
               }
             ]
           ],
-          "root": "0x23a3124eeb98c9f933b8ab1cc632e5b150253385250408849195b6718c050c66"
+          "root": "0xd2ad25f3a197e3b850a2536171115974a7420bca2bb755d1c709b327f64b6f38"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -822,10 +821,7 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                "closeReason": "group-d-remove",
-                "closedAt": 10000,
                 "orderId": "cross-j-group-d-order",
                 "route": {
                   "bookHubSignerId": "0x6262626262626262626262626262626262626262",
@@ -934,7 +930,7 @@
               }
             ]
           ],
-          "root": "0xd8ee0386f6f3f8e54d0a96a85bd8bc3d13511311a3626d46d140923c7b6cf060"
+          "root": "0x1953c68810350f97fcc5f5a7470b91e37706bdc0ee33813b9f6a0af592d062ff"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -1078,7 +1074,6 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
                 "orderId": "cross-j-group-d-order",
                 "route": {
@@ -1188,7 +1183,7 @@
               }
             ]
           ],
-          "root": "0x36fdb7b2506724d045ce6aa7d7baab7e8317df37cb040a991e3fe0e922683b24"
+          "root": "0xf66c9d532a75d3c1757038e523e8357c13aba156ea8630ba57044037ce437418"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -1579,10 +1574,7 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                "closeReason": "group-d-remove",
-                "closedAt": 10000,
                 "orderId": "cross-j-group-d-order",
                 "route": {
                   "bookHubSignerId": "0x6262626262626262626262626262626262626262",
@@ -1691,7 +1683,7 @@
               }
             ]
           ],
-          "root": "0xd8ee0386f6f3f8e54d0a96a85bd8bc3d13511311a3626d46d140923c7b6cf060"
+          "root": "0x1953c68810350f97fcc5f5a7470b91e37706bdc0ee33813b9f6a0af592d062ff"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -1835,7 +1827,6 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
                 "orderId": "cross-j-group-d-order",
                 "route": {
@@ -1945,7 +1936,7 @@
               }
             ]
           ],
-          "root": "0x36fdb7b2506724d045ce6aa7d7baab7e8317df37cb040a991e3fe0e922683b24"
+          "root": "0xf66c9d532a75d3c1757038e523e8357c13aba156ea8630ba57044037ce437418"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -2234,10 +2225,7 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                "closeReason": "settled",
-                "closedAt": 10000,
                 "orderId": "cross-j-group-d-order",
                 "route": {
                   "bookHubSignerId": "0x6262626262626262626262626262626262626262",
@@ -2346,7 +2334,7 @@
               }
             ]
           ],
-          "root": "0xe5963453d7e44cfc0bd173b2e25537205efaf1c726565bdafa262253de4c92e5"
+          "root": "0x40438f636ea4e4138690d44490d77fc711e00cb97b641c60fec04e7b06eed28c"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -2490,10 +2478,7 @@
             [
               "0x3131313131313131313131313131313131313131313131313131313131313131:cross-j-group-d-order",
               {
-                "admittedAt": 10000,
                 "bookOwnerEntityId": "0x4242424242424242424242424242424242424242424242424242424242424242",
-                "closeReason": "settled",
-                "closedAt": 10000,
                 "orderId": "cross-j-group-d-order",
                 "route": {
                   "bookHubSignerId": "0x6262626262626262626262626262626262626262",
@@ -2602,7 +2587,7 @@
               }
             ]
           ],
-          "root": "0xe5963453d7e44cfc0bd173b2e25537205efaf1c726565bdafa262253de4c92e5"
+          "root": "0x40438f636ea4e4138690d44490d77fc711e00cb97b641c60fec04e7b06eed28c"
         },
         "crossJurisdictionSwaps": {
           "entries": [
@@ -2853,10 +2838,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -2994,10 +2979,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -3186,10 +3171,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -3327,10 +3312,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -3499,10 +3484,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -3657,10 +3642,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0xf09f8f61f8048dfe5c18b61914b86d027431ef3b5020041e8b03a404b9d1bc35",
+            "accountStateRoot": "0xc9428aa3c54fbaa03fdb7ae63c02905d96b5a9059c2338e649bfec7c157bac20",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x16600db84218a7d6fa5b254fcf2ea350a223ec68de323f33277216eab823a002",
+            "entityLeaf": "0x907f101b25389abe2da9ce75a9026c5778b4d00f2832a77e5235a22bd5f235dc",
             "status": "active"
           }
         ],
@@ -4028,10 +4013,10 @@
         "accounts": [
           {
             "accountId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-            "accountStateRoot": "0x58cae2ea7e210489cb5fa6ace3268dcad952de25c01d1fb786e2bd687767ffdc",
+            "accountStateRoot": "0x3e5b2e9bff04c40ed4859f6842fdefd1514021ce8be80080c50a54fd129cb986",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4086cbd0c9510b66525031fffc1e48cafa84932d1823ed5b036c5a4f21009a48",
+            "entityLeaf": "0x085833c446bf3b48cfd598396d9d83de4262bb0d57f72f118eb4b9343826a20a",
             "status": "active"
           }
         ],
@@ -4186,10 +4171,10 @@
         "accounts": [
           {
             "accountId": "0x3232323232323232323232323232323232323232323232323232323232323232",
-            "accountStateRoot": "0x58cae2ea7e210489cb5fa6ace3268dcad952de25c01d1fb786e2bd687767ffdc",
+            "accountStateRoot": "0x3e5b2e9bff04c40ed4859f6842fdefd1514021ce8be80080c50a54fd129cb986",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x4086cbd0c9510b66525031fffc1e48cafa84932d1823ed5b036c5a4f21009a48",
+            "entityLeaf": "0x085833c446bf3b48cfd598396d9d83de4262bb0d57f72f118eb4b9343826a20a",
             "status": "active"
           }
         ],
@@ -4535,10 +4520,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x20742aaa55a26b490a0e953fc45cc26bf04ee26322be2b2929623b60b8dc1f21",
+            "accountStateRoot": "0xdedc90742b305464d6d7ee612dd2637030b4c83d1d8541e1643158cbb942a0c6",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x67f6ae43fa3942c3fd7ec8bada33327a9cd40fe36c3c1762568052a3743753ea",
+            "entityLeaf": "0x62825cb481c76efcac5b621e6bbe6a15a71bf9e140779aa7a7a097be599658a8",
             "status": "active"
           }
         ],
@@ -4683,10 +4668,10 @@
         "accounts": [
           {
             "accountId": "0x3131313131313131313131313131313131313131313131313131313131313131",
-            "accountStateRoot": "0x20742aaa55a26b490a0e953fc45cc26bf04ee26322be2b2929623b60b8dc1f21",
+            "accountStateRoot": "0xdedc90742b305464d6d7ee612dd2637030b4c83d1d8541e1643158cbb942a0c6",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0x67f6ae43fa3942c3fd7ec8bada33327a9cd40fe36c3c1762568052a3743753ea",
+            "entityLeaf": "0x62825cb481c76efcac5b621e6bbe6a15a71bf9e140779aa7a7a097be599658a8",
             "status": "active"
           }
         ],
@@ -5368,7 +5353,7 @@
         "accounts": [
           {
             "accountId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-            "accountStateRoot": "0xb2569b469a37f4f71c354cc5794b7fa740c97d1b9dc6cf081401258e9da70ed1",
+            "accountStateRoot": "0x9015c23d41bbeeddd0b0a3a62fb0c79b8ec70036dfa159d92165ab80acb822c0",
             "activeDispute": null,
             "disputePrepare": {
               "readyAfter": 10000,
@@ -5379,7 +5364,7 @@
               },
               "startedAt": 10000
             },
-            "entityLeaf": "0xd04b279249b93d368b08e34ea7d199a6194d57f9338f5a107018e3effa8d1b2d",
+            "entityLeaf": "0x78b3d958a68ee6a17de9dd1b1010e73c441a5cde2ff5db41e0a253b0da7be79e",
             "status": "dispute_preparing"
           }
         ],
@@ -5507,10 +5492,10 @@
         "accounts": [
           {
             "accountId": "0x4141414141414141414141414141414141414141414141414141414141414141",
-            "accountStateRoot": "0xb2569b469a37f4f71c354cc5794b7fa740c97d1b9dc6cf081401258e9da70ed1",
+            "accountStateRoot": "0x9015c23d41bbeeddd0b0a3a62fb0c79b8ec70036dfa159d92165ab80acb822c0",
             "activeDispute": null,
             "disputePrepare": null,
-            "entityLeaf": "0xc4e9ab6a2b03ef68258773a13b67543b822840d6b3a535796f45c3f943a44320",
+            "entityLeaf": "0x5676d8f1340e59d503b0b00d7d1228a3bfb66925a3e2e4e46bec1c22645d8e0b",
             "status": "active"
           }
         ],

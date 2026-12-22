@@ -42,7 +42,6 @@ const pull = (pullId: string, amount: bigint, byte: string): PullCommitment => (
   amount,
   claimedRatio: 0,
   deadline: 120,
-  claimedAmount: 0n,
   fullHash: entity(`${byte}1`),
   partialRoot: entity(`${byte}2`),
   crossJurisdiction: { orderId: `order-${pullId}`, routeHash: entity('77'), leg: 'source' },

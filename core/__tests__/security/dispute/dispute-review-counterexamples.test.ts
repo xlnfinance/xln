@@ -28,7 +28,7 @@ function setup() {
   const account = openWritableEntityAccounts(state).getForWrite(peer)!;
   putTestAccountPull(account, 'pull', {
     pullId: 'pull', tokenId: 1, amount: 1n, claimedRatio: 0,
-    deadline: 99, claimedAmount: 0n,
+    deadline: 99,
     fullHash: entity('41'), partialRoot: entity('42'), createdHeight: 1, createdTimestamp: 1000,
     crossJurisdiction: { orderId: 'order', routeHash: entity('43'), leg: 'target' },
   });

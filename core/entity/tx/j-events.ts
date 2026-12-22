@@ -1681,15 +1681,13 @@ const updateRegistryRecord = (
  * Roles, self-selected per entity:
  *  1. source-user lane: emit the port instruction to the target user.
  *  2. registering entity: confirm a pending port result on its own dispute.
- *  3. every route mirror: store the raw timestamped registry record; latch the
- *     queue-only role-specific fill-ratio latch when this entity was writer.
+ *  3. every route mirror: store the timestamped registry record.
  *
- * Invariant: the role-specific fill-ratio field means "my Depository slot is
- * already written" (exact-once queue guard). Source and target pulls share the
- * same ladderHash — latching from a *foreign* entity's reveal (e.g. hub) would
- * make the target-user salvage return already-queued and skip the port write,
- * settling the target leg at 0 on the honest path. claimedRatio remains only
- * the signed close-proof value; observed records never overwrite it.
+ * Invariant: a record is taken only from its one writer, the source Hub for the
+ * Source slot and the target user for the Target slot. So on that Entity the
+ * record means "my Depository slot is already written" (exact-once queue guard).
+ * Both Pulls share one ladderHash: a reveal of the Hub must not look like the
+ * user's own port, or the target leg would settle at 0 on the honest path.
  */
 const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext): void => {
   const { newState, outputs, blockNumber, dirtyAccounts } = context;
@@ -1740,8 +1738,6 @@ const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext):
       && String(roleLeg.entityId).toLowerCase() === String(data.counterpartyEntity).toLowerCase()
     );
     if (!matches) continue;
-    const observed = Math.floor(Number(data.fillRatio));
-    let dirty = false;
     const route = routes ? getEntityCollectionValueForWrite(routes, found.orderId) : undefined;
     if (!routes || !route) {
       throw haltRuntimeFailure(
@@ -1749,29 +1745,9 @@ const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext):
         `CROSS_J_REGISTRY_ROUTE_FORK_MISSING:${found.orderId}`,
       );
     }
-    // Own-slot latch only — foreign reveals must not block our port/claim queue.
-    if (writerIsSelf) {
-      if (data.targetRole) {
-        route.targetRegistryFillRatio = observed;
-        dirty = true;
-      } else if (route.sourceRegistryFillRatio === undefined) {
-        route.sourceRegistryFillRatio = observed;
-        dirty = true;
-      } else if (route.sourceRegistryFillRatio !== observed) {
-        throw haltRuntimeFailure("CROSS_J_SOURCE_REGISTRY_CONFLICT", `CROSS_J_SOURCE_REGISTRY_CONFLICT:${route.orderId}:` +
-          `${route.sourceRegistryFillRatio}:${observed}`);
-      }
-    }
-    if (data.targetRole) {
-      const next = updateRegistryRecord(route.targetRegistryRecord, data, route.orderId);
-      if (next !== route.targetRegistryRecord) route.targetRegistryRecord = next;
-      dirty = true;
-    } else {
-      const next = updateRegistryRecord(route.sourceRegistryRecord, data, route.orderId);
-      if (next !== route.sourceRegistryRecord) route.sourceRegistryRecord = next;
-      dirty = true;
-    }
-    if (dirty) routes.set(route.orderId, route);
+    if (data.targetRole) route.targetRegistryRecord = updateRegistryRecord(route.targetRegistryRecord, data, route.orderId);
+    else route.sourceRegistryRecord = updateRegistryRecord(route.sourceRegistryRecord, data, route.orderId);
+    routes.set(route.orderId, route);
   }
 };
 

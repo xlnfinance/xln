@@ -1215,9 +1215,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       }, env);
       const projected = finalized.newState.crossJurisdictionSwaps!.get(route.orderId)!;
       expect(projected.targetRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
-      expect(projected.targetRegistryFillRatio).toBe(fillRatio);
-      expect(projected).toEqual({ ...before, targetRegistryRecord: { fillRatio, revealedAt: 30 },
-        targetRegistryFillRatio: fillRatio });
+      expect(projected).toEqual({ ...before, targetRegistryRecord: { fillRatio, revealedAt: 30 } });
       expect(finalized.outputs).toEqual([]);
       expect(finalized.accountTxs).toEqual([]);
       env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state = finalized.newState;
@@ -1263,7 +1261,6 @@ describe('cross-jurisdiction hashledger swap', () => {
       expect(finalized.newState.entityId).toBe(sourceUser);
       expect(observed.status).toBe(status);
       expect(observed.sourceRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
-      expect(observed.sourceRegistryFillRatio).toBeUndefined();
       expect(finalized.outputs).toEqual([]);
       expect(finalized.accountTxs).toEqual([]);
     }
@@ -1377,10 +1374,9 @@ describe('cross-jurisdiction hashledger swap', () => {
     applyGovernanceSubmitResultRuntimeTx(env,
       makeGovernanceSubmitResultRuntimeTx(pendingInput.jurisdictionName, ownPublication, 'reconciled'));
     expect(env.infrastructure?.pendingCommittedJOutbox).toEqual([]);
-    // Hub wrote on-chain — observer must NOT latch the user's own Source slot
-    // (shared ladderHash would make target salvage return already-queued).
+    // Both Pulls share one ladderHash: the Hub's reveal must not look like the user's own Target write.
     const sourceRoute = committedSource.crossJurisdictionSwaps?.get(route.orderId);
-    expect(sourceRoute?.sourceRegistryFillRatio).toBeUndefined();
+    expect(sourceRoute?.targetRegistryRecord).toBeUndefined();
     expect(sourceRoute?.sourceRegistryRecord).toEqual({ fillRatio, revealedAt: 30 });
     // The source mirror is not touched by a port at all.
     expect(sourceRoute?.status).toBe('target_prepared');

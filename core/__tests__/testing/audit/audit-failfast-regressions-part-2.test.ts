@@ -1053,7 +1053,6 @@ describe('audit fail-fast regressions', () => {
           amount: -100n,
           claimedRatio: 0,
           deadline: 120,
-          claimedAmount: 0n,
           fullHash: proof.fullHash,
           partialRoot: proof.partialRoot,
           crossJurisdiction: {
@@ -1624,7 +1623,6 @@ describe('audit fail-fast regressions', () => {
           amount: 1_000n,
           claimedRatio: 0,
           deadline: 120,
-          claimedAmount: 0n,
           fullHash: `0x${'aa'.repeat(32)}`,
           partialRoot: `0x${'bb'.repeat(32)}`,
           crossJurisdiction: {

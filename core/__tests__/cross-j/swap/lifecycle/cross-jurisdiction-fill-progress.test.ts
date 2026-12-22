@@ -117,7 +117,6 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
   }
   const admission = mergeCrossJurisdictionBookAdmission(state, route, NOW);
   admission.status = 'admitted';
-  admission.admittedAt = NOW;
   const namespacedOrderId = swapKey(sourceUser, route.orderId);
   const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId);
   if (!meta) throw new Error('TEST_CROSS_META_MISSING');
@@ -372,7 +371,6 @@ describe('cross-j ratio-only fill progress', () => {
         tokenId: sourcePull.tokenId,
         amount: sourcePull.signedAmount,
         claimedRatio: 0,
-        claimedAmount: 0n,
         fullHash: sourcePull.fullHash,
         partialRoot: sourcePull.partialRoot, deadline: sourcePull.deadline,
         crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),

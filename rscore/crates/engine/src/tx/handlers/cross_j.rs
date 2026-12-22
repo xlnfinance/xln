@@ -344,10 +344,6 @@ fn admit_pull_lock(
         ("amount".into(), CanonicalValue::BigInt(amount.clone())),
         ("claimedRatio".into(), number(0)?),
         ("deadline".into(), number(uint(data, "deadline")?)?),
-        (
-            "claimedAmount".into(),
-            CanonicalValue::BigInt(BigInt::from(0)),
-        ),
         ("fullHash".into(), CanonicalValue::String(full_hash)),
         ("partialRoot".into(), CanonicalValue::String(partial_root)),
         (
@@ -1283,7 +1279,6 @@ mod tests {
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(100.into())),
             ("claimedRatio", number(0).expect("number")),
-            ("claimedAmount", CanonicalValue::BigInt(0.into())),
             ("fullHash", text(binary_hash(&FULL_REVEAL))),
             ("partialRoot", text(format!("0x{}", "cc".repeat(32)))),
             ("crossJurisdiction", binding),

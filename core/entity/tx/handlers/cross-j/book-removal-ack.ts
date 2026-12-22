@@ -70,7 +70,6 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
     route.source.entityId,
     route.orderId,
     entityTx.data.removedAt,
-    entityTx.data.reason || 'cancel_request',
   );
   const outputs: EntityInput[] = [];
   // The ACK carries the book owner's committed progress; it may be ahead of

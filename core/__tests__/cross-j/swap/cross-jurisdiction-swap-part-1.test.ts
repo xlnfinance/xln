@@ -686,7 +686,6 @@ describe('cross-jurisdiction hashledger swap', () => {
             tokenId: clearingRoute.sourcePull.tokenId,
             amount: clearingRoute.sourcePull.signedAmount,
             claimedRatio: 0,
-            claimedAmount: 0n,
             fullHash: clearingRoute.sourcePull.fullHash,
             partialRoot: clearingRoute.sourcePull.partialRoot, deadline: clearingRoute.sourcePull.deadline,
             crossJurisdiction: buildCrossJurisdictionPullBinding(clearingRoute, 'source'),

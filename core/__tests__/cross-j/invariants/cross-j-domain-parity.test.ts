@@ -188,7 +188,7 @@ test('an intent states opening terms only', () => {
   // The route hash covers none of these, and a stored one stopped the hub at its expiry sweep.
   const progress = {
     fillSeq: 0, cumulativeFillRatio: 1, executionSourceAmount: 1n, executionTargetAmount: 1n,
-    sourceCloseProof: closeProof, targetCloseProof: closeProof, sourceRegistryFillRatio: 1, targetRegistryFillRatio: 1,
+    sourceCloseProof: closeProof, targetCloseProof: closeProof,
     sourceRegistryRecord: record, targetRegistryRecord: record, pendingSourceRegistryReveal: reveal,
     pendingTargetRegistryReveal: reveal,
   };

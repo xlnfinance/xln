@@ -935,7 +935,6 @@ export async function waitForOutCapAtLeast(
                       tokenId: Number(pull?.tokenId || 0),
                       amount: stringifyBig(pull?.amount),
                       claimedRatio: Number(pull?.claimedRatio || 0),
-                      claimedAmount: stringifyBig(pull?.claimedAmount),
                       cross: pull?.crossJurisdiction
                         ? {
                             orderId: String(pull.crossJurisdiction.orderId || ''),

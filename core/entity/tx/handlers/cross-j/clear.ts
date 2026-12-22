@@ -187,7 +187,7 @@ const requestFilledRouteReveal = (
     account.status === 'disputed'
     && Boolean(account.activeDispute)
     && Boolean(sourcePull)
-    && route.sourceRegistryFillRatio === undefined
+    && route.sourceRegistryRecord === undefined
     && !route.pendingSourceRegistryReveal
     && Math.floor(Number(newState.timestamp) / 1000) <= Number(sourcePull?.deadline ?? 0);
   if ((account.status ?? 'active') !== 'active' && !canRegisterOnChainReveal) {
@@ -391,7 +391,7 @@ const handleInactiveSourceAccountClear = (
     sourceAccount.status === 'disputed'
     && sourceAccount.activeDispute
     && storedBefore.sourcePull
-    && storedBefore.sourceRegistryFillRatio === undefined
+    && storedBefore.sourceRegistryRecord === undefined
     && !storedBefore.pendingSourceRegistryReveal
     && Math.floor(Number(newState.timestamp) / 1000) <= Number(storedBefore.sourcePull.deadline)
   ) {

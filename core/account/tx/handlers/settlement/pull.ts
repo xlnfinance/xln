@@ -287,7 +287,6 @@ export async function handlePullLock(
     amount,
     claimedRatio: 0,
     deadline: accountTx.data.deadline,
-    claimedAmount: 0n,
     fullHash,
     partialRoot,
     crossJurisdiction: cloneCrossJurisdictionPullBinding(crossJurisdiction),

@@ -525,8 +525,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   const executionTargetAmount = optionalBigInt(route.executionTargetAmount);
   const domain = cloneCrossJurisdictionRouteDomain(route.domain);
   const timePolicy = cloneCrossJurisdictionTimePolicy(route.timePolicy);
-  const sourceRegistryFillRatio = optionalNumber(route.sourceRegistryFillRatio);
-  const targetRegistryFillRatio = optionalNumber(route.targetRegistryFillRatio);
   const expiresAt = optionalNumber(route.expiresAt);
 
   if (routeHash) clone.routeHash = routeHash;
@@ -548,8 +546,6 @@ export function cloneCrossJurisdictionRoute(route: CrossJurisdictionSwapRoute): 
   if (executionTargetAmount !== undefined) clone.executionTargetAmount = executionTargetAmount;
   if (domain) clone.domain = domain;
   if (timePolicy) clone.timePolicy = timePolicy;
-  if (sourceRegistryFillRatio !== undefined) clone.sourceRegistryFillRatio = sourceRegistryFillRatio;
-  if (targetRegistryFillRatio !== undefined) clone.targetRegistryFillRatio = targetRegistryFillRatio;
   if (route.sourceRegistryRecord) {
     clone.sourceRegistryRecord = {
       fillRatio: route.sourceRegistryRecord.fillRatio,
@@ -608,7 +604,7 @@ export function buildCrossJurisdictionPullBinding(
 export function cloneCrossJurisdictionBookAdmission(
   admission: CrossJurisdictionBookAdmission,
 ): CrossJurisdictionBookAdmission {
-  const clone: CrossJurisdictionBookAdmission = {
+  return {
     orderId: String(admission.orderId || ''),
     routeHash: String(admission.routeHash || ''),
     sourceEntityId: String(admission.sourceEntityId || ''),
@@ -617,15 +613,6 @@ export function cloneCrossJurisdictionBookAdmission(
     route: cloneCrossJurisdictionRoute(admission.route),
     updatedAt: Number(admission.updatedAt || 0),
   };
-  const admittedAt = optionalNumber(admission.admittedAt);
-  const resolvingAt = optionalNumber(admission.resolvingAt);
-  const closedAt = optionalNumber(admission.closedAt);
-  const closeReason = optionalString(admission.closeReason);
-  if (admittedAt !== undefined) clone.admittedAt = admittedAt;
-  if (resolvingAt !== undefined) clone.resolvingAt = resolvingAt;
-  if (closedAt !== undefined) clone.closedAt = closedAt;
-  if (closeReason) clone.closeReason = closeReason;
-  return clone;
 }
 
 const ROUTE_HASH_SCHEMAS = ROUTE_HASH_ABI_TYPES.map(abiSchemaFromType);

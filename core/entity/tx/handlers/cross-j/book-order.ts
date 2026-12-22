@@ -241,7 +241,6 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
         admission.route.source.entityId,
         admission.route.orderId,
         now,
-        admissionFailure.message,
       );
       addMessage(newState, `🌉 Cross-j book reject ${route.orderId}: ${admissionFailure.message}`);
       return { newState, outputs: [], swapOffersCreated: [] };
@@ -251,7 +250,6 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   }
 
   admission.status = 'admitted';
-  admission.admittedAt ??= now;
   admission.updatedAt = now;
   const expiresAt = Number(admission.route.expiresAt);
   if (newState.crontabState && Number.isSafeInteger(expiresAt) && expiresAt > 0) {
@@ -301,7 +299,7 @@ export const applyCrossJurisdictionBookFillToState = (
   if (isSameCommittedBookProgress(route, data)) {
     admission.updatedAt = now;
     if (data.cancelRemainder) {
-      markCrossJurisdictionBookAdmissionClosed(newState, route.source.entityId, route.orderId, now, 'cancel_request');
+      markCrossJurisdictionBookAdmissionClosed(newState, route.source.entityId, route.orderId, now);
       // A remote book owner keeps its informational mirror coherent.
       const mirrors = newState.crossJurisdictionSwaps;
       const mirror = mirrors?.get(route.orderId);
@@ -346,7 +344,6 @@ export const applyCrossJurisdictionBookFillToState = (
       nextRoute.source.entityId,
       nextRoute.orderId,
       now,
-      data.cancelRemainder ? 'cancel_request' : 'fill_closed',
     );
   }
   return true;
@@ -430,7 +427,6 @@ export const handleRemoveCrossJurisdictionBookOrderEntityTx = (
     entityTx.data.sourceEntityId,
     entityTx.data.orderId,
     now,
-    entityTx.data.reason || 'removeCrossJurisdictionBookOrder',
   );
   addMessage(
     newState,

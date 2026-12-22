@@ -202,7 +202,6 @@ const removeOrRouteCrossJurisdictionBookOrder = (
       route.source.entityId,
       route.orderId,
       Number(newState.timestamp || env.state.timestamp || 0),
-      reason,
     );
     return;
   }
@@ -516,7 +515,7 @@ export const applySourceHubCrossJurisdictionFillProgress = (
       && sourceAccount.activeDispute
       && ratio > 0
       && route.sourcePull
-      && route.sourceRegistryFillRatio === undefined
+      && route.sourceRegistryRecord === undefined
       && !route.pendingSourceRegistryReveal
     ) {
       const wakeSigner = getEntityLeaderState(newState).activeValidatorId || newState.config.validators[0];

@@ -238,7 +238,7 @@ for (const role of ['sourceUser', 'targetUser'] as const) {
 
 test('review 3: confirmed equal target ratio cannot republish a timestamp refresh', async () => {
   const { state } = context('targetUser');
-  const route = { ...resting(), targetRegistryFillRatio: 65535 };
+  const route = { ...resting(), targetRegistryRecord: { fillRatio: 65535, revealedAt: 1 } };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const binary = buildCrossJurisdictionPullReveal(route, 65535, deriveCrossJurisdictionPrivateSeed('review-seed', route)).binary;
   const result = await handleCrossJurisdictionSalvageEntityTx(state, { type: 'crossJurisdictionSalvage', data: { routeId: route.orderId, binary, fillRatio: 65535 } });
@@ -624,7 +624,7 @@ for (const existing of ['confirmed', 'queued', 'pending'] as const) {
     const seed = deriveCrossJurisdictionPrivateSeed('review-seed', route);
     const reveal = (ratio: number) => buildCrossJurisdictionPullReveal(route, ratio, seed);
     state.crossJurisdictionSwaps!.set(route.orderId, route);
-    if (existing === 'confirmed') route.sourceRegistryFillRatio = 100;
+    if (existing === 'confirmed') route.sourceRegistryRecord = { fillRatio: 100, revealedAt: 1 };
     if (existing === 'pending') route.pendingSourceRegistryReveal = reveal(100);
     state.jBatchState = initJBatch();
     for (const ratio of existing === 'queued' ? [100, 200] : [200]) {

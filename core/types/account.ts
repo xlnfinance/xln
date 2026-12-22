@@ -44,7 +44,6 @@ export interface PullCommitment {
   tokenId: number;
   amount: bigint;
   claimedRatio?: number;
-  claimedAmount?: bigint;
   deadline: number; // Signed absolute Unix-second reveal deadline.
   fullHash: string;
   partialRoot: string;

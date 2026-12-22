@@ -270,7 +270,6 @@ describe('cross-j fat-frame opening admission', () => {
         amount: -10n,
         claimedRatio: 0,
         deadline: 120,
-        claimedAmount: 0n,
         fullHash: secret('yy'),
         partialRoot: liveRoot,
         crossJurisdiction: {
@@ -327,7 +326,6 @@ describe('cross-j pull hash material durability', () => {
         amount: -10n,
         claimedRatio: 0,
         deadline: 120,
-        claimedAmount: 0n,
         fullHash: secret('aa'),
         partialRoot: secret('bb'),
         crossJurisdiction: {

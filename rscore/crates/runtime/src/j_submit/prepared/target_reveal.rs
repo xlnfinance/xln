@@ -189,8 +189,6 @@ fn finalized_route_matches(
             .pointer("/targetPull/partialRoot")
             .and_then(Value::as_str)
             == Some(hex(&registration.partial_root).as_str())
-        && route.get("targetRegistryFillRatio").and_then(Value::as_u64)
-            == Some(u64::from(registration.witness.fill_ratio))
         && route
             .pointer("/targetRegistryRecord/fillRatio")
             .and_then(Value::as_u64)

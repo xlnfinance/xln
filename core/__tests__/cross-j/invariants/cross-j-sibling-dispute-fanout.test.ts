@@ -430,7 +430,6 @@ describe('cross-j sibling dispute fanout', () => {
       tokenId: pull.tokenId,
       amount: pull.signedAmount,
       claimedRatio: 0,
-      claimedAmount: 0n,
       deadline: pull.deadline,
       fullHash: pull.fullHash,
       partialRoot: pull.partialRoot,

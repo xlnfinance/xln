@@ -197,7 +197,6 @@ export const admission = (route: CrossJurisdictionSwapRoute): CrossJurisdictionB
   bookOwnerEntityId: route.bookOwnerEntityId!,
   status: 'admitted',
   route: cloneCrossJurisdictionRoute(route),
-  admittedAt: NOW,
   updatedAt: NOW,
 });
 
@@ -224,7 +223,6 @@ const addPull = (value: EntityState, peer: string, route: CrossJurisdictionSwapR
     tokenId: pull.tokenId,
     amount: pull.signedAmount,
     claimedRatio: 0,
-    claimedAmount: 0n,
     fullHash: pull.fullHash,
     partialRoot: pull.partialRoot, deadline: pull.deadline,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, role),
@@ -305,8 +303,6 @@ export const executeCrossJEntityKindsGroupD = async () => {
   const removedAfterTerminal = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, terminalRoute);
   const closedAdmission = admission(terminalRoute);
   closedAdmission.status = 'closed';
-  closedAdmission.closedAt = NOW;
-  closedAdmission.closeReason = 'settled';
   removedAfterTerminal.crossJurisdictionBookAdmissions = PersistentEntityCollectionMap.from(new Map([
     [`${SOURCE_USER}:${terminalRoute.orderId}`, closedAdmission],
   ]));

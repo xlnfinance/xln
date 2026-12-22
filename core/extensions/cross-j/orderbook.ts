@@ -297,7 +297,6 @@ export const markCrossJurisdictionBookAdmissionResolving = (
     : undefined;
   if (!admission || admission.status === 'closed') return;
   admission.status = 'resolving';
-  admission.resolvingAt = now;
   admission.updatedAt = now;
 };
 
@@ -306,7 +305,6 @@ export const markCrossJurisdictionBookAdmissionClosed = (
   sourceEntityId: string,
   orderId: string,
   now: number,
-  reason: string,
 ): void => {
   const key = crossJurisdictionBookAdmissionKeyFor(sourceEntityId, orderId);
   const admissions = currentEntityState.crossJurisdictionBookAdmissions;
@@ -315,8 +313,6 @@ export const markCrossJurisdictionBookAdmissionClosed = (
     : undefined;
   if (!admission) return;
   admission.status = 'closed';
-  admission.closedAt = now;
-  admission.closeReason = reason;
   admission.updatedAt = now;
 };
 
@@ -342,7 +338,7 @@ export const getCrossJurisdictionBookAdmissionError = (
   const admission = currentEntityState.crossJurisdictionBookAdmissions?.get(key);
   if (!admission) return `CROSS_J_BOOK_ADMISSION_PENDING: order=${canonicalRoute.orderId} leg=both`;
   if (admission.status === 'closed') {
-    return `CROSS_J_BOOK_ADMISSION_CLOSED: order=${canonicalRoute.orderId} reason=${admission.closeReason || ''}`;
+    return `CROSS_J_BOOK_ADMISSION_CLOSED: order=${canonicalRoute.orderId}`;
   }
   if (admission.status === 'resolving') {
     return `CROSS_J_BOOK_ADMISSION_RESOLVING: order=${canonicalRoute.orderId}`;

@@ -40,8 +40,6 @@ const OPTIONAL: &[&str] = &[
     "executionTargetAmount",
     "domain",
     "timePolicy",
-    "sourceRegistryFillRatio",
-    "targetRegistryFillRatio",
     "sourceRegistryRecord",
     "targetRegistryRecord",
     "pendingSourceRegistryReveal",
@@ -70,8 +68,6 @@ const PROGRESS: &[&str] = &[
     "executionTargetAmount",
     "sourceCloseProof",
     "targetCloseProof",
-    "sourceRegistryFillRatio",
-    "targetRegistryFillRatio",
     "sourceRegistryRecord",
     "targetRegistryRecord",
     "pendingSourceRegistryReveal",
@@ -82,8 +78,6 @@ const INTEGERS: &[&str] = &[
     "updatedAt",
     "fillSeq",
     "cumulativeFillRatio",
-    "sourceRegistryFillRatio",
-    "targetRegistryFillRatio",
     "expiresAt",
 ];
 const BIGINTS: &[&str] = &[

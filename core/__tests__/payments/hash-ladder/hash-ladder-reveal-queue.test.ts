@@ -266,7 +266,7 @@ describe('hash-ladder reveal queue (both roles single-shot)', () => {
       targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       sourcePull: signedPull,
       // On-chain registration already observed — must not enqueue again.
-      sourceRegistryFillRatio: 0x1000,
+      sourceRegistryRecord: { fillRatio: 0x1000, revealedAt: 1 },
       status: 'resting',
       createdAt: 1,
       updatedAt: 1,
@@ -326,9 +326,9 @@ describe('hash-ladder reveal queue (both roles single-shot)', () => {
     expect(state.jBatchState?.batch.hashLadderRegistrations).toHaveLength(2);
   });
 
-  test('own-slot latch blocks queue; the signed fill ratio of the route alone does not', () => {
-    // cumulativeFillRatio is signed fill progress; sourceRegistryFillRatio is the
-    // own-slot queue latch. Confusing them is the silent target-leg-zero bug.
+  test('the written slot blocks the queue; the signed fill ratio of the route alone does not', () => {
+    // cumulativeFillRatio is signed fill progress; sourceRegistryRecord says that
+    // the slot is written. Confusing them is the silent target-leg-zero bug.
     const env = createEmptyEnv('reveal-queue-foreign-vs-own');
     env.scenarioMode = true;
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
@@ -368,7 +368,7 @@ describe('hash-ladder reveal queue (both roles single-shot)', () => {
     expect(queueHashLadderRevealRegistration(state, user, signedPull, reveal(0x1000), false)).toBe('queued');
     expect(state.jBatchState?.batch.hashLadderRegistrations).toHaveLength(1);
 
-    route.sourceRegistryFillRatio = 0x1000;
+    route.sourceRegistryRecord = { fillRatio: 0x1000, revealedAt: 1 };
     state.jBatchState!.batch.hashLadderRegistrations = [];
     expect(queueHashLadderRevealRegistration(state, user, signedPull, reveal(0x1000), false)).toBe('already-queued');
   });

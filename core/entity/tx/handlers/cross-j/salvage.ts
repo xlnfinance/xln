@@ -114,7 +114,7 @@ export const handleCrossJurisdictionSalvageEntityTx = async (
 
   // A pending batch ACK may arrive after D_target. The beneficiary certifies
   // this immutable witness directly; the Runtime WAL outbox owns its retries.
-  const existing = route.pendingTargetRegistryReveal?.fillRatio ?? route.targetRegistryFillRatio;
+  const existing = route.pendingTargetRegistryReveal?.fillRatio ?? route.targetRegistryRecord?.fillRatio;
   if (existing !== undefined && existing > 0) {
     if (existing !== verifiedFillRatio) throw new Error('J_HASH_LADDER_REGISTRATION_CONFLICT');
     return { newState, outputs };

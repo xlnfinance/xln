@@ -393,7 +393,7 @@ const hasSourceRevealQueued = (
   route: CrossJurisdictionSwapRoute,
   accountId: string,
 ): boolean => {
-  if (route.sourceRegistryFillRatio !== undefined || route.pendingSourceRegistryReveal !== undefined) return true;
+  if (route.sourceRegistryRecord !== undefined || route.pendingSourceRegistryReveal !== undefined) return true;
   const pull = route.sourcePull;
   const jBatchState = state.jBatchState;
   if (!pull || !jBatchState) return false;

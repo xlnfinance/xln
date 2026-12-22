@@ -5,7 +5,7 @@
       "name": "source-offer",
       "steps": [
         {
-          "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+          "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
           "byLeft": false,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -18,14 +18,14 @@
           "offerCount": 0,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0x34873b6501f4a80afb43f060d566c30342926eb38b2647c8a427de723efa5a1b",
+          "pullsRoot": "0x72f3f7f0b3473fe4f3b1e4a52383237a97d0e7e054d6a208e9dc41b063ca615d",
           "rightHold": "0",
           "swapOffersRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "timestamp": 1000,
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x70405fd5e767847875991ff34f1dab59178865ad930feaa7e400be0e6e5fde7f",
+          "accountStateRoot": "0x07915f2cc8c3dc69d44e95a4139a55c7f8904881216ecf6cf06c23f24c1008dc",
           "byLeft": true,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -152,7 +152,7 @@
           "offerCount": 1,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0x34873b6501f4a80afb43f060d566c30342926eb38b2647c8a427de723efa5a1b",
+          "pullsRoot": "0x72f3f7f0b3473fe4f3b1e4a52383237a97d0e7e054d6a208e9dc41b063ca615d",
           "rightHold": "0",
           "swapOffersRoot": "0xd450fd1fa60bdc7e36a63237ef74f0f5f45d5cceaa7996f3dc0f9611f7e9b28b",
           "timestamp": 1000,
@@ -185,7 +185,7 @@
       "name": "source-zero-close",
       "steps": [
         {
-          "accountStateRoot": "0x45179f0d6553d93234c25e8460a132970f6ddd952be0e62488e2b1e15bfcb424",
+          "accountStateRoot": "0xc1ee498a2ca0fe842e3b0d3b08feab205510758c2a8b4592117a2d69734791ea",
           "byLeft": false,
           "deltasRoot": "0x6bdafbe1dd9a921110495267bf6d39c7678c703638e072bae03384797e82fd0a",
           "events": [
@@ -198,7 +198,7 @@
           "offerCount": 0,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0x34873b6501f4a80afb43f060d566c30342926eb38b2647c8a427de723efa5a1b",
+          "pullsRoot": "0x72f3f7f0b3473fe4f3b1e4a52383237a97d0e7e054d6a208e9dc41b063ca615d",
           "rightHold": "0",
           "swapOffersRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "timestamp": 1000,
@@ -230,7 +230,7 @@
       "name": "target-lock",
       "steps": [
         {
-          "accountStateRoot": "0x1d280c5a219889af6ad44cc7e41774a9083136fa326683bad17cdf53148712fe",
+          "accountStateRoot": "0x791ff655f8f1c0453a8b70e6bda524bcaf95e657ffbba9396479903d55edbca5",
           "byLeft": true,
           "deltasRoot": "0xcd429534356a6d0b22c0cf96c84bdee2d3e5d246bfc3fd3f54efc5d89e24b61a",
           "events": [
@@ -243,7 +243,7 @@
           "offerCount": 0,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0xc88cc97dd01fb972291489be712f5d5601ca12e989177112a3dc48c60607c0bf",
+          "pullsRoot": "0x79c331dc956cb41a71e32b4442b58e51a5fbfc0e8d4ebea690e90482d710c219",
           "rightHold": "0",
           "swapOffersRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "timestamp": 1000,
@@ -255,7 +255,7 @@
       "name": "source-buyer-price-improvement",
       "steps": [
         {
-          "accountStateRoot": "0x51e55e6fb0a60b94ebfdd223790ea570948f43cac440608165d33d18a1d08e0d",
+          "accountStateRoot": "0x0c90e34e01b2ec02db374875b2f6c5c530d95bae5ded3c44be10fb13e05f76b2",
           "byLeft": false,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -268,14 +268,14 @@
           "offerCount": 0,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0xae3ac010bb1623759b768948d6768f4003271972cbb7174135c159e84796ced0",
+          "pullsRoot": "0xd255d1d39d1df1cd03c3198e4830a9039ef320fc34db0401402cdd19f646e5ad",
           "rightHold": "0",
           "swapOffersRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "timestamp": 1000,
           "txType": "cross_pull_lock"
         },
         {
-          "accountStateRoot": "0x51851ff0cfeee288ba00b32652031c53c42013eadd6a6bb065b186da45d839d7",
+          "accountStateRoot": "0xfab7f74c93c134c798667a86ee30ed27c76603f6e985821339e343955b198ce7",
           "byLeft": true,
           "deltasRoot": "0x113801f89e2a0a44d3d69e2cb70d6f161fd58b14ff4143efdfef9e3f6d79751c",
           "events": [
@@ -288,7 +288,7 @@
           "offerCount": 1,
           "outputCount": 0,
           "pullCount": 1,
-          "pullsRoot": "0xae3ac010bb1623759b768948d6768f4003271972cbb7174135c159e84796ced0",
+          "pullsRoot": "0xd255d1d39d1df1cd03c3198e4830a9039ef320fc34db0401402cdd19f646e5ad",
           "rightHold": "0",
           "swapOffersRoot": "0x5b6e755e29cd099ab5b691facc0ef07029283ed96601880dcd03ff42e494cc22",
           "timestamp": 1000,
