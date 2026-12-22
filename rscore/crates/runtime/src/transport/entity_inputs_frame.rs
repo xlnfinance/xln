@@ -20,17 +20,25 @@ pub(super) struct SessionCounters {
 }
 
 impl SessionCounters {
+    /// The tick the next authenticated frame will carry.
+    fn peek_auth(&self) -> Result<u64, RuntimeTransportError> {
+        self.auth_timestamp
+            .checked_add(1)
+            .ok_or(RuntimeTransportError::Crypto("auth-timestamp"))
+    }
+
+    fn next_auth(&mut self) -> Result<u64, RuntimeTransportError> {
+        self.auth_timestamp = self.peek_auth()?;
+        Ok(self.auth_timestamp)
+    }
+
     /// hello_ack is ECDSA-bound and consumes the first outbound auth tick
     /// without an encSeq. Only encrypted financial frames consume encSeq.
     pub(super) fn consume_hello_ack_auth(&mut self) -> Result<u64, RuntimeTransportError> {
         if self.encryption_sequence != 0 || self.message_counter != 0 || self.auth_timestamp != 0 {
             return Err(RuntimeTransportError::Crypto("hello-ack-auth-dirty"));
         }
-        self.auth_timestamp = self
-            .auth_timestamp
-            .checked_add(1)
-            .ok_or(RuntimeTransportError::Crypto("hello-ack-auth-timestamp"))?;
-        Ok(self.auth_timestamp)
+        self.next_auth()
     }
 }
 
@@ -67,18 +75,36 @@ pub(super) fn send_profiles<S: Read + Write>(
     frame: &mut SessionFrameContext<'_>,
     max_message_bytes: usize,
 ) -> Result<(), RuntimeTransportError> {
-    frame.counters.auth_timestamp = frame
-        .counters
-        .auth_timestamp
-        .checked_add(1)
-        .ok_or(RuntimeTransportError::Crypto("auth-timestamp"))?;
+    let auth_timestamp = frame.counters.next_auth()?;
     let timestamp = profiles
         .iter()
         .filter_map(|p| p["lastUpdated"].as_u64())
         .max()
         .ok_or(RuntimeTransportError::Config("profile-timestamp"))?;
-    let unsigned = profile_unsigned(profiles, timestamp, frame, frame.counters.auth_timestamp);
+    let unsigned = profile_unsigned(profiles, timestamp, frame, auth_timestamp);
     send_value(socket, &sign_frame(&unsigned, frame)?, max_message_bytes)
+}
+
+/// The fields every frame of a session starts with. A `serde_json` map is
+/// sorted, so the order of insertion never reaches the signed bytes.
+fn frame_fields<const N: usize>(
+    kind: &str,
+    id: String,
+    frame: &SessionFrameContext<'_>,
+    rest: [(&'static str, Value); N],
+) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![
+        ("type", Value::String(kind.into())),
+        ("id", Value::String(id)),
+        ("from", Value::String(frame.from.into())),
+        (
+            "fromEncryptionPubKey",
+            Value::String(frame.encryption_public_hex.into()),
+        ),
+        ("to", Value::String(frame.to.into())),
+    ];
+    fields.extend(rest);
+    fields
 }
 
 fn profile_unsigned(
@@ -87,27 +113,21 @@ fn profile_unsigned(
     frame: &SessionFrameContext<'_>,
     auth_timestamp: u64,
 ) -> Value {
-    object([
-        ("type", Value::String("gossip_announce".into())),
-        (
-            "id",
-            Value::String(format!("rrs_gossip_{}", auth_timestamp)),
-        ),
-        ("from", Value::String(frame.from.into())),
-        (
-            "fromEncryptionPubKey",
-            Value::String(frame.encryption_public_hex.into()),
-        ),
-        ("to", Value::String(frame.to.into())),
-        ("timestamp", Value::from(timestamp)),
-        (
-            "payload",
-            object([
-                ("profiles", Value::Array(profiles)),
-                ("jurisdictions", Value::Array(Vec::new())),
-            ]),
-        ),
-    ])
+    object(frame_fields(
+        "gossip_announce",
+        format!("rrs_gossip_{auth_timestamp}"),
+        frame,
+        [
+            ("timestamp", Value::from(timestamp)),
+            (
+                "payload",
+                object([
+                    ("profiles", Value::Array(profiles)),
+                    ("jurisdictions", Value::Array(Vec::new())),
+                ]),
+            ),
+        ],
+    ))
 }
 
 /// Bound the exact MessagePack payload plus worst-case array/header overhead.
@@ -117,11 +137,7 @@ pub(super) fn take_profile_batch(
     frame: &SessionFrameContext<'_>,
     max_bytes: usize,
 ) -> Result<Vec<Value>, RuntimeTransportError> {
-    let next = frame
-        .counters
-        .auth_timestamp
-        .checked_add(1)
-        .ok_or(RuntimeTransportError::Crypto("auth-timestamp"))?;
+    let next = frame.counters.peek_auth()?;
     let unsigned = profile_unsigned(Vec::new(), 9_007_199_254_740_991, frame, next);
     let mut envelope = sign_frame(&unsigned, frame)?;
     envelope["v"] = Value::from(1);
@@ -160,10 +176,7 @@ fn bump_counters(counters: &mut SessionCounters) -> Result<(), RuntimeTransportE
         .message_counter
         .checked_add(1)
         .ok_or(RuntimeTransportError::Crypto("message-counter"))?;
-    counters.auth_timestamp = counters
-        .auth_timestamp
-        .checked_add(1)
-        .ok_or(RuntimeTransportError::Crypto("auth-timestamp"))?;
+    counters.next_auth()?;
     counters.encryption_sequence = counters
         .encryption_sequence
         .checked_add(1)
@@ -181,21 +194,18 @@ fn unsigned_frame(
         "rrs_{}_{}",
         envelope.source_height, frame.counters.message_counter
     );
-    let mut fields = vec![
-        ("type", Value::String("entity_inputs".into())),
-        ("id", Value::String(id)),
-        ("from", Value::String(frame.from.into())),
-        (
-            "fromEncryptionPubKey",
-            Value::String(frame.encryption_public_hex.into()),
-        ),
-        ("to", Value::String(frame.to.into())),
-        ("encSeq", Value::from(frame.counters.encryption_sequence)),
-        ("timestamp", Value::from(envelope.source_timestamp)),
-        ("payload", typed_array(ciphertext)),
-        ("encrypted", Value::Bool(true)),
-        ("txs", Value::from(envelope.transaction_count)),
-    ];
+    let mut fields = frame_fields(
+        "entity_inputs",
+        id,
+        frame,
+        [
+            ("encSeq", Value::from(frame.counters.encryption_sequence)),
+            ("timestamp", Value::from(envelope.source_timestamp)),
+            ("payload", typed_array(ciphertext)),
+            ("encrypted", Value::Bool(true)),
+            ("txs", Value::from(envelope.transaction_count)),
+        ],
+    );
     if let Some(entity_id) = &envelope.entity_id {
         fields.push(("entityId", Value::String(entity_id.clone())));
     }
@@ -237,25 +247,13 @@ pub(super) fn send_delivery_ready<S: Read + Write>(
     frame: &mut SessionFrameContext<'_>,
     max_message_bytes: usize,
 ) -> Result<(), RuntimeTransportError> {
-    frame.counters.auth_timestamp = frame
-        .counters
-        .auth_timestamp
-        .checked_add(1)
-        .ok_or(RuntimeTransportError::Crypto("auth-timestamp"))?;
-    let unsigned = object([
-        ("type", Value::String("delivery_ready".into())),
-        (
-            "id",
-            Value::String(format!("rrs_ready_{}", frame.counters.auth_timestamp)),
-        ),
-        ("from", Value::String(frame.from.into())),
-        (
-            "fromEncryptionPubKey",
-            Value::String(frame.encryption_public_hex.into()),
-        ),
-        ("to", Value::String(frame.to.into())),
-        ("payload", Value::Bool(ready)),
-    ]);
+    let auth_timestamp = frame.counters.next_auth()?;
+    let unsigned = object(frame_fields(
+        "delivery_ready",
+        format!("rrs_ready_{auth_timestamp}"),
+        frame,
+        [("payload", Value::Bool(ready))],
+    ));
     send_value(socket, &sign_frame(&unsigned, frame)?, max_message_bytes)
 }
 

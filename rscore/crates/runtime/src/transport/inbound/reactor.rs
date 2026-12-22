@@ -23,7 +23,7 @@ use super::super::entity_inputs_frame::{
     send_entity_inputs, send_profiles, take_profile_batch,
 };
 use super::super::wire::{Socket, tcp_stream, try_read_value};
-use super::reply::{OutboundCompletion, OutboundWork, SessionReplies};
+use super::reply::{OutboundWork, SessionReplies};
 use super::session::{AcceptedHello, AcceptedSession, PeerGuard, SessionSide};
 use super::{InboundRuntimeEvent, SharedIngress, enqueue, session_failed};
 
@@ -152,16 +152,10 @@ struct LiveSession {
 impl LiveSession {
     fn fail_queued_outbound(&mut self, reason: &str) {
         if let Some(work) = self.pending_write.take() {
-            let _ = work.done.send(OutboundCompletion {
-                envelope: work.envelope,
-                result: Err(RuntimeTransportError::Inbound(reason.into())),
-            });
+            work.complete(Err(RuntimeTransportError::Inbound(reason.into())));
         }
         while let Ok(work) = self.work.try_recv() {
-            let _ = work.done.send(OutboundCompletion {
-                envelope: work.envelope,
-                result: Err(RuntimeTransportError::Inbound(reason.into())),
-            });
+            work.complete(Err(RuntimeTransportError::Inbound(reason.into())));
         }
     }
 
@@ -291,10 +285,7 @@ impl LiveSession {
                     );
                     match result {
                         Ok(()) => {
-                            let _ = work.done.send(OutboundCompletion {
-                                envelope: work.envelope,
-                                result: Ok(()),
-                            });
+                            work.complete(Ok(()));
                         }
                         Err(error) if is_would_block(&error) => {
                             // tungstenite has queued the frame internally; a
@@ -306,10 +297,7 @@ impl LiveSession {
                         Err(error) => {
                             let completion_error =
                                 RuntimeTransportError::Inbound(error.to_string());
-                            let _ = work.done.send(OutboundCompletion {
-                                envelope: work.envelope,
-                                result: Err(completion_error),
-                            });
+                            work.complete(Err(completion_error));
                             return Err(error);
                         }
                     }
@@ -330,10 +318,7 @@ impl LiveSession {
             Ok(()) => {
                 self.pending_control = false;
                 if let Some(work) = self.pending_write.take() {
-                    let _ = work.done.send(OutboundCompletion {
-                        envelope: work.envelope,
-                        result: Ok(()),
-                    });
+                    work.complete(Ok(()));
                 }
                 Ok(false)
             }
@@ -345,10 +330,9 @@ impl LiveSession {
             Err(error) => {
                 let runtime_error = RuntimeTransportError::WebSocket(error.to_string());
                 if let Some(work) = self.pending_write.take() {
-                    let _ = work.done.send(OutboundCompletion {
-                        envelope: work.envelope,
-                        result: Err(RuntimeTransportError::Inbound(runtime_error.to_string())),
-                    });
+                    work.complete(Err(RuntimeTransportError::Inbound(
+                        runtime_error.to_string(),
+                    )));
                 }
                 Err(runtime_error)
             }
@@ -367,20 +351,15 @@ fn run(mut poll: Poll, accepted: Receiver<QueuedSession>, shared: Arc<SharedIngr
     let mut sessions = BTreeMap::<Token, LiveSession>::new();
     while !shared.stop.load(Ordering::Acquire) {
         if let Err(error) = poll.poll(&mut events, Some(POLL_IDLE)) {
-            set_fatal(&shared, &format!("reactor-poll:{error}"));
+            shared.set_fatal(&format!("reactor-poll:{error}"));
             break;
         }
         drain_accepted(&mut poll, &accepted, &shared, &mut sessions);
         let wake = events.iter().any(|event| event.token() == WAKE_TOKEN);
-        let io_events = events
-            .iter()
-            .filter(|event| event.token() != WAKE_TOKEN)
-            .map(|event| (event.token(), event.is_readable(), event.is_writable()))
-            .collect::<Vec<_>>();
         let tokens = if wake {
             sessions.keys().copied().collect::<Vec<_>>()
         } else {
-            io_events.into_iter().map(|(token, _, _)| token).collect()
+            events.iter().map(|event| event.token()).collect()
         };
         for token in tokens {
             let Some(session) = sessions.get_mut(&token) else {
@@ -527,13 +506,4 @@ fn remove_session(
     }
     super::listener::remove_socket(shared, session.serial);
     let _ = session.socket.close(None);
-}
-
-fn set_fatal(shared: &SharedIngress, error: &str) {
-    shared.stop.store(true, Ordering::Release);
-    if let Ok(mut slot) = shared.fatal_error.lock()
-        && slot.is_none()
-    {
-        *slot = Some(error.into());
-    }
 }

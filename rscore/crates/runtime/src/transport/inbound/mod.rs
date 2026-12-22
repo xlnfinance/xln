@@ -137,6 +137,18 @@ pub(super) struct SharedIngress {
     counters: IngressCounters,
 }
 
+impl SharedIngress {
+    /// Stop the ingress and keep the first reason.
+    fn set_fatal(&self, error: &str) {
+        self.stop.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.fatal_error.lock()
+            && slot.is_none()
+        {
+            *slot = Some(error.into());
+        }
+    }
+}
+
 pub struct DirectRuntimeIngress {
     local_address: SocketAddr,
     runtime_id: String,
