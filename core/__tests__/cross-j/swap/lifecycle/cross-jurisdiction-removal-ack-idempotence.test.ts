@@ -4,6 +4,7 @@ import { computeCanonicalEntityConsensusStateHashCold } from '../../../../entity
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
 import { handleCrossJurisdictionBookOrderRemovedEntityTx } from '../../../../entity/tx/handlers/cross-j/book-removal-ack';
 import { handleRemoveCrossJurisdictionBookOrderEntityTx } from '../../../../entity/tx/handlers/cross-j/book-order';
+import { applyEntityTx } from '../../../../entity/tx/apply';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import {
@@ -236,4 +237,23 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   expect(mirror?.cumulativeFillRatio).toBe(ratio);
   expect([mirror?.executionSourceAmount, mirror?.executionTargetAmount]).toEqual([500n, 450n]);
   expect(acked.outputs.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toEqual(['requestCrossJurisdictionClear']);
+});
+
+test('an order removed before its admission arrives is never booked', async () => {
+  const env = createEmptyEnv('removal-before-admission');
+  env.state.timestamp = NOW;
+  const route = preparedRoute(env.runtimeSeed ?? 'removal-before-admission');
+  const book = makeState(targetHub, targetHubSigner, targetJ, targetUser);
+  book.timestamp = NOW;
+  book.crossJurisdictionSwaps?.set(route.orderId, route);
+  const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, book, {
+    type: 'removeCrossJurisdictionBookOrder',
+    data: { orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, route },
+  });
+  expect(removal.outputs).toHaveLength(1);
+
+  const admitted = await applyEntityTx(env, removal.newState, { type: 'admitCrossJurisdictionBookOrder', data: { route } });
+  expect(admitted.skippedError).toBeUndefined();
+  expect(admitted.swapOffersCreated ?? []).toEqual([]);
+  expect([...admitted.newState.crossJurisdictionBookAdmissions?.values() ?? []].map(row => row.status)).toEqual(['closed']);
 });

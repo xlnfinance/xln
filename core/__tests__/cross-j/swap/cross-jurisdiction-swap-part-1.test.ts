@@ -767,12 +767,11 @@ describe('cross-jurisdiction hashledger swap', () => {
       },
     };
     const tamperState = createEntityFrameCandidateState(proposerRaw.newState);
-    await expect(
-      applyEntityTx(proposerEnv, tamperState, {
-        type: 'materializeCrossJurisdictionSwap',
-        data: { proposerSignerId: sourceHubSigner, route: tamperedRoute },
-      }),
-    ).rejects.toThrow('CROSS_J_PREPARED_FULL_HASH_MISMATCH');
+    const tampered = await applyEntityTx(proposerEnv, tamperState, {
+      type: 'materializeCrossJurisdictionSwap',
+      data: { proposerSignerId: sourceHubSigner, route: tamperedRoute },
+    });
+    expect(tampered.skippedError).toContain('CROSS_J_PREPARED_FULL_HASH_MISMATCH');
     expect(tamperState.crossJurisdictionSwaps?.get(baseRoute.orderId)?.sourcePull).toBeUndefined();
 
     const exactRetry = await applyEntityTx(proposerEnv, proposerRaw.newState, rawTx);
@@ -851,12 +850,11 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     const mismatchedMaterialization = cloneCrossJurisdictionRoute(preparedRoute);
     mismatchedMaterialization.targetSignerId = addr('99');
-    await expect(
-      applyEntityTx(proposerEnv, proposerRaw.newState, {
-        type: 'materializeCrossJurisdictionSwap',
-        data: { proposerSignerId: sourceHubSigner, route: mismatchedMaterialization },
-      }),
-    ).rejects.toThrow('CROSS_J_MATERIALIZE_INTENT_MISMATCH');
+    const mismatched = await applyEntityTx(proposerEnv, proposerRaw.newState, {
+      type: 'materializeCrossJurisdictionSwap',
+      data: { proposerSignerId: sourceHubSigner, route: mismatchedMaterialization },
+    });
+    expect(mismatched.skippedError).toContain('CROSS_J_MATERIALIZE_INTENT_MISMATCH');
   });
 
   test('hub siblings apply trusted runtime output without Hanko or sequence', async () => {

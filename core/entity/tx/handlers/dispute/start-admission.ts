@@ -4,7 +4,6 @@ import { ethers } from 'ethers';
 
 import type { AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
 import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
@@ -16,8 +15,6 @@ import {
   hasQueuedDisputeStart,
 } from './shared';
 
-type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
-
 const DELTA_BATCH_PARAM = ethers.ParamType.from(BATCH_ABI);
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 
@@ -26,16 +23,16 @@ type ProofPayment = Readonly<{ hashlock: string; paysLeft: boolean; deadline: nu
 /** The user names the route, so a wrong name is this command's refusal. */
 export const validateCrossJurisdictionDisputeRoute = (
   state: EntityState,
-  tx: StartTx,
+  counterpartyEntityId: string,
+  routeId: string | undefined,
 ): void => {
-  const routeId = tx.data.crossJurisdictionRouteId;
-  if (!routeId) return;
+  if (routeId === undefined) return;
   const route = state.crossJurisdictionSwaps?.get(routeId);
   if (!route || route.orderId !== routeId) {
     throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_MISSING", `DISPUTE_START_CROSS_J_ROUTE_MISSING:${routeId}`);
   }
   const localEntityId = state.entityId.toLowerCase();
-  const counterpartyId = tx.data.counterpartyEntityId.toLowerCase();
+  const counterpartyId = counterpartyEntityId.toLowerCase();
   const accountPairMatches = (left: string, right: string): boolean =>
     (left.toLowerCase() === localEntityId && right.toLowerCase() === counterpartyId)
     || (right.toLowerCase() === localEntityId && left.toLowerCase() === counterpartyId);

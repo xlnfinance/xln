@@ -208,6 +208,64 @@ fn an_intent_opens_only_beside_everything_already_on_its_way() {
     assert!(opened(&two, &room, &[]).is_empty());
 }
 
+fn offer_of(
+    hub: &str,
+    user: &str,
+    cross_jurisdiction: Option<CanonicalValue>,
+) -> xln_rscore_engine::SwapOfferSnapshot {
+    xln_rscore_engine::SwapOfferSnapshot {
+        offer_id: "order-1".into(),
+        left_entity: hub.into(),
+        right_entity: user.into(),
+        give_token_id: 1,
+        give_token_decimals: 6,
+        give_amount: 100.into(),
+        want_token_id: 2,
+        want_token_decimals: 6,
+        want_amount: 200.into(),
+        max_fee: 0.into(),
+        min_net_receive: 1.into(),
+        price_ticks: 20_000.into(),
+        time_in_force: None,
+        maker_is_left: false,
+        created_height: 1,
+        cross_jurisdiction,
+    }
+}
+
+#[test]
+fn a_disputed_account_leaves_no_open_admission_behind() {
+    let hub = format!("0x{}", "f1".repeat(32));
+    let user = format!("0x{}", "f2".repeat(32));
+    let mut resting = resting_route();
+    set(&mut resting, "bookOwnerEntityId", string(&hub)).unwrap();
+    let mut state = EntityStateSlice::empty(&hub, 1_000);
+    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+    collection(&mut state.cross_jurisdiction_book_admissions)
+        .insert(
+            format!("{user}:order-1"),
+            new_admission(&resting, 1_000, kind).unwrap(),
+        )
+        .unwrap();
+    let mut view = dispute_view();
+    view.swap_offers = vec![offer_of(&hub, &user, Some(resting))];
+    crate::local_financial::remove_resting_orders(
+        &mut state,
+        &user,
+        &view,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let admissions = state.cross_jurisdiction_book_admissions.unwrap();
+    let statuses: Vec<_> = admissions
+        .keyed_values()
+        .map(|(_, row)| text(row, "status"))
+        .collect();
+    assert_eq!(statuses, [Some("closed")]);
+}
+
 #[test]
 fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not() {
     let hub = format!("0x{}", "f1".repeat(32));
@@ -220,24 +278,7 @@ fn a_cancel_beside_a_late_opening_waits_and_one_for_a_same_chain_offer_does_not(
         let mut state = EntityStateSlice::empty(&hub, 1_000);
         stored(&mut state, resting.clone());
         state.known_accounts.insert(user.clone());
-        let offer = xln_rscore_engine::SwapOfferSnapshot {
-            offer_id: "order-1".into(),
-            left_entity: hub.clone(),
-            right_entity: user.clone(),
-            give_token_id: 1,
-            give_token_decimals: 6,
-            give_amount: 100.into(),
-            want_token_id: 2,
-            want_token_decimals: 6,
-            want_amount: 200.into(),
-            max_fee: 0.into(),
-            min_net_receive: 1.into(),
-            price_ticks: 20_000.into(),
-            time_in_force: None,
-            maker_is_left: false,
-            created_height: 1,
-            cross_jurisdiction,
-        };
+        let offer = offer_of(&hub, &user, cross_jurisdiction);
         state.orderbook = Some(crate::OrderbookState::empty(10_000));
         let mut view = account_view();
         view.swap_offers.insert("order-1".into(), offer);
@@ -891,6 +932,7 @@ fn review_10_materialization_of_just_cancelled_exact_intent_is_absorbed() {
     stored(&mut state, prior.clone());
     let result = apply_materialize_swap(
         &mut state,
+        &BTreeMap::new(),
         &tx(EntityTxKind::MaterializeCrossJurisdictionSwap, next),
     )
     .unwrap();
@@ -2072,6 +2114,38 @@ fn only_an_opening_message_brings_the_route_of_an_unknown_order() {
     let registration = tx(EntityTxKind::RegisterCrossJurisdictionSwap, opening.clone());
     let route = semantic_route(&state, &registration).expect("its handler compares the hashes");
     assert_eq!(route, &opening);
+}
+
+/// The confirmed removal ends the order, so its late admission books nothing.
+#[test]
+fn an_order_removed_before_its_admission_arrives_is_never_booked() {
+    let remove = EntityTxKind::RemoveCrossJurisdictionBookOrder;
+    let opening = canonical_route(&route("resting", true), remove).unwrap();
+    let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
+    collection(&mut state.cross_jurisdiction_swaps)
+        .insert("order-1".into(), opening.clone())
+        .unwrap();
+    let source = string(nested_text(&opening, "source", "entityId").unwrap());
+    let removal = projected(
+        remove,
+        obj(vec![
+            ("orderId", string("order-1")),
+            ("sourceEntityId", source),
+            ("route", opening.clone()),
+        ]),
+    )
+    .unwrap();
+    apply_remove_book_order(&mut state, &removal).expect("the book knows the order");
+
+    let admit = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+    let late = apply_admit(&mut state, &tx(admit, opening)).expect("a repeated admission");
+    assert!(late.orderbook_deltas.is_empty());
+    let admissions = state.cross_jurisdiction_book_admissions.as_ref().unwrap();
+    let statuses: Vec<_> = admissions
+        .keyed_values()
+        .map(|(_, row)| text(row, "status"))
+        .collect();
+    assert_eq!(statuses, [Some("closed")]);
 }
 
 /// A notice without its step or totals never reaches the reducer.

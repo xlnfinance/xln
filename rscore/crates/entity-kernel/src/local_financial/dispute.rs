@@ -11,7 +11,9 @@ use crate::j_batch::{
     InitialDisputeProof, JBatch, JBatchState, ProofBody, proof_body_from_engine, proof_body_hash,
 };
 use crate::swapbook::SameJOutputDelta;
-use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
+use crate::{
+    EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
+};
 
 use super::dispute_arguments::{
     MAX_ARGUMENT_BYTES, arguments_after_own_proposal, own_arguments, sanitized,
@@ -786,6 +788,10 @@ pub(super) fn apply_prepare(
         .checked_add(tx.min_cooldown_ms)
         .filter(|ready_after| *ready_after <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
         .ok_or_else(|| EntityKernelError::rejected(KIND, "PREPARE_DISPUTE_COOLDOWN_INVALID"))?;
+    // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
+    if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
+        crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
+    }
     let pending_removals = remove_resting_orders(
         state,
         counterparty,
@@ -875,7 +881,7 @@ pub(super) fn apply_prepare(
 /// matching before calldata is committed. Returns the sorted orders whose
 /// removal another Entity still has to confirm.
 pub(crate) fn remove_resting_orders(
-    state: &EntityStateSlice,
+    state: &mut EntityStateSlice,
     counterparty: &str,
     dispute: &ResidentAccountDisputeView,
     routed_outputs: &mut Vec<LocalEntityOutput>,
@@ -887,7 +893,16 @@ pub(crate) fn remove_resting_orders(
     for offer in &dispute.swap_offers {
         let removal_account = if let Some(route) = offer.cross_jurisdiction.as_ref() {
             match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
-                DisputeBookRemovalPlan::Local { source_entity_id } => source_entity_id,
+                DisputeBookRemovalPlan::Local { source_entity_id } => {
+                    // The order never trades again, so nothing keeps its admission open.
+                    crate::cross_j::close_admission(
+                        state,
+                        format!("{source_entity_id}:{}", offer.offer_id),
+                        state.timestamp,
+                        EntityTxKind::RemoveCrossJurisdictionBookOrder,
+                    )?;
+                    source_entity_id
+                }
                 DisputeBookRemovalPlan::Remote { output } => {
                     remote.push(offer.offer_id.clone());
                     routed_outputs.push(output);

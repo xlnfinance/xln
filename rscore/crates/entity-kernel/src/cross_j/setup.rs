@@ -5,7 +5,7 @@
 use super::*;
 use xln_rscore_engine::cross_j_route::{canonical_dispute_config, is_canonical_liquid_token};
 
-type AccountViews =
+pub(super) type AccountViews =
     std::collections::BTreeMap<String, crate::local_financial::LocalAccountFinancialView>;
 
 /// Hub-local ceiling per leg; it bounds one uint16 fill step to under 100 USD.
@@ -158,6 +158,33 @@ fn source_clock_error(
             actual.0, actual.1, expected.0, expected.1
         )
     }))
+}
+
+/// Why the proposer's Pulls do not open the stored intent, or `None`.
+/// TS `validatePreparedCrossJurisdictionRoute`.
+pub(super) fn prepared_route_error(
+    state: &EntityStateSlice,
+    account_views: &AccountViews,
+    route: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<Option<String>, EntityKernelError> {
+    if text(route, "status") != Some("target_prepared") {
+        return Ok(Some("CROSS_J_PREPARED_STATUS_INVALID".into()));
+    }
+    let Some(prepared_at) = unsigned(route, "updatedAt").filter(|at| *at > 0) else {
+        return Ok(Some("CROSS_J_PREPARED_TIMESTAMP_INVALID".into()));
+    };
+    // Validators have no common millisecond clock.
+    if prepared_at > state.timestamp.saturating_add(crate::TIMESTAMP_DRIFT_MS) {
+        return Ok(Some("CROSS_J_PREPARED_TIMESTAMP_FUTURE".into()));
+    }
+    if let Err(error) = xln_rscore_engine::cross_j_route::validate_pull_binding(route) {
+        return Ok(Some(error));
+    }
+    let source_user = nested_text(route, "source", "entityId")
+        .map(normalized)
+        .unwrap_or_default();
+    source_clock_error(account_views, route, &source_user, kind)
 }
 
 fn canonical_bytes(

@@ -173,7 +173,9 @@ export const handleDisputeStart = async (
   _storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
 ): Promise<{ newState: EntityState; outputs: EntityInput[] }> => {
-  validateCrossJurisdictionDisputeRoute(entityState, entityTx);
+  validateCrossJurisdictionDisputeRoute(
+    entityState, entityTx.data.counterpartyEntityId, entityTx.data.crossJurisdictionRouteId,
+  );
   const counterpartyId = entityTx.data.counterpartyEntityId;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];

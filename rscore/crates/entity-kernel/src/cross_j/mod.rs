@@ -594,9 +594,9 @@ pub(crate) fn force_sibling_dispute_counterparty(
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(route_id))
-        .ok_or_else(|| invalid(kind, format!("ROUTE_MISSING:{route_id}")))?;
+        .ok_or_else(|| rejected(kind, format!("ROUTE_MISSING:{route_id}")))?;
     if field(route, "sourcePull").is_none() || field(route, "targetPull").is_none() {
-        return Err(invalid(kind, format!("PULLS_MISSING:{route_id}")));
+        return Err(rejected(kind, format!("PULLS_MISSING:{route_id}")));
     }
     let self_id = normalized(&state.entity_id);
     let observed = normalized(observed_counterparty_entity_id);
@@ -619,7 +619,7 @@ pub(crate) fn force_sibling_dispute_counterparty(
     let on_source = source.contains(&self_id);
     let on_target = target.contains(&self_id);
     if on_source == on_target {
-        return Err(invalid(
+        return Err(rejected(
             kind,
             format!("NOT_UNIQUE_PARTICIPANT:{route_id}:{self_id}"),
         ));
@@ -630,7 +630,7 @@ pub(crate) fn force_sibling_dispute_counterparty(
         (&target, &source)
     };
     if observed == self_id || !other_leg.contains(&observed) {
-        return Err(invalid(
+        return Err(rejected(
             kind,
             format!("OBSERVED_LEG_INVALID:{route_id}:{observed}:{self_id}"),
         ));
@@ -681,7 +681,8 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
             request.dispute |= dispute;
         };
         match tx.kind {
-            EntityTxKind::PrepareCrossJurisdictionSwap => {
+            EntityTxKind::PrepareCrossJurisdictionSwap
+            | EntityTxKind::MaterializeCrossJurisdictionSwap => {
                 let Ok(route) = route(tx) else { continue };
                 let local = normalized(&state.entity_id);
                 let user = nested_text(&route, "source", "entityId").map(normalized);
@@ -2547,6 +2548,25 @@ fn mark_admission_closed(
     Ok(())
 }
 
+/// The order never trades again. TS `markCrossJurisdictionBookAdmissionClosed`.
+pub(crate) fn close_admission(
+    state: &mut EntityStateSlice,
+    admission_key: String,
+    closed_at: u64,
+    kind: EntityTxKind,
+) -> Result<(), EntityKernelError> {
+    let admissions = state.cross_jurisdiction_book_admissions.as_ref();
+    let Some(mut admission) = admissions
+        .and_then(|values| values.get(&admission_key))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    mark_admission_closed(&mut admission, closed_at, kind)?;
+    collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
+    Ok(())
+}
+
 /// Book-owner projection of Hub-internal fill progress (TS
 /// `applyCrossJurisdictionBookFillToState`). Applied in the same Entity frame
 /// that matched (or cancelled) the order; never an Account tx. Returns the
@@ -2891,45 +2911,43 @@ fn validate_route_identity(
     Ok(())
 }
 
+/// The proposer writes this command and may be late or wrong: that costs the command, never the
+/// Entity. TS `handleMaterializeCrossJurisdictionSwapEntityTx`.
 fn apply_materialize_swap(
     state: &mut EntityStateSlice,
+    account_views: &setup::AccountViews,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let route = route(tx)?.clone();
-    validate_route_identity(tx.kind, &route)?;
-    let order_id = route_order_id(tx.kind, &route)?.to_string();
+    let supplied = tx
+        .frame_data()
+        .and_then(|data| field(data, "route"))
+        .filter(|route| object(route).is_some())
+        .ok_or_else(|| rejected(tx.kind, "ROUTE_MISSING"))?;
+    let order_id = text(supplied, "orderId").unwrap_or_default().to_string();
+    let refuse = |code: &str| rejected(tx.kind, format!("CROSS_J_MATERIALIZE_{code}:{order_id}"));
     let prior = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|values| values.get(&order_id))
         // The order expired and was forgotten while this command waited for its frame.
-        .ok_or_else(|| {
-            rejected(
-                tx.kind,
-                format!("CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:{order_id}"),
-            )
-        })?;
-    let retired_intent = terminal_route(prior)
-        && field(prior, "sourcePull").is_none()
-        && field(prior, "targetPull").is_none();
-    if text(prior, "status") != Some("intent") && !retired_intent {
-        return Err(invalid(tx.kind, format!("INTENT_STATUS:{order_id}")));
+        .ok_or_else(|| refuse("ROUTE_UNKNOWN"))?;
+    let retired_intent = terminal_route(prior);
+    let is_intent = retired_intent || text(prior, "status") == Some("intent");
+    if !is_intent || field(prior, "sourcePull").is_some() || field(prior, "targetPull").is_some() {
+        return Err(refuse("INTENT_MISSING"));
     }
-    if field(prior, "sourcePull").is_some() || field(prior, "targetPull").is_some() {
-        return Err(invalid(
-            tx.kind,
-            format!("INTENT_ALREADY_MATERIALIZED:{order_id}"),
-        ));
+    // The stored intent may already be a newer order with the same id.
+    if !setup::names_stored_intent(supplied, prior, tx.kind)? {
+        return Err(refuse("INTENT_MISMATCH"));
     }
-    if field(&route, "sourcePull").is_none() || field(&route, "targetPull").is_none() {
-        return Err(invalid(tx.kind, format!("PULLS_MISSING:{order_id}")));
-    }
-    if !setup::names_stored_intent(&route, prior, tx.kind)? {
-        return Err(invalid(tx.kind, format!("INTENT_MISMATCH:{order_id}")));
-    }
-    // J events precede proposer work: absorb only byte-exact retired intent work.
+    // An earlier J event of this frame may cancel the intent that input admission already materialized.
     if retired_intent {
         return Ok(CrossJurisdictionApplyResult::default());
+    }
+    let route = peer_route(supplied, tx.kind)?;
+    validate_route_identity(tx.kind, &route)?;
+    if let Some(error) = setup::prepared_route_error(state, account_views, &route, tx.kind)? {
+        return Err(refuse(&format!("ROUTE_INVALID:{error}")));
     }
     if let Some(error) = setup::usd_cap_error(state, &route, tx.kind)? {
         return Ok(CrossJurisdictionApplyResult {
@@ -3187,8 +3205,7 @@ fn apply_register(
     // A route hash opens once: after its end the Entity may already have forgotten it.
     let transition_error = match existing {
         Some(prior) => route_transition_error(prior, &route),
-        None => (state.timestamp >= route_lifetime::end(&route)?)
-            .then(|| "the order is over".to_string()),
+        None => route_lifetime::new_route_error(&route, state.timestamp)?.map(str::to_string),
     };
     if let Some(error) = transition_error {
         return Ok(CrossJurisdictionApplyResult {
@@ -3313,6 +3330,37 @@ fn is_same_opening(
     Ok(true)
 }
 
+/// Parity target: `openCrossJurisdictionBookAdmission` (core/extensions/cross-j/orderbook.ts).
+fn new_admission(
+    route: &CanonicalValue,
+    timestamp: u64,
+    kind: EntityTxKind,
+) -> Result<CanonicalValue, EntityKernelError> {
+    let order_id = route_order_id(kind, route)?;
+    let source_entity = nested_text(route, "source", "entityId")
+        .map(normalized)
+        .ok_or_else(|| invalid(kind, "SOURCE_ENTITY_MISSING"))?;
+    let route_hash = text(route, "routeHash")
+        .map(normalized)
+        .ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
+    let now =
+        CanonicalNumber::try_from_u64(timestamp).map_err(|_| invalid(kind, "TIMESTAMP_UNSAFE"))?;
+    Ok(CanonicalValue::Object(
+        [
+            ("orderId", string(order_id)),
+            ("routeHash", string(route_hash)),
+            ("sourceEntityId", string(&source_entity)),
+            ("bookOwnerEntityId", string(route_book_owner(route))),
+            ("status", string("admitted")),
+            ("route", route.clone()),
+            ("updatedAt", CanonicalValue::Number(now)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect(),
+    ))
+}
+
 /// Parity target: `handleAdmitCrossJurisdictionBookOrderEntityTx`
 /// (core/entity/tx/handlers/cross-j/book-order.ts). The source Hub wrote this
 /// route, so every refusal is a typed reject.
@@ -3338,9 +3386,6 @@ fn apply_admit(
     if book_owner != normalized(&state.entity_id) {
         return Err(refuse(&format!("WRONG_OWNER:{order_id}:{book_owner}")));
     }
-    let route_hash = text(&canonical, "routeHash")
-        .map(normalized)
-        .ok_or_else(|| refuse("ROUTE_HASH_MISSING"))?;
     let admission_key = format!("{source_entity}:{order_id}");
     let existing = state
         .cross_jurisdiction_book_admissions
@@ -3369,7 +3414,10 @@ fn apply_admit(
         });
     }
     let is_over = route_runtime_expired(&canonical, state.timestamp)
-        || stored.is_some_and(|route| !xln_rscore_engine::cross_j_route::is_opening_route(route));
+        || match stored {
+            Some(route) => !xln_rscore_engine::cross_j_route::is_opening_route(route),
+            None => route_lifetime::new_route_error(&canonical, state.timestamp)?.is_some(),
+        };
     if field(&canonical, "sourcePull").is_none()
         || field(&canonical, "targetPull").is_none()
         || is_over
@@ -3380,24 +3428,7 @@ fn apply_admit(
     if stored.is_none() {
         route_lifetime::store(state, canonical.clone())?;
     }
-    let now = CanonicalValue::Number(
-        CanonicalNumber::try_from_u64(state.timestamp)
-            .map_err(|_| invalid(tx.kind, "TIMESTAMP_UNSAFE"))?,
-    );
-    let admission = CanonicalValue::Object(
-        [
-            ("orderId", string(&order_id)),
-            ("routeHash", string(&route_hash)),
-            ("sourceEntityId", string(&source_entity)),
-            ("bookOwnerEntityId", string(&book_owner)),
-            ("status", string("admitted")),
-            ("route", canonical.clone()),
-            ("updatedAt", now),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.to_string(), value))
-        .collect(),
-    );
+    let admission = new_admission(&canonical, state.timestamp, tx.kind)?;
     collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
     let (account_id, offer) = cross_jurisdiction_working_offer(&canonical)?;
     let reason = tx
@@ -3508,7 +3539,7 @@ fn apply_remove_book_order(
                     ("sourceEntityId".into(), string(&source_entity)),
                     ("sourceAccountId".into(), string(source_account)),
                     ("route".into(), route.clone()),
-                    ("removedAt".into(), now.clone()),
+                    ("removedAt".into(), now),
                     ("reason".into(), string(reason.unwrap_or("cancel_request"))),
                 ]),
             )?;
@@ -3516,12 +3547,13 @@ fn apply_remove_book_order(
         }
         None => Vec::new(),
     };
-    if let Some(mut admission) = admission {
-        set(&mut admission, "status", string("closed"))?;
-        set(&mut admission, "updatedAt", now)?;
-        collection(&mut state.cross_jurisdiction_book_admissions)
-            .insert(admission_key, admission)?;
-    }
+    // A removed order is over here for good, even when its admission is still on the way.
+    let mut admission = match admission {
+        Some(admission) => admission,
+        None => new_admission(stored, state.timestamp, tx.kind)?,
+    };
+    mark_admission_closed(&mut admission, state.timestamp, tx.kind)?;
+    collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
     Ok(CrossJurisdictionApplyResult {
         j_outputs: Vec::new(),
         hashes_to_sign: Vec::new(),
@@ -3651,21 +3683,7 @@ fn apply_book_order_removed(
         ));
     }
     let admission_key = format!("{source_entity}:{order_id}");
-    if let Some(mut admission) = state
-        .cross_jurisdiction_book_admissions
-        .as_ref()
-        .and_then(|values| values.get(&admission_key))
-        .cloned()
-    {
-        let now = CanonicalValue::Number(
-            CanonicalNumber::try_from_u64(removed_at)
-                .map_err(|_| invalid(tx.kind, "REMOVED_AT_UNSAFE"))?,
-        );
-        set(&mut admission, "status", string("closed"))?;
-        set(&mut admission, "updatedAt", now)?;
-        collection(&mut state.cross_jurisdiction_book_admissions)
-            .insert(admission_key, admission)?;
-    }
+    close_admission(state, admission_key, removed_at, tx.kind)?;
     let applied = committed::apply_source_hub_fill_progress(state, &progress, tx.kind, rejected)?;
     let message = if applied.is_some() {
         format!("🌉 Cross-j book removal committed {order_id}")
@@ -5546,7 +5564,9 @@ pub fn apply_cross_jurisdiction_entity_txs(
             EntityTxKind::PrepareCrossJurisdictionSwap => {
                 setup::apply_prepare(state, account_views, tx)?
             }
-            EntityTxKind::MaterializeCrossJurisdictionSwap => apply_materialize_swap(state, tx)?,
+            EntityTxKind::MaterializeCrossJurisdictionSwap => {
+                apply_materialize_swap(state, account_views, tx)?
+            }
             EntityTxKind::MaterializeCrossJurisdictionClear => {
                 apply_materialize_clear(state, account_views, tx)?
             }
@@ -6806,11 +6826,8 @@ mod tests {
             ),
         )
         .expect("intent");
-        let prepared = canonical_route(
-            &route("intent", true),
-            EntityTxKind::MaterializeCrossJurisdictionSwap,
-        )
-        .expect("prepared route");
+        let prepared =
+            prepared_route(&route("intent", false), "runtime-seed", 1).expect("prepared route");
         let result = apply_cross_jurisdiction_entity_txs(
             &mut state,
             &source_clock_views(),

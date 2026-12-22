@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { prepareEntityTxState } from '../../../state-clone';
 import { handlePrepareDispute } from '../dispute';
@@ -75,10 +75,8 @@ const observedIsOtherLegParticipant = (
  * Source and Target can each publish within the beneficiary-side window of
  * their own independently started Account dispute.
  *
- * Fail-loud (never soft-skip): missing route mirror, missing source+target
- * pulls, non-participant self, or observed peer not on the other leg. Soft-skip
- * previously left the sibling clock unstarted → economic residual disguised as
- * "ops".
+ * A command whose route this Entity does not hold, or holds in another role, is
+ * refused. A forgotten route needs no clock: no chain can pay it any more.
  */
 export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
   env: EntityRuntimeContext,
@@ -92,21 +90,18 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
   const self = normalizeEntityRef(newState.entityId);
   const route = newState.crossJurisdictionSwaps?.get(routeId);
   if (!route) {
-    // Soft-skip here would break the paired-clock invariant (I1): one leg's
-    // DisputeStarted must force-start the sibling. Missing route mirror after
-    // a live observed dispute is a critical state-loss, not a no-op.
-    throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING", `CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING:${routeId}`);
+    throw rejectFailure("CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING", `CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING:${routeId}`);
   }
   if (!route.sourcePull || !route.targetPull) {
-    throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_PULLS_MISSING", `CROSS_J_SIBLING_DISPUTE_PULLS_MISSING:${routeId}`);
+    throw rejectFailure("CROSS_J_SIBLING_DISPUTE_PULLS_MISSING", `CROSS_J_SIBLING_DISPUTE_PULLS_MISSING:${routeId}`);
   }
   const counterpartyEntityId = localDisputeCounterparty(route, self);
   if (!counterpartyEntityId) {
-    throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_NOT_PARTICIPANT", `CROSS_J_SIBLING_DISPUTE_NOT_PARTICIPANT:${routeId}:self=${self}`);
+    throw rejectFailure("CROSS_J_SIBLING_DISPUTE_NOT_PARTICIPANT", `CROSS_J_SIBLING_DISPUTE_NOT_PARTICIPANT:${routeId}:self=${self}`);
   }
   const observed = normalizeEntityRef(observedCounterpartyEntityId || '');
   if (!observedIsOtherLegParticipant(route, self, observed)) {
-    throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID", `CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID:${routeId}:` +
+    throw rejectFailure("CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID", `CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID:${routeId}:` +
       `observed=${observed}:self=${self}:local=${counterpartyEntityId}`);
   }
   const prepared = await handlePrepareDispute(

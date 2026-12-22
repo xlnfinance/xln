@@ -202,10 +202,14 @@ impl Case {
     }
 
     fn prepare(&mut self, min_cooldown_ms: u64) {
-        self.try_prepare(min_cooldown_ms).expect("prepare");
+        self.try_prepare(min_cooldown_ms, None).expect("prepare");
     }
 
-    fn try_prepare(&mut self, min_cooldown_ms: u64) -> Result<(), EntityKernelError> {
+    fn try_prepare(
+        &mut self,
+        min_cooldown_ms: u64,
+        route_id: Option<&str>,
+    ) -> Result<(), EntityKernelError> {
         let views = self.views();
         apply_prepare(
             &mut self.state,
@@ -213,7 +217,7 @@ impl Case {
                 counterparty_entity_id: PEER.into(),
                 description: Some("test".into()),
                 min_cooldown_ms,
-                cross_jurisdiction_route_id: None,
+                cross_jurisdiction_route_id: route_id.map(str::to_string),
                 starter_initial_arguments: None,
             },
             &views,
@@ -453,7 +457,7 @@ fn a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command() {
     for cooldown in [last + 1, u64::MAX] {
         let mut case = Case::new(1_000).peer_signed(1, false);
         let before = case.state.clone();
-        let refused = case.try_prepare(cooldown);
+        let refused = case.try_prepare(cooldown, None);
         assert!(
             matches!(&refused, Err(EntityKernelError::RejectedEntityTx { detail, .. })
                 if detail == "PREPARE_DISPUTE_COOLDOWN_INVALID"),
@@ -463,6 +467,20 @@ fn a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command() {
         assert!(case.mutations.is_empty() && case.events.is_empty());
     }
     Case::new(1_000).peer_signed(1, false).prepare(last);
+}
+
+#[test]
+fn an_unknown_route_does_not_freeze_the_account() {
+    let mut case = Case::new(1_000).peer_signed(1, false);
+    let before = case.state.clone();
+    let refused = case.try_prepare(1_000, Some("gone"));
+    assert!(
+        matches!(&refused, Err(EntityKernelError::RejectedEntityTx { detail, .. })
+            if detail == "DISPUTE_START_CROSS_J_ROUTE_MISSING:gone"),
+        "{refused:?}"
+    );
+    assert_eq!(case.state, before);
+    assert!(case.mutations.is_empty() && case.events.is_empty());
 }
 
 /// The peer's board needs its signer and another registered Entity, which signs through its

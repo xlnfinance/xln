@@ -57,6 +57,9 @@ mod storage_projection;
 mod types;
 mod unsafe_account_frame;
 
+/// How far a validator's clock may run ahead of another's. TS `TIMING.TIMESTAMP_DRIFT_MS`.
+pub const TIMESTAMP_DRIFT_MS: u64 = 30_000;
+
 pub use board_handover::resolve_board_handover_authority;
 pub use certified_board::{
     CertifiedBoardRecord, CertifiedBoardSource, CertifiedBoardState, CertifiedBoardStorageNode,
