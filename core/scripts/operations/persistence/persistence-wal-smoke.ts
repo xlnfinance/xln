@@ -13,7 +13,7 @@ import {
   closeRuntimeDb,
 } from '../../../runtime.ts';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -126,7 +126,7 @@ async function main() {
             type: 'openAccount',
             data: {
               targetEntityId: entityB,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityA, false, entityB, false),
+              disputeConfig: defaultAccountDisputeConfig(),
               creditAmount: 1000n,
               tokenId: 1,
             },

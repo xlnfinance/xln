@@ -173,13 +173,13 @@ mod tests {
             lending_intents: vec![],
             settlement_workspace: None,
             pulls: vec![
-                pull("z", "source", 3_609),
-                pull("b", "source", 3_610),
-                pull("a", "source", 3_610),
-                pull("foreign", "source", 3_609),
-                pull("missing", "source", 3_609),
-                pull("target", "target", 3_609),
-                pull("unfilled", "source", 3_609),
+                pull("z", "source", 86_409),
+                pull("b", "source", 86_410),
+                pull("a", "source", 86_410),
+                pull("foreign", "source", 86_409),
+                pull("missing", "source", 86_409),
+                pull("target", "target", 86_409),
+                pull("unfilled", "source", 86_409),
             ],
         })
         .unwrap();
@@ -227,7 +227,7 @@ mod tests {
         state.cross_jurisdiction_swaps =
             Some(EntityCanonicalCollection::from_entries(routes).unwrap());
         let root = accounts.accounts_root();
-        let now = 1_810_000;
+        let now = 10_000;
         let due = |accounts: &mut ResidentConsensusEngine, now, root| {
             source_claims_due(&state, accounts, now, root).unwrap()
         };

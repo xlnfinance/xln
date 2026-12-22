@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { applyEntityTx } from '../../../entity/tx/apply';
@@ -48,7 +48,7 @@ test('a duplicate openAccount is rejected without halting the Runtime', async ()
   await processRuntime(env, []);
   const openAccount = (creditAmount: bigint) => ({ type: 'openAccount' as const, data: {
     targetEntityId: hub.entityId, creditAmount, tokenId: 1,
-    disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, false),
+    disputeConfig: defaultAccountDisputeConfig(),
   } });
   enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ ...user, entityTxs: [openAccount(1000n)] }] });
   await drain();
@@ -109,7 +109,7 @@ test('openAccount rejects non-canonical uppercase hex entityId and uses canonica
   };
   const openAccount = (targetEntityId: string) => ({ type: 'openAccount' as const, data: {
     targetEntityId, creditAmount: 100n, tokenId: 1,
-    disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, counterparty.entityId, false),
+    disputeConfig: defaultAccountDisputeConfig(),
   } });
 
   // The reducer owns the rejection. The Runtime evicts only the local command.

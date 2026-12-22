@@ -842,7 +842,7 @@ mod tests {
     }
 
     const EXPIRY_MS: u64 = 120_000;
-    const SOURCE_DEADLINE: u64 = EXPIRY_MS / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    const SOURCE_DEADLINE: u64 = EXPIRY_MS / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
     const TARGET_DEADLINE: u64 = SOURCE_DEADLINE + crate::cross_j_route::CROSS_J_LEG_MARGIN;
     /// The smallest order size of the 18-decimal token that the target leg trades.
     const TARGET_LOT: i64 = 1_000_000_000_000;

@@ -9,7 +9,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { bootScenario, DEMO_JURISDICTION_NAME, registerEntities, fundEntities } from '../harness/boot';
 import {
   getProcess,
@@ -116,7 +116,7 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
           tokenId: USDC,
           creditAmount: CREDIT,
         },

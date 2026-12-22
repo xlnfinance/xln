@@ -5,7 +5,7 @@ import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fix
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
 import { boardSyncInput, enqueuePeerReadyBoardSync } from '../../../runtime/delivery/topology/board-sync';
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput } from '../../../runtime/types';
@@ -157,7 +157,7 @@ test('a device that left right after its last signature still receives the finis
   await importBoard(desktop, [desktop.signer], 1n);
   await submit(desktop, company, { type: 'openAccount', data: {
     targetEntityId: desktop.personal,
-    disputeConfig: defaultAccountDisputeConfigForParties(company, false, desktop.personal, false),
+    disputeConfig: defaultAccountDisputeConfig(),
     tokenId: 1,
     creditAmount: 1_000n,
   } });

@@ -554,7 +554,7 @@ test('nine expired orders survive WAL restore with late and duplicated ACKs', as
     expect(encodeBuffer(env.pendingNetworkOutputs)).toEqual(encodeBuffer(original));
     env.scenarioMode = true;
     env.infrastructure!.verifiedProfileRoutes = new Map(hub.env.infrastructure!.verifiedProfileRoutes);
-    env.state.timestamp = user.env.state.timestamp = at + 5 * 60 * 60 * 1_000;
+    env.state.timestamp = user.env.state.timestamp = at + 5 * 24 * 60 * 60 * 1_000;
     const wire = createWire(env, user.env);
     const retry = wire.lanes.find(lane => lane.from === env && lane.to === user.env)!;
     const inbound = wire.lanes.find(lane => lane.from === user.env && lane.to === env)!;
@@ -683,7 +683,7 @@ test.each(['in time', 'after the Hub slept past the deadline'])('a silent user i
   const [pull] = [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
     [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []]))
     .filter(({ crossJurisdiction }) => crossJurisdiction!.leg === 'source');
-  const disputeAt = (pull!.deadline - CROSS_J_LEG_MARGIN / 2) * 1_000;
+  const disputeAt = (pull!.deadline - CROSS_J_LEG_MARGIN) * 1_000;
   await wakeAt(run, [hub.env], disputeAt - 1_000);
   expect(accountStatuses(hub.env)).toEqual(['active', 'active']);
   await wakeAt(run, [hub.env], when === 'in time' ? disputeAt : (pull!.deadline + 1) * 1_000);

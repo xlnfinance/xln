@@ -134,9 +134,9 @@ describe('a reveal that the price left behind does not hold up the next user', (
     await feeRise({ stuck, user, carried: stuck });
   }, 30_000);
 
-  test('when its hour is over', async () => {
+  test('when its day is over', async () => {
     const [stuck, user, carried] = [
-      await stand.makeSwap('over'), await stand.makeSwap('behind the hour', { closesIn: 4_250 }), await stand.makeSwap('stranger 1'),
+      await stand.makeSwap('over'), await stand.makeSwap('behind the day', { closesIn: 87_050 }), await stand.makeSwap('stranger 1'),
     ];
     await feeRise({ stuck, user, carried, sentAt: revealPortDeadline(stuck.order) - 10 });
   }, 30_000);

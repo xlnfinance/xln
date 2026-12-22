@@ -49,7 +49,7 @@ flowchart LR
 ## Specifications
 
 - [implementation/payment-spec.md](implementation/payment-spec.md) — Routed Paybook transfers, HTLC locks, and onion envelopes
-- [hashladder-registry-spec.md](hashladder-registry-spec.md) — Single-shot base-16 `HashLadder` witness registry and `3,600 s` cross-Jurisdiction settlement
+- [hashladder-registry-spec.md](hashladder-registry-spec.md) — Single-shot base-16 `HashLadder` witness registry and `86,400 s` cross-Jurisdiction settlement
 - [rebalance.md](rebalance.md) — Bilateral `rebalance_policy`, prepaid `request_collateral` (`R → C`), `rebalance_refund`, and `C → R` settlement workspaces
 - [lend.md](lend.md) — Common-pool Lendbook savings, named credit facilities, and `TermLoan` integer interest accrual
 - [recovery-watchtower-protocol.md](recovery-watchtower-protocol.md) — BrainVault recovery bundles, blind encrypted backup, and non-custodial Watchtower rescue

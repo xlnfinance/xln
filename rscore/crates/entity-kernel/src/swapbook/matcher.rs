@@ -3434,11 +3434,11 @@ mod tests {
             ("targetSignerId", s("target-user-signer")),
             (
                 "sourcePull",
-                obj(vec![("pullId", s("source-pull")), ("deadline", n(3_661))]),
+                obj(vec![("pullId", s("source-pull")), ("deadline", n(172_861))]),
             ),
             (
                 "targetPull",
-                obj(vec![("pullId", s("target-pull")), ("deadline", n(7_261))]),
+                obj(vec![("pullId", s("target-pull")), ("deadline", n(259_261))]),
             ),
         ]));
         let materialized = materialize_committed(

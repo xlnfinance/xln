@@ -17,7 +17,7 @@
 
 import type { RuntimeReplica } from '../../runtime/types';
 import { clearRuntimeFrameEvents } from '../../runtime/observability/env-events';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authorization';
 import { getTokenInfo } from '../../account/utils';
 import type { EntityInput } from '../../entity/types';
@@ -291,7 +291,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
       signerId: trader.signer,
       entityTxs: [{ type: 'openAccount', data: {
         targetEntityId: hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(trader.id, false, hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
       } }],
     }]);
     await converge(env, 30);
@@ -934,7 +934,7 @@ export async function swapMarketStress(env: RuntimeReplica): Promise<void> {
       signerId: trader.signer,
       entityTxs: [{ type: 'openAccount', data: {
         targetEntityId: hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(trader.id, false, hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
       } }],
     }]);
     await converge(env, 20);

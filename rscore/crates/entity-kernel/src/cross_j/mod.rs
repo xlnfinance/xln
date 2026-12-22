@@ -3612,9 +3612,12 @@ fn close_proofs_match(left: &CanonicalValue, right: &CanonicalValue) -> bool {
             return false;
         }
     }
-    ["routeHash", "binaryHash"]
-        .into_iter()
-        .all(|name| text(left, name).map(normalized) == text(right, name).map(normalized))
+    ["routeHash", "binaryHash"].into_iter().all(|name| {
+        match (text(left, name), text(right, name)) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+            (left, right) => left == right,
+        }
+    })
 }
 
 fn build_close_proof(
@@ -5135,7 +5138,7 @@ mod tests {
         set(
             &mut target,
             "deadline",
-            number(61 + 3_600 + 3_599, kind, "DEADLINE").unwrap(),
+            number(61 + 172_800 + 86_399, kind, "DEADLINE").unwrap(),
         )
         .unwrap();
         set(&mut prepared, "targetPull", target).unwrap();
@@ -5377,7 +5380,7 @@ mod tests {
                     (
                         "deadline",
                         number(
-                            3_661,
+                            172_861,
                             EntityTxKind::PrepareCrossJurisdictionSwap,
                             "DEADLINE",
                         )
@@ -5394,7 +5397,7 @@ mod tests {
                     (
                         "deadline",
                         number(
-                            7_261,
+                            259_261,
                             EntityTxKind::PrepareCrossJurisdictionSwap,
                             "DEADLINE",
                         )
@@ -7051,7 +7054,7 @@ mod tests {
             1,
             "0x1111111111111111111111111111111111111111",
         );
-        let source_deadline = 3_661_u64;
+        let source_deadline = 172_861_u64;
         let claim_due_ms = xln_rscore_engine::cross_j_route::source_claim_at_ms(source_deadline);
         let now_ms = claim_due_ms + 100_000;
         assert!(now_ms / 1_000 <= source_deadline);

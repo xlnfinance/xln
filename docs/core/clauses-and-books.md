@@ -115,15 +115,15 @@ Sender Alice derives canonical $h = \operatorname{keccak256}(\operatorname{abi.e
 ### 3.2 Orderbook: same-`J` and cross-`J` (`HashLadder`) exchange
 
 1. Same-Jurisdiction matching: Maker A signs a resting Swap Clause with Hub H (`G_max = 1 ETH, W_max = 3,000 USDC`). Crossing orders on `(H, Taker)` emit `swap_resolve` transitions satisfying the maker's limit ratio; on dispute, `ClauseEvaluator.applySwap` verifies `SwapFill(give, want)` in `Uint512`.
-2. Cross-Jurisdiction partial fills (Ethereum ↔ TRON): one single-shot `HashLadder` (`HashLadder.sol`) binds both Jurisdictions in four base-16 hash chains (on-chain reveals encode positive `uint16` fill ratios $\rho \in \{1 \dots 65535\}$, while $\rho = 0$ is the unfilled baseline). Consensus (`core/extensions/cross-j/deadlines.ts`) enforces `CROSS_J_LEG_MARGIN = 3,600 s`:
+2. Cross-Jurisdiction partial fills (Ethereum ↔ TRON): one single-shot `HashLadder` (`HashLadder.sol`) binds both Jurisdictions in four base-16 hash chains (on-chain reveals encode positive `uint16` fill ratios $\rho \in \{1 \dots 65535\}$, while $\rho = 0$ is the unfilled baseline). Consensus (`core/extensions/cross-j/deadlines.ts`) enforces `CROSS_J_LEG_MARGIN = 86,400 s`:
 
-$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 3{,}600\text{ s}, \qquad D_{\text{target}} = D_{\text{source}} + 3{,}600\text{ s}$$
+$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 172{,}800\text{ s}, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400\text{ s}$$
 
 | Margin component | Typical duration | Operational note |
 |---|---|---|
 | Source chain finality | `~13 min` (ETH) / `~57 s` (TRON) | Ethereum 2-epoch finalized head / native TRON solidified block (`19` of `27` SRs) |
 | Watcher observation and Target inclusion | `~1–2 min` | `Depository.registerHashLadderReveal` by the user, their watchtower or anyone ([hashladder-registry-spec.md](../hashladder-registry-spec.md)) |
-| Clock skew and operator rebroadcast buffer | Remainder of `1 h` | The Target beneficiary bears the expiry risk if no port lands by $D_{\text{target}}$ |
+| Clock skew, full blocks, a stopped node or chain | Remainder of `24 h` | The Target beneficiary bears the expiry risk if no port lands by $D_{\text{target}}$ |
 
 ```xln-trail
 trail: swap
@@ -170,10 +170,9 @@ Unit harnesses may test zero response windows on `Court`; production Runtime enf
 ### 4.2 Open issues
 
 1. **Shift-only evaluator ABI ($\delta$ vs. absolute $\Delta$):** `ClauseEvaluator.applyBatch` currently receives and returns absolute `Int768[]` balances (`ondelta + offdelta`) and reads reveals from `msg.sender` via `STATICCALL`. Because every Clause computes a shift $\vec{\Delta}_{\text{out}} - \vec{\Delta}_{\text{in}}$ independent of $\vec{\Delta}_{\text{in}}$, a future `(encodedBatch, env, resolvedWitnesses) → SignedShift[]` ABI would make evaluation independent of `ondelta` and remove inner `STATICCALL`s.
-2. **Execution optionality (`SwapFill` and `HashLadder`):** `TermLoan` freezes at `disputeStartTimestamp` $t_S$ and `Payment` preimages are binary hash-locks, leaving two bounded sources of unilateral optionality on uncancelled orders: (a) in cross-J `HashLadder` swaps, the secret-holding hub holds reveal-timing/ratio discretion up to $D_{\text{source}}$ (bounded by short route `expiresAt` quotes prior to the fixed `3,600 s` Target port window), and (b) in same-J `SwapFill(give, want)`, a starter taker freezes its fill at $S$, whereas a non-starter taker holds a free-look option across $\Delta t = t_{\text{finalize}} - S$ valued near the money at $\approx 0.4 \cdot \sigma \cdot \sqrt{\Delta t} \cdot \text{notional}$ ($\sigma = 60\%$ annualized):
+2. **Execution optionality (`SwapFill` and `HashLadder`):** `TermLoan` freezes at `disputeStartTimestamp` $t_S$ and `Payment` preimages are binary hash-locks, leaving two bounded sources of unilateral optionality on uncancelled orders: (a) in cross-J `HashLadder` swaps, the secret-holding hub holds reveal-timing/ratio discretion up to $D_{\text{source}}$ (bounded by short route `expiresAt` quotes prior to the fixed `86,400 s` Target port window), and (b) in same-J `SwapFill(give, want)`, a starter taker freezes its fill at $S$, whereas a non-starter taker holds a free-look option across $\Delta t = t_{\text{finalize}} - S$ valued near the money at $\approx 0.4 \cdot \sigma \cdot \sqrt{\Delta t} \cdot \text{notional}$ ($\sigma = 60\%$ annualized):
 
 | Account pair & challenge horizon $\Delta t = t_{\text{finalize}} - S$ | Option value at $\sigma = 60\%$ annualized | Operational mitigation |
 |---|---|---|
-| `2 h` (`1 h + 1 h` hub ↔ hub) | `~36 bps` of notional (`~26 bps` per `1 h` leg) | Short off-chain quote TTL cancellations |
-| `25 h` (`1 h` hub + `24 h` user, initial proof) | `~128 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
-| `49 h` (`T + W_{\text{user}} = 25\text{ h} + 24\text{ h}` when hub starts and user registers counter-proof) | `~180 bps` of notional | Avoid hub-initiated disputes on open resting quotes; fold fills immediately |
+| `48 h` (`T = 24 h + 24 h`, initial proof) | `~177 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
+| `72 h` (`T + 24 h` when the non-starter registered a counter-proof) | `~217 bps` of notional | Avoid disputes on open resting quotes; fold fills immediately |

@@ -66,7 +66,7 @@ for (const role of ['source-user', 'source-hub', 'target-hub', 'target-user'] as
     const state = makeState(ids[role], `${role}-signer`, jurisdiction, ids[peer]);
     getTestAccountForWrite(state, ids[peer]).state.disputeConfig = intent.sourceDisputeConfig;
     const prepared = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'deadline-vector', now: 1000 });
-    expect(validatePreparedCrossJurisdictionRoute(state, prepared).targetPull?.deadline).toBe(200 + 2 * CROSS_J_LEG_MARGIN);
+    expect(validatePreparedCrossJurisdictionRoute(state, prepared).targetPull?.deadline).toBe(200 + 3 * CROSS_J_LEG_MARGIN);
     if (!prepared.targetPull) throw new Error('test missing prepared Pull');
     prepared.targetPull.deadline -= 1;
     expect(() => validatePreparedCrossJurisdictionRoute(state, prepared)).toThrow('CROSS_J_DEADLINE_ORDER');

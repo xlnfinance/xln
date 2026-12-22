@@ -20,7 +20,7 @@ import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import type { AccountReplica, Delta } from '../../types/account';
 import type { EntityInput, JurisdictionConfig } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
 import type { JAdapter, JTokenInfo } from '../../jurisdiction/adapter/types';
 import type { Profile } from '../../entity/profile';
@@ -935,7 +935,7 @@ const run = async () => {
   await processRuntime(env, [
     { entityId, signerId, entityTxs: [{ type: 'openAccount', data: {
       targetEntityId: hubProfile.entityId,
-      disputeConfig: defaultAccountDisputeConfigForParties(entityId, false, hubProfile.entityId, true),
+      disputeConfig: defaultAccountDisputeConfig(),
     } }] },
   ]);
 

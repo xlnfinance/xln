@@ -31,7 +31,7 @@ const LOCKED_PART = 8n;
 const PROMISED_PRICE_RISE = 3n;
 /** Nodes keep no more than this for one sender. */
 const MAX_IN_FLIGHT = 16;
-/** All orders of a chain may close in the same hour: 120 sweeps, and at least every second one finds the last sixteen mined. */
+/** What 120 sweeps, one hour, can carry if every second one finds the last sixteen mined. An order has a day. */
 const MAX_WAITING = 60n * BigInt(MAX_IN_FLIGHT);
 /** A node knows only the newest transaction of a nonce. The older ones are kept in case it never got that one. */
 const MAX_REMEMBERED = 64;

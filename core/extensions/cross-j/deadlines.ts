@@ -1,29 +1,27 @@
+import { RESPONSE_SECONDS } from '../../account/config/dispute-config';
 import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS, type UnixMs } from '../../protocol/units';
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
-// Protocol constant (seconds), pinned identically across consensus replay:
-// 1 hour (3600s) safety margin covering L1 congestion, finality, observation,
-// target inclusion, relative clock skew, and offline user signing. Must NEVER
-// be computed from mutable operator config, otherwise changing poll/confirmation
-// settings splits consensus or halts WAL replay on in-flight routes.
-export const CROSS_J_LEG_MARGIN = 3600;
+// A protocol constant in seconds, never computed from operator settings: another poll or confirmation setting would
+// split consensus or stop the replay of an open order.
+export const CROSS_J_LEG_MARGIN = RESPONSE_SECONDS;
 
 /**
- * An order trades until its expiry. The margin after it is for the paired close and, if the user stays silent,
- * for the reveal on the source chain; the next one is for the port to the target chain.
+ * An order trades until its expiry. The first day after it is for the paired close, the second for the reveal on the
+ * source chain if the user stayed silent, the third for the port to the target chain.
  */
 export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS } => {
-  const source = toUnixS(unixMsToUnixSFloor(expiry) + CROSS_J_LEG_MARGIN);
+  const source = toUnixS(unixMsToUnixSFloor(expiry) + 2 * CROSS_J_LEG_MARGIN);
   return { source, target: toUnixS(source + CROSS_J_LEG_MARGIN) };
 };
 
 /**
- * When a filled order goes to the chain, in milliseconds: half of the margin for the paired close, half for a
- * batch that may have to wait behind another one. From here on the Hub reveals nothing to the user off chain:
- * a user that keeps the Target half and ignores the Source half would be paid for free.
+ * When a filled order goes to the chain, in milliseconds: the Hub has the whole last day to publish. From here on it
+ * reveals nothing to the user off chain: a user that keeps the Target half and ignores the Source half would be paid
+ * for free.
  */
-export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN / 2) * 1_000;
+export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN) * 1_000;
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 /** No order lives longer. This bounds how many finished orders an Entity still has to keep. */

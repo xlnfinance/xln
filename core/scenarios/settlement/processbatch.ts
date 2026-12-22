@@ -10,7 +10,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { EntityReplica } from '../../entity/types';
 import {
   getProcess,
@@ -88,7 +88,7 @@ export async function runProcessBatchScenario(runtimeReplica: RuntimeReplica): P
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(entity.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
           tokenId: USDC,
           creditAmount: 0n,
         },

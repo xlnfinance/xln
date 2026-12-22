@@ -237,10 +237,7 @@ const resolveInboundDisputeConfig = (
   const ownSeconds = isLeftEntity(state.entityId, counterpartyId)
     ? disputeConfig.leftResponseSeconds
     : disputeConfig.rightResponseSeconds;
-  const floorSeconds = accountDisputeOwnFloorSeconds(
-    state.profile.isHub,
-    state.config.jurisdiction?.accountDisputeFloorSeconds,
-  );
+  const floorSeconds = accountDisputeOwnFloorSeconds(state.config.jurisdiction?.accountDisputeFloorSeconds);
   if (ownSeconds < floorSeconds) {
     return rejectAccountInput(
       'ACCOUNT_INPUT_DISPUTE_CONFIG_INVALID',

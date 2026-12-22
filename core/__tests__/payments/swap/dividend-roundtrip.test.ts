@@ -4,7 +4,7 @@ import { converge, findReplica, syncChain } from '../../../scenarios/harness/hel
 import { processRuntime } from '../../../runtime';
 import type { EntityTx } from '../../../types/entity-tx';
 import { getSignerPrivateKey } from '../../../account/crypto';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { deriveDelta, getSwapPairOrientation, isLeftEntity } from '../../../account/utils';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
@@ -57,7 +57,7 @@ test('a company sells treasury Dividend shares through a hub and repurchases the
     ] as const;
     for (const [actor, asset, amount, receive, limit] of deposits) {
       await send(actor, { type: 'openAccount', data: {
-        targetEntityId: hub.id, disputeConfig: defaultAccountDisputeConfigForParties(actor.id, false, hub.id, true),
+        targetEntityId: hub.id, disputeConfig: defaultAccountDisputeConfig(),
         tokenId: dividend.tokenId,
       } });
       await send(actor, { type: 'extendCredit', data: {

@@ -70,7 +70,7 @@ const buildRoute = (
   },
   sourcePull: {
     pullId: `${orderId}-source`,
-    deadline: 20 + CROSS_J_LEG_MARGIN,
+    deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
     tokenId: 1,
     amount: 10n,
     signedAmount: -10n,
@@ -79,7 +79,7 @@ const buildRoute = (
   },
   targetPull: {
     pullId: `${orderId}-target`,
-    deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
+    deadline: 20 + 3 * CROSS_J_LEG_MARGIN,
     tokenId: 2,
     amount: 20n,
     signedAmount: -20n,
@@ -343,7 +343,7 @@ describe('cross-j pull hash material durability', () => {
       },
       sourcePull: {
         pullId: 'order-b-source',
-        deadline: 20 + CROSS_J_LEG_MARGIN,
+        deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,
@@ -352,7 +352,7 @@ describe('cross-j pull hash material durability', () => {
       },
       targetPull: {
         pullId: 'order-b-target',
-        deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
+        deadline: 20 + 3 * CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount: 20_000_000_000_000n,
         signedAmount: -20_000_000_000_000n,
@@ -385,7 +385,7 @@ describe('cross-j pull hash material durability', () => {
       routeHash: undefined,
       sourcePull: {
         pullId: 'order-c-source',
-        deadline: 20 + CROSS_J_LEG_MARGIN,
+        deadline: 20 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 1,
         amount: 10n,
         signedAmount: -10n,

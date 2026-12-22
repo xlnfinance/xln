@@ -2234,7 +2234,7 @@ const REVEAL_PORT_SWEEP_MS = 30_000;
 const REVEAL_PORT_WORKERS = 4;
 
 /**
- * Carries reveals from Source to Target for absent users. An order is due for the hour between its two deadlines: before
+ * Carries reveals from Source to Target for absent users. An order is due for the day between its two deadlines: before
  * that the Source slot may still rise, and the user or the hub may still carry the reveal at their own expense.
  *
  * Every Target chain is swept on its own. First the tower reads what each due order needs, and then it pays in the order

@@ -19,7 +19,7 @@
 import type { AccountReplica } from '../../types/account';
 import type { RuntimeReplica } from '../../runtime/types';
 import { clearRuntimeFrameEvents } from '../../runtime/observability/env-events';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authorization';
 import { getLiveJAdapterEntries } from '../../runtime/j-submit/live-jadapters';
 import type { EntityInput } from '../../entity/types';
@@ -346,7 +346,7 @@ export async function swap(env: RuntimeReplica): Promise<void> {
             type: 'openAccount',
             data: {
               targetEntityId: hub.id,
-              disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+              disputeConfig: defaultAccountDisputeConfig(),
             },
           },
         ],
@@ -558,7 +558,7 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
             type: 'openAccount',
             data: {
               targetEntityId: hub.id,
-              disputeConfig: defaultAccountDisputeConfigForParties(bob.id, false, hub.id, true),
+              disputeConfig: defaultAccountDisputeConfig(),
             },
           },
         ],
@@ -1323,7 +1323,7 @@ export async function multiPartyTrading(env: RuntimeReplica): Promise<RuntimeRep
               type: 'openAccount',
               data: {
                 targetEntityId: hub.id,
-                disputeConfig: defaultAccountDisputeConfigForParties(entity.id, false, hub.id, true),
+                disputeConfig: defaultAccountDisputeConfig(),
               },
             },
           ],

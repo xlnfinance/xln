@@ -9,7 +9,7 @@ const SOURCE_USER: &str = "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f
 const TARGET_HUB: &str = "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3";
 const TARGET_USER: &str = "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4";
 const EXPIRES_AT: u64 = 61_000;
-const END: u64 = 7_262_000;
+const END: u64 = 259_262_000;
 const DAY: u64 = 24 * 60 * 60 * 1_000;
 
 fn owner(entity: &str, peer: &str) -> EntityStateSlice {
