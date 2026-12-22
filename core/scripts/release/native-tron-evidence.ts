@@ -16,6 +16,7 @@ export const nativeTronArtifacts = [
   'same-j/preflight/same-j-restore.json',
   NATIVE_WATCHTOWER_FILES.drill,
   NATIVE_WATCHTOWER_FILES.restore,
+  'reveal-port.json',
 ] as const;
 
 export const reserveNativeTronStand = (root: string): string => {

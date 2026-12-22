@@ -76,6 +76,7 @@ try {
   const script = process.argv.includes('--same-j') ? 'scripts/tron/flows/same-j.ts' :
     process.argv.includes('--automatic-withdraw') ? 'scripts/tron/withdrawal/automatic.ts' :
     process.argv.includes('--withdraw') ? 'scripts/tron/withdrawal/cross.ts' :
+    process.argv.includes('--reveal-port') ? 'scripts/tron/flows/reveal-port.ts' :
     process.argv.includes('--swap') ? 'scripts/tron/cross-swap.ts' : 'scripts/tron/cross-network.ts';
   const callbackAt = process.argv.indexOf('--exec');
   const command = callbackAt >= 0 ? process.argv.slice(callbackAt + 1) : ['bun', script,
