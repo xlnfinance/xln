@@ -4,9 +4,7 @@ import { type RelayRouterConfig } from '../../network/relay/router';
 import { resolveRuntimeWsMaxMessageBytes } from '../../network/p2p/ws-protocol';
 import type { createHelloChallengeRegistry } from '../../network/p2p/auth/hello-challenge';
 import type { MarketSubscriptionStack } from '../../network/relay/market/subscription-types';
-import { encodeMarketWireMessage } from '../../network/relay/market/wire';
 import { cleanupSharedRelaySocket, handleSharedRelayMessage } from '../../network/relay/ws-handler';
-import { decodeRelaySocketFrame } from '../../api/server/network/relay-frame';
 import type { OrchestratorWebSocket } from '../orchestrator-types';
 
 type RelaySocketDeps = Readonly<{
@@ -26,12 +24,7 @@ export const createOrchestratorRelaySocketHandlers = (
     store: relayStore,
     helloChallenges: relayHelloChallenges,
     getRouterConfig: () => routerConfig,
-    market: {
-      stack: marketSubscriptionStack,
-      decodeFrame: (raw: string | Uint8Array | ArrayBuffer, authenticated: boolean) =>
-        decodeRelaySocketFrame(raw, authenticated),
-      encodeError: (message: string) => encodeMarketWireMessage({ type: 'error', error: message }),
-    },
+    marketStack: marketSubscriptionStack,
     onHandlerError: (kind: 'peer' | 'market' | 'parse', details: Record<string, unknown>) => {
       if (kind !== 'parse') meshLog.error(`relay.${kind}_handler_exception`, details);
     },

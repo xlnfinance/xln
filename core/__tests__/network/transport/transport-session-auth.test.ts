@@ -15,7 +15,7 @@ import {
   serializeWsMessage,
   type RuntimeWsMessage,
 } from '../../../node/network/p2p/ws-protocol';
-import { relayRoute } from '../../../node/network/relay/router';
+import { routeRelayMessage } from '../../helpers/relay-frame';
 import { createRelayStore } from '../../../node/network/relay/store';
 
 const SERVER_SEED = 'transport-session-auth-server';
@@ -336,9 +336,8 @@ describe('bound websocket session authority', () => {
     const binding = registry.issue(socket.ws, targetAudience);
     socket.sent.length = 0;
 
-    await relayRoute({
+    await routeRelayMessage({
       store: createRelayStore(SERVER_RUNTIME_ID),
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws, raw) => ws.send(raw),
       consumeHelloChallenge: (ws, challenge) => registry.consume(ws, challenge),
     }, socket.ws, signHello(binding.challenge, attackerAudience));
@@ -423,11 +422,10 @@ describe('bound websocket session authority', () => {
     relaySocket.sent.length = 0;
     const config = {
       store: createRelayStore(SERVER_RUNTIME_ID),
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeSocket['ws'], raw: Uint8Array) => ws.send(raw),
       consumeHelloChallenge: (ws: object, claim: unknown) => registry.consume(ws, claim),
     };
-    await relayRoute(config, relaySocket.ws, signHello(binding.challenge, binding.audience));
+    await routeRelayMessage(config, relaySocket.ws, signHello(binding.challenge, binding.audience));
     const relayFrame = signFrame({
       type: 'gossip_request',
       id: 'captured-relay',
@@ -436,8 +434,8 @@ describe('bound websocket session authority', () => {
       to: SERVER_RUNTIME_ID,
       payload: { set: 'hubs', limit: 1, sinceSeq: 0 },
     }, binding.challenge, binding.audience);
-    await relayRoute(config, relaySocket.ws, relayFrame);
-    await relayRoute(config, relaySocket.ws, relayFrame);
+    await routeRelayMessage(config, relaySocket.ws, relayFrame);
+    await routeRelayMessage(config, relaySocket.ws, relayFrame);
     // The relay answered the captured frame once (a gossip page) and refused
     // its byte-exact replay on the same bound session.
     expect(relaySocket.sent.filter(frame => frame.type === 'gossip_response' && frame.inReplyTo === 'captured-relay')).toHaveLength(1);

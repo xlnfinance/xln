@@ -7,35 +7,51 @@ import {
   type RuntimeWsMessage,
 } from '../p2p/ws-protocol';
 import type { MarketSocket, MarketSubscriptionStack } from './market/subscription-types';
-import type { MarketWireRequest } from './market/wire';
+import { decodeMarketWireRequest, encodeMarketWireMessage, type MarketWireRequest } from './market/wire';
 import { sendRelayPayload } from './admission';
 import {
   forgetRelaySocketRuntimeId,
   isRelaySocketAuthenticated,
   relayRoute,
+  relaySocketSession,
   type RelayRouterConfig,
 } from './router';
 import { pushDebugEvent, type RelaySocketLike, type RelayStore } from './store';
 
-type SharedRelayFrame =
+type RelaySocketFrame =
   | Readonly<{ kind: 'peer'; message: RuntimeWsMessage }>
   | Readonly<{ kind: 'market'; message: MarketWireRequest }>;
+
+/**
+ * A relay socket carries peer frames and text market requests. A binary frame
+ * that is not a peer message is invalid as is: decoding it to text let one
+ * unauthenticated 256 MiB frame cost about 1.5 GB of transient memory.
+ */
+export const decodeRelaySocketFrame = (
+  message: string | Uint8Array | ArrayBuffer,
+  authenticated: boolean,
+): RelaySocketFrame => {
+  try {
+    return { kind: 'peer', message: deserializeWsMessage(message, { authenticated }) };
+  } catch (peerError) {
+    if (typeof message !== 'string') throw peerError;
+    try {
+      return { kind: 'market', message: decodeMarketWireRequest(message) };
+    } catch {
+      throw peerError;
+    }
+  }
+};
 
 export type SharedRelayWsOptions<WS extends RelaySocketLike & MarketSocket> = Readonly<{
   store: RelayStore;
   helloChallenges: ReturnType<typeof createHelloChallengeRegistry>;
   getRouterConfig: () => RelayRouterConfig | null;
-  market?: {
-    stack: MarketSubscriptionStack<WS>;
-    decodeFrame: (raw: string | Uint8Array | ArrayBuffer, authenticated: boolean) => SharedRelayFrame;
-    encodeError: (message: string) => string;
-  };
+  /** Absent on a relay that serves no market data; its text frames are then invalid. */
+  marketStack?: MarketSubscriptionStack<WS>;
   onHandlerError?: (kind: 'peer' | 'market' | 'parse', details: Record<string, unknown>) => void;
   sendNotReadyError?: string;
 }>;
-
-const MAX_TRACKED_PARSE_INCIDENT_SOCKETS = 4096;
-const persistedParseIncidentSockets = new Set<RelaySocketLike>();
 
 const trySendSocket = (ws: RelaySocketLike, payload: string | Uint8Array): void => {
   try {
@@ -67,21 +83,16 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
   raw: string | Uint8Array | ArrayBuffer,
   authenticated: boolean,
 ): Promise<void> => {
-  let frame: SharedRelayFrame;
+  let frame: RelaySocketFrame;
   try {
-    frame = options.market
-      ? options.market.decodeFrame(raw, authenticated)
+    frame = options.marketStack
+      ? decodeRelaySocketFrame(raw, authenticated)
       : { kind: 'peer', message: deserializeWsMessage(raw, { authenticated }) };
   } catch (error) {
     const errText = errorMessage(error);
-    const persistIncident = authenticated && !persistedParseIncidentSockets.has(ws);
-    if (persistIncident) {
-      if (persistedParseIncidentSockets.size >= MAX_TRACKED_PARSE_INCIDENT_SOCKETS) {
-        const oldest = persistedParseIncidentSockets.values().next();
-        if (!oldest.done) persistedParseIncidentSockets.delete(oldest.value);
-      }
-      persistedParseIncidentSockets.add(ws);
-    }
+    const session = relaySocketSession(ws);
+    const persistIncident = authenticated && !session.parseIncidentPersisted;
+    if (persistIncident) session.parseIncidentPersisted = true;
     pushDebugEvent(
       options.store,
       { event: 'error', reason: 'INVALID_RELAY_MESSAGE', details: { error: errText } },
@@ -94,10 +105,8 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
   }
 
   if (frame.kind === 'market') {
-    const market = options.market;
-    if (!market) return;
     const marketMsg = frame.message;
-    return market.stack.handleMessage(ws, marketMsg).catch(error => {
+    return options.marketStack?.handleMessage(ws, marketMsg).catch(error => {
       const reason = errorMessage(error);
       pushDebugEvent(
         options.store,
@@ -105,7 +114,7 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
         { persistIncident: authenticated },
       );
       options.onHandlerError?.('market', { reason, type: marketMsg.type });
-      trySendSocket(ws, market.encodeError('Market handler exception'));
+      trySendSocket(ws, encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));
     });
   }
 
@@ -115,8 +124,7 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
     return;
   }
   const peerMsg = frame.message;
-  const rawBytes = typeof raw === 'string' ? undefined : toRuntimeWsBytes(raw);
-  return relayRoute(routerConfig, ws, peerMsg, rawBytes).catch(error => {
+  return relayRoute(routerConfig, ws, peerMsg, toRuntimeWsBytes(raw)).catch(error => {
     const reason = errorMessage(error);
     pushDebugEvent(
       options.store,
@@ -133,12 +141,11 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
 };
 
 export const cleanupSharedRelaySocket = <WS extends RelaySocketLike & MarketSocket>(
-  options: Pick<SharedRelayWsOptions<WS>, 'store' | 'helloChallenges' | 'market'>,
+  options: Pick<SharedRelayWsOptions<WS>, 'store' | 'helloChallenges' | 'marketStack'>,
   ws: WS,
 ): string | null => {
   ws.data?.relaySlot?.release();
   options.helloChallenges.forget(ws);
-  persistedParseIncidentSockets.delete(ws);
-  options.market?.stack.cleanup(ws);
+  options.marketStack?.cleanup(ws);
   return forgetRelaySocketRuntimeId(options.store, ws);
 };

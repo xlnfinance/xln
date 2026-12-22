@@ -16,11 +16,10 @@ import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/type
 import type { DirectRuntimeSessionState } from '../../../network/p2p/direct-runtime-bun';
 import {
   buildMarketSnapshotForReplica,
-  normalizeMarketEntityId,
-  normalizeMarketPairId,
   RPC_MARKET_DEFAULT_DEPTH,
   RPC_MARKET_MAX_DEPTH,
 } from '../../../network/relay/market/snapshot';
+import { normalizeMarketEntityId, normalizeMarketPairId } from '../../../network/relay/market/identifiers';
 import type { createRelayStore } from '../../../network/relay/store';
 import { safeStringify, serializeTaggedJson } from '../../../../protocol/serialization';
 import {

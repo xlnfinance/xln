@@ -25,10 +25,10 @@ import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';
 import {
   clearDebugTimeline,
   createRelayStore,
-  normalizeRuntimeKey,
   pushDebugEvent,
   type RelayStore,
 } from '../network/relay/store';
+import { normalizeRuntimeId } from '../network/p2p/auth/runtime-id';
 import { openRelayIncidentJournal } from '../network/relay/incident-journal';
 import { openClientReportJournal } from '../network/relay/client-reports';
 import type { RelayRouterConfig } from '../network/relay/router';
@@ -288,7 +288,6 @@ registerStructuredLogSink((entry) => {
 const relayHelloChallenges = createHelloChallengeRegistry();
 const routerConfig: RelayRouterConfig = {
   store: relayStore,
-  localRuntimeId: 'mesh-relay',
   send: sendRelayPayload,
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
   verifyProfile: profile => verifyDuringHubStartup(
@@ -1243,7 +1242,7 @@ const computeAggregatedHealth = (options: {
   const storage = getStorageHealthSnapshotSync();
   const marketMakerHealth = normalizeMarketMakerHealthPayload(options.marketMakerHealthOverride ?? marketMakerChild.lastHealth);
   const normalizedRelayClientIds = Array.from(relayStore.clients.keys())
-    .map(normalizeRuntimeKey)
+    .map(normalizeRuntimeId)
     .filter(Boolean);
   const {
     managedRuntimeIds,

@@ -61,12 +61,10 @@ import { startIdleShutdownWatch } from '../../../support/process/idle-shutdown';
 import {
   buildMarketPairCatalogForReplica,
   buildMarketSnapshotForReplica,
-  normalizeMarketEntityId,
   type MarketSnapshotPayload,
 } from '../../network/relay/market/snapshot';
+import { normalizeMarketEntityId } from '../../network/relay/market/identifiers';
 import { createMarketSubscriptionStack } from '../../network/relay/market/subscriptions';
-import { encodeMarketWireMessage } from '../../network/relay/market/wire';
-import { decodeRelaySocketFrame } from './network/relay-frame';
 import { JSON_HEADERS, getErrorMessage, resolveRequiredAnvilRpc } from './utils';
 import { handleCustomContractsApi } from './clause-lab';
 import { enforceFaucetPolicy } from './faucet/policy';
@@ -979,11 +977,7 @@ const sharedRelayOptions = (session: ServerSession): SharedRelayWsOptions<RelayS
   store: relayStore,
   helloChallenges: session.relayHelloChallenges,
   getRouterConfig: () => session.routerConfig,
-  market: {
-    stack: marketSubscriptionStack,
-    decodeFrame: (raw, authenticated) => decodeRelaySocketFrame(raw, authenticated),
-    encodeError: (message: string) => encodeMarketWireMessage({ type: 'error', error: message }),
-  },
+  marketStack: marketSubscriptionStack,
   onHandlerError: (kind, details) => {
     serverLog.error(kind === 'parse' ? 'ws.parse_error' : `ws.${kind}_handler_error`, details);
   },
@@ -1487,7 +1481,6 @@ const configureServerRelayRouter = (
 ): void => {
   bound.session.routerConfig = {
     store: relayStore,
-    localRuntimeId: String(env.runtimeId),
     send: sendRelayPayload,
     consumeHelloChallenge: (ws, challenge) => bound.session.relayHelloChallenges.consume(ws, challenge),
     verifyProfile: profile => withRuntimeCommittedRead(env, () => verifyProfileSignature(profile, env)),

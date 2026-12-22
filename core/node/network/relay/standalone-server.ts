@@ -9,7 +9,6 @@ import {
   resolveRuntimeWsMaxMessageBytes,
 } from '../p2p/ws-protocol';
 import { cleanupSharedRelaySocket, handleSharedRelayMessage } from './ws-handler';
-import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { createStructuredLogger } from '../../../support/logger';
 import { createHelloChallengeRegistry } from '../p2p/auth/hello-challenge';
 import { reserveRelayUpgrade, sendRelayPayload, type RelaySlot } from './admission';
@@ -19,7 +18,6 @@ type StandaloneRelayOptions = {
   port: number;
   serverId: string;
   audience?: string;
-  serverRuntimeId?: string;
 };
 
 export type StandaloneRelayServer = {
@@ -32,13 +30,11 @@ const relayStandaloneLog = createStructuredLogger('relay.standalone');
 
 export const startStandaloneRelayServer = (options: StandaloneRelayOptions): StandaloneRelayServer => {
   const store = createRelayStore(options.serverId);
-  const localRuntimeId = normalizeRuntimeId(options.serverRuntimeId || options.serverId) || options.serverId;
   const helloChallenges = createHelloChallengeRegistry();
   let relayAudience = '';
 
   const routerConfig: RelayRouterConfig = {
     store,
-    localRuntimeId,
     send: sendRelayPayload,
     consumeHelloChallenge: (ws, challenge) => helloChallenges.consume(ws, challenge),
   };

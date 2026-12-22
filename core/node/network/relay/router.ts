@@ -5,27 +5,23 @@
  * and delegates to callbacks for local delivery and sending.
  */
 
-import { asFailFastPayload, failfastAssert } from '../p2p/failfast';
 import { serializeWsMessage, type RuntimeWsMessage } from '../p2p/ws-protocol';
 import {
   type RelayDebugEvent,
   type RelaySocketLike,
-  type RelaySendResult,
   type RelayStore,
-  isCanonicalRuntimeId,
-  normalizeRuntimeKey,
   pushDebugEvent,
   storeVerifiedGossipProfile,
   getProfileBatchPage,
   getAllGossipJurisdictions,
   storeVerifiedJurisdictionAnnouncement,
-  DEFAULT_GOSSIP_SYNC_LIMIT,
   registerClient,
   unregisterClient,
 } from './store';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
 import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../p2p/auth/hello-auth';
+import { isRuntimeId, normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import type { HelloChallengeBinding } from '../p2p/auth/hello-challenge';
 import { createStructuredLogger } from '../../../support/logger';
 import { safeStringify } from '../../../protocol/serialization';
@@ -34,23 +30,29 @@ import {
   MAX_JURISDICTION_GOSSIP_BATCH_RECORDS,
   type JurisdictionGossipAnnouncement,
 } from '../../../protocol/gossip-announcement';
-import { decodeGossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
+import { DEFAULT_GOSSIP_BATCH_LIMIT, decodeGossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
 import { countOp } from '../../../support/performance/op-counters';
 import { deliveryAccepted, deliveryFailure } from '../../../protocol/payments/delivery-result';
-import { classifyWebSocketSendResult } from '../websocket-send-result';
+import { classifyWebSocketSendResult, type WebSocketSendResult } from '../websocket-send-result';
 import { ProfileAuthorityHttpError, ProfileAuthorityUnavailableError } from './profile-authority-error';
 
-const SOCKET_RUNTIME_ID = Symbol.for('xln.relay.socketRuntimeId');
-const SOCKET_DUPLICATE_CLOSING = Symbol.for('xln.relay.duplicateClosing');
-const SOCKET_AUTH_BINDING = Symbol.for('xln.relay.socketAuthBinding');
-const SOCKET_GOSSIP_BUDGET = Symbol.for('xln.relay.socketGossipBudget');
-type RememberedRelaySocket = object & { [SOCKET_RUNTIME_ID]?: string };
-type DuplicateClosingRelaySocket = object & { [SOCKET_DUPLICATE_CLOSING]?: boolean };
-type AuthenticatedRelaySocket = object & {
-  [SOCKET_AUTH_BINDING]?: HelloChallengeBinding & { encryptionPubKey: string; lastAuthTimestamp: number };
+/** What the relay remembers about one socket for as long as the socket lives. */
+type RelaySocketSession = {
+  /** Bound by a verified hello. */
+  runtimeId?: string;
+  auth?: HelloChallengeBinding & { encryptionPubKey: string; lastAuthTimestamp: number };
+  gossipBudget?: { windowStartedAt: number; profileCount: number };
+  duplicateClosing?: true;
+  /** One durable incident per socket: a peer must not fill the journal with bad frames. */
+  parseIncidentPersisted?: true;
 };
-type GossipBudgetRelaySocket = object & {
-  [SOCKET_GOSSIP_BUDGET]?: { windowStartedAt: number; profileCount: number };
+const sessions = new WeakMap<RelaySocketLike, RelaySocketSession>();
+export const relaySocketSession = (ws: RelaySocketLike): RelaySocketSession => {
+  const known = sessions.get(ws);
+  if (known) return known;
+  const session: RelaySocketSession = {};
+  sessions.set(ws, session);
+  return session;
 };
 const GOSSIP_BUDGET_WINDOW_MS = 60_000;
 const GOSSIP_PROFILES_PER_WINDOW = 10_000;
@@ -117,7 +119,7 @@ const recordMissedRelayTarget = (context: RelayRouteContext): void => {
 const notifyMissedRelayWaiters = (
   store: RelayStore,
   targetKey: string,
-  send: (ws: RelaySocketLike, message: Uint8Array) => RelaySendResult,
+  send: (ws: RelaySocketLike, message: Uint8Array) => WebSocketSendResult,
 ): void => {
   const waiters = store.missedRelayTargets.get(targetKey);
   if (!waiters) return;
@@ -127,16 +129,12 @@ const notifyMissedRelayWaiters = (
     const waiter = store.clients.get(senderKey);
     waiter?.waitingFor?.delete(targetKey);
     if (!waiter || waiter.ws.readyState !== 1) continue;
-    if (getRememberedSocketRuntimeId(waiter.ws) !== senderKey) continue;
+    if (relaySocketSession(waiter.ws).runtimeId !== senderKey) continue;
     const sent = send(waiter.ws, serializeWsMessage({ type: 'peer_ready', from: targetKey, to: senderKey }));
     if (classifyWebSocketSendResult(sent) === 'dropped') waiter.ws.close?.(1013, 'relay-busy');
   }
 };
 const relayRouterLog = createStructuredLogger('relay.router');
-const relayLog =
-  process.env['RELAY_VERBOSE_LOGS'] === '1'
-    ? (message: string): void => relayRouterLog.debug('verbose', { line: message })
-    : (_message: string): void => {};
 
 type RelayMeterCategory = 'gossip' | 'recovery' | 'debug' | 'control' | 'error';
 
@@ -153,68 +151,21 @@ const countRelaySocket = (direction: 'in' | 'out', type: string, bytes: number):
   countOp(`socket.relayRouter.${direction}.${relayMeterCategory(type)}`, bytes);
 };
 
-const rememberSocketRuntimeId = (ws: unknown, runtimeId: string): void => {
-  if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return;
-  const normalized = normalizeRuntimeKey(runtimeId);
-  if (!normalized) return;
-  Object.defineProperty(ws as RememberedRelaySocket, SOCKET_RUNTIME_ID, {
-    value: normalized,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
-};
-
-const getRememberedSocketRuntimeId = (ws: unknown): string => {
-  if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return '';
-  return normalizeRuntimeKey((ws as RememberedRelaySocket)[SOCKET_RUNTIME_ID] || '');
-};
-
-const rememberSocketAuthBinding = (
-  ws: unknown,
-  binding: HelloChallengeBinding & { encryptionPubKey: string; lastAuthTimestamp: number },
-): void => {
-  if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return;
-  Object.defineProperty(ws as AuthenticatedRelaySocket, SOCKET_AUTH_BINDING, {
-    value: binding,
-    enumerable: false,
-    configurable: true,
-  });
-};
-
-const getSocketAuthBinding = (ws: unknown): AuthenticatedRelaySocket[typeof SOCKET_AUTH_BINDING] =>
-  ws && (typeof ws === 'object' || typeof ws === 'function')
-    ? (ws as AuthenticatedRelaySocket)[SOCKET_AUTH_BINDING]
-    : undefined;
-
 /** A relay socket is authenticated once its verified hello bound a Runtime id to it. */
-export const isRelaySocketAuthenticated = (ws: unknown): boolean => getRememberedSocketRuntimeId(ws) !== '';
+export const isRelaySocketAuthenticated = (ws: RelaySocketLike): boolean =>
+  relaySocketSession(ws).runtimeId !== undefined;
 
 export const forgetRelaySocketRuntimeId = (store: RelayStore, ws: RelaySocketLike): string | null => {
-  const id = getRememberedSocketRuntimeId(ws);
-  delete (ws as RememberedRelaySocket)[SOCKET_RUNTIME_ID];
-  delete (ws as AuthenticatedRelaySocket)[SOCKET_AUTH_BINDING];
-  delete (ws as GossipBudgetRelaySocket)[SOCKET_GOSSIP_BUDGET];
-  return id && unregisterClient(store, id, ws) ? id : null;
+  const session = relaySocketSession(ws);
+  const { runtimeId } = session;
+  delete session.runtimeId;
+  delete session.auth;
+  delete session.gossipBudget;
+  return runtimeId && unregisterClient(store, runtimeId, ws) ? runtimeId : null;
 };
-
-const markDuplicateClosingSocket = (ws: unknown): void => {
-  if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return;
-  Object.defineProperty(ws as DuplicateClosingRelaySocket, SOCKET_DUPLICATE_CLOSING, {
-    value: true,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
-};
-
-const isDuplicateClosingSocket = (ws: unknown): boolean =>
-  !!ws &&
-  (typeof ws === 'object' || typeof ws === 'function') &&
-  (ws as DuplicateClosingRelaySocket)[SOCKET_DUPLICATE_CLOSING] === true;
 
 const closeDuplicateRuntimeSocket = (ws: RelaySocketLike): void => {
-  markDuplicateClosingSocket(ws);
+  relaySocketSession(ws).duplicateClosing = true;
   try {
     ws.close?.(4009, 'duplicate-runtime');
   } catch (error) {
@@ -240,15 +191,15 @@ const closeInvalidRelaySession = (
 };
 
 const consumeGossipBudget = (ws: RelaySocketLike, profileCount: number, now = Date.now()): boolean => {
-  const socket = ws as GossipBudgetRelaySocket;
-  const previous = socket[SOCKET_GOSSIP_BUDGET];
+  const session = relaySocketSession(ws);
+  const previous = session.gossipBudget;
   const budget =
     !previous || now - previous.windowStartedAt >= GOSSIP_BUDGET_WINDOW_MS
       ? { windowStartedAt: now, profileCount: 0 }
       : previous;
   if (budget.profileCount + profileCount > GOSSIP_PROFILES_PER_WINDOW) return false;
   budget.profileCount += profileCount;
-  socket[SOCKET_GOSSIP_BUDGET] = budget;
+  session.gossipBudget = budget;
   return true;
 };
 
@@ -264,9 +215,8 @@ const consumeGossipBudget = (ws: RelaySocketLike, profileCount: number, now = Da
  */
 export type RelayRouterConfig = {
   store: RelayStore;
-  localRuntimeId: string;
   /** Thin wrapper over the binary production WebSocket codec. */
-  send: (ws: RelaySocketLike, data: Uint8Array) => RelaySendResult;
+  send: (ws: RelaySocketLike, data: Uint8Array) => WebSocketSendResult;
   /** Hook to mirror gossip into env. */
   onGossipStore?: (profile: Profile) => void;
   helloSkewMs?: number;
@@ -280,17 +230,16 @@ const createRelayRouteContext = (
   config: RelayRouterConfig,
   ws: RelaySocketLike,
   msg: RuntimeWsMessage,
-  rawBytes?: Uint8Array,
+  rawBytes: Uint8Array,
 ) => {
-  const type = String(msg.type);
-  const fromKey = normalizeRuntimeKey(msg.from);
-  const toKey = normalizeRuntimeKey(msg.to);
+  const { type } = msg;
+  const fromKey = normalizeRuntimeId(msg.from);
+  const toKey = normalizeRuntimeId(msg.to);
   return {
     config,
     ws,
     msg,
     rawBytes,
-    encodedBytes: undefined as Uint8Array | undefined,
     type,
     to: msg.to,
     from: msg.from,
@@ -302,26 +251,12 @@ const createRelayRouteContext = (
       typeof msg.id === 'string' && msg.id.length > 0
         ? msg.id
         : `relay-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-    rememberedRuntimeId: getRememberedSocketRuntimeId(ws),
+    rememberedRuntimeId: relaySocketSession(ws).runtimeId,
     fromEncryptionPubKey: typeof msg.fromEncryptionPubKey === 'string' ? msg.fromEncryptionPubKey : null,
   };
 };
 
 type RelayRouteContext = ReturnType<typeof createRelayRouteContext>;
-
-const resolveRelayWireBytes = (context: RelayRouteContext): Uint8Array => {
-  if (context.rawBytes) return context.rawBytes;
-  return (context.encodedBytes ??= serializeWsMessage(context.msg));
-};
-
-const relayMessageByteLength = (context: RelayRouteContext): number => {
-  if (context.rawBytes) return context.rawBytes.byteLength;
-  try {
-    return resolveRelayWireBytes(context).byteLength;
-  } catch {
-    return 1;
-  }
-};
 
 type RelayRejection = Pick<RelayDebugEvent, 'runtimeId' | 'to'> & {
   event?: 'hello';
@@ -355,7 +290,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
   const { config, ws, type, from, fromKey, traceId, fromEncryptionPubKey } = context;
   const { store, send } = config;
   if (type !== 'hello' || !from) return false;
-  if (!isCanonicalRuntimeId(from)) {
+  if (!isRuntimeId(from)) {
     rejectFrame(context, { reason: 'Invalid runtimeId in hello', persistIncident: false });
     return true;
   }
@@ -387,11 +322,8 @@ const handleHello = (context: RelayRouteContext): boolean => {
     });
     return true;
   }
-  rememberSocketAuthBinding(ws, {
-    ...binding,
-    encryptionPubKey: fromEncryptionPubKey,
-    lastAuthTimestamp: 0,
-  });
+  const session = relaySocketSession(ws);
+  session.auth = { ...binding, encryptionPubKey: fromEncryptionPubKey, lastAuthTimestamp: 0 };
   // Match the direct Account transport's single-writer admission: possessing
   // the same key does not prove the old session drained its committed ACKs.
   // A second wallet must not evict the live writer and strand both runtimes.
@@ -405,7 +337,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
     closeDuplicateRuntimeSocket(ws);
     return true;
   }
-  rememberSocketRuntimeId(ws, fromKey);
+  session.runtimeId = fromKey;
   const ack = send(ws, serializeWsMessage({ type: 'hello_ack', to: fromKey }));
   if (classifyWebSocketSendResult(ack) === 'dropped') {
     forgetRelaySocketRuntimeId(store, ws);
@@ -425,21 +357,12 @@ const handleHello = (context: RelayRouteContext): boolean => {
   return true;
 };
 
-type StoredGossipProfiles = {
-  received: number;
-  stored: number;
-  droppedMalformed: number;
-  droppedInvalidSignature: number;
-  droppedRuntimeBinding: number;
-  droppedAuthorityUnavailable: number;
-};
-
 const storeAnnouncedProfiles = async (
   context: RelayRouteContext,
   profiles: unknown[],
-): Promise<StoredGossipProfiles> => {
+) => {
   const { config, from, fromKey, type, traceId } = context;
-  const result: StoredGossipProfiles = {
+  const result = {
     received: profiles.length,
     stored: 0,
     droppedMalformed: 0,
@@ -454,7 +377,7 @@ const storeAnnouncedProfiles = async (
       // A Runtime announces only its own Entities' routes (Rust RUNTIME_BINDING).
       // Anyone can self-sign a lazy Entity profile; without this binding it
       // could claim a victim Runtime's id with another key or endpoint.
-      if (profile.runtimeId && normalizeRuntimeKey(profile.runtimeId) !== fromKey) {
+      if (profile.runtimeId && normalizeRuntimeId(profile.runtimeId) !== fromKey) {
         result.droppedRuntimeBinding += 1;
         pushDebugEvent(config.store, {
           event: 'error',
@@ -562,7 +485,7 @@ const handleGossipAnnounce = async (context: RelayRouteContext): Promise<boolean
   const announced = value['profiles'];
   const jurisdictionValues = value['jurisdictions'];
   if (
-    announced.length > DEFAULT_GOSSIP_SYNC_LIMIT ||
+    announced.length > DEFAULT_GOSSIP_BATCH_LIMIT ||
     jurisdictionValues.length > MAX_JURISDICTION_GOSSIP_BATCH_RECORDS ||
     !consumeGossipBudget(ws, announced.length + jurisdictionValues.length)
   ) {
@@ -571,7 +494,7 @@ const handleGossipAnnounce = async (context: RelayRouteContext): Promise<boolean
       details: {
         announced: announced.length,
         jurisdictions: jurisdictionValues.length,
-        maxBatch: DEFAULT_GOSSIP_SYNC_LIMIT,
+        maxBatch: DEFAULT_GOSSIP_BATCH_LIMIT,
       },
     });
     closeInvalidRelaySession(config.store, ws, 'relay-gossip-rate-limited');
@@ -601,12 +524,7 @@ const handleGossipAnnounce = async (context: RelayRouteContext): Promise<boolean
     msgType: type,
     status: 'stored',
     details: {
-      received: stored.received,
-      stored: stored.stored,
-      droppedMalformed: stored.droppedMalformed,
-      droppedInvalidSignature: stored.droppedInvalidSignature,
-      droppedRuntimeBinding: stored.droppedRuntimeBinding,
-      droppedAuthorityUnavailable: stored.droppedAuthorityUnavailable,
+      ...stored,
       jurisdictionsStored: storedJurisdictions.length,
       broadcastTargets,
       traceId,
@@ -642,7 +560,7 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
         idCount: Array.isArray(request.ids) ? request.ids.length : 0,
         set: request.set ?? (request.routeTo || (request.ids?.length ?? 0) > 0 ? null : 'default'),
         routeTo: request.routeTo ? { source: request.routeTo.source, target: request.routeTo.target } : null,
-        limit: request.limit ?? DEFAULT_GOSSIP_SYNC_LIMIT,
+        limit: request.limit ?? DEFAULT_GOSSIP_BATCH_LIMIT,
         traceId,
       },
     });
@@ -726,9 +644,9 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
   const { config, msg, toKey, from, to } = context;
   const target = config.store.clients.get(toKey);
   const error =
-    typeof to !== 'string' || !isCanonicalRuntimeId(to) || !msg.encrypted || !(msg.payload instanceof Uint8Array)
+    typeof to !== 'string' || !isRuntimeId(to) || !msg.encrypted || !(msg.payload instanceof Uint8Array)
       ? 'RELAY_ENTITY_INPUTS_INVALID'
-      : !target || target.ws.readyState !== 1 || getRememberedSocketRuntimeId(target.ws) !== toKey
+      : !target || target.ws.readyState !== 1 || relaySocketSession(target.ws).runtimeId !== toKey
         ? 'RELAY_RECIPIENT_UNAVAILABLE'
         : null;
   if (error) {
@@ -738,7 +656,7 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
   if (!target) throw new Error('RELAY_AUTHENTICATED_TARGET_MISSING');
   // Preserve the exact authenticated ciphertext. A queued Bun write (-1) is
   // accepted once; it must not trigger retransmission through another route.
-  const outcome = classifyWebSocketSendResult(config.send(target.ws, resolveRelayWireBytes(context)));
+  const outcome = classifyWebSocketSendResult(config.send(target.ws, context.rawBytes));
   pushDebugEvent(config.store, {
     event: 'delivery',
     from,
@@ -760,7 +678,7 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
 const prepareRelaySession = (context: RelayRouteContext): boolean => {
   const { config, ws, msg, type, to, from, id, fromKey, traceId, rememberedRuntimeId, fromEncryptionPubKey } = context;
   const { store } = config;
-  const authBinding = getSocketAuthBinding(ws);
+  const authBinding = relaySocketSession(ws).auth;
   const authenticated = Boolean(rememberedRuntimeId && authBinding);
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId !== fromKey) {
     rejectFrame(context, {
@@ -828,16 +746,13 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
     });
     return false;
   }
-  if (type !== 'gossip_request' && type !== 'gossip_response' && type !== 'gossip_announce') {
-    relayLog(`[RELAY-MSG] type=${type} from=${from || 'none'} to=${to || 'none'}`);
-  }
   pushDebugEvent(store, {
     event: 'message',
     from,
     to,
     msgType: type,
     encrypted: msg.encrypted === true,
-    size: relayMessageByteLength(context),
+    size: context.rawBytes.byteLength,
     details: { traceId, hasFromEncryptionPubKey: !!fromEncryptionPubKey },
   });
   return true;
@@ -850,39 +765,13 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
 export const relayRoute = async (
   config: RelayRouterConfig,
   ws: RelaySocketLike,
-  rawMsg: unknown,
-  rawBytes?: Uint8Array,
+  msg: RuntimeWsMessage,
+  rawBytes: Uint8Array,
 ): Promise<void> => {
-  if (isDuplicateClosingSocket(ws)) return;
-  const { store, send } = config;
+  if (relaySocketSession(ws).duplicateClosing) return;
 
-  // Validate message shape
-  try {
-    failfastAssert(
-      !!rawMsg && typeof rawMsg === 'object',
-      'RELAY_MSG_OBJECT_INVALID',
-      'Relay payload must be an object',
-    );
-    failfastAssert(
-      typeof (rawMsg as { type?: unknown }).type === 'string' && (rawMsg as { type: string }).type.length > 0,
-      'RELAY_MSG_TYPE_INVALID',
-      'Relay message type is required',
-    );
-  } catch (error) {
-    const ff = asFailFastPayload(error);
-    pushDebugEvent(store, {
-      event: 'error',
-      msgType: 'unknown',
-      status: 'rejected',
-      reason: ff.code,
-      details: ff,
-    }, { persistIncident: isRelaySocketAuthenticated(ws) });
-    send(ws, serializeWsMessage({ type: 'error', error: `${ff.code}: ${ff.message}` }));
-    return;
-  }
-
-  const context = createRelayRouteContext(config, ws, rawMsg as RuntimeWsMessage, rawBytes);
-  countRelaySocket('in', context.type, relayMessageByteLength(context));
+  const context = createRelayRouteContext(config, ws, msg, rawBytes);
+  countRelaySocket('in', context.type, context.rawBytes.byteLength);
   if (!prepareRelaySession(context)) return;
 
   if (handleHello(context)) return;

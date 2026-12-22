@@ -2,7 +2,8 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 import { getHealthStatus, type HealthStatus, type HubHealth } from './index';
 import type { JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { buildDiskSummary, getStorageHealthSnapshotSync } from '../../../../support/storage-monitor';
-import { getAllGossipProfiles, normalizeRuntimeKey, type RelayStore } from '../../../network/relay/store';
+import { getAllGossipProfiles, type RelayStore } from '../../../network/relay/store';
+import { normalizeRuntimeId } from '../../../network/p2p/auth/runtime-id';
 import type { Profile } from '../../../../entity/profile';
 import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 import { publicRuntimeHealthBody } from './redaction';
@@ -99,7 +100,7 @@ const mergeHubHealth = (
   return hubs.map(hub => {
     const entityId = String(hub.entityId || '');
     const runtimeId = profilesByEntity.get(entityId.toLowerCase())?.runtimeId;
-    const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+    const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     return {
       ...hub,
       runtimeId: normalizedRuntimeId || runtimeId,

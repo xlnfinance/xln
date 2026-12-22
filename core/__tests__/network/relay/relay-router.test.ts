@@ -6,7 +6,8 @@ import { verifyProfileSignature } from '../../../entity/profile/profile-signing'
 import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
-import { forgetRelaySocketRuntimeId, relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
+import { forgetRelaySocketRuntimeId } from '../../../node/network/relay/router';
+import { routeRelayMessage } from '../../helpers/relay-frame';
 import {
   createRelayStore,
   storeVerifiedJurisdictionAnnouncement,
@@ -67,9 +68,9 @@ let relayAuthCounter = 0;
 let relayAuthClock = 0;
 afterEach(() => relayAuthStates.clear());
 const relayRoute = async (
-  config: Parameters<typeof productionRelayRoute>[0],
-  ws: Parameters<typeof productionRelayRoute>[1],
-  rawMessage: Parameters<typeof productionRelayRoute>[2],
+  config: Parameters<typeof routeRelayMessage>[0],
+  ws: Parameters<typeof routeRelayMessage>[1],
+  rawMessage: Parameters<typeof routeRelayMessage>[2],
 ): Promise<boolean> => {
   const configKey = config as object;
   const state = relayAuthStates.get(configKey) ?? {
@@ -131,7 +132,7 @@ const relayRoute = async (
       };
     }
   }
-  return productionRelayRoute({ ...config, consumeHelloChallenge }, ws, message);
+  return routeRelayMessage({ ...config, consumeHelloChallenge }, ws, message);
 };
 
 const buildProfile = (
@@ -198,7 +199,7 @@ test('a dropped hello_ack keeps waiters asleep until the reconnect is admitted',
   store.missedRelayTargets.set(id, new Set([RUNTIME_B.toLowerCase()]));
   const closed: number[] = [];
   const socket = { send: () => 0, close: (code?: number) => { closed.push(code ?? 0); } };
-  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => 0 };
+  const config = { store, send: () => 0 };
   await relayRoute(config, socket, signedHello(RUNTIME_A, SEED_A, KEY_A));
   expect(closed).toEqual([1013]);
   expect(store.clients.has(id)).toBe(false);
@@ -214,7 +215,7 @@ test('offline destinations reclaim disconnected senders and a full table disconn
   const store = createRelayStore(SERVER_RUNTIME_ID);
   const closed: number[] = [];
   const socket = { send: () => 1, readyState: 1, close: (code?: number) => { closed.push(code ?? 0); } };
-  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: socket.send };
+  const config = { store, send: socket.send };
   await relayRoute(config, socket, signedHello(RUNTIME_A, SEED_A, KEY_A));
   const sender = RUNTIME_A.toLowerCase();
   const target = RUNTIME_B.toLowerCase();
@@ -273,7 +274,7 @@ test('closing a sender removes only its outgoing waits and preserves its own wai
   const b = { readyState: 1, send: () => 1 };
   const ready: RuntimeWsMessage[] = [];
   const config = {
-    store, localRuntimeId: SERVER_RUNTIME_ID,
+    store,
     send: (_ws: unknown, raw: Uint8Array) => {
       const message = deserializeWsMessage(raw);
       if (message.type === 'peer_ready') ready.push(message);
@@ -299,7 +300,7 @@ test('closing a sender removes only its outgoing waits and preserves its own wai
 
 test('a late close preserves waits owned by the replacement socket', async () => {
   const store = createRelayStore('test');
-  const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => 1 };
+  const config = { store, send: () => 1 };
   const old = { readyState: 1, send: () => 1 };
   const next = { ...old };
   await relayRoute(config, old, signedHello(RUNTIME_A, SEED_A, KEY_A));
@@ -330,7 +331,6 @@ describe('relay-router gossip fanout', () => {
     };
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       verifyProfile: async () => {
         verifies += 1;
         return { valid: false };
@@ -358,10 +358,7 @@ describe('relay-router gossip fanout', () => {
     const routerSource = readFileSync(join(process.cwd(), 'core/node/network/relay/router.ts'), 'utf8');
 
     expect(routerSource).toContain("const relayRouterLog = createStructuredLogger('relay.router');");
-    expect(routerSource).toContain("relayRouterLog.debug('verbose'");
     expect(routerSource).not.toContain('console.');
-    expect(routerSource).not.toContain('catch { size = 0; }');
-    expect(routerSource).toContain('relayMessageByteLength');
     expect(routerSource).not.toContain('safeStringify(msg)');
     // Sealed financial frames route without a local decryption hook.
     // Peer control/error frames cannot masquerade as relay responses.
@@ -375,19 +372,18 @@ describe('relay-router gossip fanout', () => {
     const ws: FakeWs = { label: 'bigint' };
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: () => {},
     };
     await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
     await relayRoute(config, ws, {
-      type: 'unsupported_bigint_probe',
+      type: 'debug_event',
       id: 'bigint-probe',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
-      amount: 1n,
+      payload: { amount: 1n },
     });
 
-    const event = store.debugEvents.find((candidate) => candidate.event === 'message');
+    const event = store.debugEvents.find((candidate) => candidate.msgType === 'debug_event');
     expect(event?.size).toBeGreaterThan(0);
   });
 
@@ -397,11 +393,10 @@ describe('relay-router gossip fanout', () => {
     const sent: RuntimeWsMessage[] = [];
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (_ws: FakeWs, raw: Uint8Array) => sent.push(deserializeWsMessage(raw)),
     };
 
-    await expect(productionRelayRoute(config, ws, {
+    await expect(routeRelayMessage(config, ws, {
       type: 'ping',
       from: 'x'.repeat(128),
     })).resolves.toBeUndefined();
@@ -426,7 +421,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -482,7 +476,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -545,7 +538,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -575,7 +567,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -647,7 +638,6 @@ describe('relay-router gossip fanout', () => {
     let freshCloseCount = 0;
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -688,7 +678,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -716,7 +705,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -754,7 +742,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -802,7 +789,6 @@ describe('relay-router gossip fanout', () => {
     const closes: string[] = [];
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -847,7 +833,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -904,13 +889,12 @@ describe('relay-router gossip fanout', () => {
     };
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: () => true,
     };
     await relayRoute(config, sender, signedHello(RUNTIME_A, SEED_A, KEY_A));
     expect(store.clients.get(RUNTIME_A.toLowerCase())?.ws).toBe(sender);
 
-    await productionRelayRoute(config, sender, {
+    await routeRelayMessage(config, sender, {
       type: 'ping',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
@@ -926,7 +910,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -957,7 +940,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -966,7 +948,7 @@ describe('relay-router gossip fanout', () => {
     };
     const wsA: FakeWs = { label: 'A' };
 
-    await productionRelayRoute(config, wsA, {
+    await routeRelayMessage(config, wsA, {
       type: 'hello',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
@@ -992,7 +974,7 @@ describe('relay-router gossip fanout', () => {
     try {
       const authority = new DaemonControlClient({ baseUrl: service.url.origin });
       const config = {
-        store, localRuntimeId: SERVER_RUNTIME_ID, send: () => {},
+        store, send: () => {},
         verifyProfile: (profile: Profile) => verifyDuringHubStartup(() => authority.verifyProfile(profile), () => true),
       };
       const ws: FakeWs = { label: 'A' };
@@ -1020,7 +1002,6 @@ describe('relay-router gossip fanout', () => {
     const sentBySocket = new Map<FakeWs, unknown[]>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: (ws: FakeWs, raw: Uint8Array) => {
         const bucket = sentBySocket.get(ws) ?? [];
         bucket.push(deserializeWsMessage(raw));
@@ -1050,7 +1031,7 @@ describe('relay-router gossip fanout', () => {
     // Anyone can self-sign a lazy Entity profile. Unbound, it claimed a victim
     // Runtime's id with another key or endpoint (Rust RUNTIME_BINDING).
     const store = createRelayStore(SERVER_RUNTIME_ID);
-    const config = { store, localRuntimeId: SERVER_RUNTIME_ID, send: () => {}, verifyProfile: async () => ({ valid: true }) };
+    const config = { store, send: () => {}, verifyProfile: async () => ({ valid: true }) };
     const wsA: FakeWs = { label: 'A' };
 
     await relayRoute(config, wsA, signedHello(RUNTIME_A, SEED_A, KEY_A));
@@ -1078,7 +1059,6 @@ describe('relay-router gossip fanout', () => {
     const closedBySocket = new Map<FakeWs, Array<{ code?: number; reason?: string }>>();
     const config = {
       store,
-      localRuntimeId: SERVER_RUNTIME_ID,
       send: () => 1,
     };
     const makeSocket = (label: string): FakeWs => ({

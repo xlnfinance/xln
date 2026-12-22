@@ -1,6 +1,7 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { Profile } from '../../../../entity/profile';
-import { normalizeRuntimeKey, type RelayStore } from '../../../network/relay/store';
+import { type RelayStore } from '../../../network/relay/store';
+import { normalizeRuntimeId } from '../../../network/p2p/auth/runtime-id';
 import { safeStringify } from '../../../../protocol/serialization';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
 
@@ -107,7 +108,7 @@ export const buildDebugEntitiesPayload = (input: {
     .map(([entityId, entry]) => {
       const profile = entry.profile || {};
       const runtimeId = typeof profile.runtimeId === 'string' ? profile.runtimeId : undefined;
-      const normalizedRuntimeId = normalizeRuntimeKey(runtimeId);
+      const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
       const name =
         typeof profile.name === 'string' && profile.name.trim().length > 0
           ? profile.name.trim()

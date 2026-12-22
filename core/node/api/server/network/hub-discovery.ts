@@ -1,6 +1,7 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { Profile } from '../../../../entity/profile';
-import { getAllGossipProfiles, normalizeRuntimeKey, type RelayStore } from '../../../network/relay/store';
+import { getAllGossipProfiles, type RelayStore } from '../../../network/relay/store';
+import { normalizeRuntimeId } from '../../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../../protocol/serialization';
 
 export const buildHubDiscoveryPayload = (input: {
@@ -40,7 +41,7 @@ export const buildHubDiscoveryPayload = (input: {
 
   const hubs = Array.from(mergedHubProfiles.values())
     .map((profile: Profile) => {
-      const runtimeId = normalizeRuntimeKey(profile.runtimeId);
+      const runtimeId = normalizeRuntimeId(profile.runtimeId);
       return {
         entityId: profile.entityId,
         runtimeId: runtimeId || profile.runtimeId || null,

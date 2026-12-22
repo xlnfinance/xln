@@ -5,7 +5,7 @@
  * and debug events. No WebSocket API, no crypto, no RuntimeReplica.
  */
 
-import { isRuntimeId, normalizeRuntimeId } from '../p2p/auth/runtime-id';
+import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { canonicalizeProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
 import { isRecord } from '../../../support/boundary-guards';
@@ -43,15 +43,6 @@ type RelayClient = {
   lastSeen: number;
   /** Reverse index of this session's outgoing peer_ready requests. */
   waitingFor?: Set<string>;
-  /** Consecutive forwardToRemoteRuntime sends that landed in Bun's backpressure
-   *  queue (send() returned -1) while this socket still reported open. A
-   *  queued send is not a delivery failure — retrying the same envelope risks
-   *  double-sending a financial payload — but a socket that stays queued for
-   *  several sends *and* several seconds is stuck, not just slow; see
-   *  noteSendOutcome in core/node/network/p2p/direct-runtime-bun.ts. */
-  consecutiveBackpressuredSends: number;
-  /** Timestamp of the first -1 in the current streak; 0 when none. */
-  backpressureStartedAt: number;
 };
 
 export type RelaySocketLike = RelayFlow & {
@@ -59,8 +50,6 @@ export type RelaySocketLike = RelayFlow & {
   terminate?(): unknown;
   readyState?: unknown;
 };
-
-export type RelaySendResult = WebSocketSendResult;
 
 export type RelayDebugEvent = {
   id: number;
@@ -131,7 +120,6 @@ export const MAX_DEBUG_EVENT_BYTES = 64 * 1024;
 export const MAX_DEBUG_TIMELINE_BYTES = 8 * 1024 * 1024;
 const MAX_DEBUG_INCIDENTS = 1000;
 const MAX_GOSSIP_PROFILES = 50_000;
-export const DEFAULT_GOSSIP_SYNC_LIMIT = DEFAULT_GOSSIP_BATCH_LIMIT;
 
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
@@ -205,10 +193,6 @@ export const pushClientReport = (
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
-
-export const isCanonicalRuntimeId = isRuntimeId;
-
-export const normalizeRuntimeKey = (runtimeId: unknown): string => normalizeRuntimeId(runtimeId);
 
 const isRelaySocketOpen = (ws: unknown): boolean => {
   if (!ws || (typeof ws !== 'object' && typeof ws !== 'function')) return false;
@@ -538,7 +522,7 @@ export const getProfileBatchPage = (
       profiles: selectProfileBatch(
         getAllGossipProfiles(store),
         request,
-        DEFAULT_GOSSIP_SYNC_LIMIT,
+        DEFAULT_GOSSIP_BATCH_LIMIT,
         store.routeGraphCache,
       ),
     };
@@ -546,8 +530,8 @@ export const getProfileBatchPage = (
 
   const sinceSeq = Math.min(request.sinceSeq ?? 0, store.gossipSeq);
   const limit = Math.min(
-    DEFAULT_GOSSIP_SYNC_LIMIT,
-    Math.max(1, Math.floor(request.limit ?? DEFAULT_GOSSIP_SYNC_LIMIT)),
+    DEFAULT_GOSSIP_BATCH_LIMIT,
+    Math.max(1, Math.floor(request.limit ?? DEFAULT_GOSSIP_BATCH_LIMIT)),
   );
   const hubsOnly = request.set === 'hubs';
   const profiles: Profile[] = [];
@@ -580,7 +564,7 @@ export const unregisterClient = (store: RelayStore, key: string, ws: RelaySocket
 };
 
 export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySocketLike): boolean => {
-  const key = normalizeRuntimeKey(runtimeId);
+  const key = normalizeRuntimeId(runtimeId);
   if (!key) return false;
   const existing = store.clients.get(key);
   if (existing?.ws === ws) return true;
@@ -605,8 +589,6 @@ export const registerClient = (store: RelayStore, runtimeId: string, ws: RelaySo
     ws,
     runtimeId: key,
     lastSeen: Date.now(),
-    consecutiveBackpressuredSends: 0,
-    backpressureStartedAt: 0,
   });
   return true;
 };

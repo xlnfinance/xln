@@ -1,5 +1,6 @@
 import { getEntityReplicaById } from '../../../entity/replica/replica-lookup';
-import { buildMarketPairCatalogForReplica, normalizeMarketEntityId } from '../../network/relay/market/snapshot';
+import { normalizeMarketEntityId } from '../../network/relay/market/identifiers';
+import { buildMarketPairCatalogForReplica } from '../../network/relay/market/snapshot';
 import { safeStringify } from '../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../runtime/types';
 

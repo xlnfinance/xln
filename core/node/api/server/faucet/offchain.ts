@@ -3,7 +3,8 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
 import { safeStringify } from '../../../../protocol/serialization';
 import type { Profile } from '../../../../entity/profile';
-import { normalizeRuntimeKey, pushDebugEvent, type RelayStore } from '../../../network/relay/store';
+import { pushDebugEvent, type RelayStore } from '../../../network/relay/store';
+import { normalizeRuntimeId } from '../../../network/p2p/auth/runtime-id';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { getPerfMs } from '../../../../support/time';
 import { encodeRebalancePolicyMemo } from '../../../../extensions/rebalance/policy';
@@ -70,12 +71,12 @@ const resolveUserRuntimeId = (
   userEntityId: string,
   runtimeId: unknown,
 ): string => {
-  const explicit = normalizeRuntimeKey(runtimeId);
+  const explicit = normalizeRuntimeId(runtimeId);
   if (explicit) return explicit;
   const profile = (env.gossip?.getProfiles() || []).find(
     (candidate: Profile) => String(candidate?.entityId || '').toLowerCase() === userEntityId,
   );
-  return normalizeRuntimeKey(profile?.runtimeId);
+  return normalizeRuntimeId(profile?.runtimeId);
 };
 
 const parseFaucetRequest = async (

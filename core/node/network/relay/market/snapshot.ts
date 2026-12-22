@@ -1,7 +1,6 @@
 import type { EntityReplica } from '../../../../entity/types';
 import { ORDERBOOK_PRICE_SCALE, getBookOrder, getBookSideLevels, type BookState } from '../../../../books/swap';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
-export { normalizeMarketEntityId, normalizeMarketPairId } from './identifiers';
 
 export type MarketSideLevel = {
   price: string;
