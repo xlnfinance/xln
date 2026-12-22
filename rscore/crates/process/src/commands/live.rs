@@ -382,17 +382,6 @@ fn market_levels(levels: Vec<BookSideLevel>) -> Vec<Value> {
         .collect()
 }
 
-fn market_spread_percent(spread: &num_bigint::BigInt, ask: &num_bigint::BigInt) -> String {
-    let numerator = spread.to_string().parse::<f64>().unwrap_or(f64::NAN);
-    let denominator = ask.to_string().parse::<f64>().unwrap_or(f64::NAN);
-    if !numerator.is_finite() || !denominator.is_finite() || numerator <= 0.0 || denominator <= 0.0
-    {
-        "-".to_string()
-    } else {
-        format!("{:.3}", numerator / denominator * 100.0)
-    }
-}
-
 fn native_market_snapshots(
     service: &ResidentRuntimeService,
     hub_entity_id: [u8; 32],
@@ -418,13 +407,6 @@ fn native_market_snapshots(
                 .transpose()
                 .map_err(|error| format!("RRS_RUNTIME_MARKET_LEVELS:{error}"))?
                 .unwrap_or_default();
-            let best_bid = bid_rows.first().map(|level| &level.price_ticks);
-            let best_ask = ask_rows.first().map(|level| &level.price_ticks);
-            let spread = best_bid.zip(best_ask).map(|(bid, ask)| ask - bid);
-            let spread_percent = spread
-                .as_ref()
-                .zip(best_ask)
-                .map_or_else(|| "-".to_string(), |(spread, ask)| market_spread_percent(spread, ask));
             Ok(serde_json::json!({
                 "format":"exact-price-levels",
                 "hubEntityId":hub_entity_id_text,
@@ -434,11 +416,8 @@ fn native_market_snapshots(
                 "displayDecimals":4,
                 "priceScale":ORDERBOOK_PRICE_SCALE.to_string(),
                 "minTradeSize":entity_state.entity.orderbook_metadata.as_ref().map(|metadata| metadata.hub_profile.min_trade_size.to_string()),
-                "bucketWidthTicks":book.map(|book| book.bucket_width_ticks.to_string()),
                 "bids":market_levels(bid_rows),
                 "asks":market_levels(ask_rows),
-                "spread":spread.map(|value| value.to_string()),
-                "spreadPercent":spread_percent,
                 "lastTradePrice":book.and_then(|book| (book.trade_count > 0 && book.last_trade_price_ticks > num_bigint::BigInt::from(0_u8)).then(|| book.last_trade_price_ticks.to_string())),
                 "tradeCount":book.map_or(0, |book| book.trade_count),
                 "source":"orderbookExt",

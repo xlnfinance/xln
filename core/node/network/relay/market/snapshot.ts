@@ -32,13 +32,10 @@ export type MarketSnapshotPayload = {
   depth: number;
   displayDecimals: number;
   priceScale: string;
-  bucketWidthTicks: string | null;
   /** Hub admission minimum in raw quote units; null means no orderbook policy. */
   minTradeSize: string | null;
   bids: MarketSideLevel[];
   asks: MarketSideLevel[];
-  spread: string | null;
-  spreadPercent: string;
   /** Maker price of the most recently committed trade in this exact Hub book. */
   lastTradePrice: string | null;
   /** Monotonic committed trade counter used by the relay to detect a new trade. */
@@ -86,13 +83,6 @@ const extractMarketSideLevels = (
   });
 };
 
-function formatPercent3(numerator: number, denominator: number): string {
-  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || numerator <= 0 || denominator <= 0) {
-    return '-';
-  }
-  return ((numerator / denominator) * 100).toFixed(3);
-}
-
 export const buildMarketSnapshotForReplica = (
   replica: EntityReplica | null | undefined,
   hubEntityId: string,
@@ -104,14 +94,6 @@ export const buildMarketSnapshotForReplica = (
   const placement = replica?.state.orderQuotePlacedAt?.[pairId];
   const bids = book ? extractMarketSideLevels(book, 0, depth, placement) : [];
   const asks = book ? extractMarketSideLevels(book, 1, depth, placement) : [];
-  const bestBid = bids[0];
-  const bestAsk = asks[0];
-  const bestBidTicks = bestBid ? BigInt(bestBid.price) : null;
-  const bestAskTicks = bestAsk ? BigInt(bestAsk.price) : null;
-  const spreadTicks = bestBidTicks !== null && bestAskTicks !== null ? bestAskTicks - bestBidTicks : null;
-  const spreadPercent = bestBidTicks !== null && bestAskTicks !== null
-    ? formatPercent3(Number(spreadTicks ?? 0n), Number(bestAskTicks))
-    : '-';
   const lastTradePrice = book && book.tradeCount > 0 && book.lastTradePriceTicks > 0n
     ? book.lastTradePriceTicks.toString()
     : null;
@@ -130,12 +112,9 @@ export const buildMarketSnapshotForReplica = (
     depth: Math.max(1, Math.min(depth, RPC_MARKET_MAX_DEPTH)),
     displayDecimals: 4,
     priceScale: ORDERBOOK_PRICE_SCALE.toString(),
-    bucketWidthTicks: book ? book.params.bucketWidthTicks.toString() : null,
     minTradeSize: replica?.state.orderbookExt?.hubProfile.minTradeSize.toString() ?? null,
     bids,
     asks,
-    spread: spreadTicks?.toString() ?? null,
-    spreadPercent,
     lastTradePrice,
     tradeCount: book?.tradeCount ?? 0,
     source: 'orderbookExt',

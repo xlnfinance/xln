@@ -210,12 +210,9 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
     'depth',
     'displayDecimals',
     'priceScale',
-    'bucketWidthTicks',
     'minTradeSize',
     'bids',
     'asks',
-    'spread',
-    'spreadPercent',
     'lastTradePrice',
     'tradeCount',
     'source',
@@ -241,7 +238,6 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
   if (payload['minTradeSize'] !== null) {
     requireUnsignedDecimal(payload['minTradeSize'], 'MARKET_WIRE_SNAPSHOT_minTradeSize_INVALID', true);
   }
-  requireSpreadPercent(payload['spreadPercent'], 'MARKET_WIRE_SNAPSHOT_spreadPercent_INVALID');
   for (const key of ['displayDecimals', 'entityHeight', 'hubUpdatedAt', 'updatedAt'] as const) {
     requireBoundaryInteger(payload[key], `MARKET_WIRE_SNAPSHOT_${key}_INVALID`, 0);
   }
@@ -249,11 +245,6 @@ export const decodeMarketSnapshotPayload = (value: unknown): MarketSnapshotPaylo
   requireLastTradePrice(payload['lastTradePrice'], tradeCount, 'MARKET_WIRE_SNAPSHOT_lastTradePrice_INVALID');
   const depth = requireBoundaryInteger(payload['depth'], 'MARKET_WIRE_SNAPSHOT_depth_INVALID', 1);
   if (depth > RPC_MARKET_MAX_DEPTH) throw new Error('MARKET_WIRE_SNAPSHOT_depth_INVALID');
-  for (const key of ['bucketWidthTicks', 'spread'] as const) {
-    if (payload[key] !== null) {
-      requireUnsignedDecimal(payload[key], `MARKET_WIRE_SNAPSHOT_${key}_INVALID`, key === 'spread');
-    }
-  }
   requireNullableStateHash(payload['entityStateHash'], 'MARKET_WIRE_SNAPSHOT_entityStateHash_INVALID');
   for (const key of ['bids', 'asks'] as const) {
     if (!Array.isArray(payload[key])) throw new Error(`MARKET_WIRE_SNAPSHOT_${key}_INVALID`);
