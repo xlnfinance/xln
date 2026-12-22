@@ -479,10 +479,21 @@ fn a_stored_workspace_without_its_pinned_evidence_is_refused() {
         signed["status"] = status.into();
         verify(&signed).expect(status);
     }
-    // The last Hanko to arrive makes the workspace ready in the same transition.
+    // No settlement Hanko waits: the executor sends none, and the peer's makes the workspace ready.
     let mut waiting = ready.workspace.clone();
     waiting["status"] = "awaiting_counterparty".into();
-    assert!(verify(&waiting).is_err());
+    let fields = waiting.as_object_mut().expect("workspace");
+    let hanko = fields.remove("leftHanko").expect("peer Hanko");
+    verify(&waiting).expect("both proofs, no settlement Hanko");
+    for proofs in [2, 1] {
+        for side in ["leftHanko", "rightHanko"] {
+            let mut damaged = waiting.clone();
+            damaged[side] = hanko.clone();
+            assert!(verify(&damaged).is_err(), "{proofs} proofs, {side}");
+        }
+        let proof = waiting["postSettlementDisputeProof"].as_object_mut();
+        proof.expect("proof").remove("leftHanko");
+    }
 }
 
 /// Parity: `refuses a stored Hanko that does not decode, wherever the workspace holds one`
@@ -499,9 +510,9 @@ fn a_stored_hanko_that_does_not_decode_is_damage() {
     submitted["status"] = "submitted".into();
     let mut waiting = ready.workspace.clone();
     waiting["status"] = "awaiting_counterparty".into();
-    waiting["postSettlementDisputeProof"]
+    waiting
         .as_object_mut()
-        .expect("proof")
+        .expect("workspace")
         .remove("leftHanko");
     let damage = [
         serde_json::json!(""),

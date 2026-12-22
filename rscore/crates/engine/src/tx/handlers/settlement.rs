@@ -1364,8 +1364,10 @@ pub fn verify_stored_settlement_workspace(
     assert_hankos_decode(&view)?;
     let left_proof = post_proof_hanko(&view, Side::Left)?.is_some();
     let right_proof = post_proof_hanko(&view, Side::Right)?.is_some();
-    // The last Hanko to arrive makes the workspace ready in the same transition.
-    let signed = left_proof && right_proof && holds(side_hanko(view.executor().opposite()));
+    // The executor never sends a settlement Hanko. The peer's comes last, and with it the workspace
+    // becomes ready in the same transition.
+    let peer_signed = holds(side_hanko(view.executor().opposite()));
+    let executor_signed = holds(side_hanko(view.executor()));
     let unsigned = [
         "compiledDiffs",
         "compiledForgiveDebts",
@@ -1379,8 +1381,10 @@ pub fn verify_stored_settlement_workspace(
     .all(|name| !holds(name));
     let complete = match view.status {
         "draft" => unsigned,
-        "awaiting_counterparty" => unsigned || (pinned && (left_proof || right_proof) && !signed),
-        _ => pinned && signed && !holds(side_hanko(view.executor())),
+        "awaiting_counterparty" => {
+            unsigned || (pinned && (left_proof || right_proof) && !peer_signed && !executor_signed)
+        }
+        _ => pinned && left_proof && right_proof && peer_signed && !executor_signed,
     };
     if complete {
         Ok(())

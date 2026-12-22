@@ -141,10 +141,17 @@ describe('FinTS settlement workspace phases', () => {
     expect(() => assertSettlementWorkspacePhase(impossible, 'TEST')).toThrow(
       'TEST_PHASE_INVALID:ready_to_submit',
     );
-    // The last Hanko to arrive makes the workspace ready in the same transition.
+    // No settlement Hanko waits: the executor sends none, and the peer's makes the workspace ready.
     for (const executorIsLeft of [true, false]) {
-      const waiting = { ...ready(executorIsLeft), status: 'awaiting_counterparty' as const };
-      expect(() => assertSettlementWorkspacePhase(waiting, 'TEST')).toThrow('TEST_PHASE_INVALID:awaiting_counterparty');
+      const { leftHanko: _left, rightHanko: _right, ...proven } = ready(executorIsLeft);
+      const waiting = { ...proven, status: 'awaiting_counterparty' as const };
+      expect(assertSettlementWorkspacePhase(waiting, 'TEST')).toBe(waiting);
+      for (const side of ['leftHanko', 'rightHanko']) {
+        for (const base of [waiting, { ...pinned(), executorIsLeft }]) {
+          expect(() => assertSettlementWorkspacePhase(replace(base, { [side]: hankoEnvelope('33') }), 'TEST'))
+            .toThrow('TEST_PHASE_INVALID:awaiting_counterparty');
+        }
+      }
     }
   });
 

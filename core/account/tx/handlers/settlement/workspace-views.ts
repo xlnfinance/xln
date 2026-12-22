@@ -32,6 +32,8 @@ export type UnsignedSettlementWorkspace = SettlementWorkspace & {
 
 type HankoPendingSettlementWorkspace = PinnedSettlementWorkspace & {
   status: 'awaiting_counterparty';
+  leftHanko?: never;
+  rightHanko?: never;
 };
 
 type ReadySettlementWorkspaceBase = PinnedSettlementWorkspace & {
@@ -91,8 +93,10 @@ export const isHankoPendingSettlementWorkspace = (
     hasNonEmptyString(workspace.postSettlementDisputeProof.leftHanko)
     || hasNonEmptyString(workspace.postSettlementDisputeProof.rightHanko)
   )
-  // The last Hanko to arrive makes the workspace ready in the same transition.
-  && !(hasCompletePostProof(workspace) && hasNonEmptyString(workspace.executorIsLeft ? workspace.rightHanko : workspace.leftHanko));
+  // The executor never sends a settlement Hanko. The peer's comes last, and with it the workspace
+  // becomes ready in the same transition.
+  && workspace.leftHanko === undefined
+  && workspace.rightHanko === undefined;
 
 const hasCompletePostProof = (
   workspace: PinnedSettlementWorkspace,
