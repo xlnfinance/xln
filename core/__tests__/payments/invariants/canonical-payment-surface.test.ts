@@ -134,11 +134,12 @@ test('each payment operation retains one explicit canonical transaction path', (
 });
 
 test('four payment modes stay distinct while retired swap alternatives fail loud', () => {
+  const [sender, hub, recipient] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`);
   const direct = {
     type: 'directPayment',
     data: {
-      targetEntityId: 'recipient', tokenId: 1, amount: 1n,
-      route: ['sender', 'recipient'],
+      targetEntityId: recipient, tokenId: 1, amount: 1n,
+      route: [sender, recipient],
       deliveryMode: 'direct',
     },
   };
@@ -152,8 +153,8 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
     data: {
       ...direct.data,
       deliveryMode: 'trusted',
-      route: ['sender', 'hub', 'recipient'],
-      trustedGatewayEntityId: 'hub',
+      route: [sender, hub, recipient],
+      trustedGatewayEntityId: hub,
     },
   }, 'CANONICAL_DIRECT').type).toBe('directPayment');
 
@@ -163,7 +164,7 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
   expect(() => validateEntityTx({
     type: 'placeSwapOffer',
     data: {
-      counterpartyEntityId: 'hub', offerId: 'order', giveTokenId: 1,
+      counterpartyEntityId: hub, offerId: 'order', giveTokenId: 1,
       giveAmount: 1n, wantTokenId: 2, wantAmount: 1n,
       crossJurisdiction: {},
     },

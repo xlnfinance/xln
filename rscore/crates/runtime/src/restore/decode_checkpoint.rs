@@ -89,13 +89,6 @@ mod checkpoint_owners;
 pub(super) use checkpoint_owners::{EntityRoots, entity_roots};
 use checkpoint_owners::{partition_state_rows, signer_keyring};
 
-fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteCheckpointDecodeError> {
-    value
-        .as_str()
-        .and_then(xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>)
-        .ok_or_else(|| invalid(format!("DIGEST:{path}")))
-}
-
 fn tagged_bigint(value: &Value, path: &str) -> Result<BigInt, ConcreteCheckpointDecodeError> {
     let value = object(value, path)?;
     exact_fields(value, &["__xlnType", "value"], path)?;
