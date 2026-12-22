@@ -921,14 +921,15 @@ test('a fill notice without its step or totals never reaches the reducer', () =>
   }
 });
 
-test('a source offer names the tokens of its route', () => {
+test('a source offer names the id and the tokens of its route', () => {
   const route = resting();
   const { state } = context('sourceHub');
   const account = getTestAccountForWrite(state, entity('01')).state;
-  const offer = (giveTokenId: number, wantTokenId: number) => validateCrossJurisdictionSourceBinding(account, { type: 'swap_offer', data: {
-    offerId: route.orderId, ...getStaticSwapTokenDimensions(1, 1), giveTokenId, giveAmount: 1_000n, wantTokenId, wantAmount: 900n,
+  const offer = (giveTokenId: number, wantTokenId: number, offerId = route.orderId) => validateCrossJurisdictionSourceBinding(account, { type: 'swap_offer', data: {
+    offerId, ...getStaticSwapTokenDimensions(1, 1), giveTokenId, giveAmount: 1_000n, wantTokenId, wantAmount: 900n,
     maxFee: 0n, minNetReceive: 900n, priceTicks: 900n, timeInForce: 0, crossJurisdiction: route } });
   expect(offer(1, 3)).toBe('Cross-j offer token route mismatch');
   expect(offer(3, 1)).toBe('Cross-j offer token route mismatch');
   expect(offer(1, 1)).not.toBe('Cross-j offer token route mismatch');
+  expect(offer(1, 1, 'another')).toBe('Cross-j offer id is not the route order id');
 });

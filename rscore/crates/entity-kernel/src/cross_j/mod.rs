@@ -1187,6 +1187,7 @@ pub fn build_proposer_materializations(
 pub(crate) fn validate_cross_jurisdiction_dispute_route(
     state: &EntityStateSlice,
     counterparty_entity_id: &str,
+    dispute: Option<&xln_rscore_batch::ResidentAccountDisputeView>,
     route_id: &str,
 ) -> Result<(), EntityKernelError> {
     let kind = EntityTxKind::DisputeStart;
@@ -1210,7 +1211,8 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
             (left == local && right == counterparty)
                 || (right == local && left == counterparty))
     };
-    if pair_matches("source") == pair_matches("target") {
+    let is_source = pair_matches("source");
+    if is_source == pair_matches("target") {
         return Err(rejected(
             kind,
             format!("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:{route_id}"),
@@ -1225,10 +1227,23 @@ pub(crate) fn validate_cross_jurisdiction_dispute_route(
             ),
         ));
     }
-    if field(route, "sourcePull").is_none() || field(route, "targetPull").is_none() {
+    let (Some(source), Some(target)) = (field(route, "sourcePull"), field(route, "targetPull"))
+    else {
         return Err(rejected(
             kind,
             format!("DISPUTE_START_CROSS_J_PULLS_MISSING:{route_id}"),
+        ));
+    };
+    // Before the opening is committed the signed proof has no Pull of this order to settle.
+    let pull_id = text(if is_source { source } else { target }, "pullId");
+    let committed = dispute.is_some_and(|dispute| {
+        let mut pulls = dispute.pull_ids.iter();
+        pulls.any(|stored| Some(stored.as_str()) == pull_id)
+    });
+    if !committed {
+        return Err(rejected(
+            kind,
+            format!("DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED:{route_id}"),
         ));
     }
     Ok(())
@@ -1840,8 +1855,12 @@ fn apply_materialize_clear(
         .and_then(|routes| routes.get(&order_id))
         .cloned()
         .ok_or_else(|| rejected(tx.kind, format!("ROUTE_MISSING:{order_id}")))?;
+    // The command names a step of the order: a late, repeated or wrong one is refused alone.
     if text(&route, "status") != Some("clear_requested") {
-        return Err(invalid(tx.kind, format!("CLEAR_INTENT_MISSING:{order_id}")));
+        return Err(rejected(
+            tx.kind,
+            format!("CLEAR_INTENT_MISSING:{order_id}"),
+        ));
     }
     let local = normalized(&state.entity_id);
     let source_user = nested_text(&route, "source", "entityId")
@@ -1851,7 +1870,7 @@ fn apply_materialize_clear(
         .map(normalized)
         .ok_or_else(|| invalid(tx.kind, "SOURCE_HUB_MISSING"))?;
     if local != source_hub {
-        return Err(invalid(
+        return Err(rejected(
             tx.kind,
             format!("SOURCE_HUB_MISMATCH:{order_id}:{local}"),
         ));
@@ -1867,35 +1886,35 @@ fn apply_materialize_clear(
         .to_string();
     let (ratio, _, _) = committed_fill(&route, tx.kind)?;
     if ratio == 0 {
-        return Err(invalid(tx.kind, format!("FILL_MISSING:{order_id}")));
+        return Err(rejected(tx.kind, format!("FILL_MISSING:{order_id}")));
     }
     let verified = xln_rscore_engine::verify_hash_ladder_binary(
         text(source_pull, "fullHash").unwrap_or(""),
         text(source_pull, "partialRoot").unwrap_or(""),
         binary,
     )
-    .map_err(|detail| invalid(tx.kind, detail))?;
+    .map_err(|detail| rejected(tx.kind, format!("BINARY_INVALID:{order_id}:{detail}")))?;
     if verified != ratio {
-        return Err(invalid(
+        return Err(rejected(
             tx.kind,
             format!("BINARY_RATIO_MISMATCH:{order_id}:{verified}:{ratio}"),
         ));
     }
     let expected_proof = build_close_proof(&route, binary, tx.kind)?;
     if !close_proofs_match(&expected_proof, proof) {
-        return Err(invalid(tx.kind, format!("PROOF_MISMATCH:{order_id}")));
+        return Err(rejected(tx.kind, format!("PROOF_MISMATCH:{order_id}")));
     }
     let view = account_views
         .get(&source_user)
         .ok_or_else(|| invalid(tx.kind, format!("ACCOUNT_VIEW_MISSING:{source_user}")))?;
     if !view.pulls.contains_key(&source_pull_id) {
-        return Err(invalid(
+        return Err(rejected(
             tx.kind,
             format!("SOURCE_PULL_ACCOUNT_MISSING:{order_id}"),
         ));
     }
     if view.pending_cross_pull_close_ids.contains(&source_pull_id) {
-        return Err(invalid(
+        return Err(rejected(
             tx.kind,
             format!("SOURCE_CLOSE_ALREADY_QUEUED:{order_id}"),
         ));
@@ -6978,7 +6997,7 @@ mod tests {
         let kind = EntityTxKind::MaterializeCrossJurisdictionClear;
         assert_eq!(
             apply(account.clone()).unwrap_err(),
-            invalid(kind, "SOURCE_PULL_ACCOUNT_MISSING:order-1")
+            rejected(kind, "SOURCE_PULL_ACCOUNT_MISSING:order-1")
         );
         account.pulls.insert(pull_id.clone(), CanonicalValue::Null);
         let deferred = apply(account.clone()).unwrap();
@@ -6987,7 +7006,7 @@ mod tests {
         account.pending_cross_pull_close_ids.insert(pull_id);
         assert_eq!(
             apply(account).unwrap_err(),
-            invalid(kind, "SOURCE_CLOSE_ALREADY_QUEUED:order-1")
+            rejected(kind, "SOURCE_CLOSE_ALREADY_QUEUED:order-1")
         );
     }
 

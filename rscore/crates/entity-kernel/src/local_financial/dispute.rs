@@ -525,7 +525,12 @@ pub(super) fn start(
     const KIND: &str = "disputeStart";
     let counterparty = tx.counterparty_entity_id.as_str();
     if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
-        crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
+        crate::cross_j::validate_cross_jurisdiction_dispute_route(
+            state,
+            counterparty,
+            dispute,
+            route_id,
+        )?;
     }
     note_sent_batch(state, KIND, events);
     let dispute = match admit_start(state, counterparty, dispute)? {
@@ -759,6 +764,15 @@ pub(super) fn apply_prepare(
         );
         return Ok(());
     }
+    // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
+    if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
+        crate::cross_j::validate_cross_jurisdiction_dispute_route(
+            state,
+            counterparty,
+            Some(dispute),
+            route_id,
+        )?;
+    }
     if dispute.status == "dispute_preparing" {
         let issues = readiness_issues(state, dispute.dispute_prepare.as_ref())?;
         if !issues.is_empty() {
@@ -788,10 +802,6 @@ pub(super) fn apply_prepare(
         .checked_add(tx.min_cooldown_ms)
         .filter(|ready_after| *ready_after <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
         .ok_or_else(|| EntityKernelError::rejected(KIND, "PREPARE_DISPUTE_COOLDOWN_INVALID"))?;
-    // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
-    if let Some(route_id) = tx.cross_jurisdiction_route_id.as_deref() {
-        crate::cross_j::validate_cross_jurisdiction_dispute_route(state, counterparty, route_id)?;
-    }
     let pending_removals = remove_resting_orders(
         state,
         counterparty,
