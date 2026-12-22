@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
 import * as runtime from '../../core/runtime';
-import { defaultAccountDisputeConfigForParties } from '../../core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../core/account/config/dispute-config';
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
 import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { buildCrossJurisdictionSwapSubmission } from '../../core/runtime/j-submit/api';
@@ -59,7 +59,7 @@ try {
       if (!account(userEnv, user, hub)) await userWallet.send({ runtimeTxs: [], entityInputs: [{
         entityId: user.entityId, signerId: user.signerId, entityTxs: [{ type: 'openAccount', data: {
           targetEntityId: hub.entityId, tokenId: 1, creditAmount: credit,
-          disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         } }],
       }] });
       await waitFor(`account ${user.name}`, () => {

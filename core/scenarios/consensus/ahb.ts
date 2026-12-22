@@ -15,7 +15,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { EntityInput } from '../../entity/types';
 import {
   bindScenarioJReplica,
@@ -486,7 +486,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);
@@ -518,7 +518,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(bob.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);
@@ -2305,7 +2305,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
       signerId: carol.signer,
       entityTxs: [{ type: 'openAccount', data: {
         targetEntityId: hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(carol.id, false, hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
       } }]
     }]);
     await processUntil(env, () => {

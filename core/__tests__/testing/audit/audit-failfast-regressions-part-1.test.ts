@@ -1960,7 +1960,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'44'.repeat(32)}`;
     const targetUser = `0x${'34'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'same-token-source-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
+      pullId: 'same-token-source-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
       tokenId: 1,
       amount: 2_000_000_000_000n,
       signedAmount: 2_000_000_000_000n,
@@ -1968,7 +1968,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'bc'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'same-token-target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+      pullId: 'same-token-target-pull', deadline: 60 + 3 * CROSS_J_LEG_MARGIN,
       tokenId: 1,
       amount: 1_000_000_000_000n,
       signedAmount: 1_000_000_000_000n,
@@ -2099,7 +2099,7 @@ describe('audit fail-fast regressions', () => {
     const targetHub = `0x${'46'.repeat(32)}`;
     const targetUser = `0x${'36'.repeat(32)}`;
     const sourcePull = {
-      pullId: 'remote-source-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
+      pullId: 'remote-source-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
       tokenId: 1,
       amount: 75_000_000_000_000_000_000n,
       signedAmount: 75_000_000_000_000_000_000n,
@@ -2107,7 +2107,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'be'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'remote-target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
+      pullId: 'remote-target-pull', deadline: 60 + 3 * CROSS_J_LEG_MARGIN,
       tokenId: 2,
       amount: 30_000_000_000_000_000n,
       signedAmount: 30_000_000_000_000_000n,

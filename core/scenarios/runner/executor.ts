@@ -5,7 +5,7 @@
  */
 
 import type { RuntimeReplica, RuntimeTx } from '../../runtime/types.js';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config.js';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config.js';
 import type { EntityInput, ConsensusConfig } from '../../entity/types.js';
 import { ethers } from 'ethers';
 import type {
@@ -509,7 +509,7 @@ async function handleGrid(
               type: 'openAccount',
               data: {
                 targetEntityId: entityId2,
-                disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+                disputeConfig: defaultAccountDisputeConfig(),
               }
             }]
           });
@@ -535,7 +535,7 @@ async function handleGrid(
               type: 'openAccount',
               data: {
                 targetEntityId: entityId2,
-                disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+                disputeConfig: defaultAccountDisputeConfig(),
               }
             }]
           });
@@ -561,7 +561,7 @@ async function handleGrid(
               type: 'openAccount',
               data: {
                 targetEntityId: entityId2,
-                disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+                disputeConfig: defaultAccountDisputeConfig(),
               }
             }]
           });
@@ -656,7 +656,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id1}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId2,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
           // Entity2 → Entity1 connection (reciprocal)
@@ -665,7 +665,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id2}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId1,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId2, false, entityId1, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
         }
@@ -689,7 +689,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id1}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId2,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
           // Entity2 → Entity1 connection (reciprocal)
@@ -698,7 +698,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id2}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId1,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId2, false, entityId1, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
         }
@@ -722,7 +722,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id1}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId2,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId1, false, entityId2, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
           // Entity2 → Entity1 connection (reciprocal)
@@ -731,7 +731,7 @@ async function handleLazyGrid(
             signerId: `lazy_${id2}`,
             entityTxs: [{ type: 'openAccount', data: {
               targetEntityId: entityId1,
-              disputeConfig: defaultAccountDisputeConfigForParties(entityId2, false, entityId1, false),
+              disputeConfig: defaultAccountDisputeConfig(),
             } }]
           });
         }
@@ -977,7 +977,7 @@ async function handleOpenAccount(
           type: 'openAccount',
           data: {
             targetEntityId: toAddress,
-            disputeConfig: defaultAccountDisputeConfigForParties(fromAddress, false, toAddress, false),
+            disputeConfig: defaultAccountDisputeConfig(),
           },
         },
       ],

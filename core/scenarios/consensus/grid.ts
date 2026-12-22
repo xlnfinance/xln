@@ -19,7 +19,7 @@ import { asTokenId } from '../../protocol/units';
 
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { createEmptyBatch, batchAddReserveToReserve } from '../../jurisdiction/machine/batch';
 import {
@@ -73,12 +73,7 @@ async function openGridAccount(env: RuntimeReplica, fromEntityId: string, toEnti
       type: 'openAccount',
       data: {
         targetEntityId: toEntityId,
-        disputeConfig: defaultAccountDisputeConfigForParties(
-          replica.state.entityId,
-          replica.state.profile.isHub,
-          toEntityId,
-          false,
-        ),
+        disputeConfig: defaultAccountDisputeConfig(),
       },
     }],
   }]);

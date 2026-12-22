@@ -38,7 +38,7 @@ import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
 import { withDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-capability';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authorization';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
 import {
@@ -161,7 +161,7 @@ const openAccountsAndCollateralize = async (ctx: LiveRegistrationContext): Promi
       type: 'openAccount',
       data: {
         targetEntityId: ctx.hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, ctx.hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
         tokenId: t6.tokenId,
       },
     }]);

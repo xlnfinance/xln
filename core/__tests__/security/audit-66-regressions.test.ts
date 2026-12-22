@@ -1905,7 +1905,7 @@ describe('Audit 66-item closing regressions', () => {
     const srcJur = makeJurisdiction('SrcChain', 31_337, 'dd', 'ee');
     const dstJur = makeJurisdiction('DstChain', 31_338, 'aa', 'bb');
     const state = makeState(sourceHub, addrHex(0x01), srcJur, sourceUser);
-    const sourceDeadline = 3_661;
+    const sourceDeadline = 172_861;
     const timestamp = crossJSourceClaimAt(sourceDeadline) + 100_000;
     expect(timestamp).toBeLessThan(sourceDeadline * 1_000);
     state.timestamp = timestamp;
@@ -1946,8 +1946,8 @@ describe('Audit 66-item closing regressions', () => {
         tokenId: 1,
         amount: 1_000n,
       },
-      sourceDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
-      targetDisputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 86_400 },
+      sourceDisputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
+      targetDisputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
       sourcePull: {
         pullId: 'pull-src-1',
         fullHash: entityHex(0x55),
@@ -1960,7 +1960,7 @@ describe('Audit 66-item closing regressions', () => {
         pullId: 'pull-dst-1',
         fullHash: entityHex(0x55),
         partialRoot: entityHex(0x66),
-        deadline: sourceDeadline + 3_600,
+        deadline: sourceDeadline + 86_400,
         tokenId: 1,
         maxAmount: 1_000n,
       },

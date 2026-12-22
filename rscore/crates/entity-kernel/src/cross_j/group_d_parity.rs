@@ -679,7 +679,7 @@ fn a_filled_clear_and_its_proposer_stop_at_the_same_source_claim_tick() {
     };
     let user = route["source"]["entityId"].as_str().unwrap();
     let deadline = route["sourcePull"]["deadline"].as_u64().unwrap();
-    let at = (deadline - 1_800) * 1_000;
+    let at = (deadline - 86_400) * 1_000;
     let apply = |state: &mut EntityStateSlice, views| {
         apply_cross_jurisdiction_entity_txs(
             state,

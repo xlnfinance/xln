@@ -107,12 +107,7 @@ export function accountRoleEvidence(input: {
 	};
 }
 
-/**
- * The bilateral response window an `openAccount` must carry. A hub answers in
- * an hour and a user in a day, so the pair is asymmetric whenever the roles
- * are: applying the user default to both sides hands a hub 24× the window the
- * protocol grants it.
- */
+/** The bilateral response window an `openAccount` must carry. */
 export function accountDisputeConfig(input: {
 	entityId: string;
 	counterpartyId: string;

@@ -4,8 +4,11 @@ import { parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/ju
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import type { EntityReplica } from '../../../entity/types';
 
-/** An order has no owner who could renew or withdraw it, so a tower keeps none for longer. */
-export const MAX_REVEAL_PORT_SECONDS = 31 * 86_400;
+/**
+ * An order has no owner who could renew or withdraw it, so a tower keeps none for longer: the longest order, its two
+ * days on Source, and a day for the difference of two clocks.
+ */
+export const MAX_REVEAL_PORT_SECONDS = 33 * 86_400;
 
 export const bytes32 = (value: unknown, code: string): string => {
   if (typeof value !== 'string' || !ethers.isHexString(value, 32)) throw new Error(code);

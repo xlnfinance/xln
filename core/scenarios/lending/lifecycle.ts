@@ -1,6 +1,6 @@
 /** Signed bank IOUs: funding, facility, fractional repay, exact default and savings exit. */
 import assert from 'node:assert/strict';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { deriveAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
 import { processRuntime } from '../../runtime';
 import { createDueScheduledWakeInputs } from '../../runtime/mempool/scheduled-wake';
@@ -82,7 +82,7 @@ export async function lendingLifecycle(
                 tokenId: 1,
                 creditAmount: 100_000n,
                 watchSeed,
-                disputeConfig: defaultAccountDisputeConfigForParties(party.id, false, peer.id, false),
+                disputeConfig: defaultAccountDisputeConfig(),
               },
             },
           ],

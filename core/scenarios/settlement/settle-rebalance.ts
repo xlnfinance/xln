@@ -19,7 +19,7 @@ import { asTokenId } from '../../protocol/units';
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { SettlementDiff, SettlementOp } from '../../types/account';
 import {
   getProcess, advanceScenarioTime, enableStrictScenario, converge, syncChain,
@@ -148,7 +148,7 @@ export async function runSettleRebalance(runtimeReplica: RuntimeReplica): Promis
       entityId: user.id, signerId: user.signer,
       entityTxs: [{ type: 'openAccount', data: {
         targetEntityId: hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
         tokenId: USDC,
         creditAmount: 0n,
       } }]

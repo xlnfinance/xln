@@ -15,16 +15,18 @@ use sha3::{Digest as _, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS, trim_ecmascript};
 
-// TS cross-j/deadlines.ts: 1 hour (3600s) protocol safety margin covering
-// L1 congestion, finality, observation, inclusion, clock skew, and offline signing.
-pub const CROSS_J_LEG_MARGIN: u64 = 3600;
+/// The worst case for putting evidence on a chain. Every window in which somebody has to do it is
+/// this long. TS `RESPONSE_SECONDS`.
+pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;
+/// TS `CROSS_J_LEG_MARGIN`.
+pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;
 
-/// TS `crossJSourceClaimAt`. Reserve half the source window for an on-chain claim.
+/// TS `crossJSourceClaimAt`. The last day of the source window is for the on-chain claim.
 /// Keep the threshold beyond the last legal Runtime tick if necessary. Clamping
 /// it to the largest safe timestamp would make that final tick fire too early.
 pub const fn source_claim_at_ms(source_deadline: u64) -> u64 {
     source_deadline
-        .saturating_sub(CROSS_J_LEG_MARGIN / 2)
+        .saturating_sub(CROSS_J_LEG_MARGIN)
         .saturating_mul(1_000)
 }
 
@@ -32,12 +34,12 @@ pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), Stri
     let expiry = unsigned(route, "expiresAt")
         .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
         .ok_or_else(|| "CROSS_J_DEADLINE_MISSING".to_string())?;
-    // Leave a full source reveal window after trading closes, then a
-    // separate window to relay the confirmed reveal to the target.
+    // After trading closes: a day for the paired close, a day to reveal on the source, a day to
+    // carry the reveal to the target.
     let source = UnixMs::new(expiry)
         .map_err(|_| "CROSS_J_DEADLINE_MISSING")?
         .floor_seconds()
-        .checked_add_seconds(CROSS_J_LEG_MARGIN)
+        .checked_add_seconds(2 * CROSS_J_LEG_MARGIN)
         .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
     let target = source
         .checked_add_seconds(CROSS_J_LEG_MARGIN)
@@ -627,22 +629,22 @@ mod deadline_tests {
     fn source_claim_threshold_preserves_the_full_runtime_range() {
         use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
 
-        assert_eq!(source_claim_at_ms(3_601), 1_801_000);
+        assert_eq!(source_claim_at_ms(86_401), 1_000);
         assert_eq!(source_claim_at_ms(0), 0);
         let expiry = CanonicalNumber::try_from_u64(JS_MAX_SAFE_INTEGER).unwrap();
         let route =
             CanonicalValue::Object(vec![("expiresAt".into(), CanonicalValue::Number(expiry))]);
         let (source, _) = absolute_deadlines(&route).unwrap();
-        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_256_540_000);
+        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_341_140_000);
         assert_eq!(source_claim_at_ms(u64::MAX), u64::MAX);
     }
 
     #[test]
     fn deadlines_floor_once_then_allow_one_margin_per_leg() {
         for (ms, source, target) in [
-            (1_000, 3_601, 7_201),
-            (1_999, 3_601, 7_201),
-            (2_000, 3_602, 7_202),
+            (1_000, 172_801, 259_201),
+            (1_999, 172_801, 259_201),
+            (2_000, 172_802, 259_202),
         ] {
             let expiry = CanonicalValue::Number(CanonicalNumber::try_from_u64(ms).unwrap());
             let route = CanonicalValue::Object(vec![("expiresAt".into(), expiry)]);

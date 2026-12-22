@@ -6,7 +6,7 @@
  */
 
 import { ethers } from 'ethers';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 
 import type { AccountFrame, AccountInput, AccountReplica } from '../../types/account';
 import type { EntityTx } from '../../types/entity-tx';
@@ -318,7 +318,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
         signerId: alice.signer,
         entityTxs: [{ type: 'openAccount', data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         } }],
       },
       {
@@ -326,7 +326,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
         signerId: bob.signer,
         entityTxs: [{ type: 'openAccount', data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(bob.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         } }],
       },
       {
@@ -334,7 +334,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
         signerId: carol.signer,
         entityTxs: [{ type: 'openAccount', data: {
           targetEntityId: alice.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(carol.id, false, alice.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         } }],
       },
     ]);

@@ -2,31 +2,31 @@ import { el, fmtUsd, makeRangeControl, setStat, svgEl } from './dom.ts';
 
 export function buildHashLadderSimulator(): HTMLElement {
   const dSource = 1000;
-  const legMargin = 3600;
+  const legMargin = 86_400;
   const dTarget = dSource + legMargin;
   const targetNotional = 2000;
   let rho = 39321; // ~60% (0x9999)
-  let targetPortSec = 2150;
+  let targetPortSec = 28_600;
 
   const root = el('figure', 'xln-sim-widget');
   root.setAttribute('data-sim-kind', 'hashladder-crossj');
 
   const head = el('div', 'xln-sim-head');
   head.append(
-    el('span', 'xln-sim-kicker', 'HASHLADDER.SOL & DEADLINES.TS · 4-NIBBLE WITNESS & 3,600S CROSS-J MARGIN'),
-    el('span', 'xln-sim-formula', 'D_target = D_source + 3,600 s · reveal_i = H^(15 − d_i)(base_i)'),
+    el('span', 'xln-sim-kicker', 'HASHLADDER.SOL & DEADLINES.TS · 4-NIBBLE WITNESS & 86,400S CROSS-J MARGIN'),
+    el('span', 'xln-sim-formula', 'D_target = D_source + 86,400 s · reveal_i = H^(15 − d_i)(base_i)'),
   );
 
   const presetBar = el('div', 'xln-sim-presets');
   const presets = [
-    { label: 'ρ = 0x9999 (60% · Port @ 2,150s)', r: 0x9999, t: 2150 },
-    { label: 'ρ = 0xffff (100% Fast-Path · 1 Hash)', r: 0xffff, t: 1920 },
-    { label: 'Exact Boundary t = D_target (4,600s · Valid)', r: 0x8000, t: 4600 },
-    { label: 'Late Target Port t = D_target + 1 (4,601s → 0)', r: 0x8000, t: 4601 },
+    { label: 'ρ = 0x9999 (60% · Port @ 28,600s)', r: 0x9999, t: 28_600 },
+    { label: 'ρ = 0xffff (100% Fast-Path · 1 Hash)', r: 0xffff, t: 23_080 },
+    { label: 'Exact Boundary t = D_target (87,400s · Valid)', r: 0x8000, t: 87_400 },
+    { label: 'Late Target Port t = D_target + 1 (87,401s → 0)', r: 0x8000, t: 87_401 },
   ];
 
   const svgWrap = el('div', 'xln-sim-svg-wrap');
-  const svg = svgEl('svg', { viewBox: '0 0 680 166', class: 'xln-sim-svg', role: 'img', 'aria-label': 'HashLadder 4-nibble commitment and 3600s cross-J timeline' });
+  const svg = svgEl('svg', { viewBox: '0 0 680 166', class: 'xln-sim-svg', role: 'img', 'aria-label': 'HashLadder 4-nibble commitment and 86400s cross-J timeline' });
 
   const nibCells: { rect: SVGRectElement; fill: SVGRectElement; txt: SVGTextElement }[] = [];
   for (let i = 0; i < 4; i++) {
@@ -45,7 +45,7 @@ export function buildHashLadderSimulator(): HTMLElement {
   const dTgtLine = svgEl('line', { x1: '540', y1: '82', x2: '540', y2: '126', stroke: '#fafafa', 'stroke-width': '1.5' });
   const portMarker = svgEl('line', { x1: '213', y1: '78', x2: '213', y2: '130', stroke: '#ffffff', 'stroke-width': '2.5' });
   const lSrc = svgEl('text', { x: '60', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'D_src=1000s');
-  const lTgt = svgEl('text', { x: '540', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'D_tgt=4600s (+3600s)');
+  const lTgt = svgEl('text', { x: '540', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'D_tgt=87400s (+86400s)');
   const lCaption = svgEl('text', { x: '340', y: '150', fill: '#e4e4e7', 'font-size': '11', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' });
 
   svg.append(timelineTrack, marginBand, finalityBand, dSrcLine, dTgtLine, portMarker, lSrc, lTgt, lCaption);
@@ -53,7 +53,7 @@ export function buildHashLadderSimulator(): HTMLElement {
 
   const controls = el('div', 'xln-sim-controls is-two');
   const cRho = makeRangeControl('Revealed Ratio ρ (uint16)', 1, 65535, 1, rho, (v) => `0x${v.toString(16).padStart(4, '0')} (${v})`, (v) => { rho = v; render(); });
-  const cTime = makeRangeControl('Target Inclusion Timestamp t', 1000, 4900, 1, targetPortSec, (v) => `${v} s`, (v) => { targetPortSec = v; render(); });
+  const cTime = makeRangeControl('Target Inclusion Timestamp t', 1000, 94_600, 1, targetPortSec, (v) => `${v} s`, (v) => { targetPortSec = v; render(); });
   controls.append(cRho.wrap, cTime.wrap);
 
   const readouts = el('div', 'xln-sim-readouts');
@@ -81,7 +81,7 @@ export function buildHashLadderSimulator(): HTMLElement {
       }
     }
 
-    const px = Math.min(644, Math.max(28, 60 + ((targetPortSec - 1000) / 3600) * 480));
+    const px = Math.min(644, Math.max(28, 60 + ((targetPortSec - dSource) / legMargin) * 480));
     portMarker.setAttribute('x1', px.toFixed(1));
     portMarker.setAttribute('x2', px.toFixed(1));
     const timely = targetPortSec <= dTarget;
@@ -90,8 +90,8 @@ export function buildHashLadderSimulator(): HTMLElement {
     const srcFill = Math.floor((1000 * rho) / 65535);
     const tgtFill = timely ? Math.floor((targetNotional * rho) / 65535) : 0;
     lCaption.textContent = timely
-      ? `Target port at t = ${targetPortSec}s ≤ D_target (4,600s): ADMISSIBLE (${dTarget - targetPortSec}s margin left) ⇒ +${tgtFill} Target units`
-      : `Target port at t = ${targetPortSec}s > D_target (4,600s): LATE BY ${targetPortSec - dTarget}s ⇒ Target applyPull = 0`;
+      ? `Target port at t = ${targetPortSec}s ≤ D_target (87,400s): ADMISSIBLE (${dTarget - targetPortSec}s margin left) ⇒ +${tgtFill} Target units`
+      : `Target port at t = ${targetPortSec}s > D_target (87,400s): LATE BY ${targetPortSec - dTarget}s ⇒ Target applyPull = 0`;
 
     setStat(sHex, 'Big-Endian Nibbles', `0x${digits.map((d) => d.toString(16)).join(' · 0x')}`);
     setStat(sHashes, 'Verifier Keccak Steps', isFull ? '1 (fullHash fast-path)' : `${verifyHashes} + 1 root`);

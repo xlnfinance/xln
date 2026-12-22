@@ -11,7 +11,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Wallet } from 'ethers';
-import { defaultAccountDisputeConfigForParties } from '../../core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../core/account/config/dispute-config';
 import { deriveSignerAddressSync } from '../../core/account/crypto';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../core/books/swap/types';
 import { createJAdapter } from '../../core/jurisdiction/adapter';
@@ -149,7 +149,7 @@ type Status = {
 type Account = {
   currentHeight: number; mempoolCount: number; pendingFrame?: unknown;
   currentFrame: { height: number; stateHash: string; accountStateRoot: string };
-  state: { leftEntity: string; rightEntity: string; disputeConfig: ReturnType<typeof defaultAccountDisputeConfigForParties> };
+  state: { leftEntity: string; rightEntity: string; disputeConfig: ReturnType<typeof defaultAccountDisputeConfig> };
 };
 type Frame = { height: number; postStateHash: string };
 
@@ -230,7 +230,7 @@ function node(root: string, binary: string, registry: Awaited<ReturnType<typeof 
 async function exercise(user: ReturnType<typeof node>, hub: ReturnType<typeof node>) {
   assert.notEqual(user.runtimeId, hub.runtimeId);
   assert.notEqual(user.entityId, hub.entityId);
-  const disputeConfig = defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, true);
+  const disputeConfig = defaultAccountDisputeConfig();
   const [leftEntity, rightEntity] = [user.entityId, hub.entityId].sort();
   const owners = [user, hub] as const;
   const running: ReturnType<typeof spawn>[] = [];

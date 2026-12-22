@@ -262,7 +262,7 @@ fn ladder_route(
         ("source".into(), leg(SOURCE_CHAIN, source)),
         ("target".into(), leg(TARGET_CHAIN, target)),
         ("sourcePull".into(), pull(source_deadline)),
-        ("targetPull".into(), pull(source_deadline + 3_600)),
+        ("targetPull".into(), pull(source_deadline + 86_400)),
     ])
 }
 
@@ -320,7 +320,7 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
     let (user, hub) = (entity(0x11), entity(0x22));
     let elsewhere = [&entity(0x33), &entity(0x44)];
     for (required, results) in [
-        ("route-1:3700", [Some("4096"), Some("4096"), Some("65535")]),
+        ("route-1:86500", [Some("4096"), Some("4096"), Some("65535")]),
         ("another-pull", [None; 3]),
     ] {
         let mut range = Range::new(1_000);
@@ -343,7 +343,7 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
             .into_iter()
             .zip(results)
         {
-            observe_reveal(&mut range, TARGET_CHAIN, 3_700, fill_ratio);
+            observe_reveal(&mut range, TARGET_CHAIN, 86_500, fill_ratio);
             let changed = usize::from(raised && result.is_some());
             assert_eq!(range.mutations.len(), changed);
             assert!(range.outputs.is_empty() && range.events.is_empty());
@@ -352,7 +352,7 @@ fn a_dispute_that_waits_for_a_target_reveal_keeps_the_highest_ratio() {
                 .as_ref()
                 .and_then(|active| active.field("crossJurisdictionRecovery"))
                 .and_then(|recovery| recovery.field("resultsByPullId"))
-                .and_then(|results| results.text_field("route-1:3700"));
+                .and_then(|results| results.text_field("route-1:86500"));
             assert_eq!(recorded, result);
         }
         let ratio = stored_route(&range, "route-1").u64_field("targetRegistryFillRatio");
@@ -381,7 +381,7 @@ fn finality_retires_only_the_source_reveals_of_that_account() {
         .expect("started");
     // This Account's reveal, the same ladder for another deadline, another user's, and one no route
     // here knows.
-    let registrations = [100, 3_700, 200, 300].map(|deadline| HashLadderRegistration {
+    let registrations = [100, 86_500, 200, 300].map(|deadline| HashLadderRegistration {
         full_hash: Keccak256::digest(LADDER_SECRET).into(),
         partial_root: LADDER_ROOT,
         deadline,
@@ -415,7 +415,7 @@ fn finality_retires_only_the_source_reveals_of_that_account() {
     let kept = batch.hash_ladder_registrations.iter();
     assert_eq!(
         kept.map(|item| item.deadline).collect::<Vec<_>>(),
-        [3_700, 200, 300]
+        [86_500, 200, 300]
     );
     // The final body has no clause at all: a valid proof older than the route pays it nothing.
     let status = |order_id| stored_route(&range, order_id).text_field("status");

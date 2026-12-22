@@ -18,7 +18,7 @@ import { computeCodeFingerprint } from '../../../core/scripts/e2e/harness/e2e-is
 import { readNativeCrossState } from '../../../core/scripts/operations/hlt/cross/cross-hub';
 import { buildCrossJurisdictionSwapSubmission } from '../../../core/runtime/j-submit/api';
 import { createHubDirectRuntimeRoute } from '../../../core/node/orchestrator/hub/hub-runtime-transport';
-import { defaultAccountDisputeConfigForParties } from '../../../core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../core/account/config/dispute-config';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../core/books/swap/types';
 import { CROSS_J_MAX_FILL_RATIO } from '../../../core/extensions/cross-j';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -125,7 +125,7 @@ try {
     const hub = hubFor(user.network);
     await wallet.send({ runtimeTxs: [], entityInputs: [{ entityId: user.entityId, signerId: user.signerId, entityTxs: [
       { type: 'openAccount', data: { targetEntityId: hub.entityId, tokenId: 1, creditAmount: credit,
-        disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, true) } },
+        disputeConfig: defaultAccountDisputeConfig() } },
     ] }] });
     await wait(`account-${user.name}`, async () => Boolean(account(env, user, hub)?.currentHeight) && (await status(hub, user)).ready);
     await send(`credit-${user.entityId}`, [{ entityId: hub.entityId, signerId: hub.signerId,

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { deriveDelta, getTokenInfo, isLeftEntity } from '../../../account/utils';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import type { EntityInput } from '../../../entity/types';
@@ -163,7 +163,7 @@ export async function openCreditAccount(
           tokenId: first.tokenId,
           creditAmount: first.leftToRight,
           watchSeed,
-          disputeConfig: defaultAccountDisputeConfigForParties(leftParty.id, false, rightParty.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         },
       }],
     },
@@ -177,7 +177,7 @@ export async function openCreditAccount(
           tokenId: first.tokenId,
           creditAmount: first.rightToLeft,
           watchSeed,
-          disputeConfig: defaultAccountDisputeConfigForParties(rightParty.id, false, leftParty.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         },
       }],
     },

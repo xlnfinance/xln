@@ -147,7 +147,7 @@ test('hub open-account command builds an explicit RuntimeInput batch', () => {
       type: 'openAccount',
       data: {
         targetEntityId: HUB.toLowerCase(),
-        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
+        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
         creditAmount: 10_000n,
         tokenId: 7,
         rebalancePolicy: REBALANCE_POLICY,
@@ -274,7 +274,7 @@ test('hub open-account command signs one-hour defaults for a Hub source too', ()
     type: 'openAccount',
     data: {
       targetEntityId: HUB,
-      disputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 3_600 },
+      disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
       creditAmount: 1n,
       tokenId: 1,
     },
@@ -301,7 +301,7 @@ test('direct open-account command builds an explicit RuntimeInput batch', () => 
       type: 'openAccount',
       data: {
         targetEntityId: HUB.toLowerCase(),
-        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
+        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
         rebalancePolicy: REBALANCE_POLICY,
       },
     },

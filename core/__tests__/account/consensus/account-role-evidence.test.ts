@@ -20,7 +20,7 @@ test('account clocks bind one explicit role authority per party', () => {
     { entityId: USER, isHub: false, source: 'committed-profile' },
     { entityId: HUB, isHub: true, source: 'verified-gossip-profile' },
     new Map([[USER, false]]),
-  )).toEqual({ leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 });
+  )).toEqual({ leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 });
 });
 
 test('available committed role vetoes conflicting gossip authority', () => {

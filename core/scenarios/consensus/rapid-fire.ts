@@ -19,7 +19,7 @@ import { asTokenId } from '../../protocol/units';
 
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { EntityInput } from '../../entity/types';
 import { getPerfMs } from '../../support/time';
 import {
@@ -110,11 +110,11 @@ export async function rapidFire(env: RuntimeReplica): Promise<void> {
   await process(env, [
     { entityId: alice.id, signerId: alice.signer, entityTxs: [{ type: 'openAccount', data: {
       targetEntityId: hub.id,
-      disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+      disputeConfig: defaultAccountDisputeConfig(),
     } }] },
     { entityId: bob.id, signerId: bob.signer, entityTxs: [{ type: 'openAccount', data: {
       targetEntityId: hub.id,
-      disputeConfig: defaultAccountDisputeConfigForParties(bob.id, false, hub.id, true),
+      disputeConfig: defaultAccountDisputeConfig(),
     } }] },
   ]);
 

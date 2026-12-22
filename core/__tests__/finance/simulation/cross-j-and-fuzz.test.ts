@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { getDefaultRebalancePolicyForToken } from '../../../account/config/defaults';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { DEFAULT_SPREAD_DISTRIBUTION, getBookOrders, getStaticSwapTokenDimensions } from '../../../books/swap';
@@ -84,7 +84,7 @@ async function openBridgedAccount(
         tokenId: first.tokenId,
         creditAmount: first.userToHub,
         watchSeed,
-        disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, hub.id, false),
+        disputeConfig: defaultAccountDisputeConfig(),
       },
     }],
   }]);
@@ -98,7 +98,7 @@ async function openBridgedAccount(
         tokenId: first.tokenId,
         creditAmount: first.hubToUser,
         watchSeed,
-        disputeConfig: defaultAccountDisputeConfigForParties(hub.id, false, user.id, false),
+        disputeConfig: defaultAccountDisputeConfig(),
       },
     }],
   }]);

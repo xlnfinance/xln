@@ -2126,7 +2126,7 @@ mod rc10_credit_tests {
     fn unsolicited_cross_j_credit_tx_above_cap_is_rejected_without_refusal_proof() {
         let mut pair = make_pair(0, 0, Vec::new());
         let expiry_ms = 120_000_u64;
-        let source_deadline = expiry_ms / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let source_deadline = expiry_ms / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
@@ -2394,7 +2394,7 @@ mod rc10_credit_tests {
 
     fn make_cross_j_lock(left: &EntityId, right: &EntityId) -> AccountTx {
         let expiry_ms = 120_000_u64;
-        let source_deadline = expiry_ms / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+        let source_deadline = expiry_ms / 1_000 + 2 * crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let target_deadline = source_deadline + crate::cross_j_route::CROSS_J_LEG_MARGIN;
         let full_hash = format!("0x{}", hex::encode(Keccak256::digest([0xbb; 32])));
         let partial_root = format!("0x{}", "cc".repeat(32));
