@@ -205,12 +205,36 @@ const readText = (buffer: Buffer, offset: number): { value: string; nextOffset: 
   }
 };
 
-export const keyFrame = (height: number): Buffer => Buffer.concat([Buffer.from([KEY_FRAME]), encodeHeight(height)]);
+const rowKey = (tag: number, ...parts: readonly Uint8Array[]): Buffer => Buffer.concat([Buffer.from([tag]), ...parts]);
 
-export const keySnapshotManifest = (height: number): Buffer => Buffer.concat([Buffer.from([KEY_SNAPSHOT_MANIFEST]), encodeHeight(height)]);
+/** All rows of a tag, or only those of one Entity. */
+const livePrefix = (tag: number, entityId?: string): Buffer => rowKey(tag, ...(entityId ? [hexBytes(entityId)] : []));
 
-export const keyRuntimeOutputIndex = (height: number): Buffer =>
-  Buffer.concat([Buffer.from([KEY_RUNTIME_OUTPUT_INDEX]), encodeHeight(height)]);
+const snapshotPrefix = (tag: number, height: number, entityId?: string): Buffer =>
+  rowKey(tag, encodeHeight(height), ...(entityId ? [hexBytes(entityId)] : []));
+
+const u32Bytes = (value: number, code: string): Buffer => {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) throw new Error(`${code}:${String(value)}`);
+  const bytes = Buffer.allocUnsafe(4);
+  bytes.writeUInt32BE(value);
+  return bytes;
+};
+
+const tagByte = (value: number, code: string): Buffer => {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 0xff) throw new Error(`${code}:${String(value)}`);
+  return Buffer.from([value]);
+};
+
+const branchPath = (path: readonly number[]): Uint8Array => packRadixMerklePath(16, [...path]);
+
+const withBranchPath = <T extends Readonly<{ payload: Buffer }>>(parsed: T) =>
+  ({ ...parsed, path: unpackRadixMerklePath(16, parsed.payload) });
+
+export const keyFrame = (height: number): Buffer => rowKey(KEY_FRAME, encodeHeight(height));
+
+export const keySnapshotManifest = (height: number): Buffer => rowKey(KEY_SNAPSHOT_MANIFEST, encodeHeight(height));
+
+export const keyRuntimeOutputIndex = (height: number): Buffer => rowKey(KEY_RUNTIME_OUTPUT_INDEX, encodeHeight(height));
 
 /** A body lives at the height that first stored it and its position in that frame's outbox. */
 export const keyRuntimeOutputBody = (storedHeight: number, position: number): Buffer => {
@@ -266,79 +290,42 @@ export const keyEntityContextPayload = (
   if (!Number.isSafeInteger(runtimeHeight) || runtimeHeight < 1) {
     throw new Error(`STORAGE_ENTITY_CONTEXT_HEIGHT_INVALID:${String(runtimeHeight)}`);
   }
-  if (!Number.isSafeInteger(index) || index < 0 || index > 0xffff_ffff) {
-    throw new Error(`STORAGE_ENTITY_CONTEXT_INDEX_INVALID:${String(index)}`);
-  }
-  const indexBytes = Buffer.allocUnsafe(4);
-  indexBytes.writeUInt32BE(index);
-  return Buffer.concat([
-    Buffer.from([KEY_ENTITY_CONTEXT_PAYLOAD]),
+  const indexBytes = u32Bytes(index, 'STORAGE_ENTITY_CONTEXT_INDEX_INVALID');
+  return rowKey(
+    KEY_ENTITY_CONTEXT_PAYLOAD,
     encodeHeight(runtimeHeight),
     normalizedReplicaIdBytes(replicaId),
     Buffer.from([ENTITY_CONTEXT_PAYLOAD_PATH_TAG[kind]]),
     indexBytes,
-  ]);
+  );
 };
 
-const runtimeMachineTreeNamespace = (
-  tag: typeof KEY_RUNTIME_MACHINE_BRANCH | typeof KEY_RUNTIME_MACHINE_LEAF,
-): Buffer => Buffer.from([tag]);
+export const keyRuntimeMachineBranch = (path: readonly number[]): Buffer =>
+  rowKey(KEY_RUNTIME_MACHINE_BRANCH, branchPath(path));
 
-export const keyRuntimeMachineBranch = (
-  path: readonly number[],
-): Buffer => Buffer.concat([
-  runtimeMachineTreeNamespace(KEY_RUNTIME_MACHINE_BRANCH),
-  Buffer.from(packRadixMerklePath(16, [...path])),
-]);
-
-export const keyRuntimeMachineLeaf = (
-  keyBytes: Uint8Array,
-): Buffer => Buffer.concat([
-  runtimeMachineTreeNamespace(KEY_RUNTIME_MACHINE_LEAF),
-  Buffer.from(keyBytes),
-]);
+export const keyRuntimeMachineLeaf = (keyBytes: Uint8Array): Buffer => rowKey(KEY_RUNTIME_MACHINE_LEAF, keyBytes);
 
 export const keyRuntimeMachineTreePrefix = (
   tag: typeof KEY_RUNTIME_MACHINE_BRANCH | typeof KEY_RUNTIME_MACHINE_LEAF,
-): Buffer => runtimeMachineTreeNamespace(tag);
+): Buffer => rowKey(tag);
 
-const parseRuntimeMachineTreeKey = (
-  key: Buffer,
-  tag: number,
-  code: string,
-): Readonly<{ payload: Buffer }> => {
+const parseRuntimeMachineTreeKey = (key: Buffer, tag: number, code: string): Readonly<{ payload: Buffer }> => {
   if (key.byteLength <= 1 || key[0] !== tag) throw new Error(`${code}_KEY_INVALID`);
   return { payload: key.subarray(1) };
 };
 
-export const parseRuntimeMachineBranchKey = (key: Buffer) => {
-  const parsed = parseRuntimeMachineTreeKey(
-    key,
-    KEY_RUNTIME_MACHINE_BRANCH,
-    'STORAGE_RUNTIME_MACHINE_BRANCH',
-  );
-  return { ...parsed, path: unpackRadixMerklePath(16, parsed.payload) };
-};
+export const parseRuntimeMachineBranchKey = (key: Buffer) =>
+  withBranchPath(parseRuntimeMachineTreeKey(key, KEY_RUNTIME_MACHINE_BRANCH, 'STORAGE_RUNTIME_MACHINE_BRANCH'));
 
 export const parseRuntimeMachineLeafKey = (key: Buffer) =>
-  parseRuntimeMachineTreeKey(
-    key,
-    KEY_RUNTIME_MACHINE_LEAF,
-    'STORAGE_RUNTIME_MACHINE_LEAF',
-  );
+  parseRuntimeMachineTreeKey(key, KEY_RUNTIME_MACHINE_LEAF, 'STORAGE_RUNTIME_MACHINE_LEAF');
 
-export const keyRscoreCheckpoint = (ownerEntityId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_RSCORE_CHECKPOINT]), hexBytes(ownerEntityId)]);
+export const keyRscoreCheckpoint = (ownerEntityId: string): Buffer => rowKey(KEY_RSCORE_CHECKPOINT, hexBytes(ownerEntityId));
 
 export const keyRscoreAccount = (ownerEntityId: string, accountId: string): Buffer =>
-  Buffer.concat([
-    Buffer.from([KEY_RSCORE_ACCOUNT]),
-    hexBytes(ownerEntityId),
-    hexBytes(accountId),
-  ]);
+  rowKey(KEY_RSCORE_ACCOUNT, hexBytes(ownerEntityId), hexBytes(accountId));
 
-export const keyRscoreAccountPrefix = (ownerEntityId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_RSCORE_ACCOUNT]), hexBytes(ownerEntityId)]);
+export const keyRscoreAccountPrefix = (ownerEntityId: string): Buffer => rowKey(KEY_RSCORE_ACCOUNT, hexBytes(ownerEntityId));
 
 const keyRscoreAccountNode = (
   ownerEntityId: string,
@@ -350,13 +337,9 @@ const keyRscoreAccountNode = (
   if (!Number.isSafeInteger(namespaceTag) || namespaceTag < 1 || namespaceTag > 10) {
     throw new Error(`STORAGE_RSCORE_NAMESPACE_INVALID:${String(namespaceTag)}`);
   }
-  return Buffer.concat([
-    Buffer.from([KEY_RSCORE_ACCOUNT_NODE]),
-    hexBytes(ownerEntityId),
-    hexBytes(accountId),
-    Buffer.from([namespaceTag, kind]),
-    Buffer.from(payload),
-  ]);
+  return rowKey(
+    KEY_RSCORE_ACCOUNT_NODE, hexBytes(ownerEntityId), hexBytes(accountId), Buffer.from([namespaceTag, kind]), payload,
+  );
 };
 
 /** Canonical radix-16 branch key: nibble length plus two nibbles per byte. */
@@ -365,13 +348,7 @@ export const keyRscoreAccountRadixBranchNode = (
   accountId: string,
   namespaceTag: number,
   path: readonly number[],
-): Buffer => keyRscoreAccountNode(
-  ownerEntityId,
-  accountId,
-  namespaceTag,
-  0,
-  Buffer.from(packRadixMerklePath(16, [...path])),
-);
+): Buffer => keyRscoreAccountNode(ownerEntityId, accountId, namespaceTag, 0, branchPath(path));
 
 /** Canonical radix-16 leaf key: the full namespace protocol key. */
 export const keyRscoreAccountRadixLeafNode = (
@@ -379,13 +356,7 @@ export const keyRscoreAccountRadixLeafNode = (
   accountId: string,
   namespaceTag: number,
   protocolKey: Uint8Array,
-): Buffer => keyRscoreAccountNode(
-  ownerEntityId,
-  accountId,
-  namespaceTag,
-  1,
-  protocolKey,
-);
+): Buffer => keyRscoreAccountNode(ownerEntityId, accountId, namespaceTag, 1, protocolKey);
 
 export const keyRscoreAccountNodePrefix = (
   ownerEntityId: string,
@@ -396,13 +367,13 @@ export const keyRscoreAccountNodePrefix = (
   if (kind !== undefined && namespaceTag === undefined) {
     throw new Error('STORAGE_RSCORE_NODE_KIND_WITHOUT_NAMESPACE');
   }
-  return Buffer.concat([
-    Buffer.from([KEY_RSCORE_ACCOUNT_NODE]),
+  return rowKey(
+    KEY_RSCORE_ACCOUNT_NODE,
     hexBytes(ownerEntityId),
     hexBytes(accountId),
     ...(namespaceTag === undefined ? [] : [Buffer.from([namespaceTag])]),
     ...(kind === undefined ? [] : [Buffer.from([kind])]),
-  ]);
+  );
 };
 
 /**
@@ -429,7 +400,7 @@ export const keyRscoreAccountJClaimPathNode = (
 };
 
 export const keySnapshotGraph = (height: number, liveKey: Buffer): Buffer =>
-  Buffer.concat([Buffer.from([KEY_SNAPSHOT_GRAPH]), encodeHeight(height), liveKey]);
+  rowKey(KEY_SNAPSHOT_GRAPH, encodeHeight(height), liveKey);
 
 /** Live rows a snapshot keeps under their unchanged key inside its graph namespace. */
 const SNAPSHOT_GRAPH_LIVE_TAG_SET: ReadonlySet<number | undefined> = new Set([...LIVE_GRAPH_TAGS, ...AUXILIARY_NODE_TAGS]);
@@ -450,15 +421,11 @@ export const snapshotKeyForLiveKey = (height: number, liveKey: Buffer): Buffer =
   if (SNAPSHOT_GRAPH_LIVE_TAG_SET.has(liveKey[0])) return keySnapshotGraph(height, liveKey);
   const tag = snapshotTagForLiveKey(liveKey);
   if (tag === null) throw new Error(`STORAGE_SNAPSHOT_LIVE_KEY_INVALID:${liveKey.toString('hex')}`);
-  return Buffer.concat([Buffer.from([tag]), encodeHeight(height), liveKey.subarray(1)]);
+  return rowKey(tag, encodeHeight(height), liveKey.subarray(1));
 };
 
 export const keySnapshotGraphPrefix = (height: number, livePrefix?: Buffer): Buffer =>
-  Buffer.concat([
-    Buffer.from([KEY_SNAPSHOT_GRAPH]),
-    encodeHeight(height),
-    ...(livePrefix ? [livePrefix] : []),
-  ]);
+  rowKey(KEY_SNAPSHOT_GRAPH, encodeHeight(height), ...(livePrefix ? [livePrefix] : []));
 
 export const parseSnapshotGraphKey = (key: Buffer): Readonly<{ height: RuntimeHeight; liveKey: Buffer }> => {
   if (key.byteLength <= 10 || key[0] !== KEY_SNAPSHOT_GRAPH) {
@@ -467,33 +434,18 @@ export const parseSnapshotGraphKey = (key: Buffer): Readonly<{ height: RuntimeHe
   return { height: toRuntimeHeight(decodeHeight(key)), liveKey: key.subarray(9) };
 };
 
-export const keyLiveEntity = (entityId: string): Buffer => Buffer.concat([Buffer.from([KEY_LIVE_ENTITY]), hexBytes(entityId)]);
+export const keyLiveEntity = (entityId: string): Buffer => rowKey(KEY_LIVE_ENTITY, hexBytes(entityId));
 
-const liveEntityFieldOwnerKey = (entityId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_LIVE_ENTITY_FIELD]), hexBytes(entityId)]);
+export const keyLiveEntityFieldPrefix = (entityId: string): Buffer => rowKey(KEY_LIVE_ENTITY_FIELD, hexBytes(entityId));
 
-export const keyLiveEntityField = (entityId: string, fieldTag: number): Buffer => {
-  if (!Number.isSafeInteger(fieldTag) || fieldTag < 1 || fieldTag > 0xff) {
-    throw new Error(`STORAGE_ENTITY_FIELD_TAG_INVALID:${String(fieldTag)}`);
-  }
-  return Buffer.concat([liveEntityFieldOwnerKey(entityId), Buffer.from([fieldTag])]);
-};
+export const keyLiveEntityField = (entityId: string, fieldTag: number): Buffer =>
+  Buffer.concat([keyLiveEntityFieldPrefix(entityId), tagByte(fieldTag, 'STORAGE_ENTITY_FIELD_TAG_INVALID')]);
 
-export const keyLiveEntityFieldChunk = (
-  entityId: string,
-  fieldTag: number,
-  chunkIndex: number,
-): Buffer => {
-  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 0xffff_ffff) {
-    throw new Error(`STORAGE_ENTITY_FIELD_CHUNK_INDEX_INVALID:${String(chunkIndex)}`);
-  }
-  const index = Buffer.allocUnsafe(4);
-  index.writeUInt32BE(chunkIndex);
-  return Buffer.concat([keyLiveEntityField(entityId, fieldTag), index]);
-};
-
-export const keyLiveEntityFieldPrefix = (entityId: string): Buffer =>
-  liveEntityFieldOwnerKey(entityId);
+export const keyLiveEntityFieldChunk = (entityId: string, fieldTag: number, chunkIndex: number): Buffer =>
+  Buffer.concat([
+    keyLiveEntityField(entityId, fieldTag),
+    u32Bytes(chunkIndex, 'STORAGE_ENTITY_FIELD_CHUNK_INDEX_INVALID'),
+  ]);
 
 export const parseLiveEntityFieldKey = (key: Buffer) => {
   if ((key.byteLength !== 34 && key.byteLength !== 38) || key[0] !== KEY_LIVE_ENTITY_FIELD) {
@@ -508,46 +460,19 @@ export const parseLiveEntityFieldKey = (key: Buffer) => {
   };
 };
 
-const entityTreeOwnerKey = (
-  tag: number,
-  entityId: string,
-  namespaceTag: number,
-): Buffer => {
-  if (!Number.isSafeInteger(namespaceTag) || namespaceTag < 1 || namespaceTag > 0xff) {
-    throw new Error(`STORAGE_ENTITY_TREE_NAMESPACE_INVALID:${String(namespaceTag)}`);
-  }
-  return Buffer.concat([
-    Buffer.from([tag]),
-    hexBytes(entityId),
-    Buffer.from([namespaceTag]),
-  ]);
-};
-
-export const keyLiveEntityBranch = (
-  entityId: string,
-  namespaceTag: number,
-  path: readonly number[],
-): Buffer => Buffer.concat([
-  entityTreeOwnerKey(KEY_LIVE_ENTITY_BRANCH, entityId, namespaceTag),
-  Buffer.from(packRadixMerklePath(16, [...path])),
-]);
-
-export const keyLiveEntityLeaf = (
-  entityId: string,
-  namespaceTag: number,
-  keyBytes: Uint8Array,
-): Buffer => Buffer.concat([
-  entityTreeOwnerKey(KEY_LIVE_ENTITY_LEAF, entityId, namespaceTag),
-  Buffer.from(keyBytes),
-]);
+const entityTreeTag = (namespaceTag: number): Buffer => tagByte(namespaceTag, 'STORAGE_ENTITY_TREE_NAMESPACE_INVALID');
 
 export const keyLiveEntityTreePrefix = (
   tag: typeof KEY_LIVE_ENTITY_BRANCH | typeof KEY_LIVE_ENTITY_LEAF,
   entityId: string,
   namespaceTag?: number,
-): Buffer => namespaceTag === undefined
-  ? Buffer.concat([Buffer.from([tag]), hexBytes(entityId)])
-  : entityTreeOwnerKey(tag, entityId, namespaceTag);
+): Buffer => rowKey(tag, hexBytes(entityId), ...(namespaceTag === undefined ? [] : [entityTreeTag(namespaceTag)]));
+
+export const keyLiveEntityBranch = (entityId: string, namespaceTag: number, path: readonly number[]): Buffer =>
+  rowKey(KEY_LIVE_ENTITY_BRANCH, hexBytes(entityId), entityTreeTag(namespaceTag), branchPath(path));
+
+export const keyLiveEntityLeaf = (entityId: string, namespaceTag: number, keyBytes: Uint8Array): Buffer =>
+  rowKey(KEY_LIVE_ENTITY_LEAF, hexBytes(entityId), entityTreeTag(namespaceTag), keyBytes);
 
 const parseEntityTreeOwner = (key: Buffer, tag: number, code: string) => {
   if (key.byteLength < 36 || key[0] !== tag) throw new Error(`${code}_KEY_INVALID`);
@@ -562,39 +487,24 @@ const parseEntityTreeOwner = (key: Buffer, tag: number, code: string) => {
   };
 };
 
-export const parseLiveEntityBranchKey = (key: Buffer) => {
-  const parsed = parseEntityTreeOwner(key, KEY_LIVE_ENTITY_BRANCH, 'STORAGE_ENTITY_BRANCH');
-  return { ...parsed, path: unpackRadixMerklePath(16, parsed.payload) };
-};
+export const parseLiveEntityBranchKey = (key: Buffer) =>
+  withBranchPath(parseEntityTreeOwner(key, KEY_LIVE_ENTITY_BRANCH, 'STORAGE_ENTITY_BRANCH'));
 
 export const parseLiveEntityLeafKey = (key: Buffer) =>
   parseEntityTreeOwner(key, KEY_LIVE_ENTITY_LEAF, 'STORAGE_ENTITY_LEAF');
 
 export const keyLiveAccount = (entityId: string, counterpartyId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_LIVE_ACCOUNT]), hexBytes(entityId), hexBytes(counterpartyId)]);
-export const keyLiveAccountPrefix = (entityId?: string): Buffer =>
-  entityId ? Buffer.concat([Buffer.from([KEY_LIVE_ACCOUNT]), hexBytes(entityId)]) : Buffer.from([KEY_LIVE_ACCOUNT]);
+  rowKey(KEY_LIVE_ACCOUNT, hexBytes(entityId), hexBytes(counterpartyId));
+export const keyLiveAccountPrefix = (entityId?: string): Buffer => livePrefix(KEY_LIVE_ACCOUNT, entityId);
 
-const liveAccountFieldOwnerKey = (entityId: string, counterpartyId: string): Buffer =>
+export const keyLiveAccountFieldPrefix = (entityId: string, counterpartyId: string): Buffer =>
+  rowKey(KEY_LIVE_ACCOUNT_FIELD, hexBytes(entityId), hexBytes(counterpartyId));
+
+export const keyLiveAccountField = (entityId: string, counterpartyId: string, fieldTag: number): Buffer =>
   Buffer.concat([
-    Buffer.from([KEY_LIVE_ACCOUNT_FIELD]),
-    hexBytes(entityId),
-    hexBytes(counterpartyId),
+    keyLiveAccountFieldPrefix(entityId, counterpartyId),
+    tagByte(fieldTag, 'STORAGE_ACCOUNT_FIELD_TAG_INVALID'),
   ]);
-
-export const keyLiveAccountField = (
-  entityId: string,
-  counterpartyId: string,
-  fieldTag: number,
-): Buffer => {
-  if (!Number.isSafeInteger(fieldTag) || fieldTag < 1 || fieldTag > 0xff) {
-    throw new Error(`STORAGE_ACCOUNT_FIELD_TAG_INVALID:${String(fieldTag)}`);
-  }
-  return Buffer.concat([
-    liveAccountFieldOwnerKey(entityId, counterpartyId),
-    Buffer.from([fieldTag]),
-  ]);
-};
 
 /**
  * Static continuation row for a large Account envelope field.
@@ -607,22 +517,10 @@ export const keyLiveAccountFieldChunk = (
   counterpartyId: string,
   fieldTag: number,
   chunkIndex: number,
-): Buffer => {
-  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 0xffff_ffff) {
-    throw new Error(`STORAGE_ACCOUNT_FIELD_CHUNK_INDEX_INVALID:${String(chunkIndex)}`);
-  }
-  const index = Buffer.allocUnsafe(4);
-  index.writeUInt32BE(chunkIndex);
-  return Buffer.concat([
-    keyLiveAccountField(entityId, counterpartyId, fieldTag),
-    index,
-  ]);
-};
-
-export const keyLiveAccountFieldPrefix = (
-  entityId: string,
-  counterpartyId: string,
-): Buffer => liveAccountFieldOwnerKey(entityId, counterpartyId);
+): Buffer => Buffer.concat([
+  keyLiveAccountField(entityId, counterpartyId, fieldTag),
+  u32Bytes(chunkIndex, 'STORAGE_ACCOUNT_FIELD_CHUNK_INDEX_INVALID'),
+]);
 
 export const parseLiveAccountFieldKey = (key: Buffer) => {
   if ((key.byteLength !== 66 && key.byteLength !== 70) || key[0] !== KEY_LIVE_ACCOUNT_FIELD) {
@@ -638,51 +536,37 @@ export const parseLiveAccountFieldKey = (key: Buffer) => {
   };
 };
 
-const accountTreeOwnerKey = (
-  tag: number,
-  entityId: string,
-  counterpartyId: string,
-  namespaceTag: number,
-): Buffer => {
-  if (!Number.isSafeInteger(namespaceTag) || namespaceTag < 1 || namespaceTag > 0xff) {
-    throw new Error(`STORAGE_ACCOUNT_TREE_NAMESPACE_INVALID:${String(namespaceTag)}`);
-  }
-  return Buffer.concat([
-    Buffer.from([tag]),
-    hexBytes(entityId),
-    hexBytes(counterpartyId),
-    Buffer.from([namespaceTag]),
-  ]);
-};
-
-export const keyLiveAccountBranch = (
-  entityId: string,
-  counterpartyId: string,
-  namespaceTag: number,
-  path: readonly number[],
-): Buffer => Buffer.concat([
-  accountTreeOwnerKey(KEY_LIVE_ACCOUNT_BRANCH, entityId, counterpartyId, namespaceTag),
-  Buffer.from(packRadixMerklePath(16, [...path])),
-]);
-
-export const keyLiveAccountLeaf = (
-  entityId: string,
-  counterpartyId: string,
-  namespaceTag: number,
-  keyBytes: Uint8Array,
-): Buffer => Buffer.concat([
-  accountTreeOwnerKey(KEY_LIVE_ACCOUNT_LEAF, entityId, counterpartyId, namespaceTag),
-  Buffer.from(keyBytes),
-]);
+const accountTreeTag = (namespaceTag: number): Buffer => tagByte(namespaceTag, 'STORAGE_ACCOUNT_TREE_NAMESPACE_INVALID');
 
 export const keyLiveAccountTreePrefix = (
   tag: typeof KEY_LIVE_ACCOUNT_BRANCH | typeof KEY_LIVE_ACCOUNT_LEAF,
   entityId: string,
   counterpartyId: string,
   namespaceTag?: number,
-): Buffer => namespaceTag === undefined
-  ? Buffer.concat([Buffer.from([tag]), hexBytes(entityId), hexBytes(counterpartyId)])
-  : accountTreeOwnerKey(tag, entityId, counterpartyId, namespaceTag);
+): Buffer => rowKey(
+  tag,
+  hexBytes(entityId),
+  hexBytes(counterpartyId),
+  ...(namespaceTag === undefined ? [] : [accountTreeTag(namespaceTag)]),
+);
+
+export const keyLiveAccountBranch = (
+  entityId: string,
+  counterpartyId: string,
+  namespaceTag: number,
+  path: readonly number[],
+): Buffer => rowKey(
+  KEY_LIVE_ACCOUNT_BRANCH, hexBytes(entityId), hexBytes(counterpartyId), accountTreeTag(namespaceTag), branchPath(path),
+);
+
+export const keyLiveAccountLeaf = (
+  entityId: string,
+  counterpartyId: string,
+  namespaceTag: number,
+  keyBytes: Uint8Array,
+): Buffer => rowKey(
+  KEY_LIVE_ACCOUNT_LEAF, hexBytes(entityId), hexBytes(counterpartyId), accountTreeTag(namespaceTag), keyBytes,
+);
 
 const parseAccountTreeOwner = (
   key: Buffer,
@@ -702,59 +586,28 @@ const parseAccountTreeOwner = (
   };
 };
 
-export const parseLiveAccountBranchKey = (key: Buffer) => {
-  const parsed = parseAccountTreeOwner(key, KEY_LIVE_ACCOUNT_BRANCH, 'STORAGE_ACCOUNT_BRANCH');
-  return { ...parsed, path: unpackRadixMerklePath(16, parsed.payload) };
-};
+export const parseLiveAccountBranchKey = (key: Buffer) =>
+  withBranchPath(parseAccountTreeOwner(key, KEY_LIVE_ACCOUNT_BRANCH, 'STORAGE_ACCOUNT_BRANCH'));
 
 export const parseLiveAccountLeafKey = (key: Buffer) =>
   parseAccountTreeOwner(key, KEY_LIVE_ACCOUNT_LEAF, 'STORAGE_ACCOUNT_LEAF');
 
 export const keyLiveBook = (entityId: string, pairId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_LIVE_BOOK]), hexBytes(entityId), textBytes(pairId)]);
-export const keyLiveBookPrefix = (entityId?: string): Buffer =>
-  entityId ? Buffer.concat([Buffer.from([KEY_LIVE_BOOK]), hexBytes(entityId)]) : Buffer.from([KEY_LIVE_BOOK]);
-
-const bookTreeOwnerKey = (
-  tag: number,
-  entityId: string,
-  pairId: string,
-  side: 0 | 1,
-): Buffer => Buffer.concat([
-  Buffer.from([tag]),
-  hexBytes(entityId),
-  textBytes(pairId),
-  Buffer.from([side]),
-]);
-
-export const keyLiveBookBranch = (
-  entityId: string,
-  pairId: string,
-  side: 0 | 1,
-  path: readonly number[],
-): Buffer => Buffer.concat([
-  bookTreeOwnerKey(KEY_LIVE_BOOK_BRANCH, entityId, pairId, side),
-  Buffer.from(packRadixMerklePath(16, [...path])),
-]);
-
-export const keyLiveBookLeaf = (
-  entityId: string,
-  pairId: string,
-  side: 0 | 1,
-  pageKeyBytes: Uint8Array,
-): Buffer => Buffer.concat([
-  bookTreeOwnerKey(KEY_LIVE_BOOK_LEAF, entityId, pairId, side),
-  Buffer.from(pageKeyBytes),
-]);
+  rowKey(KEY_LIVE_BOOK, hexBytes(entityId), textBytes(pairId));
+export const keyLiveBookPrefix = (entityId?: string): Buffer => livePrefix(KEY_LIVE_BOOK, entityId);
 
 export const keyLiveBookTreePrefix = (
   tag: typeof KEY_LIVE_BOOK_BRANCH | typeof KEY_LIVE_BOOK_LEAF,
   entityId: string,
   pairId: string,
   side?: 0 | 1,
-): Buffer => side === undefined
-  ? Buffer.concat([Buffer.from([tag]), hexBytes(entityId), textBytes(pairId)])
-  : bookTreeOwnerKey(tag, entityId, pairId, side);
+): Buffer => rowKey(tag, hexBytes(entityId), textBytes(pairId), ...(side === undefined ? [] : [Buffer.from([side])]));
+
+export const keyLiveBookBranch = (entityId: string, pairId: string, side: 0 | 1, path: readonly number[]): Buffer =>
+  rowKey(KEY_LIVE_BOOK_BRANCH, hexBytes(entityId), textBytes(pairId), Buffer.from([side]), branchPath(path));
+
+export const keyLiveBookLeaf = (entityId: string, pairId: string, side: 0 | 1, pageKeyBytes: Uint8Array): Buffer =>
+  rowKey(KEY_LIVE_BOOK_LEAF, hexBytes(entityId), textBytes(pairId), Buffer.from([side]), pageKeyBytes);
 
 const parseBookTreeOwner = (
   key: Buffer,
@@ -772,18 +625,13 @@ const parseBookTreeOwner = (
   return { entityId, pairId: pair.value, side, payload };
 };
 
-export const parseLiveBookBranchKey = (key: Buffer) => {
-  const parsed = parseBookTreeOwner(key, KEY_LIVE_BOOK_BRANCH, 'STORAGE_BOOK_BRANCH');
-  return { ...parsed, path: unpackRadixMerklePath(16, parsed.payload) };
-};
+export const parseLiveBookBranchKey = (key: Buffer) =>
+  withBranchPath(parseBookTreeOwner(key, KEY_LIVE_BOOK_BRANCH, 'STORAGE_BOOK_BRANCH'));
 
 export const parseLiveBookLeafKey = (key: Buffer) =>
   parseBookTreeOwner(key, KEY_LIVE_BOOK_LEAF, 'STORAGE_BOOK_LEAF');
 
-export const keyLiveReplicaMetaPrefix = (entityId?: string): Buffer =>
-  entityId
-    ? Buffer.concat([Buffer.from([KEY_LIVE_REPLICA_META]), hexBytes(entityId)])
-    : Buffer.from([KEY_LIVE_REPLICA_META]);
+export const keyLiveReplicaMetaPrefix = (entityId?: string): Buffer => livePrefix(KEY_LIVE_REPLICA_META, entityId);
 
 export const keyLiveReplicaMeta = (entityId: string, signerId: string): Buffer =>
   Buffer.concat([keyLiveReplicaMetaPrefix(entityId), signerKeyBytes(signerId)]);
@@ -868,9 +716,7 @@ export const parseRscoreAccountJClaimPathNodeKey = (key: Buffer) => {
 };
 
 export const keyCertifiedBoardNodePrefix = (ownerEntityId?: string): Buffer =>
-  ownerEntityId
-    ? Buffer.concat([Buffer.from([KEY_CERTIFIED_BOARD_NODE]), hexBytes(ownerEntityId)])
-    : Buffer.from([KEY_CERTIFIED_BOARD_NODE]);
+  livePrefix(KEY_CERTIFIED_BOARD_NODE, ownerEntityId);
 
 export const keyCertifiedBoardPathNode = (
   ownerEntityId: string,
@@ -901,12 +747,12 @@ export const keyAccountJClaimNodePrefix = (
   if (side !== undefined && counterpartyId === undefined) {
     throw new Error('STORAGE_ACCOUNT_J_CLAIM_SIDE_WITHOUT_ACCOUNT');
   }
-  return Buffer.concat([
-    Buffer.from([KEY_ACCOUNT_J_CLAIM_NODE]),
+  return rowKey(
+    KEY_ACCOUNT_J_CLAIM_NODE,
     ...(ownerEntityId === undefined ? [] : [hexBytes(ownerEntityId)]),
     ...(counterpartyId === undefined ? [] : [hexBytes(counterpartyId)]),
     ...(side === undefined ? [] : [Buffer.from([side])]),
-  ]);
+  );
 };
 
 export const keyAccountJClaimPathNode = (
@@ -933,51 +779,26 @@ export const parseAccountJClaimPathNodeKey = (key: Buffer) => {
   };
 };
 
-export const keySnapshotEntity = (height: number, entityId: string): Buffer =>
-  Buffer.concat([Buffer.from([KEY_SNAPSHOT_ENTITY]), encodeHeight(height), hexBytes(entityId)]);
-
 export const keySnapshotEntityPrefix = (height: number, entityId?: string): Buffer =>
-  entityId
-    ? Buffer.concat([Buffer.from([KEY_SNAPSHOT_ENTITY]), encodeHeight(height), hexBytes(entityId)])
-    : Buffer.concat([Buffer.from([KEY_SNAPSHOT_ENTITY]), encodeHeight(height)]);
+  snapshotPrefix(KEY_SNAPSHOT_ENTITY, height, entityId);
 
 export const keySnapshotAccountPrefix = (height: number, entityId?: string): Buffer =>
-  entityId
-    ? Buffer.concat([Buffer.from([KEY_SNAPSHOT_ACCOUNT]), encodeHeight(height), hexBytes(entityId)])
-    : Buffer.concat([Buffer.from([KEY_SNAPSHOT_ACCOUNT]), encodeHeight(height)]);
+  snapshotPrefix(KEY_SNAPSHOT_ACCOUNT, height, entityId);
 
-export const keySnapshotAccount = (
-  height: number,
-  entityId: string,
-  counterpartyId: string,
-): Buffer => Buffer.concat([
-  keySnapshotAccountPrefix(height, entityId),
-  hexBytes(counterpartyId),
-]);
+export const keySnapshotAccount = (height: number, entityId: string, counterpartyId: string): Buffer =>
+  Buffer.concat([keySnapshotAccountPrefix(height, entityId), hexBytes(counterpartyId)]);
 
 export const keySnapshotBookPrefix = (height: number, entityId?: string): Buffer =>
-  entityId
-    ? Buffer.concat([Buffer.from([KEY_SNAPSHOT_BOOK]), encodeHeight(height), hexBytes(entityId)])
-    : Buffer.concat([Buffer.from([KEY_SNAPSHOT_BOOK]), encodeHeight(height)]);
+  snapshotPrefix(KEY_SNAPSHOT_BOOK, height, entityId);
 
 export const keySnapshotBook = (height: number, entityId: string, pairId: string): Buffer =>
   Buffer.concat([keySnapshotBookPrefix(height, entityId), textBytes(pairId)]);
 
-export const keySnapshotReplicaMeta = (
-  height: number,
-  entityId: string,
-  signerId: string,
-): Buffer => Buffer.concat([
-  Buffer.from([KEY_SNAPSHOT_REPLICA_META]),
-  encodeHeight(height),
-  hexBytes(entityId),
-  signerKeyBytes(signerId),
-]);
-
 export const keySnapshotReplicaMetaPrefix = (height: number, entityId?: string): Buffer =>
-  entityId
-    ? Buffer.concat([Buffer.from([KEY_SNAPSHOT_REPLICA_META]), encodeHeight(height), hexBytes(entityId)])
-    : Buffer.concat([Buffer.from([KEY_SNAPSHOT_REPLICA_META]), encodeHeight(height)]);
+  snapshotPrefix(KEY_SNAPSHOT_REPLICA_META, height, entityId);
+
+export const keySnapshotReplicaMeta = (height: number, entityId: string, signerId: string): Buffer =>
+  rowKey(KEY_SNAPSHOT_REPLICA_META, encodeHeight(height), hexBytes(entityId), signerKeyBytes(signerId));
 
 export const parseSnapshotEntityKey = (key: Buffer): { height: RuntimeHeight; entityId: EntityId } => {
   if (key.length !== 41 || key[0] !== KEY_SNAPSHOT_ENTITY) {

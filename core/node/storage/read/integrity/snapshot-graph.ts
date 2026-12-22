@@ -21,7 +21,6 @@ import {
   keySnapshotBook,
   keySnapshotBookPrefix,
   keySnapshotGraphPrefix,
-  keySnapshotEntity,
   keySnapshotEntityPrefix,
   parseLiveAccountBranchKey,
   parseLiveAccountFieldKey,
@@ -113,15 +112,15 @@ const graphOwner = (
   switch (liveKey[0]) {
     case KEY_LIVE_ENTITY_FIELD: {
       const owner = parseLiveEntityFieldKey(liveKey);
-      return { key: keySnapshotEntity(height, owner.entityId), fieldTag: owner.fieldTag };
+      return { key: keySnapshotEntityPrefix(height, owner.entityId), fieldTag: owner.fieldTag };
     }
     case KEY_LIVE_ENTITY_BRANCH: {
       const owner = parseLiveEntityBranchKey(liveKey);
-      return { key: keySnapshotEntity(height, owner.entityId), namespaceTag: owner.namespaceTag };
+      return { key: keySnapshotEntityPrefix(height, owner.entityId), namespaceTag: owner.namespaceTag };
     }
     case KEY_LIVE_ENTITY_LEAF: {
       const owner = parseLiveEntityLeafKey(liveKey);
-      return { key: keySnapshotEntity(height, owner.entityId), namespaceTag: owner.namespaceTag };
+      return { key: keySnapshotEntityPrefix(height, owner.entityId), namespaceTag: owner.namespaceTag };
     }
     case KEY_LIVE_ACCOUNT_FIELD: {
       const owner = parseLiveAccountFieldKey(liveKey);
@@ -155,7 +154,7 @@ const graphOwner = (
     case KEY_CERTIFIED_BOARD_NODE: {
       const owner = parseCertifiedBoardPathNodeKey(liveKey);
       return {
-        key: keySnapshotEntity(height, owner.ownerEntityId),
+        key: keySnapshotEntityPrefix(height, owner.ownerEntityId),
         auxiliaryOwnerKind: 'entity',
       };
     }
