@@ -131,8 +131,8 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     expect(trades[1]).toMatchObject({ makerOrderId: 'ask-2', qty: 1n });
   });
 
-  test('[860/1000] CROSS_J_LEG_MARGIN is protocol literal 3600 and bounds current operator delivery config', () => {
-    expect(CROSS_J_LEG_MARGIN).toBe(3600);
+  test('[860/1000] CROSS_J_LEG_MARGIN is a day and bounds current operator delivery config', () => {
+    expect(CROSS_J_LEG_MARGIN).toBe(86_400);
     const configured = BLOCKCHAIN.CONFIRMATION_BLOCKS * 12 + BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS / 1000 + 24 + (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000;
     expect(configured).toBeLessThanOrEqual(CROSS_J_LEG_MARGIN);
   });
@@ -245,8 +245,9 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     const rustTokens = readFileSync(join(repoRoot, 'rscore/crates/protocol/src/tokens.rs'), 'utf8');
     const rustCreditRequest = readFileSync(join(repoRoot, 'rscore/crates/entity-kernel/src/account/credit_request.rs'), 'utf8');
 
-    expect(CROSS_J_LEG_MARGIN).toBe(3600);
-    expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = 3600;');
+    expect(CROSS_J_LEG_MARGIN).toBe(86_400);
+    expect(rustCrossJ).toContain('pub const RESPONSE_SECONDS: u32 = 24 * 60 * 60;');
+    expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = RESPONSE_SECONDS as u64;');
     expect(getCreditRequestCap(requireCatalogAnchor(asTokenId(1)))).toBe(0n);
     expect(rustTokens).toContain('pub const CREDIT_REQUEST_CAP_USD: u64 = 0;');
     expect(rustCreditRequest).toContain('if cap <= BigInt::from(0)');

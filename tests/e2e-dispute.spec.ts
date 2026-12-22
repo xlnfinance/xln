@@ -84,8 +84,8 @@ async function ensureHubAccountOpen(
     disputeMode === 'manual'
       ? {
           disputeConfig: {
-            leftResponseSeconds: hubIsLeft ? 3600 : E2E_DISPUTE_RESPONSE_SECONDS,
-            rightResponseSeconds: hubIsLeft ? E2E_DISPUTE_RESPONSE_SECONDS : 3600,
+            leftResponseSeconds: hubIsLeft ? 86_400 : E2E_DISPUTE_RESPONSE_SECONDS,
+            rightResponseSeconds: hubIsLeft ? E2E_DISPUTE_RESPONSE_SECONDS : 86_400,
           },
         }
       : {},

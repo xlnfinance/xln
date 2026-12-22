@@ -18,7 +18,7 @@ import { asTokenId, type TokenId } from '../../protocol/units';
 
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
 import fs from 'node:fs';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import path from 'node:path';
 
 import {
@@ -646,7 +646,7 @@ const runUsers = async (): Promise<void> => {
         type: 'openAccount' as const,
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
           tokenId,
           creditAmount: usd(tokenId, 100_000),
         },

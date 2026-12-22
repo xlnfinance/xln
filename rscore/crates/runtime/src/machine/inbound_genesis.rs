@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use xln_rscore_batch::{AccountInputRow, EntityAccountGenesisPolicy};
+use xln_rscore_engine::cross_j_route::RESPONSE_SECONDS;
 use xln_rscore_engine::{AccountDomain, DepositoryAddress};
 use xln_rscore_entity_kernel::KnownAccounts;
 use xln_rscore_protocol::{CanonicalValue, PersistentRadixMap, encode_account_state_value};
@@ -13,9 +14,6 @@ use super::RuntimeMachineError;
 
 /// TS `DEFAULT_ACCOUNT_TOKEN_IDS` (USDC, USDT, WETH).
 const DEFAULT_POLICY_TOKENS: [u16; 3] = [1, 3, 2];
-/// Role defaults mirror TS `account/config/dispute-config.ts`.
-const HUB_RESPONSE_SECONDS: u32 = 60 * 60;
-const USER_RESPONSE_SECONDS: u32 = 24 * 60 * 60;
 const MAX_ACCOUNT_DISPUTE_SECONDS: u64 = 365 * 24 * 60 * 60;
 
 /// Attach owner-derived H=0 policy only to the first row for each Account that
@@ -26,7 +24,6 @@ pub(super) fn attach_inbound_genesis_policies(
     known_accounts: &KnownAccounts,
     jurisdiction: Option<&CanonicalValue>,
     j_replicas: &Value,
-    owner_is_hub: bool,
 ) -> Result<(), RuntimeMachineError> {
     if rows.iter().any(|row| row.genesis_policy.is_some()) {
         return Err(policy_error("CALLER_POLICY_FORBIDDEN"));
@@ -42,7 +39,6 @@ pub(super) fn attach_inbound_genesis_policies(
     let policy = derive_policy(
         jurisdiction.ok_or_else(|| policy_error("JURISDICTION_REQUIRED"))?,
         j_replicas,
-        owner_is_hub,
     )?;
     first_unknown.clear();
     for row in rows {
@@ -57,7 +53,6 @@ pub(super) fn attach_inbound_genesis_policies(
 pub(super) fn derive_policy(
     jurisdiction: &CanonicalValue,
     j_replicas: &Value,
-    owner_is_hub: bool,
 ) -> Result<EntityAccountGenesisPolicy, RuntimeMachineError> {
     let fields = canonical_object(jurisdiction, "JURISDICTION_OBJECT")?;
     let chain_id = canonical_u64(required_canonical(fields, "chainId")?, "CHAIN_ID")?;
@@ -88,8 +83,7 @@ pub(super) fn derive_policy(
             u32::try_from(seconds)
                 .map_err(|_| policy_error("ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID"))?
         }
-        None if owner_is_hub => HUB_RESPONSE_SECONDS,
-        None => USER_RESPONSE_SECONDS,
+        None => RESPONSE_SECONDS,
     };
     Ok(EntityAccountGenesisPolicy {
         min_own_response_seconds,
@@ -424,7 +418,7 @@ mod tests {
                 "clauseEvaluator":format!("0x{}", "d8".repeat(20))
             }
         }]]);
-        let policy = derive_policy(&jurisdiction, &j_replicas, false).expect("trusted policy");
+        let policy = derive_policy(&jurisdiction, &j_replicas).expect("trusted policy");
         assert_eq!(policy.expected_domain.chain_id(), 31_337);
         assert_eq!(policy.clause_evaluator, [0xd8; 20]);
         assert_eq!(
@@ -433,8 +427,6 @@ mod tests {
         );
         assert!(!policy.public_pinned);
         assert_eq!(policy.min_own_response_seconds, 86_400);
-        let hub = derive_policy(&jurisdiction, &j_replicas, true).expect("hub policy");
-        assert_eq!(hub.min_own_response_seconds, 3_600);
     }
 
     #[test]
@@ -459,11 +451,9 @@ mod tests {
                 ("accountDisputeFloorSeconds".into(), number(floor)),
             ])
         };
-        for is_hub in [false, true] {
-            let policy = derive_policy(&jurisdiction(10), &j_replicas, is_hub).expect("override");
-            assert_eq!(policy.min_own_response_seconds, 10);
-        }
-        assert!(derive_policy(&jurisdiction(0), &j_replicas, true).is_err());
+        let policy = derive_policy(&jurisdiction(10), &j_replicas).expect("override");
+        assert_eq!(policy.min_own_response_seconds, 10);
+        assert!(derive_policy(&jurisdiction(0), &j_replicas).is_err());
     }
 
     #[test]
@@ -508,8 +498,7 @@ mod tests {
                 }
             }]
         ]);
-        let policy =
-            derive_policy(&jurisdiction, &j_replicas, false).expect("skips malformed rows");
+        let policy = derive_policy(&jurisdiction, &j_replicas).expect("skips malformed rows");
         assert_eq!(policy.clause_evaluator, [0xd8; 20]);
     }
 
@@ -529,8 +518,7 @@ mod tests {
                 "depository":format!("0x{}", "a5".repeat(20))
             }
         }]]);
-        let error =
-            derive_policy(&jurisdiction, &j_replicas, false).expect_err("missing full stack");
+        let error = derive_policy(&jurisdiction, &j_replicas).expect_err("missing full stack");
         assert!(format!("{error:?}").contains("J_STACK_ENTITYREGISTRY_REQUIRED"));
     }
 

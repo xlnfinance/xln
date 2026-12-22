@@ -11,8 +11,11 @@ export type AccountRoleEvidence = {
   source: AccountRoleEvidenceSource;
 };
 
-const HUB_RESPONSE_SECONDS = 60 * 60;
-const USER_RESPONSE_SECONDS = 24 * 60 * 60;
+/**
+ * The worst case for putting evidence on a chain: a full mempool, a slow finality, a restart, a night. Every window in
+ * which somebody has to do it is this long, so nobody can be pushed out of one. The same in Rust `RESPONSE_SECONDS`.
+ */
+export const RESPONSE_SECONDS = 24 * 60 * 60;
 const MAX_ACCOUNT_DISPUTE_SECONDS = 365 * 24 * 60 * 60;
 
 const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number => {
@@ -49,7 +52,7 @@ export const canonicalAccountDisputeConfig = (value: AccountDisputeConfig): Acco
  * The lowest own-side response window this Entity accepts from a peer-proposed
  * Account genesis. It comes only from the receiver's committed policy: an
  * explicit `accountDisputeFloorSeconds` in its committed jurisdiction config,
- * else its role default. A floor below one second is never valid: a zero own
+ * else `RESPONSE_SECONDS`. A floor below one second is never valid: a zero own
  * window leaves no block in which to counter a stale-proof dispute.
  */
 export const canonicalAccountDisputeFloorSeconds = (value: unknown): number => {
@@ -65,35 +68,14 @@ export const canonicalAccountDisputeFloorSeconds = (value: unknown): number => {
   return seconds;
 };
 
-export const accountDisputeOwnFloorSeconds = (
-  isHub: boolean,
-  configuredFloorSeconds: number | undefined,
-): number => configuredFloorSeconds === undefined
-  ? (isHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS)
-  : canonicalAccountDisputeFloorSeconds(configuredFloorSeconds);
+export const accountDisputeOwnFloorSeconds = (configuredFloorSeconds: number | undefined): number =>
+  configuredFloorSeconds === undefined ? RESPONSE_SECONDS : canonicalAccountDisputeFloorSeconds(configuredFloorSeconds);
 
-/** Defaults are materialized once at account creation and then signed. */
-const defaultAccountDisputeConfig = (
-  leftIsHub: boolean,
-  rightIsHub: boolean,
-): AccountDisputeConfig => ({
-  leftResponseSeconds: leftIsHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS,
-  rightResponseSeconds: rightIsHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS,
+/** Written into an Account when it opens, and signed. */
+export const defaultAccountDisputeConfig = (): AccountDisputeConfig => ({
+  leftResponseSeconds: RESPONSE_SECONDS,
+  rightResponseSeconds: RESPONSE_SECONDS,
 });
-
-export const defaultAccountDisputeConfigForParties = (
-  firstEntityId: string,
-  firstIsHub: boolean,
-  secondEntityId: string,
-  secondIsHub: boolean,
-): AccountDisputeConfig => {
-  const first = String(firstEntityId).trim().toLowerCase();
-  const second = String(secondEntityId).trim().toLowerCase();
-  if (!first || !second || first === second) throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
-  return first < second
-    ? defaultAccountDisputeConfig(firstIsHub, secondIsHub)
-    : defaultAccountDisputeConfig(secondIsHub, firstIsHub);
-};
 
 /**
  * Bind role provenance at the command boundary. Remote peers do not need a
@@ -132,22 +114,9 @@ export const defaultAccountDisputeConfigForRoleEvidence = (
   second: AccountRoleEvidence,
   committedRoles?: ReadonlyMap<string, boolean>,
 ): AccountDisputeConfig => {
-  const firstEntityId = String(first?.entityId || '').trim().toLowerCase();
-  const secondEntityId = String(second?.entityId || '').trim().toLowerCase();
-  const canonicalFirst = canonicalAccountRoleEvidence(
-    first,
-    firstEntityId,
-    committedRoles?.get(firstEntityId),
-  );
-  const canonicalSecond = canonicalAccountRoleEvidence(
-    second,
-    secondEntityId,
-    committedRoles?.get(secondEntityId),
-  );
-  return defaultAccountDisputeConfigForParties(
-    canonicalFirst.entityId,
-    canonicalFirst.isHub,
-    canonicalSecond.entityId,
-    canonicalSecond.isHub,
-  );
+  for (const evidence of [first, second]) {
+    const entityId = String(evidence?.entityId || '').trim().toLowerCase();
+    canonicalAccountRoleEvidence(evidence, entityId, committedRoles?.get(entityId));
+  }
+  return defaultAccountDisputeConfig();
 };

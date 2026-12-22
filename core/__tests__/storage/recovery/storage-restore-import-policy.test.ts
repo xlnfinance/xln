@@ -29,7 +29,7 @@ import {
   resetRuntimeActivityViewAtFloor,
 } from '../../../node/storage/history/runtime-activity-view';
 import { deriveSignerAddressSync, deriveSignerKeySync, clearSignerKeys } from '../../../account/crypto';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { readStorageFrameRecord, readStorageHead } from '../../../node/storage';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
@@ -391,7 +391,7 @@ describe('restored checkpoint conflict policy', () => {
       } })],
       entityInputs: [],
     });
-    const disputeConfig = defaultAccountDisputeConfigForParties(entityId, false, peer.entityId, false);
+    const disputeConfig = defaultAccountDisputeConfig();
     await processRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId, signerId, entityTxs: [{
       type: 'openAccount',
       data: { targetEntityId: peer.entityId, tokenId: 1, creditAmount: 1_000n, disputeConfig },

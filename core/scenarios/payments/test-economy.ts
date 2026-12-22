@@ -5,7 +5,7 @@
 
 import { assert, assertBilateralSync, findReplica, publishHubPeer, registerRoutingHubs } from '../harness/helpers';
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { EntityInput } from '../../entity/types';
 import {
   createJurisdictionConfig,
@@ -162,7 +162,7 @@ export async function openAccount(
       type: 'openAccount',
       data: {
         targetEntityId: entityB.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(entityA.id, entityA.type === 'hub', entityB.id, entityB.type === 'hub'),
+        disputeConfig: defaultAccountDisputeConfig(),
         rebalancePolicy: {
           r2cRequestSoftLimit: creditLimit,
           hardLimit: creditLimit,

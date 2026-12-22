@@ -1,5 +1,5 @@
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
@@ -83,7 +83,7 @@ export async function fundedLoan(savingsTerm: '1h' | 'demand' = '1h', dbNamespac
       const peer = party === bank ? user : bank;
       return { ...party, entityTxs: [{ type: 'openAccount' as const, data: {
         targetEntityId: peer.entityId, tokenId: 1, creditAmount: 100_000n, watchSeed,
-        disputeConfig: defaultAccountDisputeConfigForParties(party.entityId, false, peer.entityId, false),
+        disputeConfig: defaultAccountDisputeConfig(),
       } }] };
     }));
     await converge(env, 40);

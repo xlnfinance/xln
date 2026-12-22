@@ -1728,7 +1728,6 @@ describe('production startup wiring', () => {
     ].map(file => readFileSync(join(repoRoot, file), 'utf8'));
     for (const source of sources) {
       expect(source).toContain('defaultAccountDisputeConfigForRoleEvidence');
-      expect(source).not.toContain('defaultAccountDisputeConfigForParties');
     }
     expect(sources.join('\n')).toContain("source: 'committed-profile'");
     expect(sources.join('\n')).toContain("source: 'verified-gossip-profile'");

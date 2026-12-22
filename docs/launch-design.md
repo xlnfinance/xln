@@ -181,31 +181,28 @@ hub failure. The new UI explains proof, chosen collateral backing and Delta
 Transformers; the existing Svelte frontend E2E must exercise the same financial
 outcomes with exact balances, receipts and completed J settlement.
 
-Owner intent is a responder-specific clock: a user-started dispute gives the hub
-one hour by default, with longer protection for larger stakes. The current
-implementation instead uses the sum of both signed response windows: hub one
-hour plus user 24 hours gives a 25-hour unilateral-finalization deadline.
-Pull-bearing proofs also use that summed deadline for finalization. The owner
-clarified that reaction protection applies to every kind of dispute; cross-J
-claims additionally need safe copying of locks and valid evidence. These are
-requirements, not an implemented replacement clock.
+Every window in which somebody has to put evidence on a chain is 24 hours, for a
+hub and for a user (`RESPONSE_SECONDS`). A dispute ends after the sum of both
+signed windows, 48 hours, and Pull-bearing proofs use the same summed deadline.
+Reaction protection applies to every kind of dispute; cross-J claims additionally
+need safe copying of locks and valid evidence.
 
 ### Accepted automatic exposure schedule
 
-Owner accepted 2026-09-30. This is the design policy for the implementation task;
-existing accounts and contracts retain their currently signed clocks.
+Owner decisions of 2026-09-30 and 2026-12-23; the second removed the shorter
+windows for small exposures. The part above 24 hours is not implemented yet.
+Existing accounts and contracts retain their currently signed clocks.
 
 Use the maximum authorized account exposure, including conditional commitments,
 agreed before the account opens. For an initial USDT corridor, interpolate linearly
-between these knots, rounding upward to whole minutes:
+between these knots, rounding upward to whole minutes. The windows of both sides
+are the same:
 
-| Authorized exposure | Hub reaction window |
-| ------------------- | ------------------- |
-| Up to 100,000 USDT  | 1 hour              |
-| 1,000,000 USDT      | 8 hours             |
-| 10,000,000 USDT     | 48 hours            |
+| Authorized exposure  | Reaction window |
+| -------------------- | --------------- |
+| Up to 4,600,000 USDT | 24 hours        |
+| 10,000,000 USDT      | 48 hours        |
 
-Keep the user reaction floor at 24 hours: `userWindow = max(24h, schedule(exposure))`.
 This is an adopted initial policy, not a security optimum or a live USD oracle. Other
 assets require an agreed denomination/conversion rule. Above 10m requires an
 explicit signed policy rather than unbounded extrapolation. Never reprice an
@@ -222,7 +219,7 @@ observation/finality and target inclusion, including different dispute start
 times. Example: target starts 00:00, source 00:02; a source reveal valid at 01:02
 must not be defeated by target finalization at 01:00. Longer reaction windows
 alone do not establish this conservation property. Validate the clock/portability
-rules before changing code or advertising a one-hour complete exit.
+rules before changing code or advertising a shorter exit.
 
 ## Minimum remaining work — owner alignment 2026-09-30
 

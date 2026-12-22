@@ -14,7 +14,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { AccountState } from '../../types/account';
 import {
   getProcess,
@@ -227,7 +227,7 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
             type: 'openAccount',
             data: {
               targetEntityId: hub.id,
-              disputeConfig: defaultAccountDisputeConfigForParties(user.id, false, hub.id, true),
+              disputeConfig: defaultAccountDisputeConfig(),
               tokenId: USDC_TOKEN_ID,
               creditAmount: 0n,
               // Disable automatic R→C during setup. Bob and Dave explicitly opt in

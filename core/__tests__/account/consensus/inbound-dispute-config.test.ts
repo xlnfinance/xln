@@ -23,8 +23,8 @@ const jurisdiction = makeJurisdiction('inbound-dispute-config', 31337, '44', '55
 
 type Floor = Readonly<{ label: string; isHub: boolean; configured?: number; seconds: number }>;
 const FLOORS: readonly Floor[] = [
-  { label: 'user role default', isHub: false, seconds: 86_400 },
-  { label: 'hub role default', isHub: true, seconds: 3_600 },
+  { label: 'default for a user', isHub: false, seconds: 86_400 },
+  { label: 'default for a hub', isHub: true, seconds: 86_400 },
   { label: 'explicit committed floor', isHub: true, configured: 10, seconds: 10 },
 ];
 

@@ -16,7 +16,7 @@ import type { RuntimeReplica } from '../../runtime/types';
 import type { EntityInput } from '../../entity/types';
 import type { EntityTx } from '../../types/entity-tx';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { buildDebtEnforcementRuntimeInputFromProjection } from '../../runtime/tx/debt-enforcement-input';
 import { bootScenario, DEMO_JURISDICTION_NAME, fundEntities, registerEntities } from '../harness/boot';
@@ -97,7 +97,7 @@ const openAccounts = async (ctx: Context, customers: readonly Party[]): Promise<
       type: 'openAccount' as const,
       data: {
         targetEntityId: ctx.hub.id,
-        disputeConfig: defaultAccountDisputeConfigForParties(customer.id, false, ctx.hub.id, true),
+        disputeConfig: defaultAccountDisputeConfig(),
         tokenId: USDC,
         creditAmount: CREDIT,
       },

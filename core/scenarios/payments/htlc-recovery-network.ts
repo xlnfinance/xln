@@ -1,4 +1,4 @@
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 /** Real sovereign Runtimes and authenticated sockets for the ACK recovery scenario. */
 import { ethers } from 'ethers';
 import { createEmptyEnv, closeRuntimeDb, closeInfraDb, processRuntime, enqueueRuntimeInput } from '../../runtime';
@@ -265,7 +265,7 @@ export const openRecoveryAccount = async (a: RecoveryActor, b: RecoveryActor, ac
             targetEntityId: b.id,
             creditAmount: 10_000n,
             tokenId: 1,
-            disputeConfig: defaultAccountDisputeConfigForParties(a.id, false, b.id, false),
+            disputeConfig: defaultAccountDisputeConfig(),
           },
         },
       ],

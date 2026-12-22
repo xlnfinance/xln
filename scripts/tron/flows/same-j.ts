@@ -5,7 +5,7 @@ import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
 import { loadJurisdictionsAsync } from '../../../core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { readStorageFrameRecord } from '../../../core/node/storage/read/read';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { defaultAccountDisputeConfigForParties } from '../../../core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../core/account/config/dispute-config';
 import {
   hubSeed,
   userSeed,
@@ -99,7 +99,7 @@ try {
             targetEntityId: hub.entityId,
             tokenId: 1,
             creditAmount: credit,
-            disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, true),
+            disputeConfig: defaultAccountDisputeConfig(),
           },
         },
       ]);
@@ -123,7 +123,7 @@ try {
       assert.equal(initial.view.inCapacity, credit);
       assert.deepEqual(
         account(userEnv, user, hub)!.state.disputeConfig,
-        defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, true),
+        defaultAccountDisputeConfig(),
       );
     }
     assert(Object.values(positions(envs)).every(value => value === null || value === 0n));

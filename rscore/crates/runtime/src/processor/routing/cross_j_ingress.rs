@@ -91,11 +91,13 @@ impl EntityRouteTable {
         if !hubs.iter().all(|(entity, signer)| is_local(entity, signer)) {
             return Some("HUB_SIBLING_NOT_LOCAL");
         }
+        // An Entity we sign for is ours, whatever Runtime its profile names.
         if !users.iter().all(|(entity, signer)| {
-            self.by_entity.get(entity).is_some_and(|route| {
-                route.runtime_id.eq_ignore_ascii_case(peer.trim())
-                    && route.signer_id.trim().eq_ignore_ascii_case(signer)
-            })
+            !is_local(entity, signer)
+                && self.by_entity.get(entity).is_some_and(|route| {
+                    route.runtime_id.eq_ignore_ascii_case(peer.trim())
+                        && route.signer_id.trim().eq_ignore_ascii_case(signer)
+                })
         }) {
             return Some("OWNER_RUNTIME_MISMATCH");
         }
@@ -184,6 +186,11 @@ mod tests {
         }
         assert_eq!(
             refusal(&users[..1], &hubs, request(prepare)),
+            Some("OWNER_RUNTIME_MISMATCH"),
+        );
+        let ours = [&hubs[..], &[(name(users[1].0), name(users[1].1))]].concat();
+        assert_eq!(
+            refusal(&users, &ours, request(prepare)),
             Some("OWNER_RUNTIME_MISMATCH"),
         );
         let clear = json!({"orderId": route["orderId"], "cancelRemainder": true});

@@ -169,7 +169,7 @@ describe('runtime-owned swap command plan', () => {
         type: 'openAccount',
         data: {
           targetEntityId: targetHub,
-          disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
+          disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
           tokenId: 1,
           creditAmount: 1_000n,
         },
@@ -259,7 +259,7 @@ describe('runtime-owned swap command plan', () => {
     expect(plan.targetSetupInput?.entityInputs[0]?.entityTxs[0]).toMatchObject({
       type: 'openAccount',
       data: {
-        disputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 3_600 },
+        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
       },
     });
   });

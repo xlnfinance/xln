@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { deriveDelta } from '../../../account/utils';
 import { signEntityHashes } from '../../../hanko/signing';
@@ -646,7 +646,7 @@ test('an opening frame holds nothing a clock can refuse, so an offline peer can 
   const net: Net = { ...base, user: guest };
   const sent = toUser(net, await local(env, hub, [{ type: 'openAccount', data: {
     targetEntityId: guest.id, tokenId: 1, creditAmount: 1_000n,
-    disputeConfig: defaultAccountDisputeConfigForParties(hub.id, true, guest.id, false),
+    disputeConfig: defaultAccountDisputeConfig(),
   } }], START + 1));
   expect(new Set(frames(sent).flatMap(frameTypes))).toEqual(new Set(['add_delta', 'set_credit_limit']));
   await settle(net, sent, START + DAY);

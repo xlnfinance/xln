@@ -16,7 +16,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { publishHubPeer, registerRoutingHubs, checkAccountConservation, getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, assert, assertBilateralSync, getOffdelta, processJEvents, converge, syncChain, commitRuntimeInput, setScenarioStorageEnabled } from '../harness/helpers';
 import { bindScenarioJReplica, ensureJAdapter, registerEntities, createJReplica, createJurisdictionConfig, DEMO_JURISDICTION_NAME, getScenarioJAdapter, isScenarioJAdapterMissingError, resolveScenarioBoardSigner } from '../harness/boot';
@@ -339,7 +339,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(alice.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
           tokenId: USDC_TOKEN_ID,
           creditAmount: usd(10_000),
         }
@@ -374,7 +374,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: hub.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(bob.id, false, hub.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
           tokenId: USDC_TOKEN_ID,
           creditAmount: usd(10_000),
         }
@@ -1052,7 +1052,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: charlie.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(hub.id, true, charlie.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);
@@ -1158,7 +1158,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: hub2.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(hub.id, true, hub2.id, true),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);
@@ -1172,7 +1172,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: bob.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(hub2.id, true, bob.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);

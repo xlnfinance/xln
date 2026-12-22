@@ -65,7 +65,7 @@ test('operator setup shares one USD limit per hub across default assets and isol
       type: 'openAccount',
       data: {
         targetEntityId: id, tokenId: primary, creditAmount: getHubOpeningCredit(primary),
-        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
+        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
       },
     },
     ...additional.map(tokenId => ({

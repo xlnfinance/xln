@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'path';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { hasCliFlag, readCliOption } from '../../../config/cli';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { generateLazyEntityId } from '../../../entity/factory';
 import {
   createEntityFrameHashFromStateRoot,
@@ -638,12 +638,7 @@ async function main() {
             type: 'openAccount' as const,
             data: {
               targetEntityId: hub.entityId,
-              disputeConfig: defaultAccountDisputeConfigForParties(
-                user.entityId,
-                false,
-                hub.entityId,
-                true,
-              ),
+              disputeConfig: defaultAccountDisputeConfig(),
               tokenId,
               creditAmount,
               watchSeed: requireWatchSeed(watchSeeds, user.entityId),
@@ -658,12 +653,7 @@ async function main() {
           type: 'openAccount' as const,
           data: {
             targetEntityId: user.entityId,
-            disputeConfig: defaultAccountDisputeConfigForParties(
-              hub.entityId,
-              true,
-              user.entityId,
-              false,
-            ),
+            disputeConfig: defaultAccountDisputeConfig(),
             tokenId,
             creditAmount,
             watchSeed: requireWatchSeed(watchSeeds, user.entityId),

@@ -14,7 +14,7 @@
 
 import type { RuntimeReplica } from '../../runtime/types';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import { getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, getOffdelta, converge, commitRuntimeInput } from '../harness/helpers';
 import { bindScenarioJReplica, ensureJAdapter, createJReplica, getScenarioJAdapter, isScenarioJAdapterMissingError, resolveScenarioBoardSigner } from '../harness/boot';
 import { generateLazyEntityId } from '../../entity/factory';
@@ -170,7 +170,7 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: alice.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(hub.id, true, alice.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);
@@ -228,7 +228,7 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
         type: 'openAccount',
         data: {
           targetEntityId: bob.id,
-          disputeConfig: defaultAccountDisputeConfigForParties(hub.id, true, bob.id, false),
+          disputeConfig: defaultAccountDisputeConfig(),
         }
       }]
     }]);

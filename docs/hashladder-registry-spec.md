@@ -25,15 +25,15 @@ kind: hashladder-crossj
 
 ---
 
-## 2. Consensus deadline invariant (`CROSS_J_LEG_MARGIN = 3,600 s`)
+## 2. Consensus deadline invariant (`CROSS_J_LEG_MARGIN = 86,400 s`)
 
 Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio` and `(fullHash, partialRoot)` inside the bilateral Account `ProofBody`. From the route expiry `expiresAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
 
-$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 3{,}600, \qquad D_{\text{target}} = D_{\text{source}} + 3{,}600$$
+$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 172{,}800, \qquad D_{\text{target}} = D_{\text{source}} + 86{,}400$$
 
-The order trades until `expiresAt`. A partly filled order is closed in the hour after it: the sweep at `expiresAt` requests the paired cooperative close, and if the user has not signed it by $D_{\text{source}} - 1{,}800$ the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. An opening that commits after `expiresAt` never trades; the sweep cancels it.
+The order trades until `expiresAt`. A partly filled order is closed in the two days after it: the sweep at `expiresAt` requests the paired cooperative close, and if the user has not signed it by $D_{\text{source}} - 86{,}400$ the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. An opening that commits after `expiresAt` never trades; the sweep cancels it.
 
-`CROSS_J_LEG_MARGIN = 3600` (1 hour) is an immutable consensus constant pinned identically across TypeScript, Rust, and WAL replay; deriving it from mutable operator RPC polling config is forbidden because config changes would split replay on in-flight routes. The 3,600-second separation covers Source-chain economic finality, witness observation, Target transaction inclusion, inter-chain clock skew, and operator rebroadcast margin across Ethereum and native TRON (see the component budget in [clauses-and-books.md](core/clauses-and-books.md#32-orderbook-same-j-and-cross-j-hashladder-exchange)).
+`CROSS_J_LEG_MARGIN = 86400` (one day, the same as every dispute response window) is an immutable consensus constant pinned identically across TypeScript, Rust, and WAL replay; deriving it from mutable operator RPC polling config is forbidden because config changes would split replay on in-flight routes. The separation covers Source-chain economic finality, witness observation, Target transaction inclusion, inter-chain clock skew, and operator rebroadcast margin across Ethereum and native TRON (see the component budget in [clauses-and-books.md](core/clauses-and-books.md#32-orderbook-same-j-and-cross-j-hashladder-exchange)).
 
 Bilateral cooperative `cross_pull_close` on the Source Account rejects frame timestamps where $\lfloor t_{\text{frame}} / 1000 \rfloor > D_{\text{source}}$ if it pays a fill; at $D_{\text{source}}$ itself it remains admissible. A zero-fill close moves no money and has no deadline, so an unfilled order can always release its locks. Cooperative Target closes remain ungated because they credit the Target beneficiary.
 
@@ -99,6 +99,6 @@ $$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fil
 
 For a cross-Jurisdiction route with `expiresAt = 1_000_000 ms`:
 
-- Admission derives $D_{\text{source}} = 1{,}000 + 3{,}600 = 4{,}600\text{ s}$ and $D_{\text{target}} = 4{,}600 + 3{,}600 = 8{,}200\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
-- The Source reveal lands in `processBatch` at $t = 4{,}600\text{ s} \le D_{\text{source}}$ and reaches finality (`~57 s` TRON, `~780 s` Ethereum, both well within the `3,600 s` margin). A carrier lands it on Target at $t = 5{,}450\text{ s} \le D_{\text{target}}$, even while an `Entity` batch of the user is pending. Both legs settle the same ratio $\rho$.
+- Admission derives $D_{\text{source}} = 1{,}000 + 172{,}800 = 173{,}800\text{ s}$ and $D_{\text{target}} = 173{,}800 + 86{,}400 = 260{,}200\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
+- The Source reveal lands in `processBatch` at $t = 173{,}800\text{ s} \le D_{\text{source}}$ and reaches finality (`~57 s` TRON, `~780 s` Ethereum, both well within the `86,400 s` margin). A carrier lands it on Target at $t = 174{,}650\text{ s} \le D_{\text{target}}$, even while an `Entity` batch of the user is pending. Both legs settle the same ratio $\rho$.
 - If no carrier lands it by $D_{\text{target}}$, Source settles $\rho$ and Target settles `claimedRatio` (`0` when nothing was claimed before).

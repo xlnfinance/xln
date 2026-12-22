@@ -51,11 +51,11 @@ Keeping cash and securities on separate ledgers routes cross-ledger trades throu
 
 An E-machine is an economic principal acting in its own name: an individual, merchant, bank, broker, market maker, clearinghouse, fund, or corporation.
 
-On J, end-user wallets and hubs execute the same Entity rules with no on-chain privilege. Neither hubs nor user wallets auto-grant unsecured credit on account open (`CREDIT_REQUEST_CAP_USD = 0n` in `core/account/config/defaults.ts`); credit is extended explicitly via `set_credit_limit`. Off-chain inside Runtime, `profile.isHub` selects two operator defaults:
+On J, end-user wallets and hubs execute the same Entity rules with no on-chain privilege. Neither hubs nor user wallets auto-grant unsecured credit on account open (`CREDIT_REQUEST_CAP_USD = 0n` in `core/account/config/defaults.ts`); credit is extended explicitly via `set_credit_limit`. Off-chain inside Runtime, `profile.isHub` selects what the Entity runs:
 
 | Setting | Hub default | User default | Source |
 |---|---|---|---|
-| Dispute response window | `1 h` | `24 h` | `core/account/config/dispute-config.ts` |
+| Dispute response window | `24 h` | `24 h` | `core/account/config/dispute-config.ts` |
 | Multi-account coordination | Runs Paybook, Orderbook, Lendbook | Client intents | `core/books/` |
 
 A single key, a `3-of-5` board, or nested corporate Entities all authorize transitions with a Hanko witness ([hanko.md](../architecture/hanko.md)).

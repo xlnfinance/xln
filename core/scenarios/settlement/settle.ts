@@ -11,7 +11,7 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
-import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import type { SettlementDiff, SettlementOp } from '../../types/account';
 import { compileOps } from '../../protocol/settlement/operations';
 import {
@@ -252,7 +252,7 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
             type: 'openAccount',
             data: {
               targetEntityId: HUB_ID,
-              disputeConfig: defaultAccountDisputeConfigForParties(ALICE_ID, false, HUB_ID, true),
+              disputeConfig: defaultAccountDisputeConfig(),
               creditAmount: 0n,
             },
           },
