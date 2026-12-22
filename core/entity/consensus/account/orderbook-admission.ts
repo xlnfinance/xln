@@ -3,8 +3,8 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 import {
   deterministicEntityTimestamp,
   findAccountByCounterparty,
-  getTypedCrossJurisdictionBookAdmissionFailure,
 } from '../../../books/swap/cross-j/orderbook';
+import { getCrossJurisdictionBookAdmissionError } from '../../../extensions/cross-j/orderbook';
 import {
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
@@ -88,25 +88,18 @@ export const admitOrderbookOfferForMatching = (
     const account = findAccountByCounterparty(state, offer.accountId);
     if ((account?.status ?? 'active') !== 'active') return null;
     if (account?.state.swapOffers?.has(offer.offerId)) requireCommittedSwapOffer(state, offer);
-    const admissionFailure = getTypedCrossJurisdictionBookAdmissionFailure(
+    // The counterparty times its Account commit: the route can expire, or
+    // its admission close or start resolving, before the offer lands. A dead
+    // route is never booked; its sweep or close releases the source pull.
+    const refusal = getCrossJurisdictionBookAdmissionError(
       state,
       offer.crossJurisdiction,
       deterministicEntityTimestamp(state, env),
     );
-    if (admissionFailure) {
-      if (admissionFailure.kind === 'pending' || admissionFailure.kind === 'risk_reject') {
-        entityLog.debug('crossj.orderbook.admission_pending', {
-          offer: shortOrder(offer.offerId, 8),
-          reason: admissionFailure.message,
-        });
-        return null;
-      }
-      // The counterparty times its Account commit: the route can expire, or
-      // its admission close or start resolving, before the offer lands. A dead
-      // route is never booked; its sweep or close releases the source pull.
+    if (refusal) {
       entityLog.warn('crossj.orderbook.admission_rejected', {
         offer: shortOrder(offer.offerId, 8),
-        reason: admissionFailure.message,
+        reason: refusal,
       });
       return null;
     }

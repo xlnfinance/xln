@@ -4,13 +4,11 @@ import {
   CROSS_J_MAX_FILL_RATIO,
   cloneCrossJurisdictionBookAdmission,
   cloneCrossJurisdictionRoute,
-  compareCrossJurisdictionRouteStatus,
   crossJurisdictionFillRatioAfter,
   deriveCanonicalCrossJurisdictionMarket,
   getCrossJurisdictionCommittedFillAmounts,
   getCrossJurisdictionExecutedAmounts,
   isCrossJurisdictionRouteExpired,
-  isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from './index';
 import {
@@ -124,51 +122,6 @@ export const getCrossJurisdictionLocalUsdCapError = (
 export const isCrossJurisdictionBookRiskRejection = (error: string | null): boolean =>
   Boolean(error?.startsWith('CROSS_J_BOOK_USD_CAP_EXCEEDED:'));
 
-const mergeAdmissionRoute = (
-  existing: CrossJurisdictionSwapRoute | undefined,
-  next: CrossJurisdictionSwapRoute,
-): CrossJurisdictionSwapRoute => {
-  const canonicalNext = cloneCrossJurisdictionRoute(next);
-  if (!existing) return canonicalNext;
-
-  const canonicalExisting = cloneCrossJurisdictionRoute(existing);
-  if (isCrossJurisdictionTerminalStatus(canonicalExisting.status)) {
-    return canonicalExisting;
-  }
-  const merged: CrossJurisdictionSwapRoute = {
-    ...canonicalExisting,
-    ...canonicalNext,
-  };
-  if (compareCrossJurisdictionRouteStatus(canonicalExisting.status, canonicalNext.status) < 0) {
-    merged.status = canonicalExisting.status;
-  }
-  if (
-    canonicalExisting.fillSeq !== undefined &&
-    (canonicalNext.fillSeq === undefined || canonicalExisting.fillSeq > canonicalNext.fillSeq)
-  ) {
-    merged.fillSeq = canonicalExisting.fillSeq;
-    if (canonicalExisting.cumulativeFillRatio !== undefined) {
-      merged.cumulativeFillRatio = canonicalExisting.cumulativeFillRatio;
-    }
-    if (canonicalExisting.executionSourceAmount !== undefined) {
-      merged.executionSourceAmount = canonicalExisting.executionSourceAmount;
-    }
-    if (canonicalExisting.executionTargetAmount !== undefined) {
-      merged.executionTargetAmount = canonicalExisting.executionTargetAmount;
-    }
-  }
-  if (canonicalExisting.sourceCloseProof && !merged.sourceCloseProof) {
-    merged.sourceCloseProof = canonicalExisting.sourceCloseProof;
-  }
-  if (canonicalExisting.targetCloseProof && !merged.targetCloseProof) {
-    merged.targetCloseProof = canonicalExisting.targetCloseProof;
-  }
-  if (canonicalExisting.sourcePull && !merged.sourcePull) merged.sourcePull = canonicalExisting.sourcePull;
-  if (canonicalExisting.targetPull && !merged.targetPull) merged.targetPull = canonicalExisting.targetPull;
-  if (canonicalExisting.routeHash && !merged.routeHash) merged.routeHash = canonicalExisting.routeHash;
-  return merged;
-};
-
 const ADMISSION_ROUTE_INDEX = Symbol('xln.cross-j.admission-route-index');
 
 type EntityStateWithAdmissionRouteIndex = EntityState & {
@@ -253,35 +206,26 @@ export const crossJurisdictionBookAdmissionKey = (route: CrossJurisdictionSwapRo
 export const crossJurisdictionBookOwnerRef = (route: CrossJurisdictionSwapRoute): string =>
   normalizeEntityRef(route.bookOwnerEntityId || route.source.counterpartyEntityId || route.hubEntityId || '');
 
-export const mergeCrossJurisdictionBookAdmission = (
+export const openCrossJurisdictionBookAdmission = (
   currentEntityState: EntityState,
   route: CrossJurisdictionSwapRoute,
   now: number,
 ): CrossJurisdictionBookAdmission => {
-  const canonicalRoute = withCanonicalCrossJurisdictionRouteHash(route);
-  const key = crossJurisdictionBookAdmissionKey(canonicalRoute);
+  const key = crossJurisdictionBookAdmissionKey(route);
   currentEntityState.crossJurisdictionBookAdmissions ??=
     createEmptyEntityCollectionCandidate(cloneCrossJurisdictionBookAdmission);
-  const existing = currentEntityState.crossJurisdictionBookAdmissions.get(key);
-  const mergedRoute = mergeAdmissionRoute(existing?.route, canonicalRoute);
-  const current: CrossJurisdictionBookAdmission = existing
-    ? {
-        ...existing,
-        route: mergedRoute,
-        updatedAt: now,
-      }
-    : {
-        orderId: canonicalRoute.orderId,
-        routeHash: canonicalRoute.routeHash || '',
-        sourceEntityId: normalizeEntityRef(canonicalRoute.source.entityId),
-        bookOwnerEntityId: crossJurisdictionBookOwnerRef(canonicalRoute),
-        status: 'pending',
-        route: mergedRoute,
-        updatedAt: now,
-      };
-  currentEntityState.crossJurisdictionBookAdmissions.set(key, current);
-  indexAdmission(currentEntityState, key, current);
-  return current;
+  const admission: CrossJurisdictionBookAdmission = {
+    orderId: route.orderId,
+    routeHash: route.routeHash || '',
+    sourceEntityId: normalizeEntityRef(route.source.entityId),
+    bookOwnerEntityId: crossJurisdictionBookOwnerRef(route),
+    status: 'admitted',
+    route: cloneCrossJurisdictionRoute(route),
+    updatedAt: now,
+  };
+  currentEntityState.crossJurisdictionBookAdmissions.set(key, admission);
+  indexAdmission(currentEntityState, key, admission);
+  return admission;
 };
 
 export const markCrossJurisdictionBookAdmissionResolving = (
@@ -336,7 +280,7 @@ export const getCrossJurisdictionBookAdmissionError = (
 
   const key = crossJurisdictionBookAdmissionKey(canonicalRoute);
   const admission = currentEntityState.crossJurisdictionBookAdmissions?.get(key);
-  if (!admission) return `CROSS_J_BOOK_ADMISSION_PENDING: order=${canonicalRoute.orderId} leg=both`;
+  if (!admission) return `CROSS_J_BOOK_ADMISSION_MISSING: order=${canonicalRoute.orderId}`;
   if (admission.status === 'closed') {
     return `CROSS_J_BOOK_ADMISSION_CLOSED: order=${canonicalRoute.orderId}`;
   }
@@ -356,18 +300,6 @@ export const getCrossJurisdictionBookAdmissionError = (
   // after both Account locks commit could close a fully collateralized route
   // solely because the authority ask moved between frames.
   return null;
-};
-
-export const isCrossJurisdictionBookAdmissionPending = (error: string | null): boolean =>
-  Boolean(error && error.startsWith('CROSS_J_BOOK_ADMISSION_PENDING:'));
-
-export const assertCrossJurisdictionOrderAdmissible = (
-  currentEntityState: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  now: number,
-): void => {
-  const error = getCrossJurisdictionBookAdmissionError(currentEntityState, route, now);
-  if (error) throw new Error(error);
 };
 
 /**

@@ -8,6 +8,7 @@ import {
   getJurisdictionStackId,
   isJurisdictionStackRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
+import { safeStringify } from '../../../protocol/serialization';
 import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import * as crossJurisdictionBoundary from '../../../extensions/cross-j/boundary';
@@ -70,6 +71,18 @@ export const mergeCrossJurisdictionRoute = (
   ...cloneCrossJurisdictionRoute(existing ?? next),
   ...cloneCrossJurisdictionRoute(next),
 });
+
+/** The route hash does not cover the Pulls: one order is the same only when its Pulls are the same too. */
+export const isSameCrossJurisdictionOpening = (
+  left: CrossJurisdictionSwapRoute,
+  right: CrossJurisdictionSwapRoute,
+): boolean => {
+  const opening = (route: CrossJurisdictionSwapRoute): string => {
+    const { routeHash, sourcePull, targetPull } = cloneCrossJurisdictionRoute(route);
+    return safeStringify([normalizeEntityRef(routeHash), sourcePull, targetPull]);
+  };
+  return opening(left) === opening(right);
+};
 
 export const validateCrossJurisdictionRouteTransition = (
   existing: CrossJurisdictionSwapRoute | undefined,

@@ -25,7 +25,7 @@ import {
   buildCrossJurisdictionFillInstruction,
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionBookAdmissionKeyFor,
-  mergeCrossJurisdictionBookAdmission,
+  openCrossJurisdictionBookAdmission,
   type CrossJurisdictionFillInstruction,
 } from '../../../../extensions/cross-j/orderbook';
 import {
@@ -115,7 +115,7 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
       crossJurisdiction: { ...route },
     });
   }
-  const admission = mergeCrossJurisdictionBookAdmission(state, route, NOW);
+  const admission = openCrossJurisdictionBookAdmission(state, route, NOW);
   admission.status = 'admitted';
   const namespacedOrderId = swapKey(sourceUser, route.orderId);
   const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId);

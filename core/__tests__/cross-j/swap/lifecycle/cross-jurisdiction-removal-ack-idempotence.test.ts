@@ -13,7 +13,7 @@ import {
   isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j';
-import { mergeCrossJurisdictionBookAdmission } from '../../../../extensions/cross-j/orderbook';
+import { openCrossJurisdictionBookAdmission } from '../../../../extensions/cross-j/orderbook';
 import { getStaticSwapTokenDimensions } from '../../../../books/swap/types';
 import { createEmptyEnv } from '../../../../runtime';
 import type { AccountTx } from '../../../../types/account';
@@ -72,7 +72,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   const remoteBook = makeState(targetHub, targetHubSigner, targetJ, targetUser);
   remoteBook.timestamp = NOW;
   remoteBook.crossJurisdictionSwaps?.set(route.orderId, route);
-  mergeCrossJurisdictionBookAdmission(remoteBook, route, NOW).status = 'admitted';
+  openCrossJurisdictionBookAdmission(remoteBook, route, NOW).status = 'admitted';
   const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, remoteBook, {
     type: 'removeCrossJurisdictionBookOrder',
     data: {
@@ -95,7 +95,7 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
     status: 'clearing',
   };
   sourceState.crossJurisdictionSwaps?.set(route.orderId, clearingRoute);
-  mergeCrossJurisdictionBookAdmission(sourceState, clearingRoute, NOW).status = 'resolving';
+  openCrossJurisdictionBookAdmission(sourceState, clearingRoute, NOW).status = 'resolving';
   const account = getTestAccountForWrite(sourceState, sourceUser);
   const sourcePull = route.sourcePull;
   if (!sourcePull) throw new Error('TEST_SOURCE_PULL_MISSING');
@@ -199,7 +199,7 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   const remoteBook = makeState(targetHub, targetHubSigner, targetJ, targetUser);
   remoteBook.timestamp = NOW;
   remoteBook.crossJurisdictionSwaps?.set(route.orderId, progressed);
-  mergeCrossJurisdictionBookAdmission(remoteBook, progressed, NOW).status = 'admitted';
+  openCrossJurisdictionBookAdmission(remoteBook, progressed, NOW).status = 'admitted';
   const removal = handleRemoveCrossJurisdictionBookOrderEntityTx(env, remoteBook, {
     type: 'removeCrossJurisdictionBookOrder',
     data: { orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, route, reason: 'cancel_request' },
@@ -211,7 +211,7 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser);
   sourceState.timestamp = NOW;
   sourceState.crossJurisdictionSwaps?.set(route.orderId, { ...route });
-  mergeCrossJurisdictionBookAdmission(sourceState, route, NOW).status = 'resolving';
+  openCrossJurisdictionBookAdmission(sourceState, route, NOW).status = 'resolving';
   const account = getTestAccountForWrite(sourceState, sourceUser);
   putTestAccountSwapOffer(account, {
     offerId: route.orderId,

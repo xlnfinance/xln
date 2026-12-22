@@ -53,7 +53,7 @@ import {
   findCrossJurisdictionBookAdmissionForAck,
 } from '../../../books/swap/cross-j/orderbook';
 
-import { mergeCrossJurisdictionBookAdmission } from '../../../extensions/cross-j/orderbook';
+import { openCrossJurisdictionBookAdmission } from '../../../extensions/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionPullBinding,
@@ -501,7 +501,7 @@ describe('audit fail-fast regressions', () => {
     });
     state.accounts.set(sourceUser, account);
     state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
-    mergeCrossJurisdictionBookAdmission(state, route, env.state.timestamp).status = 'admitted';
+    openCrossJurisdictionBookAdmission(state, route, env.state.timestamp).status = 'admitted';
 
     const result = await handlePrepareDispute(
       state,

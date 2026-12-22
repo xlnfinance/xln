@@ -5,14 +5,12 @@ import { normalizeEntityRef , findAccountKey } from '../../account-key';
 import { getTokenInfo } from '../../../../account/utils';
 import {
   deterministicEntityTimestamp,
-  getTypedCrossJurisdictionBookAdmissionFailure,
 } from '../../../../books/swap/cross-j/orderbook';
 import {
   cloneCrossJurisdictionRoute,
-  compareCrossJurisdictionRouteStatus,
   applyCrossJurisdictionFillProgress,
   getCrossJurisdictionExecutedAmounts,
-  isCrossJurisdictionTerminalStatus,
+  isCrossJurisdictionRouteExpired,
   transitionCrossJurisdictionRouteStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
@@ -23,7 +21,7 @@ import {
   crossJurisdictionBookOwnerRef,
   getCrossJurisdictionRouteRemainingAmounts,
   markCrossJurisdictionBookAdmissionClosed,
-  mergeCrossJurisdictionBookAdmission,
+  openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
 import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -42,8 +40,8 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { scheduleHook } from '../../../scheduler';
 import {
+  isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
-  validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import type { SwapOfferEvent } from '../account/orderbook/offers';
 import { normalizeSwapOfferForOrderbook } from '../../../../books/swap/swap-execution';
@@ -190,72 +188,28 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
     throw rejectFailure('CROSS_J_BOOK_ADMIT_WRONG_OWNER', `CROSS_J_BOOK_ADMIT_WRONG_OWNER: order=${route.orderId} owner=${bookOwner} current=${newState.entityId}`);
   }
   const admissionKey = crossJurisdictionBookAdmissionKey(route);
-  const existingAdmission = newState.crossJurisdictionBookAdmissions?.get(admissionKey);
-  if (existingAdmission?.status === 'closed' || existingAdmission?.status === 'resolving') {
-    if ((existingAdmission.routeHash || '').toLowerCase() !== (route.routeHash || '').toLowerCase()) {
-      throw rejectFailure('CROSS_J_BOOK_ADMIT_ROUTE_INVALID', `CROSS_J_BOOK_ADMIT_ROUTE_INVALID: order=${route.orderId} existing admission route hash mismatch`);
-    }
-    addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: duplicate ${existingAdmission.status}`);
+  const admitted = newState.crossJurisdictionBookAdmissions?.get(admissionKey);
+  const stored = newState.crossJurisdictionSwaps?.get(route.orderId);
+  if ([admitted?.route, stored].some(held => held && !isSameCrossJurisdictionOpening(held, route))) {
+    throw rejectFailure('CROSS_J_BOOK_ADMIT_ROUTE_INVALID', `CROSS_J_BOOK_ADMIT_ROUTE_INVALID: order=${route.orderId} names another opening`);
+  }
+  if (admitted) {
+    addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: duplicate ${admitted.status}`);
     return { newState, outputs: [], swapOffersCreated: [] };
   }
-
-  newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-    newState.crossJurisdictionSwaps,
-    cloneCrossJurisdictionRoute,
-  );
-  const existing = newState.crossJurisdictionSwaps.get(route.orderId);
-  if (!existing || !isCrossJurisdictionTerminalStatus(existing.status)) {
-    const transitionError = validateCrossJurisdictionRouteTransition(existing, route);
-    const existingRouteHash = existing?.routeHash?.toLowerCase();
-    const routeHash = route.routeHash?.toLowerCase();
-    const staleSameRoute =
-      Boolean(existingRouteHash && routeHash) &&
-      existingRouteHash === routeHash &&
-      compareCrossJurisdictionRouteStatus(existing?.status, route.status) < 0;
-    if (transitionError && !staleSameRoute) {
-      throw rejectFailure('CROSS_J_BOOK_ADMIT_ROUTE_INVALID', `CROSS_J_BOOK_ADMIT_ROUTE_INVALID: order=${route.orderId} ${transitionError}`);
-    }
-    newState.crossJurisdictionSwaps.set(
-      route.orderId,
-      staleSameRoute && existing
-        ? mergeCrossJurisdictionRoute(route, existing)
-        : mergeCrossJurisdictionRoute(existing, route),
+  if (!route.sourcePull || !route.targetPull || isCrossJurisdictionRouteExpired(route, now)) {
+    throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', `CROSS_J_BOOK_ADMIT_REJECTED: order=${route.orderId}`);
+  }
+  // What this Entity already knows of the order stays: the message can only repeat it.
+  if (!stored) {
+    newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
+      newState.crossJurisdictionSwaps,
+      cloneCrossJurisdictionRoute,
     );
+    newState.crossJurisdictionSwaps.set(route.orderId, cloneCrossJurisdictionRoute(route));
   }
-
-  const admission = mergeCrossJurisdictionBookAdmission(newState, route, now);
-
+  const admission = openCrossJurisdictionBookAdmission(newState, route, now);
   const offerEvent = buildCommittedCrossJurisdictionOfferEvent(newState, admission.route);
-
-  const admissionFailure = getTypedCrossJurisdictionBookAdmissionFailure(
-    newState,
-    admission.route,
-    now,
-  );
-  if (admissionFailure) {
-    if (admissionFailure.kind === 'pending') {
-      addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: pending ${admissionFailure.message}`);
-      return { newState, outputs: [], swapOffersCreated: [] };
-    }
-    if (admissionFailure.kind === 'risk_reject') {
-      // Oversize or unpriced orders are normal Hub admission rejections, not
-      // corrupt consensus inputs. Persist the exact reason and leave the
-      // bilateral route available for its explicit manual cancellation path.
-      markCrossJurisdictionBookAdmissionClosed(
-        newState,
-        admission.route.source.entityId,
-        admission.route.orderId,
-        now,
-      );
-      addMessage(newState, `🌉 Cross-j book reject ${route.orderId}: ${admissionFailure.message}`);
-      return { newState, outputs: [], swapOffersCreated: [] };
-    }
-    // An expired, closed, resolving or mismatched route at admission.
-    throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', admissionFailure.message);
-  }
-
-  admission.status = 'admitted';
-  admission.updatedAt = now;
   const expiresAt = Number(admission.route.expiresAt);
   if (newState.crontabState && Number.isSafeInteger(expiresAt) && expiresAt > 0) {
     scheduleHook(newState.crontabState, {

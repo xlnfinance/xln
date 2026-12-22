@@ -39,7 +39,6 @@ interface CrossJurisdictionDisputeConfig {
 type CrossJurisdictionBookLeg = 'source' | 'target';
 
 export type CrossJurisdictionBookStatus =
-  | 'pending'
   | 'admitted'
   | 'resolving'
   | 'closed';

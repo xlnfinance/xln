@@ -46,27 +46,8 @@ export function cooperativeCrossJurisdictionSourceSpend(
   return exact;
 }
 
-const CROSS_J_STATUS_RANK: Record<CrossJurisdictionSwapStatus, number> = {
-  intent: 10,
-  target_prepared: 20,
-  resting: 40,
-  partially_filled: 50,
-  clear_requested: 60,
-  clearing: 70,
-  settled: 120,
-  cancelled: 120,
-  expired: 120,
-};
-
 export function isCrossJurisdictionTerminalStatus(status: CrossJurisdictionSwapStatus | undefined): boolean {
   return status === 'settled' || status === 'cancelled' || status === 'expired';
-}
-
-export function compareCrossJurisdictionRouteStatus(
-  current: CrossJurisdictionSwapStatus | undefined,
-  next: CrossJurisdictionSwapStatus | undefined,
-): number {
-  return (CROSS_J_STATUS_RANK[next || 'intent'] ?? 0) - (CROSS_J_STATUS_RANK[current || 'intent'] ?? 0);
 }
 
 const CROSS_J_ALLOWED_TRANSITIONS: Record<CrossJurisdictionSwapStatus, ReadonlySet<CrossJurisdictionSwapStatus>> = {

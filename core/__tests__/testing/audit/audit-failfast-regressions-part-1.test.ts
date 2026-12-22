@@ -56,7 +56,6 @@ import { generateProposalId } from '../../../entity/tx/processing/proposals';
 
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
-import { assertCrossJurisdictionOrderAdmissible } from '../../../books/swap/cross-j/orderbook';
 
 import { getCrossJurisdictionBookAdmissionError } from '../../../extensions/cross-j/orderbook';
 
@@ -1991,7 +1990,7 @@ describe('audit fail-fast regressions', () => {
     env.state.timestamp = 1_000;
 
     expect(getCrossJurisdictionBookAdmissionError(state, restingRoute, env.state.timestamp)).toContain(
-      'CROSS_J_BOOK_ADMISSION_PENDING',
+      'CROSS_J_BOOK_ADMISSION_MISSING',
     );
     const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(env, state, {
       type: 'admitCrossJurisdictionBookOrder',
@@ -1999,7 +1998,7 @@ describe('audit fail-fast regressions', () => {
     });
     expect(admitted.swapOffersCreated).toHaveLength(1);
     expect(admitted.newState.crossJurisdictionBookAdmissions?.values().next().value?.status).toBe('admitted');
-    expect(() => assertCrossJurisdictionOrderAdmissible(admitted.newState, restingRoute, env.state.timestamp)).not.toThrow();
+    expect(getCrossJurisdictionBookAdmissionError(admitted.newState, restingRoute, env.state.timestamp)).toBeNull();
 
     const admission = admitted.newState.crossJurisdictionBookAdmissions?.values().next().value;
     if (!admission) throw new Error('test fixture missing cross-j admission');

@@ -823,6 +823,30 @@ test('a repeated registration cannot teach the book trades it never made', async
   }
 });
 
+/** The route hash does not cover the Pulls. */
+test('a repeated opening message never rewrites what an Entity holds', async () => {
+  const route = resting();
+  const otherPull = { ...route, targetPull: { ...route.targetPull!, pullId: `0x${'ee'.repeat(32)}` } };
+  const registered = context('targetHub');
+  registered.state.crossJurisdictionSwaps!.set(route.orderId, route);
+  for (const repeat of [route, otherPull]) {
+    const result = await applyEntityTx(registered.env, registered.state, { type: 'registerCrossJurisdictionSwap', data: { route: repeat } });
+    expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
+    expect(result.accountTxs ?? []).toEqual([]);
+  }
+  const book = context(crossJurisdictionBookOwnerRef(route) === entity('02') ? 'sourceHub' : 'targetHub');
+  const admit = (state: EntityState, repeat: CrossJurisdictionSwapRoute) =>
+    applyEntityTx(book.env, state, { type: 'admitCrossJurisdictionBookOrder', data: { route: repeat } });
+  const { newState } = await admit(book.state, route);
+  const held = newState.crossJurisdictionBookAdmissions!.values().next().value;
+  expect(held).toMatchObject({ status: 'admitted', route });
+  expect((await admit(newState, otherPull)).skippedError).toContain('CROSS_J_BOOK_ADMIT_ROUTE_INVALID');
+  const repeated = await admit(newState, route);
+  expect(repeated.skippedError).toBeUndefined();
+  expect(repeated.newState.crossJurisdictionBookAdmissions!.values().next().value).toEqual(held);
+  expect(repeated.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(newState.crossJurisdictionSwaps!.get(route.orderId));
+});
+
 for (const status of ['partially_filled', 'clear_requested'] as const) test(`a removal ACK with other amounts for the same step of a ${status} order is refused`, async () => {
   const { state, env } = context('sourceHub');
   const step = { status, fillSeq: 1, cumulativeFillRatio: 7_282, executionSourceAmount: 100n, executionTargetAmount: 100n };

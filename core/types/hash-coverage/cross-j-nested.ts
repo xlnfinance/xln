@@ -17,7 +17,6 @@ type TargetRegistryRecord = NonNullable<CrossJurisdictionSwapRoute['targetRegist
 type PendingRegistryReveal = NonNullable<CrossJurisdictionSwapRoute['pendingSourceRegistryReveal']>;
 
 export const CROSS_JURISDICTION_BOOK_STATUSES = [
-  'pending',
   'admitted',
   'resolving',
   'closed',

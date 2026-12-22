@@ -2001,6 +2001,77 @@ fn a_book_admits_only_an_untraded_order() {
     apply_admit(&mut state, &tx(kind, opening)).expect("an untraded order");
 }
 
+/// The route hash does not cover the Pulls.
+#[test]
+fn a_repeated_opening_message_never_rewrites_what_an_entity_holds() {
+    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+    let register = EntityTxKind::RegisterCrossJurisdictionSwap;
+    let opening = canonical_route(&route("resting", true), kind).unwrap();
+    let mut other_pull = opening.clone();
+    let mut pull = field(&other_pull, "targetPull").unwrap().clone();
+    set(
+        &mut pull,
+        "pullId",
+        string(&format!("0x{}", "ee".repeat(32))),
+    )
+    .unwrap();
+    set(&mut other_pull, "targetPull", pull).unwrap();
+
+    let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
+    apply_admit(&mut state, &tx(kind, opening.clone())).expect("the first admission");
+    let held = state.clone();
+    assert!(matches!(
+        apply_admit(&mut state, &tx(kind, other_pull.clone())),
+        Err(EntityKernelError::RejectedEntityTx { .. })
+    ));
+    assert_eq!(state, held);
+    let repeated = apply_admit(&mut state, &tx(kind, opening.clone())).expect("a repeat");
+    assert_eq!(state, held);
+    assert!(repeated.orderbook_deltas.is_empty());
+    for repeat in [opening, other_pull] {
+        let repeated = apply_register(&mut state, &Default::default(), &tx(register, repeat))
+            .expect("a repeated registration");
+        assert_eq!(state, held);
+        assert!(repeated.proposal_work.is_empty());
+    }
+}
+
+/// The book confirms a removal from its own order, never from the route the message brings.
+#[test]
+fn only_an_opening_message_brings_the_route_of_an_unknown_order() {
+    let remove = EntityTxKind::RemoveCrossJurisdictionBookOrder;
+    let opening = canonical_route(&route("resting", true), remove).unwrap();
+    let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
+    let removal = projected(
+        remove,
+        obj(vec![
+            ("orderId", string("order-1")),
+            (
+                "sourceEntityId",
+                string(nested_text(&opening, "source", "entityId").unwrap()),
+            ),
+            ("route", opening.clone()),
+        ]),
+    )
+    .unwrap();
+    semantic_route(&state, &removal).expect_err("the book has no such order");
+
+    let mut stored = opening.clone();
+    set(
+        &mut stored,
+        "routeHash",
+        string(&format!("0x{}", "ab".repeat(32))),
+    )
+    .unwrap();
+    collection(&mut state.cross_jurisdiction_swaps)
+        .insert("order-1".into(), stored)
+        .unwrap();
+    semantic_route(&state, &removal).expect_err("another order has this id");
+    let registration = tx(EntityTxKind::RegisterCrossJurisdictionSwap, opening.clone());
+    let route = semantic_route(&state, &registration).expect("its handler compares the hashes");
+    assert_eq!(route, &opening);
+}
+
 /// A notice without its step or totals never reaches the reducer.
 #[test]
 fn a_fill_notice_needs_its_step_and_both_totals() {

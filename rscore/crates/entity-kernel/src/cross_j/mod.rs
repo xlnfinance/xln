@@ -2016,11 +2016,25 @@ fn semantic_route<'a>(
             )
         })?;
     let supplied = tx.frame_data().and_then(|data| field(data, "route"));
+    // An opening message brings its route, and its handler compares it with the stored one.
+    let opening = matches!(
+        tx.kind,
+        EntityTxKind::PrepareCrossJurisdictionSwap
+            | EntityTxKind::RegisterCrossJurisdictionSwap
+            | EntityTxKind::AdmitCrossJurisdictionBookOrder
+    );
     let stored = state
         .cross_jurisdiction_swaps
         .as_ref()
-        .and_then(|routes| routes.get(order_id));
-    let route = stored.or(supplied).ok_or_else(|| {
+        .and_then(|routes| routes.get(order_id))
+        .filter(|_| !opening);
+    // Only these two may name an unknown order; their handlers refuse it.
+    let answers_unknown = matches!(
+        tx.kind,
+        EntityTxKind::CrossPullClose | EntityTxKind::CrossJurisdictionBookOrderRemoved
+    );
+    let carried = supplied.filter(|_| opening || answers_unknown);
+    let route = stored.or(carried).ok_or_else(|| {
         rejected(
             EntityTxKind::RuntimeOutput,
             format!("RUNTIME_OUTPUT_ROUTE_MISSING:{order_id}"),
@@ -3179,29 +3193,27 @@ fn apply_register(
             ..Default::default()
         });
     }
-    // Registration retry never replays opening Account work or resurrects finality.
-    let opening = existing
-        .is_none_or(|prior| matches!(text(prior, "status"), Some("intent" | "target_prepared")));
-    let proposal_work = if opening {
-        // Only hubs admit signed Account work; users only store the mirror.
-        let work = registration_work(state, &route, tx.kind)?;
-        for lane in &work {
-            let refusal = registration_refusal(state, account_views, &order_id, lane)?;
-            if let Some(detail) = refusal {
-                return Ok(CrossJurisdictionApplyResult {
-                    events: vec![EntityFrameEvent::Status {
-                        message: format!(
-                            "❌ Cross-j register {order_id} rejected before Account queue: {detail}"
-                        ),
-                    }],
-                    ..Default::default()
-                });
-            }
+    // A repeat changes nothing: the Pulls and the Account work of the first registration stand.
+    if existing
+        .is_some_and(|prior| !matches!(text(prior, "status"), Some("intent" | "target_prepared")))
+    {
+        return Ok(CrossJurisdictionApplyResult::default());
+    }
+    // Only hubs admit signed Account work; users only store the mirror.
+    let proposal_work = registration_work(state, &route, tx.kind)?;
+    for lane in &proposal_work {
+        let refusal = registration_refusal(state, account_views, &order_id, lane)?;
+        if let Some(detail) = refusal {
+            return Ok(CrossJurisdictionApplyResult {
+                events: vec![EntityFrameEvent::Status {
+                    message: format!(
+                        "❌ Cross-j register {order_id} rejected before Account queue: {detail}"
+                    ),
+                }],
+                ..Default::default()
+            });
         }
-        work
-    } else {
-        Vec::new()
-    };
+    }
     let mut merged = existing.cloned().unwrap_or_else(|| route.clone());
     for (key, value) in object(&route).unwrap() {
         set(&mut merged, key, value.clone())?;
@@ -3269,49 +3281,25 @@ fn route_transition_allowed(current: Option<&str>, next: Option<&str>) -> bool {
     )
 }
 
-fn status_rank(status: Option<&str>) -> u8 {
-    match status {
-        Some("intent") => 0,
-        Some("target_prepared") => 1,
-        Some("resting") => 2,
-        Some("partially_filled") => 3,
-        Some("clear_requested") => 4,
-        Some("clearing") => 5,
-        Some("settled") | Some("cancelled") | Some("expired") => 6,
-        _ => 0,
+/// The route hash does not cover the Pulls: one order is the same only when its Pulls are the same too.
+fn is_same_opening(
+    left: &CanonicalValue,
+    right: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<bool, EntityKernelError> {
+    if text(left, "routeHash").map(normalized) != text(right, "routeHash").map(normalized) {
+        return Ok(false);
     }
-}
-
-/// One order on its book: what later messages may add, and never take back.
-fn merge_admission_route(
-    prior: Option<&CanonicalValue>,
-    next: &CanonicalValue,
-) -> Result<CanonicalValue, EntityKernelError> {
-    let Some(prior) = prior else {
-        return Ok(next.clone());
-    };
-    if terminal_route(prior) {
-        return Ok(prior.clone());
-    }
-    let mut merged = committed::merge_route(Some(prior), next)?;
-    let mut kept = Vec::new();
-    if status_rank(text(prior, "status")) > status_rank(text(next, "status")) {
-        kept.push("status");
-    }
-    if unsigned(prior, "fillSeq") > unsigned(next, "fillSeq") {
-        kept.extend([
-            "fillSeq",
-            "cumulativeFillRatio",
-            "executionSourceAmount",
-            "executionTargetAmount",
-        ]);
-    }
-    for name in kept {
-        if let Some(value) = field(prior, name) {
-            set(&mut merged, name, value.clone())?;
+    for name in ["sourcePull", "targetPull"] {
+        let same = match (field(left, name), field(right, name)) {
+            (Some(left), Some(right)) => setup::same_route(left, right, kind)?,
+            (left, right) => left.is_none() && right.is_none(),
+        };
+        if !same {
+            return Ok(false);
         }
     }
-    Ok(merged)
+    Ok(true)
 }
 
 /// Parity target: `handleAdmitCrossJurisdictionBookOrderEntityTx`
@@ -3348,62 +3336,58 @@ fn apply_admit(
         .as_ref()
         .and_then(|values| values.get(&admission_key))
         .cloned();
-    if let Some(existing) = &existing {
-        if text(existing, "routeHash").map(normalized) != Some(route_hash.clone()) {
-            return Err(refuse(&format!("ROUTE_INVALID:{order_id}")));
-        }
-        if let Some(status @ ("closed" | "resolving")) = text(existing, "status") {
-            return Ok(CrossJurisdictionApplyResult {
-                events: vec![EntityFrameEvent::Status {
-                    message: format!("🌉 Cross-j book admit {order_id}: duplicate {status}"),
-                }],
-                ..Default::default()
-            });
+    let stored = state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .and_then(|routes| routes.get(&order_id));
+    let admitted_route = existing.as_ref().and_then(|row| field(row, "route"));
+    for held in admitted_route.into_iter().chain(stored) {
+        if !is_same_opening(held, &canonical, tx.kind)? {
+            return Err(refuse(&format!(
+                "ROUTE_INVALID:{order_id}:names another opening"
+            )));
         }
     }
-    let prior_route = existing.as_ref().and_then(|row| field(row, "route"));
-    let admitted_route = merge_admission_route(prior_route, &canonical)?;
-    if field(&admitted_route, "sourcePull").is_none()
-        || field(&admitted_route, "targetPull").is_none()
-        || route_runtime_expired(&admitted_route, state.timestamp)
+    if let Some(existing) = &existing {
+        let status = text(existing, "status").unwrap_or_default();
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!("🌉 Cross-j book admit {order_id}: duplicate {status}"),
+            }],
+            ..Default::default()
+        });
+    }
+    if field(&canonical, "sourcePull").is_none()
+        || field(&canonical, "targetPull").is_none()
+        || route_runtime_expired(&canonical, state.timestamp)
     {
         return Err(refuse(&format!("REJECTED:{order_id}")));
     }
-    let swaps = collection(&mut state.cross_jurisdiction_swaps);
-    let mirror = swaps.get(&order_id).filter(|route| !terminal_route(route));
-    if let Some(mirror) = mirror {
-        let ahead = status_rank(text(mirror, "status")) > status_rank(text(&canonical, "status"))
-            && text(mirror, "routeHash").map(normalized) == Some(route_hash.clone());
-        if !ahead && let Some(error) = route_transition_error(mirror, &canonical) {
-            return Err(refuse(&format!("ROUTE_INVALID:{order_id}:{error}")));
-        }
-        let merged = if ahead {
-            committed::merge_route(Some(&canonical), mirror)?
-        } else {
-            committed::merge_route(Some(mirror), &canonical)?
-        };
-        swaps.insert(order_id.clone(), merged)?;
-    } else if swaps.get(&order_id).is_none() {
-        swaps.insert(order_id.clone(), canonical)?;
+    // What this Entity already knows of the order stays: the message can only repeat it.
+    if stored.is_none() {
+        collection(&mut state.cross_jurisdiction_swaps)
+            .insert(order_id.clone(), canonical.clone())?;
     }
     let now = CanonicalValue::Number(
         CanonicalNumber::try_from_u64(state.timestamp)
             .map_err(|_| invalid(tx.kind, "TIMESTAMP_UNSAFE"))?,
     );
-    let mut admission = existing.unwrap_or_else(|| CanonicalValue::Object(Vec::new()));
-    for (name, value) in [
-        ("orderId", string(&order_id)),
-        ("routeHash", string(&route_hash)),
-        ("sourceEntityId", string(&source_entity)),
-        ("bookOwnerEntityId", string(&book_owner)),
-        ("status", string("admitted")),
-        ("route", admitted_route.clone()),
-        ("updatedAt", now.clone()),
-    ] {
-        set(&mut admission, name, value)?;
-    }
+    let admission = CanonicalValue::Object(
+        [
+            ("orderId", string(&order_id)),
+            ("routeHash", string(&route_hash)),
+            ("sourceEntityId", string(&source_entity)),
+            ("bookOwnerEntityId", string(&book_owner)),
+            ("status", string("admitted")),
+            ("route", canonical.clone()),
+            ("updatedAt", now),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect(),
+    );
     if let Some(crontab) = state.crontab.as_mut()
-        && let Some(expires_at) = unsigned(&admitted_route, "expiresAt")
+        && let Some(expires_at) = unsigned(&canonical, "expiresAt")
         && expires_at > 0
     {
         crate::schedule_hook(
@@ -3418,7 +3402,7 @@ fn apply_admit(
         )?;
     }
     collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
-    let (account_id, offer) = cross_jurisdiction_working_offer(&admitted_route)?;
+    let (account_id, offer) = cross_jurisdiction_working_offer(&canonical)?;
     let reason = tx
         .frame_data()
         .and_then(|data| text(data, "reason"))

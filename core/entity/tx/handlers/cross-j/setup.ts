@@ -553,40 +553,40 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
     addMessage(newState, `❌ Cross-j swap ${route.orderId} register blocked: ${transitionError}`);
     return { newState, outputs: [] };
   }
-  const openingTransition =
-    !existing || existing.status === 'intent' || existing.status === 'target_prepared';
-  if (openingTransition) {
-    const localPull = localEntityId === sourceHubEntityId
-      ? route.sourcePull
-      : localEntityId === targetHubEntityId
-        ? route.targetPull
-        : undefined;
-    const localPeer = localEntityId === sourceHubEntityId
-      ? route.source.entityId
-      : route.target.counterpartyEntityId;
-    if (localPull) {
-      const accountId = findAccountKey(newState, localPeer);
-      const account = accountId ? newState.accounts.get(accountId) : undefined;
-      if (!account) throw rejectFailure('CROSS_J_REGISTER_ACCOUNT_MISSING', `CROSS_J_REGISTER_ACCOUNT_MISSING:${route.orderId}:${localPeer}`);
-      const pullTx = (localEntityId === sourceHubEntityId
-        ? buildSourceRegistrationTxs(newState, route)
-        : buildTargetRegistrationTxs(newState, route))
-        .find(target => target.tx.type === 'cross_pull_lock')?.tx;
-      if (!pullTx || pullTx.type !== 'cross_pull_lock') {
-        throw haltRuntimeFailure("CROSS_J_REGISTER_PULL_TX_MISSING", `CROSS_J_REGISTER_PULL_TX_MISSING:${route.orderId}`);
-      }
-      // Every opening and payment we queued earlier takes its capacity first.
-      const queued = [
-        ...(account.pendingFrame?.accountTxs ?? []),
-        ...account.mempool,
-        ...(env.accountAuthorityEntityStage?.stagedAccountTxs(localPeer) ?? []),
-      ];
-      const reserved = queuedTokenDebit(account, queued, pullTx.data.tokenId, pullTx.data.amount < 0n);
-      const admissionError = getPullLockAdmissionError(account.state, pullTx, reserved);
-      if (admissionError) {
-        addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
-        return { newState, outputs: [] };
-      }
+  // A repeat changes nothing: the Pulls and the Account work of the first registration stand.
+  if (existing && existing.status !== 'intent' && existing.status !== 'target_prepared') {
+    return { newState, outputs: [] };
+  }
+  const localPull = localEntityId === sourceHubEntityId
+    ? route.sourcePull
+    : localEntityId === targetHubEntityId
+      ? route.targetPull
+      : undefined;
+  const localPeer = localEntityId === sourceHubEntityId
+    ? route.source.entityId
+    : route.target.counterpartyEntityId;
+  if (localPull) {
+    const accountId = findAccountKey(newState, localPeer);
+    const account = accountId ? newState.accounts.get(accountId) : undefined;
+    if (!account) throw rejectFailure('CROSS_J_REGISTER_ACCOUNT_MISSING', `CROSS_J_REGISTER_ACCOUNT_MISSING:${route.orderId}:${localPeer}`);
+    const pullTx = (localEntityId === sourceHubEntityId
+      ? buildSourceRegistrationTxs(newState, route)
+      : buildTargetRegistrationTxs(newState, route))
+      .find(target => target.tx.type === 'cross_pull_lock')?.tx;
+    if (!pullTx || pullTx.type !== 'cross_pull_lock') {
+      throw haltRuntimeFailure("CROSS_J_REGISTER_PULL_TX_MISSING", `CROSS_J_REGISTER_PULL_TX_MISSING:${route.orderId}`);
+    }
+    // Every opening and payment we queued earlier takes its capacity first.
+    const queued = [
+      ...(account.pendingFrame?.accountTxs ?? []),
+      ...account.mempool,
+      ...(env.accountAuthorityEntityStage?.stagedAccountTxs(localPeer) ?? []),
+    ];
+    const reserved = queuedTokenDebit(account, queued, pullTx.data.tokenId, pullTx.data.amount < 0n);
+    const admissionError = getPullLockAdmissionError(account.state, pullTx, reserved);
+    if (admissionError) {
+      addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
+      return { newState, outputs: [] };
     }
   }
   newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
@@ -595,7 +595,6 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   );
   newState.crossJurisdictionSwaps.set(route.orderId, mergeCrossJurisdictionRoute(existing, route));
   addMessage(newState, `🌉 Cross-j swap ${route.orderId} registered`);
-  if (!openingTransition) return { newState, outputs: [] };
 
   if (localEntityId === sourceHubEntityId) {
     const prepared = {
