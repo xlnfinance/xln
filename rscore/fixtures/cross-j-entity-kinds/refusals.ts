@@ -51,9 +51,9 @@ const remove = (route: Route, confirm: { sourceAccountId?: string } = {}): Entit
   type: 'removeCrossJurisdictionBookOrder',
   data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, route, ...confirm },
 });
-const removed = (route: Route): EntityTx => ({
+const removed = (route: Route, fields: { orderId?: string; sourceEntityId?: string } = {}): EntityTx => ({
   type: 'crossJurisdictionBookOrderRemoved',
-  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER, removedAt: NOW, route },
+  data: { orderId: route.orderId, sourceEntityId: SOURCE_USER, sourceAccountId: SOURCE_USER, removedAt: NOW, route, ...fields },
 });
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
@@ -203,6 +203,8 @@ const cases = (): Case[] => {
     { name: 'remove-wrong-hash', initial: sourceHub(resting()), tx: remove({ ...resting(), routeHash: OTHER }) },
     { name: 'remove-at-another-hub', initial: targetHub(resting()), tx: remove(resting()) },
     { name: 'remove-other-terms', initial: withAdmission({}), tx: remove(resting(materialized(moreGive))) },
+    { name: 'removed-other-order', initial: sourceHub(resting()), tx: removed(resting(), { orderId: 'other' }) },
+    { name: 'removed-other-user', initial: sourceHub(resting()), tx: removed(resting(), { sourceEntityId: OTHER }) },
     { name: 'removed-wrong-hash', initial: sourceHub(resting()), tx: removed({ ...resting(), routeHash: OTHER }) },
     { name: 'removed-at-another-hub', initial: targetHub(resting()), tx: removed(resting()) },
     { name: 'removed-unknown-order', initial: sourceHub(), tx: removed(resting()) },

@@ -471,6 +471,26 @@ describe('the life of a cross-chain order in Entity state', () => {
     expect(source.crossJurisdictionSwaps?.has('one-too-many')).toBe(false);
   });
 
+  test('a removal receipt must name its own order and source user before it can clear a Pull', async () => {
+    const fixture = setup('route-lifetime-receipt');
+    const { env, source, sourceUser, targetUser } = fixture;
+    const route = fixture.resting('order-1');
+    storeCrossJurisdictionRoute(source, route);
+    putSourcePull(fixture, route);
+    const receipt = {
+      orderId: route.orderId, sourceEntityId: sourceUser, sourceAccountId: sourceUser, removedAt: CREATED_AT, route,
+    };
+    const before = computeCanonicalEntityConsensusStateHash(source);
+    for (const mismatch of [{ orderId: 'other' }, { sourceEntityId: targetUser }]) {
+      const result = await applyEntityTx(env, source, {
+        type: 'crossJurisdictionBookOrderRemoved', data: { ...receipt, ...mismatch },
+      });
+      expect(result.skippedError).toContain('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH');
+      expect(result.outputs).toEqual([]);
+      expect(computeCanonicalEntityConsensusStateHash(result.newState)).toBe(before);
+    }
+  });
+
   test('a user can prepare a dispute without waiting for either hub to remove the order', async () => {
     const fixture = setup('route-lifetime-user-dispute');
     const { env, sourceUser } = fixture;

@@ -31,6 +31,10 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
   if (normalizeEntityRef(newState.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) {
     throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_SOURCE_HUB_REQUIRED', `CROSS_J_BOOK_REMOVAL_ACK_SOURCE_HUB_REQUIRED:order=${route.orderId}:entity=${newState.entityId}`);
   }
+  if (entityTx.data.orderId !== route.orderId ||
+      normalizeEntityRef(entityTx.data.sourceEntityId) !== normalizeEntityRef(route.source.entityId)) {
+    throw rejectFailure('CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH');
+  }
   const visible = newState.accounts.get(entityTx.data.sourceAccountId);
   const currentRoute = newState.crossJurisdictionSwaps?.get(route.orderId);
   if (!currentRoute) {
