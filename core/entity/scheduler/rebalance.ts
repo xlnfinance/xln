@@ -21,7 +21,7 @@ import {
   initJBatch,
   scheduledBatchRoom,
 } from '../../jurisdiction/machine/batch';
-import { getReserveCandidateIssue } from '../tx/handlers/j-batch/j-batch-reserve-admission';
+import { depositFitsPair, getReserveCandidateIssue } from '../tx/handlers/j-batch/j-batch-reserve-admission';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import type {
   CrontabExecutionContext,
@@ -330,13 +330,16 @@ const queueR2CTargets = (
       waitsForRoom = true;
       continue;
     }
-    if (getReserveCandidateIssue({ ...run.replica.state, jBatchState: candidate }, {
-      type: 'reserveToCollateral',
+    const deposit = {
       receivingEntity: run.hubId,
       counterparty: target.counterpartyId,
       tokenId: target.tokenId,
       amount: target.amount,
-    })) continue;
+    };
+    if (
+      !depositFitsPair(candidate.batch, deposit) ||
+      getReserveCandidateIssue({ ...run.replica.state, jBatchState: candidate }, { type: 'reserveToCollateral', ...deposit })
+    ) continue;
     queued.push(target);
     batchAddReserveToCollateral(
       candidate,
@@ -394,6 +397,8 @@ const collectC2RAccountWork = (
   if (workspace) {
     const executable =
       canTouchBatch &&
+      // The signed intent executes its settlement together with what depends on it.
+      !run.replica.state.settlementContinuations?.has(counterpartyId) &&
       workspace.lastModifiedByLeft === hubIsLeft &&
       workspace.ops.length > 0 &&
       workspace.ops.every(op => op.type === 'c2r') &&

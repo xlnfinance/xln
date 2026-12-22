@@ -24,7 +24,7 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { batchAddReserveToCollateral, initJBatch, reserveSpendIssue } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, formatAmount, shortId } from '../../../../support/logger';
-import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { depositFitsPair, describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
@@ -188,14 +188,13 @@ export async function handleR2C(
   const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
   if (admissionIssue) throw new MalformedEntityFrameInputError('r2c', admissionIssue);
 
+  const deposit = { receivingEntity, counterparty: counterpartyId, tokenId, amount };
+  if (!depositFitsPair(entityState.jBatchState?.batch, deposit)) {
+    throw new MalformedEntityFrameInputError('r2c', 'AMOUNT_OVERFLOW');
+  }
+
   // Validate: Do we have enough reserve?
-  const reserveIssue = getReserveCandidateIssue(entityState, {
-    type: 'reserveToCollateral',
-    receivingEntity,
-    counterparty: counterpartyId,
-    tokenId,
-    amount,
-  });
+  const reserveIssue = getReserveCandidateIssue(entityState, { type: 'reserveToCollateral', ...deposit });
   if (reserveIssue) {
     r2cLog.debug('reserve.admission_failed', {
       entity: shortId(entityState.entityId),

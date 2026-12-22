@@ -60,8 +60,10 @@ export const selectSettlementContinuation = (
   const entries = [...(state.settlementContinuations?.entries() ?? [])]
     .sort(([left], [right]) => compareStableText(left, right));
   if (entries.length === 0) return { kind: 'none' };
+  // A recovered batch leaves first and spends reserve that this simulation cannot see.
   const jBatchBusy = Boolean(
     state.jBatchState?.sentBatch ||
+    state.jBatchState?.recoveryBatches?.length ||
     (state.jBatchState && !isBatchEmpty(state.jBatchState.batch)),
   );
   let firstWaiting: string | undefined;

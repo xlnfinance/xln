@@ -65,8 +65,11 @@ pub(crate) fn select_continuation(
     {
         return Err(invalid(KIND, "SETTLEMENT_CONTINUATION_EXECUTOR_MISMATCH"));
     }
+    // A recovered batch leaves first and spends reserve that this simulation cannot see.
     if state.j_batch_state.as_ref().is_some_and(|batch| {
-        batch.sent_batch.is_some() || !crate::j_batch::batch_is_empty(&batch.batch)
+        batch.sent_batch.is_some()
+            || !batch.recovery_batches.is_empty()
+            || !crate::j_batch::batch_is_empty(&batch.batch)
     }) {
         return Ok(ContinuationDisposition::Wait);
     }

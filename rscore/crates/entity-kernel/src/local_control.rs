@@ -1429,11 +1429,13 @@ pub(crate) fn try_queue_reserve_to_collateral(
     token_id: u64,
     amount: U256,
 ) -> Result<bool, EntityKernelError> {
-    let (draft, issue) =
-        CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)?;
-    if issue.is_some() {
-        return Ok(false);
-    }
+    let draft = match CollateralDraft::new(state, receiving_entity, counterparty, token_id, amount)
+    {
+        Ok((draft, None)) => draft,
+        // Nobody sent this deposit, so a sum past one uint256 is only a request that waits.
+        Ok(_) | Err(EntityKernelError::RejectedEntityTx { .. }) => return Ok(false),
+        Err(error) => return Err(error),
+    };
     draft.queue(state)?;
     Ok(true)
 }

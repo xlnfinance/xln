@@ -465,6 +465,11 @@ fn actual_native_withdrawal_continuation_waits_for_ack_then_derives_exact_order(
     let peer = text(&recorded["continuation"][0]);
     let continuation = canonical(&recorded["continuation"][1]);
     let state = EntityStateSlice::empty(text(&recorded["entityId"]), 1791408516239);
+    let mut recovering = state.clone();
+    recovering.j_batch_state = Some(crate::JBatchState {
+        recovery_batches: vec![crate::JBatch::default()],
+        ..Default::default()
+    });
     let mut view = account_view(case(&fixture(), "settle_execute"));
     view.settlement_workspace = Some(canonical(&recorded["workspace"]));
     view.settlement_transition_pending = false;
@@ -476,6 +481,12 @@ fn actual_native_withdrawal_continuation_waits_for_ack_then_derives_exact_order(
     assert!(matches!(
         choose(&views, false).expect("ready signed withdrawal"),
         ContinuationDisposition::Execute
+    ));
+    // A recovered batch leaves first and may spend the same reserve.
+    assert!(matches!(
+        select_continuation(&recovering, &peer, &continuation, &views, false, &txs)
+            .expect("recovered batch"),
+        ContinuationDisposition::Wait
     ));
     assert_eq!(txs.len(), 3);
     assert!(

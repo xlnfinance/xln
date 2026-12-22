@@ -1117,6 +1117,10 @@ describe('atomic settlement Account transition', () => {
     expect(selectSettlementContinuation(state)).toEqual(executable);
 
     const unrelatedBatch = createEmptyBatch();
+    // A recovered batch leaves first and may spend the same reserve.
+    state.jBatchState = { ...initJBatch(), recoveryBatches: [createEmptyBatch()] };
+    expect(selectSettlementContinuation(state)).toEqual({ kind: 'wait', counterpartyId: RIGHT });
+
     unrelatedBatch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
     const encodedBatch = encodeJBatch(unrelatedBatch);
     const batchHash = keccak256(encodedBatch);
