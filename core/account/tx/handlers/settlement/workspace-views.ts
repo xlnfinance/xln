@@ -88,7 +88,9 @@ export const isHankoPendingSettlementWorkspace = (
   && (
     hasNonEmptyString(workspace.postSettlementDisputeProof.leftHanko)
     || hasNonEmptyString(workspace.postSettlementDisputeProof.rightHanko)
-  );
+  )
+  // The last Hanko to arrive makes the workspace ready in the same transition.
+  && !(hasCompletePostProof(workspace) && hasNonEmptyString(workspace.executorIsLeft ? workspace.rightHanko : workspace.leftHanko));
 
 const hasCompletePostProof = (
   workspace: PinnedSettlementWorkspace,
@@ -116,15 +118,20 @@ export const isSubmittedSettlementWorkspace = (
   && hasCompletePostProof(workspace)
   && hasExactNonExecutorHanko(workspace);
 
+/** Every Hanko was decoded when it came in. Bytes that no longer decode are damage, not a retired board. */
+export const settlementHankosDecode = ({ leftHanko, rightHanko, postSettlementDisputeProof: proof }: SettlementWorkspace): boolean =>
+  [leftHanko, rightHanko, proof?.leftHanko, proof?.rightHanko]
+    .every(hanko => hanko === undefined || /^0x(?:[0-9a-fA-F]{2})+$/.test(hanko));
+
 export const assertSettlementWorkspacePhase = (
   workspace: SettlementWorkspace,
   context: string,
 ): ValidSettlementWorkspacePhase => {
-  if (
+  if (settlementHankosDecode(workspace) && (
     isUnsignedSettlementWorkspace(workspace)
     || isHankoPendingSettlementWorkspace(workspace)
     || isReadySettlementWorkspace(workspace)
     || isSubmittedSettlementWorkspace(workspace)
-  ) return workspace;
+  )) return workspace;
   throw new Error(`${context}_PHASE_INVALID:${workspace.status}`);
 };

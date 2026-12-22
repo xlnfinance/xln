@@ -33,6 +33,7 @@ import {
 } from '../../../node/storage/schema/entity/layout';
 import { MAX_STORAGE_TREE_ROW_BYTES } from '../../../node/storage/schema/radix-graph-codec';
 import type { StorageHead } from '../../../node/storage/types';
+import { validateStorageEntityCoreDocValue } from '../../../node/storage/schema/schema-state-docs';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 
 const entityId = `0x${'31'.repeat(32)}`;
@@ -152,6 +153,17 @@ test('Entity checkpoint rows stay bounded and exact Patricia paths are dirty-onl
   expect(restored?.doc.deferredAccountProposals?.get(counterpartyId)).toBe(`0x${'61'.repeat(32)}`);
   expect(restored?.doc.settlementContinuations?.get(counterpartyId)?.workspaceHash)
     .toBe(`0x${'62'.repeat(32)}`);
+  // Rust `validate_settlement_collections` refuses the same stored deposit into the owner's own Account.
+  const withDeposit = (counterparty: string) => ({
+    ...restored!.doc,
+    settlementContinuations: new Map([[counterpartyId, {
+      workspaceHash: `0x${'62'.repeat(32)}`,
+      actions: [{ type: 'r2c', counterpartyId: counterparty, tokenId: 1, amount: 1n }],
+      broadcast: false,
+    }]]),
+  });
+  validateStorageEntityCoreDocValue(withDeposit(counterpartyId));
+  expect(() => validateStorageEntityCoreDocValue(withDeposit(entityId))).toThrow('SETTLEMENT_CONTINUATION_ENTITY_INVALID:0');
 });
 
 test('Entity snapshot copies and relinks its graph without live rows', async () => {

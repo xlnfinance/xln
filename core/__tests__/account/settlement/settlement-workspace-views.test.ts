@@ -31,7 +31,7 @@ const pinned = (): SettlementWorkspace => ({
     proofBodyHash: `0x${'44'.repeat(32)}`,
     nonce: 2,
     proposerIsLeft: true,
-    leftHanko: 'left-post',
+    leftHanko: '0x11',
   },
 });
 
@@ -39,10 +39,10 @@ const ready = (executorIsLeft: boolean): SettlementWorkspace => ({
   ...pinned(),
   status: 'ready_to_submit',
   executorIsLeft,
-  ...(executorIsLeft ? { rightHanko: 'right-settlement' } : { leftHanko: 'left-settlement' }),
+  ...(executorIsLeft ? { rightHanko: '0x33' } : { leftHanko: '0x44' }),
   postSettlementDisputeProof: {
     ...pinned().postSettlementDisputeProof!,
-    rightHanko: 'right-post',
+    rightHanko: '0x22',
   },
 });
 
@@ -140,5 +140,20 @@ describe('FinTS settlement workspace phases', () => {
     expect(() => assertSettlementWorkspacePhase(impossible, 'TEST')).toThrow(
       'TEST_PHASE_INVALID:ready_to_submit',
     );
+    // The last Hanko to arrive makes the workspace ready in the same transition.
+    for (const executorIsLeft of [true, false]) {
+      const waiting = { ...ready(executorIsLeft), status: 'awaiting_counterparty' as const };
+      expect(() => assertSettlementWorkspacePhase(waiting, 'TEST')).toThrow('TEST_PHASE_INVALID:awaiting_counterparty');
+    }
+  });
+
+  test('refuses a stored Hanko that no longer decodes, in every phase that holds one', () => {
+    for (const workspace of [pinned(), ready(true), { ...ready(true), status: 'submitted' as const }]) {
+      for (const damaged of ['0X11', '0xzz', '0x1', '0x']) {
+        const proof = { ...workspace.postSettlementDisputeProof!, leftHanko: damaged };
+        expect(() => assertSettlementWorkspacePhase({ ...workspace, postSettlementDisputeProof: proof }, 'TEST'))
+          .toThrow(`TEST_PHASE_INVALID:${workspace.status}`);
+      }
+    }
   });
 });

@@ -474,6 +474,25 @@ fn a_stored_workspace_without_its_pinned_evidence_is_refused() {
             .unwrap_or_else(|| panic!("{name} is written"));
         assert!(verify(&damaged).is_err(), "{name}");
     }
+    for status in ["ready_to_submit", "submitted"] {
+        let mut signed = ready.workspace.clone();
+        signed["status"] = status.into();
+        verify(&signed).expect(status);
+        for path in [
+            "/leftHanko",
+            "/postSettlementDisputeProof/leftHanko",
+            "/postSettlementDisputeProof/rightHanko",
+        ] {
+            let mut damaged = signed.clone();
+            let hanko = damaged.pointer_mut(path).expect(path);
+            *hanko = hanko.as_str().expect(path).replacen("0x", "0X", 1).into();
+            assert!(verify(&damaged).is_err(), "{status} {path}");
+        }
+    }
+    // The last Hanko to arrive makes the workspace ready in the same transition.
+    let mut waiting = ready.workspace.clone();
+    waiting["status"] = "awaiting_counterparty".into();
+    assert!(verify(&waiting).is_err());
 }
 
 /// Two deposits of one frame name the same fee quote: the first spends it.

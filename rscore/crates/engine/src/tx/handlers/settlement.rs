@@ -1343,7 +1343,19 @@ pub fn verify_stored_settlement_workspace(
         && holds("postSettlementDisputeProof");
     let proofs = [Side::Left, Side::Right].map(|side| post_proof_hanko(&view, side));
     let [left_proof, right_proof] = proofs;
-    let (left_proof, right_proof) = (left_proof?.is_some(), right_proof?.is_some());
+    let (left_proof, right_proof) = (left_proof?, right_proof?);
+    let peer_hanko = optional_nonempty_string(view.fields, side_hanko(view.executor().opposite()));
+    let executor_hanko = optional_nonempty_string(view.fields, side_hanko(view.executor()));
+    // Every Hanko was decoded when it came in, so bytes that no longer decode are damage.
+    for hanko in [left_proof, right_proof, peer_hanko, executor_hanko]
+        .into_iter()
+        .flatten()
+    {
+        decode_hex_bytes(hanko)?;
+    }
+    let (left_proof, right_proof) = (left_proof.is_some(), right_proof.is_some());
+    // The last Hanko to arrive makes the workspace ready in the same transition.
+    let signed = left_proof && right_proof && peer_hanko.is_some();
     let unsigned = [
         "compiledDiffs",
         "compiledForgiveDebts",
@@ -1357,15 +1369,8 @@ pub fn verify_stored_settlement_workspace(
     .all(|name| !holds(name));
     let complete = match view.status {
         "draft" => unsigned,
-        "awaiting_counterparty" => unsigned || (pinned && (left_proof || right_proof)),
-        _ => {
-            let executor = view.executor();
-            pinned
-                && left_proof
-                && right_proof
-                && !holds(side_hanko(executor))
-                && text(side_hanko(executor.opposite()))
-        }
+        "awaiting_counterparty" => unsigned || (pinned && (left_proof || right_proof) && !signed),
+        _ => pinned && signed && !holds(side_hanko(view.executor())),
     };
     if complete {
         Ok(())
