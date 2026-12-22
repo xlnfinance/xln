@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use super::{entity_key, processor_replica};
+use crate::storage::STORAGE_SCHEMA_VERSION;
 
 fn credit_rows(rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<Vec<u8>, Vec<u8>> {
     rows.iter()
@@ -77,7 +78,9 @@ fn current_typescript_storage_schema_round_trip() {
     };
     assert_eq!(
         error.to_string(),
-        "RRS_RESTORE_ENTITY_GRAPH:MANIFEST_VERSION:expected=9:actual=Some(5)"
+        format!(
+            "RRS_RESTORE_ENTITY_GRAPH:MANIFEST_VERSION:expected={STORAGE_SCHEMA_VERSION}:actual=Some(5)"
+        )
     );
 
     let state = replica.state.e_replicas.get_mut(&key).unwrap();
