@@ -216,7 +216,7 @@ describe('authoritative RDB schemas survive a real close/reopen boundary', () =>
       runtimeTxs: [], entityInputs: [], failedEntityProposals: [{ ...failed, ...row }],
     } });
     expect(read(hash, hash, attempt({}))).not.toThrow();
-    for (const row of [{ rejectedIndex: 1 }, { height: 0 }, { txCount: 0 }, { entityId: '0x11' }, { entityId: upper }]) {
+    for (const row of [{ rejectedIndex: 1 }, { height: 0 }, { txCount: 0 }, { entityId: '0x11' }, { entityId: upper }, { entityId: 17 }, { entityId: [hash] }]) {
       expect(read(hash, hash, attempt(row))).toThrow();
     }
     expect(read(hash, hash)).not.toThrow();
