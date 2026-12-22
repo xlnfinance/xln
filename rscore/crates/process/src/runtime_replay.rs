@@ -491,19 +491,19 @@ fn checkpoint_entity_hashes(frame: &Value) -> Result<Vec<CanonicalRuntimeEntityH
 }
 
 fn assert_checkpoint_runtime_root(source: &ConcreteCheckpointSource) -> Result<(), String> {
-    verify_checkpoint_source(source)
+    let checkpoint = verify_checkpoint_source(source)
         .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_GRAPH:{error}"))?;
-    let validated = validate_runtime_frame(&source.frame_bytes)
-        .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_FRAME:{error}"))?;
-    let expected = validated
+    let expected = checkpoint
+        .validated
         .canonical_state_hash
         .ok_or_else(|| "RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT_MISSING".to_string())?;
-    let frame = decode_storage_payload(&source.frame_bytes)
-        .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_FRAME_DECODE:{error}"))?;
-    let entity_hashes = checkpoint_entity_hashes(&frame)?;
-    let actual =
-        compute_canonical_runtime_state_hash(source.height, validated.timestamp, &entity_hashes)
-            .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT:{error}"))?;
+    let entity_hashes = checkpoint_entity_hashes(&checkpoint.frame)?;
+    let actual = compute_canonical_runtime_state_hash(
+        source.height,
+        checkpoint.validated.timestamp,
+        &entity_hashes,
+    )
+    .map_err(|error| format!("RUNTIME_REPLAY_CHECKPOINT_RUNTIME_ROOT:{error}"))?;
     let expected = encode_hex_prefixed(&expected);
     if actual == expected {
         Ok(())

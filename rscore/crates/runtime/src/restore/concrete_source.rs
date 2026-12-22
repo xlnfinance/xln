@@ -7,13 +7,8 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
-use crate::storage::native::{
-    ValidatedRuntimeFrame, decode_and_validate_runtime_frame, validate_runtime_frame,
-};
-use crate::{
-    RuntimeMachineGraphError, StorageMessagePackError, decode_storage_payload,
-    rebuild_runtime_machine_graph,
-};
+use crate::storage::native::{ValidatedRuntimeFrame, decode_and_validate_runtime_frame};
+use crate::{RuntimeMachineGraphError, rebuild_runtime_machine_graph};
 
 /// A materialized checkpoint has two independent row families. Runtime-machine
 /// leaves are stable latest-only 0x16 path rows and authenticate the Runtime envelope;
@@ -67,8 +62,6 @@ pub enum ConcreteRestoreSourceError {
     Invalid(#[from] InvalidJson),
     #[error(transparent)]
     Graph(#[from] RuntimeMachineGraphError),
-    #[error(transparent)]
-    Storage(#[from] StorageMessagePackError),
     #[error("RRS_RESTORE_SOURCE_FRAME:{0}")]
     Frame(String),
 }
@@ -185,55 +178,6 @@ fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteRestoreSourceEr
         .ok_or_else(|| invalid(format!("DIGEST:{path}")))
 }
 
-fn checkpoint_machine_root(
-    frame: &Map<String, Value>,
-) -> Result<([u8; 32], usize), ConcreteRestoreSourceError> {
-    let root = object(
-        frame
-            .get("runtimeMachineRoot")
-            .ok_or_else(|| invalid("MACHINE_ROOT_MISSING"))?,
-        "runtimeMachineRoot",
-    )?;
-    if root.len() != 2 {
-        return Err(invalid("MACHINE_ROOT_FIELDS"));
-    }
-    let root_hash = digest(
-        root.get("rootHash")
-            .ok_or_else(|| invalid("MACHINE_ROOT_HASH"))?,
-        "runtimeMachineRoot.rootHash",
-    )?;
-    let leaf_count = root
-        .get("leafCount")
-        .and_then(Value::as_u64)
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value > 0 && *value <= 9_007_199_254_740_991_usize)
-        .ok_or_else(|| invalid("MACHINE_ROOT_LEAF_COUNT"))?;
-    Ok((root_hash, leaf_count))
-}
-
-pub(super) fn verified_checkpoint_frame(
-    source: &ConcreteCheckpointSource,
-) -> Result<(Value, ValidatedRuntimeFrame), ConcreteRestoreSourceError> {
-    let validated = validate_runtime_frame(&source.frame_bytes)
-        .map_err(|error| ConcreteRestoreSourceError::Frame(error.to_string()))?;
-    if validated.height != source.height {
-        return Err(invalid(format!(
-            "CHECKPOINT_FRAME_HEIGHT:expected={}:actual={}",
-            source.height, validated.height,
-        )));
-    }
-    let frame = decode_storage_payload(&source.frame_bytes)?;
-    let object = object(&frame, "frame")?;
-    if object.get("materializedState").and_then(Value::as_bool) != Some(true) {
-        return Err(invalid("CHECKPOINT_FRAME_NOT_MATERIALIZED"));
-    }
-    let (root_hash, leaf_count) = checkpoint_machine_root(object)?;
-    if root_hash != source.root_hash || leaf_count != source.leaf_count {
-        return Err(invalid("CHECKPOINT_FRAME_MACHINE_ROOT"));
-    }
-    Ok((frame, validated))
-}
-
 pub(crate) fn context_refs(
     frame: &Map<String, Value>,
 ) -> Result<BTreeMap<String, [u8; 32]>, ConcreteRestoreSourceError> {
@@ -267,16 +211,39 @@ pub(crate) fn context_refs(
     Ok(output)
 }
 
+/// The restored Runtime envelope of a checkpoint next to its frame, read in one pass.
+#[derive(Debug)]
+pub struct VerifiedCheckpoint {
+    pub machine: Value,
+    pub frame: Value,
+    pub validated: ValidatedRuntimeFrame,
+}
+
 /// Verify the existing TS Runtime-machine root and return the exact restored
 /// envelope. Branch rows are deliberately unnecessary: leaves deterministically
 /// rebuild them and therefore detect corrupt/truncated branch caches.
 pub fn verify_checkpoint_source(
     source: &ConcreteCheckpointSource,
-) -> Result<Value, ConcreteRestoreSourceError> {
+) -> Result<VerifiedCheckpoint, ConcreteRestoreSourceError> {
     if source.height == 0 || source.leaf_count == 0 {
         return Err(invalid("CHECKPOINT_HEIGHT_OR_LEAVES"));
     }
-    let (frame, _) = verified_checkpoint_frame(source)?;
+    let (frame, validated) = decode_and_validate_runtime_frame(&source.frame_bytes)
+        .map_err(|error| ConcreteRestoreSourceError::Frame(error.to_string()))?;
+    if validated.height != source.height {
+        return Err(invalid(format!(
+            "CHECKPOINT_FRAME_HEIGHT:expected={}:actual={}",
+            source.height, validated.height,
+        )));
+    }
+    if !validated.materialized_state {
+        return Err(invalid("CHECKPOINT_FRAME_NOT_MATERIALIZED"));
+    }
+    if validated.runtime_machine_root.as_ref().is_none_or(|root| {
+        root.root_hash != source.root_hash || root.leaf_count != source.leaf_count as u64
+    }) {
+        return Err(invalid("CHECKPOINT_FRAME_MACHINE_ROOT"));
+    }
     // The first committed Runtime frame may import only a jurisdiction. It
     // has no Entity/Account rows; only an explicitly empty certified owner set
     // permits that shape. Missing state for any owner remains a hard error.
@@ -288,12 +255,16 @@ pub fn verify_checkpoint_source(
     {
         return Err(invalid("CHECKPOINT_STATE_ROWS_EMPTY"));
     }
-    rebuild_runtime_machine_graph(
+    let machine = rebuild_runtime_machine_graph(
         source.runtime_machine_leaves.clone(),
         &hex(&source.root_hash),
         source.leaf_count,
-    )
-    .map_err(Into::into)
+    )?;
+    Ok(VerifiedCheckpoint {
+        machine,
+        frame,
+        validated,
+    })
 }
 
 #[cfg(test)]
@@ -302,6 +273,7 @@ mod tests {
     use xln_rscore_protocol::{CanonicalValue, PersistentRadixMap};
 
     use super::*;
+    use crate::decode_storage_payload;
 
     fn encoded(value: CanonicalValue) -> Vec<u8> {
         crate::encode_storage_payload(&value).expect("fixture value")
@@ -404,7 +376,7 @@ mod tests {
     fn runtime_machine_leaves_rebuild_the_committed_root() {
         let source = graph_fixture();
         let restored = verify_checkpoint_source(&source).expect("verified graph");
-        assert_eq!(restored["runtimeId"], Value::String("h1".into()));
+        assert_eq!(restored.machine["runtimeId"], Value::String("h1".into()));
     }
 
     #[test]

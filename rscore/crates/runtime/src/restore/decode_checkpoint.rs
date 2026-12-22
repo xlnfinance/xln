@@ -12,7 +12,7 @@ use xln_rscore_protocol::hex_util::encode_hex_lower as hex_bytes;
 use crate::json_read::{InvalidJson, exact_fields, object};
 use crate::{RuntimeDurableEnvelope, RuntimeDurableEnvelopeError, RuntimeLimits};
 
-use super::concrete_source::{verified_checkpoint_frame, verify_checkpoint_source};
+use super::concrete_source::{VerifiedCheckpoint, verify_checkpoint_source};
 use super::{
     AccountWireRestoreError, CertifiedBoardRegistryRestoreError, ConcreteCheckpointSource,
     ConcreteRestoreSourceError, DecodedRuntimeCheckpoint, DecodedRuntimeEntityCheckpoint,
@@ -287,9 +287,12 @@ fn decode_checkpoint(
     configuration: ConcreteCheckpointConfiguration,
     binding: AccountCheckpointBinding,
 ) -> Result<DecodedRuntimeCheckpoint, ConcreteCheckpointDecodeError> {
-    let machine = verify_checkpoint_source(&source)?;
-    let (frame_value, validated_frame) = verified_checkpoint_frame(&source)?;
-    let frame = object(&frame_value, "frame")?;
+    let VerifiedCheckpoint {
+        machine,
+        frame,
+        validated: validated_frame,
+    } = verify_checkpoint_source(&source)?;
+    let frame = object(&frame, "frame")?;
     let durable_envelope = RuntimeDurableEnvelope::decode(&machine, validated_frame.frame_hash)?;
     let roots = expected_entity_roots(frame)?;
     let owner_rows = partition_state_rows(source.state_rows, &roots)?;

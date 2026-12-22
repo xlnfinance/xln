@@ -57,8 +57,8 @@ pub use concrete::{
 };
 pub(crate) use concrete_source::VerifiedWalFrame;
 pub use concrete_source::{
-    ConcreteCheckpointSource, ConcreteRestoreSourceError, ConcreteWalSource, VerifiedEntityContext,
-    verify_checkpoint_source,
+    ConcreteCheckpointSource, ConcreteRestoreSourceError, ConcreteWalSource, VerifiedCheckpoint,
+    VerifiedEntityContext, verify_checkpoint_source,
 };
 pub use decode_checkpoint::{
     ConcreteCheckpointConfiguration, ConcreteCheckpointDecodeError, MigrationOrigin,
