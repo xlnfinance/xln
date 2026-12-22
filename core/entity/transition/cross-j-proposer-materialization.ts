@@ -23,7 +23,6 @@ import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisd
 import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
 import { getNewPullSlotError, getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
-import { validateOfferCapacityLimits } from '../../account/tx/handlers/swap/offer/admission';
 import { getSignedSettlementWorkspaceTxError } from '../../account/tx/handlers/settlement/transition';
 
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
@@ -170,10 +169,9 @@ const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountT
   (account.status ?? 'active') === 'active'
   && freeOpeningPlaces(account, account.pendingFrame?.accountTxs ?? []) > 0 && openingTxs.every(tx => {
     if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return false;
-    if (tx.type === 'swap_offer') return validateOfferCapacityLimits(account.state, tx) === null;
     if (tx.type !== 'cross_pull_lock') return true;
     const { pullId, tokenId, amount, crossJurisdiction } = tx.data;
-    if (getNewPullSlotError(account.state, pullId, crossJurisdiction) !== null) return false;
+    if (getNewPullSlotError(account.state, pullId, crossJurisdiction.orderId) !== null) return false;
     return account.state.deltas.get(tokenId) === undefined
       || getPullCapacityError(account.state, tokenId, amount, queuedTokenDebit(
         account, account.pendingFrame?.accountTxs ?? [], tokenId, amount < 0n)) === null;
@@ -182,11 +180,6 @@ const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountT
 // Order ids are exact: two that differ only in letter case are two orders, never one cohort.
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {
-    const { orderId } = tx.data.crossJurisdiction;
-    if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
-    return orderId;
-  }
-  if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
     const { orderId } = tx.data.crossJurisdiction;
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;

@@ -3,23 +3,19 @@
   "cases": [
     {
       "expected": {
-        "frameHash": "0xaa1bd4d309aa1f0603a3744fbf422601ccf24bc17686f92afb4ef1c21d0afec6",
+        "frameHash": "0x7ce249b6142abc414bd8bb4f602683a3b91b6a85f2d24731bf001f929b9414fd",
         "kind": "selected",
         "selected": [
-          "pull:a",
-          "offer:a"
+          "pull:a"
         ],
         "selectedTxDigests": [
-          "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45",
-          "0x6644644e0dbff4c4b8e607617d51161319699bfec9f9649827e511065cc38a95"
+          "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45"
         ],
         "work": true
       },
       "localMempool": [
         "pull:b",
-        "offer:b",
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-user",
       "name": "lexical-first-preserves-local-order",
@@ -30,23 +26,19 @@
     },
     {
       "expected": {
-        "frameHash": "0x556f22cee2a6513adaf5acf0e3f788aed5cfa15b8692e8e3bea159031c14ba77",
+        "frameHash": "0x29827429d8175157e76f51e8b8cfa8ae9a6e018abb05ec2b7d2a55f414682896",
         "kind": "selected",
         "selected": [
-          "pull:X",
-          "offer:X"
+          "pull:X"
         ],
         "selectedTxDigests": [
-          "0x18235bf68f85effc5491c4082c173d927c5d850a655eec44c2c059b062fa51fa",
-          "0x2a4c56e7d052baafcc2973304938785793db46bcf35948c1d2d2acada49ca2fe"
+          "0x18235bf68f85effc5491c4082c173d927c5d850a655eec44c2c059b062fa51fa"
         ],
         "work": true
       },
       "localMempool": [
         "pull:x",
-        "offer:x",
-        "pull:X",
-        "offer:X"
+        "pull:X"
       ],
       "localRole": "source-user",
       "name": "ids-that-differ-in-letter-case-are-two-orders",
@@ -57,23 +49,19 @@
     },
     {
       "expected": {
-        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "frameHash": "0x9320abda4ca9ff0e56ce5380ca3ad39a56433cee294dc3ae5d2d471c80d23822",
         "kind": "selected",
         "selected": [
-          "pull:b",
-          "offer:b"
+          "pull:b"
         ],
         "selectedTxDigests": [
-          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
-          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2"
         ],
         "work": true
       },
       "localMempool": [
         "pull:a",
-        "offer:a",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-user",
       "name": "sibling-pending-freezes-order",
@@ -93,8 +81,7 @@
         "work": false
       },
       "localMempool": [
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-user",
       "name": "missing-reciprocal-waits",
@@ -188,23 +175,19 @@
     },
     {
       "expected": {
-        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "frameHash": "0x9320abda4ca9ff0e56ce5380ca3ad39a56433cee294dc3ae5d2d471c80d23822",
         "kind": "selected",
         "selected": [
-          "pull:b",
-          "offer:b"
+          "pull:b"
         ],
         "selectedTxDigests": [
-          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
-          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2"
         ],
         "work": true
       },
       "localMempool": [
         "pull:a-big",
-        "offer:a-big",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "localRoom": 999,
@@ -217,23 +200,19 @@
     },
     {
       "expected": {
-        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "frameHash": "0x9320abda4ca9ff0e56ce5380ca3ad39a56433cee294dc3ae5d2d471c80d23822",
         "kind": "selected",
         "selected": [
-          "pull:b",
-          "offer:b"
+          "pull:b"
         ],
         "selectedTxDigests": [
-          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
-          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2"
         ],
         "work": true
       },
       "localMempool": [
         "pull:a-big",
-        "offer:a-big",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "localRoom": 1000,
@@ -246,23 +225,19 @@
     },
     {
       "expected": {
-        "frameHash": "0x14a6f399dd214c4b9c5efbb0f3891304d194bf1b3685071fa7c9617bfcb0a1a3",
+        "frameHash": "0x70229f6c6c9b33d9f05489413994b367ebafc1c7edb647bb72870f3331921ca8",
         "kind": "selected",
         "selected": [
-          "pull:a-big",
-          "offer:a-big"
+          "pull:a-big"
         ],
         "selectedTxDigests": [
-          "0x162c323f5a9b24af3ba793ee847c11020d9d22e40a1dedab9c61b5988ca09aaf",
-          "0x78adf1d10b3f9943c85c9ebbf56b393ce0407a6d97dc2b3b00122ebc928964f5"
+          "0x162c323f5a9b24af3ba793ee847c11020d9d22e40a1dedab9c61b5988ca09aaf"
         ],
         "work": true
       },
       "localMempool": [
         "pull:a-big",
-        "offer:a-big",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "localRoom": 1000,
@@ -282,9 +257,7 @@
       },
       "localMempool": [
         "pull:a-big",
-        "offer:a-big",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "localRoom": 999,
@@ -310,8 +283,7 @@
       },
       "localMempool": [
         "pull:a-big",
-        "ordinary",
-        "offer:a-big"
+        "ordinary"
       ],
       "localRole": "source-hub",
       "localRoom": 999,
@@ -335,7 +307,6 @@
       "localFrozen": true,
       "localMempool": [
         "pull:a",
-        "offer:a",
         "submit"
       ],
       "localRole": "source-hub",
@@ -352,8 +323,7 @@
         "work": false
       },
       "localMempool": [
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-hub",
       "name": "frozen-sibling-holds-the-opening",
@@ -371,8 +341,7 @@
       },
       "localFrozen": true,
       "localMempool": [
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-hub",
       "name": "sibling-pending-against-a-frozen-account-waits",
@@ -389,8 +358,7 @@
         "work": false
       },
       "localMempool": [
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-hub",
       "name": "sibling-event-holds-the-opening",
@@ -401,21 +369,18 @@
     },
     {
       "expected": {
-        "frameHash": "0xaa1bd4d309aa1f0603a3744fbf422601ccf24bc17686f92afb4ef1c21d0afec6",
+        "frameHash": "0x7ce249b6142abc414bd8bb4f602683a3b91b6a85f2d24731bf001f929b9414fd",
         "kind": "selected",
         "selected": [
-          "pull:a",
-          "offer:a"
+          "pull:a"
         ],
         "selectedTxDigests": [
-          "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45",
-          "0x6644644e0dbff4c4b8e607617d51161319699bfec9f9649827e511065cc38a95"
+          "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45"
         ],
         "work": true
       },
       "localMempool": [
-        "pull:a",
-        "offer:a"
+        "pull:a"
       ],
       "localRole": "source-hub",
       "name": "a-started-pair-is-completed-despite-a-sibling-event",
@@ -636,8 +601,7 @@
       },
       "localMempool": [
         "close:a",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "name": "closes-go-before-an-opening-that-could-go",
@@ -648,22 +612,19 @@
     },
     {
       "expected": {
-        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "frameHash": "0x9320abda4ca9ff0e56ce5380ca3ad39a56433cee294dc3ae5d2d471c80d23822",
         "kind": "selected",
         "selected": [
-          "pull:b",
-          "offer:b"
+          "pull:b"
         ],
         "selectedTxDigests": [
-          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
-          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2"
         ],
         "work": true
       },
       "localMempool": [
         "close:a",
-        "pull:b",
-        "offer:b"
+        "pull:b"
       ],
       "localRole": "source-hub",
       "name": "a-frozen-opening-goes-before-a-close-queued-on-both-sides",
@@ -689,8 +650,7 @@
       "localMempool": [
         "close:a",
         "ordinary",
-        "pull:b-big",
-        "offer:b-big"
+        "pull:b-big"
       ],
       "localRole": "source-hub",
       "localRoom": 999,
@@ -716,7 +676,6 @@
       },
       "localMempool": [
         "pull:b-big",
-        "offer:b-big",
         "close:a",
         "close:c"
       ],
@@ -746,7 +705,6 @@
       "localFrozen": true,
       "localMempool": [
         "pull:b",
-        "offer:b",
         "close:a"
       ],
       "localRole": "source-hub",
@@ -799,7 +757,6 @@
       },
       "localMempool": [
         "pull:a",
-        "offer:a",
         "close:b"
       ],
       "localRole": "source-hub",

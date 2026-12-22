@@ -27,6 +27,7 @@ import { getSwapPairOrientation, getTokenInfo, isLiquidSwapToken } from '../../a
 import type { NormalizedOrderbookOffer } from '../../books/swap/swap-execution';
 import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityState } from '../../entity/types';
+import type { SwapOfferEvent } from '../../account/tx/apply-types';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 
 /** Hub-local notional ceiling; it bounds one uint16 projection step to < $100. */
@@ -424,19 +425,29 @@ export const getCrossJurisdictionRouteRemainingAmounts = (
   };
 };
 
-const computeCrossJurisdictionPriceTicks = (
-  side: 0 | 1,
-  baseTokenId: number,
-  quoteTokenId: number,
-  baseAmount: bigint,
-  quoteAmount: bigint,
-): bigint => computePriceTicksForBaseQuote(
-  side,
-  baseTokenId,
-  quoteTokenId,
-  baseAmount,
-  quoteAmount,
-);
+/** An open order as the book reads it. The maker is always the source user, so the book needs no Account row. */
+export const crossJurisdictionRouteOffer = (route: CrossJurisdictionSwapRoute): SwapOfferEvent => {
+  const remaining = getCrossJurisdictionRouteRemainingAmounts(route);
+  const sourceEntityId = normalizeEntityRef(route.source.entityId);
+  return {
+    offerId: route.orderId,
+    accountId: sourceEntityId,
+    makerIsLeft: true,
+    fromEntity: sourceEntityId,
+    toEntity: normalizeEntityRef(route.source.counterpartyEntityId),
+    createdHeight: 0,
+    giveTokenId: route.source.tokenId,
+    giveTokenDecimals: getTokenInfo(route.source.tokenId).decimals,
+    giveAmount: remaining.sourceRemaining,
+    wantTokenId: route.target.tokenId,
+    wantTokenDecimals: getTokenInfo(route.target.tokenId).decimals,
+    wantAmount: remaining.targetRemaining,
+    maxFee: 0n,
+    minNetReceive: remaining.targetRemaining,
+    ...(route.priceTicks !== undefined ? { priceTicks: route.priceTicks } : {}),
+    crossJurisdiction: cloneCrossJurisdictionRoute(route),
+  };
+};
 
 export const buildCrossJurisdictionMarketOffer = (
   offer: NormalizedOrderbookOffer,
@@ -457,7 +468,7 @@ export const buildCrossJurisdictionMarketOffer = (
   const quoteAmount = market.sourceIsBase ? remaining.targetRemaining : remaining.sourceRemaining;
   // A uint16 fill rounds each leg separately. Repricing their remainder can
   // move the limit by one tick; the original committed terms own the price.
-  const priceTicks = computeCrossJurisdictionPriceTicks(
+  const priceTicks = computePriceTicksForBaseQuote(
     side,
     baseTokenId,
     quoteTokenId,

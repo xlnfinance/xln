@@ -1001,10 +1001,6 @@ describe('cross-jurisdiction hashledger swap', () => {
         tx.data.crossJurisdiction.orderId = `${intent.orderId}-later`;
         tx.data.crossJurisdictionRoute.orderId = `${intent.orderId}-later`;
       }
-      if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
-        tx.data.offerId = `${tx.data.offerId}-later`;
-        tx.data.crossJurisdiction.orderId = `${intent.orderId}-later`;
-      }
       return tx;
     });
     sourceAccount.mempool.push(...laterSourceTxs);
@@ -1019,12 +1015,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       writableSourceState,
       sourceAccount,
     );
-    expect(sourceSelected).toHaveLength(2);
-    expect(sourceSelected?.every(tx =>
-      tx.type === 'cross_pull_lock'
-        ? tx.data.crossJurisdiction.orderId === intent.orderId
-        : tx.type === 'swap_offer' && tx.data.crossJurisdiction?.orderId === intent.orderId,
-    )).toBe(true);
+    expect(sourceSelected?.map(tx => tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction.orderId)).toEqual([intent.orderId]);
     sourceAccount.pendingFrame = {
       ...sourceAccount.currentFrame,
       height: sourceAccount.currentHeight + 1,
@@ -1107,7 +1098,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       expect(target.crossJurisdictionSwaps?.has(intent.orderId) ?? false).toBe(false);
       // The source leg now waits for a sibling that never comes: it must not wake the Hub on every loop pass.
       expect([...env.state.eReplicas.values()].flatMap(({ state }) => [...state.accounts.values()].flatMap(
-        account => account.mempool.map(tx => tx.type)))).toEqual(['cross_pull_lock', 'swap_offer']);
+        account => account.mempool.map(tx => tx.type)))).toEqual(['cross_pull_lock']);
       expect(collectReplicaMempoolWakeInputs(env)).toEqual({ entityInputs: [], accountInputs: [] });
       return { contexts: pass.entityContexts, digest: buildStorageLiveReplicaMetaCommitment(env).digest };
     };
@@ -1429,7 +1420,6 @@ describe('cross-jurisdiction hashledger swap', () => {
     const crossJOrderIds = (txs: readonly AccountTx[]): string[] =>
       txs.flatMap(tx => {
         if (tx.type === 'cross_pull_lock') return tx.data.crossJurisdiction?.orderId ?? [];
-        if (tx.type === 'swap_offer') return tx.data.crossJurisdiction?.orderId ?? [];
         return [];
       });
     const firstAccountFrameOrderIds = new Set([intent.orderId]);

@@ -1,18 +1,12 @@
 /**
  * Swap Cancel Request Handler
- * Maker can only REQUEST cancellation. Counterparty/hub decides final cancel via swap_resolve.
- *
- * Flow:
- * 1. Find offer by offerId
- * 2. Validate caller IS the maker
- * 3. Emit cancel-request event for orderbook/counterparty orchestration
- *
- * IMPORTANT: No hold release and no swapOffers mutation here.
- * Final state transition happens only in swap_resolve (counterparty side).
+ * The maker can only REQUEST cancellation: the Hub ends a same-chain offer with swap_resolve
+ * and a cross-chain order with the close of its Pull. No hold is released here.
  */
 
 import type { AccountReplica, AccountTx } from '../../../../../types/account';
 import { createStructuredLogger, shortOrder } from '../../../../../support/logger';
+import { findLiveSourcePull } from '../../../../../extensions/cross-j/pull-binding';
 import type { ApplyAccountTxResult } from '../../../apply-types';
 import { accountTxSwapCancelRequested, accountTxValidationRejected } from '../../../apply-result';
 
@@ -28,23 +22,16 @@ export async function handleSwapCancelRequest(
   const { offerId } = accountTx.data;
   const events: string[] = [];
 
-  // 1. Find offer
-  if (!account.state.swapOffers) {
-    return accountTxValidationRejected(`No swap offers exist`, events);
-  }
   const offer = account.state.swapOffers.get(offerId);
-  if (!offer) {
+  const pull = offer ? undefined : findLiveSourcePull(account.state, offerId);
+  if (!offer && !pull) {
     return accountTxValidationRejected(`Offer ${offerId} not found`, events);
   }
-
-  // 2. Validate caller IS the maker (Channel.ts: byLeft = frame proposer = caller)
-  const callerIsLeft = byLeft;
-
-  if (callerIsLeft !== offer.makerIsLeft) {
+  // The maker of a cross-chain order is the payer of its source Pull.
+  if (byLeft !== (offer?.makerIsLeft ?? (pull !== undefined && pull.amount < 0n))) {
     return accountTxValidationRejected(`Only maker can cancel swap offer`, events);
   }
 
-  // 3. Emit request event (used by hub orderbook cancel flow)
   events.push(`📨 Swap cancel requested: ${offerId.slice(0, 8)}...`);
   swapCancelLog.debug('cancel_request.accepted', { offer: shortOrder(offerId, 8), phase: isValidation ? 'validation' : 'commit' });
   return accountTxSwapCancelRequested(events, offerId);

@@ -263,22 +263,6 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
     }
     let (kind, order_id) = label.split_once(':').expect("kind:order fixture label");
     let route = route(order_id);
-    if kind == "offer" {
-        return AccountTx::SwapOffer {
-            offer_id: order_id.to_string(),
-            give_token_id: 1,
-            give_token_decimals: 6,
-            give_amount: scaled(order_id, 10).into(),
-            want_token_id: 2,
-            want_token_decimals: 6,
-            want_amount: scaled(order_id, 20).into(),
-            max_fee: BigInt::from(0),
-            min_net_receive: scaled(order_id, 20).into(),
-            time_in_force: Some(0),
-            price_ticks: None,
-            cross_jurisdiction: Some(route),
-        };
-    }
     let source = matches!(role_name, "source-user" | "source-hub");
     let leg = if source { "source" } else { "target" };
     if kind == "close" {
@@ -367,10 +351,6 @@ fn label(tx: &AccountTx) -> String {
     }
     let data = match tx {
         AccountTx::CrossPullLock { data } => data,
-        AccountTx::SwapOffer {
-            cross_jurisdiction: Some(data),
-            ..
-        } => return format!("offer:{}", text(data, "orderId")),
         AccountTx::SettleTransition { .. } => return "submit".into(),
         _ => return "ordinary".into(),
     };

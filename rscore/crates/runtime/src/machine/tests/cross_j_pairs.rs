@@ -391,11 +391,9 @@ pub(crate) fn target_repayment_case(
     let signed_source = pair
         .iter()
         .find(|row| {
-            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"]
-                .as_array()
-                .unwrap()
-                .len()
-                == 2
+            row["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["crossJurisdiction"]
+                ["leg"]
+                == "source"
         })
         .expect("source");
     let mut hub = hub_step(opened, false);

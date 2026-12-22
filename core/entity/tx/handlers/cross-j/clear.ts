@@ -26,7 +26,7 @@ import type { RuntimeOverlayRecord } from '../../../../types/account';
 import { findAccountKey, normalizeEntityRef } from '../../account-key';
 import {
   accountHasCrossPullCloseQueued,
-  findCrossJurisdictionOfferRoute,
+  liveSourceOrderRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
 import {
@@ -91,10 +91,9 @@ const requestClearThroughSourceAccount = (
     throw haltRuntimeFailure("CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED", `CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED:${orderId}:${newState.entityId}:${sourceUserId}`);
   }
   const sourceAccountId = findAccountKey(newState, sourceHubId);
-  const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
-  const sourceOffer = sourceAccount?.state.swapOffers?.get(orderId);
-  if (!sourceAccountId || !sourceAccount || !sourceOffer?.crossJurisdiction) {
-    throw haltRuntimeFailure("CROSS_J_CLEAR_SOURCE_OFFER_MISSING", `CROSS_J_CLEAR_SOURCE_OFFER_MISSING:${orderId}:${newState.entityId}:${sourceHubId}`);
+  if (!sourceAccountId || !liveSourceOrderRoute(newState, sourceAccountId, orderId)) {
+    addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: no live source pull`);
+    return { newState, outputs, accountTxs };
   }
   if (!cancelRemainder && getCrossJurisdictionCommittedFillAmounts(route).fillRatio <= 0) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: no pending fill`);
@@ -243,17 +242,6 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
     return { newState, outputs, accountTxs };
   }
 
-  const offerRoute = findCrossJurisdictionOfferRoute(newState, orderId);
-  if (offerRoute) {
-    // The Account offer carries the opening-time route snapshot; the Entity
-    // mirror carries the live progress. They must name the same route, but the
-    // snapshot never overrides live status or fill.
-    const offerHash = (withCanonicalCrossJurisdictionRouteHash(offerRoute.route).routeHash || '').toLowerCase();
-    if (offerHash !== (route.routeHash || '').toLowerCase()) {
-      throw haltRuntimeFailure("CROSS_J_CLEAR_ROUTE_HASH_MISMATCH", `CROSS_J_CLEAR_ROUTE_HASH_MISMATCH:${orderId}`);
-    }
-  }
-
   const context = { env, entityState, newState, outputs, accountTxs, orderId, cancelRemainder };
   const sourceUserResult = requestClearThroughSourceAccount(context, route);
   if (sourceUserResult) return sourceUserResult;
@@ -282,15 +270,14 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   if (
     accountId
     && (cancelRemainder || ratio > 0)
-    && sourceAccount?.state.swapOffers.has(orderId)
+    && liveSourceOrderRoute(newState, accountId, orderId)
     && awaitsCrossJurisdictionBookRemoval(newState.entityId, canonicalRoute)
   ) {
     outputs.push(buildCrossJurisdictionBookRemovalOutput(canonicalRoute, 'clear_request', accountId));
     addMessage(newState, `🌉 Cross-j clear ${orderId} waits for the book to remove the order`);
     return { newState, outputs, accountTxs };
   }
-  // The user-side Account offer stays open until the pull close deletes it;
-  // only a still-resting local book row has to leave before the reveal.
+  // Only a still-resting local book row has to leave before the reveal.
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} removed live book order`);
   }

@@ -213,7 +213,7 @@ const cases = (): Case[] => {
     { name: 'removed-unknown-order', initial: sourceHub(), tx: removed(resting()) },
     { name: 'removed-other-terms', initial: sourceHub(resting()), tx: removed(resting(materialized(moreGive))) },
     { name: 'removed-after-close', initial: sourceHub({ ...resting(), status: 'cancelled' }), tx: removed(resting()) },
-    { name: 'removed-without-offer', initial: sourceHub(resting()), tx: removed(resting()) },
+    { name: 'removed-without-pull', initial: sourceHub(resting()), tx: removed(resting()) },
     { name: 'clear-unknown-order', initial: sourceHub(), tx: clear('unknown') },
     { name: 'clear-no-order', initial: sourceHub(), tx: clear('') },
     { name: 'clear-unopened-intent', initial: sourceHub(base), tx: clear(base.orderId) },

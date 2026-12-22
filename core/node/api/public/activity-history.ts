@@ -222,8 +222,7 @@ const eventFromSwap = (
   data: RawRecord,
   viewedEntityId: string,
 ): RuntimeActivityEvent => {
-  const cross = Boolean(data['crossJurisdiction'] || data['route']);
-  const orderId = String(data['offerId'] || recordValue(data['route'])['orderId'] || '').trim();
+  const orderId = String(data['offerId'] || '').trim();
   const counterpartyId = normalizeId(data['counterpartyEntityId']);
   const action =
     txType === 'placeSwapOffer'
@@ -237,10 +236,10 @@ const eventFromSwap = (
   const fee = txType === 'swap_resolve' ? BigInt(bigintText(data['feeAmount']) ?? 0) : 0n;
   return makeEvent(journal, index, {
     kind: 'offchain',
-    type: cross ? 'cross_swap' : 'swap',
+    type: 'swap',
     source: 'runtime_input',
     direction: viewedEntityId && viewedEntityId === inputEntityId ? 'out' : 'neutral',
-    title: `${cross ? 'Cross-j swap' : 'Swap'} ${action}`,
+    title: `Swap ${action}`,
     subtitle: txType === 'placeSwapOffer'
       ? `${bigintText(data['giveAmount']) ?? '?'} token ${numberValue(data['giveTokenId']) ?? '?'} for ${bigintText(data['wantAmount']) ?? '?'} token ${numberValue(data['wantTokenId']) ?? '?'}`
       : `Order ${orderId ? orderId.slice(0, 10) : 'unknown'} ${action}`,

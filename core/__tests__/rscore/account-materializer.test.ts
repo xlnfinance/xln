@@ -88,7 +88,6 @@ const offerWire = (value: SwapOffer): RscoreWireValue[] => [
   value.timeInForce ?? null,
   value.makerIsLeft ? 0 : 1,
   value.createdHeight,
-  value.crossJurisdiction === undefined ? null : canonicalValueWire(value.crossJurisdiction),
 ];
 
 const requestedRebalanceFeeWire = (value: RebalanceRequestFeeState): RscoreWireValue[] => [

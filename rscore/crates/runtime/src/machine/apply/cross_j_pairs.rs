@@ -458,16 +458,7 @@ pub(super) fn credit_refusal(
         return None;
     };
     if !a.pairs_with(&b)
-        || !matches!(
-            src.frame.txs.as_slice(),
-            [
-                AccountTx::CrossPullLock { .. },
-                AccountTx::SwapOffer {
-                    cross_jurisdiction: Some(_),
-                    ..
-                }
-            ]
-        )
+        || !matches!(src.frame.txs.as_slice(), [AccountTx::CrossPullLock { .. }])
         || !left.account_commits.iter().any(|commit| {
             commit.state_hash == src.state_hash && commit.frame_height == src.frame.height
         })

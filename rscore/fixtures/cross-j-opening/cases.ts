@@ -30,7 +30,7 @@ import {
 export type CrossJOpeningRole = 'source-user' | 'source-hub' | 'target-hub' | 'target-user';
 /** The route of an order `ghost` is already gone; an id ending in `-other` belongs to a second target user, in `-second` to a second source user. */
 export type CrossJOpeningTxLabel =
-  `pull:${string}` | `offer:${string}` | `close:${string}` | 'ordinary' | 'submit';
+  `pull:${string}` | `close:${string}` | 'ordinary' | 'submit';
 
 export type CrossJOpeningVectorSpec = Readonly<{
   name: string;
@@ -150,7 +150,7 @@ const roleLeg = (role: CrossJOpeningRole): 'source' | 'target' =>
 const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx => {
   if (label === 'ordinary') return { type: 'swap_cancel_request', data: { offerId: 'ordinary' } };
   if (label === 'submit') return { type: 'settle_transition', data: { kind: 'submit', revision: 1, workspaceHash: secret('74') } };
-  const [kind, orderId] = label.split(':') as ['pull' | 'offer' | 'close', string];
+  const [kind, orderId] = label.split(':') as ['pull' | 'close', string];
   const crossRoute = route(orderId);
   if (kind === 'close') {
     return {
@@ -172,24 +172,6 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
       },
     };
   }
-  if (kind === 'offer') {
-    return {
-      type: 'swap_offer',
-      data: {
-        offerId: orderId,
-        giveTokenId: 1,
-        giveTokenDecimals: 6,
-        giveAmount: crossRoute.source.amount,
-        wantTokenId: 2,
-        wantTokenDecimals: 6,
-        wantAmount: crossRoute.target.amount,
-        maxFee: 0n,
-        minNetReceive: crossRoute.target.amount,
-        timeInForce: 0,
-        crossJurisdiction: crossRoute,
-      },
-    };
-  }
   const leg = roleLeg(role);
   return {
     type: 'cross_pull_lock',
@@ -208,9 +190,6 @@ const txFor = (label: CrossJOpeningTxLabel, role: CrossJOpeningRole): AccountTx 
 const labelFor = (tx: AccountTx): CrossJOpeningTxLabel => {
   if (tx.type === 'cross_pull_lock') return `pull:${tx.data.crossJurisdiction.orderId}`;
   if (tx.type === 'cross_pull_close') return `close:${tx.data.proof.orderId}`;
-  if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
-    return `offer:${tx.data.crossJurisdiction.orderId}`;
-  }
   return tx.type === 'settle_transition' ? 'submit' : 'ordinary';
 };
 
@@ -301,26 +280,26 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'lexical-first-preserves-local-order',
     localRole: 'source-user',
-    localMempool: ['pull:b', 'offer:b', 'pull:a', 'offer:a'],
+    localMempool: ['pull:b', 'pull:a'],
     siblingMempool: ['pull:b', 'pull:a'],
   },
   {
     name: 'ids-that-differ-in-letter-case-are-two-orders',
     localRole: 'source-user',
-    localMempool: ['pull:x', 'offer:x', 'pull:X', 'offer:X'],
+    localMempool: ['pull:x', 'pull:X'],
     siblingMempool: ['pull:x', 'pull:X'],
   },
   {
     name: 'sibling-pending-freezes-order',
     localRole: 'source-user',
-    localMempool: ['pull:a', 'offer:a', 'pull:b', 'offer:b'],
+    localMempool: ['pull:a', 'pull:b'],
     siblingMempool: ['pull:a', 'pull:b'],
     siblingPending: ['pull:b'],
   },
   {
     name: 'missing-reciprocal-waits',
     localRole: 'source-user',
-    localMempool: ['pull:a', 'offer:a'],
+    localMempool: ['pull:a'],
     siblingMempool: ['pull:other'],
   },
   ...(['source-user', 'source-hub', 'target-hub', 'target-user'] as const).map(localRole => ({
@@ -332,7 +311,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'spent-local-room-skips-to-the-next-order',
     localRole: 'source-hub',
-    localMempool: ['pull:a-big', 'offer:a-big', 'pull:b', 'offer:b'],
+    localMempool: ['pull:a-big', 'pull:b'],
     siblingMempool: ['pull:a-big', 'pull:b'],
     localRoom: 999,
     siblingRoom: 2_000,
@@ -340,7 +319,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'spent-sibling-room-skips-to-the-next-order',
     localRole: 'source-hub',
-    localMempool: ['pull:a-big', 'offer:a-big', 'pull:b', 'offer:b'],
+    localMempool: ['pull:a-big', 'pull:b'],
     siblingMempool: ['pull:a-big', 'pull:b'],
     localRoom: 1_000,
     siblingRoom: 1_999,
@@ -348,7 +327,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'exact-room-on-both-siblings-fits',
     localRole: 'source-hub',
-    localMempool: ['pull:a-big', 'offer:a-big', 'pull:b', 'offer:b'],
+    localMempool: ['pull:a-big', 'pull:b'],
     siblingMempool: ['pull:a-big', 'pull:b'],
     localRoom: 1_000,
     siblingRoom: 2_000,
@@ -356,7 +335,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'sibling-pending-without-local-room-waits',
     localRole: 'source-hub',
-    localMempool: ['pull:a-big', 'offer:a-big', 'pull:b', 'offer:b'],
+    localMempool: ['pull:a-big', 'pull:b'],
     siblingMempool: ['pull:b'],
     siblingPending: ['pull:a-big'],
     localRoom: 999,
@@ -364,28 +343,28 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'waiting-opening-lets-other-work-go',
     localRole: 'source-hub',
-    localMempool: ['pull:a-big', 'ordinary', 'offer:a-big'],
+    localMempool: ['pull:a-big', 'ordinary'],
     siblingMempool: ['pull:a-big'],
     localRoom: 999,
   },
   {
     name: 'settlement-submission-goes-before-the-opening-it-freezes',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a', 'submit'],
+    localMempool: ['pull:a', 'submit'],
     siblingMempool: ['pull:a'],
     localFrozen: true,
   },
   {
     name: 'frozen-sibling-holds-the-opening',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a'],
+    localMempool: ['pull:a'],
     siblingMempool: ['pull:a'],
     siblingFrozen: true,
   },
   {
     name: 'sibling-pending-against-a-frozen-account-waits',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a'],
+    localMempool: ['pull:a'],
     siblingMempool: [],
     siblingPending: ['pull:a'],
     localFrozen: true,
@@ -393,14 +372,14 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'sibling-event-holds-the-opening',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a'],
+    localMempool: ['pull:a'],
     siblingMempool: ['pull:a'],
     siblingEvent: true,
   },
   {
     name: 'a-started-pair-is-completed-despite-a-sibling-event',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a'],
+    localMempool: ['pull:a'],
     siblingMempool: [],
     siblingPending: ['pull:a'],
     siblingEvent: true,
@@ -460,20 +439,20 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'closes-go-before-an-opening-that-could-go',
     localRole: 'source-hub',
-    localMempool: ['close:a', 'pull:b', 'offer:b'],
+    localMempool: ['close:a', 'pull:b'],
     siblingMempool: ['pull:b', 'close:a'],
   },
   {
     name: 'a-frozen-opening-goes-before-a-close-queued-on-both-sides',
     localRole: 'source-hub',
-    localMempool: ['close:a', 'pull:b', 'offer:b'],
+    localMempool: ['close:a', 'pull:b'],
     siblingMempool: ['close:a'],
     siblingPending: ['pull:b'],
   },
   {
     name: 'a-frozen-opening-without-room-holds-the-closes-of-its-sibling',
     localRole: 'source-hub',
-    localMempool: ['close:a', 'ordinary', 'pull:b-big', 'offer:b-big'],
+    localMempool: ['close:a', 'ordinary', 'pull:b-big'],
     siblingMempool: ['close:a'],
     siblingPending: ['pull:b-big'],
     localRoom: 999,
@@ -481,7 +460,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'a-close-frees-the-room-a-waiting-opening-needs',
     localRole: 'source-hub',
-    localMempool: ['pull:b-big', 'offer:b-big', 'close:a', 'close:c'],
+    localMempool: ['pull:b-big', 'close:a', 'close:c'],
     siblingMempool: ['pull:b-big', 'close:c'],
     siblingPending: ['close:a'],
     localRoom: 999,
@@ -489,7 +468,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'a-signed-settlement-holds-a-free-close',
     localRole: 'source-hub',
-    localMempool: ['pull:b', 'offer:b', 'close:a'],
+    localMempool: ['pull:b', 'close:a'],
     siblingMempool: ['pull:b', 'close:a'],
     localFrozen: true,
   },
@@ -510,7 +489,7 @@ export const CROSS_J_OPENING_VECTOR_SPECS: readonly CrossJOpeningVectorSpec[] = 
   {
     name: 'a-sibling-that-owes-another-account-an-answer-holds-the-pair',
     localRole: 'source-hub',
-    localMempool: ['pull:a', 'offer:a', 'close:b'],
+    localMempool: ['pull:a', 'close:b'],
     siblingMempool: ['pull:a', 'close:b', 'close:c-second'],
     secondPending: ['close:c-second'],
   },

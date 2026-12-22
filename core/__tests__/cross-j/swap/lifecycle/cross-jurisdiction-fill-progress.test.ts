@@ -27,6 +27,7 @@ import {
   crossJurisdictionBookAdmissionKeyFor,
   openCrossJurisdictionBookAdmission,
   type CrossJurisdictionFillInstruction,
+  crossJurisdictionRouteOffer,
 } from '../../../../extensions/cross-j/orderbook';
 import {
   applyCommittedCrossJurisdictionAccountTxFollowup,
@@ -36,7 +37,7 @@ import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handle
 import { createBook, getBookOrder } from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
 import { crossJurisdictionBookQtyLots, crossJurisdictionExecutableQtyLots } from '../../../../books/swap/cross-j/quantity';
-import { createOrderbookExtState, getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE } from '../../../../books/swap/types';
+import { createOrderbookExtState, ORDERBOOK_PRICE_SCALE } from '../../../../books/swap/types';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -49,7 +50,7 @@ import {
   makeJurisdiction,
   makeState,
   putTestAccountDelta,
-  putTestAccountSwapOffer,
+  putTestCrossPull,
 } from '../../../helpers/cross-j';
 
 const eth = makeJurisdiction('Ethereum', 1, '11', '12');
@@ -88,7 +89,7 @@ const prepareRoute = (orderId: string, bookOwnerEntityId: string, runtimeSeed = 
   status: 'resting',
 });
 
-/** Book-owner Entity state with the admitted route, its live book and (on the source Hub) the Account offer. */
+/** Book-owner Entity state with the admitted route, its live book and (on the source Hub) the Account's source Pull. */
 const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, signerId: string): {
   state: EntityState;
   namespacedOrderId: string;
@@ -99,21 +100,7 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
   state.crossJurisdictionSwaps?.set(route.orderId, { ...route });
   if (ownerId === sourceHub) {
     const account = getTestAccountForWrite(state, sourceUser);
-    putTestAccountSwapOffer(account, {
-      offerId: route.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: SOURCE_TOTAL,
-      wantTokenId: 1,
-      wantAmount: TARGET_TOTAL,
-      maxFee: 0n,
-      minNetReceive: TARGET_TOTAL,
-      priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...route },
-    });
+    putTestCrossPull(account, route);
   }
   const admission = openCrossJurisdictionBookAdmission(state, route, NOW);
   admission.status = 'admitted';
@@ -161,10 +148,7 @@ const bookRow = (state: EntityState, pairId: string, namespacedOrderId: string) 
 describe('cross-j ratio-only fill progress', () => {
   test('partial WETH/USDC remainder retains the original ask price across ratio rounding', () => {
     const route = prepareRoute('price-rounding', sourceHub);
-    const { state } = bookOwnerState(route, sourceHub, sourceHubSigner);
-    const offer = state.accounts.get(sourceUser)?.state.swapOffers.get(route.orderId);
-    if (!offer) throw new Error('TEST_CROSS_OFFER_MISSING');
-    const normalized = normalizeSwapOfferForOrderbook(offer, sourceUser);
+    const normalized = normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), sourceUser);
     const intent = {
       ...route,
       source: { ...route.source, tokenId: 2, amount: 40_000_000_000_000_000n },
@@ -216,7 +200,7 @@ describe('cross-j ratio-only fill progress', () => {
       meta!.baseTokenId, meta!.quoteTokenId, meta!.baseAmount, meta!.quoteAmount, meta!.priceTicks,
     ));
     expect(state.accounts.get(sourceUser)?.mempool).toHaveLength(0);
-    expect(state.accounts.get(sourceUser)?.state.swapOffers.has(route.orderId)).toBe(true);
+    expect(state.accounts.get(sourceUser)?.state.pulls?.has(route.sourcePull!.pullId)).toBe(true);
   });
 
   test('full fill on the source Hub book owner requests the clear as a full fill and closes the row', () => {
@@ -400,21 +384,6 @@ describe('cross-j ratio-only fill progress', () => {
         createdTimestamp: NOW,
       }],
     ]);
-    putTestAccountSwapOffer(account, {
-      offerId: prepared.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: SOURCE_TOTAL,
-      wantTokenId: 1,
-      wantAmount: TARGET_TOTAL,
-      maxFee: 0n,
-      minNetReceive: TARGET_TOTAL,
-      priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...prepared },
-    });
 
     const result = await applyAccountTx(
       account,
@@ -425,7 +394,6 @@ describe('cross-j ratio-only fill progress', () => {
     );
     expect(result.ok ? 'ok' : result.rejection.message).toBe('ok');
     expect(result.ok ? result.outcome : undefined).toBe('applied');
-    expect(account.state.swapOffers.has(prepared.orderId)).toBe(false);
     expect(account.state.pulls?.has(sourcePull.pullId)).toBe(false);
   });
 

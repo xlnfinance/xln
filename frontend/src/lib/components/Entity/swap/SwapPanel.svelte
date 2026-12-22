@@ -199,7 +199,6 @@ let marketPriceTicks: bigint | null = null;
 let orderListTab: 'open' | 'closed' = 'open';
 let closedOrderStatusFilter: 'all' | ClosedOrderStatus = 'all';
 let activeOffers: SwapOfferLike[] = [];
-let routeFilteredOpenOffers: SwapOfferLike[] = [];
 let openOrders: SwapOfferLike[] = [];
 let crossOrders: CrossJurisdictionSwapRoute[] = [];
 let offerLifecycles: OfferLifecycle[] = [];
@@ -2317,10 +2316,6 @@ $: liveTokenInfo = (tokenIdValue: number) =>
   activeIsLive ? sourceTokenCatalog?.find((entry) => entry.tokenId === tokenIdValue) : activeXlnFunctions?.getTokenInfo?.(tokenIdValue);
 $: getRemainingOfferUsdForPanel = (offer: SwapOfferLike): number => remainingOfferUsd(offer, liveTokenInfo);
 $: isDustOpenOfferForPanel = (offer: SwapOfferLike): boolean => isDustOpenOffer(offer, MIN_ORDER_NOTIONAL_USD, liveTokenInfo);
-$: routeFilteredOpenOffers = (Array.isArray(activeOffers) ? activeOffers : []).filter((offer: SwapOfferLike) => {
-  // Cross orders are Entity-owned routes; the committed route projection below owns their lifecycle display.
-  return !offer.crossJurisdiction;
-});
 $: crossOrders = [...(currentReplica?.state.crossJurisdictionSwaps?.values() ?? [])].filter(route =>
   route.source.entityId.toLowerCase() === sourceEntityIdValue || route.target.counterpartyEntityId.toLowerCase() === sourceEntityIdValue,
 );
@@ -2342,7 +2337,7 @@ function crossNetworkLabel(stackId: string): string {
   const candidate = swapRuntimeView.localReplicas.find(entry => getReplicaJurisdictionRef(entry).toLowerCase() === stackId.toLowerCase());
   return candidate ? getReplicaJurisdictionName(candidate) : normalizeJurisdictionDisplayName(stackId);
 }
-$: openOrders = [...(Array.isArray(routeFilteredOpenOffers) ? routeFilteredOpenOffers : [])].sort((a: SwapOfferLike, b: SwapOfferLike) => {
+$: openOrders = [...(Array.isArray(activeOffers) ? activeOffers : [])].sort((a: SwapOfferLike, b: SwapOfferLike) => {
   const aDust = isDustOpenOfferForPanel(a);
   const bDust = isDustOpenOfferForPanel(b);
   if (aDust !== bDust) return aDust ? 1 : -1;

@@ -207,7 +207,6 @@ fn offer_tx(offer_id: &str, ask: bool) -> AccountTx {
         max_fee,
         time_in_force: Some(0),
         price_ticks: Some(BigInt::from(25_000_000_u64)),
-        cross_jurisdiction: None,
     }
 }
 

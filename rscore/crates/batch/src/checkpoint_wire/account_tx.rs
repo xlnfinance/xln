@@ -120,7 +120,6 @@ pub fn encode_account_tx(value: &AccountTx) -> Result<AbiValue, AccountWireEncod
             min_net_receive,
             time_in_force,
             price_ticks,
-            cross_jurisdiction,
         } => vec![
             integer(6),
             AbiValue::Text(offer_id.clone()),
@@ -134,9 +133,6 @@ pub fn encode_account_tx(value: &AccountTx) -> Result<AbiValue, AccountWireEncod
             encode_bigint(min_net_receive),
             time_in_force.map_or(AbiValue::Nil, integer),
             optional_bigint(price_ticks),
-            cross_jurisdiction
-                .as_ref()
-                .map_or(AbiValue::Nil, encode_canonical_value),
         ],
         AccountTx::SwapCancelRequest { offer_id } => {
             vec![integer(7), AbiValue::Text(offer_id.clone())]

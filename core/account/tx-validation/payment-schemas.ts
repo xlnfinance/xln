@@ -45,7 +45,7 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
       wantTokenId: 'tokenId', wantTokenDecimals: 'integer', wantAmount: 'bigint', maxFee: 'bigint',
       minNetReceive: 'bigint',
     },
-    optional: { priceTicks: 'bigint', timeInForce: 'integer', crossJurisdiction: 'record' },
+    optional: { priceTicks: 'bigint', timeInForce: 'integer' },
     literals: { timeInForce: [0, 1, 2] },
   },
   swap_cancel_request: { required: { offerId: 'string' } },

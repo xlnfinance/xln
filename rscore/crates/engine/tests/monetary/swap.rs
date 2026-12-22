@@ -82,7 +82,6 @@ fn resting_swap_with_time_in_force(time_in_force: Option<u8>) -> AccountReplica 
             min_net_receive: 1.into(),
             time_in_force,
             price_ticks: None,
-            cross_jurisdiction: None,
         },
         &market(),
     )
@@ -323,7 +322,6 @@ fn exact_offer(give: u32, want: u32, amount: u64, receive: u64, tif: u8) -> Acco
             min_net_receive: receive.into(),
             time_in_force: Some(tif),
             price_ticks: None,
-            cross_jurisdiction: None,
         },
         &market(),
     )

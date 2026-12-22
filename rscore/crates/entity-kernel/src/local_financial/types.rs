@@ -304,6 +304,7 @@ impl AccountEnvelopeMutation {
                 view.pull_ids.clear();
                 view.pull_count = 0;
                 view.swap_offers.clear();
+                view.source_orders.clear();
                 view.pending_swap_fills.clear();
             }
             Self::ConfirmDisputeBookRemoval { order_id } => {

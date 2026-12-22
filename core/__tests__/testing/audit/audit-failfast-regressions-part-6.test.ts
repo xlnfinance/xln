@@ -130,6 +130,7 @@ import {
   isProposedAccountFrame,
 } from '../../../account/consensus/result';
 import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
+import { putTestCrossPull } from '../../helpers/cross-j';
 
 const makeSingleSignerConfig = (): EntityState['config'] => ({
   mode: 'proposer-based',
@@ -487,18 +488,7 @@ describe('audit fail-fast regressions', () => {
       },
       { runtimeSeed: 'dispute-start-cross-j-remote-book', now: env.state.timestamp },
     );
-    account.state.swapOffers = account.state.swapOffers.updated(offerId, {
-      offerId,
-      giveTokenId: 1,
-      giveAmount: 1_000n,
-      wantTokenId: 2,
-      wantAmount: 2_000n,
-      maxFee: 0n,
-      minNetReceive: 2_000n,
-      makerIsLeft: false,
-      createdHeight: 1,
-      crossJurisdiction: route,
-    });
+    putTestCrossPull(account, route);
     state.accounts.set(sourceUser, account);
     state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
     openCrossJurisdictionBookAdmission(state, route, env.state.timestamp).status = 'admitted';
@@ -833,6 +823,7 @@ describe('audit fail-fast regressions', () => {
     expect(isProposedAccountFrame(proposed)).toBe(true);
     const pendingHeight = proposed.accountInput!.proposal.frame.height;
     hubState.accounts.set(userId, account);
+    hubState.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
     const prepared = await handlePrepareDispute(
       hubState,

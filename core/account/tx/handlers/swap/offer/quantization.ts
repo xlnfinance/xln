@@ -1,13 +1,11 @@
 import { UINT256_MAX } from '../../../../../protocol/boundary/integer-ranges';
 import { FINANCIAL } from '../../../../../config/constants';
 import {
-  computePriceTicksForBaseQuoteDecimals,
   deriveSide,
   prepareSwapOrderForDimensions,
   quoteAmountAtPriceForDecimals,
   getSwapLotScaleForDecimals,
 } from '../../../../../books/swap';
-import { deriveCanonicalCrossJurisdictionMarket } from '../../../../../extensions/cross-j';
 import { getSwapPairPolicyForDimensions } from '../../../../utils';
 import type { SwapOfferTx } from './admission';
 
@@ -54,7 +52,6 @@ const resolveSameJurisdictionPrice = (
 };
 
 const validatePreparedAmounts = (
-  tx: SwapOfferTx,
   effectiveGiveAmount: bigint,
   effectiveWantAmount: bigint,
 ): string | null => {
@@ -70,77 +67,31 @@ const validatePreparedAmounts = (
       `(min ${FINANCIAL.MIN_PAYMENT_AMOUNT}, max ${UINT256_MAX})`
     );
   }
-  const route = tx.data.crossJurisdiction;
-  if (route && effectiveGiveAmount !== BigInt(route.source.amount)) {
-    return (
-      `Cross-j source amount changed by quantization: ` + `route=${route.source.amount} offer=${effectiveGiveAmount}`
-    );
-  }
-  if (route && effectiveWantAmount !== BigInt(route.target.amount)) {
-    return (
-      `Cross-j target amount changed by quantization: ` + `route=${route.target.amount} offer=${effectiveWantAmount}`
-    );
-  }
   return null;
 };
 
 export type SwapOfferAmountResult = { ok: true; prepared: PreparedSwapOfferAmounts } | { ok: false; message: string };
 
 export const prepareSwapOfferAmounts = (tx: SwapOfferTx): SwapOfferAmountResult => {
-  const { giveTokenId, wantTokenId, giveAmount, wantAmount, crossJurisdiction } = tx.data;
-  const crossMarket = crossJurisdiction ? deriveCanonicalCrossJurisdictionMarket(crossJurisdiction) : null;
-  const side = crossMarket ? (crossMarket.sourceIsBase ? 1 : 0) : deriveSide(giveTokenId, wantTokenId);
-  const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
-  const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
-  const baseTokenId = side === 1 ? giveTokenId : wantTokenId;
-  const quoteTokenId = side === 1 ? wantTokenId : giveTokenId;
-  const baseTokenDecimals = side === 1 ? tx.data.giveTokenDecimals : tx.data.wantTokenDecimals;
-  const quoteTokenDecimals = side === 1 ? tx.data.wantTokenDecimals : tx.data.giveTokenDecimals;
+  const { giveTokenId, wantTokenId, giveAmount, wantAmount, giveTokenDecimals, wantTokenDecimals } = tx.data;
+  const givesBase = deriveSide(giveTokenId, wantTokenId) === 1;
+  const rawBaseAmount = givesBase ? giveAmount : wantAmount;
+  const [baseTokenId, quoteTokenId] = givesBase ? [giveTokenId, wantTokenId] : [wantTokenId, giveTokenId];
+  const [baseTokenDecimals, quoteTokenDecimals] = givesBase
+    ? [giveTokenDecimals, wantTokenDecimals]
+    : [wantTokenDecimals, giveTokenDecimals];
   const lotScale = getSwapLotScaleForDecimals(baseTokenDecimals);
   if (rawBaseAmount < lotScale) {
     return { ok: false, message: `Order too small for lot size (${lotScale.toString()} base units)` };
   }
-  if (crossMarket && rawBaseAmount % lotScale !== 0n) {
-    return {
-      ok: false,
-      message: `Cross-j base amount must align to lot size (${lotScale.toString()} base units)`,
-    };
-  }
-  const pairPolicy = crossMarket
-    ? null
-    : getSwapPairPolicyForDimensions(baseTokenId, quoteTokenId, baseTokenDecimals, quoteTokenDecimals);
-  const stepTicks = BigInt(Math.max(1, pairPolicy?.priceStepTicks ?? 1));
-  const sameJurisdictionPrice = crossMarket ? null : resolveSameJurisdictionPrice(tx, stepTicks);
-  if (sameJurisdictionPrice && !sameJurisdictionPrice.ok) {
-    return { ok: false, message: sameJurisdictionPrice.message };
-  }
-  const priceTicks =
-    sameJurisdictionPrice === null
-      ? computePriceTicksForBaseQuoteDecimals(
-          side,
-          baseTokenId,
-          quoteTokenId,
-          rawBaseAmount,
-          rawQuoteAmount,
-          baseTokenDecimals,
-          quoteTokenDecimals,
-        )
-      : sameJurisdictionPrice.priceTicks;
-  if (crossMarket && priceTicks <= 0n) {
-    return { ok: false, message: 'Invalid cross-j price ratio or order too small after canonical quantization' };
-  }
-  // Cross-j pull receipts already commit the exact amounts. Only same-j intent
-  // is quantized; the cross-j price is an index, never authority to resize it.
-  const quantizedBaseAmount = crossMarket ? rawBaseAmount : (rawBaseAmount / lotScale) * lotScale;
-  const recomputedQuote = crossMarket
-    ? rawQuoteAmount
-    : quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, quantizedBaseAmount, priceTicks);
-  const effectiveGiveAmount = side === 1 ? quantizedBaseAmount : recomputedQuote;
-  const effectiveWantAmount = side === 1 ? recomputedQuote : quantizedBaseAmount;
-  const amountError = validatePreparedAmounts(tx, effectiveGiveAmount, effectiveWantAmount);
+  const pairPolicy = getSwapPairPolicyForDimensions(baseTokenId, quoteTokenId, baseTokenDecimals, quoteTokenDecimals);
+  const price = resolveSameJurisdictionPrice(tx, BigInt(Math.max(1, pairPolicy.priceStepTicks ?? 1)));
+  if (!price.ok) return price;
+  const { priceTicks } = price;
+  const baseAmount = (rawBaseAmount / lotScale) * lotScale;
+  const quoteAmount = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, baseAmount, priceTicks);
+  const [effectiveGiveAmount, effectiveWantAmount] = givesBase ? [baseAmount, quoteAmount] : [quoteAmount, baseAmount];
+  const amountError = validatePreparedAmounts(effectiveGiveAmount, effectiveWantAmount);
   if (amountError) return { ok: false, message: amountError };
-  return {
-    ok: true,
-    prepared: { priceTicks, effectiveGiveAmount, effectiveWantAmount },
-  };
+  return { ok: true, prepared: { priceTicks, effectiveGiveAmount, effectiveWantAmount } };
 };

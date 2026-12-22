@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use num_bigint::BigInt;
 use serde::Deserialize;
 use serde_json::Value;
 use xln_rscore_engine::{
@@ -41,12 +40,10 @@ struct ExpectedStep {
     account_state_root: String,
     deltas_root: String,
     pulls_root: String,
-    swap_offers_root: String,
     offdelta: String,
     left_hold: String,
     right_hold: String,
     pull_count: usize,
-    offer_count: usize,
     events: Vec<String>,
     output_count: usize,
 }
@@ -108,37 +105,12 @@ fn account(source: bool, high_capacity: bool) -> AccountReplica {
     .expect("fixture replica")
 }
 
-fn bigint(value: &Value, field: &str) -> BigInt {
-    value[field]["value"]
-        .as_str()
-        .unwrap_or_else(|| panic!("fixture BigInt {field}"))
-        .parse()
-        .expect("fixture BigInt")
-}
-
 fn tx(input: &Value, expected_type: &str) -> AccountTx {
     let data = &input["data"];
     let canonical = || canonical_value_from_tagged_json(data).expect("canonical AccountTx data");
     match expected_type {
         "cross_pull_lock" => AccountTx::CrossPullLock { data: canonical() },
         "cross_pull_close" => AccountTx::CrossPullClose { data: canonical() },
-        "swap_offer" => AccountTx::SwapOffer {
-            offer_id: data["offerId"].as_str().expect("offer id").to_string(),
-            give_token_id: data["giveTokenId"].as_u64().expect("give token") as u32,
-            give_token_decimals: data["giveTokenDecimals"].as_u64().expect("give decimals") as u32,
-            give_amount: bigint(data, "giveAmount"),
-            want_token_id: data["wantTokenId"].as_u64().expect("want token") as u32,
-            want_token_decimals: data["wantTokenDecimals"].as_u64().expect("want decimals") as u32,
-            want_amount: bigint(data, "wantAmount"),
-            max_fee: bigint(data, "maxFee"),
-            min_net_receive: bigint(data, "minNetReceive"),
-            time_in_force: None,
-            price_ticks: Some(bigint(data, "priceTicks")),
-            cross_jurisdiction: Some(
-                canonical_value_from_tagged_json(&data["crossJurisdiction"])
-                    .expect("canonical cross-J route"),
-            ),
-        },
         other => panic!("unsupported fixture AccountTx {other}"),
     }
 }
@@ -202,12 +174,6 @@ fn assert_step(account: &mut AccountReplica, input: &Value, expected: &ExpectedS
         expected.input
     );
     assert_eq!(
-        root(state.swap_offers_root()),
-        expected.swap_offers_root,
-        "{} offers",
-        expected.input
-    );
-    assert_eq!(
         root(
             state
                 .payment_profile_account_state_root()
@@ -218,7 +184,6 @@ fn assert_step(account: &mut AccountReplica, input: &Value, expected: &ExpectedS
         expected.input,
     );
     assert_eq!(state.pull_count(), expected.pull_count);
-    assert_eq!(state.swap_offer_count(), expected.offer_count);
     let delta = state
         .delta(TokenId::new(token).expect("token"))
         .expect("delta");
@@ -239,7 +204,7 @@ fn cross_j_account_transitions_match_the_shared_typescript_vector() {
     for test_case in fixture.cases {
         let source = test_case.name.starts_with("source");
         let token = if source { 1 } else { 2 };
-        let mut replica = account(source, test_case.name == "source-buyer-price-improvement");
+        let mut replica = account(source, test_case.name != "source-zero-close");
         for expected in test_case.steps {
             let input = &fixture.inputs[&expected.input];
             assert_step(&mut replica, input, &expected, token);
@@ -253,7 +218,6 @@ struct RouteHashFixture {
     version: u64,
     canonical_source: String,
     inputs: Value,
-    lock_rejection: String,
     cases: Vec<RouteHashCase>,
 }
 
@@ -261,20 +225,17 @@ struct RouteHashFixture {
 #[serde(rename_all = "camelCase")]
 struct RouteHashCase {
     name: String,
-    input: String,
     account_state_root: String,
     rejection_code: String,
     rejection: String,
 }
 
 /// Parity target: rscore/fixtures/account-semantics/cross-j-route-hash.ts.
-/// Rust recomputes the canonical route hash exactly as TypeScript
-/// `validateCrossJurisdictionSourceBinding`: a changed claim and a changed
-/// hashed field under the pull-bound claim are the same typed rejection.
-/// Missing/unknown route keys and malformed nested fields reject before
-/// canonicalization, preserving the Account and the TypeScript error text.
+/// Rust recomputes the canonical route hash of a peer's Pull lock exactly as TypeScript does:
+/// a changed claim, a changed hashed field, missing or unknown route keys and malformed nested
+/// fields are the same typed rejection and leave the Account as it was.
 #[test]
-fn non_canonical_cross_j_offer_route_hash_matches_the_typescript_rejection() {
+fn a_non_canonical_cross_j_route_matches_the_typescript_rejection() {
     let fixture: RouteHashFixture =
         serde_json::from_str(ROUTE_HASH_FIXTURE).expect("shared route-hash fixture");
     assert_eq!(fixture.version, 1);
@@ -283,62 +244,32 @@ fn non_canonical_cross_j_offer_route_hash_matches_the_typescript_rejection() {
         "TypeScript applyAccountTxToMutableReplica"
     );
     assert_eq!(fixture.cases.len(), 5);
-    let refused = SequentialAccountEngine::apply_with_context(
-        &account(true, false),
-        Side::Right,
-        &tx(&fixture.inputs["lockUnknownField"], "cross_pull_lock"),
-        &context(1_000, 10),
-    )
-    .expect("an unknown route field is a rejection, not an engine error");
-    assert!(
-        matches!(
-            refused.verdict(),
-            AccountVerdict::Rejected(AccountRejection::Validation(
-                ValidationRejection::AccountTx { message }
-            )) if *message == fixture.lock_rejection
-        ),
-        "{:?}",
-        refused.verdict()
-    );
     for test_case in fixture.cases {
         assert_eq!(test_case.rejection_code, "ACCOUNT_TX_VALIDATION");
-        let mut replica = account(true, false);
-        let lock = tx(&fixture.inputs["sourceLock"], "cross_pull_lock");
-        let locked = SequentialAccountEngine::apply_with_context(
+        let replica = account(true, false);
+        let before = replica
+            .state()
+            .payment_profile_account_state_root()
+            .expect("state root");
+        assert_eq!(root(before), test_case.account_state_root);
+        let refused = SequentialAccountEngine::apply_with_context(
             &replica,
             Side::Right,
-            &lock,
+            &tx(&fixture.inputs[&test_case.name], "cross_pull_lock"),
             &context(1_000, 10),
         )
-        .expect("source lock");
-        assert_eq!(locked.verdict(), &AccountVerdict::Applied);
-        replica = locked.committed().expect("locked candidate");
-        let before = root(
-            replica
-                .state()
-                .payment_profile_account_state_root()
-                .expect("state root"),
-        );
-        assert_eq!(before, test_case.account_state_root, "{}", test_case.name);
-        let offer = tx(&fixture.inputs[&test_case.input], "swap_offer");
-        let rejected = SequentialAccountEngine::apply_with_context(
-            &replica,
-            Side::Left,
-            &offer,
-            &context(1_000, 10),
-        )
-        .expect("route mismatch is a rejection, not an engine error");
+        .expect("a bad route is a rejection, not an engine error");
         assert!(
             matches!(
-                rejected.verdict(),
+                refused.verdict(),
                 AccountVerdict::Rejected(AccountRejection::Validation(
                     ValidationRejection::AccountTx { message }
                 )) if *message == test_case.rejection
             ),
             "{}: {:?}",
             test_case.name,
-            rejected.verdict()
+            refused.verdict()
         );
-        assert!(rejected.candidate().is_none(), "{}", test_case.name);
+        assert!(refused.candidate().is_none(), "{}", test_case.name);
     }
 }

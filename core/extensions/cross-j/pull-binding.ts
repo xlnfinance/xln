@@ -1,8 +1,31 @@
+import type { AccountState, PullCommitment } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import { compareStableText } from '../../protocol/serialization';
 import {
   deriveCrossJurisdictionPullId,
   signedCrossJurisdictionAmountForBeneficiary,
 } from './index';
+
+/** The live source Pull of this order. Its payer is the maker, and the order is open while the Pull is. */
+export const findLiveSourcePull = (account: Pick<AccountState, 'pulls'>, orderId: string): PullCommitment | undefined => {
+  for (const pull of account.pulls?.values() ?? []) {
+    if (pull.crossJurisdiction?.leg === 'source' && pull.crossJurisdiction.orderId === orderId) return pull;
+  }
+  return undefined;
+};
+
+/** The open cross-chain orders of this Account that are funded by it, in order of their ids. */
+export const liveSourceOrderIds = (account: Pick<AccountState, 'pulls'>): string[] =>
+  [...account.pulls?.values() ?? []]
+    .flatMap(({ crossJurisdiction }) => crossJurisdiction.leg === 'source' ? [crossJurisdiction.orderId] : [])
+    .sort(compareStableText);
+
+/** One order id names one live thing in an Account: a same-chain offer or the Pulls of one cross-chain order. */
+export const isOrderIdLive = (account: Pick<AccountState, 'pulls' | 'swapOffers'>, orderId: string): boolean => {
+  if (account.swapOffers.has(orderId)) return true;
+  for (const pull of account.pulls?.values() ?? []) if (pull.crossJurisdiction?.orderId === orderId) return true;
+  return false;
+};
 
 const isStrictTokenId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 0xffff_ffff;

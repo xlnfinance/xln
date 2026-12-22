@@ -87,10 +87,6 @@ fn opening_order_id(tx: &AccountTx) -> Result<Option<String>, CrossJOpeningSelec
             .field("crossJurisdiction")
             .map(required_order_id)
             .transpose(),
-        AccountTx::SwapOffer {
-            cross_jurisdiction: Some(route),
-            ..
-        } => required_order_id(route).map(Some),
         _ => Ok(None),
     }
 }
@@ -412,7 +408,6 @@ pub fn can_propose_beside_waiting_legs(
 
 #[cfg(test)]
 mod tests {
-    use num_bigint::BigInt;
 
     use super::*;
 
@@ -482,23 +477,6 @@ mod tests {
         }
     }
 
-    fn offer(order_id: &str) -> AccountTx {
-        AccountTx::SwapOffer {
-            offer_id: order_id.to_string(),
-            give_token_id: 1,
-            give_token_decimals: 6,
-            give_amount: BigInt::from(1),
-            want_token_id: 2,
-            want_token_decimals: 6,
-            want_amount: BigInt::from(2),
-            max_fee: BigInt::from(0),
-            min_net_receive: BigInt::from(2),
-            time_in_force: Some(0),
-            price_ticks: None,
-            cross_jurisdiction: Some(route(order_id)),
-        }
-    }
-
     fn ordinary() -> AccountTx {
         AccountTx::SwapCancelRequest {
             offer_id: "ordinary".into(),
@@ -554,14 +532,7 @@ mod tests {
 
     #[test]
     fn lexical_intersection_selects_one_order_and_preserves_local_order_and_duplicates() {
-        let local = vec![
-            ordinary(),
-            offer("b"),
-            pull("a"),
-            offer("a"),
-            pull("b"),
-            pull("a"),
-        ];
+        let local = vec![ordinary(), pull("a"), pull("b"), pull("a")];
         let sibling = sibling(
             "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
@@ -578,7 +549,6 @@ mod tests {
             ),
             Ok(CrossJOpeningProposalSelection::Selected(vec![
                 pull("a"),
-                offer("a"),
                 pull("a")
             ]))
         );
@@ -608,7 +578,8 @@ mod tests {
 
     #[test]
     fn pending_opening_freezes_exact_existing_cohort() {
-        let local = vec![pull("b"), offer("a"), pull("a"), offer("b")];
+        let cohort = vec![pull("b"), pull("a")];
+        let local = vec![pull("b"), ordinary(), pull("a")];
         let view = sibling(
             "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
             "target-user-signer",
@@ -623,7 +594,7 @@ mod tests {
                 &local,
                 &[view]
             ),
-            Ok(CrossJOpeningProposalSelection::Selected(local))
+            Ok(CrossJOpeningProposalSelection::Selected(cohort))
         );
     }
 

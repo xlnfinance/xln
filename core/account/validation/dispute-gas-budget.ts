@@ -74,5 +74,4 @@ export const disputeGasAdmissionError = (
  * No over-budget candidate is signed while waiting.
  */
 export const disputeGasOpeningDeferred = (tx: AccountTx, rejection: AccountTxRejection): boolean =>
-  (tx.type === 'cross_pull_lock' || (tx.type === 'swap_offer' && !!tx.data.crossJurisdiction)) &&
-  rejection.kind === 'dispute_gas_budget_exceeded';
+  tx.type === 'cross_pull_lock' && rejection.kind === 'dispute_gas_budget_exceeded';
