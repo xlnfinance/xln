@@ -1,5 +1,4 @@
 import type { RuntimeP2P } from '../../network/p2p/p2p';
-import { verifiedGossipAccountRoleEvidence } from '../../../account/config/role-evidence';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -14,7 +13,6 @@ export type VisibleHubProfile = {
   chainId?: number;
   depositoryAddress?: string;
   jurisdictionRef: string;
-  roleEvidence: ReturnType<typeof verifiedGossipAccountRoleEvidence>;
 };
 
 export const normalizeJurisdictionDisplayName = (value: unknown): string => String(value || '').trim();
@@ -22,7 +20,9 @@ export const normalizeJurisdictionDisplayName = (value: unknown): string => Stri
 /** Project only authenticated Hub gossip; a loaded committed User vetoes it. */
 export const readVisibleHubProfiles = (env: RuntimeReplica, jurisdiction: unknown): VisibleHubProfile[] =>
   (env.gossip?.getProfiles?.() || [])
-    .filter(profile => profile.metadata?.isHub === true)
+    .filter(profile =>
+      profile.metadata?.isHub === true &&
+      getEntityReplicaById(env, String(profile.entityId || '').toLowerCase())?.state.profile.isHub !== false)
     .filter(profile => {
       const targetRef = getJurisdictionIdentityRef(jurisdiction);
       return !targetRef || getJurisdictionIdentityRef(profile.metadata?.jurisdiction) === targetRef;
@@ -31,7 +31,6 @@ export const readVisibleHubProfiles = (env: RuntimeReplica, jurisdiction: unknow
       const chainId = Number(profile.metadata?.jurisdiction?.chainId || 0);
       const depositoryAddress = String(profile.metadata?.jurisdiction?.depositoryAddress || '').trim();
       const entityId = String(profile.entityId || '').toLowerCase();
-      const committed = getEntityReplicaById(env, entityId);
       return {
         name: String(profile.name || '').trim(),
         hubName: typeof profile.metadata?.hubName === 'string' ? profile.metadata.hubName.trim() : '',
@@ -41,11 +40,6 @@ export const readVisibleHubProfiles = (env: RuntimeReplica, jurisdiction: unknow
         ...(Number.isFinite(chainId) && chainId > 0 ? { chainId: Math.floor(chainId) } : {}),
         ...(depositoryAddress ? { depositoryAddress } : {}),
         jurisdictionRef: getJurisdictionIdentityRef(profile.metadata?.jurisdiction),
-        roleEvidence: verifiedGossipAccountRoleEvidence(
-          entityId,
-          true,
-          committed ? committed.state.profile.isHub === true : undefined,
-        ),
       };
     })
     .filter(profile =>

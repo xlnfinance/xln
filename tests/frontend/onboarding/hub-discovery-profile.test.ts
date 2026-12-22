@@ -35,12 +35,6 @@ const REBALANCE_POLICY = {
   hardLimit: 200n,
   maxAcceptableFee: 3n,
 };
-const roleInputs = (sourceIsHub: boolean, hubIsHub = true) => ({
-  sourceRoleEvidence: { entityId: SOURCE, isHub: sourceIsHub, source: 'committed-profile' as const },
-  hubRoleEvidence: { entityId: HUB, isHub: hubIsHub, source: 'verified-gossip-profile' as const },
-  committedRoles: new Map([[SOURCE, sourceIsHub]]),
-});
-
 const sourceEnv = () => ({
   state: { eReplicas: new Map([
     [
@@ -132,7 +126,6 @@ test('hub open-account command builds an explicit RuntimeInput batch', () => {
     sourceEntityId: SOURCE.toUpperCase(),
     signerId: SIGNER,
     hubEntityId: HUB.toUpperCase(),
-    ...roleInputs(false),
     creditAmount: 10_000n,
     tokenId: 7,
     rebalancePolicy: REBALANCE_POLICY,
@@ -202,7 +195,7 @@ test('only the selected hub and chain-qualified depository supply opening credit
   expect(book?.bids).toEqual([{ ...quote, priceTicks: '2500' }]);
   const observedQuotes = { '1/2': book! };
   const opening = buildHubOpenAccountRuntimeInput({
-    sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB, ...roleInputs(false),
+    sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB,
     creditAmount: getHubOpeningCredit(asTokenId(1)), observedQuotes,
   });
   expect(opening.entityInputs[0]?.entityTxs.at(-1)).toMatchObject({
@@ -248,37 +241,6 @@ test('only the selected hub and chain-qualified depository supply opening credit
   const policies = opening.entityInputs[0]!.entityTxs.filter(tx => tx.type === 'setAccountCreditPolicy');
   expect(policies).toHaveLength(2);
   expect(policies[0]?.data.observedQuotes).toBeUndefined();
-  // Explicit committedRoles.get(counterparty) === false veto in opening builders
-  expect(() => buildHubOpenAccountRuntimeInput({
-    sourceEntityId: SOURCE, signerId: SIGNER, hubEntityId: HUB, ...roleInputs(false),
-    committedRoles: new Map([[SOURCE, false], [HUB, false]]),
-    creditAmount: 10_000n,
-  })).toThrow(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${HUB}`);
-  expect(() => buildDirectOpenAccountRuntimeInput({
-    sourceEntityId: SOURCE, signerId: SIGNER, targetEntityId: HUB,
-    sourceRoleEvidence: { entityId: SOURCE, isHub: false, source: 'committed-profile' },
-    targetRoleEvidence: { entityId: HUB, isHub: true, source: 'verified-gossip-profile' },
-    committedRoles: new Map([[SOURCE, false], [HUB, false]]),
-  })).toThrow(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${HUB}`);
-});
-
-test('hub open-account command signs one-hour defaults for a Hub source too', () => {
-  const input = buildHubOpenAccountRuntimeInput({
-    sourceEntityId: SOURCE,
-    signerId: SIGNER,
-    hubEntityId: HUB,
-    ...roleInputs(true),
-    creditAmount: 1n,
-  });
-  expect(input.entityInputs[0]?.entityTxs[0]).toEqual({
-    type: 'openAccount',
-    data: {
-      targetEntityId: HUB,
-      disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
-      creditAmount: 1n,
-      tokenId: 1,
-    },
-  });
 });
 
 test('direct open-account command builds an explicit RuntimeInput batch', () => {
@@ -286,9 +248,7 @@ test('direct open-account command builds an explicit RuntimeInput batch', () => 
     sourceEntityId: SOURCE.toUpperCase(),
     signerId: SIGNER,
     targetEntityId: HUB.toUpperCase(),
-    sourceRoleEvidence: { entityId: SOURCE, isHub: false, source: 'committed-profile' },
-    targetRoleEvidence: { entityId: HUB, isHub: true, source: 'committed-profile' },
-    committedRoles: new Map([[SOURCE, false], [HUB, true]]),
+    targetIsHub: true,
     rebalancePolicy: REBALANCE_POLICY,
   });
 
@@ -318,7 +278,6 @@ test('direct open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: SIGNER,
       targetEntityId: SOURCE,
-      ...roleInputs(false),
     }),
   ).toThrow('Cannot open an account with the same entity');
   expect(() =>
@@ -326,7 +285,6 @@ test('direct open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: '',
       targetEntityId: HUB,
-      ...roleInputs(false),
     }),
   ).toThrow('Signer is required');
   expect(() =>
@@ -334,7 +292,6 @@ test('direct open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: SIGNER,
       targetEntityId: '',
-      ...roleInputs(false),
     }),
   ).toThrow('Target entity is required');
 });
@@ -345,7 +302,6 @@ test('hub open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: SIGNER,
       hubEntityId: SOURCE,
-      ...roleInputs(false),
       creditAmount: 1n,
     }),
   ).toThrow('Cannot open an account with the same entity');
@@ -354,7 +310,6 @@ test('hub open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: '',
       hubEntityId: HUB,
-      ...roleInputs(false),
       creditAmount: 1n,
     }),
   ).toThrow('Signer is required');
@@ -363,19 +318,9 @@ test('hub open-account command rejects malformed command targets', () => {
       sourceEntityId: SOURCE,
       signerId: SIGNER,
       hubEntityId: HUB,
-      ...roleInputs(false),
       creditAmount: 0n,
     }),
   ).toThrow('credit amount must be positive');
-  expect(() =>
-    buildHubOpenAccountRuntimeInput({
-      sourceEntityId: SOURCE,
-      signerId: SIGNER,
-      hubEntityId: HUB,
-      ...roleInputs(false, false),
-      creditAmount: 1n,
-    }),
-  ).toThrow(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${SOURCE}:${HUB}`);
 });
 
 test('hub discovery projection exposes same-jurisdiction hubs and account status', () => {
@@ -736,7 +681,7 @@ test('hub discovery projection marks uncommitted account as opening', () => {
   expect(projection.localHubs[0]?.isOpening).toBe(true);
 });
 
-test('relay discovery adds compatible rows and liveness but never supplies role evidence', () => {
+test('relay discovery adds compatible rows and liveness but never makes an Entity a hub', () => {
   const projection = emptyHubDiscoveryProjection();
   projection.entityJurisdictionKey = hubDiscoveryJurisdictionKey(JURISDICTION);
   const listed = { entityId: HUB, name: 'Listed', online: false, operator: true, ...JURISDICTION };
@@ -865,13 +810,12 @@ test('committed hub stays open in both live persistent Accounts and projected Ma
   }
 });
 
-test('RC4: verified-gossip-profile hubs do not receive $50k multi-asset defaults unless explicitly opted in', () => {
+test('RC4: only operator hubs receive the $50k multi-asset defaults', () => {
   const defaultUsdc = getHubOpeningCredit(asTokenId(1));
   const gossipDefault = buildHubOpenAccountRuntimeInput({
     sourceEntityId: SOURCE,
     signerId: SIGNER,
     hubEntityId: HUB,
-    ...roleInputs(false),
     creditAmount: defaultUsdc,
     tokenId: 1,
   });
@@ -888,9 +832,7 @@ test('RC4: verified-gossip-profile hubs do not receive $50k multi-asset defaults
     sourceEntityId: SOURCE,
     signerId: SIGNER,
     hubEntityId: HUB,
-    sourceRoleEvidence: { entityId: SOURCE, isHub: false, source: 'committed-profile' },
-    hubRoleEvidence: { entityId: HUB, isHub: true, source: 'operator-config' },
-    committedRoles: new Map([[SOURCE, false]]),
+    extendMultiAssetDefaults: true,
     creditAmount: defaultUsdc,
     tokenId: 1,
   });
@@ -900,6 +842,9 @@ test('RC4: verified-gossip-profile hubs do not receive $50k multi-asset defaults
   if (policyTx?.type === 'setAccountCreditPolicy') {
     expect(policyTx.data.usdCreditLimitMinor).not.toBeNull();
   }
+  const panel = readFileSync('frontend/src/lib/components/Entity/onboarding/HubDiscoveryPanel.svelte', 'utf8');
+  expect(panel).toContain("const isOperatorHub = hub.roleSource === 'operator-config';");
+  expect(panel).toContain('extendMultiAssetDefaults: isOperatorHub,');
 });
 
 test('RC5: non-operator hub discovery uses $10,000 single-token credit instead of $50,000', async () => {

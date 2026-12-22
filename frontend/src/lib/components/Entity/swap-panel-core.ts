@@ -5,10 +5,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
 import { amountToUsd, getAssetUsdMicros } from '#lib/utils/assetPricing.ts';
 import type { AccountCapacityView, ReceiveCapacityPlan } from '@xln/core/node/api/public/runtime-module';
-import {
-  defaultAccountDisputeConfigForRoleEvidence,
-  type AccountRoleEvidence,
-} from '@xln/core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { compareStableText } from './swap-formatting';
 import { type PreparedSwapOrderLike } from './swap/swap-order-math';
 import './swap/SwapPanel.css';
@@ -32,8 +29,6 @@ export type CrossTargetOption = {
   targetEntityId: string;
   targetSignerId: string;
   targetHubEntityId: string;
-  targetIsHub: boolean;
-  targetHubIsHub: boolean;
   targetJurisdiction: string;
   targetJurisdictionRef: string;
   hasTargetAccount: boolean;
@@ -247,9 +242,6 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
     tokenIdValue: number,
     desiredInboundAmount: bigint,
     allowOpenAccount: boolean,
-    ownerRoleEvidence?: AccountRoleEvidence,
-    counterpartyRoleEvidence?: AccountRoleEvidence,
-    committedRoles?: ReadonlyMap<string, boolean>,
   ): ReceiveCapacityPlan | null {
     const runtime = deps.getRuntime();
     if (!runtime?.planReceiveCapacity) return null;
@@ -275,9 +267,6 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
     // The submit path fetches a fresh detailed projection before it may plan
     // an openAccount command.
     if (!account && !allowOpenAccount) return null;
-    if (!account && allowOpenAccount && (!ownerRoleEvidence || !counterpartyRoleEvidence)) {
-      throw new Error(`SWAP_INBOUND_DISPUTE_PARTY_ROLE_UNAVAILABLE:${owner}:${counterparty}`);
-    }
     return runtime.planReceiveCapacity({
       account: account?.state ?? null,
       ownerEntityId: owner,
@@ -287,15 +276,7 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
       collateralPercent: 0,
       creditBufferBps: 0,
       allowOpenAccount,
-      ...(!account
-        ? {
-            newAccountDisputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-              ownerRoleEvidence!,
-              counterpartyRoleEvidence!,
-              committedRoles,
-            ),
-          }
-        : {}),
+      ...(account ? {} : { newAccountDisputeConfig: defaultAccountDisputeConfig() }),
     });
   }
 

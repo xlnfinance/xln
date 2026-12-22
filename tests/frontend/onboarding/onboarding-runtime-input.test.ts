@@ -22,18 +22,18 @@ test('FormationPanel uses injected runtime projection instead of xlnEnvironment'
 test('the automatic first hub never extends credit to a hub that only vouches for itself', () => {
   const owner = `0x${'11'.repeat(32)}`;
   const hub = `0x${'22'.repeat(32)}`;
-  const open = (source: 'operator-config' | 'verified-gossip-profile', autoCollateral = false) => buildOnboardingHubOpenRuntimeInput({
-    target: { entityId: owner, signerId: `0x${'33'.repeat(20)}`, isHub: false, roleSource: 'committed-profile' },
+  const open = (operatorHubEntityIds: string[], autoCollateral = false) => buildOnboardingHubOpenRuntimeInput({
+    target: { entityId: owner, signerId: `0x${'33'.repeat(20)}` },
     hubEntityIds: [hub],
-    hubRoleEvidenceByEntityId: { [hub]: { entityId: hub, isHub: true, source } },
+    operatorHubEntityIds,
     committedRolesByEntityId: { [owner]: false },
     creditAmount: 10_000n, autoCollateral,
   });
-  const opening = open('operator-config').entityInputs[0]?.entityTxs;
+  const opening = open([hub]).entityInputs[0]?.entityTxs;
   expect(opening?.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
   expect(opening?.[1]?.data).toMatchObject({ counterpartyEntityId: hub, usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 });
-  expect(open('operator-config', true).entityInputs[0]?.entityTxs?.[1]?.data).toMatchObject({ maxRebalanceFeeBps: 50 });
-  expect(() => open('verified-gossip-profile')).toThrow('not run by this site');
+  expect(open([hub], true).entityInputs[0]?.entityTxs?.[1]?.data).toMatchObject({ maxRebalanceFeeBps: 50 });
+  expect(() => open([])).toThrow('not run by this site');
 });
 
 test('operator setup shares one USD limit per hub across default assets and isolates observed books', () => {
@@ -48,12 +48,9 @@ test('operator setup shares one USD limit per hub across default assets and isol
     },
   };
   const request: BuildOnboardingHubOpenInputRequest = {
-    target: { entityId: owner, signerId: '0x' + '33'.repeat(20), isHub: false, roleSource: 'committed-profile' },
+    target: { entityId: owner, signerId: '0x' + '33'.repeat(20) },
     hubEntityIds: [hub, other, hub],
-    hubRoleEvidenceByEntityId: {
-      [hub]: { entityId: hub, isHub: true, source: 'operator-config' },
-      [other]: { entityId: other, isHub: true, source: 'operator-config' },
-    },
+    operatorHubEntityIds: [hub, other],
     committedRolesByEntityId: { [owner]: false, [hub]: true },
     tokenId: primary, creditAmount: getHubOpeningCredit(primary),
     observedQuotesByHub: new Map([[hub, observed]]),
@@ -90,9 +87,5 @@ test('operator setup shares one USD limit per hub across default assets and isol
   expect(single.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
   expect(single[1]).toMatchObject({ data: { usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 } });
   expect(() => build({ committedRolesByEntityId: { [owner]: false, [hub]: false } })).toThrow('COMMITTED_CONFLICT');
-  for (const source of ['committed-profile', 'verified-gossip-profile'] as const) {
-    expect(() => build({
-      hubEntityIds: [hub], hubRoleEvidenceByEntityId: { [hub]: { entityId: hub, isHub: true, source } },
-    })).toThrow('not run by this site');
-  }
+  expect(() => build({ operatorHubEntityIds: [other] })).toThrow('not run by this site');
 });

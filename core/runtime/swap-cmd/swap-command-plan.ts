@@ -22,10 +22,7 @@ import {
   type SwapNetAuthorization,
 } from '../../account/swap/swap-net-authorization';
 import { deriveCanonicalCrossJurisdictionMarketForLegs } from '../../extensions/cross-j/market';
-import {
-  defaultAccountDisputeConfigForRoleEvidence,
-  type AccountRoleEvidence,
-} from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 
 type SwapSourceAccount = AccountCapacitySource & Pick<AccountState, 'disputeConfig'>;
 
@@ -35,9 +32,6 @@ type SwapCommandParty = Readonly<{
   hubEntityId: string;
   hubSignerId: string;
   jurisdiction: string;
-  entityRoleEvidence: AccountRoleEvidence;
-  hubRoleEvidence: AccountRoleEvidence;
-  committedRoles: ReadonlyMap<string, boolean>;
   account: SwapSourceAccount | null;
 }>;
 
@@ -111,9 +105,6 @@ const requireParty = (party: SwapCommandParty, label: 'SOURCE' | 'TARGET'): Swap
     !normalized.hubEntityId ||
     !normalized.hubSignerId ||
     !normalized.jurisdiction ||
-    normalizeEntityRef(normalized.entityRoleEvidence?.entityId) !== normalized.entityId ||
-    normalizeEntityRef(normalized.hubRoleEvidence?.entityId) !== normalized.hubEntityId ||
-    normalized.hubRoleEvidence?.isHub !== true ||
     normalized.entityId === normalized.hubEntityId
   ) {
     throw rejectFailure(`SWAP_COMMAND_${label}_PARTY_INVALID`);
@@ -192,15 +183,7 @@ const inboundPlan = (
     collateralPercent: 0,
     creditBufferBps: 0,
     allowOpenAccount,
-    ...(party.account
-      ? {}
-      : {
-          newAccountDisputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-            party.entityRoleEvidence,
-            party.hubRoleEvidence,
-            party.committedRoles,
-          ),
-        }),
+    ...(party.account ? {} : { newAccountDisputeConfig: defaultAccountDisputeConfig() }),
   });
   if (plan.status === 'credit-unavailable') {
     throw rejectFailure(
@@ -248,11 +231,7 @@ const buildCrossIntent = (
       ...target,
       disputeConfig: target.account
         ? { ...target.account.disputeConfig }
-        : defaultAccountDisputeConfigForRoleEvidence(
-            target.entityRoleEvidence,
-            target.hubRoleEvidence,
-            target.committedRoles,
-          ),
+        : defaultAccountDisputeConfig(),
     },
   });
 };

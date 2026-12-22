@@ -30,7 +30,6 @@ const context = (entityId: string, samePairIndex: number): MarketMakerEntityCont
   chainId: 31337,
   depositoryAddress: `0x${'33'.repeat(20)}`,
   jurisdictionRef: `stack:31337:0x${'33'.repeat(20)}`,
-  roleEvidence: { entityId, isHub: false, source: 'committed-profile' },
   samePairIndex,
 });
 
@@ -169,7 +168,6 @@ describe('market-maker Account sharding', () => {
     const read = () => getMarketMakerHealth(env, first.entityId, hubs, TOKENS, undefined, undefined, contexts);
     const profiles = hubs.map((entityId, index) => ({
       name: `H${index + 1}`, entityId, jurisdictionRef: first.jurisdictionRef,
-      roleEvidence: { entityId, isHub: true, source: 'verified-gossip-profile' as const },
     }));
     const fingerprint = (rows = contexts) => buildMarketMakerBootstrapFingerprint(
       env, rows, profiles, new Map(contexts.map(row => [row.entityId, TOKENS])), read(),

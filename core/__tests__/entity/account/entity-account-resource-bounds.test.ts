@@ -194,6 +194,21 @@ test('local opening keeps H0 unsigned and admits tokens after seeding the Accoun
   ]);
 });
 
+test('openAccount rejects identical parties before mutating the candidate', async () => {
+  const state = makeState();
+  const context = createAccountConsensusContext(createEmptyEnv('reject-self-account'));
+  await expect(handleOpenAccountEntityTx(state, {
+    type: 'openAccount',
+    data: {
+      targetEntityId: state.entityId,
+      watchSeed,
+      accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+    },
+  }, context, [], true)).rejects.toThrow('ACCOUNT_PARTIES_INVALID');
+  expect(state.accounts.size).toBe(0);
+});
+
 test('ordinary openAccount cannot replace a permanently disputed Account', async () => {
   const state = makeState();
   const finalized = makeAccount();

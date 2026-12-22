@@ -134,7 +134,7 @@ test(
       await b.getByTestId('open-account-target').fill(alice.entityId);
       await b.getByTestId('open-account-credit').fill('50');
       await expect(b.getByTestId('open-account-submit')).toBeEnabled(WAIT);
-      // Wait until Bob's runtime discovers Alice's gossiped non-hub profile so role evidence is verified.
+      // Wait until Bob's runtime discovers Alice's gossiped non-hub profile, so its role is known.
       await expect
         .poll(
           () =>

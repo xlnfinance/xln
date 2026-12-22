@@ -6,7 +6,6 @@ import {
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';
-import { resolveCliHubPartyRoles } from '../account-role-evidence';
 import { ensureCliProfiles } from '../profile-barrier';
 
 export const placeSwap = async (
@@ -47,7 +46,6 @@ export const placeSwap = async (
   // capacity planning the source account state is what matters. Use hub entity
   // id as a stable non-empty binder matching frontend when hub signer unknown.
   const hubSignerId = hubEntityId;
-  const partyRoles = resolveCliHubPartyRoles(session, hubEntityId);
   const plan = planSwapCommand({
     mode: 'same',
     logicalTimestamp: session.env.state.timestamp,
@@ -64,7 +62,6 @@ export const placeSwap = async (
       hubEntityId,
       hubSignerId,
       jurisdiction: session.jurisdictionName,
-      ...partyRoles,
       account: accountReplica.state,
     },
   });

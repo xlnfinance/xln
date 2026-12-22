@@ -8,7 +8,7 @@ import type { ConsensusConfig } from '../../entity/types';
 import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-config';
 import type { RoutedEntityInput, RuntimeInput } from '../../runtime/types';
 import { scaleWholeTokenAmount } from '../../types/finance/rebalance';
-import { defaultAccountDisputeConfigForRoleEvidence } from '../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../account/config/dispute-config';
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -766,7 +766,6 @@ const buildCustodyConnectivityInput = (
   identity: ManagedEntityIdentity,
   config: SetupCustodyConfig,
   missingHubEntityIds: readonly string[],
-  committedRoles: ReadonlyMap<string, boolean>,
 ): RuntimeInput | null => {
   const hubEntityIds = (config.hubEntityIds || []).map(id => id.trim().toLowerCase()).filter(Boolean);
   if (hubEntityIds.length === 0) return null;
@@ -783,11 +782,7 @@ const buildCustodyConnectivityInput = (
       type: 'openAccount',
       data: {
         targetEntityId: hubEntityId,
-        disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-          { entityId: identity.entityId, isHub: false, source: 'operator-config' },
-          { entityId: hubEntityId, isHub: true, source: 'operator-config' },
-          committedRoles,
-        ),
+        disputeConfig: defaultAccountDisputeConfig(),
       },
     });
   }
@@ -891,17 +886,16 @@ export const setupCustody = async (
     const entities = await client.listEntities();
     const custodySummary = entities.find(entity => entity.entityId.toLowerCase() === identity.entityId.toLowerCase());
     if (!custodySummary) throw new Error(`CUSTODY_COMMITTED_ENTITY_MISSING:${identity.entityId}`);
-    const committedRoles = new Map(entities.map(entity => [entity.entityId.toLowerCase(), entity.isHub] as const));
     const existingAccountEntityIds = new Set(
       Array.isArray(custodySummary?.accountEntityIds)
         ? custodySummary.accountEntityIds.map(value => String(value).toLowerCase())
         : [],
     );
     const missingHubEntityIds = hubEntityIds.filter(hubEntityId => !existingAccountEntityIds.has(hubEntityId));
-    // Operator policy says custody is a User, but an already-imported Entity is
-    // authoritative. Refuse a role conflict instead of silently signing 24h
-    // clocks for a committed Hub identity.
-    const connectivityInput = buildCustodyConnectivityInput(identity, config, missingHubEntityIds, committedRoles);
+    // The operator names the hubs, but the committed profile of an Entity on this Runtime is stronger.
+    const committedUser = entities.find(entity => !entity.isHub && missingHubEntityIds.includes(entity.entityId.toLowerCase()));
+    if (committedUser) throw new Error(`CUSTODY_HUB_ROLE_CONFLICT:${committedUser.entityId}`);
+    const connectivityInput = buildCustodyConnectivityInput(identity, config, missingHubEntityIds);
     if (connectivityInput) {
       await client.queueRuntimeInput(connectivityInput);
       if (missingHubEntityIds.length > 0) {

@@ -4202,7 +4202,7 @@ fn credit_limit(amount: i64) -> AccountTx {
     }
 }
 
-/// Mirror both three-frame sequences in account-role-evidence.test.ts.
+/// Mirror both three-frame sequences in ack-dispute-nonce.test.ts.
 /// After A -> B, B holds the higher nonce but its ACK names A as proposer.
 /// Reversing direction therefore exercises the role check in isolation.
 #[test]

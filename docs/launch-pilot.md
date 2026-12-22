@@ -169,7 +169,7 @@ milestones after the relevant L1/L2 evidence and `bun run check`.
   Anvil; [the cross-j scenario](../core/scenarios/cross-j/index.ts) covers two
   Runtimes. Neither proves live Tron or independent operators.
 - [Public discovery](../core/node/orchestrator/hub/public-discovery.ts) currently exposes
-  `operator-config` and `verified-gossip-profile` role evidence, not Foundation
+  `operator-config` and `verified-gossip-profile` as `roleSource`, not Foundation
   endorsement. [Cross-j topology](../core/runtime/delivery/topology/cross-j-topology.ts)
   requires each owner's sibling Entities together; do not split one hub owner's
   cross-j legs across independent owner Runtimes.

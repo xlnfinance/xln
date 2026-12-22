@@ -396,7 +396,6 @@ const buildBootstrapTopology = (): {
       chainId: 31337,
       depositoryAddress: addr('11'),
       jurisdictionRef: stackRef(31337, '11'),
-      roleEvidence: { entityId: entity('10'), isHub: false, source: 'committed-profile' },
       samePairIndex: 0,
     },
     {
@@ -406,7 +405,6 @@ const buildBootstrapTopology = (): {
       chainId: 31338,
       depositoryAddress: addr('22'),
       jurisdictionRef: stackRef(31338, '22'),
-      roleEvidence: { entityId: entity('20'), isHub: false, source: 'committed-profile' },
       samePairIndex: 0,
     },
   ];
@@ -420,7 +418,6 @@ const buildBootstrapTopology = (): {
       chainId: 31337,
       depositoryAddress: addr('11'),
       jurisdictionRef: stackRef(31337, '11'),
-      roleEvidence: { entityId: entity('30'), isHub: true, source: 'verified-gossip-profile' },
     },
     {
       name: 'H1 Tron',
@@ -431,7 +428,6 @@ const buildBootstrapTopology = (): {
       chainId: 31338,
       depositoryAddress: addr('22'),
       jurisdictionRef: stackRef(31338, '22'),
-      roleEvidence: { entityId: entity('40'), isHub: true, source: 'verified-gossip-profile' },
     },
   ];
   env.infrastructure.verifiedProfileRoutes = new Map([
@@ -533,7 +529,6 @@ const addThirdJurisdiction = (
     chainId: 31339,
     depositoryAddress: addr('33'),
     jurisdictionRef: stackRef(31339, '33'),
-    roleEvidence: { entityId: entity('50'), isHub: false, source: 'committed-profile' },
     samePairIndex: 0,
   };
   const hubRuntimeId = addr('91');
@@ -546,7 +541,6 @@ const addThirdJurisdiction = (
     chainId: 31339,
     depositoryAddress: addr('33'),
     jurisdictionRef: stackRef(31339, '33'),
-    roleEvidence: { entityId: entity('60'), isHub: true, source: 'verified-gossip-profile' },
   };
   const routes = env.infrastructure?.verifiedProfileRoutes;
   if (!routes || !env.runtimeId) throw new Error('TEST_PROFILE_ROUTES_MISSING');
@@ -802,6 +796,11 @@ test('market maker quotes only configured hub Entities under their configured na
     expect(visibleHubs.map(hub => hub.entityId)).toEqual([entity('90')]);
     expect(visibleHubs[0]?.name).toBe('Desk Renamed By Admin');
     expect(visibleHubs[0]?.hubName).toBe('h1');
+    // A committed User vetoes its own advertisement.
+    env.state.eReplicas.set(`${entity('90')}:${addr('90')}`, {
+      entityId: entity('90'), signerId: addr('90'), state: { entityId: entity('90'), profile: { isHub: false } },
+    } as never);
+    expect(readVisibleHubProfiles(env)).toEqual([]);
   } finally {
     marketMakerArgs.hubIdentities = previous;
   }

@@ -16,7 +16,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
-import { accountDisputeConfig, accountRoleEvidence, gossipProfile } from '../../runtime/financial/roles';
+import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
+import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
 import { parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
@@ -128,20 +129,19 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         await prepareAccountRoutes(await getXLN(), env, [targetId]);
       }
       // Directory rows are discovery hints. Recheck the signed role after route
-      // preparation because the dispute windows persist for the account's life.
+      // preparation because the opening credit depends on it.
       const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId: targetId });
       if (getAdapter() !== adapter || getEmbeddedEnv() !== env)
         throw new Error('Wallet changed. Reopen the account form.');
       const peer = summaries.find(row => row.entityId.toLowerCase() === targetId);
-      const pair = { entityId: wallet.entityId, counterpartyId: targetId, summaries };
       if (
         peer?.isHub !== verifiedHub ||
         !sameJurisdictionIdentity(jurisdiction, peer.jurisdiction) ||
-        accountRoleEvidence(pair).counterpartyRoleEvidence.isHub !== verifiedHub
+        knownHubRole(targetId, summaries) !== verifiedHub
       ) {
         throw new Error('Counterparty profile changed. Check its role and network before opening.');
       }
-      const disputeConfig = accountDisputeConfig(pair);
+      const disputeConfig = defaultAccountDisputeConfig();
       const observedQuotes = verifiedHub
         ? await fetchRelayObservedQuoteBooks(
             relayUrlFor(resolveSiteBase()), targetId, getJurisdictionIdentityRef(jurisdiction), adapter, wallet.entityId,

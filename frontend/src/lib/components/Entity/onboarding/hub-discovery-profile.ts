@@ -10,11 +10,7 @@ import {
 import { asTokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '#lib/utils/onboarding/onboardingPreferences.ts';
 import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
-import {
-  defaultAccountDisputeConfigForRoleEvidence,
-  type AccountRoleEvidence,
-  type AccountRoleEvidenceSource,
-} from '@xln/core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import {
   buildOpenAccountTx,
   type OpenAccountRebalancePolicy,
@@ -61,9 +57,6 @@ export type HubOpenAccountRuntimeInputRequest = {
   sourceEntityId: string;
   signerId: string;
   hubEntityId: string;
-  sourceRoleEvidence: AccountRoleEvidence;
-  hubRoleEvidence: AccountRoleEvidence;
-  committedRoles: ReadonlyMap<string, boolean>;
   creditAmount: bigint;
   tokenId?: number;
   rebalancePolicy?: HubOpenAccountRebalancePolicy | null;
@@ -76,9 +69,7 @@ export type DirectOpenAccountRuntimeInputRequest = {
   sourceEntityId: string;
   signerId: string;
   targetEntityId: string;
-  sourceRoleEvidence: AccountRoleEvidence;
-  targetRoleEvidence: AccountRoleEvidence;
-  committedRoles: ReadonlyMap<string, boolean>;
+  targetIsHub: boolean;
   rebalancePolicy?: OpenAccountRebalancePolicy | null;
 };
 
@@ -87,6 +78,9 @@ export type HubDiscoveryJurisdiction = {
   chainId?: number | string;
   depositoryAddress?: string;
 };
+
+/** Who says this Entity is a Hub: its committed state here, its own signed profile, or this site's operator. */
+export type HubRoleSource = 'committed-profile' | 'verified-gossip-profile' | 'operator-config';
 
 export type HubDiscoveryHub = {
   entityId: string;
@@ -106,7 +100,7 @@ export type HubDiscoveryHub = {
   avatar: string;
   isConnected: boolean;
   isOpening: boolean;
-  roleSource: AccountRoleEvidenceSource;
+  roleSource: HubRoleSource;
 };
 
 export type HubDiscoveryRemoteHub = {
@@ -184,16 +178,6 @@ export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): 
   if (!signerId) throw new Error('Signer is required for hub account setup.');
   if (!hubEntityId) throw new Error('Hub entity is required for hub account setup.');
   if (sourceEntityId === hubEntityId) throw new Error('Cannot open an account with the same entity.');
-  if (
-    normalizeHubEntityId(request.sourceRoleEvidence?.entityId) !== sourceEntityId
-    || normalizeHubEntityId(request.hubRoleEvidence?.entityId) !== hubEntityId
-    || request.hubRoleEvidence?.isHub !== true
-  ) {
-    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${sourceEntityId}:${hubEntityId}`);
-  }
-  if (request.committedRoles.get(hubEntityId) === false) {
-    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${hubEntityId}`);
-  }
   if (creditAmount <= 0n) throw new Error('Hub account credit amount must be positive.');
   if (!Number.isFinite(tokenId) || tokenId <= 0) throw new Error('Hub account token id must be positive.');
 
@@ -201,20 +185,13 @@ export function buildHubOpeningTxs(request: HubOpenAccountRuntimeInputRequest): 
     type: 'openAccount',
     data: {
       targetEntityId: hubEntityId,
-      disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-        request.sourceRoleEvidence,
-        request.hubRoleEvidence,
-        request.committedRoles,
-      ),
+      disputeConfig: defaultAccountDisputeConfig(),
       creditAmount,
       tokenId,
       ...(request.autoCollateral !== false && request.rebalancePolicy ? { rebalancePolicy: request.rebalancePolicy } : {}),
     },
   }];
-  const useDefaults = (
-    request.extendMultiAssetDefaults === true
-    || (request.extendMultiAssetDefaults !== false && request.hubRoleEvidence.source === 'operator-config')
-  )
+  const useDefaults = request.extendMultiAssetDefaults === true
     && (DEFAULT_ACCOUNT_TOKEN_IDS as readonly number[]).includes(tokenId)
     && creditAmount === getHubOpeningCredit(asTokenId(tokenId));
   if (useDefaults) {
@@ -276,33 +253,14 @@ export function buildDirectOpenAccountRuntimeInput(request: DirectOpenAccountRun
   if (!signerId) throw new Error('Signer is required for account setup.');
   if (!targetEntityId) throw new Error('Target entity is required for account setup.');
   if (sourceEntityId === targetEntityId) throw new Error('Cannot open an account with the same entity.');
-  if (
-    normalizeHubEntityId(request.sourceRoleEvidence?.entityId) !== sourceEntityId
-    || normalizeHubEntityId(request.targetRoleEvidence?.entityId) !== targetEntityId
-  ) {
-    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${sourceEntityId}:${targetEntityId}`);
-  }
-
-  if (request.targetRoleEvidence.isHub && request.committedRoles.get(targetEntityId) === false) {
-    throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${targetEntityId}`);
-  }
-
   return {
     runtimeTxs: [],
     entityInputs: [{
       entityId: sourceEntityId,
       signerId,
       entityTxs: [
-        buildOpenAccountTx(
-          targetEntityId,
-          defaultAccountDisputeConfigForRoleEvidence(
-            request.sourceRoleEvidence,
-            request.targetRoleEvidence,
-            request.committedRoles,
-          ),
-          request.rebalancePolicy ?? null,
-        ),
-        ...(request.targetRoleEvidence.isHub ? [{
+        buildOpenAccountTx(targetEntityId, defaultAccountDisputeConfig(), request.rebalancePolicy ?? null),
+        ...(request.targetIsHub ? [{
           type: 'setAccountCreditPolicy' as const,
           data: { counterpartyEntityId: targetEntityId, usdCreditLimitMinor: null, maxRebalanceFeeBps: 0 },
         }] : []),
@@ -338,7 +296,7 @@ type HubChoice = HubDiscoveryConnectionState & {
   directory?: HubDirectoryEntry;
 };
 
-// The relay supplies reachability hints, never evidence for an Account dispute clock.
+// The relay supplies reachability hints, never evidence that an Entity is a Hub.
 export function hubDiscoveryChoices(
   projection: HubDiscoveryProjection, owner: string, directory: readonly HubDirectoryEntry[],
 ): HubChoice[] {
@@ -500,7 +458,7 @@ export function buildHubDiscoveryProjection(input: BuildHubDiscoveryProjectionIn
     if (!hubId || hubId === entityId) return;
     // A loaded committed `false` vetoes profile and remote-runtime
     // advertisements. Otherwise a User could advertise itself as a Hub and
-    // make Account opening sign a one-hour response clock instead of 24 hours.
+    // receive a Hub's opening credit.
     const committedRole = committedRoleByEntityId.get(hubId);
     if (committedRole === false) return;
     localHubById.set(hubId, {

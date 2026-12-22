@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { verifiedGossipAccountRoleEvidence } from '../../../account/config/role-evidence';
 import { buildEntityProfileDescriptor, computeEntityProfileHash } from '../../../entity/profile/profile-descriptor';
 import { handleProfileUpdateEntityTx } from '../../../entity/tx/handlers/system/basic';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
@@ -25,7 +24,7 @@ test('mesh consent is signed independently after ACK, survives restore and leave
       ...domain, name: 'peer', entityId: other.id, signerId: other.signer, jurisdictionName: 'LateFrame',
       jurisdictionRef: getJurisdictionIdentityRef(domain),
     };
-    const profile = { ...identity, runtimeId: other.signer, roleEvidence: verifiedGossipAccountRoleEvidence(other.id, true) };
+    const profile = { ...identity, runtimeId: other.signer };
     const plan = (chainId: number) => {
       env.state.eReplicas.set(`${owner.id}:${owner.signer}`, owner.replica);
       return planMeshBootstrapInputs(env, owner.replica, [], 0, [

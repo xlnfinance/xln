@@ -1,18 +1,11 @@
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
-import {
-  type AccountRoleEvidence,
-  type AccountRoleEvidenceSource,
-} from '@xln/core/account/config/dispute-config';
 
 import { normalizeEntityId } from '../../../utils/identity/entityReplica';
-import { buildHubOpeningTxs, type HubOpenAccountRebalancePolicy, type HubOpenAccountRuntimeInputRequest } from './hub-discovery-profile';
+import { buildHubOpeningTxs, type HubOpenAccountRebalancePolicy, type HubOpenAccountRuntimeInputRequest, type HubRoleSource } from './hub-discovery-profile';
 
 export type OnboardingRuntimeTarget = {
   entityId: string;
   signerId: string;
-  /** Exact signer-backed Entity role used to materialize bilateral clocks. */
-  isHub: boolean;
-  roleSource: AccountRoleEvidenceSource;
   jurisdiction?: string;
   jurisdictionKey?: string;
 };
@@ -23,7 +16,7 @@ export type OnboardingHubCandidate = {
   jurisdictionKey?: string;
   runtimeId?: string | null;
   isHub?: boolean;
-  roleSource?: AccountRoleEvidenceSource;
+  roleSource?: HubRoleSource;
 };
 
 export type OnboardingRuntimeProjection = {
@@ -44,8 +37,8 @@ export type BuildOnboardingProfileInputRequest = {
 export type BuildOnboardingHubOpenInputRequest = {
   target: OnboardingRuntimeTarget;
   hubEntityIds: string[];
-  /** Single authenticated role authority captured for each counterparty. */
-  hubRoleEvidenceByEntityId: Record<string, AccountRoleEvidence>;
+  /** Hubs run by this site's operator. */
+  operatorHubEntityIds: readonly string[];
   committedRolesByEntityId: Record<string, boolean>;
   creditAmount: bigint;
   tokenId?: number;
@@ -77,8 +70,6 @@ function normalizeTarget(target: OnboardingRuntimeTarget, context: string): Onbo
   return {
     entityId,
     signerId,
-    isHub: target.isHub,
-    roleSource: target.roleSource,
     jurisdiction: String(target.jurisdiction || '').trim(),
     jurisdictionKey: String(target.jurisdictionKey || '').trim(),
   };
@@ -181,16 +172,8 @@ export function buildOnboardingHubOpenRuntimeInput(
       return true;
     });
   if (hubEntityIds.length === 0) throw new Error('Onboarding hub setup requires at least one hub.');
-  const hubRoleEvidence = new Map(
-    Object.entries(request.hubRoleEvidenceByEntityId).map(([entityId, evidence]) => [normalizeEntityId(entityId), evidence] as const),
-  );
-  const targetRoleEvidence: AccountRoleEvidence = {
-    entityId: target.entityId,
-    isHub: target.isHub,
-    source: target.roleSource,
-  };
-  // Never manufacture committed authority from caller-supplied evidence. This
-  // index comes from the independently projected Entity replicas and includes
+  const operatorHubs = new Set(request.operatorHubEntityIds.map(normalizeEntityId));
+  // This index comes from the independently projected Entity replicas and includes
   // false, so stale Hub gossip cannot override a committed User profile.
   const committedRoles = new Map(
     Object.entries(request.committedRolesByEntityId).map(([entityId, isHub]) => [normalizeEntityId(entityId), isHub] as const),
@@ -202,24 +185,16 @@ export function buildOnboardingHubOpenRuntimeInput(
       entityId: target.entityId,
       signerId: target.signerId,
       entityTxs: hubEntityIds.flatMap((hubEntityId) => {
-        const evidence = hubRoleEvidence.get(hubEntityId);
-        if (!evidence) throw new Error(`Onboarding hub role missing: ${hubEntityId}`);
-        if (normalizeEntityId(evidence.entityId) !== hubEntityId || evidence.isHub !== true) {
-          throw new Error(`Onboarding hub role invalid: ${hubEntityId}`);
-        }
         if (committedRoles.get(hubEntityId) === false) {
           throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${hubEntityId}`);
         }
         // A committed Hub role alone does not identify this site's operator.
-        if (evidence.source !== 'operator-config') throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
+        if (!operatorHubs.has(hubEntityId)) throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
         const observedQuotes = request.observedQuotesByHub?.get(hubEntityId);
         return buildHubOpeningTxs({
           sourceEntityId: target.entityId,
           signerId: target.signerId,
           hubEntityId,
-          sourceRoleEvidence: targetRoleEvidence,
-          hubRoleEvidence: evidence,
-          committedRoles,
           creditAmount,
           tokenId,
           autoCollateral: request.autoCollateral === true,

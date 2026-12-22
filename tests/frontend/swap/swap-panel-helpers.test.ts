@@ -203,6 +203,7 @@ describe('swap panel helpers', () => {
     });
 
     expect(view.getHubProfile(entityId)).toBe(null);
+    expect(view.isHubEntity(entityId)).toBe(false);
     expect(view.profiles[0]?.metadata.isHub).toBe(false);
   });
 

@@ -14,10 +14,9 @@
   import { shortAddress } from '#lib/utils/format.ts';
   import { getXLN, submitRuntimeInput } from '#lib/stores/xlnStore.ts';
   import type { EnvSnapshot, RuntimeInput, RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
-  import type { EntityReplica } from '@xln/core/entity/types';
   import type { JurisdictionConfig } from '@xln/core/protocol/config/jurisdiction-config';
   import type { JAdapter } from '@xln/core/jurisdiction/adapter';
-  import { defaultAccountDisputeConfigForRoleEvidence } from '@xln/core/account/config/dispute-config';
+  import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
   import { computeAddress, hexlify } from 'ethers';
   import { activeRuntimeEntry as activeRuntimeStore } from '#lib/stores/runtimeStore.ts';
   import { activeRuntime as activeVaultRuntime } from '#lib/stores/vault/vaultStore.ts';
@@ -67,33 +66,6 @@
   $: isLiveActionFrame = Boolean($runtimeFrameIsLive) && $runtimeFrameTimeIndex === -1;
 
   let cachedXLN: XLNModule | null = null;
-
-  /**
-   * Materialize the bilateral response clocks before signing openAccount.
-   * The clocks depend on both committed entity roles, so guessing a missing role
-   * here would silently sign a different dispute agreement on the two replicas.
-   */
-  function openAccountData(sourceEntityId: string, targetEntityId: string) {
-    const replicas: EntityReplica[] = Array.from(
-      $runtimeFrameEnv?.state?.eReplicas?.values?.() ?? [],
-    );
-    const source = replicas.find(replica => replica?.state?.entityId === sourceEntityId);
-    const target = replicas.find(replica => replica?.state?.entityId === targetEntityId);
-    if (typeof source?.state?.profile?.isHub !== 'boolean' || typeof target?.state?.profile?.isHub !== 'boolean') {
-      throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${sourceEntityId}:${targetEntityId}`);
-    }
-    return {
-      targetEntityId,
-      disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-        { entityId: sourceEntityId, isHub: source.state.profile.isHub, source: 'committed-profile' },
-        { entityId: targetEntityId, isHub: target.state.profile.isHub, source: 'committed-profile' },
-        new Map([
-          [sourceEntityId.toLowerCase(), source.state.profile.isHub],
-          [targetEntityId.toLowerCase(), target.state.profile.isHub],
-        ]),
-      ),
-    };
-  }
 
   async function getJAdapterFromEnv(): Promise<JAdapter | null> {
     if (!$runtimeFrameEnv) return null;
@@ -808,7 +780,7 @@
           signerId: fromReplica.signerId,
           entityTxs: [{
             type: 'openAccount',
-            data: openAccountData(from, to)
+            data: { targetEntityId: to, disputeConfig: defaultAccountDisputeConfig() }
           }]
         }] }, 'send payment');
       }
@@ -905,7 +877,7 @@
         txBatch.push({
           entityId: from,
           signerId: fromReplica.signerId,
-          entityTxs: [{ type: 'openAccount', data: openAccountData(from, to) }]
+          entityTxs: [{ type: 'openAccount', data: { targetEntityId: to, disputeConfig: defaultAccountDisputeConfig() } }]
         });
       }
 
@@ -1112,7 +1084,7 @@
                 signerId: fromReplica.signerId,
                 entityTxs: [{
                   type: 'openAccount',
-                  data: openAccountData(from, to)
+                  data: { targetEntityId: to, disputeConfig: defaultAccountDisputeConfig() }
                 }]
               }] }, 'Fed payment loop');
             }

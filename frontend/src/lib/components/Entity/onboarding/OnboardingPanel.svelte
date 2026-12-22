@@ -67,10 +67,6 @@ import { asTokenId } from "@xln/core/protocol/units";
   import { hubDiscoveryJurisdictionKey } from './hub-discovery-profile';
   import { readJsonUnknown } from '#lib/utils/boundary/index.ts';
   import { decodePublicHubResponse } from '#lib/utils/onboarding/hub-directory.ts';
-  import type {
-    AccountRoleEvidence,
-    AccountRoleEvidenceSource,
-  } from '@xln/core/account/config/dispute-config';
 
   export let entityId: string = '';
   export let runtimeProjection: OnboardingRuntimeProjection = emptyOnboardingRuntimeProjection();
@@ -138,7 +134,6 @@ import { asTokenId } from "@xln/core/protocol/units";
     const add = (
       rawEntityId: unknown,
       rawSignerId: unknown,
-      isHub: boolean,
       rawJurisdiction: unknown = '',
       rawJurisdictionKey: unknown = '',
     ) => {
@@ -156,8 +151,6 @@ import { asTokenId } from "@xln/core/protocol/units";
       const target = {
         entityId: nextEntityId,
         signerId: nextSignerId,
-        isHub,
-        roleSource: 'committed-profile' as const,
         jurisdiction,
         ...(jurisdictionKey ? { jurisdictionKey } : {}),
       };
@@ -166,7 +159,7 @@ import { asTokenId } from "@xln/core/protocol/units";
     };
 
     for (const target of runtimeProjection.targets || []) {
-      add(target.entityId, target.signerId, target.isHub, target.jurisdiction, target.jurisdictionKey);
+      add(target.entityId, target.signerId, target.jurisdiction, target.jurisdictionKey);
     }
     return targets;
   }
@@ -422,39 +415,31 @@ import { asTokenId } from "@xln/core/protocol/units";
       .some((candidate) => normalizeEntityId(candidate) === normalizedCounterpartyId);
   }
 
+  /** Only hubs run by this site's operator. */
   type HubDiscovery = {
     advertisedHubEntityIds: string[];
     eligibleHubEntityIds: string[];
-    roleEvidenceByEntityId: Record<string, AccountRoleEvidence>;
   };
 
   const emptyHubDiscovery = (): HubDiscovery => ({
     advertisedHubEntityIds: [],
     eligibleHubEntityIds: [],
-    roleEvidenceByEntityId: {},
   });
 
-  function authenticatedHubEvidence(
-    entityId: string,
-    source: AccountRoleEvidenceSource | undefined,
-  ): AccountRoleEvidence {
-    const normalized = normalizeEntityId(entityId);
-    const committed = runtimeProjection.committedRolesByEntityId[normalized];
-    if (committed === false) throw new Error(`ONBOARDING_HUB_COMMITTED_ROLE_CONFLICT:${normalized}`);
-    if (source !== 'operator-config') throw new Error(`ONBOARDING_HUB_ROLE_SOURCE_INVALID:${normalized}`);
-    return { entityId: normalized, isHub: true, source };
+  function rejectCommittedUser(entityId: string): void {
+    if (runtimeProjection.committedRolesByEntityId[entityId] === false) {
+      throw new Error(`ONBOARDING_HUB_COMMITTED_ROLE_CONFLICT:${entityId}`);
+    }
   }
 
   function getProjectedHubDiscovery(target: OnboardingTarget): HubDiscovery {
     const advertisedHubEntityIds: string[] = [];
     const eligibleHubEntityIds: string[] = [];
-    const roleEvidenceByEntityId: Record<string, AccountRoleEvidence> = {};
-    const add = (value: unknown, source: AccountRoleEvidenceSource | undefined) => {
+    const add = (value: unknown) => {
       const id = String(value || '').trim();
       if (!id) return;
       if (normalizeEntityId(id) === normalizeEntityId(target.entityId)) return;
-      const normalized = normalizeEntityId(id);
-      roleEvidenceByEntityId[normalized] = authenticatedHubEvidence(normalized, source);
+      rejectCommittedUser(normalizeEntityId(id));
       if (!advertisedHubEntityIds.some(existing => normalizeEntityId(existing) === normalizeEntityId(id))) {
         advertisedHubEntityIds.push(id);
       }
@@ -469,10 +454,10 @@ import { asTokenId } from "@xln/core/protocol/units";
     for (const candidate of runtimeProjection.hubCandidates || []) {
       if (candidate.isHub !== true || candidate.roleSource !== 'operator-config') continue;
       if (!targetJurisdictionMatches(target, candidate)) continue;
-      add(candidate.entityId, candidate.roleSource);
+      add(candidate.entityId);
     }
 
-    return { advertisedHubEntityIds, eligibleHubEntityIds, roleEvidenceByEntityId };
+    return { advertisedHubEntityIds, eligibleHubEntityIds };
   }
 
   async function fetchPublicHubDiscovery(target: OnboardingTarget): Promise<HubDiscovery> {
@@ -490,23 +475,21 @@ import { asTokenId } from "@xln/core/protocol/units";
       const payload = decodePublicHubResponse(await readJsonUnknown(response));
       const advertisedHubEntityIds: string[] = [];
       const eligibleHubEntityIds: string[] = [];
-      const roleEvidenceByEntityId: Record<string, AccountRoleEvidence> = {};
       for (const hub of payload.hubs) {
         const normalized = normalizeEntityId(hub.entityId);
         if (!normalized || normalized === normalizeEntityId(target.entityId)) continue;
         const jurisdiction = hub.metadata.jurisdiction?.name ?? '';
         const jurisdictionKey = hubDiscoveryJurisdictionKey(hub.metadata.jurisdiction);
         if (hub.roleSource !== 'operator-config') continue;
-        const evidence = authenticatedHubEvidence(normalized, hub.roleSource);
+        rejectCommittedUser(normalized);
         const candidate: OnboardingHubCandidate = {
           entityId: hub.entityId,
           isHub: true,
-          roleSource: evidence.source,
+          roleSource: hub.roleSource,
           ...(jurisdiction ? { jurisdiction } : {}),
           ...(jurisdictionKey ? { jurisdictionKey } : {}),
         };
         if (!targetJurisdictionMatches(target, candidate)) continue;
-        roleEvidenceByEntityId[normalized] = evidence;
         if (!advertisedHubEntityIds.some(existing => normalizeEntityId(existing) === normalized)) {
           advertisedHubEntityIds.push(hub.entityId);
         }
@@ -517,7 +500,7 @@ import { asTokenId } from "@xln/core/protocol/units";
           eligibleHubEntityIds.push(hub.entityId);
         }
       }
-      return { advertisedHubEntityIds, eligibleHubEntityIds, roleEvidenceByEntityId };
+      return { advertisedHubEntityIds, eligibleHubEntityIds };
     } finally {
       clearTimeout(timer);
     }
@@ -534,7 +517,7 @@ import { asTokenId } from "@xln/core/protocol/units";
     const waitForCandidates = async (): Promise<{
       required: boolean;
       hubEntityIds: string[];
-      roleEvidenceByEntityId: Record<string, AccountRoleEvidence>;
+      operatorHubEntityIds: string[];
     }> => {
       const timeoutMs = 3_000;
       const pollMs = 100;
@@ -565,10 +548,6 @@ import { asTokenId } from "@xln/core/protocol/units";
             projected.eligibleHubEntityIds,
             publicDiscovery?.eligibleHubEntityIds || [],
           ).filter((hubId) => !hasProjectedCounterpartyAccount(target.entityId, hubId)),
-          roleEvidenceByEntityId: {
-            ...publicDiscovery?.roleEvidenceByEntityId,
-            ...projected.roleEvidenceByEntityId,
-          },
         };
         best = {
           advertisedHubEntityIds: mergeIds(
@@ -578,10 +557,6 @@ import { asTokenId } from "@xln/core/protocol/units";
           eligibleHubEntityIds: current.eligibleHubEntityIds.length > best.eligibleHubEntityIds.length
             ? current.eligibleHubEntityIds
             : best.eligibleHubEntityIds,
-          roleEvidenceByEntityId: {
-            ...best.roleEvidenceByEntityId,
-            ...current.roleEvidenceByEntityId,
-          },
         };
 
         // A successful public discovery with no hub for this jurisdiction is
@@ -589,7 +564,7 @@ import { asTokenId } from "@xln/core/protocol/units";
         // Entity was already created and profiled above; there is simply no
         // bilateral hub account to open yet.
         if (publicDiscovery && current.advertisedHubEntityIds.length === 0) {
-          return { required: false, hubEntityIds: [], roleEvidenceByEntityId: {} };
+          return { required: false, hubEntityIds: [], operatorHubEntityIds: [] };
         }
         if (current.eligibleHubEntityIds.length >= joinCount) {
           return {
@@ -598,7 +573,7 @@ import { asTokenId } from "@xln/core/protocol/units";
             advertisedHubEntityIds: current.advertisedHubEntityIds,
             eligibleHubEntityIds: current.eligibleHubEntityIds,
             }),
-            roleEvidenceByEntityId: current.roleEvidenceByEntityId,
+            operatorHubEntityIds: current.advertisedHubEntityIds,
           };
         }
         await sleep(pollMs);
@@ -617,7 +592,7 @@ import { asTokenId } from "@xln/core/protocol/units";
           advertisedHubEntityIds: best.advertisedHubEntityIds,
           eligibleHubEntityIds: best.eligibleHubEntityIds,
         }),
-        roleEvidenceByEntityId: best.roleEvidenceByEntityId,
+        operatorHubEntityIds: best.advertisedHubEntityIds,
       };
     };
 
@@ -638,13 +613,13 @@ import { asTokenId } from "@xln/core/protocol/units";
     const refreshedSelection = await waitForCandidates();
     const sameTarget = getRuntimeOnboardingTargets().some(current =>
       current.entityId === target.entityId && current.signerId === target.signerId &&
-      current.jurisdictionKey === ref && current.isHub === target.isHub);
+      current.jurisdictionKey === ref);
+    const operatorHubs = new Set(refreshedSelection.operatorHubEntityIds.map(normalizeEntityId));
     if (!sameTarget || !refreshedSelection.required || runtimeId !== $runtimeControllerHandle.runtimeId || mode !== $runtimeControllerHandle.mode ||
         readyCandidates.some(id => hasProjectedCounterpartyAccount(target.entityId, id)) ||
         readyCandidates.some(id => {
           const normalized = normalizeEntityId(id);
-          const ev = refreshedSelection.roleEvidenceByEntityId[normalized];
-          return runtimeProjection.committedRolesByEntityId[normalized] === false || ev?.isHub !== true || ev.source !== 'operator-config';
+          return runtimeProjection.committedRolesByEntityId[normalized] === false || !operatorHubs.has(normalized);
         })) {
       throw new Error('Wallet or hub selection changed. Review setup again.');
     }
@@ -655,11 +630,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       hubEntityIds: readyCandidates,
       extendMultiAssetDefaults: true,
       observedQuotesByHub,
-      hubRoleEvidenceByEntityId: Object.fromEntries(readyCandidates.map((hubEntityId) => {
-        const evidence = refreshedSelection.roleEvidenceByEntityId[normalizeEntityId(hubEntityId)];
-        if (!evidence) throw new Error(`ONBOARDING_HUB_ROLE_MISSING:${hubEntityId}`);
-        return [hubEntityId, evidence];
-      })),
+      operatorHubEntityIds: refreshedSelection.operatorHubEntityIds,
       committedRolesByEntityId: runtimeProjection.committedRolesByEntityId,
       creditAmount,
       tokenId: 1,

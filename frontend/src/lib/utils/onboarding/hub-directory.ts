@@ -30,7 +30,7 @@ type PublicHubResponse = {
   }>;
 };
 
-/** Onboarding uses only the hub identity, role evidence and jurisdiction.
+/** Onboarding uses only the hub identity, role source and jurisdiction.
  * Routing estimates and testnet links belong exclusively to the directory display. */
 export const decodePublicHubResponse = (value: unknown): PublicHubResponse => {
   const payload = requireUnknownRecord(value, 'PUBLIC_HUB_RESPONSE_INVALID');

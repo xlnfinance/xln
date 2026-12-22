@@ -639,12 +639,7 @@ describe('wallet P1 regressions', () => {
     } as unknown as Parameters<typeof planSameJSwapCommand>[0]['committedSourceReplica'];
     const baseInput: Omit<Parameters<typeof planSameJSwapCommand>[0], 'hub'> = {
       committedSourceReplica,
-      runtimeView: { committedRoles: new Map([[entityId, false], [hubEntityId, true]]) },
       source: { entityId, signerId: `0x${'33'.repeat(20)}`, jurisdiction: 'stack:11155111:0x1' },
-      roles: {
-        entityRoleEvidence: { entityId, isHub: false, source: 'committed-profile' },
-        hubRoleEvidence: { entityId: hubEntityId, isHub: true, source: 'committed-profile' },
-      },
       tokens: { giveTokenId: 1, giveTokenDecimals: 6, wantTokenId: 2, wantTokenDecimals: 6 },
       giveAmount: 100_000_000n,
       priceTicks: 10_000n,

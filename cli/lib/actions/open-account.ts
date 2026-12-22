@@ -4,7 +4,7 @@ import { submitAndWait } from '../session';
 import { findAccount } from '../accounts';
 import { paint } from '../presentation/theme';
 import { shortId } from '../presentation/format';
-import { buildOpenHubAccountInput, resolveCliHubPartyRoles } from '../account-role-evidence';
+import { buildOpenHubAccountInput, requireCliHub } from '../hub-account';
 import { ensureCliProfiles } from '../profile-barrier';
 
 export const listDiscoverableHubs = async (session: CliSession): Promise<HubApiRow[]> => {
@@ -50,7 +50,7 @@ export const openHubAccount = async (
 ): Promise<number> => {
   const publicHubs = await fetchHubs(session.settings);
   const publicHub = publicHubs.find(hub => String(hub.entityId).toLowerCase() === hubEntityId.toLowerCase());
-  const partyRoles = resolveCliHubPartyRoles(session, hubEntityId, publicHub);
+  requireCliHub(session, hubEntityId, publicHub);
   await ensureCliProfiles(session, [hubEntityId], 'CLI_OPEN_ACCOUNT');
   const input = buildOpenHubAccountInput({
     sourceEntityId: session.entityId,
@@ -58,9 +58,6 @@ export const openHubAccount = async (
     hubEntityId,
     creditAmount,
     tokenId,
-    sourceRoleEvidence: partyRoles.entityRoleEvidence,
-    hubRoleEvidence: partyRoles.hubRoleEvidence,
-    committedRoles: partyRoles.committedRoles,
   });
   return submitAndWait(
     session.env,

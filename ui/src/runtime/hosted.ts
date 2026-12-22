@@ -32,12 +32,12 @@ import { readJson } from './http';
 import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
-import { accountDisputeConfig } from './financial/roles';
+import { knownHubRole } from './financial/roles';
 import { fetchRelayObservedQuoteBooks } from '@xln/frontend/lib/components/Trading/observed-quote-books';
 import { buildVerifiedHubOpeningTxs } from './financial/hub-opening';
 import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
-import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
 import { useApp, type VaultKind, type VaultMeta } from './store';
 
@@ -277,24 +277,23 @@ export async function openFirstHubAccount(
   if (hub && (await relayConnected(xln, env, owns))) {
     await prepareAccountRoutes(xln, env, [hub.entityId]);
     assertSessionOwned(owns);
-    // The response clocks are signed into the Account for its whole life, so
-    // they are derived from the two parties' roles, never assumed. A hub whose
-    // role we cannot establish gets no account rather than a user's window.
-    let disputeConfig: AccountDisputeConfig | null = null;
+    // A hub whose role we cannot establish gets no account and no credit.
+    let roleKnown = false;
     try {
       const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
       assertSessionOwned(owns);
-      disputeConfig = accountDisputeConfig({ entityId, counterpartyId: hub.entityId, summaries });
+      if (knownHubRole(hub.entityId, summaries) !== true) throw new Error(`ACCOUNT_PARTY_ROLE_UNAVAILABLE:${entityId}:${hub.entityId}`);
+      roleKnown = true;
     } catch (error) {
       if (isChainCatchupCancelled(error) || !owns()) throw error;
       useApp
         .getState()
         .toast(
-          `${hub.name} has not published its role yet, so the dispute window cannot be set. Open the account from Home once it is online. (${error instanceof Error ? error.message : String(error)})`,
+          `${hub.name} has not published that it is a hub yet. Open the account from Home once it is online. (${error instanceof Error ? error.message : String(error)})`,
           'danger',
         );
     }
-    if (disputeConfig) {
+    if (roleKnown) {
       await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns));
       assertSessionOwned(owns);
       const rebalancePolicy = null;
@@ -317,7 +316,7 @@ export async function openFirstHubAccount(
           primaryTokenId: USDC,
           primaryCreditAmount: getHubOpeningCredit(USDC),
           extendMultiAssetDefaults: true,
-          disputeConfig,
+          disputeConfig: defaultAccountDisputeConfig(),
           rebalancePolicy,
           ...(observedQuotes ? { observedQuotes } : {}),
         }),

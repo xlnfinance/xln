@@ -45,7 +45,6 @@ export type SwapPanelRuntimeView = {
   localReplicas: EntityReadView[];
   localReplicaEntries: SwapPanelReplicaView[];
   getHubProfile: (entityIdValue: string) => GossipProfile | null;
-  committedRoles: ReadonlyMap<string, boolean>;
   isHubEntity: HubCandidatePredicate;
   getPairBook: (hubEntityId: string, pairIdValue: string) => BookState | null;
 };
@@ -190,7 +189,7 @@ export function buildSwapPanelRuntimeView(frame: SwapPanelFrame): SwapPanelRunti
     const role = entry.replica.state?.profile?.isHub;
     // A signer-backed replica is committed local state. Remote gossip
     // summaries intentionally have no signer and therefore cannot masquerade
-    // as committed authority for Account response clocks.
+    // as a committed role.
     if (entry.signerId && typeof role === 'boolean') committedRoles.set(entry.entityId, role);
   }
   const profiles = rawProfiles.map((profile) => {
@@ -198,7 +197,7 @@ export function buildSwapPanelRuntimeView(frame: SwapPanelFrame): SwapPanelRunti
     const committedRole = committedRoles.get(entityId);
     if (committedRole === undefined) return profile;
     // Live signed gossip owns mutable transport endpoints, but the committed
-    // Entity role owns financial clock selection. Preserve both authorities
+    // Entity decides whether it is a Hub. Preserve both authorities
     // without letting a stale advertisement override explicit `false`.
     return {
       ...profile,
@@ -236,7 +235,6 @@ export function buildSwapPanelRuntimeView(frame: SwapPanelFrame): SwapPanelRunti
     localReplicas: localReplicaEntries.map((entry) => entry.replica),
     localReplicaEntries,
     getHubProfile,
-    committedRoles,
     isHubEntity: (entityIdValue: string) => getHubProfile(entityIdValue) !== null,
     getPairBook,
   };

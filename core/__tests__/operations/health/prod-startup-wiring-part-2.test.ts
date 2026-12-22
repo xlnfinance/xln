@@ -1716,8 +1716,9 @@ describe('production startup wiring', () => {
     expect(setupCustody).not.toContain('await enableRouting(client, config);');
   });
 
-  test('production account openers bind one explicit role authority per party', () => {
-    const sources = [
+  test('production account openers sign the one default dispute window', () => {
+    for (const file of [
+      'cli/lib/hub-account.ts',
       'core/node/orchestrator/daemon-control.ts',
       'core/node/orchestrator/hub/node/hub-mesh-plan.ts',
       'core/node/orchestrator/market-maker/node/mm-node-core.ts',
@@ -1725,13 +1726,14 @@ describe('production startup wiring', () => {
       'frontend/src/lib/components/Entity/onboarding/hub-discovery-profile.ts',
       'frontend/src/lib/components/Entity/swap-panel-core.ts',
       'frontend/src/lib/view/panels/ArchitectPanel.svelte',
-    ].map(file => readFileSync(join(repoRoot, file), 'utf8'));
-    for (const source of sources) {
-      expect(source).toContain('defaultAccountDisputeConfigForRoleEvidence');
-    }
-    expect(sources.join('\n')).toContain("source: 'committed-profile'");
-    expect(sources.join('\n')).toContain("source: 'verified-gossip-profile'");
-    expect(sources.join('\n')).toContain("source: 'operator-config'");
+      'ui/src/components/home/OpenAccountSheet.tsx',
+      'ui/src/runtime/hosted.ts',
+    ]) expect(readFileSync(join(repoRoot, file), 'utf8')).toContain('defaultAccountDisputeConfig()');
+  });
+
+  test('custody never opens a hub account with a committed User', () => {
+    const daemonControl = readFileSync(join(repoRoot, 'core/node/orchestrator/daemon-control.ts'), 'utf8');
+    expect(daemonControl).toContain('if (committedUser) throw new Error(`CUSTODY_HUB_ROLE_CONFLICT:${committedUser.entityId}`);');
   });
 
   test('custody hub discovery filters hubs by jurisdiction stack identity', async () => {

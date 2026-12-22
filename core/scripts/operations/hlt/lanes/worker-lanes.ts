@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
-import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../../account/config/dispute-config';
 import {
   deriveManagedEntityIdentity,
   type ManagedEntityIdentity,
@@ -125,10 +125,7 @@ const buildLaneAccountInputs = (
     type: 'openAccount',
     data: {
       targetEntityId: hubEntityId,
-      disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-        { entityId: identity.entityId, isHub: false, source: 'operator-config' },
-        { entityId: hubEntityId, isHub: true, source: 'operator-config' },
-      ),
+      disputeConfig: defaultAccountDisputeConfig(),
       // HLT measures payment/swap consensus, not collateral automation. Equal
       // soft/hard limits are the canonical manual-rebalance policy and prevent
       // every faucet payment from manufacturing a fee frame + J-side request.

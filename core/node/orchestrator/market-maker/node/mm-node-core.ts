@@ -16,11 +16,7 @@ import {
 } from '../../../../account/utils';
 import { deriveAccountWatchSeed } from '../../../../protocol/identity/account-watch-seed';
 import { deriveSwapNetAuthorization } from '../../../../account/swap/swap-net-authorization';
-import {
-  canonicalAccountRoleEvidence,
-  defaultAccountDisputeConfigForRoleEvidence,
-  type AccountRoleEvidence,
-} from '../../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../../account/config/dispute-config';
 import { LIMITS } from '../../../../config/constants';
 import { hasCliFlag, readCliOption } from '../../../../config/cli';
 import { deriveSameOrderbookPriceBandBounds } from '../../../../books/swap/price-band';
@@ -128,7 +124,6 @@ export type MarketMakerHubProfile = {
   chainId?: number;
   depositoryAddress?: string;
   jurisdictionRef: string;
-  roleEvidence: AccountRoleEvidence;
 };
 
 export type MarketMakerOfferSpec = {
@@ -155,7 +150,6 @@ export type MarketMakerEntityContext = {
   chainId: number;
   depositoryAddress?: string;
   jurisdictionRef: string;
-  roleEvidence: AccountRoleEvidence;
   /** One bilateral Account owns one full 10x2 ladder for this pair index. */
   samePairIndex: number;
 };
@@ -639,11 +633,6 @@ export const createMarketMakerEntityContext = async (
     await settleRuntimeFor(env, 35);
     await waitForReplicaReady(env, entityId);
   }
-  const roleEvidence = await withRuntimeCommittedRead(env, (): AccountRoleEvidence => {
-    const committedReplica = getEntityReplicaById(env, entityId);
-    if (!committedReplica) throw new Error(`MM_ROLE_COMMITTED_REPLICA_MISSING:${entityId}`);
-    return { entityId, isHub: committedReplica.state.profile.isHub === true, source: 'committed-profile' };
-  });
   return {
     entityId,
     signerId,
@@ -654,7 +643,6 @@ export const createMarketMakerEntityContext = async (
       chainId: jurisdiction.chainId,
       depositoryAddress: jurisdiction.contracts.depository,
     }),
-    roleEvidence,
     ...(maker ? { maker } : {}),
     samePairIndex,
   };
@@ -728,7 +716,7 @@ export const waitForJurisdictionAdapter = async (
 
 export const waitForReplicaReady = async (env: RuntimeReplica, entityId: string, rounds = 200): Promise<void> => {
   // Import mutates the live state before WAL commit. Do not admit subsequent
-  // bootstrap work or derive role authority from that unfinished frame.
+  // bootstrap work from that unfinished frame.
   const ready = await waitUntil(
     () => withRuntimeCommittedRead(env, () => Boolean(getEntityReplicaById(env, entityId))),
     rounds,
@@ -767,7 +755,8 @@ export const hubRoleName = (profile: Pick<MarketMakerHubProfile, 'name' | 'hubNa
 /**
  * Any Entity can set isHub on itself, so gossip only locates hubs. The MM
  * opens Accounts, grants bootstrap credit and quotes only on the hub Entities
- * the orchestrator configured, under their configured name.
+ * the orchestrator configured, under their configured name. A loaded committed
+ * User vetoes its own advertisement.
  */
 export const readVisibleHubProfiles = (env: RuntimeReplica): MarketMakerHubProfile[] => {
   const configured = new Map(resolvedArgs.hubIdentities.map(identity => [identity.entityId, identity] as const));
@@ -778,21 +767,15 @@ export const readVisibleHubProfiles = (env: RuntimeReplica): MarketMakerHubProfi
     )
     .flatMap(profile => {
       const identity = configured.get(String(profile.entityId).toLowerCase());
-      return identity ? [{ profile, identity }] : [];
+      return identity && getEntityReplicaById(env, identity.entityId)?.state.profile.isHub !== false
+        ? [{ profile, identity }]
+        : [];
     })
-    .map(({ profile, identity }) => {
-      const entityId = identity.entityId;
-      const committed = getEntityReplicaById(env, entityId);
-      const roleEvidence = canonicalAccountRoleEvidence(
-        { entityId, isHub: true, source: 'verified-gossip-profile' },
-        entityId,
-        committed ? committed.state.profile.isHub === true : undefined,
-      );
-      return {
+    .map(({ profile, identity }) => ({
       name: String(profile.name || '').trim(),
       hubName: hubBaseName(identity.name),
-      entityId,
-      signerId: String(env.infrastructure?.verifiedProfileRoutes?.get(entityId)?.runtimeSignerId || '').toLowerCase(),
+      entityId: identity.entityId,
+      signerId: String(env.infrastructure?.verifiedProfileRoutes?.get(identity.entityId)?.runtimeSignerId || '').toLowerCase(),
       runtimeId: normalizeRuntimeId(profile.runtimeId || ''),
       jurisdictionName: String(profile.metadata?.jurisdiction?.name || '').trim(),
       chainId: Number(profile.metadata?.jurisdiction?.chainId || 0),
@@ -801,8 +784,7 @@ export const readVisibleHubProfiles = (env: RuntimeReplica): MarketMakerHubProfi
         chainId: Number(profile.metadata?.jurisdiction?.chainId || 0),
         depositoryAddress: String(profile.metadata?.jurisdiction?.depositoryAddress || '').trim(),
       }),
-      roleEvidence,
-    }})
+    }))
     .filter(profile => profile.jurisdictionRef.length > 0)
     .sort(
       (left, right) =>
@@ -1412,16 +1394,8 @@ const buildMarketMakerCrossRouteBase = (
     ...(targetHub.signerId ? { targetHubSignerId: targetHub.signerId } : {}),
     targetSignerId: targetContext.signerId,
     ...(bookHubSignerId ? { bookHubSignerId } : {}),
-    sourceDisputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-      sourceContext.roleEvidence,
-      sourceHub.roleEvidence,
-      new Map([[sourceContext.entityId, sourceContext.roleEvidence.isHub]]),
-    ),
-    targetDisputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-      targetContext.roleEvidence,
-      targetHub.roleEvidence,
-      new Map([[targetContext.entityId, targetContext.roleEvidence.isHub]]),
-    ),
+    sourceDisputeConfig: defaultAccountDisputeConfig(),
+    targetDisputeConfig: defaultAccountDisputeConfig(),
     status: 'intent' as const,
     createdAt,
     updatedAt: createdAt,
@@ -1775,38 +1749,6 @@ export const countCrossPairCoverageGaps = (env: RuntimeReplica, specs: MarketMak
   return crossSpecPairIds(specs).filter(pairId => (finalizedByPair.get(pairId) || 0) === 0).length;
 };
 
-const requireCommittedMarketMakerRole = (
-  env: RuntimeReplica,
-  entityId: string,
-): AccountRoleEvidence => {
-  const replica = getEntityReplicaById(env, entityId);
-  if (!replica) throw new Error(`MM_ROLE_COMMITTED_REPLICA_MISSING:${entityId}`);
-  return {
-    entityId: entityId.toLowerCase(),
-    isHub: replica.state.profile.isHub === true,
-    source: 'committed-profile',
-  };
-};
-
-const requireVerifiedMarketMakerHubRole = (
-  env: RuntimeReplica,
-  entityId: string,
-): AccountRoleEvidence => {
-  const normalized = entityId.toLowerCase();
-  const profile = (env.gossip?.getProfiles?.() || []).find(
-    candidate => String(candidate.entityId || '').toLowerCase() === normalized,
-  );
-  if (!profile || typeof profile.metadata?.isHub !== 'boolean') {
-    throw new Error(`MM_HUB_ROLE_VERIFIED_PROFILE_MISSING:${normalized}`);
-  }
-  const committed = getEntityReplicaById(env, normalized);
-  return canonicalAccountRoleEvidence(
-    { entityId: normalized, isHub: profile.metadata.isHub, source: 'verified-gossip-profile' },
-    normalized,
-    committed ? committed.state.profile.isHub === true : undefined,
-  );
-};
-
 export const ensureMarketMakerHubConnectivity = async (
   env: RuntimeReplica,
   mmEntityId: string,
@@ -1822,7 +1764,6 @@ export const ensureMarketMakerHubConnectivity = async (
   // An offline Hub waits alone; it never reports work done for the others.
   const routedHubEntityIds = selectMarketMakerRoutedHubEntityIds(env, hubEntityIds);
   const localCreditInputsByEntity = new Map<string, EntityInput>();
-  const marketMakerRole = requireCommittedMarketMakerRole(env, mmEntityId);
   const deriveMarketMakerAccountWatchSeed = (counterpartyId: string): string =>
     deriveAccountWatchSeed({
       runtimeSeed: env.runtimeSeed ?? '',
@@ -1842,7 +1783,6 @@ export const ensureMarketMakerHubConnectivity = async (
   };
 
   collectOpenAccountInputs: for (const hubEntityId of routedHubEntityIds) {
-    const hubRole = requireVerifiedMarketMakerHubRole(env, hubEntityId);
     const mmAccount = getAccountReplica(env, mmEntityId, hubEntityId);
     const hasPendingConsensus = Boolean(mmAccount?.pendingFrame) || Number(mmAccount?.mempool?.length || 0) > 0;
     if (shouldInitiateMarketMakerAccountOpen({
@@ -1856,11 +1796,7 @@ export const ensureMarketMakerHubConnectivity = async (
           type: 'openAccount' as const,
           data: {
             targetEntityId: hubEntityId,
-            disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-              marketMakerRole,
-              hubRole,
-              new Map([[marketMakerRole.entityId, marketMakerRole.isHub]]),
-            ),
+            disputeConfig: defaultAccountDisputeConfig(),
             watchSeed: deriveMarketMakerAccountWatchSeed(hubEntityId),
             tokenId: openTokenId,
             creditAmount: getBootstrapCreditAmount(openTokenId),

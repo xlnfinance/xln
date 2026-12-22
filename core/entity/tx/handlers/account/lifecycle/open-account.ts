@@ -210,6 +210,9 @@ export const handleOpenAccountEntityTx = async (
   }
 
   const counterpartyId = normalizeEntityRef(targetEntityId);
+  if (counterpartyId === normalizeEntityRef(entityState.entityId)) {
+    throw new MalformedEntityFrameInputError('openAccount', 'ACCOUNT_PARTIES_INVALID');
+  }
   const isLeft = isLeftEntity(entityState.entityId, counterpartyId);
   if (entityTx.data.watchSeed === undefined) throw new Error('OPEN_ACCOUNT_WATCH_SEED_REQUIRED');
   const watchSeed = normalizeAccountWatchSeed(entityTx.data.watchSeed, 'OPEN_ACCOUNT');

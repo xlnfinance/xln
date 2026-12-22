@@ -16,7 +16,7 @@ import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/sw
 import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
 import { prepareAccountRoutes } from '../account-routes';
-import { committedRoles, partyRoles } from './roles';
+import { knownHubRole } from './roles';
 
 const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
@@ -124,21 +124,19 @@ function hubSignerIdFor(xln: Awaited<ReturnType<typeof getXLN>>, hubEntityId: st
 	}
 }
 
+const requireHub = (party: SwapParty, summaries: readonly RuntimeAdapterEntitySummary[], label: 'SOURCE' | 'TARGET'): void => {
+	if (knownHubRole(party.hubEntityId, summaries) !== true)
+		throw new Error(`SWAP_${label}_PARTY_ROLE_UNAVAILABLE:${normalizeId(party.entityId)}:${normalizeId(party.hubEntityId)}`);
+};
+
 export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPlan> {
 	const xln = await getXLN();
 	const summaries = request.frame.entities;
-	const roles = committedRoles(summaries);
 	const logicalTimestamp = Number(request.frame.activeEntity?.core?.timestamp ?? 0);
 	const logicalHeight = Number(request.frame.activeEntity?.core?.height ?? 0);
 	if (logicalTimestamp <= 0 || logicalHeight <= 0) throw new Error('Swap runtime clock is unavailable');
 
-	const sourceRoles = partyRoles({
-		entityId: request.source.entityId,
-		hubEntityId: request.source.hubEntityId,
-		roles,
-		summaries,
-		label: 'SOURCE',
-	});
+	requireHub(request.source, summaries, 'SOURCE');
 	const sourceHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.source.hubEntityId));
 	const sourceHubSignerId = hubSignerIdFor(xln, request.source.hubEntityId, sourceHub);
 	if (!sourceHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.source.hubEntityId}`);
@@ -154,8 +152,6 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 		hubEntityId: request.source.hubEntityId,
 		hubSignerId: sourceHubSignerId,
 		jurisdiction: request.source.jurisdiction,
-		...sourceRoles,
-		committedRoles: roles,
 		account: request.source.account,
 	};
 
@@ -165,20 +161,13 @@ export async function planSwap(request: SwapPlanRequest): Promise<SwapCommandPla
 		const targetHub = summaries.find(summary => normalizeId(summary.entityId) === normalizeId(request.target?.hubEntityId));
 		const targetHubSignerId = hubSignerIdFor(xln, request.target.hubEntityId, targetHub);
 		if (!targetHubSignerId) throw new Error(`SWAP_HUB_SIGNER_UNAVAILABLE:${request.target.hubEntityId}`);
+		requireHub(request.target, summaries, 'TARGET');
 		target = {
 			entityId: request.target.entityId,
 			signerId: request.target.signerId,
 			hubEntityId: request.target.hubEntityId,
 			hubSignerId: targetHubSignerId,
 			jurisdiction: request.target.jurisdiction,
-			...partyRoles({
-				entityId: request.target.entityId,
-				hubEntityId: request.target.hubEntityId,
-				roles,
-				summaries,
-				label: 'TARGET',
-			}),
-			committedRoles: roles,
 			account: request.target.account,
 		};
 	}

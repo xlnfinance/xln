@@ -1,15 +1,6 @@
 import type { AccountState } from '../../types/account';
 
 export type AccountDisputeConfig = AccountState['disputeConfig'];
-export type AccountRoleEvidenceSource =
-  | 'committed-profile'
-  | 'verified-gossip-profile'
-  | 'operator-config';
-export type AccountRoleEvidence = {
-  entityId: string;
-  isHub: boolean;
-  source: AccountRoleEvidenceSource;
-};
 
 /**
  * The worst case for putting evidence on a chain: a full mempool, a slow finality, a restart, a night. Every window in
@@ -76,48 +67,3 @@ export const defaultAccountDisputeConfig = (): AccountDisputeConfig => ({
   leftResponseSeconds: RESPONSE_SECONDS,
   rightResponseSeconds: RESPONSE_SECONDS,
 });
-
-/**
- * Bind role provenance at the command boundary. Remote peers do not need a
- * local replica, but their role must come from exactly one authenticated
- * authority. If a committed replica is available it is the final conflict
- * check; orderbook capability is intentionally not role evidence.
- */
-export const canonicalAccountRoleEvidence = (
-  evidence: AccountRoleEvidence,
-  expectedEntityId: string,
-  committedIsHub?: boolean,
-): AccountRoleEvidence => {
-  const entityId = String(evidence?.entityId || '').trim().toLowerCase();
-  const expected = String(expectedEntityId || '').trim().toLowerCase();
-  if (!entityId || entityId !== expected || typeof evidence?.isHub !== 'boolean') {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_INVALID:${expected || String(expectedEntityId)}`);
-  }
-  if (
-    evidence.source !== 'committed-profile'
-    && evidence.source !== 'verified-gossip-profile'
-    && evidence.source !== 'operator-config'
-  ) {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_SOURCE_INVALID:${String(evidence.source)}`);
-  }
-  if (typeof committedIsHub === 'boolean' && committedIsHub !== evidence.isHub) {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_CONFLICT:${entityId}`);
-  }
-  if (evidence.source === 'committed-profile' && typeof committedIsHub !== 'boolean') {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_MISSING:${entityId}`);
-  }
-  return { entityId, isHub: evidence.isHub, source: evidence.source };
-};
-
-export const defaultAccountDisputeConfigForRoleEvidence = (
-  first: AccountRoleEvidence,
-  second: AccountRoleEvidence,
-  committedRoles?: ReadonlyMap<string, boolean>,
-): AccountDisputeConfig => {
-  const validate = (evidence: AccountRoleEvidence) => {
-    const entityId = String(evidence?.entityId || '').trim().toLowerCase();
-    return canonicalAccountRoleEvidence(evidence, entityId, committedRoles?.get(entityId)).entityId;
-  };
-  if (validate(first) === validate(second)) throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
-  return defaultAccountDisputeConfig();
-};

@@ -491,11 +491,7 @@
     ): void => {
       const entityId = normalizeProjectionId(rawEntityId);
       const signerId = normalizeProjectionId(rawSignerId);
-      // Account dispute clocks are signed financial state. An absent profile
-      // role is not evidence that the Entity is a user: coercing `undefined`
-      // to false would permanently bind the 24h user default while a Hub
-      // profile is still in flight. Keep the target unavailable until the
-      // committed profile supplies an exact boolean role.
+      // Keep the target unavailable while its committed profile is still in flight.
       if (!entityId || !signerId || typeof isHub !== 'boolean') return;
       const key = `${entityId}:${signerId}`;
       if (targetKeys.has(key)) return;
@@ -505,8 +501,6 @@
       targets.push({
         entityId,
         signerId,
-        isHub,
-        roleSource: 'committed-profile',
         ...(jurisdiction ? { jurisdiction } : {}),
         ...(jurisdictionKey ? { jurisdictionKey } : {}),
       });

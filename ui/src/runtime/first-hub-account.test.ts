@@ -30,8 +30,9 @@ let releaseHydration: () => void = () => {};
 const hydration = spyOn(onboarding, 'hydrateJurisdictionPolicyDefaults').mockImplementation(
   () => new Promise(resolve => (releaseHydration = () => resolve({ softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 }))),
 );
+const hubRole = spyOn(roles, 'knownHubRole').mockImplementation(() => true);
 const spies = [
-  spyOn(roles, 'accountDisputeConfig').mockImplementation(() => ({ leftResponseSeconds: 10, rightResponseSeconds: 10 })),
+  hubRole,
   spyOn(onboarding, 'getOpenAccountRebalancePolicyData').mockImplementation(() => null),
   hydration,
 ];
@@ -65,6 +66,19 @@ const settle = (promise: Promise<void>) => promise.then(() => null, (error: unkn
 
 const absentHub = `0x${'12'.repeat(32)}`;
 const signerId = `0x${'ef'.repeat(20)}`;
+
+test('an operator listing alone does not grant credit to a user or an unknown entity', async () => {
+  for (const role of [false, null]) {
+    sends.length = 0;
+    shown.length = 0;
+    hydration.mockClear();
+    hubRole.mockImplementationOnce(() => role);
+    await openFirstHubAccount(xlnWith(() => true), env, stack, entityId, signerId, () => true);
+    expect(hydration).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+    expect(shown[0]).toContain('ACCOUNT_PARTY_ROLE_UNAVAILABLE');
+  }
+});
 
 test('an existing account with a hub missing from discovery prevents another automatic credit line', async () => {
   sends.length = 0;

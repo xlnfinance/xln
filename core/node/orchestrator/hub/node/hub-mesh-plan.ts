@@ -1,5 +1,4 @@
-import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/config/dispute-config';
-import { committedAccountRoleEvidence } from '../../../../account/config/role-evidence';
+import { defaultAccountDisputeConfig } from '../../../../account/config/dispute-config';
 import type { EntityInput } from '../../../../entity/types';
 import { VALUELESS_CHAIN_IDS } from '../../../../jurisdiction/adapter/chain-ids';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
@@ -99,14 +98,10 @@ const planHubAccountSetupInputs = (
   const creditInputs: EntityInput[] = [];
   const ownerReplica = getEntityReplicaById(env, bootstrap.entityId);
   if (!ownerReplica) throw new Error(`HUB_PEER_OWNER_ROLE_COMMITTED_MISSING:${bootstrap.entityId}`);
-  const ownerRole = committedAccountRoleEvidence(
-    bootstrap.entityId,
-    ownerReplica.state.profile.isHub === true,
-  );
   for (const { identity, profile: peer, meshIndex } of meshPeers) {
     if (
-      ownerIndex < 0 || !ownerRole.isHub || !peer.roleEvidence.isHub ||
-      identity.entityId !== peer.entityId || identity.entityId === ownerRole.entityId ||
+      ownerIndex < 0 || !ownerReplica.state.profile.isHub ||
+      identity.entityId !== peer.entityId || identity.entityId === bootstrap.entityId.toLowerCase() ||
       !sameJurisdictionRef(identity, ownerReplica.state.config.jurisdiction) ||
       !sameJurisdictionRef(identity, peer)
     ) continue;
@@ -128,11 +123,7 @@ const planHubAccountSetupInputs = (
             data: {
               targetEntityId: peer.entityId,
               pinPublic: false,
-              disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-                ownerRole,
-                peer.roleEvidence,
-                new Map([[ownerRole.entityId, ownerRole.isHub]]),
-              ),
+              disputeConfig: defaultAccountDisputeConfig(),
               tokenId: HUB_MESH_TOKEN_ID,
               creditAmount: getBootstrapCreditAmount(HUB_MESH_TOKEN_ID),
             },

@@ -12,7 +12,6 @@ import {
   getBestAsk,
   getBestBid,
 } from '@xln/core/node/api/public/runtime-module';
-import type { AccountRoleEvidence } from '@xln/core/account/config/dispute-config';
 import { resolveConfiguredApiBase, submitActiveCrossJurisdictionIntent, submitEntityInputs, submitRuntimeInput, xlnFunctions, xlnInstance } from '../../../stores/xlnStore';
 import { getRuntimeControllerAdapter, getRuntimeControllerConfig, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
 import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../external-wallet-reader';
@@ -116,7 +115,7 @@ import {
   type SwapRouteOption,
   type PairOption,
 } from '../swap-panel-core';
-import { planSameJSwapCommand, resolveSameJSwapPartyRoles } from './commands/same-j-swap-command';
+import { planSameJSwapCommand } from './commands/same-j-swap-command';
 export let replica: EntityReadView | null;
 export let tab: Tab;
 export let env: RuntimeReplica | null = null;
@@ -756,27 +755,8 @@ function getProfileJurisdictionName(profile: Profile | undefined | null): string
 function getHubProfile(entityIdValue: string): Profile | null {
   return swapRuntimeView.getHubProfile(entityIdValue);
 }
-function requireSwapPartyRoles(
-  candidate: EntityReadView | null | undefined,
-  hubEntityId: string,
-  label: 'SOURCE' | 'TARGET',
-): {
-  entityRoleEvidence: AccountRoleEvidence;
-  hubRoleEvidence: AccountRoleEvidence;
-  committedRoles: ReadonlyMap<string, boolean>;
-} {
-  const entityId = String(candidate?.entityId || candidate?.state?.entityId || '').trim().toLowerCase();
-  const normalizedHubEntityId = String(hubEntityId || '').trim().toLowerCase();
-  return {
-    ...resolveSameJSwapPartyRoles({
-      sourceEntityId: entityId,
-      hubEntityId: normalizedHubEntityId,
-      hubProfile: getHubProfile(normalizedHubEntityId),
-      committedRoles: swapRuntimeView.committedRoles,
-      label,
-    }),
-    committedRoles: swapRuntimeView.committedRoles,
-  };
+function requireSwapHub(entityId: string, hubEntityId: string, label: 'SOURCE' | 'TARGET'): void {
+  if (!swapRuntimeView.isHubEntity(hubEntityId)) throw new Error(`SWAP_${label}_PARTY_ROLE_UNAVAILABLE:${entityId}:${hubEntityId}`);
 }
 function orderbookRelayUrlForHub(entityIdValue: string): string {
   const profile = getHubProfile(entityIdValue);
@@ -829,10 +809,8 @@ function buildCrossTargetOptions(
       .trim()
       .toLowerCase();
     if (!targetEntityId || targetEntityId === sourceEntityId) continue;
-    const targetIsHub = candidate.state?.profile?.isHub;
-    // Account response clocks are signed state. A partial replica without its
-    // committed role cannot be offered as a cross-j recipient.
-    if (typeof targetIsHub !== 'boolean') continue;
+    // A partial replica without its committed profile cannot be offered as a cross-j recipient.
+    if (typeof candidate.state?.profile?.isHub !== 'boolean') continue;
     const targetJurisdiction = getReplicaJurisdictionName(candidate);
     const targetJurisdictionRef = getReplicaJurisdictionRef(candidate);
     if (!targetJurisdiction || !targetJurisdictionRef || targetJurisdictionRef === sourceJurisdictionRef) continue;
@@ -868,8 +846,6 @@ function buildCrossTargetOptions(
         targetEntityId,
         targetSignerId,
         targetHubEntityId,
-        targetIsHub,
-        targetHubIsHub: true,
         targetJurisdiction,
         targetJurisdictionRef,
         hasTargetAccount,
@@ -1009,21 +985,16 @@ function buildCommittedRouteSelectionFromDom(
       formatEntityNetworkLabel(accountLabel(targetEntityId), targetJurisdiction),
   ).trim();
   const hasTargetAccount = existingTarget?.hasTargetAccount ?? hasReplicaAccount(targetReplica, targetHubEntityId);
-  const targetIsHub = targetReplica?.state?.profile?.isHub;
-  const targetHubIsHub = getHubProfile(targetHubEntityId)?.metadata?.isHub;
-  // A DOM selection is only presentation state. Never turn missing committed
-  // party roles into `false`: those roles choose signed dispute clocks.
+  // A DOM selection is only presentation state.
   let target = existingTarget;
   if (!target) {
-    if (typeof targetIsHub !== 'boolean' || targetHubIsHub !== true) return null;
+    if (typeof targetReplica?.state?.profile?.isHub !== 'boolean' || !swapRuntimeView.isHubEntity(targetHubEntityId)) return null;
     target = {
       value: cleanValue,
       label,
       targetEntityId,
       targetSignerId: String(targetReplica?.signerId || '').trim(),
       targetHubEntityId,
-      targetIsHub,
-      targetHubIsHub: true,
       targetJurisdiction,
       targetJurisdictionRef,
       hasTargetAccount,
@@ -1379,9 +1350,7 @@ function buildReverseCrossRouteSelection(): {
     return null;
   }
   const hasTargetAccount = hasReplicaAccount(targetReplica, targetHubEntityId);
-  const targetIsHub = targetReplica.state.profile.isHub;
-  const targetHubIsHub = getHubProfile(targetHubEntityId)?.metadata?.isHub;
-  if (typeof targetIsHub !== 'boolean' || targetHubIsHub !== true) {
+  if (typeof targetReplica.state.profile.isHub !== 'boolean' || !swapRuntimeView.isHubEntity(targetHubEntityId)) {
     submitError = 'Cannot reverse cross route: committed party roles are unavailable.';
     return null;
   }
@@ -1391,8 +1360,6 @@ function buildReverseCrossRouteSelection(): {
     targetEntityId,
     targetSignerId,
     targetHubEntityId,
-    targetIsHub,
-    targetHubIsHub,
     targetJurisdiction,
     targetJurisdictionRef,
     hasTargetAccount,
@@ -1649,9 +1616,6 @@ $: {
 }
 $: {
   crossDesiredInboundAmount = canonicalWantAmount;
-  const targetPartyRoles = selectedCrossTarget
-    ? requireSwapPartyRoles(selectedCrossTargetReplica, selectedCrossTarget.targetHubEntityId, 'TARGET')
-    : null;
   const crossInboundPlan =
     selectedCrossTarget && crossDesiredInboundAmount > 0n && (crossTargetHasAccount || canAutoOpenCrossTargetAccount)
       ? planInboundCapacityForReplica(
@@ -1661,9 +1625,6 @@ $: {
           wantToken,
           crossDesiredInboundAmount,
           canAutoOpenCrossTargetAccount,
-          targetPartyRoles?.entityRoleEvidence,
-          targetPartyRoles?.hubRoleEvidence,
-          targetPartyRoles?.committedRoles,
         )
       : null;
   crossTargetInCapacity = crossInboundPlan?.currentInboundCapacity ?? 0n;
@@ -2587,22 +2548,21 @@ async function placeSwapOffer() {
     if (!sourceJurisdictionRef) throw new Error('Source jurisdiction stack is not available.');
     if (submitted.placementMode === 'cross' && !submitted.targetRoute) throw new Error('Select target jurisdiction account.');
     const sourceHubSignerId = resolveSignerId(submitted.resolvedCounterparty);
-    const sourcePartyRoles = requireSwapPartyRoles(committedSourceReplica, submitted.resolvedCounterparty, 'SOURCE');
+    requireSwapHub(submitted.sourceEntityId, submitted.resolvedCounterparty, 'SOURCE');
+    if (submitted.targetRoute) requireSwapHub(submitted.targetRoute.targetEntityId, submitted.targetRoute.targetHubEntityId, 'TARGET');
     const targetCommandParty = submitted.targetRoute
       ? {
           entityId: submitted.targetRoute.targetEntityId, signerId: submitted.targetRoute.targetSignerId,
           hubEntityId: submitted.targetRoute.targetHubEntityId, hubSignerId: resolveSignerId(submitted.targetRoute.targetHubEntityId),
           jurisdiction: submitted.targetRoute.targetJurisdictionRef,
-          ...requireSwapPartyRoles(targetReplica, submitted.targetRoute.targetHubEntityId, 'TARGET'),
           account: targetReplica?.state?.accounts?.get?.(submitted.targetRoute.targetHubEntityId)?.state ?? null,
         }
       : null;
     const commandPlan = submitted.placementMode === 'same'
       ? planSameJSwapCommand({
-          committedSourceReplica, runtimeView: swapRuntimeView,
+          committedSourceReplica,
           source: { entityId: submitted.sourceEntityId, signerId: submitted.signerId, jurisdiction: sourceJurisdictionRef },
           hub: { entityId: submitted.resolvedCounterparty, signerId: sourceHubSignerId, profile: getHubProfile(submitted.resolvedCounterparty) },
-          roles: { entityRoleEvidence: sourcePartyRoles.entityRoleEvidence, hubRoleEvidence: sourcePartyRoles.hubRoleEvidence },
           tokens: { giveTokenId: giveToken, giveTokenDecimals: verifiedGiveDecimals, wantTokenId: wantToken, wantTokenDecimals: verifiedWantDecimals },
           giveAmount: submitted.giveAmount, priceTicks: canonicalPriceTicks, routeValue: submitted.liveSelectedRouteValue,
           expectedWantAmount: effectiveWantAmount, logicalClock: { logicalTimestamp: logicalNow, logicalHeight },
@@ -2615,8 +2575,7 @@ async function placeSwapOffer() {
           giveAmount: submitted.giveAmount, priceTicks: canonicalPriceTicks, maxFee: 0n, minNetReceive: effectiveWantAmount,
           source: {
             entityId: submitted.sourceEntityId, signerId: submitted.signerId, hubEntityId: submitted.resolvedCounterparty, hubSignerId: sourceHubSignerId,
-            jurisdiction: sourceJurisdictionRef, entityRoleEvidence: sourcePartyRoles.entityRoleEvidence, hubRoleEvidence: sourcePartyRoles.hubRoleEvidence,
-            committedRoles: sourcePartyRoles.committedRoles, account: committedSourceReplica.state.accounts.get(submitted.resolvedCounterparty)?.state ?? null,
+            jurisdiction: sourceJurisdictionRef, account: committedSourceReplica.state.accounts.get(submitted.resolvedCounterparty)?.state ?? null,
           },
           ...(targetCommandParty ? { target: targetCommandParty, allowOpenTargetAccount: !targetAccountExists } : {}),
           expiresInMs: 24 * 60 * 60 * 1_000,

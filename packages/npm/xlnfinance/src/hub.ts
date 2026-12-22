@@ -4,7 +4,7 @@ import type { RuntimeInput } from '../../../../core/runtime/types';
 import { deriveDelta } from '../../../../core/account/utils';
 import type { DerivedDelta } from '../../../../core/types/account';
 import { sameJurisdictionIdentity } from '../../../../core/jurisdiction/machine/jurisdiction-runtime';
-import { buildOpenHubAccountInput } from '../../../../cli/lib/account-role-evidence';
+import { buildOpenHubAccountInput } from '../../../../cli/lib/hub-account';
 
 export const HUB_USAGE = [
   'xlnfinance hub plan                          Show this checklist offline.',
@@ -89,18 +89,10 @@ function inspectHub(frame: RuntimeAdapterViewFrame, entityId: string, runtimeId:
 type HubState = ReturnType<typeof inspectHub>;
 
 function hubConnectionInput(state: HubState, peerId: string, tokenId: number): RuntimeInput {
-  const peer = state.hubs.get(peerId);
-  if (!peer) throw new Error('HUB_PEER_REQUIRED: choose a verified hub on the same contract stack');
+  if (!state.hubs.has(peerId)) throw new Error('HUB_PEER_REQUIRED: choose a verified hub on the same contract stack');
   if (!state.reserves.has(tokenId)) throw new Error(`HUB_RESERVE_REQUIRED: deposit token #${tokenId} first`);
   if (state.hasAccount) throw new Error('HUB_ACCOUNT_EXISTS: check the account in your wallet');
-  const committed = new Map([[state.entityId, state.role]]);
-  if (peer.signerId) committed.set(peerId, true);
-  return buildOpenHubAccountInput({
-    sourceEntityId: state.entityId, signerId: state.signerId, hubEntityId: peerId, tokenId,
-    sourceRoleEvidence: { entityId: state.entityId, isHub: state.role, source: 'committed-profile' },
-    hubRoleEvidence: { entityId: peerId, isHub: true, source: peer.signerId ? 'committed-profile' : 'verified-gossip-profile' },
-    committedRoles: committed,
-  });
+  return buildOpenHubAccountInput({ sourceEntityId: state.entityId, signerId: state.signerId, hubEntityId: peerId, tokenId });
 }
 
 function hubRegistrationInput(state: HubState, hubName: string): RuntimeInput {

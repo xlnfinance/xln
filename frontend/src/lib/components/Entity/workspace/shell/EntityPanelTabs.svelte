@@ -2113,11 +2113,10 @@ async function openAccountWithFullId(targetEntityId: string) {
     const rebalancePolicy = getOpenAccountRebalancePolicyData(asTokenId(1));
     if (env) await prewarmCounterpartyProfiles(env, [trimmed]);
     const targetReplica = findReplicaForEntityTab(activeReplicas, trimmed, "");
-    const sourceIsHub = replica?.state?.profile?.isHub;
     const targetIsHub = targetReplica?.state?.profile?.isHub;
-    // Dispute windows are signed Account state. Gossip labels are not
-    // authority, so direct opening requires both committed Entity profiles.
-    if (typeof sourceIsHub !== "boolean" || typeof targetIsHub !== "boolean") {
+    // Gossip labels are not authority: whether this Account gets a Hub's credit
+    // policy depends on the committed profile.
+    if (typeof targetIsHub !== "boolean") {
       throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_UNAVAILABLE:${entityId}:${trimmed}`);
     }
     await submitPanelRuntimeInput(
@@ -2125,20 +2124,7 @@ async function openAccountWithFullId(targetEntityId: string) {
         sourceEntityId: entityId,
         signerId,
         targetEntityId: trimmed,
-        sourceRoleEvidence: {
-          entityId,
-          isHub: sourceIsHub,
-          source: 'committed-profile',
-        },
-        targetRoleEvidence: {
-          entityId: trimmed,
-          isHub: targetIsHub,
-          source: 'committed-profile',
-        },
-        committedRoles: new Map([
-          [entityId.toLowerCase(), sourceIsHub],
-          [trimmed.toLowerCase(), targetIsHub],
-        ]),
+        targetIsHub,
         rebalancePolicy,
       }),
     );

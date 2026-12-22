@@ -7,7 +7,7 @@ import { hasCertifiedEntityEncryptionKey, normalizeEntityId } from '../payment-r
 import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command';
 import { quotePaymentCandidateRoutes } from '../payments/runtime/payment-route-quote';
 import type { PaymentPanelView } from '../payments/payment-panel-view';
-import { planSameJSwapCommand, resolveSameJSwapPartyRoles } from '../swap/commands/same-j-swap-command';
+import { planSameJSwapCommand } from '../swap/commands/same-j-swap-command';
 import type { SwapPanelRuntimeView } from '../swap/swap-panel-helpers';
 import type { LoadTestAttemptResult, LoadTestLane } from './load-testing-scheduler';
 
@@ -195,17 +195,9 @@ export const createLoadTestingController = (
       if (!capacity.tokenActive || capacity.outCapacity < prepared.effectiveGive) {
         return skip('Swap source Account has insufficient current capacity');
       }
-      const roles = resolveSameJSwapPartyRoles({
-        sourceEntityId: source,
-        hubEntityId: hub,
-        hubProfile: profile,
-        committedRoles: view.committedRoles,
-        label: 'SOURCE',
-      });
       swapSequence += 1;
       const plan = planSameJSwapCommand({
         committedSourceReplica: replica,
-        runtimeView: view,
         source: {
           entityId: source,
           signerId: deps.resolveSignerId(source),
@@ -216,7 +208,6 @@ export const createLoadTestingController = (
           signerId: deps.resolveSignerId(hub),
           profile,
         },
-        roles,
         tokens: {
           giveTokenId: 1,
           giveTokenDecimals: Number(runtime.getTokenInfo(1).decimals),

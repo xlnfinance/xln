@@ -266,7 +266,7 @@ const mergeEntitySummaries = (
     if ((!summary.label || summary.label === entityId) && existing?.label) merged.label = existing.label;
     // The primary summary is committed local state and must win even when its
     // role is `false`. Letting a live gossip advertisement OR-in `true` would
-    // change the response clocks signed by an Account-opening command.
+    // let a committed User pass for a Hub when an Account opens.
     if (typeof summary.isHub === 'boolean') merged.isHub = summary.isHub;
     else if (typeof existing?.isHub === 'boolean') merged.isHub = existing.isHub;
     return merged;

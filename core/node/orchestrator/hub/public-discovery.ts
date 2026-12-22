@@ -2,7 +2,6 @@ import { type RelayStore } from '../../network/relay/store';
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
-import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-config';
 import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
@@ -37,8 +36,8 @@ export type PublicHubDiscoveryHub = {
     outCapacity: string;
     recommended: boolean;
   };
-  /** Authority that proved the Hub role consumed by account clock builders. */
-  roleSource: Extract<AccountRoleEvidenceSource, 'operator-config' | 'verified-gossip-profile'>;
+  /** Who says this Entity is a Hub: this site's operator, or only its own signed profile. */
+  roleSource: 'operator-config' | 'verified-gossip-profile';
 };
 
 type RawHubJurisdiction = {

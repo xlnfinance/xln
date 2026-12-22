@@ -127,7 +127,7 @@
     try {
       // Re-resolve at the command boundary. The projection may have changed
       // after rendering (for example when committed `isHub:false` arrives),
-      // and a stale click must never sign clocks from the removed card.
+      // and a stale click must never open an Account from the removed card.
       const hub = hubDiscoveryProjection.localHubs.find(candidate =>
         normalizeEntityId(candidate.entityId) === hubId
       );
@@ -158,10 +158,6 @@
       const rebalancePolicy = autoCollateral ? getOpenAccountRebalancePolicyData(asTokenId(1)) : null;
       if (autoCollateral && !rebalancePolicy) throw new Error('Review the automatic collateral limits.');
       const normalizedSourceEntityId = normalizeHubEntityId(sourceEntityId);
-      const sourceIsHub = hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId);
-      if (typeof sourceIsHub !== 'boolean' || hub.metadata.isHub !== true) {
-        throw new Error(`ACCOUNT_DISPUTE_PARTY_ROLE_COMMITTED_CONFLICT:${sourceEntityId}:${hub.entityId}`);
-      }
 
       // Preload signed gossip/runtime routing metadata first so the initial
       // openAccount does not sit in the local pending queue waiting for pubkey discovery.
@@ -183,7 +179,6 @@
           latest?.profile?.roleSource !== hub.roleSource || latest?.profile?.metadata.isHub !== true ||
           hubDiscoveryJurisdictionKey(latest?.profile?.metadata.jurisdiction) !== entityJurisdiction ||
           (hubDiscoveryProjection.sourceSignerId && hubDiscoveryProjection.sourceSignerId !== signerId) ||
-          hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId) !== sourceIsHub ||
           hubDiscoveryProjection.committedRoles.get(hubId) === false) {
         throw new Error('Hub availability changed. Refresh and try again.');
       }
@@ -196,17 +191,6 @@
         sourceEntityId,
         signerId,
         hubEntityId: hub.entityId,
-        sourceRoleEvidence: {
-          entityId: normalizedSourceEntityId,
-          isHub: sourceIsHub,
-          source: 'committed-profile',
-        },
-        hubRoleEvidence: {
-          entityId: normalizeHubEntityId(hub.entityId),
-          isHub: true,
-          source: hub.roleSource,
-        },
-        committedRoles: hubDiscoveryProjection.committedRoles,
         creditAmount,
         tokenId: 1,
         extendMultiAssetDefaults: isOperatorHub,

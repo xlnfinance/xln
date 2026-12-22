@@ -1,7 +1,7 @@
 /** Four real Account legs through native H1 and the existing H2/H3 mesh. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/config/dispute-config';
+import { defaultAccountDisputeConfig } from '../../../../account/config/dispute-config';
 import { deriveDelta, isLeftEntity } from '../../../../account/utils';
 import { validateAccountDeltas } from '../../../../account/validation/delta-validation';
 import { DaemonControlClient } from '../../../../node/orchestrator/daemon-control';
@@ -75,11 +75,7 @@ export const runRustH1FourHopSmoke = async (options: {
     await controls[1]!.waitForDirectEntityRoutes([h3id], 10_000);
     await queueLaneRuntimeInputWave(0, [{ lane: receiver, input: { runtimeTxs: [], entityInputs: [{
       entityId: receiver.identity.entityId, signerId: receiver.identity.signerId, entityTxs: [
-        { type: 'openAccount', data: { targetEntityId: h3id, disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-          { entityId: receiver.identity.entityId, isHub: false, source: 'operator-config' },
-          { entityId: h3id, isHub: true, source: 'operator-config' },
-          new Map([[receiver.identity.entityId, false], [h3id, true]]),
-        ) } },
+        { type: 'openAccount', data: { targetEntityId: h3id, disputeConfig: defaultAccountDisputeConfig() } },
         { type: 'extendCredit', data: { counterpartyEntityId: h3id, tokenId: 1, amount: 100_000_000n } },
       ],
     }] } }]);

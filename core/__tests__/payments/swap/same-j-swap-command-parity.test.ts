@@ -25,19 +25,6 @@ describe('same-j swap command helper', () => {
         offdelta: 50_000n,
       }]]),
     };
-    const committedRoles = new Map([[sourceEntityId, false]]);
-    const roles = {
-      entityRoleEvidence: {
-        entityId: sourceEntityId,
-        isHub: false,
-        source: 'committed-profile' as const,
-      },
-      hubRoleEvidence: {
-        entityId: hubEntityId,
-        isHub: true,
-        source: 'verified-gossip-profile' as const,
-      },
-    };
     const replica = {
       entityId: sourceEntityId,
       signerId: sourceSignerId,
@@ -69,8 +56,6 @@ describe('same-j swap command helper', () => {
         hubEntityId,
         hubSignerId,
         jurisdiction,
-        ...roles,
-        committedRoles,
         account: account.state,
       },
       expiresInMs: 24 * 60 * 60 * 1_000,
@@ -78,10 +63,8 @@ describe('same-j swap command helper', () => {
     let receivedInput: SwapCommandPlanInput | null = null;
     const actual = planSameJSwapCommand({
       committedSourceReplica: replica,
-      runtimeView: { committedRoles },
       source: { entityId: sourceEntityId, signerId: sourceSignerId, jurisdiction },
       hub: { entityId: hubEntityId, signerId: hubSignerId, profile },
-      roles,
       tokens: {
         giveTokenId: 1,
         giveTokenDecimals: 6,

@@ -5,26 +5,34 @@ import { buildMoveInput } from '../lib/actions/move';
 import { buildReceiveInvoice } from '../lib/actions/pay';
 import { normalizeNativeDeepLinkPath } from '../../frontend/src/lib/native/deeplink';
 import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
-import { buildOpenHubAccountInput, resolveCliHubPartyRoles } from '../lib/account-role-evidence';
+import { buildOpenHubAccountInput, requireCliHub } from '../lib/hub-account';
 
 describe('cli action builders', () => {
-  test('hub role evidence uses committed Entity profile plus authorized public hub', () => {
-    const sourceEntityId = `0x${'11'.repeat(32)}`;
+  test('a hub is a committed one, a verified gossip one or an authorized public one', () => {
     const hubEntityId = `0x${'22'.repeat(32)}`;
-    const roles = resolveCliHubPartyRoles({
-      entityId: sourceEntityId,
-      env: {
-        state: { eReplicas: new Map([['source', { state: { entityId: sourceEntityId, profile: { isHub: false } } }]]) },
-        gossip: { getProfiles: () => [] },
-      },
-    } as never, hubEntityId, {
-      entityId: hubEntityId,
-      runtimeId: null,
-      metadata: { isHub: true },
-      roleSource: 'operator-config',
-    });
-    expect(roles.entityRoleEvidence).toMatchObject({ isHub: false, source: 'committed-profile' });
-    expect(roles.hubRoleEvidence).toMatchObject({ isHub: true, source: 'operator-config' });
+    const check = (options: { committed?: boolean | undefined; gossip?: boolean | undefined; public?: 'operator-config' | 'verified-gossip-profile' | 'none' | undefined }) => () =>
+      requireCliHub({
+        entityId: `0x${'11'.repeat(32)}`,
+        env: {
+          state: {
+            eReplicas: new Map(options.committed === undefined
+              ? []
+              : [['hub', { state: { entityId: hubEntityId, profile: { isHub: options.committed } } }]]),
+          },
+          gossip: { getProfiles: () => (options.gossip === undefined ? [] : [{ entityId: hubEntityId, metadata: { isHub: options.gossip } }]) },
+        },
+      } as never, hubEntityId, options.public && {
+        entityId: hubEntityId,
+        runtimeId: null,
+        metadata: { isHub: true },
+        ...(options.public === 'none' ? {} : { roleSource: options.public }),
+      });
+    for (const accepted of [
+      { committed: true }, { gossip: true }, { public: 'operator-config' }, { public: 'verified-gossip-profile' },
+    ] as const) expect(check(accepted)).not.toThrow();
+    for (const refused of [
+      {}, { gossip: false }, { public: 'none' }, { committed: false, gossip: true, public: 'operator-config' },
+    ] as const) expect(check(refused)).toThrow('CLI_ACCOUNT_PARTY_ROLE_UNAVAILABLE');
   });
 
   test('openAccount runtime input shape', () => {
@@ -34,15 +42,12 @@ describe('cli action builders', () => {
       hubEntityId: '0xhub',
       creditAmount: 100n,
       tokenId: 1,
-      sourceRoleEvidence: { entityId: '0xaaa', isHub: false, source: 'committed-profile' },
-      hubRoleEvidence: { entityId: '0xhub', isHub: true, source: 'verified-gossip-profile' },
-      committedRoles: new Map([['0xaaa', false]]),
     });
     expect(input.entityInputs[0]?.entityTxs?.[0]?.type).toBe('openAccount');
     expect(input.entityInputs[0]?.entityTxs?.[0]?.data).toMatchObject({
       targetEntityId: '0xhub',
       tokenId: 1,
-      disputeConfig: { leftResponseSeconds: 86400, rightResponseSeconds: 3600 },
+      disputeConfig: { leftResponseSeconds: 86400, rightResponseSeconds: 86400 },
     });
   });
 
