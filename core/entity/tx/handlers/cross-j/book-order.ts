@@ -23,6 +23,7 @@ import {
   markCrossJurisdictionBookAdmissionClosed,
   openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
+import { crossJNewRouteError } from '../../../../extensions/cross-j/deadlines';
 import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../types';
@@ -197,7 +198,8 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
     addMessage(newState, `🌉 Cross-j book admit ${route.orderId}: duplicate ${admitted.status}`);
     return { newState, outputs: [], swapOffersCreated: [] };
   }
-  const isOver = isCrossJurisdictionRouteExpired(route, now) || (stored && !isCrossJurisdictionOpeningRoute(stored));
+  const isOver = isCrossJurisdictionRouteExpired(route, now)
+    || (stored ? !isCrossJurisdictionOpeningRoute(stored) : crossJNewRouteError(route, now) !== null);
   if (!route.sourcePull || !route.targetPull || isOver) {
     throw rejectFailure('CROSS_J_BOOK_ADMIT_REJECTED', `CROSS_J_BOOK_ADMIT_REJECTED: order=${route.orderId}`);
   }
@@ -354,6 +356,10 @@ export const handleRemoveCrossJurisdictionBookOrderEntityTx = (
   const outputs = sourceAccountId
     ? [buildCrossJurisdictionBookRemovalAckOutput(stored, sourceAccountId, now, reason || 'cancel_request')]
     : [];
+  // A removed order is over here for good, even when its admission is still on the way.
+  if (!newState.crossJurisdictionBookAdmissions?.has(crossJurisdictionBookAdmissionKey(stored))) {
+    openCrossJurisdictionBookAdmission(newState, stored, now);
+  }
   markCrossJurisdictionBookAdmissionClosed(
     newState,
     sourceEntityId,

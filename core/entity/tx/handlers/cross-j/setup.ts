@@ -25,7 +25,7 @@ import {
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { crossJExpiryError, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import { crossJExpiryError, crossJNewRouteError } from '../../../../extensions/cross-j/deadlines';
 import { LIMITS } from '../../../../config/constants';
 import { storeCrossJurisdictionRoute } from './route-lifetime';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
@@ -266,14 +266,13 @@ const prepareRawCrossJurisdictionIntent = (
 
 const prepareMaterializedCrossJurisdictionRoute = (
   state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  outputs: EntityInput[],
+  preparedRoute: CrossJurisdictionSwapRoute,
 ): CrossJSetupResult => {
-  const preparedRoute = validatePreparedCrossJurisdictionRoute(state, route);
+  const outputs: EntityInput[] = [];
   const existing = state.crossJurisdictionSwaps?.get(preparedRoute.orderId);
   const transitionError = validateCrossJurisdictionRouteTransition(existing, preparedRoute);
   if (transitionError) {
-    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${transitionError}`);
+    addMessage(state, `❌ Cross-j prepare ${preparedRoute.orderId} blocked: ${transitionError}`);
     return { newState: state, outputs };
   }
   const publicPreparedRoute = cloneCrossJurisdictionRoute(preparedRoute);
@@ -296,13 +295,6 @@ export const handlePrepareCrossJurisdictionSwapEntityTx = (
   entityState: EntityState,
   entityTx: EntityTxOf<'prepareCrossJurisdictionSwap'>,
   options?: ApplyEntityTxOptions,
-  // The only legitimate pulls-attached prepare is the source hub's own
-  // default-proposer materialization command, which passes through the
-  // proposer gate + intent byte-identity check first. A pulls-attached prepare
-  // arriving over the certified user lane is an authority bypass: it would
-  // commit hub-collateral pulls whose ladder secrets the hub runtime never
-  // derived.
-  viaProposerMaterialization = false,
 ): CrossJSetupResult => {
   // A same-stack route has no cross-J market; reject before storing an intent
   // whose later proposer materialization would otherwise halt the Runtime.
@@ -354,27 +346,44 @@ export const handlePrepareCrossJurisdictionSwapEntityTx = (
       localEntityId === sourceUserId ? 'source' : 'target',
     );
   }
-  if (hasSourcePull && !viaProposerMaterialization) {
-    // Soft-reject, never throw: this branch is reachable through the certified
-    // user lane, and a throw here would fail the whole Runtime input and halt
-    // the hub on an attacker-supplied payload (that failure mode killed the
-    // mesh once already — see the duplicate-intent absorb above). The
-    // proposer's materializeCrossJurisdictionSwap command is the only
-    // legitimate prepared-route source; it is an individual command and can
-    // never arrive over the certified cross-entity lane.
+  if (hasSourcePull) {
+    // Only the default proposer's materializeCrossJurisdictionSwap brings Pulls: here they would
+    // commit hub collateral to ladder secrets this Hub never derived.
     addMessage(
       newState,
       `❌ Cross-j prepare ${route.orderId} rejected: prepared payloads require the hub proposer lane`,
     );
     return { newState, outputs };
   }
-  return hasSourcePull
-    ? prepareMaterializedCrossJurisdictionRoute(newState, route, outputs)
-    : prepareRawCrossJurisdictionIntent(env, newState, route, outputs);
+  return prepareRawCrossJurisdictionIntent(env, newState, route, outputs);
+};
+
+/** The proposer writes this command and may be late or wrong: that costs the command, never the Entity. */
+const storedIntentFor = (state: EntityState, route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
+  const existing = state.crossJurisdictionSwaps?.get(route.orderId);
+  // The order expired and was forgotten while this command waited for its frame.
+  if (!existing) throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', `CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:${route.orderId}`);
+  const isIntent = existing.status === 'intent' || isCrossJurisdictionTerminalStatus(existing.status);
+  if (!isIntent || existing.sourcePull || existing.targetPull) {
+    throw rejectFailure('CROSS_J_MATERIALIZE_INTENT_MISSING', `CROSS_J_MATERIALIZE_INTENT_MISSING:${route.orderId}`);
+  }
+  // The stored intent may already be a newer order with the same id.
+  if (materializedIntentBytes(route, existing) !== exactRouteBytes(existing)) {
+    throw rejectFailure('CROSS_J_MATERIALIZE_INTENT_MISMATCH', `CROSS_J_MATERIALIZE_INTENT_MISMATCH:${route.orderId}`);
+  }
+  return existing;
+};
+
+const validateMaterialization = (state: EntityState, route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
+  try {
+    return validatePreparedCrossJurisdictionRoute(state, route);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_INVALID', `CROSS_J_MATERIALIZE_ROUTE_INVALID:${route.orderId}:${detail}`);
+  }
 };
 
 export const handleMaterializeCrossJurisdictionSwapEntityTx = (
-  env: EntityRuntimeContext,
   entityState: EntityState,
   entityTx: EntityTxOf<'materializeCrossJurisdictionSwap'>,
   options?: ApplyEntityTxOptions,
@@ -386,33 +395,12 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
     // validate_materialize_proposer do, instead of halting every validator.
     throw new MalformedEntityFrameInputError('materializeCrossJurisdictionSwap', `CROSS_J_MATERIALIZE_PROPOSER_INVALID:${claimedProposer || 'missing'}:${expectedProposer || 'missing'}`);
   }
-  const existing = entityState.crossJurisdictionSwaps?.get(entityTx.data.route.orderId);
-  if (
-    existing
-    && isCrossJurisdictionTerminalStatus(existing.status)
-    && !existing.sourcePull
-    && !existing.targetPull
-  ) {
-    // Input admission may append this proposer command from the pre-frame raw
-    // intent while an earlier authoritative J event in the same frame cancels
-    // it. Absorb only the byte-exact materialization of that retired intent;
-    // a mismatched terminal payload remains an integrity failure.
-    if (materializedIntentBytes(entityTx.data.route, existing) !== exactRouteBytes(existing)) {
-      throw haltRuntimeFailure("CROSS_J_MATERIALIZE_INTENT_MISMATCH", `CROSS_J_MATERIALIZE_INTENT_MISMATCH:${entityTx.data.route.orderId}`);
-    }
-    return { newState: stateForEntityTx(entityState, options), outputs: [] };
-  }
-  if (!existing) {
-    // The order expired and was forgotten while this command waited for its frame.
-    throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', `CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:${entityTx.data.route.orderId}`);
-  }
-  if (existing.sourcePull || existing.targetPull || existing.status !== 'intent') {
-    throw haltRuntimeFailure("CROSS_J_MATERIALIZE_INTENT_MISSING", `CROSS_J_MATERIALIZE_INTENT_MISSING:${entityTx.data.route.orderId}`);
-  }
-  if (materializedIntentBytes(entityTx.data.route, existing) !== exactRouteBytes(existing)) {
-    throw haltRuntimeFailure("CROSS_J_MATERIALIZE_INTENT_MISMATCH", `CROSS_J_MATERIALIZE_INTENT_MISMATCH:${entityTx.data.route.orderId}`);
-  }
-  const capError = getCrossJurisdictionLocalUsdCapError(entityState, entityTx.data.route);
+  const existing = storedIntentFor(entityState, entityTx.data.route);
+  const newState = stateForEntityTx(entityState, options);
+  // An earlier J event of this frame may cancel the intent that input admission already materialized.
+  if (existing.status !== 'intent') return { newState, outputs: [] };
+  const prepared = validateMaterialization(entityState, entityTx.data.route);
+  const capError = getCrossJurisdictionLocalUsdCapError(entityState, prepared);
   if (capError) {
     if (!isCrossJurisdictionBookRiskRejection(capError)) throw new Error(capError);
     // The source/book Hub is the single opening coordinator and owns the
@@ -420,14 +408,10 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
     // register command, so there can be no half-open Account proposal on the
     // target Runtime. Missing price is intentionally represented by null and
     // remains permissionless.
-    const newState = stateForEntityTx(entityState, options);
-    addMessage(newState, `🌉 Cross-j materialization ${entityTx.data.route.orderId} rejected before Account lock: ${capError}`);
+    addMessage(newState, `🌉 Cross-j materialization ${prepared.orderId} rejected before Account lock: ${capError}`);
     return { newState, outputs: [] };
   }
-  return handlePrepareCrossJurisdictionSwapEntityTx(env, entityState, {
-    type: 'prepareCrossJurisdictionSwap',
-    data: { route: entityTx.data.route },
-  }, options, true);
+  return prepareMaterializedCrossJurisdictionRoute(newState, prepared);
 };
 
 /** The exact offer that the source Account receives beside its lock. */
@@ -564,8 +548,8 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   const targetHubEntityId = normalizeEntityRef(route.target.entityId);
   const existing = newState.crossJurisdictionSwaps?.get(route.orderId);
   // A route hash opens once: after its end the Entity may already have forgotten it.
-  const transitionError = !existing && newState.timestamp >= crossJRouteEnd(route)
-    ? 'the order is over'
+  const transitionError = !existing
+    ? crossJNewRouteError(route, newState.timestamp)
     : validateCrossJurisdictionRouteTransition(existing, route);
   if (transitionError) {
     addMessage(newState, `❌ Cross-j swap ${route.orderId} register blocked: ${transitionError}`);

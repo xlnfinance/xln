@@ -246,7 +246,7 @@ describe('cross-j hub USD admission cap', () => {
     env.runtimeSeed = 'usd-cap-materialize-seed';
     installJurisdictions(env, eth, base);
 
-    const rejected = handleMaterializeCrossJurisdictionSwapEntityTx(env, state, {
+    const rejected = handleMaterializeCrossJurisdictionSwapEntityTx(state, {
       type: 'materializeCrossJurisdictionSwap',
       data: { route: prepared, proposerSignerId: sourceHubSigner },
     });
@@ -258,7 +258,7 @@ describe('cross-j hub USD admission cap', () => {
     priceFree.profile.isHub = true;
     priceFree.crossJurisdictionSwaps!.set(raw.orderId, raw);
     priceFree.orderbookExt = riskState(false).orderbookExt;
-    const admitted = handleMaterializeCrossJurisdictionSwapEntityTx(env, priceFree, {
+    const admitted = handleMaterializeCrossJurisdictionSwapEntityTx(priceFree, {
       type: 'materializeCrossJurisdictionSwap',
       data: { route: prepared, proposerSignerId: sourceHubSigner },
     });

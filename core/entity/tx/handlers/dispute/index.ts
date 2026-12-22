@@ -23,10 +23,14 @@ import { addMessage } from '../../../frame-events';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { swapKey } from '../../../../books/swap/swap-keys';
-import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
+import {
+  crossJurisdictionBookOwnerRef,
+  markCrossJurisdictionBookAdmissionClosed,
+} from '../../../../extensions/cross-j/orderbook';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
+import { validateCrossJurisdictionDisputeRoute } from './start-admission';
 import { planCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
 
 export { canonicalizeProofBodyStruct } from './shared';
@@ -58,6 +62,8 @@ const removeOrderbookRowForDispute = (
   const bookOwnerEntityId = crossJurisdictionBookOwnerRef(route);
   const sourceEntityId = route.source.entityId;
   if (bookOwnerEntityId === String(state.entityId).toLowerCase()) {
+    // The order never trades again, so nothing keeps its admission open.
+    markCrossJurisdictionBookAdmissionClosed(state, sourceEntityId, offerId, state.timestamp);
     return {
       localRemoved: removeBookOrderById(
         state,
@@ -276,6 +282,8 @@ export const handlePrepareDispute = async (
   if (!Number.isSafeInteger(Number(newState.timestamp ?? 0) + minCooldownMs)) {
     throw rejectFailure('PREPARE_DISPUTE_COOLDOWN_INVALID');
   }
+  // The intended start keeps this route, so a wrong one would freeze the Account for nothing.
+  validateCrossJurisdictionDisputeRoute(newState, counterpartyEntityId, entityTx.data.crossJurisdictionRouteId);
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const recoveryPlan = planCrossJurisdictionTargetRecovery(

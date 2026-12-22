@@ -8,7 +8,12 @@ import { PersistentEntityCollectionMap } from '../../../core/entity/state/persis
 import { applyEntityTx } from '../../../core/entity/tx/apply';
 import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityState } from '../../../core/entity/types';
-import { buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../core/extensions/cross-j';
+import {
+  buildCrossJurisdictionCloseProof,
+  buildPreparedCrossJurisdictionRoute,
+  withCanonicalCrossJurisdictionRouteHash,
+} from '../../../core/extensions/cross-j';
+import { CROSS_J_MAX_ORDER_MS } from '../../../core/extensions/cross-j/deadlines';
 import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import {
@@ -52,6 +57,13 @@ const removed = (route: Route): EntityTx => ({
 });
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
+const close = (route: Route): EntityTx => ({
+  type: 'crossPullClose',
+  data: {
+    counterpartyEntityId: SOURCE_USER, pullId: route.sourcePull!.pullId, binary: '0x', route,
+    proof: buildCrossJurisdictionCloseProof(route, '0x'),
+  },
+});
 const materialize = (route: Route): EntityTx =>
   ({ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: SOURCE_HUB_SIGNER, route } });
 
@@ -116,7 +128,25 @@ const cases = (): Case[] => {
   const expiry = (expiresAt: number) => ({
     expiresAt, timePolicy: { ...base.timePolicy!, runtimeExpiresAtMs: expiresAt },
   });
+  const far = resting(materialized(reissued(base, expiry(NOW + CROSS_J_MAX_ORDER_MS + 1))));
+  const pulls = materialized(base);
+  const earlyTarget: Route = { ...pulls, targetPull: { ...pulls.targetPull!, deadline: 1 } };
   return [
+    { name: 'materialize', initial: sourceHub(base), tx: materialize(pulls) },
+    { name: 'materialize-unknown-order', initial: sourceHub(), tx: materialize(pulls) },
+    { name: 'materialize-unknown-order-early-target', initial: sourceHub(), tx: materialize(earlyTarget) },
+    { name: 'materialize-newer-order', initial: sourceHub(moreGive), tx: materialize(pulls) },
+    { name: 'materialize-twice', initial: sourceHub(resting()), tx: materialize(pulls) },
+    { name: 'materialize-retired', initial: sourceHub(retired), tx: materialize(pulls) },
+    { name: 'materialize-early-target', initial: sourceHub(base), tx: materialize(earlyTarget) },
+    { name: 'materialize-other-pull', initial: sourceHub(base), tx: materialize(otherPull(pulls)) },
+    { name: 'materialize-without-pulls', initial: sourceHub(base), tx: materialize({ ...base, status: 'target_prepared' }) },
+    { name: 'materialize-not-prepared', initial: sourceHub(base), tx: materialize({ ...pulls, status: 'resting' }) },
+    { name: 'materialize-from-the-future', initial: sourceHub(base), tx: materialize({ ...pulls, updatedAt: NOW + 30_001 }) },
+    { name: 'materialize-without-account', initial: state(SOURCE_HUB, SOURCE_HUB_SIGNER, OTHER, base), tx: materialize(pulls) },
+    { name: 'register-too-far', initial: targetHub(), tx: register(far) },
+    { name: 'admit-too-far', initial: sourceHub(), tx: admit(far) },
+    { name: 'close-unknown-order', initial: sourceHub(), tx: close(resting()) },
     { name: 'prepare-wrong-hash', initial: sourceHub(), tx: prepare({ ...base, routeHash: OTHER }) },
     { name: 'prepare-no-deadline', initial: sourceHub(), tx: prepare({ ...base, ...expiry(999) }) },
     { name: 'prepare-one-pull', initial: sourceHub(), tx: prepare({ ...base, sourcePull: preparedRoute().sourcePull! }) },

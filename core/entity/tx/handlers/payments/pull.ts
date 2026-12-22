@@ -10,7 +10,7 @@ import {
 } from '../../../../extensions/cross-j/index';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { crossJurisdictionPullRole } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -127,8 +127,10 @@ export const handleCrossPullCloseEntityTx = (env: EntityRuntimeContext, state: E
   const accountId = resolveCounterparty(result, counterpartyEntityId);
   if (!accountId) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ACCOUNT_MISSING", `CROSS_J_PULL_CLOSE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const found = result.newState.crossJurisdictionSwaps?.get(proof.orderId);
-  const role = found && crossJurisdictionPullRole(found, pullId, result.newState.entityId, counterpartyEntityId);
-  if (!found || !role?.localIsHub) {
+  // A repeat may come after this Entity has forgotten the order.
+  if (!found) throw rejectFailure('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN', `CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:${proof.orderId}`);
+  const role = crossJurisdictionPullRole(found, pullId, result.newState.entityId, counterpartyEntityId);
+  if (!role?.localIsHub) {
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING:${pullId}`);
   }
   const { leg } = role;

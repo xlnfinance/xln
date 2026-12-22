@@ -185,3 +185,97 @@ fn a_hub_keeps_a_bounded_number_of_waiting_intents() {
         Some("source Account is not active")
     );
 }
+
+#[test]
+fn a_late_or_wrong_materialization_costs_only_itself() {
+    let kind = EntityTxKind::MaterializeCrossJurisdictionSwap;
+    let refusal = |state: &mut EntityStateSlice, route: CanonicalValue| {
+        let views = source_clock_views();
+        let before = state.clone();
+        let error = apply_materialize_swap(state, &views, &tx(kind, route)).expect_err("refused");
+        assert_eq!(*state, before);
+        match error {
+            EntityKernelError::RejectedEntityTx { detail, .. } => detail,
+            other => panic!("the Entity must go on: {other}"),
+        }
+    };
+    let prepared = prepared_route(&route("intent", false), "runtime-seed", 1_000).expect("pulls");
+    let with_pull = |name: &str, key: &str, value: CanonicalValue| {
+        let mut wrong = prepared.clone();
+        let mut pull = field(&wrong, name).expect("pull").clone();
+        set(&mut pull, key, value).expect("pull");
+        set(&mut wrong, name, pull).expect("route");
+        wrong
+    };
+    let wrong_deadline = with_pull(
+        "targetPull",
+        "deadline",
+        number(1, kind, "DEADLINE").expect("number"),
+    );
+    let mut state = owner(SOURCE_HUB, SOURCE_USER);
+    for late in [prepared.clone(), wrong_deadline.clone()] {
+        assert_eq!(
+            refusal(&mut state, late),
+            "CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:order-1"
+        );
+    }
+
+    // The stored intent is a newer order with the same id.
+    let intent = |route: &CanonicalValue| canonical_route(route, kind).expect("intent");
+    let mut newer = route("intent", false);
+    let at = number(EXPIRES_AT + DAY, kind, "TIME").expect("time");
+    set(&mut newer, "expiresAt", at).expect("route");
+    remove(&mut newer, "routeHash").expect("route");
+    super::super::route_lifetime::store(&mut state, intent(&newer)).expect("store");
+    assert_eq!(
+        refusal(&mut state, prepared.clone()),
+        "CROSS_J_MATERIALIZE_INTENT_MISMATCH:order-1"
+    );
+
+    let mut state = owner(SOURCE_HUB, SOURCE_USER);
+    let stored = intent(&route("intent", false));
+    super::super::route_lifetime::store(&mut state, stored).expect("store");
+    let detail = refusal(&mut state, wrong_deadline);
+    assert!(detail.contains("ROUTE_INVALID"), "{detail}");
+    let wrong_id = with_pull("sourcePull", "pullId", string("0xab"));
+    let detail = refusal(&mut state, wrong_id);
+    assert!(detail.contains("pull ID does not match route"), "{detail}");
+    let mut future = prepared.clone();
+    let at = number(31_001, kind, "TIME").expect("time");
+    set(&mut future, "updatedAt", at).expect("route");
+    let detail = refusal(&mut state, future);
+    assert!(detail.contains("TIMESTAMP_FUTURE"), "{detail}");
+
+    let views = source_clock_views();
+    let command = tx(kind, prepared.clone());
+    apply_materialize_swap(&mut state, &views, &command).expect("the right Pulls open the order");
+    assert_eq!(
+        refusal(&mut state, prepared),
+        "CROSS_J_MATERIALIZE_INTENT_MISSING:order-1"
+    );
+}
+
+#[test]
+fn a_sibling_dispute_for_a_forgotten_order_costs_only_itself() {
+    let state = owner(SOURCE_HUB, SOURCE_USER);
+    let error = force_sibling_dispute_counterparty(&state, "order-1", TARGET_USER);
+    assert!(matches!(
+        error,
+        Err(EntityKernelError::RejectedEntityTx { .. })
+    ));
+}
+
+#[test]
+fn no_message_makes_an_entity_keep_a_new_order_for_more_than_30_days() {
+    let far = {
+        let mut far = route("resting", true);
+        let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
+        let at = number(1_000 + 30 * DAY + 1, kind, "TIME").expect("time");
+        set(&mut far, "expiresAt", at).expect("route");
+        far
+    };
+    let error = |now| super::super::route_lifetime::new_route_error(&far, now).expect("route");
+    assert_eq!(error(1_000), Some("expiry is more than 30 days ahead"));
+    assert_eq!(error(1_001), None);
+    assert_eq!(error(END), Some("the order is over"));
+}

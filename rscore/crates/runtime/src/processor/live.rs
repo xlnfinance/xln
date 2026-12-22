@@ -27,10 +27,10 @@ use crate::{
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
 use xln_rscore_engine::TokenId;
+use xln_rscore_entity_kernel::TIMESTAMP_DRIFT_MS;
 
 use super::{DurableRuntimeProcessor, DurableRuntimeProcessorError, RuntimeProcessReport};
 
-const TIMESTAMP_DRIFT_MS: u64 = 30_000;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
 const J_WATCHER_MAX_BLOCKS_PER_POLL: u64 = 256;

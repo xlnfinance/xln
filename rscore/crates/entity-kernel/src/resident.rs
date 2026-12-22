@@ -1004,11 +1004,14 @@ fn local_financial_view_requests(
                     .auto_rebalance_at = Some(state.timestamp);
             }
             LocalEntityFinancialTx::CrossJurisdictionForceSiblingDispute(tx) => {
-                let counterparty = crate::cross_j::force_sibling_dispute_counterparty(
+                // Planning never judges a command: the handler refuses this one.
+                let Ok(counterparty) = crate::cross_j::force_sibling_dispute_counterparty(
                     state,
                     &tx.route_id,
                     &tx.observed_counterparty_entity_id,
-                )?;
+                ) else {
+                    continue;
+                };
                 requested
                     .entry(account_id(&counterparty)?)
                     .or_default()

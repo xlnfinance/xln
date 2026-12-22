@@ -31,16 +31,24 @@ export const CROSS_J_MAX_ORDER_MS = 30 * DAY_MS;
 /** How often a route that something still names is looked at again after its end. */
 export const CROSS_J_ROUTE_RECHECK_MS = DAY_MS;
 
+const EXPIRY_TOO_FAR = 'expiry is more than 30 days ahead';
+
 /** Why no order with this expiry can open at `now`, or null. */
 export const crossJExpiryError = (expiresAt: number | undefined, now: number): string | null => {
   if (expiresAt === undefined || !Number.isSafeInteger(expiresAt) || expiresAt < 1_000) return 'expiry invalid';
   if (expiresAt <= now) return 'expired';
-  return expiresAt > now + CROSS_J_MAX_ORDER_MS ? 'expiry is more than 30 days ahead' : null;
+  return expiresAt > now + CROSS_J_MAX_ORDER_MS ? EXPIRY_TOO_FAR : null;
 };
 
 /** From this moment, in milliseconds, no chain accepts a claim for the order. */
 export const crossJRouteEnd = (route: CrossJurisdictionSwapRoute): number =>
   route.targetPull ? (route.targetPull.deadline + 1) * 1_000 : Number(route.expiresAt);
+
+/** Why an Entity that does not know this order never starts to keep it, or null. */
+export const crossJNewRouteError = (route: CrossJurisdictionSwapRoute, now: number): string | null => {
+  if (now >= crossJRouteEnd(route)) return 'the order is over';
+  return Number(route.expiresAt) > now + CROSS_J_MAX_ORDER_MS ? EXPIRY_TOO_FAR : null;
+};
 
 export const parseCrossJDeadlines = (route: Pick<CrossJurisdictionSwapRoute, 'expiresAt'>): { source: UnixS; target: UnixS } => {
   const expiry = route.expiresAt;

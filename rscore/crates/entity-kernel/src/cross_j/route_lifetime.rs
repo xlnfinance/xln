@@ -14,6 +14,7 @@ const KIND: EntityTxKind = EntityTxKind::OrderbookSweepCrossJurisdiction;
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// No order lives longer. This bounds how many finished orders an Entity still has to keep.
 const MAX_ORDER_MS: u64 = 30 * DAY_MS;
+const EXPIRY_TOO_FAR: &str = "expiry is more than 30 days ahead";
 /// How often a route that something still names is looked at again after its end.
 const ROUTE_RECHECK_MS: u64 = DAY_MS;
 
@@ -27,7 +28,18 @@ pub(super) fn expiry_error(route: &CanonicalValue, now: u64) -> Option<&'static 
     if expires_at <= now {
         return Some("expired");
     }
-    (expires_at > now.saturating_add(MAX_ORDER_MS)).then_some("expiry is more than 30 days ahead")
+    (expires_at > now.saturating_add(MAX_ORDER_MS)).then_some(EXPIRY_TOO_FAR)
+}
+
+/// Why an Entity that does not know this order never starts to keep it, or `None`.
+pub(super) fn new_route_error(
+    route: &CanonicalValue,
+    now: u64,
+) -> Result<Option<&'static str>, EntityKernelError> {
+    if now >= end(route)? {
+        return Ok(Some("the order is over"));
+    }
+    Ok((expires_at(route)? > now.saturating_add(MAX_ORDER_MS)).then_some(EXPIRY_TOO_FAR))
 }
 
 fn expires_at(route: &CanonicalValue) -> Result<u64, EntityKernelError> {

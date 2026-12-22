@@ -395,8 +395,8 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   crossPullClose: (env, state, tx, options) => handleCrossPullCloseEntityTx(env, state, tx, options),
   prepareCrossJurisdictionSwap: (env, state, tx, options) =>
     handlePrepareCrossJurisdictionSwapEntityTx(env, state, tx, options),
-  materializeCrossJurisdictionSwap: (env, state, tx, options) =>
-    handleMaterializeCrossJurisdictionSwapEntityTx(env, state, tx, options),
+  materializeCrossJurisdictionSwap: (_env, state, tx, options) =>
+    handleMaterializeCrossJurisdictionSwapEntityTx(state, tx, options),
   registerCrossJurisdictionSwap: (env, state, tx, options) =>
     handleRegisterCrossJurisdictionSwapEntityTx(env, state, tx, options),
   crossJurisdictionFillNotice: (env, state, tx, options) =>

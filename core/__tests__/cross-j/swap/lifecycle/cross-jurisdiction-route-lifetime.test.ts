@@ -10,13 +10,20 @@ import { armCrossJurisdictionRoute, storeCrossJurisdictionRoute } from '../../..
 import { cancelHook, initCrontab } from '../../../../entity/scheduler';
 import { computeCanonicalEntityConsensusStateHash } from '../../../../entity/consensus/state-root';
 import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
-import { buildCrossJurisdictionPullBinding, buildPreparedCrossJurisdictionRoute } from '../../../../extensions/cross-j';
+import { applyEntityTx } from '../../../../entity/tx/apply';
+import { removeDisputedAccountOrdersFromBook } from '../../../../entity/tx/handlers/dispute';
+import {
+  buildCrossJurisdictionCloseProof,
+  buildCrossJurisdictionPullBinding,
+  buildPreparedCrossJurisdictionRoute,
+} from '../../../../extensions/cross-j';
 import {
   findCrossJurisdictionBookAdmissionKeyByRoute,
   markCrossJurisdictionBookAdmissionClosed,
   openCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
 import { CROSS_J_MAX_ORDER_MS, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import type { EntityTx } from '../../../../types/entity-tx';
 import type { AccountTx } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../../entity/types';
@@ -30,6 +37,7 @@ import {
   makeJurisdiction,
   makeState,
   putTestAccountPull,
+  putTestAccountSwapOffer,
   registerTestSigner,
 } from '../../../helpers/cross-j';
 
@@ -84,7 +92,7 @@ const setup = (seed: string) => {
   }
   addReplica(env, source, sourceHubSigner);
   addReplica(env, target, targetHubSigner);
-  return { env, source, target, sourceUser, targetUser, intent, resting };
+  return { env, source, target, sourceUser, targetUser, sourceHubSigner, intent, resting };
 };
 
 type Fixture = ReturnType<typeof setup>;
@@ -275,5 +283,98 @@ describe('the life of a cross-chain order in Entity state', () => {
 
     getTestAccountForWrite(source, sourceUser).status = 'disputed';
     expect(prepare('disputed', EXPIRES_AT + DAY)).toBe(false);
+  });
+
+  test('a late or wrong command about an order costs only that command', async () => {
+    const fixture = setup('route-lifetime-command');
+    const { env, source, sourceUser, sourceHubSigner } = fixture;
+    const prepared = (orderId: string): CrossJurisdictionSwapRoute => ({ ...fixture.resting(orderId), status: 'target_prepared' });
+    const materialize = (route: CrossJurisdictionSwapRoute): EntityTx =>
+      ({ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: sourceHubSigner, route } });
+    const refusal = async (tx: EntityTx): Promise<string | undefined> => {
+      const before = computeCanonicalEntityConsensusStateHash(source);
+      const applied = await applyEntityTx(env, source, tx);
+      expect(computeCanonicalEntityConsensusStateHash(applied.newState)).toBe(before);
+      return applied.skippedError;
+    };
+
+    const late = prepared('late');
+    const wrongDeadline = { ...late, targetPull: { ...late.targetPull!, deadline: 1 } };
+    expect(await refusal(materialize(late))).toContain('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:late');
+    expect(await refusal(materialize(wrongDeadline))).toContain('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:late');
+    storeCrossJurisdictionRoute(source, fixture.resting('opened'));
+    expect(await refusal(materialize(prepared('opened')))).toContain('CROSS_J_MATERIALIZE_INTENT_MISSING:opened');
+    storeCrossJurisdictionRoute(source, fixture.intent('late', EXPIRES_AT + DAY));
+    expect(await refusal(materialize(late))).toContain('CROSS_J_MATERIALIZE_INTENT_MISMATCH:late');
+
+    const pull = late.sourcePull!;
+    expect(await refusal({
+      type: 'crossPullClose',
+      data: {
+        counterpartyEntityId: sourceUser, pullId: pull.pullId, binary: '0x',
+        proof: buildCrossJurisdictionCloseProof(fixture.resting('gone'), '0x'),
+      },
+    } as EntityTx)).toContain('CROSS_J_PULL_CLOSE_ROUTE_UNKNOWN:gone');
+    expect(await refusal({
+      type: 'crossJurisdictionForceSiblingDispute',
+      data: { routeId: 'gone', observedCounterpartyEntityId: fixture.targetUser },
+    })).toContain('CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING:gone');
+    expect(await refusal({
+      type: 'prepareDispute',
+      data: { counterpartyEntityId: sourceUser, crossJurisdictionRouteId: 'gone', minCooldownMs: 1_000 },
+    })).toContain('DISPUTE_START_CROSS_J_ROUTE_MISSING:gone');
+    expect(source.accounts.get(sourceUser)?.status).toBe('active');
+  });
+
+  test('materialized Pulls that do not open the stored intent cost only their command', async () => {
+    const fixture = setup('route-lifetime-pulls');
+    const { env, source, sourceHubSigner } = fixture;
+    const intent = fixture.intent('intent');
+    handlePrepareCrossJurisdictionSwapEntityTx(env, source, {
+      type: 'prepareCrossJurisdictionSwap', data: { route: intent },
+    }, { mutableFrameState: true });
+    const stored = source.crossJurisdictionSwaps!.get('intent')!;
+    const good = buildPreparedCrossJurisdictionRoute(stored, { runtimeSeed: env.runtimeSeed!, now: CREATED_AT });
+    for (const route of [
+      { ...good, targetPull: { ...good.targetPull!, deadline: 1 } },
+      { ...good, sourcePull: { ...good.sourcePull!, pullId: `0x${'ab'.repeat(32)}` } },
+      { ...good, updatedAt: CREATED_AT + 30_001 },
+    ]) {
+      const applied = await applyEntityTx(env, source, {
+        type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: sourceHubSigner, route },
+      });
+      expect(applied.skippedError).toContain('CROSS_J_MATERIALIZE_ROUTE_INVALID:intent');
+      expect(applied.newState.crossJurisdictionSwaps?.get('intent')?.status).toBe('intent');
+    }
+  });
+
+  test('no message makes an Entity keep a new order for more than 30 days', async () => {
+    const fixture = setup('route-lifetime-cap');
+    const { env, source, target } = fixture;
+    const far = fixture.resting('far', CREATED_AT + CROSS_J_MAX_ORDER_MS + 1);
+    handleRegisterCrossJurisdictionSwapEntityTx(env, target, {
+      type: 'registerCrossJurisdictionSwap', data: { route: far },
+    }, { mutableFrameState: true });
+    expect(target.crossJurisdictionSwaps?.has('far')).toBe(false);
+    expect(readEntityFrameEventMessages(target))
+      .toContain('❌ Cross-j swap far register blocked: expiry is more than 30 days ahead');
+    const admitted = await applyEntityTx(env, source, { type: 'admitCrossJurisdictionBookOrder', data: { route: far } });
+    expect(admitted.skippedError).toContain('CROSS_J_BOOK_ADMIT_REJECTED');
+    expect(admitted.newState.crossJurisdictionSwaps?.has('far')).toBe(false);
+  });
+
+  test('a disputed Account leaves no open admission behind', () => {
+    const fixture = setup('route-lifetime-dispute-admission');
+    const { source, sourceUser } = fixture;
+    const route = fixture.resting('disputed');
+    storeCrossJurisdictionRoute(source, route);
+    openCrossJurisdictionBookAdmission(source, route, CREATED_AT);
+    const account = getTestAccountForWrite(source, sourceUser);
+    putTestAccountSwapOffer(account, {
+      offerId: 'disputed', makerIsLeft: true, giveTokenId: 1, giveAmount: 1n, wantTokenId: 1, wantAmount: 1n,
+      createdHeight: 0, crossJurisdiction: route,
+    } as never);
+    removeDisputedAccountOrdersFromBook(source, [], sourceUser, account, []);
+    expect([...source.crossJurisdictionBookAdmissions?.values() ?? []].map(row => row.status)).toEqual(['closed']);
   });
 });
