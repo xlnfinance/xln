@@ -18,6 +18,7 @@ import {
   terminalizeCrossJurisdictionRoutesOnFinality,
 } from '../../../entity/tx/j-events';
 import { flushDeferredHashLadderReveals } from '../../../entity/tx/j-events-htlc';
+import { getCrossJurisdictionCommittedFillAmounts } from '../../../extensions/cross-j';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
@@ -163,6 +164,13 @@ describe('hash-ladder / dispute batch ordering', () => {
     expect(terminal.status).toBe('cancelled');
     expect(route.status).toBe('resting');
     expect(flushDeferredHashLadderReveals(candidate)).toBe(0);
+
+    // The order shows what the chain paid, also when this side never saw a fill.
+    const paid = createEntityFrameCandidateState(state);
+    terminalizeCrossJurisdictionRoutesOnFinality(paid, [{ route, settledRatio: 32_768 }]);
+    const settled = paid.crossJurisdictionSwaps!.get(route.orderId)!;
+    expect(settled.status).toBe('settled');
+    expect(getCrossJurisdictionCommittedFillAmounts(settled)).toMatchObject({ filledSourceAmount: 50n, filledTargetAmount: 45n });
   });
 
   test('Account finality cancels a raw cross-j intent before any Pull exposure exists', () => {

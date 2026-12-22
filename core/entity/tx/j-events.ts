@@ -1648,6 +1648,8 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
       addMessage(newState, `🌉 Cross-j route ${writable.orderId} cancelled before Pull lock on Account finality`);
       continue;
     }
+    // The chain has decided what this leg paid.
+    writable.cumulativeFillRatio = settledRatio;
     const terminal = transitionTargetLegTerminal(
       writable,
       Number(newState.timestamp || 0),

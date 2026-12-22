@@ -149,6 +149,14 @@ pub(crate) fn terminalize_finalized_routes(
         };
         remove(&mut route, "pendingSourceRegistryReveal")?;
         remove(&mut route, "pendingTargetRegistryReveal")?;
+        if !raw_intent {
+            // The chain has decided what this leg paid.
+            set(
+                &mut route,
+                "cumulativeFillRatio",
+                number(ratio.into(), kind, "FILL_RATIO")?,
+            )?;
+        }
         let terminal = if raw_intent {
             "cancelled"
         } else if ratio > 0 {

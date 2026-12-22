@@ -1737,3 +1737,68 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
         );
     }
 }
+
+/// The order shows what the chain paid, also when this side never saw a fill.
+#[test]
+fn dispute_finality_records_the_ratio_the_chain_paid() {
+    let kind = EntityTxKind::DisputeFinalize;
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/cross-j-absolute-deadline.json"
+    ))
+    .unwrap();
+    let encoded = vectors[0]["encodedBatch"].as_str().unwrap();
+    let depository = "0x1111111111111111111111111111111111111111";
+    let peer = "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
+    let user = "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
+    let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
+    let mut pull = field(&next, "sourcePull").unwrap().clone();
+    for (name, value) in [
+        ("signedAmount", CanonicalValue::BigInt(100.into())),
+        ("fullHash", string(&format!("0x{}", "41".repeat(32)))),
+        ("partialRoot", string(&format!("0x{}", "42".repeat(32)))),
+        ("deadline", number(120, kind, "DEADLINE").unwrap()),
+    ] {
+        set(&mut pull, name, value).unwrap();
+    }
+    set(&mut next, "sourcePull", pull).unwrap();
+    let record = obj(vec![
+        ("fillRatio", number(32_768, kind, "RATIO").unwrap()),
+        ("revealedAt", number(120, kind, "TIME").unwrap()),
+    ]);
+    set(&mut next, "sourceRegistryRecord", record).unwrap();
+    let mut state = EntityStateSlice::empty(user, 150_000);
+    stored(&mut state, next);
+    let body = crate::j_batch::ProofBody {
+        watch_seed: [0; 32],
+        left_response_seconds: 10,
+        right_response_seconds: 20,
+        offdeltas: Vec::new(),
+        token_ids: Vec::new(),
+        transformers: vec![crate::j_batch::TransformerClause {
+            transformer_address: [0x44; 20],
+            encoded_batch: ::hex::decode(encoded.trim_start_matches("0x")).unwrap(),
+            allowances: Vec::new(),
+        }],
+    };
+    let view = xln_rscore_batch::ResidentAccountDisputeView {
+        clause_evaluator: Some([0x44; 20]),
+        active_dispute: Some(obj(vec![
+            ("disputeStartTimestamp", number(110, kind, "START").unwrap()),
+            ("disputeTimeout", number(140, kind, "TIMEOUT").unwrap()),
+        ])),
+        ..dispute_view()
+    };
+    settlement::terminalize_finalized_routes(
+        &mut state,
+        peer,
+        Some(&authority("source-user-signer", 1, depository)),
+        &body,
+        &view,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let routes = state.cross_jurisdiction_swaps.as_ref().unwrap();
+    let settled = routes.get("order-1").unwrap();
+    assert_eq!(text(settled, "status"), Some("settled"));
+    assert_eq!(unsigned(settled, "cumulativeFillRatio"), Some(32_768));
+}
