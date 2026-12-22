@@ -135,6 +135,15 @@ fn durable_sender_reconnects_without_loss_or_duplicate() {
     wait_for_lines(&received, 1);
     assert_eq!(line_count(&received), 1);
 
+    // The row stays in the durable HEAD until the next frame. A retry must not send it again.
+    let retried = publisher
+        .retry_snapshot(&mut store)
+        .expect("retry at the same head");
+    assert_eq!((retried.rows_published, retried.rows_pending), (0, 0));
+    let backlog = publisher.backlog();
+    assert_eq!((backlog.rows, backlog.total_rows_published), (0, 1));
+    assert_eq!(line_count(&received), 1);
+
     drop(publisher);
     drop(store);
     let _ = fs::remove_dir_all(base);

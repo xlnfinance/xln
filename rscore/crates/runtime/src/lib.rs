@@ -35,6 +35,7 @@ mod j_authority;
 mod j_import;
 pub mod j_submit;
 mod j_watcher;
+#[path = "codec/json_read.rs"]
 mod json_read;
 mod leveldb;
 mod machine;
