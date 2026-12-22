@@ -271,7 +271,6 @@ export const recoverStorageDbFromWal = async (options: {
   walDb: RuntimeDbLike;
   config: Required<StorageRuntimeConfig>;
   onPersistenceProgress?: StoragePersistenceProgressHook;
-  verifyCurrentProjection?: boolean;
 }): Promise<{ recovered: boolean; diagnostics: StorageRecoveryDiagnostics }> => {
   await assertTypeScriptStorageNamespaces(options.walDb);
   const recoveryStages: Record<string, number> = {};
@@ -318,9 +317,8 @@ export const recoverStorageDbFromWal = async (options: {
   }
 
   const headsMatch = Boolean(rawCurrentHead) && storageHeadsEqual(walHead, currentHead);
-  const shouldVerifyCurrent = headsMatch && options.verifyCurrentProjection !== false;
   let currentProjectionInvalid = false;
-  if (shouldVerifyCurrent) {
+  if (headsMatch) {
     try {
       await assertCurrentProjectionIntegrity(
         options.db,
@@ -397,7 +395,7 @@ export const recoverStorageDbFromWal = async (options: {
   }
   return {
     recovered,
-    diagnostics: diagnosticsOf(headsMatch, headChanged, shouldVerifyCurrent || reverified),
+    diagnostics: diagnosticsOf(headsMatch, headChanged, headsMatch || reverified),
   };
 };
 
@@ -527,7 +525,6 @@ const runStorageSnapshotLifecycle = async (
       db,
       walDb,
       config,
-      verifyCurrentProjection: true,
       ...(options.onPersistenceProgress
         ? { onPersistenceProgress: options.onPersistenceProgress }
         : {}),
@@ -699,12 +696,10 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
       db,
       walDb,
       config,
-      verifyCurrentProjection: state.storageCurrentProjectionVerified !== true,
       ...(options.onPersistenceProgress
         ? { onPersistenceProgress: options.onPersistenceProgress }
         : {}),
     });
-  state.storageCurrentProjectionVerified = true;
   state.storageWalRecovered = true;
   options.onPersistenceProgress?.('opened');
   const openMs = options.getPerfMs() - openStartedAt;
