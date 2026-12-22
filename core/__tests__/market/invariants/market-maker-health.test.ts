@@ -1091,7 +1091,9 @@ test('market maker finalized cross matching requires the exact immutable route h
     wantTokenDecimals: getTokenInfo(spec.wantTokenId).decimals,
     routeStatus: route.status,
   });
-  commitCrossOrder(account, { ...route, routeHash: `0x${'ab'.repeat(32)}` });
+  // The same order id with other terms is another order.
+  const { routeHash: _quoted, ...terms } = route;
+  commitCrossOrder(account, { ...terms, target: { ...terms.target, amount: terms.target.amount + 1n } });
   expect(hasFinalizedMarketMakerCrossOffer(env, spec)).toBe(false);
 });
 
