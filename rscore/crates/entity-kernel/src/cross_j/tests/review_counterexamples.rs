@@ -965,6 +965,13 @@ fn review_13_a_wrong_delivered_notice_is_refused_alone() {
         ("orderId", string("never-stored")),
         ("routeHash", string(&format!("0x{}", "ee".repeat(32)))),
         (
+            "routeHash",
+            string(&format!(
+                " {}",
+                text(&obj(vec![("hash", hash.clone())]), "hash").unwrap()
+            )),
+        ),
+        (
             "cumulativeExecutionSourceAmount",
             CanonicalValue::BigInt(0.into()),
         ),
@@ -1881,4 +1888,119 @@ fn dispute_finality_records_the_ratio_the_chain_paid() {
     let settled = routes.get("order-1").unwrap();
     assert_eq!(text(settled, "status"), Some("settled"));
     assert_eq!(unsigned(settled, "cumulativeFillRatio"), Some(32_768));
+}
+
+/// The close of a buyer pays the exact quote it spent, so a step that spends more than its ratio
+/// claims must never be stored.
+#[test]
+fn a_fill_step_above_the_limit_price_is_refused() {
+    let kind = EntityTxKind::CrossJurisdictionFillNotice;
+    let mut buyer = canonical_route(&route("resting", false), kind).unwrap();
+    if xln_rscore_engine::cross_j_route::canonical_source_is_base(&buyer).unwrap() {
+        let source = field(&buyer, "source").unwrap().clone();
+        let target = field(&buyer, "target").unwrap().clone();
+        set(&mut buyer, "source", target).unwrap();
+        set(&mut buyer, "target", source).unwrap();
+    }
+    assert!(!xln_rscore_engine::cross_j_route::canonical_source_is_base(&buyer).unwrap());
+    for leg in ["source", "target"] {
+        let mut value = field(&buyer, leg).unwrap().clone();
+        set(
+            &mut value,
+            "amount",
+            CanonicalValue::BigInt(65_535_000.into()),
+        )
+        .unwrap();
+        set(&mut buyer, leg, value).unwrap();
+    }
+    let step = |source: i64, target: i64| {
+        obj(vec![
+            ("fillSeq", number(2, kind, "SEQ").unwrap()),
+            (
+                "cumulativeExecutionSourceAmount",
+                CanonicalValue::BigInt(source.into()),
+            ),
+            (
+                "cumulativeExecutionTargetAmount",
+                CanonicalValue::BigInt(target.into()),
+            ),
+        ])
+    };
+    let before = buyer.clone();
+    let refused = committed::with_fill_progress(
+        &mut buyer,
+        &step(40_000_000, 32_000_000),
+        2_000,
+        kind,
+        rejected,
+    );
+    assert!(matches!(
+        refused,
+        Err(EntityKernelError::RejectedEntityTx { .. })
+    ));
+    assert_eq!(buyer, before);
+    committed::with_fill_progress(
+        &mut buyer,
+        &step(32_000_000, 32_000_000),
+        2_000,
+        kind,
+        rejected,
+    )
+    .expect("the limit price itself is a trade");
+}
+
+/// The route hash does not cover traded amounts, so a book never takes them from the order's Hub.
+#[test]
+fn a_book_admits_only_an_untraded_order() {
+    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+    let opening = canonical_route(&route("resting", true), kind).unwrap();
+    let mut state = EntityStateSlice::empty(route_book_owner(&opening), 1_000);
+    let before = state.clone();
+    for (name, value) in [
+        ("status", string("partially_filled")),
+        ("fillSeq", number(1, kind, "SEQ").unwrap()),
+        (
+            "executionSourceAmount",
+            CanonicalValue::BigInt(BigInt::from(10).pow(40)),
+        ),
+    ] {
+        let mut traded = opening.clone();
+        set(&mut traded, name, value).unwrap();
+        assert!(
+            matches!(
+                apply_admit(&mut state, &tx(kind, traded)),
+                Err(EntityKernelError::RejectedEntityTx { .. })
+            ),
+            "{name}"
+        );
+        assert_eq!(state, before);
+    }
+    apply_admit(&mut state, &tx(kind, opening)).expect("an untraded order");
+}
+
+/// A notice without its step or totals never reaches the reducer.
+#[test]
+fn a_fill_notice_needs_its_step_and_both_totals() {
+    let kind = EntityTxKind::CrossJurisdictionFillNotice;
+    let fields = [
+        ("orderId", string("order-1")),
+        ("fillSeq", number(1, kind, "SEQ").unwrap()),
+        (
+            "cumulativeExecutionSourceAmount",
+            CanonicalValue::BigInt(1.into()),
+        ),
+        (
+            "cumulativeExecutionTargetAmount",
+            CanonicalValue::BigInt(1.into()),
+        ),
+    ];
+    let notice = |skipped: Option<usize>| {
+        let kept = fields.iter().enumerate();
+        let kept = kept.filter(|(index, _)| Some(*index) != skipped);
+        projected(kind, obj(kept.map(|(_, field)| field.clone()).collect())).unwrap()
+    };
+    crate::require_entity_tx_schema(&notice(None)).expect("a whole notice");
+    for (skipped, (name, _)) in fields.iter().enumerate() {
+        crate::require_entity_tx_schema(&notice(Some(skipped))).expect_err(name);
+    }
 }

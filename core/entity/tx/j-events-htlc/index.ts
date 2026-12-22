@@ -21,7 +21,7 @@ import {
   transitionCrossJurisdictionRouteStatus,
 } from '../../../extensions/cross-j';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
-import { buildCrossJurisdictionEntityOutput, pushCrossJurisdictionEntityOutput } from './cross-j-outputs';
+import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput, pushCrossJurisdictionEntityOutput } from './cross-j-outputs';
 import {
   batchAddHashLadderRegistration,
   hasHashLadderRegistrationRoom,
@@ -428,7 +428,7 @@ const queueSourceHubClaimRegistrationForRoute = (
   };
 };
 
-/** Queue every committed Source claim frozen by one Account dispute. */
+/** Queue every Source claim whose ratio is final in one Account dispute. */
 export const queueSourceHubClaimRegistrationsForAccount = (
   state: EntityState,
   counterpartyId: string,
@@ -443,6 +443,7 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   const routeIds = Array.from(routes.values())
     .filter(route => (
       !isCrossJurisdictionTerminalStatus(route.status)
+      && !awaitsCrossJurisdictionBookRemoval(state.entityId, route)
       && Boolean(route.sourcePull)
       && route.source.counterpartyEntityId.toLowerCase() === self
       && route.source.entityId.toLowerCase() === counterparty

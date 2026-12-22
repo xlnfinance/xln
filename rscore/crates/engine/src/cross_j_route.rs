@@ -3,6 +3,11 @@
 //! Account layer (pull-lock admission rejects a non-canonical route, like TS)
 //! and the Entity kernel.
 pub use crate::tx::handlers::cross_j_route_shape::validate as require_route_shape;
+
+/// TS `isCrossJurisdictionOpeningRoute`.
+pub fn is_opening_route(route: &CanonicalValue) -> bool {
+    matches!(route, CanonicalValue::Object(fields) if crate::tx::handlers::cross_j_route_shape::is_opening(fields))
+}
 use ethabi::Token;
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};

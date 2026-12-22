@@ -1029,8 +1029,8 @@ describe('Audit 66-item closing regressions', () => {
   test('RC4: a cross-j fill step must grow both traded totals inside the order', () => {
     const route = {
       orderId: 'order-rc4',
-      source: { amount: 1_000n },
-      target: { amount: 1_000n },
+      source: { jurisdiction: 'stack:31337:0x1111111111111111111111111111111111111111', tokenId: 1, amount: 1_000n },
+      target: { jurisdiction: 'stack:31338:0x2222222222222222222222222222222222222222', tokenId: 1, amount: 1_000n },
       fillSeq: 1,
       cumulativeFillRatio: 1,
       executionSourceAmount: 10n,

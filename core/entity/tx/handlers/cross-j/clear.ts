@@ -29,7 +29,11 @@ import {
   findCrossJurisdictionOfferRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
-import { pushCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
+import {
+  awaitsCrossJurisdictionBookRemoval,
+  buildCrossJurisdictionBookRemovalOutput,
+  pushCrossJurisdictionEntityOutput,
+} from '../../j-events-htlc/cross-j-outputs';
 import { queueHashLadderRevealRegistration } from '../../j-events-htlc';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
 import type { AccountTxTarget } from '../account';
@@ -275,6 +279,16 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   const ratio = committedFill.fillRatio;
   const accountId = findAccountKey(newState, canonicalRoute.source.entityId);
   const sourceAccount = accountId ? newState.accounts.get(accountId) : undefined;
+  if (
+    accountId
+    && (cancelRemainder || ratio > 0)
+    && sourceAccount?.state.swapOffers.has(orderId)
+    && awaitsCrossJurisdictionBookRemoval(newState.entityId, canonicalRoute)
+  ) {
+    outputs.push(buildCrossJurisdictionBookRemovalOutput(canonicalRoute, 'clear_request', accountId));
+    addMessage(newState, `🌉 Cross-j clear ${orderId} waits for the book to remove the order`);
+    return { newState, outputs, accountTxs };
+  }
   // The user-side Account offer stays open until the pull close deletes it;
   // only a still-resting local book row has to leave before the reveal.
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {

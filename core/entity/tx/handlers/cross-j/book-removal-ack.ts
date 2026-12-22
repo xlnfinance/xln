@@ -43,8 +43,9 @@ export const handleCrossJurisdictionBookOrderRemovedEntityTx = async (
   // The ACK carries the book owner's committed progress; it may be ahead of
   // this mirror when its fill notice is still in flight. Cancel from the
   // later of the two so neither the clear nor a dispute settles below what the book filled.
+  // Of two equal steps the ACK's is taken, so amounts that differ from ours are refused.
   const cancelAtBookProgress = (): boolean => {
-    const progress = (route.fillSeq ?? 0) > (currentRoute.fillSeq ?? 0) ? route : currentRoute;
+    const progress = (route.fillSeq ?? 0) >= (currentRoute.fillSeq ?? 0) ? route : currentRoute;
     const executed = getCrossJurisdictionExecutedAmounts(progress);
     return applySourceHubCrossJurisdictionFillProgress(env, newState, {
       orderId: route.orderId,

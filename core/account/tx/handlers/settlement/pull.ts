@@ -31,7 +31,7 @@ import {
 import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
 import {
   assertCrossJurisdictionSwapRoute,
-  CROSS_J_ROUTE_PROGRESS_FIELDS,
+  isCrossJurisdictionOpeningRoute,
 } from '../../../../extensions/cross-j/route-shape';
 
 type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
@@ -130,11 +130,7 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (safeStringify(route) !== safeStringify(supplied)) return 'Cross-j pull route is not canonical';
   const bindingError = crossJurisdictionPullBindingError(route);
   if (bindingError) return bindingError;
-  if (
-    route.status !== 'resting' ||
-    binding.status !== 'resting' ||
-    CROSS_J_ROUTE_PROGRESS_FIELDS.some(field => route[field] !== undefined)
-  ) {
+  if (binding.status !== 'resting' || !isCrossJurisdictionOpeningRoute(route)) {
     return 'Cross-j pull opening must be a zero-progress resting route';
   }
   if (binding.leg !== 'source' && binding.leg !== 'target') return 'Cross-j pull binding leg invalid';

@@ -73,6 +73,14 @@ pub(crate) const PROGRESS: &[&str] = &[
     "pendingSourceRegistryReveal",
     "pendingTargetRegistryReveal",
 ];
+
+/// What both Accounts sign and the book admits: an order that nobody has traded or closed yet.
+/// TS `isCrossJurisdictionOpeningRoute`.
+pub fn is_opening(route: &[(String, CanonicalValue)]) -> bool {
+    matches!(get(route, "status"), Some(CanonicalValue::String(status)) if status == "resting")
+        && PROGRESS.iter().all(|key| get(route, key).is_none())
+}
+
 const INTEGERS: &[&str] = &[
     "createdAt",
     "updatedAt",

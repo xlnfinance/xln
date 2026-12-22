@@ -18,6 +18,9 @@ export const validateCrossJurisdictionSourceBinding = (
   } catch (error) {
     return `CROSS_J_SWAP_OFFER_ROUTE_INVALID:${error instanceof Error ? error.message : String(error)}`;
   }
+  if (route.source.tokenId !== tx.data.giveTokenId || route.target.tokenId !== tx.data.wantTokenId) {
+    return 'Cross-j offer token route mismatch';
+  }
   const sourcePull = route.sourcePull;
   const pairedPull = sourcePull
     ? account.pulls?.get(sourcePull.pullId)

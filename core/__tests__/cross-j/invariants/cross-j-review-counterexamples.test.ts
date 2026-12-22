@@ -1,24 +1,29 @@
 import { expect, test } from 'bun:test';
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
-import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding, cloneCrossJurisdictionRoute, deriveCrossJurisdictionPrivateSeed, buildCrossJurisdictionPullReveal, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import { applyCrossJurisdictionFillProgress, deriveCanonicalCrossJurisdictionMarket, buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding, cloneCrossJurisdictionRoute, deriveCrossJurisdictionPrivateSeed, buildCrossJurisdictionPullReveal, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { getPullLockAdmissionError } from '../../../account/tx/handlers/settlement/pull';
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
 import { deriveDelta } from '../../../account/utils';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { applySourceHubCrossJurisdictionFillProgress } from '../../../entity/tx/handlers/account-cross-j-followups';
-import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration } from '../../../entity/tx/j-events-htlc';
+import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration, queueSourceHubClaimRegistrationsForAccount } from '../../../entity/tx/j-events-htlc';
 import { processOrderbookCancels } from '../../../entity/tx/handlers/account/index';
-import { crossJurisdictionBookAdmissionKeyFor } from '../../../extensions/cross-j/orderbook';
+import { crossJurisdictionBookAdmissionKeyFor, crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/orderbook';
 import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handlers/cross-j/salvage';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import type { AccountTx } from '../../../types/account';
-import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta } from '../../helpers/cross-j';
+import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta, putTestAccountPull, putTestAccountSwapOffer } from '../../helpers/cross-j';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { hasProposableAccount } from '../../../entity/consensus/account/work-index';
+import { getStaticSwapTokenDimensions } from '../../../books/swap/types';
+import { validateCrossJurisdictionSourceBinding } from '../../../account/tx/handlers/swap/offer/cross-j-binding';
 import { LIMITS } from '../../../config/constants';
 import type { EntityState } from '../../../entity/types';
+import { handleOrderbookSweepCrossJurisdictionEntityTx } from '../../../entity/tx/handlers/cross-j/sweep';
+import { validateEntityTx } from '../../../entity/tx-validation';
 import { clearEntityFrameEvents, readEntityFrameEvents } from '../../../entity/frame-events';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
@@ -770,4 +775,116 @@ test('review 13 amend: exact ECMAScript trim set determines ladder commitments',
     expect(deriveCrossJurisdictionPrivateSeed(`${char}review-seed${char}`, intent())).not.toBe(plain);
     expect(deriveCrossJurisdictionPrivateSeed(char, intent())).toMatch(/^0x[0-9a-f]{64}$/);
   }
+});
+
+/** The close of a buyer pays the exact quote it spent, so a step that spends more than its ratio claims is never stored. */
+test('a fill step above the limit price is refused', () => {
+  const seller = intent();
+  const flipped = { ...seller, source: { ...seller.source, jurisdiction: seller.target.jurisdiction }, target: { ...seller.target, jurisdiction: seller.source.jurisdiction } };
+  const buyer = [seller, flipped].find(route => !deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase)!;
+  const route: CrossJurisdictionSwapRoute = { ...buyer, status: 'resting',
+    source: { ...buyer.source, amount: 65_535_000n }, target: { ...buyer.target, amount: 65_535_000n } };
+  const step = (source: bigint) => applyCrossJurisdictionFillProgress(route, {
+    fillSeq: 2, cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: 32_000_000n }, 2_000);
+  expect(step(40_000_000n)).toBeUndefined();
+  expect(step(32_000_000n)).toMatchObject({ cumulativeFillRatio: 32_000, executionSourceAmount: 32_000_000n });
+});
+
+/** The route hash does not cover traded amounts, so a book never takes them from the order's Hub. */
+test('a book admits only an untraded order', async () => {
+  const route = resting();
+  const owner = crossJurisdictionBookOwnerRef(route);
+  const { state, env } = context(owner === entity('02') ? 'sourceHub' : 'targetHub');
+  for (const progress of [
+    { status: 'partially_filled' }, { fillSeq: 1 }, { executionSourceAmount: route.source.amount + 1n },
+  ] as const) {
+    const refused = await applyEntityTx(env, state, { type: 'admitCrossJurisdictionBookOrder', data: { route: { ...route, ...progress } } });
+    expect(refused.skippedError).toContain('CROSS_J_BOOK_ADMIT_ROUTE_INVALID');
+    expect(refused.newState.crossJurisdictionSwaps!.has(route.orderId)).toBe(false);
+  }
+});
+
+test('a removal ACK with other amounts for the same step is refused', async () => {
+  const { state, env } = context('sourceHub');
+  const step = { status: 'partially_filled' as const, fillSeq: 1, cumulativeFillRatio: 7_282, executionSourceAmount: 100n, executionTargetAmount: 100n };
+  const route = { ...resting(), ...step };
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  const account = getTestAccountForWrite(state, entity('01'));
+  account.status = 'dispute_preparing';
+  account.disputePrepare = { startedAt: 1_000, readyAfter: 1_000, reason: 'review', pendingOrderbookRemovalIds: [route.orderId] };
+  const result = await applyEntityTx(env, state, { type: 'crossJurisdictionBookOrderRemoved', data: {
+    orderId: route.orderId, sourceEntityId: entity('01'), sourceAccountId: entity('01'), removedAt: 1_000,
+    route: { ...route, cumulativeFillRatio: 14_564, executionSourceAmount: 200n, executionTargetAmount: 200n },
+  } });
+  expect(result.skippedError).toContain('CROSS_J_EXECUTION_NOTICE_CONFLICT');
+  expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toMatchObject(step);
+  expect(result.newState.accounts.get(entity('01'))!.disputePrepare!.pendingOrderbookRemovalIds).toEqual([route.orderId]);
+});
+
+/** Another Entity's book may still trade a resting order, and the registry keeps the first ratio. */
+test('a source claim waits until the book of another Entity confirms the removal', () => {
+  const route = { ...resting(), cumulativeFillRatio: 100 };
+  const pull = route.sourcePull!;
+  const evaluator = addr('55');
+  const signed = getTestAccountForWrite(context('sourceHub').state, entity('01'));
+  putTestAccountPull(signed, pull.pullId, { ...pull, amount: pull.signedAmount, claimedRatio: 0,
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
+  const proofbody = buildAccountProofBody(signed, evaluator).proofBodyStruct;
+  for (const [status, owner, claims] of [
+    ['partially_filled', entity('03'), 0], ['clear_requested', entity('03'), 1], ['partially_filled', entity('02'), 1],
+  ] as const) {
+    const { state } = context('sourceHub');
+    state.crossJurisdictionSwaps!.set(route.orderId, { ...route, status, bookOwnerEntityId: owner });
+    expect(queueSourceHubClaimRegistrationsForAccount(state, entity('01'), 'review-seed', proofbody, evaluator)).toHaveLength(claims);
+  }
+});
+
+/** The last trade may still be on its way from the book, so an expired order closes at the book's own amounts. */
+test('an expired order in the book of another Entity closes only after the removal is confirmed', async () => {
+  const { state, env } = context('sourceHub');
+  state.timestamp = 61_000;
+  env.state.timestamp = 61_000;
+  const route: CrossJurisdictionSwapRoute = { ...buildPreparedCrossJurisdictionRoute(
+    { ...intent(), bookOwnerEntityId: entity('03'), bookHubSignerId: addr('33') }, { runtimeSeed: 'review-seed', now: 1000 }), status: 'resting' };
+  const account = getTestAccountForWrite(state, entity('01'));
+  const pull = route.sourcePull!;
+  putTestAccountPull(account, pull.pullId, { ...pull, amount: pull.signedAmount, claimedRatio: 0,
+    crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
+  putTestAccountSwapOffer(account, { offerId: route.orderId, ...getStaticSwapTokenDimensions(1, 1),
+    giveTokenId: 1, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 900n, maxFee: 0n, minNetReceive: 900n,
+    priceTicks: 900n, timeInForce: 0, makerIsLeft: true, createdHeight: 0, crossJurisdiction: route });
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, state, { type: 'orderbookSweepCrossJurisdiction', data: {} });
+  expect(swept.accountTxs).toEqual([]);
+  expect(swept.newState.crossJurisdictionSwaps!.get(route.orderId)!.status).toBe('resting');
+  expect(swept.outputs).toMatchObject([{ entityId: entity('03'), entityTxs: [{ type: 'removeCrossJurisdictionBookOrder',
+    data: { orderId: route.orderId, sourceEntityId: entity('01'), sourceAccountId: entity('01') } }] }]);
+
+  const traded = { status: 'partially_filled' as const, fillSeq: 1, cumulativeFillRatio: 32_768, executionSourceAmount: 501n, executionTargetAmount: 450n };
+  const confirmed = await applyEntityTx(env, swept.newState, { type: 'crossJurisdictionBookOrderRemoved', data: {
+    orderId: route.orderId, sourceEntityId: entity('01'), sourceAccountId: entity('01'), removedAt: 61_000, route: { ...route, ...traded } } });
+  expect(confirmed.skippedError).toBeUndefined();
+  expect(confirmed.newState.crossJurisdictionSwaps!.get(route.orderId)).toMatchObject({ ...traded, status: 'clear_requested' });
+  expect(confirmed.outputs).toMatchObject([{ entityId: entity('02'), entityTxs: [{ type: 'requestCrossJurisdictionClear' }] }]);
+});
+
+test('a fill notice without its step or totals never reaches the reducer', () => {
+  const data = { orderId: 'review-route', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n, cancelRemainder: true };
+  validateEntityTx({ type: 'crossJurisdictionFillNotice', data }, 'T');
+  for (const field of ['orderId', 'fillSeq', 'cumulativeExecutionSourceAmount', 'cumulativeExecutionTargetAmount'] as const) {
+    const { [field]: _missing, ...rest } = data;
+    expect(() => validateEntityTx({ type: 'crossJurisdictionFillNotice', data: rest }, 'T')).toThrow();
+  }
+});
+
+test('a source offer names the tokens of its route', () => {
+  const route = resting();
+  const { state } = context('sourceHub');
+  const account = getTestAccountForWrite(state, entity('01')).state;
+  const offer = (giveTokenId: number, wantTokenId: number) => validateCrossJurisdictionSourceBinding(account, { type: 'swap_offer', data: {
+    offerId: route.orderId, ...getStaticSwapTokenDimensions(1, 1), giveTokenId, giveAmount: 1_000n, wantTokenId, wantAmount: 900n,
+    maxFee: 0n, minNetReceive: 900n, priceTicks: 900n, timeInForce: 0, crossJurisdiction: route } });
+  expect(offer(1, 3)).toBe('Cross-j offer token route mismatch');
+  expect(offer(3, 1)).toBe('Cross-j offer token route mismatch');
+  expect(offer(1, 1)).not.toBe('Cross-j offer token route mismatch');
 });

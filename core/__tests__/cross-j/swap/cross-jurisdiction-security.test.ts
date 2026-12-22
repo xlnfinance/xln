@@ -168,7 +168,7 @@ describe('cross-jurisdiction security invariants', () => {
     env.state.timestamp = 2_000;
     env.quietRuntimeLogs = true;
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');
-    const route = buildRoute('cross-peer-route-rejects', 'cross-peer-route-rejects', eth);
+    const route = { ...buildRoute('cross-peer-route-rejects', 'cross-peer-route-rejects', eth), status: 'resting' as const };
 
     const notOwner = makeState(entity('09'), addr('39'), eth, entity('01'));
     const admit = await applyEntityTx(env, notOwner, {

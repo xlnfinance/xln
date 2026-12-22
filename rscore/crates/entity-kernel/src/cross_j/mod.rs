@@ -2437,7 +2437,6 @@ fn routed_for_route(
 pub(crate) fn plan_dispute_book_removal(
     local_entity_id: &str,
     counterparty_entity_id: &str,
-    offer_id: &str,
     route_value: &CanonicalValue,
 ) -> Result<DisputeBookRemovalPlan, EntityKernelError> {
     let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
@@ -2453,36 +2452,49 @@ pub(crate) fn plan_dispute_book_removal(
     if book_owner == normalized(local_entity_id) {
         return Ok(DisputeBookRemovalPlan::Local { source_entity_id });
     }
-    if route_signer(&route, &book_owner).is_none() {
-        return Err(invalid(
-            kind,
-            format!(
-                "DISPUTE_CROSS_J_BOOK_OWNER_SIGNER_MISSING:order={offer_id}:owner={book_owner}:source={source_entity_id}"
-            ),
-        ));
-    }
-    let data = CanonicalValue::Object(vec![
-        (
-            "orderId".into(),
-            CanonicalValue::String(offer_id.to_string()),
-        ),
-        (
-            "sourceEntityId".into(),
-            CanonicalValue::String(source_entity_id),
-        ),
-        (
-            "sourceAccountId".into(),
-            CanonicalValue::String(normalized(counterparty_entity_id)),
-        ),
-        ("route".into(), route.clone()),
-        (
-            "reason".into(),
-            CanonicalValue::String("account_dispute_prepare".into()),
-        ),
-    ]);
+    let account_id = normalized(counterparty_entity_id);
     Ok(DisputeBookRemovalPlan::Remote {
-        output: routed_for_route(&route, &book_owner, vec![projected(kind, data)?], kind)?,
+        output: book_removal_output(
+            &route,
+            &book_owner,
+            Some(&account_id),
+            "account_dispute_prepare",
+        )?,
     })
+}
+
+/// Another Entity's book may still trade this order: until it confirms the removal, the traded
+/// amounts here are not final, so neither a clear nor a source claim may use them.
+/// TS `awaitsCrossJurisdictionBookRemoval`.
+fn awaits_book_removal(local: &str, route: &CanonicalValue) -> bool {
+    matches!(text(route, "status"), Some("resting" | "partially_filled"))
+        && route_book_owner(route) != normalized(local)
+}
+
+/// Take the order off another Entity's book. Naming the source Account asks for a confirmation,
+/// which carries the final traded amounts and requests the clear.
+/// TS `buildCrossJurisdictionBookRemovalOutput`.
+fn book_removal_output(
+    route: &CanonicalValue,
+    owner: &str,
+    source_account_id: Option<&str>,
+    reason: &str,
+) -> Result<LocalEntityOutput, EntityKernelError> {
+    let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
+    let source_entity = nested_text(route, "source", "entityId")
+        .map(normalized)
+        .ok_or_else(|| invalid(kind, "SOURCE_ENTITY_MISSING"))?;
+    let mut data = vec![
+        ("orderId".into(), string(route_order_id(kind, route)?)),
+        ("sourceEntityId".into(), string(&source_entity)),
+    ];
+    if let Some(account_id) = source_account_id {
+        data.push(("sourceAccountId".into(), string(account_id)));
+    }
+    data.push(("route".into(), route.clone()));
+    data.push(("reason".into(), string(reason)));
+    let removal = projected(kind, CanonicalValue::Object(data))?;
+    routed_for_route(route, owner, vec![removal], kind)
 }
 
 fn route_tx(
@@ -2500,7 +2512,7 @@ fn route_hash_matches(data: &CanonicalValue, route: &CanonicalValue) -> bool {
         text(data, "routeHash").filter(|value| !value.is_empty()),
         text(route, "routeHash").filter(|value| !value.is_empty()),
     ) {
-        (Some(actual), Some(expected)) => normalized(actual) == normalized(expected),
+        (Some(actual), Some(expected)) => actual.eq_ignore_ascii_case(expected),
         _ => true,
     }
 }
@@ -2682,12 +2694,6 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
         ));
     }
     if owner != local {
-        if route_signer(&route, &owner).is_none() {
-            return Err(invalid(
-                kind,
-                format!("CROSS_J_CANCEL_BOOK_OWNER_SIGNER_MISSING:{offer_id}:{owner}"),
-            ));
-        }
         if let Some(mut admission) = state
             .cross_jurisdiction_book_admissions
             .as_ref()
@@ -2702,20 +2708,11 @@ pub(crate) fn apply_cross_jurisdiction_cancel_request(
                 .insert(admission_key, admission)?;
         }
         return Ok(CrossJurisdictionApplyResult {
-            outputs: vec![routed_for_route(
+            outputs: vec![book_removal_output(
                 &route,
                 &owner,
-                vec![projected(
-                    kind,
-                    CanonicalValue::Object(vec![
-                        ("orderId".into(), string(offer_id)),
-                        ("sourceEntityId".into(), string(&source_entity)),
-                        ("sourceAccountId".into(), string(account_id)),
-                        ("route".into(), route.clone()),
-                        ("reason".into(), string("cancel_request")),
-                    ]),
-                )?],
-                kind,
+                Some(account_id),
+                "cancel_request",
             )?],
             ..CrossJurisdictionApplyResult::default()
         });
@@ -3316,8 +3313,14 @@ fn apply_admit(
     let refuse = |code: &str| rejected(tx.kind, format!("CROSS_J_BOOK_ADMIT_{code}"));
     let canonical = route(tx).map_err(|error| refuse(&format!("ROUTE_INVALID:{error}")))?;
     validate_route_identity(tx.kind, &canonical)?;
-    setup::require_known_tokens(&canonical, tx.kind)?;
     let order_id = route_order_id(tx.kind, &canonical)?.to_string();
+    // The route hash does not cover traded amounts, so the book takes them from its own fills only.
+    if !xln_rscore_engine::cross_j_route::is_opening_route(&canonical) {
+        return Err(refuse(&format!(
+            "ROUTE_INVALID:{order_id}:not an opening route"
+        )));
+    }
+    setup::require_known_tokens(&canonical, tx.kind)?;
     let source_entity = nested_text(&canonical, "source", "entityId")
         .map(normalized)
         .ok_or_else(|| refuse("SOURCE_ENTITY_MISSING"))?;
@@ -3601,10 +3604,11 @@ fn apply_book_order_removed(
     // The ACK carries the book owner's committed progress; it may be ahead of
     // this mirror when its fill notice is still in flight. Cancel from the
     // later of the two so neither the clear nor a dispute settles
-    // below what the book filled.
+    // below what the book filled. Of two equal steps the ACK's is taken, so
+    // amounts that differ from ours are refused.
     let current_seq = unsigned(&current, "fillSeq").unwrap_or(0);
     let carried_seq = unsigned(&route, "fillSeq").unwrap_or(0);
-    let progress = if carried_seq > current_seq {
+    let progress = if carried_seq >= current_seq {
         &route
     } else {
         &current
@@ -4486,7 +4490,9 @@ pub(crate) fn queue_source_hub_claim_registrations(
     let mut signed_pulls = None;
     let mut claims = Vec::new();
     for (route_id, route) in routes {
-        let Some(pull) = field(&route, "sourcePull").filter(|_| !terminal_route(&route)) else {
+        let Some(pull) = field(&route, "sourcePull")
+            .filter(|_| !terminal_route(&route) && !awaits_book_removal(&state.entity_id, &route))
+        else {
             continue;
         };
         if nested_text(&route, "source", "counterpartyEntityId").map(normalized)
@@ -4944,6 +4950,22 @@ fn apply_clear_request(
     }
     let (ratio, _, _) = committed_fill(&route, tx.kind)?;
     let view = account_views.get(&source_user);
+    if (cancel_remainder || ratio > 0)
+        && view.is_some_and(|view| view.swap_offers.contains_key(&order_id))
+        && awaits_book_removal(&local, &route)
+    {
+        return Ok(CrossJurisdictionApplyResult {
+            outputs: vec![book_removal_output(
+                &route,
+                &route_book_owner(&route),
+                Some(&source_user),
+                "clear_request",
+            )?],
+            ..status_only(format!(
+                "🌉 Cross-j clear {order_id} waits for the book to remove the order"
+            ))
+        });
+    }
     // The user-side Account offer stays open until the pull close deletes it;
     // only a still-resting local book row has to leave before the reveal.
     let mut prelude = CrossJurisdictionApplyResult::default();
@@ -6685,6 +6707,21 @@ mod tests {
         )]);
         apply_book_order_removed(&mut source_hub, &BTreeMap::new(), &ack)
             .expect_err("no dispute waits and no offer is left");
+        // The same step with other amounts than ours is a conflict: the removal stays unconfirmed.
+        let mut conflicting = source_hub.clone();
+        let mut ours = field(ack.frame_data().unwrap(), "route").unwrap().clone();
+        let one_less = CanonicalValue::BigInt(&half_target - 1);
+        set(&mut ours, "executionTargetAmount", one_less).unwrap();
+        collection(&mut conflicting.cross_jurisdiction_swaps)
+            .insert("order-1".into(), ours)
+            .unwrap();
+        let before = conflicting.clone();
+        assert!(matches!(
+            apply_book_order_removed(&mut conflicting, &views, &ack),
+            Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                if detail.starts_with("CROSS_J_EXECUTION_NOTICE_CONFLICT")
+        ));
+        assert_eq!(conflicting, before);
         let result = apply_book_order_removed(&mut source_hub, &views, &ack).expect("apply ack");
         assert!(matches!(
             result.account_envelope_mutations.as_slice(),
@@ -7138,6 +7175,7 @@ mod tests {
             }],
         };
         let first_late_ms = (unsigned(source_pull, "deadline").unwrap() + 1) * 1_000;
+        let unregistered = prepared.clone();
         let mut state = EntityStateSlice::empty(source_hub.clone(), 1_000);
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), prepared)])
@@ -7165,6 +7203,28 @@ mod tests {
             transformer,
         )
         .expect("source registration");
+        // Another Entity's book may still trade a resting order, and the registry keeps the first ratio.
+        for (status, owner, registered) in [
+            ("partially_filled", &target_hub, 0),
+            ("clear_requested", &target_hub, 1),
+            ("partially_filled", &source_hub, 1),
+        ] {
+            let mut open = EntityStateSlice::empty(source_hub.clone(), 1_000);
+            let mut route = unregistered.clone();
+            set(&mut route, "status", string(status)).unwrap();
+            set(&mut route, "bookOwnerEntityId", string(owner)).unwrap();
+            open.cross_jurisdiction_swaps =
+                Some(EntityCanonicalCollection::from_entries([("order-1".into(), route)]).unwrap());
+            let claims = queue_source_hub_claim_registrations(
+                &mut open,
+                &source_user,
+                "runtime-seed",
+                &body,
+                transformer,
+            )
+            .unwrap();
+            assert_eq!(claims.len(), registered, "{status}");
+        }
         assert!(matches!(claims.as_slice(), [claim]
             if claim.result == RevealQueueResult::Queued && claim.fill_ratio == 32_768));
         let registrations = &state

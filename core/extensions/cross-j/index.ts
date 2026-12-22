@@ -243,7 +243,7 @@ export function crossJurisdictionFillRatioAfter(route: CrossJurisdictionSwapRout
 
 /**
  * Each step carries both traded totals, so a later one replaces every earlier one that never arrived.
- * Undefined when the step adds nothing to both totals or trades above the order.
+ * Undefined when the step adds nothing to both totals, trades above the order or above its limit price.
  */
 export function applyCrossJurisdictionFillProgress(
   route: CrossJurisdictionSwapRoute,
@@ -257,6 +257,12 @@ export function applyCrossJurisdictionFillProgress(
     || source > BigInt(route.source.amount) || target > BigInt(route.target.amount)
   ) return undefined;
   const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, target);
+  // A trade at the limit price or better never spends more quote than its ratio claims, and the close
+  // pays exactly that spend.
+  if (
+    !deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase
+    && source > projectFill(BigInt(route.source.amount), cumulativeFillRatio)
+  ) return undefined;
   return {
     ...route,
     fillSeq,

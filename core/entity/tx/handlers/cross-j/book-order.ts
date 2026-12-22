@@ -25,6 +25,7 @@ import {
   markCrossJurisdictionBookAdmissionClosed,
   mergeCrossJurisdictionBookAdmission,
 } from '../../../../extensions/cross-j/orderbook';
+import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -178,6 +179,10 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   // The source hub sends this admit over the cross-J lane: every refusal of its
   // route is a typed reject of that runtimeOutput, never a book-owner halt.
   const route = canonicalPeerCrossJurisdictionRoute(entityTx.data.route, 'CROSS_J_BOOK_ADMIT_ROUTE_INVALID');
+  // The route hash does not cover traded amounts, so the book takes them from its own fills only.
+  if (!isCrossJurisdictionOpeningRoute(route)) {
+    throw rejectFailure('CROSS_J_BOOK_ADMIT_ROUTE_INVALID', `CROSS_J_BOOK_ADMIT_ROUTE_INVALID: order=${route.orderId} not an opening route`);
+  }
   assertCrossJurisdictionRouteTokensKnown(route);
   const now = deterministicEntityTimestamp(newState, env);
   const bookOwner = crossJurisdictionBookOwnerRef(route);

@@ -10,16 +10,43 @@ fn match_routes(
 ) -> Vec<CrossJurisdictionBookFill> {
     let mut deltas = Vec::new();
     for route in routes {
-        deltas.extend(
-            apply_admit(
-                owner,
-                &tx(EntityTxKind::AdmitCrossJurisdictionBookOrder, route),
-            )
-            .expect("admit authenticated route")
-            .orderbook_deltas,
-        );
+        deltas.extend(admit(owner, route));
     }
     match_deltas(owner, &deltas).1
+}
+
+/// The book admits an untraded order. `route` may carry the fills this book made since.
+fn admit(owner: &mut EntityStateSlice, route: CanonicalValue) -> Vec<SameJOutputDelta> {
+    let kind = EntityTxKind::AdmitCrossJurisdictionBookOrder;
+    let mut opening = route.clone();
+    set(&mut opening, "status", string("resting")).unwrap();
+    for name in [
+        "fillSeq",
+        "cumulativeFillRatio",
+        "executionSourceAmount",
+        "executionTargetAmount",
+    ] {
+        remove(&mut opening, name).unwrap();
+    }
+    apply_admit(owner, &tx(kind, opening)).expect("admit authenticated route");
+    let route = canonical_route(&route, kind).unwrap();
+    let order_id = text(&route, "orderId").unwrap().to_owned();
+    let key = format!(
+        "{}:{order_id}",
+        nested_text(&route, "source", "entityId").unwrap()
+    );
+    let admissions = collection(&mut owner.cross_jurisdiction_book_admissions);
+    let mut admission = admissions.get(&key).unwrap().clone();
+    set(&mut admission, "route", route.clone()).unwrap();
+    admissions.insert(key, admission).unwrap();
+    collection(&mut owner.cross_jurisdiction_swaps)
+        .insert(order_id, route.clone())
+        .unwrap();
+    let (account_id, offer) = cross_jurisdiction_working_offer(&route).unwrap();
+    vec![SameJOutputDelta::Upsert {
+        account_id,
+        offer: Box::new(offer),
+    }]
 }
 
 fn match_deltas(

@@ -42,14 +42,14 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
       fillRatio: 0,
       filledAmount: 0n,
       source: {
-        jurisdiction: 'evm:31337',
+        jurisdiction: 'stack:31337:0x1111111111111111111111111111111111111111',
         entityId: maker,
         counterpartyEntityId: hub,
         tokenId: 1,
         amount: 65_535_000n,
       },
       target: {
-        jurisdiction: 'evm:31338',
+        jurisdiction: 'stack:31338:0x2222222222222222222222222222222222222222',
         entityId: hub,
         counterpartyEntityId: maker,
         tokenId: 3,

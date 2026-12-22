@@ -1,4 +1,4 @@
-import { haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 /**
  * Stable dispute façade.
@@ -24,7 +24,7 @@ import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-upda
 import { removeBookOrderById } from '../../../../books/swap/cross-j';
 import { swapKey } from '../../../../books/swap/swap-keys';
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
-import { crossJurisdictionRouteSignerHint } from '../../j-events-htlc/cross-j-outputs';
+import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
 import { planCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
@@ -67,25 +67,7 @@ const removeOrderbookRowForDispute = (
       remoteQueued: false,
     };
   }
-  const signerId = crossJurisdictionRouteSignerHint(route, bookOwnerEntityId);
-  if (!signerId) {
-    throw haltRuntimeFailure("DISPUTE_CROSS_J_BOOK_OWNER_SIGNER_MISSING", `DISPUTE_CROSS_J_BOOK_OWNER_SIGNER_MISSING: order=${offerId} ` +
-      `owner=${bookOwnerEntityId} source=${sourceEntityId}`);
-  }
-  outputs.push({
-    entityId: bookOwnerEntityId,
-    signerId,
-    entityTxs: [{
-      type: 'removeCrossJurisdictionBookOrder',
-      data: {
-        orderId: offerId,
-        sourceEntityId,
-        sourceAccountId: counterpartyEntityId,
-        route,
-        reason: 'account_dispute_prepare',
-      },
-    }],
-  });
+  outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
   return { localRemoved: false, remoteQueued: true };
 };
 

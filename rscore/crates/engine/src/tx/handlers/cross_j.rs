@@ -377,12 +377,7 @@ fn validate_pull_route(
         return Err("Cross-j pull route is not canonical".into());
     }
     crate::cross_j_route::validate_pull_binding(&canonical)?;
-    if string(route, "status")? != "resting"
-        || string(binding, "status")? != "resting"
-        || super::cross_j_route_shape::PROGRESS
-            .iter()
-            .any(|key| get(route, key).is_some())
-    {
+    if string(binding, "status")? != "resting" || !super::cross_j_route_shape::is_opening(route) {
         return Err("Cross-j pull opening must be a zero-progress resting route".into());
     }
     let leg = string(binding, "leg")?;

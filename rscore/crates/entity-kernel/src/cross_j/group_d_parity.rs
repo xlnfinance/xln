@@ -1099,3 +1099,62 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
         );
     }
 }
+
+/// The last trade may still be on its way from the book, so an order in the book of another Entity
+/// closes only at the amounts its removal confirms.
+#[test]
+fn a_clear_waits_until_the_book_of_another_entity_confirms_the_removal() {
+    let fixture: Fixture = serde_json::from_str(FIXTURE).expect("fixture");
+    let request = fixture
+        .cases
+        .iter()
+        .find(|case| case.name == "requestCrossJurisdictionClear")
+        .expect("fixture");
+    let mut current = state(&request.before);
+    let [(id, raw)] = request.before.cross_jurisdiction_swaps.entries.as_slice() else {
+        panic!("expected one partially filled route");
+    };
+    let mut route = canonical(raw);
+    let book = nested_text(&route, "target", "entityId")
+        .expect("fixture")
+        .to_string();
+    let source_user = nested_text(&route, "source", "entityId")
+        .expect("fixture")
+        .to_string();
+    set(&mut route, "bookOwnerEntityId", string(&book)).expect("fixture");
+    current.timestamp = unsigned(&route, "expiresAt").expect("fixture");
+    current.cross_jurisdiction_swaps =
+        Some(EntityCanonicalCollection::from_entries([(id.clone(), route)]).expect("fixture"));
+    let sweep = projected(
+        EntityTxKind::OrderbookSweepCrossJurisdiction,
+        CanonicalValue::Object(vec![]),
+    )
+    .expect("fixture");
+    let authority = authority(&request.signer_id, &request.authority_jurisdiction);
+    for command in [tx(&request.tx), sweep] {
+        let views = account_views("orderbookSweepCrossJurisdiction", &current, &command);
+        let before = current.clone();
+        let result = apply_cross_jurisdiction_entity_txs(
+            &mut current,
+            &views,
+            std::slice::from_ref(&command),
+            Some(&request.signer_id),
+            &authority,
+        )
+        .expect("fixture");
+        assert_eq!(current, before);
+        assert!(result.proposal_work.is_empty());
+        let [output] = result.outputs.as_slice() else {
+            panic!("one removal request: {:?}", result.outputs);
+        };
+        assert_eq!(output.entity_id, book);
+        let [LocalEntityOutputTx::Projected(removal)] = output.entity_txs.as_slice() else {
+            panic!("one command");
+        };
+        assert_eq!(removal.kind, EntityTxKind::RemoveCrossJurisdictionBookOrder);
+        assert_eq!(
+            text(removal.frame_data().expect("fixture"), "sourceAccountId"),
+            Some(source_user.as_str())
+        );
+    }
+}

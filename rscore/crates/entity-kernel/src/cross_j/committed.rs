@@ -332,32 +332,8 @@ fn remove_book(
             ..Default::default()
         });
     }
-    if route_signer(route, &owner).is_none() {
-        return Err(committed_invalid(
-            "cross_pull_close",
-            "BOOK_OWNER_SIGNER_MISSING",
-        ));
-    }
-    let order_id = required_text(route, "orderId", "cross_pull_close")?;
-    let source_entity = nested_text(route, "source", "entityId")
-        .map(normalized)
-        .ok_or_else(|| committed_invalid("cross_pull_close", "SOURCE_ENTITY_MISSING"))?;
-    let tx = projected(
-        EntityTxKind::RemoveCrossJurisdictionBookOrder,
-        CanonicalValue::Object(vec![
-            ("orderId".into(), string(order_id)),
-            ("sourceEntityId".into(), string(&source_entity)),
-            ("route".into(), route.clone()),
-            ("reason".into(), string(reason)),
-        ]),
-    )?;
     Ok(CrossJurisdictionApplyResult {
-        outputs: vec![routed_for_route(
-            route,
-            &owner,
-            vec![tx],
-            EntityTxKind::RemoveCrossJurisdictionBookOrder,
-        )?],
+        outputs: vec![super::book_removal_output(route, &owner, None, reason)?],
         ..Default::default()
     })
 }
@@ -523,6 +499,16 @@ pub(super) fn with_fill_progress(
         ));
     }
     let ratio = fill_ratio_after(route, &executed_target, kind)?;
+    // A trade at the limit price or better never spends more quote than its ratio claims, and the
+    // close pays exactly that spend.
+    let spends_quote = !xln_rscore_engine::cross_j_route::canonical_source_is_base(route)
+        .map_err(|detail| super::invalid(kind, detail))?;
+    if spends_quote && executed_source > project_fill(route, ratio, kind)?.0 {
+        return Err(refuse(
+            kind,
+            format!("CROSS_J_FILL_PROGRESS_INVALID:{order_id}:{executed_source}:{executed_target}"),
+        ));
+    }
     let status = if ratio >= MAX_FILL_RATIO {
         "clear_requested"
     } else {

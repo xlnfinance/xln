@@ -36,6 +36,7 @@ import { addMessage } from '../../frame-events';
 import { getEntityCollectionValueForWrite, ensureEntityCollectionCandidate } from '../../state/persistent-collection-map';
 import { cancelHook, scheduleHook } from '../../scheduler';
 import {
+  buildCrossJurisdictionBookRemovalOutput,
   buildCrossJurisdictionEntityOutput,
   buildCrossJurisdictionFillNoticeOutput,
   crossJurisdictionRouteSignerHint,
@@ -204,15 +205,7 @@ const removeOrRouteCrossJurisdictionBookOrder = (
     return;
   }
 
-  outputs.push(buildCrossJurisdictionEntityOutput(owner.ownerId, requireRouteSignerHint(route, owner.ownerId), [{
-      type: 'removeCrossJurisdictionBookOrder',
-      data: {
-        orderId: route.orderId,
-        sourceEntityId: route.source.entityId,
-        route,
-        reason,
-      },
-  }]));
+  outputs.push(buildCrossJurisdictionBookRemovalOutput(route, reason));
 };
 
 const committedPullMatchesRoute = (

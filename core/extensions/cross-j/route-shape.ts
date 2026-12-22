@@ -38,12 +38,16 @@ const bigintFields = [
 
 // An intent states opening terms only. The route hash does not cover these
 // fields, and a stored claim of progress stopped the hub at its expiry sweep.
-export const CROSS_J_ROUTE_PROGRESS_FIELDS = [
+const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
   'sourceCloseProof', 'targetCloseProof',
   'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
   'pendingTargetRegistryReveal',
 ] as const;
+
+/** What both Accounts sign and the book admits: an order that nobody has traded or closed yet. */
+export const isCrossJurisdictionOpeningRoute = (route: CrossJurisdictionSwapRoute): boolean =>
+  route.status === 'resting' && CROSS_J_ROUTE_PROGRESS_FIELDS.every(field => route[field] === undefined);
 
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
   if (typeof value !== 'string' || !allowed.includes(value)) throw new Error(code);

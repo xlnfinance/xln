@@ -20,10 +20,7 @@ import {
   type CrossJurisdictionFillInstruction,
 } from '../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionBookOwnerRef } from '../../../../../books/swap/cross-j/orderbook';
-import {
-  buildCrossJurisdictionEntityOutput,
-  crossJurisdictionRouteSignerHint,
-} from '../../../j-events-htlc/cross-j-outputs';
+import { buildCrossJurisdictionBookRemovalOutput } from '../../../j-events-htlc/cross-j-outputs';
 import {
   queueUniqueSwapResolveForEntityState,
   type AccountTxTarget,
@@ -57,12 +54,9 @@ export function routeRemoteCrossJurisdictionBookCancels(
   const currentEntityId = normalizeEntityRef(sourceHubState.entityId);
 
   for (const cancel of cancels) {
-    const route = sourceHubState.accounts
-      .get(cancel.accountId)
-      ?.state.swapOffers
-      ?.get(cancel.offerId)
-      ?.crossJurisdiction;
-    if (!route || !sourceHubState.crossJurisdictionSwaps?.has(cancel.offerId)) {
+    const offer = sourceHubState.accounts.get(cancel.accountId)?.state.swapOffers.get(cancel.offerId);
+    const route = sourceHubState.crossJurisdictionSwaps?.get(cancel.offerId);
+    if (!offer?.crossJurisdiction || !route) {
       localBookCancels.push(cancel);
       continue;
     }
@@ -82,25 +76,12 @@ export function routeRemoteCrossJurisdictionBookCancels(
       continue;
     }
 
-    const bookOwnerSignerId = crossJurisdictionRouteSignerHint(route, bookOwnerEntityId);
-    if (!bookOwnerSignerId) {
-      throw haltRuntimeFailure("CROSS_J_CANCEL_BOOK_OWNER_SIGNER_MISSING", `CROSS_J_CANCEL_BOOK_OWNER_SIGNER_MISSING:offer=${cancel.offerId}:owner=${bookOwnerEntityId}`);
-    }
     markCrossJurisdictionBookAdmissionResolving(
       sourceHubState,
       route,
       Number(sourceHubState.timestamp || env.state.timestamp || 0),
     );
-    outputs.push(buildCrossJurisdictionEntityOutput(bookOwnerEntityId, bookOwnerSignerId, [{
-      type: 'removeCrossJurisdictionBookOrder',
-      data: {
-        orderId: cancel.offerId,
-        sourceEntityId: route.source.entityId,
-        sourceAccountId: cancel.accountId,
-        route,
-        reason: 'cancel_request',
-      },
-    }]));
+    outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'cancel_request', cancel.accountId));
   }
 
   return { localBookCancels, outputs };

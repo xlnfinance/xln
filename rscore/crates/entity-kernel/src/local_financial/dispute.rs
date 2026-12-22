@@ -862,8 +862,7 @@ pub(crate) fn remove_resting_orders(
     let mut remote = Vec::new();
     for offer in &dispute.swap_offers {
         let removal_account = if let Some(route) = offer.cross_jurisdiction.as_ref() {
-            match plan_dispute_book_removal(&state.entity_id, counterparty, &offer.offer_id, route)?
-            {
+            match plan_dispute_book_removal(&state.entity_id, counterparty, route)? {
                 DisputeBookRemovalPlan::Local { source_entity_id } => source_entity_id,
                 DisputeBookRemovalPlan::Remote { output } => {
                     remote.push(offer.offer_id.clone());
