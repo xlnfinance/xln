@@ -290,15 +290,19 @@ impl SigningIdentity {
     }
 }
 
-/// Check a peer's Hanko over a frame digest. Only self-authorising claims are
-/// decided here; a registered-board claim is rejected unless the parent calls
-/// the authority-aware incoming entrypoint with its exact certified hash.
-pub fn verify_frame_hanko(
+/// Check a stored Hanko without a registry. The registry gives boards only to numbered Entities;
+/// theirs was judged when the Account committed the Hanko and may have rotated since, so a restart
+/// checks the form of such a claim. Every other Entity id is the hash of its board.
+pub fn verify_saved_hanko(
     hanko: &[u8],
     digest: &[u8; 32],
     expected_entity_id: &[u8; 32],
 ) -> Result<(), StateError> {
-    verify_frame_hanko_with_authority(hanko, digest, expected_entity_id, None)
+    let numbered =
+        |entity_id: &[u8; 32], _: &[u8; 32], _: usize| entity_id.starts_with(&[0_u8; 24]);
+    verify_canonical_hanko(hanko, digest, Some(expected_entity_id), Some(&numbered))
+        .map(|_| ())
+        .map_err(|error| StateError::FrameHankoInvalid(error.to_string()))
 }
 
 /// Verify fresh bilateral money evidence against the Entity-certified current
@@ -459,5 +463,29 @@ fn verify_registered_hanko(
             Err(StateError::BoardAuthorityUnavailable)
         }
         Err(error) => Err(invalid(error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_accepts_the_hanko_of_a_registered_board_without_its_registry() {
+        let (key, delays) = ([0x31; 32], BoardDelays::default());
+        let digest = [0x21; 32];
+        let mut numbered = [0; 32];
+        numbered[31] = 7;
+        let own = SigningIdentity::lazy_from_key(key, "own", 2, 2, delays).expect("identity");
+        let board = SigningIdentity::from_key(key, "board", numbered, 2, 2, delays);
+        for identity in [&own, &board] {
+            let entity = identity.entity_id();
+            let hanko = identity.sign_frame(&digest).expect("Hanko");
+            verify_saved_hanko(&hanko, &digest, entity).expect("what the board signed");
+            assert!(verify_saved_hanko(&hanko[1..], &digest, entity).is_err());
+            assert!(verify_saved_hanko(&hanko, &digest, &[0x41; 32]).is_err());
+        }
+        let other = own.sign_frame(&[0x22; 32]).expect("Hanko");
+        assert!(verify_saved_hanko(&other, &digest, own.entity_id()).is_err());
     }
 }

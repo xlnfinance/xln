@@ -1659,14 +1659,14 @@ pub(crate) fn restore_checkpoint_account(
     let account_id = row.account_id;
     let owner = *row.replica.owner().as_bytes();
     if let Some(pending) = row.consensus.pending.as_ref() {
-        xln_rscore_engine::verify_frame_hanko(&pending.hanko, &pending.state_hash, &owner)
+        xln_rscore_engine::verify_saved_hanko(&pending.hanko, &pending.state_hash, &owner)
             .map_err(|error| state_error(account_id, &error))?;
     }
     if let (Some(current), Some(counterparty_hanko)) = (
         row.consensus.current.as_ref(),
         row.consensus.counterparty_frame_hanko.as_ref(),
     ) {
-        xln_rscore_engine::verify_frame_hanko(
+        xln_rscore_engine::verify_saved_hanko(
             counterparty_hanko,
             &current.state_hash,
             row.replica.counterparty().as_bytes(),
@@ -1677,7 +1677,7 @@ pub(crate) fn restore_checkpoint_account(
         row.consensus.current.as_ref(),
         row.consensus.local_committed_frame_hanko.as_ref(),
     ) {
-        xln_rscore_engine::verify_frame_hanko(local_hanko, &current.state_hash, &owner)
+        xln_rscore_engine::verify_saved_hanko(local_hanko, &current.state_hash, &owner)
             .map_err(|error| state_error(account_id, &error))?;
     }
     let claimed_leaf = row.account_leaf;

@@ -57,8 +57,8 @@ pub use consensus::replica::{
 };
 pub use consensus::signing::{
     CertifiedBoardAuthority, SigningIdentity, verify_ack_hanko_with_authority,
-    verify_dispute_hanko_with_authority, verify_frame_hanko, verify_frame_hanko_with_authority,
-    verify_hanko_with_boards,
+    verify_dispute_hanko_with_authority, verify_frame_hanko_with_authority,
+    verify_hanko_with_boards, verify_saved_hanko,
 };
 pub use crypto::{
     EcdsaRecoveryProfileSnapshot, address_of_private_key, derive_signer_address, derive_signer_key,

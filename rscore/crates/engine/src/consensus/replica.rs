@@ -1620,7 +1620,7 @@ impl AccountConsensus {
             let hanko = draft.hanko.as_deref().ok_or_else(|| {
                 StateError::CheckpointRestore("LOCAL_DISPUTE_HANKO_MISSING".to_string())
             })?;
-            crate::consensus::signing::verify_frame_hanko(
+            crate::consensus::signing::verify_saved_hanko(
                 hanko,
                 &draft.hash,
                 replica.owner().as_bytes(),
@@ -1769,7 +1769,7 @@ fn verify_restored_outbound_ack(
     replica: &AccountReplica,
     ack: &OutboundAck,
 ) -> Result<(), StateError> {
-    crate::consensus::signing::verify_frame_hanko(
+    crate::consensus::signing::verify_saved_hanko(
         &ack.frame_hanko,
         &ack.frame_hash,
         replica.owner().as_bytes(),

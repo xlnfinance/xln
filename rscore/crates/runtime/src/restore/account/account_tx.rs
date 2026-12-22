@@ -1,6 +1,6 @@
 //! Account transaction and Patricia-leaf wire decoders for exact restore.
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
     AccountTx, BilateralRebalanceFeePolicy, DeliveryMode, Delta, HtlcDeliveryMode, HtlcHashlock,
@@ -491,14 +491,21 @@ pub fn offer_fields(row: &[AbiValue]) -> Result<SwapOffer, AccountWireRestoreErr
                 .map_err(|_| invalid("TIME_IN_FORCE"))?,
         ),
     };
+    let [give_amount, want_amount] = [(3, "giveAmount"), (6, "wantAmount")].map(|(index, name)| {
+        bigint(&row[index], name).and_then(|amount| {
+            (amount.sign() == Sign::Plus)
+                .then_some(amount)
+                .ok_or_else(|| invalid(format!("OFFER_AMOUNT:{name}")))
+        })
+    });
     Ok(SwapOffer::new(
         text(&row[0])?.to_owned(),
         bounded_u32(&row[1], "giveTokenId")?,
         bounded_u32(&row[2], "giveTokenDecimals")?,
-        bigint(&row[3], "giveAmount")?,
+        give_amount?,
         bounded_u32(&row[4], "wantTokenId")?,
         bounded_u32(&row[5], "wantTokenDecimals")?,
-        bigint(&row[6], "wantAmount")?,
+        want_amount?,
         bigint(&row[7], "maxFee")?,
         bigint(&row[8], "minNetReceive")?,
         bigint(&row[9], "priceTicks")?,
@@ -603,5 +610,24 @@ mod notice_schema_tests {
         let error = policy_snapshot(&value).unwrap_err().to_string();
         assert!(error.contains("noticePeriodSeconds"), "{error}");
         assert!(error.contains("testnet chain reset required"), "{error}");
+    }
+
+    /// No offer rests with an empty side, so a stored one is corrupt. TS checks the same at restore.
+    #[test]
+    fn a_stored_offer_without_an_amount_is_refused() {
+        let row = |give: i64, want: i64| {
+            let mut row = vec![AbiValue::Integer(1); 13];
+            row[0] = AbiValue::Text("offer".into());
+            row[3] = AbiValue::Text(give.to_string());
+            row[6] = AbiValue::Text(want.to_string());
+            for index in [7, 8, 9] {
+                row[index] = AbiValue::Text("1".into());
+            }
+            offer_fields(&row)
+        };
+        row(1, 1).expect("a whole offer");
+        for (give, want) in [(0, 1), (1, 0), (-1, 1)] {
+            assert!(row(give, want).is_err(), "{give}:{want}");
+        }
     }
 }

@@ -604,7 +604,9 @@ impl crate::SettlementExecutionContext {
         let signed = txs.iter().find_map(|tx| match tx {
             crate::AccountTx::SettleTransition {
                 data: CanonicalValue::Object(fields),
-            } => positive_safe_number(field(fields, "settlementNonce")?, "").ok(),
+            } if matches!(field(fields, "kind"), Some(CanonicalValue::String(kind)) if kind == "hanko") => {
+                positive_safe_number(field(fields, "settlementNonce")?, "").ok()
+            }
             _ => None,
         });
         if let Some(nonce) = signed {
@@ -3222,5 +3224,30 @@ mod tests {
             "SETTLEMENT_SIGNED_ACCOUNT_FROZEN:direct_payment",
             "core/__tests__/payments/settlement/settlement-transition.test.ts vector",
         );
+    }
+
+    /// Only a Hanko moves the proof cursors, so another settlement step in the same proposal does not
+    /// hide the nonce the Hanko used.
+    #[test]
+    fn a_replay_rewinds_to_the_nonce_of_the_hanko_step() {
+        let step = |kind: &str, nonce: u16| crate::AccountTx::SettleTransition {
+            data: CanonicalValue::Object(vec![
+                ("kind".into(), CanonicalValue::String(kind.into())),
+                (
+                    "settlementNonce".into(),
+                    CanonicalValue::Number(CanonicalNumber::from_u16(nonce)),
+                ),
+            ]),
+        };
+        let signed = crate::SettlementExecutionContext {
+            next_proof_nonce: 9,
+            current_dispute_proof_nonce: Some(8),
+            counterparty_dispute_proof_nonce: None,
+            proposer_board_authority: None,
+        };
+        let replayed = signed.before_own_proposal(&[step("submitted", 2), step("hanko", 7)]);
+        assert_eq!(replayed.next_proof_nonce, 7);
+        assert_eq!(replayed.current_dispute_proof_nonce, Some(6));
+        assert_eq!(signed.before_own_proposal(&[step("submitted", 2)]), signed);
     }
 }
