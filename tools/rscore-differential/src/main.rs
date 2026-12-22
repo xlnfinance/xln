@@ -342,8 +342,6 @@ fn output_value(output: &AccountOutput) -> AbiValue {
                 .map_or(AbiValue::Nil, |value| AbiValue::Integer(i128::from(value))),
             AbiValue::Integer(i128::from(offer.maker_is_left)),
             AbiValue::Integer(i128::from(offer.created_height)),
-            AbiValue::Text(offer.quantized_give.to_string()),
-            AbiValue::Text(offer.quantized_want.to_string()),
         ]),
         AccountOutput::SwapCancelRequest { offer_id } => values_tuple(vec![
             AbiValue::Text("swapCancelRequest".into()),
