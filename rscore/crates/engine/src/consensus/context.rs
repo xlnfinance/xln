@@ -9,6 +9,8 @@ pub struct SettlementExecutionContext {
     pub current_dispute_proof_nonce: Option<u64>,
     pub counterparty_dispute_proof_nonce: Option<u64>,
     pub proposer_board_authority: Option<CertifiedBoardAuthority>,
+    /// A restart replays our own signed proposal: its Hankos were judged when we proposed it.
+    pub replays_own_proposal: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

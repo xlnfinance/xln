@@ -2093,6 +2093,17 @@ fn required_text(
         .ok_or_else(|| runtime_invalid(format!("{}:{name}:MISSING", tx.kind.as_str())))
 }
 
+/// An order id keeps its letter case, unlike an Entity id.
+fn exact_order_id(
+    data: &CanonicalValue,
+    tx: &CanonicalEntityTx,
+) -> Result<String, EntityKernelError> {
+    text(data, "orderId")
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))
+}
+
 fn authorize_semantic_role(
     _state: &EntityStateSlice,
     source: &str,
@@ -3171,7 +3182,7 @@ fn apply_register(
     // Registration retry never replays opening Account work or resurrects finality.
     let opening = existing
         .is_none_or(|prior| matches!(text(prior, "status"), Some("intent" | "target_prepared")));
-    let proposal_work = if opening && text(&route, "status") == Some("resting") {
+    let proposal_work = if opening {
         // Only hubs admit signed Account work; users only store the mirror.
         let work = registration_work(state, &route, tx.kind)?;
         for lane in &work {
@@ -3446,7 +3457,7 @@ fn apply_remove_book_order(
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
     let supplied_route = field(data, "route").ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
     let route = peer_route(supplied_route, tx.kind)?;
-    let order_id = required_text(data, "orderId", tx)?;
+    let order_id = exact_order_id(data, tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;
     let source_account = text(data, "sourceAccountId").filter(|value| !value.is_empty());
     let reason = text(data, "reason").unwrap_or("cancel_request");
@@ -3566,7 +3577,7 @@ fn apply_book_order_removed(
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
     let supplied_route = field(data, "route").ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
     let route = peer_route(supplied_route, tx.kind)?;
-    let order_id = required_text(data, "orderId", tx)?;
+    let order_id = exact_order_id(data, tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;
     let source_account = required_text(data, "sourceAccountId", tx)?;
     let removed_at =
@@ -6543,6 +6554,7 @@ mod tests {
     #[test]
     fn dispute_remote_book_removal_uses_one_canonical_ack_route() {
         let mut route = route("resting", true);
+        set(&mut route, "orderId", string("Order-A")).expect("order id");
         set(
             &mut route,
             "bookOwnerEntityId",
@@ -6566,7 +6578,7 @@ mod tests {
         let removal = CanonicalEntityTx::from_frame_projection(
             EntityTxKind::RemoveCrossJurisdictionBookOrder,
             obj(vec![
-                ("orderId", string("order-1")),
+                ("orderId", string("Order-A")),
                 (
                     "sourceEntityId",
                     string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
@@ -6594,13 +6606,14 @@ mod tests {
         assert!(matches!(
             result.orderbook_deltas.as_slice(),
             [SameJOutputDelta::Remove { account_id, offer_id }]
-                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2" && offer_id == "order-1"
+                if account_id == "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2" && offer_id == "Order-A"
         ));
     }
 
     #[test]
     fn dispute_book_removal_ack_becomes_one_typed_account_envelope_update() {
         let mut route = route("resting", true);
+        set(&mut route, "orderId", string("Order-A")).expect("order id");
         set(
             &mut route,
             "bookOwnerEntityId",
@@ -6614,7 +6627,7 @@ mod tests {
             2_000,
         );
         source_hub.cross_jurisdiction_swaps = Some(
-            EntityCanonicalCollection::from_entries([("order-1".into(), canonical.clone())])
+            EntityCanonicalCollection::from_entries([("Order-A".into(), canonical.clone())])
                 .expect("routes"),
         );
         // The book filled half before it removed the row, and that notice has not arrived.
@@ -6643,7 +6656,7 @@ mod tests {
         let ack = CanonicalEntityTx::from_frame_projection(
             EntityTxKind::CrossJurisdictionBookOrderRemoved,
             obj(vec![
-                ("orderId", string("order-1")),
+                ("orderId", string("Order-A")),
                 (
                     "sourceEntityId",
                     string("0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"),
@@ -6699,7 +6712,7 @@ mod tests {
                     status: "dispute_preparing".into(),
                     dispute_prepare: Some(obj(vec![(
                         "pendingOrderbookRemovalIds",
-                        CanonicalValue::Array(vec![string("order-1")]),
+                        CanonicalValue::Array(vec![string("Order-A")]),
                     )])),
                     ..crate::local_financial::test_fixtures::dispute_view()
                 }),
@@ -6712,26 +6725,29 @@ mod tests {
         let mut ours = field(ack.frame_data().unwrap(), "route").unwrap().clone();
         let one_less = CanonicalValue::BigInt(&half_target - 1);
         set(&mut ours, "executionTargetAmount", one_less).unwrap();
-        collection(&mut conflicting.cross_jurisdiction_swaps)
-            .insert("order-1".into(), ours)
-            .unwrap();
-        let before = conflicting.clone();
-        assert!(matches!(
-            apply_book_order_removed(&mut conflicting, &views, &ack),
-            Err(EntityKernelError::RejectedEntityTx { detail, .. })
-                if detail.starts_with("CROSS_J_EXECUTION_NOTICE_CONFLICT")
-        ));
-        assert_eq!(conflicting, before);
+        for status in ["partially_filled", "clear_requested"] {
+            set(&mut ours, "status", string(status)).unwrap();
+            collection(&mut conflicting.cross_jurisdiction_swaps)
+                .insert("Order-A".into(), ours.clone())
+                .unwrap();
+            let before = conflicting.clone();
+            assert!(matches!(
+                apply_book_order_removed(&mut conflicting, &views, &ack),
+                Err(EntityKernelError::RejectedEntityTx { detail, .. })
+                    if detail.starts_with("CROSS_J_EXECUTION_NOTICE_CONFLICT")
+            ));
+            assert_eq!(conflicting, before);
+        }
         let result = apply_book_order_removed(&mut source_hub, &views, &ack).expect("apply ack");
         assert!(matches!(
             result.account_envelope_mutations.as_slice(),
             [(account, crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id })]
-                if account == "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4" && order_id == "order-1"
+                if account == "0xf4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4" && order_id == "Order-A"
         ));
         let mirror = source_hub
             .cross_jurisdiction_swaps
             .as_ref()
-            .and_then(|routes| routes.get("order-1"))
+            .and_then(|routes| routes.get("Order-A"))
             .unwrap();
         assert_eq!(text(mirror, "status"), Some("clear_requested"));
         assert_eq!(unsigned(mirror, "fillSeq"), Some(2));

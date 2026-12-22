@@ -26,7 +26,7 @@ pub(super) fn opening_refusal(
 ) -> Result<Option<String>, EntityKernelError> {
     let register = tx.kind == EntityTxKind::RegisterCrossJurisdictionSwap;
     if register {
-        require_opening_pulls(state, tx)?;
+        require_opening_route(tx)?;
     }
     let verb = if register { "register" } else { "prepare" };
     let route = match route(tx) {
@@ -64,24 +64,20 @@ pub(super) fn opening_refusal(
     Ok(None)
 }
 
-fn require_opening_pulls(
-    state: &EntityStateSlice,
-    tx: &CanonicalEntityTx,
-) -> Result<(), EntityKernelError> {
+fn require_opening_route(tx: &CanonicalEntityTx) -> Result<(), EntityKernelError> {
     let incoming = tx
         .frame_data()
         .and_then(|data| field(data, "route"))
         .ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
     let order_id = route_order_id(tx.kind, incoming)?;
-    let opening = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(order_id))
-        .is_none_or(|route| matches!(text(route, "status"), Some("intent" | "target_prepared")));
-    if opening
-        && text(incoming, "status") == Some("resting")
-        && (field(incoming, "sourcePull").is_none() || field(incoming, "targetPull").is_none())
-    {
+    // The route hash covers no progress, so a Hub learns traded amounts from the book only.
+    if !xln_rscore_engine::cross_j_route::is_opening_route(incoming) {
+        return Err(rejected(
+            tx.kind,
+            format!("CROSS_J_REGISTER_ROUTE_NOT_OPENING:{order_id}"),
+        ));
+    }
+    if field(incoming, "sourcePull").is_none() || field(incoming, "targetPull").is_none() {
         return Err(rejected(
             tx.kind,
             format!("CROSS_J_REGISTER_OPENING_PULLS_MISSING:{order_id}"),

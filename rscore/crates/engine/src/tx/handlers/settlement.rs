@@ -7,6 +7,9 @@ use xln_rscore_protocol::hex_util::{
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
+use crate::consensus::signing::{
+    verify_dispute_hanko_with_authority, verify_frame_hanko_with_authority, verify_saved_hanko,
+};
 use crate::tx::apply_types::MutationDecision;
 use crate::{
     AccountExecutionContext, AccountRejection, AccountReplica, AccountTx, Side, TokenId,
@@ -545,14 +548,19 @@ fn apply_hanko(
     let source = account.state().identity().entity(proposer);
     let post_hanko_text = exact_hanko_text(post, "hanko", "POST_SETTLEMENT_PROOF_HANKO_MISSING")?;
     let post_hanko = decode_hanko(post_hanko_text)?;
-    crate::consensus::signing::verify_dispute_hanko_with_authority(
-        &post_hanko,
-        &expected_dispute,
-        source.as_bytes(),
-        binding.proposer_board_authority.as_ref(),
-        context.committed_timestamp,
-        true,
-    )
+    if binding.replays_own_proposal {
+        verify_saved_hanko(&post_hanko, &expected_dispute, source.as_bytes())
+    } else {
+        verify_dispute_hanko_with_authority(
+            &post_hanko,
+            &expected_dispute,
+            source.as_bytes(),
+            binding.proposer_board_authority.as_ref(),
+            context.committed_timestamp,
+            true,
+        )
+        .map(|_| ())
+    }
     .map_err(|_| "POST_SETTLEMENT_PROOF_HANKO_INVALID".to_string())?;
     if !releases && field(fields, "settlementHanko").is_some() {
         return Err("SETTLEMENT_HANKO_WITHOUT_HASH".into());
@@ -567,12 +575,18 @@ fn apply_hanko(
         })
         .transpose()?;
     if let Some(text) = settlement_hanko_text {
-        crate::consensus::signing::verify_frame_hanko_with_authority(
-            &decode_hanko(text)?,
-            &decode_hash(&expected_settlement_hash)?,
-            source.as_bytes(),
-            binding.proposer_board_authority.as_ref(),
-        )
+        let hanko = decode_hanko(text)?;
+        let digest = decode_hash(&expected_settlement_hash)?;
+        if binding.replays_own_proposal {
+            verify_saved_hanko(&hanko, &digest, source.as_bytes())
+        } else {
+            verify_frame_hanko_with_authority(
+                &hanko,
+                &digest,
+                source.as_bytes(),
+                binding.proposer_board_authority.as_ref(),
+            )
+        }
         .map_err(|_| "SETTLEMENT_NONEXECUTOR_HANKO_INVALID".to_string())?;
     }
     let next = commit_hanko(
@@ -601,6 +615,7 @@ impl crate::SettlementExecutionContext {
     /// refusal may have moved them again. A replay of the signed proposal starts below that nonce.
     /// Parity: TS `rewindOwnProposalProofCursors`.
     pub(crate) fn before_own_proposal(mut self, txs: &[crate::AccountTx]) -> Self {
+        self.replays_own_proposal = true;
         let signed = txs.iter().find_map(|tx| match tx {
             crate::AccountTx::SettleTransition {
                 data: CanonicalValue::Object(fields),
@@ -2594,13 +2609,17 @@ mod tests {
     }
 
     fn replica() -> AccountReplica {
+        replica_of(entity(0x11))
+    }
+
+    fn replica_of(left: EntityId) -> AccountReplica {
         let identity = AccountIdentity::new(
             AccountDomain::new(
                 31_337,
                 DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).expect("depository"),
             )
             .expect("domain"),
-            entity(0x11),
+            left.clone(),
             entity(0x22),
             WatchSeed::parse(&format!("0x{}", "99".repeat(32))).expect("seed"),
         )
@@ -2619,7 +2638,7 @@ mod tests {
         )
         .expect("delta");
         AccountReplica::new(
-            entity(0x11),
+            left,
             AccountState::new(
                 identity,
                 AccountDisputeConfig::new(10, 10).expect("dispute"),
@@ -2911,6 +2930,7 @@ mod tests {
             current_dispute_proof_nonce: None,
             counterparty_dispute_proof_nonce: None,
             proposer_board_authority: None,
+            replays_own_proposal: false,
         };
         let draft = build_settlement_hanko_draft(&account, &settlement).expect("draft");
         let crate::AccountTx::SettleTransition {
@@ -3226,6 +3246,48 @@ mod tests {
         );
     }
 
+    /// A restart holds no board registry, and only the registry names the board of a numbered Entity.
+    #[test]
+    fn a_replay_accepts_our_own_hanko_of_a_registered_board() {
+        let mut numbered = [0; 32];
+        numbered[31] = 7;
+        let left = EntityId::parse(&hex_hash(numbered)).expect("numbered entity");
+        let board = crate::SigningIdentity::from_key(
+            [0x31; 32],
+            "board",
+            numbered,
+            2,
+            2,
+            crate::BoardDelays::default(),
+        );
+        let mut account = replica_of(left);
+        account.set_clause_evaluator([0x77; 20]);
+        let context = AccountExecutionContext::new(1_000, 1_000, 10, 0, 10);
+        let _ = apply(&mut account, &upsert(), Side::Left, &context).expect("upsert");
+        let settlement = crate::SettlementExecutionContext {
+            next_proof_nonce: 1,
+            current_dispute_proof_nonce: None,
+            counterparty_dispute_proof_nonce: None,
+            proposer_board_authority: None,
+            replays_own_proposal: false,
+        };
+        let draft = crate::build_settlement_hanko_draft(&account, &settlement).expect("draft");
+        let digest = draft.dispute_hash.expect("post proof");
+        let hanko = board.sign_frame(&digest).expect("board signs");
+        let tx = crate::attach_settlement_hanko_witnesses(draft, None, Some(&hanko))
+            .expect("signed step");
+        let crate::AccountTx::SettleTransition { data } = &tx else {
+            panic!("a settlement step");
+        };
+        let run = |settlement| {
+            let context = context.clone().with_settlement(settlement);
+            apply(&mut account.clone(), data, Side::Left, &context).expect("verdict")
+        };
+        assert!(matches!(run(settlement), MutationDecision::Rejected { .. }));
+        let replay = settlement.before_own_proposal(std::slice::from_ref(&tx));
+        assert!(matches!(run(replay), MutationDecision::Applied { .. }));
+    }
+
     /// Only a Hanko moves the proof cursors, so another settlement step in the same proposal does not
     /// hide the nonce the Hanko used.
     #[test]
@@ -3244,10 +3306,16 @@ mod tests {
             current_dispute_proof_nonce: Some(8),
             counterparty_dispute_proof_nonce: None,
             proposer_board_authority: None,
+            replays_own_proposal: false,
         };
         let replayed = signed.before_own_proposal(&[step("submitted", 2), step("hanko", 7)]);
         assert_eq!(replayed.next_proof_nonce, 7);
         assert_eq!(replayed.current_dispute_proof_nonce, Some(6));
-        assert_eq!(signed.before_own_proposal(&[step("submitted", 2)]), signed);
+        assert_eq!(
+            signed
+                .before_own_proposal(&[step("submitted", 2)])
+                .next_proof_nonce,
+            9
+        );
     }
 }

@@ -17,6 +17,7 @@ const SETTLEMENT: SettlementExecutionContext = SettlementExecutionContext {
     current_dispute_proof_nonce: None,
     counterparty_dispute_proof_nonce: None,
     proposer_board_authority: None,
+    replays_own_proposal: false,
 };
 
 #[derive(Deserialize)]

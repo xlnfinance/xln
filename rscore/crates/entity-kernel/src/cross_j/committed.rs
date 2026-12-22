@@ -586,6 +586,16 @@ pub(super) fn apply_source_hub_fill_progress(
     if terminal_route(&route) {
         return Ok(None);
     }
+    let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
+    let incoming_seq =
+        unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
+    // One step has one pair of amounts, whether the order is open or already closing.
+    if incoming_seq == current_seq && !same_execution(&route, data, kind)? {
+        return Err(super::rejected(
+            kind,
+            format!("CROSS_J_EXECUTION_NOTICE_CONFLICT:{order_id}:{incoming_seq}"),
+        ));
+    }
     // Once the clear is requested the ladder reveal is the only remaining
     // authority: a late fill must never re-open or raise the ratio.
     match text(&route, "status").unwrap_or_default() {
@@ -598,18 +608,7 @@ pub(super) fn apply_source_hub_fill_progress(
             ));
         }
     }
-    let current_seq = unsigned(&route, "fillSeq").unwrap_or(0);
-    let incoming_seq =
-        unsigned(data, "fillSeq").ok_or_else(|| committed_invalid(prefix, "FILL_SEQ_MISSING"))?;
     let cancel = canonical_bool(data, "cancelRemainder");
-    // Equal sequence authenticates the same execution amounts. A conflicting
-    // retry is a typed rejection.
-    if incoming_seq == current_seq && !same_execution(&route, data, kind)? {
-        return Err(super::rejected(
-            kind,
-            format!("CROSS_J_EXECUTION_NOTICE_CONFLICT:{order_id}:{incoming_seq}"),
-        ));
-    }
     if incoming_seq < current_seq || (incoming_seq == current_seq && !cancel) {
         return Ok(None);
     }

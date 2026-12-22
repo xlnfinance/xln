@@ -1297,6 +1297,7 @@ impl AccountConsensus {
                 .as_ref()
                 .map(|proof| proof.nonce),
             proposer_board_authority,
+            replays_own_proposal: false,
         }
     }
 

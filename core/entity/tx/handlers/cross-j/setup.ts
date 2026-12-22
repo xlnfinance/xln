@@ -9,6 +9,7 @@ import {
   isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
+import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/route-shape';
 import {
   committedCrossJSourceResponseWindowMs,
   validatePreparedCrossJurisdictionRoute,
@@ -504,6 +505,17 @@ const buildTargetRegistrationTxs = (
   }];
 };
 
+const requireOpeningRoute = (incoming: CrossJurisdictionSwapRoute): void => {
+  // The route hash covers no progress, so a Hub learns traded amounts from the book only.
+  if (!isCrossJurisdictionOpeningRoute(incoming)) {
+    throw rejectFailure('CROSS_J_REGISTER_ROUTE_NOT_OPENING', `CROSS_J_REGISTER_ROUTE_NOT_OPENING:${incoming.orderId}`);
+  }
+  // Preserve the typed peer refusal before deadline validation needs both legs.
+  if (!incoming.sourcePull || !incoming.targetPull) {
+    throw rejectFailure('CROSS_J_REGISTER_OPENING_PULLS_MISSING', `CROSS_J_REGISTER_OPENING_PULLS_MISSING:${incoming.orderId}`);
+  }
+};
+
 export const handleRegisterCrossJurisdictionSwapEntityTx = (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -513,12 +525,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   let route: CrossJurisdictionSwapRoute;
   const newState = stateForEntityTx(entityState, options);
   const incoming = entityTx.data.route;
-  const prior = newState.crossJurisdictionSwaps?.get(incoming.orderId);
-  const opening = !prior || prior.status === 'intent' || prior.status === 'target_prepared';
-  // Preserve the typed peer refusal before deadline validation needs both legs.
-  if (opening && incoming.status === 'resting' && (!incoming.sourcePull || !incoming.targetPull)) {
-    throw rejectFailure('CROSS_J_REGISTER_OPENING_PULLS_MISSING', `CROSS_J_REGISTER_OPENING_PULLS_MISSING:${incoming.orderId}`);
-  }
+  requireOpeningRoute(incoming);
   try {
     route = withCanonicalCrossJurisdictionRouteHash(
       canonicalizeCrossJurisdictionRouteForKnownEntities(env, newState, entityTx.data.route),
@@ -548,7 +555,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   }
   const openingTransition =
     !existing || existing.status === 'intent' || existing.status === 'target_prepared';
-  if (openingTransition && route.status === 'resting') {
+  if (openingTransition) {
     const localPull = localEntityId === sourceHubEntityId
       ? route.sourcePull
       : localEntityId === targetHubEntityId
@@ -588,7 +595,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   );
   newState.crossJurisdictionSwaps.set(route.orderId, mergeCrossJurisdictionRoute(existing, route));
   addMessage(newState, `🌉 Cross-j swap ${route.orderId} registered`);
-  if (!openingTransition || route.status !== 'resting') return { newState, outputs: [] };
+  if (!openingTransition) return { newState, outputs: [] };
 
   if (localEntityId === sourceHubEntityId) {
     const prepared = {

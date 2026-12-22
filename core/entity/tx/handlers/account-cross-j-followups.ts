@@ -463,19 +463,20 @@ export const applySourceHubCrossJurisdictionFillProgress = (
     throw refuse('CROSS_J_FILL_ROUTE_HASH_MISMATCH', `CROSS_J_FILL_ROUTE_HASH_MISMATCH:${fill.orderId}`);
   }
   if (isCrossJurisdictionTerminalStatus(route.status)) return false;
-  // Once the clear is requested the ladder reveal is the only remaining
-  // authority: a late fill must never re-open or raise the ratio.
-  if (route.status === 'clear_requested' || route.status === 'clearing') return false;
-  if (route.status !== 'resting' && route.status !== 'partially_filled') {
-    throw refuse('CROSS_J_FILL_ROUTE_NOT_OPEN', `CROSS_J_FILL_ROUTE_NOT_OPEN:${fill.orderId}:${route.status}`);
-  }
   const currentSeq = route.fillSeq ?? 0;
   const executed = getCrossJurisdictionExecutedAmounts(route);
+  // One step has one pair of amounts, whether the order is open or already closing.
   if (
     fill.fillSeq === currentSeq &&
     (executed.source !== fill.cumulativeExecutionSourceAmount || executed.target !== fill.cumulativeExecutionTargetAmount)
   ) {
     throw rejectFailure('CROSS_J_EXECUTION_NOTICE_CONFLICT', `CROSS_J_EXECUTION_NOTICE_CONFLICT:${fill.orderId}:${fill.fillSeq}`);
+  }
+  // Once the clear is requested the ladder reveal is the only remaining
+  // authority: a late fill must never re-open or raise the ratio.
+  if (route.status === 'clear_requested' || route.status === 'clearing') return false;
+  if (route.status !== 'resting' && route.status !== 'partially_filled') {
+    throw refuse('CROSS_J_FILL_ROUTE_NOT_OPEN', `CROSS_J_FILL_ROUTE_NOT_OPEN:${fill.orderId}:${route.status}`);
   }
   if (fill.fillSeq < currentSeq || (fill.fillSeq === currentSeq && !fill.cancelRemainder)) return false;
 

@@ -788,6 +788,11 @@ test('a fill step above the limit price is refused', () => {
     fillSeq: 2, cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: 32_000_000n }, 2_000);
   expect(step(40_000_000n)).toBeUndefined();
   expect(step(32_000_000n)).toMatchObject({ cumulativeFillRatio: 32_000, executionSourceAmount: 32_000_000n });
+  // The ratio rounds up, so a trade exactly at the limit price is always within its claim.
+  const small: CrossJurisdictionSwapRoute = { ...route, source: { ...route.source, amount: 10_000n }, target: { ...route.target, amount: 10_000n } };
+  for (let amount = 1n; amount <= 10_000n; amount += 1n) {
+    expect(applyCrossJurisdictionFillProgress(small, { fillSeq: 1, cumulativeExecutionSourceAmount: amount, cumulativeExecutionTargetAmount: amount }, 2_000)).toBeDefined();
+  }
 });
 
 /** The route hash does not cover traded amounts, so a book never takes them from the order's Hub. */
@@ -804,9 +809,23 @@ test('a book admits only an untraded order', async () => {
   }
 });
 
-test('a removal ACK with other amounts for the same step is refused', async () => {
+test('a repeated registration cannot teach the book trades it never made', async () => {
+  const { state, env } = context('targetHub');
+  const route = resting();
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  for (const progress of [
+    { status: 'partially_filled', fillSeq: 1, cumulativeFillRatio: 32_768, executionSourceAmount: 500n, executionTargetAmount: 450n },
+    { status: 'clear_requested' },
+  ] as const) {
+    const refused = await applyEntityTx(env, state, { type: 'registerCrossJurisdictionSwap', data: { route: { ...route, ...progress } } });
+    expect(refused.skippedError).toContain('CROSS_J_REGISTER_ROUTE_NOT_OPENING');
+    expect(refused.newState.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
+  }
+});
+
+for (const status of ['partially_filled', 'clear_requested'] as const) test(`a removal ACK with other amounts for the same step of a ${status} order is refused`, async () => {
   const { state, env } = context('sourceHub');
-  const step = { status: 'partially_filled' as const, fillSeq: 1, cumulativeFillRatio: 7_282, executionSourceAmount: 100n, executionTargetAmount: 100n };
+  const step = { status, fillSeq: 1, cumulativeFillRatio: 7_282, executionSourceAmount: 100n, executionTargetAmount: 100n };
   const route = { ...resting(), ...step };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const account = getTestAccountForWrite(state, entity('01'));

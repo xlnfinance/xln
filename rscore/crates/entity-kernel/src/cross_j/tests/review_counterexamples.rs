@@ -630,6 +630,29 @@ fn review_2_reamend_missing_opening_pull_is_typed_reject_for_every_participant()
     }
 }
 
+/// The route hash covers no progress, so a repeated opening must not teach a book trades it never made.
+#[test]
+fn a_registration_carries_no_progress() {
+    let state = EntityStateSlice::empty(
+        "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+        1_000,
+    );
+    for (field, value) in [
+        ("status", string("partially_filled")),
+        ("executionSourceAmount", CanonicalValue::BigInt(1.into())),
+    ] {
+        let mut next = resting_route();
+        set(&mut next, field, value).unwrap();
+        let command = tx(EntityTxKind::RegisterCrossJurisdictionSwap, next);
+        let authority = authority("any", 1, "0x1111111111111111111111111111111111111111");
+        let error = setup::opening_refusal(&state, &command, &authority).unwrap_err();
+        assert!(
+            matches!(error, EntityKernelError::RejectedEntityTx { detail, .. }
+            if detail == "CROSS_J_REGISTER_ROUTE_NOT_OPENING:order-1")
+        );
+    }
+}
+
 #[test]
 fn review_2_reamend_users_store_mismatched_ladders_without_hub_admission() {
     for local in [

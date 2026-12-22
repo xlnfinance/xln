@@ -410,13 +410,17 @@ describe('cross-jurisdiction hashledger swap', () => {
     }
 
     const existingState = makeState(targetUser, signer, base, targetHub);
-    existingState.crossJurisdictionSwaps?.set(baseRoute.orderId, { ...baseRoute, status: 'settled' });
+    const opened: CrossJurisdictionSwapRoute = {
+      ...buildPreparedCrossJurisdictionRoute({ ...baseRouteWithoutHash, status: 'intent' }, { runtimeSeed: 'cross-terminal-overwrite', now: 1_000 }),
+      status: 'resting',
+    };
+    existingState.crossJurisdictionSwaps?.set(baseRoute.orderId, { ...opened, status: 'settled' });
     const env = createEmptyEnv('cross-terminal-overwrite');
     env.state.timestamp = 10_000;
     installJurisdictions(env, eth, base);
     const result = await applyEntityTx(env, existingState, {
       type: 'registerCrossJurisdictionSwap',
-      data: { route: { ...baseRoute, status: 'target_prepared' } },
+      data: { route: opened },
     } as any);
 
     expect(result.newState.crossJurisdictionSwaps?.get(baseRoute.orderId)?.status).toBe('settled');
@@ -431,7 +435,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const targetHub = entity('73');
     const targetUser = entity('74');
     const signer = addr('75');
-    const route = withCanonicalCrossJurisdictionRouteHash({
+    const route: CrossJurisdictionSwapRoute = { ...buildPreparedCrossJurisdictionRoute({
       orderId: 'cross-register-fsm',
       makerEntityId: sourceUser,
       hubEntityId: sourceHub,
@@ -450,11 +454,11 @@ describe('cross-jurisdiction hashledger swap', () => {
         amount: 90n,
       },
       priceTicks: 2500n,
-      status: 'resting',
+      status: 'intent',
       createdAt: 1_000,
       updatedAt: 1_000,
       expiresAt: 61_000,
-    });
+    }, { runtimeSeed: 'cross-register-fsm', now: 1_000 }), status: 'resting' };
 
     const targetState = makeState(targetUser, signer, base, targetHub);
     targetState.crossJurisdictionSwaps?.set(route.orderId, route);
@@ -465,16 +469,14 @@ describe('cross-jurisdiction hashledger swap', () => {
       data: { route: { ...route, status: 'settled' } },
     } as any);
     expect(invalidTransition.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe('resting');
-    expect(
-      readEntityFrameEventMessages(invalidTransition.newState).some(message => message.includes('invalid transition resting->settled')),
-    ).toBe(true);
+    expect(invalidTransition.skippedError).toContain('CROSS_J_REGISTER_ROUTE_NOT_OPENING');
 
     const outsiderState = makeState(entity('76'), signer, base, targetHub);
     const outsiderEnv = createEmptyEnv('cross-register-outsider');
     installJurisdictions(outsiderEnv, eth, base);
     const nonParticipant = await applyEntityTx(outsiderEnv, outsiderState, {
       type: 'registerCrossJurisdictionSwap',
-      data: { route: { ...route, status: 'target_prepared' } },
+      data: { route },
     } as any);
     expect(nonParticipant.newState.crossJurisdictionSwaps?.has(route.orderId)).toBe(false);
     expect(readEntityFrameEventMessages(nonParticipant.newState).some(message => message.includes('non-participant entity'))).toBe(true);
