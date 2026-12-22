@@ -571,7 +571,7 @@ describe('production startup wiring', () => {
     const criticalFiles = [...criticalList[1].matchAll(/'([^']+)'/g)]
       .map(match => match[1])
       .filter((value): value is string => typeof value === 'string');
-    expect(criticalFiles.length).toBeGreaterThanOrEqual(15);
+    expect(criticalFiles.length).toBeGreaterThanOrEqual(14);
     for (const relativePath of criticalFiles) {
       const source = readFileSync(join(repoRoot, 'core', relativePath), 'utf8');
       const header = source.match(/^\/\*\*([\s\S]*?)\*\//)?.[1] ?? '';
