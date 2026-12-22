@@ -86,7 +86,8 @@ fn invalid(detail: impl Into<String>) -> ConcreteCheckpointDecodeError {
 
 #[path = "native/checkpoint_owners.rs"]
 mod checkpoint_owners;
-use checkpoint_owners::{expected_entity_roots, partition_state_rows, signer_keyring};
+pub(super) use checkpoint_owners::{EntityRoots, entity_roots};
+use checkpoint_owners::{partition_state_rows, signer_keyring};
 
 fn digest(value: &Value, path: &str) -> Result<[u8; 32], ConcreteCheckpointDecodeError> {
     value
@@ -289,7 +290,11 @@ fn decode_checkpoint(
     } = verify_checkpoint_source(&source)?;
     let frame = object(&frame, "frame")?;
     let durable_envelope = RuntimeDurableEnvelope::decode(&machine, validated_frame.frame_hash)?;
-    let roots = expected_entity_roots(frame)?;
+    let roots = entity_roots(
+        frame
+            .get("canonicalEntityHashes")
+            .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?,
+    )?;
     let owner_rows = partition_state_rows(source.state_rows, &roots)?;
     let keyring = signer_keyring(&configuration, &durable_envelope)?;
     let entities = owner_rows

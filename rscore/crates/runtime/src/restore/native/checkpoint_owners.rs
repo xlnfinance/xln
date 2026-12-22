@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use xln_rscore_crypto::{address_of_private_key, derive_signer_key};
 
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
@@ -10,15 +10,15 @@ use super::{
     exact_fields, hex_bytes, invalid, object,
 };
 
-type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
+pub(in crate::restore) type EntityRoots = BTreeMap<[u8; 32], [u8; 32]>;
 type StateRows = BTreeMap<Vec<u8>, Vec<u8>>;
 
-pub(super) fn expected_entity_roots(
-    frame: &Map<String, Value>,
+/// The certified Entity roots of one frame, a checkpoint or a WAL frame.
+pub(in crate::restore) fn entity_roots(
+    value: &Value,
 ) -> Result<EntityRoots, ConcreteCheckpointDecodeError> {
-    let rows = frame
-        .get("canonicalEntityHashes")
-        .and_then(Value::as_array)
+    let rows = value
+        .as_array()
         .ok_or_else(|| invalid("CANONICAL_ENTITY_HASHES"))?;
     let mut roots = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
@@ -132,15 +132,34 @@ pub(super) fn signer_keyring(
 mod tests {
     #[test]
     fn empty_checkpoint_owner_set_is_explicit_and_has_no_rows() {
-        let frame = serde_json::json!({"canonicalEntityHashes":[]});
-        let roots = super::expected_entity_roots(frame.as_object().unwrap()).unwrap();
+        let roots = super::entity_roots(&serde_json::json!([])).unwrap();
         assert!(roots.is_empty());
         assert!(
             super::partition_state_rows(std::collections::BTreeMap::new(), &roots)
                 .unwrap()
                 .is_empty()
         );
-        assert!(super::expected_entity_roots(&serde_json::Map::new()).is_err());
+        assert!(super::entity_roots(&serde_json::Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_frame_names_every_entity_root_once() {
+        let row = |id: &str, hash: &str| {
+            serde_json::json!({
+                "entityId": format!("0x{}", id.repeat(32)),
+                "hash": format!("0x{}", hash.repeat(32)),
+                "cellCount": 1,
+            })
+        };
+        let mut rows = serde_json::json!([row("11", "aa"), row("22", "BB")]);
+        let roots = super::entity_roots(&rows).unwrap();
+        assert_eq!(
+            roots.into_iter().collect::<Vec<_>>(),
+            [([0x11; 32], [0xaa; 32]), ([0x22; 32], [0xbb; 32])]
+        );
+        rows[1]["entityId"] = rows[0]["entityId"].clone();
+        let error = super::entity_roots(&rows).unwrap_err().to_string();
+        assert!(error.contains("CANONICAL_ENTITY_DUPLICATE"), "{error}");
     }
 
     use super::*;

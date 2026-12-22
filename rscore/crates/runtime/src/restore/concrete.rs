@@ -21,6 +21,7 @@ use crate::{
     RuntimeReplica, RuntimeState, StoredRscoreCheckpoint, apply_runtime,
 };
 
+use super::decode_checkpoint::EntityRoots;
 use super::{AccountWireRestoreError, decode_account_rows};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -71,19 +72,13 @@ pub struct DecodedRuntimeWalFrame {
     /// Canonical Runtime hashes may re-commit an unchanged Entity on a
     /// Runtime-only frame. Retain the Entity id with the root instead of
     /// inferring its owner from a newly emitted Entity output.
-    pub expected_entity_roots: Option<Vec<ExpectedEntityRoot>>,
+    pub expected_entity_roots: Option<EntityRoots>,
     pub expected_previous_frame_hash: [u8; 32],
     pub expected_frame_hash: [u8; 32],
     /// The frame's committed canonical Runtime state hash, when the frame
     /// carries one. Exposed from the one validation pass the decode already
     /// runs so callers never re-parse the frame to read it.
     pub canonical_state_hash: Option<[u8; 32]>,
-}
-
-#[derive(Debug)]
-pub struct ExpectedEntityRoot {
-    pub entity_id: [u8; 32],
-    pub root: [u8; 32],
 }
 
 pub struct RestoredRuntime {
@@ -328,12 +323,12 @@ pub fn replay_decoded_runtime_wal_observed(
                 actual: applied.replica.state.height,
             });
         }
-        for expected in frame.expected_entity_roots.into_iter().flatten() {
+        for (entity_id, root) in frame.expected_entity_roots.into_iter().flatten() {
             let matching = applied
                 .replica
                 .e_replicas
                 .iter()
-                .filter(|(key, _)| key.entity_id == expected.entity_id)
+                .filter(|(key, _)| key.entity_id == entity_id)
                 .collect::<Vec<_>>();
             let [(_, live)] = matching.as_slice() else {
                 return Err(if matching.is_empty() {
@@ -347,7 +342,7 @@ pub fn replay_decoded_runtime_wal_observed(
                     }
                 });
             };
-            assert_entity_root(&live.entity_consensus.state.sections, expected.root)?;
+            assert_entity_root(&live.entity_consensus.state.sections, root)?;
         }
         let mut replica = applied.replica;
         replica.durable.advance_frame_hash(
