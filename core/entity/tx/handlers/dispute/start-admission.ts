@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { ethers } from 'ethers';
 
@@ -23,6 +23,7 @@ const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 
 type ProofPayment = Readonly<{ hashlock: string; paysLeft: boolean; deadline: number }>;
 
+/** The user names the route, so a wrong name is this command's refusal. */
 export const validateCrossJurisdictionDisputeRoute = (
   state: EntityState,
   tx: StartTx,
@@ -31,7 +32,7 @@ export const validateCrossJurisdictionDisputeRoute = (
   if (!routeId) return;
   const route = state.crossJurisdictionSwaps?.get(routeId);
   if (!route || route.orderId !== routeId) {
-    throw haltRuntimeFailure("DISPUTE_START_CROSS_J_ROUTE_MISSING", `DISPUTE_START_CROSS_J_ROUTE_MISSING:${routeId}`);
+    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_MISSING", `DISPUTE_START_CROSS_J_ROUTE_MISSING:${routeId}`);
   }
   const localEntityId = state.entityId.toLowerCase();
   const counterpartyId = tx.data.counterpartyEntityId.toLowerCase();
@@ -52,16 +53,16 @@ export const validateCrossJurisdictionDisputeRoute = (
   // same Account onto both legs is ambiguous and is rejected rather than
   // silently choosing one financial role.
   if (isSourceAccount === isTargetAccount) {
-    throw haltRuntimeFailure("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH", `DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${routeId}`);
+    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH", `DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${routeId}`);
   }
   if (isCrossJurisdictionTerminalStatus(route.status)) {
-    throw haltRuntimeFailure("DISPUTE_START_CROSS_J_ROUTE_INACTIVE", `DISPUTE_START_CROSS_J_ROUTE_INACTIVE:${routeId}:${route.status}`);
+    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_INACTIVE", `DISPUTE_START_CROSS_J_ROUTE_INACTIVE:${routeId}:${route.status}`);
   }
   // Owner invariant: a cross-j swap leg is defined by paired registry pulls.
   // Without source+target pull commitments there is nothing for applyPull to
   // settle from the reveal registry — reject before drafting disputeStart.
   if (!route.sourcePull || !route.targetPull) {
-    throw haltRuntimeFailure("DISPUTE_START_CROSS_J_PULLS_MISSING", `DISPUTE_START_CROSS_J_PULLS_MISSING:${routeId}`);
+    throw rejectFailure("DISPUTE_START_CROSS_J_PULLS_MISSING", `DISPUTE_START_CROSS_J_PULLS_MISSING:${routeId}`);
   }
 };
 
@@ -171,10 +172,7 @@ export const admitDisputeStart = (
   }
   const account = getEntityAccountForWrite(state.accounts, counterpartyId);
   if (!account) return null;
-  const readinessIssues = collectDisputeEvidenceReadinessIssues(
-    account,
-    Number(state.timestamp ?? 0),
-  );
+  const readinessIssues = collectDisputeEvidenceReadinessIssues(state, account);
   if (readinessIssues.length > 0) {
     addMessage(
       state,

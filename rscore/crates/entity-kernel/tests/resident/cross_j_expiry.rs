@@ -20,18 +20,18 @@ fn cross_j_r7_expiry_executes_collective_sweep_in_the_same_frame_w1_w4() {
         )
         .unwrap();
         let base_root = accounts.accounts_root();
-        let hook = |id: &str, trigger_at, reason: &str| ScheduledHook {
+        let hook = |id: &str, trigger_at, order_id: &str| ScheduledHook {
             id: id.into(),
             trigger_at,
             kind: ScheduledHookKind::CrossJOrderbookSweep {
-                reason: reason.into(),
+                order_id: order_id.into(),
             },
         };
         let crontab = CrontabState {
             tasks: BTreeMap::new(),
             hooks: ScheduledHookMap::restore(BTreeMap::from([
                 (R7_EXPIRY.into(), hook(R7_EXPIRY, TIMESTAMP - 1, R7_EXPIRY)),
-                ("empty-reason".into(), hook("empty-reason", TIMESTAMP, "")),
+                ("second".into(), hook("second", TIMESTAMP, "second")),
                 ("future".into(), hook("future", TIMESTAMP + 1, "future")),
             ]))
             .unwrap(),
@@ -88,22 +88,8 @@ fn cross_j_r7_expiry_executes_collective_sweep_in_the_same_frame_w1_w4() {
         let hooks = &result.state.crontab.as_ref().unwrap().hooks;
         assert_eq!(hooks.len(), 1);
         assert!(hooks.contains_key("future"));
-        let sweeps = result
-            .entity_frame_events
-            .iter()
-            .filter_map(|event| match event {
-                EntityFrameEvent::Status { message }
-                    if message.starts_with("🌉 Cross-j orderbook sweep") =>
-                {
-                    Some(message.clone())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(sweeps, vec![
-            format!("🌉 Cross-j orderbook sweep: {R7_EXPIRY} expired=0 closedOffers=0 waiting=0"),
-            "🌉 Cross-j orderbook sweep: cross-j-orderbook-sweep expired=0 closedOffers=0 waiting=0".into(),
-        ]);
+        // An order that is already forgotten asks for nothing.
+        assert!(result.entity_frame_events.is_empty());
         let evidence = (
             result.commitments,
             result.entity_frame_events,

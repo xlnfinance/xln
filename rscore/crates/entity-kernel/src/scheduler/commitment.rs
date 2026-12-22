@@ -60,8 +60,8 @@ fn hook_data(hook: &ScheduledHookKind) -> Result<CanonicalValue, EntityKernelErr
             ("accountId", CanonicalValue::String(account_id.clone())),
             ("boardEpoch", number("boardEpoch", *board_epoch)?),
         ],
-        ScheduledHookKind::CrossJOrderbookSweep { reason } => {
-            vec![("reason", CanonicalValue::String(reason.clone()))]
+        ScheduledHookKind::CrossJOrderbookSweep { order_id } => {
+            vec![("orderId", CanonicalValue::String(order_id.clone()))]
         }
     };
     Ok(object(values))

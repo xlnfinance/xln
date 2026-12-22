@@ -24,7 +24,7 @@ export const ENTITY_TX_CROSS_J_SCHEMAS = {
     required: { routeId: 'string', observedCounterpartyEntityId: 'string' },
     optional: { observedAt: 'integer' },
   },
-  orderbookSweepCrossJurisdiction: { optional: { reason: 'string' } },
+  orderbookSweepCrossJurisdiction: { required: { orderId: 'string' } },
   admitCrossJurisdictionBookOrder: {
     required: { route: 'record' },
     optional: { reason: 'string' },

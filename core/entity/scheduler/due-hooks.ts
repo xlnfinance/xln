@@ -181,7 +181,7 @@ const processDueHook = (
         signerId: firstValidator,
         entityTxs: [{
           type: 'orderbookSweepCrossJurisdiction',
-          data: { reason: String(hook.data.reason || 'cross-j-orderbook-sweep') },
+          data: { orderId: hook.data.orderId },
         }],
       });
       return;

@@ -22,20 +22,18 @@ export const finalizedTargetReveal = (
   const stackId = getJurisdictionStackId(config);
   const self = jTx.entityId.toLowerCase();
   const peer = registration.counterpartyEntity.toLowerCase();
-  return [...(state.crossJurisdictionSwaps?.values() ?? [])].some(route => {
-    if (registration.targetRole) {
-      return route.target.jurisdiction === stackId
-        && route.target.counterpartyEntityId.toLowerCase() === self
-        && route.target.entityId.toLowerCase() === peer
-        && route.targetPull?.fullHash === registration.fullHash
-        && route.targetPull.partialRoot === registration.partialRoot
-        && route.targetRegistryRecord?.fillRatio === registration.witness.fillRatio;
-    }
-    return route.source.jurisdiction === stackId
-      && route.source.counterpartyEntityId.toLowerCase() === self
-      && route.source.entityId.toLowerCase() === peer
-      && route.sourcePull?.fullHash === registration.fullHash
-      && route.sourcePull.partialRoot === registration.partialRoot
-      && route.sourceRegistryRecord?.fillRatio === registration.witness.fillRatio;
+  const { targetRole } = registration;
+  const route = [...(state.crossJurisdictionSwaps?.values() ?? [])].find(({ source, target, sourcePull, targetPull }) => {
+    const leg = targetRole ? target : source;
+    const pull = targetRole ? targetPull : sourcePull;
+    return leg.jurisdiction === stackId
+      && (targetRole ? leg.counterpartyEntityId : leg.entityId).toLowerCase() === (targetRole ? self : peer)
+      && (targetRole ? leg.entityId : leg.counterpartyEntityId).toLowerCase() === (targetRole ? peer : self)
+      && pull?.fullHash === registration.fullHash
+      && pull.partialRoot === registration.partialRoot;
   });
+  // An Entity forgets an order only when no chain accepts its reveal any more.
+  if (!route) return true;
+  const record = targetRole ? route.targetRegistryRecord : route.sourceRegistryRecord;
+  return record?.fillRatio === registration.witness.fillRatio;
 };

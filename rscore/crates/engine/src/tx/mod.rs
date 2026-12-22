@@ -257,6 +257,30 @@ pub enum AccountTx {
 }
 
 impl AccountTx {
+    /// The order this work opens or closes. The names of same-chain orders come along: ids are unique.
+    pub fn cross_j_order_id(&self) -> Option<&str> {
+        fn field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
+            let CanonicalValue::Object(fields) = value else {
+                return None;
+            };
+            Some(&fields.iter().find(|(key, _)| key == name)?.1)
+        }
+        fn nested<'a>(data: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+            match field(field(data, name)?, "orderId")? {
+                CanonicalValue::String(order_id) => Some(order_id),
+                _ => None,
+            }
+        }
+        match self {
+            Self::CrossPullLock { data } => nested(data, "crossJurisdiction"),
+            Self::CrossPullClose { data } => nested(data, "proof"),
+            Self::SwapOffer { offer_id, .. } | Self::SwapCancelRequest { offer_id } => {
+                Some(offer_id)
+            }
+            _ => None,
+        }
+    }
+
     pub const fn wire_name(&self) -> &'static str {
         match self {
             Self::DirectPayment { .. } => "direct_payment",

@@ -90,6 +90,7 @@ fn account_view() -> LocalAccountFinancialView {
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        queued_order_ids: Default::default(),
         outstanding_txs: 0,
         staged: Vec::new(),
         pull_preflights: Vec::new(),

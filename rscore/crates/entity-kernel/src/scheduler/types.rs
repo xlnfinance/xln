@@ -55,7 +55,7 @@ pub enum ScheduledHookKind {
         board_epoch: u64,
     },
     CrossJOrderbookSweep {
-        reason: String,
+        order_id: String,
     },
 }
 

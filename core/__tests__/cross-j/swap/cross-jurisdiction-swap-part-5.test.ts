@@ -309,35 +309,32 @@ describe('cross-jurisdiction target dispute route selection', () => {
     const signer = addr('82');
     const state = makeState(sourceUser, signer, makeJurisdiction('Ethereum', 1, '11', '12'), sourceHub);
 
-    await expect(
-      applyEntityTx(env, state, {
-        type: 'disputeStart',
-        data: { counterpartyEntityId: sourceHub, crossJurisdictionRouteId: 'missing-route' },
-      }),
-    ).rejects.toThrow('DISPUTE_START_CROSS_J_ROUTE_MISSING:missing-route');
+    const refused = await applyEntityTx(env, state, {
+      type: 'disputeStart',
+      data: { counterpartyEntityId: sourceHub, crossJurisdictionRouteId: 'missing-route' },
+    });
+    expect(refused.skippedError).toContain('DISPUTE_START_CROSS_J_ROUTE_MISSING:missing-route');
   });
 
   test('route-bound disputeStart rejects a route from another bilateral account', async () => {
     const fixture = makeTargetDisputeRouteSelectionFixture('cross-route-bound-role-mismatch');
     const route = fixture.buildRoute('wrong-target-account', { targetHub: entity('99') });
     fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-    await expect(
-      applyEntityTx(fixture.env, fixture.state, {
-        type: 'disputeStart',
-        data: { counterpartyEntityId: fixture.targetHub, crossJurisdictionRouteId: route.orderId },
-      }),
-    ).rejects.toThrow(`DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${route.orderId}`);
+    const refused = await applyEntityTx(fixture.env, fixture.state, {
+      type: 'disputeStart',
+      data: { counterpartyEntityId: fixture.targetHub, crossJurisdictionRouteId: route.orderId },
+    });
+    expect(refused.skippedError).toContain(`DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${route.orderId}`);
   });
 
   test('route-bound disputeStart requires source and target pulls', async () => {
     const fixture = makeTargetDisputeRouteSelectionFixture('cross-route-bound-pulls-missing');
     const route = fixture.buildRoute('no-target-pull', { withoutTargetPull: true });
     fixture.state.crossJurisdictionSwaps?.set(route.orderId, route);
-    await expect(
-      applyEntityTx(fixture.env, fixture.state, {
-        type: 'disputeStart',
-        data: { counterpartyEntityId: fixture.targetHub, crossJurisdictionRouteId: route.orderId },
-      }),
-    ).rejects.toThrow(`DISPUTE_START_CROSS_J_PULLS_MISSING:${route.orderId}`);
+    const refused = await applyEntityTx(fixture.env, fixture.state, {
+      type: 'disputeStart',
+      data: { counterpartyEntityId: fixture.targetHub, crossJurisdictionRouteId: route.orderId },
+    });
+    expect(refused.skippedError).toContain(`DISPUTE_START_CROSS_J_PULLS_MISSING:${route.orderId}`);
   });
 });

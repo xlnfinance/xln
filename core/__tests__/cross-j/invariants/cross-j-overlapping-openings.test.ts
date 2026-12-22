@@ -1,3 +1,4 @@
+import { storeCrossJurisdictionRoute } from '../../../entity/tx/handlers/cross-j/route-lifetime';
 import { expect, test } from 'bun:test';
 import { getBytes } from 'ethers';
 
@@ -120,7 +121,7 @@ const setup = (
       };
     }
     const intents = new Map(routes.map(route => [route.orderId, cloneCrossJurisdictionRoute(route)]));
-    if (self === hub.source) state.crossJurisdictionSwaps = intents;
+    if (self === hub.source) for (const route of intents.values()) storeCrossJurisdictionRoute(state, route);
     if (self.env === user.env) state.crossJurisdictionAuthorizations = intents;
     addReplica(self.env, state, self.signer);
     const peerRuntimeId = (self.env === hub.env ? user : hub).env.runtimeId!;

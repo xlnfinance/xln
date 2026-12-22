@@ -283,7 +283,7 @@ fn admit_finalize<'a>(
             "ℹ️ disputeFinalize already present in batch lifecycle for {last4}"
         )));
     }
-    let issues = readiness_issues(dispute.dispute_prepare.as_ref(), state.timestamp)?;
+    let issues = readiness_issues(state, dispute.dispute_prepare.as_ref())?;
     if !issues.is_empty() {
         let timeout_sec = value.u64_field("disputeTimeout").unwrap_or(0);
         let retry_delay_ms = finalize_retry_delay_ms(state.timestamp, timeout_sec);

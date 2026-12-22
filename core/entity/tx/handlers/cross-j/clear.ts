@@ -324,7 +324,8 @@ const validateClearMaterialization = (
     throw new MalformedEntityFrameInputError('materializeCrossJurisdictionClear', `CROSS_J_CLEAR_MATERIALIZE_PROPOSER_INVALID:${claimedProposer || 'missing'}:${expectedProposer || 'missing'}`);
   }
   const storedRoute = state.crossJurisdictionSwaps?.get(orderId);
-  if (!storedRoute || storedRoute.status !== 'clear_requested') {
+  if (!storedRoute) throw rejectFailure('CROSS_J_CLEAR_ROUTE_MISSING', `CROSS_J_CLEAR_ROUTE_MISSING:${orderId}`);
+  if (storedRoute.status !== 'clear_requested') {
     throw haltRuntimeFailure("CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING", `CROSS_J_CLEAR_MATERIALIZE_INTENT_MISSING:${orderId}`);
   }
   const route = withCanonicalCrossJurisdictionRouteHash(storedRoute);

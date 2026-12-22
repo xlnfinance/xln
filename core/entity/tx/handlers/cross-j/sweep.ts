@@ -1,10 +1,8 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
-
-import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/orderbook';
 import {
   isCrossJurisdictionRouteExpired,
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j/index';
+import { crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { EntityInput, EntityState } from '../../../types';
@@ -12,7 +10,13 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
 import type { AccountTxTarget } from '../account';
+import { normalizeEntityRef } from '../../account-key';
 import { handleRequestCrossJurisdictionClearEntityTx } from './clear';
+import {
+  armCrossJurisdictionRoute,
+  deleteCrossJurisdictionRoute,
+  isCrossJurisdictionRouteNeeded,
+} from './route-lifetime';
 
 type CrossJurisdictionSweepTx = Extract<EntityTx, { type: 'orderbookSweepCrossJurisdiction' }>;
 
@@ -22,8 +26,7 @@ type CrossJurisdictionSweepResult = {
   accountTxs?: AccountTxTarget[];
 };
 
-
-
+/** The wake of one order: close it after its expiry, and forget it after its end. */
 export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -31,51 +34,32 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
 ): CrossJurisdictionSweepResult => {
+  const { orderId } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
-  const now = deterministicEntityTimestamp(newState, env);
-  let expiredRoutes = 0;
-  let closedOffers = 0;
-  let waitingRoutes = 0;
+  const now = newState.timestamp;
+  const route = newState.crossJurisdictionSwaps?.get(orderId);
+  // A repeated wake of an order that is already forgotten.
+  if (!route) return { newState, outputs: [] };
 
-  for (const [orderId, route] of [...(newState.crossJurisdictionSwaps?.entries?.() ?? [])]) {
-    if (isCrossJurisdictionTerminalStatus(route.status)) continue;
-
-    // Book TTL sweep only — pull reveal deadlines are not sealed into the route.
-    // Settlement finality is dispute-relative seconds on L1.
-    const routeExpired = isCrossJurisdictionRouteExpired(route, now);
-    if (!routeExpired) {
-      waitingRoutes++;
-      continue;
-    }
-
-    expiredRoutes++;
-    const sourceHubId = String(route.source.counterpartyEntityId || '').toLowerCase();
-    if (!sourceHubId) throw haltRuntimeFailure("CROSS_J_SWEEP_SOURCE_HUB_MISSING", `CROSS_J_SWEEP_SOURCE_HUB_MISSING:${orderId}`);
-    if (String(newState.entityId || '').toLowerCase() !== sourceHubId) {
-      waitingRoutes++;
-      continue;
-    }
-    // An unmaterialized intent (no pulls) holds no book order or lock: there is
-    // nothing to clear, and clearing it was a CROSS_J_CLEAR_CORRUPT_ROUTE halt.
-    // Counted as expired exactly as before, so committed sweep events replay.
-    if (!route.sourcePull || !route.targetPull) continue;
-    const clear = handleRequestCrossJurisdictionClearEntityTx(
-      env,
-      newState,
-      { type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } },
-      storageChanges,
-      true,
-    );
-    outputs.push(...clear.outputs);
-    accountTxs.push(...(clear.accountTxs ?? []));
-    if (clear.accountTxs?.some(operation => operation.tx.type === 'cross_pull_close')) closedOffers++;
+  if (now >= crossJRouteEnd(route) && !isCrossJurisdictionRouteNeeded(env, newState, route)) {
+    deleteCrossJurisdictionRoute(newState, route);
+    addMessage(newState, `🌉 Cross-j order ${orderId} forgotten`);
+    return { newState, outputs: [] };
   }
-  addMessage(
+  armCrossJurisdictionRoute(newState, route);
+  // Only the source Hub closes, and an intent without Pulls has nothing to close.
+  if (
+    isCrossJurisdictionTerminalStatus(route.status)
+    || !isCrossJurisdictionRouteExpired(route, now)
+    || normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(newState.entityId)
+    || !route.sourcePull
+    || !route.targetPull
+  ) return { newState, outputs: [] };
+  return handleRequestCrossJurisdictionClearEntityTx(
+    env,
     newState,
-    `🌉 Cross-j orderbook sweep${entityTx.data?.reason ? `: ${entityTx.data.reason}` : ''} ` +
-    `expired=${expiredRoutes} closedOffers=${closedOffers} waiting=${waitingRoutes}`,
+    { type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } },
+    storageChanges,
+    true,
   );
-  return { newState, outputs, accountTxs };
 };

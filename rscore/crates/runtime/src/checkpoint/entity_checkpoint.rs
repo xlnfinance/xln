@@ -211,7 +211,7 @@ fn hook_kind(value: &Value, path: &str) -> Result<ScheduledHookKind, EntityCheck
             }
         }
         "cross_j_orderbook_sweep" => ScheduledHookKind::CrossJOrderbookSweep {
-            reason: text("reason")?,
+            order_id: text("orderId")?,
         },
         _ => {
             return Err(invalid(format!("HOOK_TYPE:{path}:{kind}")));

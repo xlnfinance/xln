@@ -374,6 +374,24 @@ fn start_waits_for_cooldown_and_book_removals() {
         ]
     );
 
+    // The book owner may have forgotten an order that is over: its answer is not awaited.
+    let route = |expires_at| {
+        let expiry = number(expires_at, "test").unwrap();
+        CanonicalValue::Object(vec![("expiresAt".into(), expiry)])
+    };
+    case.state.cross_jurisdiction_swaps = Some(
+        crate::EntityCanonicalCollection::from_entries([
+            ("offer-1".into(), route(1_000)),
+            ("offer-2".into(), route(1_001)),
+        ])
+        .expect("routes"),
+    );
+    let preparation = CanonicalValue::Object(pending(1_000, &["offer-1", "offer-2"]));
+    assert_eq!(
+        readiness_issues(&case.state, Some(&preparation)).expect("issues"),
+        ["orderbookRemovals:1"]
+    );
+
     // A removal ACK drafts the start by itself once it was the last one.
     for (ids, expected) in [
         (&["offer-2"][..], None),

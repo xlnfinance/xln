@@ -48,7 +48,8 @@ fn only_matching_finalized_registry_projection_retires_target_witness() {
     )
     .unwrap();
     register_governance_attempt(&mut replica, &attempt).unwrap();
-    assert!(!finalized_target_reveal(&replica, &attempt).unwrap());
+    // An Entity forgets an order only when no chain accepts its reveal any more.
+    assert!(finalized_target_reveal(&replica, &attempt).unwrap());
     let route = json!({"target":{"jurisdiction":format!("stack:2:{}",hex(&[0x11;20])),
         "entityId":hex(&registration.counterparty_entity),"counterpartyEntityId":hex(&key.entity_id)},
         "targetPull":{"fullHash":hex(&registration.full_hash),"partialRoot":hex(&registration.partial_root)},
@@ -68,11 +69,13 @@ fn only_matching_finalized_registry_projection_retires_target_witness() {
         .entity
         .cross_jurisdiction_swaps = Some(routes);
     assert!(finalized_target_reveal(&replica, &attempt).unwrap());
-    for (path, value) in [
-        ("/target/jurisdiction", json!("stack:3:wrong")),
-        ("/target/entityId", json!(hex(&[0x99; 32]))),
-        ("/targetPull/fullHash", json!(hex(&[0x88; 32]))),
-        ("/targetRegistryRecord/fillRatio", json!(1)),
+    for (path, value, finalized) in [
+        ("/targetRegistryRecord/fillRatio", json!(1), false),
+        ("/targetRegistryRecord", json!({}), false),
+        // Another chain, pair or ladder is another order, so ours is forgotten.
+        ("/target/jurisdiction", json!("stack:3:wrong"), true),
+        ("/target/entityId", json!(hex(&[0x99; 32])), true),
+        ("/targetPull/fullHash", json!(hex(&[0x88; 32])), true),
     ] {
         let mut wrong = route.clone();
         *wrong.pointer_mut(path).unwrap() = value;
@@ -90,8 +93,9 @@ fn only_matching_finalized_registry_projection_retires_target_witness() {
             .unwrap()
             .entity
             .cross_jurisdiction_swaps = Some(routes);
-        assert!(
-            !finalized_target_reveal(&replica, &attempt).unwrap(),
+        assert_eq!(
+            finalized_target_reveal(&replica, &attempt).unwrap(),
+            finalized,
             "{path}"
         );
     }

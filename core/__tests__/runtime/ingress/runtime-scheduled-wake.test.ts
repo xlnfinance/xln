@@ -465,7 +465,7 @@ describe('runtime scheduled wake', () => {
       id: 'cross-j-sweep:self',
       triggerAt: 9_000,
       type: 'cross_j_orderbook_sweep',
-      data: { reason: 'scheduled-wake-self-action-test' },
+      data: { orderId: 'forgotten-order' },
     });
     const tx: ScheduledWakeTx = {
       type: 'scheduledWake',
@@ -480,9 +480,7 @@ describe('runtime scheduled wake', () => {
     const result = await applyEntityFrameWithMaterializedTestInfraContext(env, state, [tx], env.state.timestamp);
 
     expect(result.outputs).toEqual([]);
-    expect(readEntityFrameEventMessages(result.newState)).toContain(
-      '🌉 Cross-j orderbook sweep: scheduled-wake-self-action-test expired=0 closedOffers=0 waiting=0',
-    );
+    expect(result.newState.crontabState?.hooks.has('cross-j-sweep:self')).toBe(false);
   });
 
   test('accepts newly due jobs while a canonical wake waits for its frame', async () => {

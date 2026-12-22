@@ -97,9 +97,9 @@ pub use state::{
     AccountDisputeConfig, AccountReplica, AccountState, AccountStateSeed, LendingIntentKind,
 };
 pub use swap::{
-    SwapMarketPolicy, SwapNetAuthorization, SwapOffer, SwapOfferSnapshot, SwapToken,
-    assert_fill_authorization, canonical_pair_orientation, cross_j_offer_has_place,
-    cross_j_offer_terms_error, fill_policy_fee,
+    MAX_ACCOUNT_CROSS_J_SWAP_OFFERS, SwapMarketPolicy, SwapNetAuthorization, SwapOffer,
+    SwapOfferSnapshot, SwapToken, assert_fill_authorization, canonical_pair_orientation,
+    cross_j_offer_has_place, cross_j_offer_terms_error, fill_policy_fee,
 };
 pub use tx::apply_result::AccountOutput;
 pub use tx::handlers::htlc::{

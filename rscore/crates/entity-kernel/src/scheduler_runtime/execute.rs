@@ -83,7 +83,7 @@ pub enum SchedulerCommand {
     },
     BroadcastQueuedDisputeFinalization,
     CrossJOrderbookSweep {
-        reason: String,
+        order_id: String,
     },
     HubRebalance,
 }
@@ -565,13 +565,9 @@ pub fn execute_crontab(
                     }
                 }
             }
-            ScheduledHookKind::CrossJOrderbookSweep { reason } => {
+            ScheduledHookKind::CrossJOrderbookSweep { order_id } => {
                 commands.push(SchedulerCommand::CrossJOrderbookSweep {
-                    reason: if reason.is_empty() {
-                        "cross-j-orderbook-sweep".into()
-                    } else {
-                        reason.clone()
-                    },
+                    order_id: order_id.clone(),
                 });
             }
             ScheduledHookKind::BoardHankoRefresh { .. } => {

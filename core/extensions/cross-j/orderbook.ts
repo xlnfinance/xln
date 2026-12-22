@@ -260,6 +260,14 @@ export const markCrossJurisdictionBookAdmissionClosed = (
   admission.updatedAt = now;
 };
 
+export const deleteCrossJurisdictionBookAdmission = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
+  const key = crossJurisdictionBookAdmissionKey(route);
+  const admission = state.crossJurisdictionBookAdmissions?.get(key);
+  if (!admission) return;
+  state.crossJurisdictionBookAdmissions?.delete(key);
+  readAdmissionRouteIndex(state)?.delete(admissionRouteIndexKey(admission.orderId, admission.routeHash));
+};
+
 export const getCrossJurisdictionBookAdmissionError = (
   currentEntityState: EntityState,
   route: CrossJurisdictionSwapRoute,

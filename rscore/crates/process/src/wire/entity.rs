@@ -334,7 +334,7 @@ fn decode_hook_kind(
             board_epoch: number_at(2, "crontabHookBoardEpoch")?,
         }),
         8 if row.len() == 2 => Ok(ScheduledHookKind::CrossJOrderbookSweep {
-            reason: text_at(1, "crontabHookReason")?,
+            order_id: text_at(1, "crontabHookOrderId")?,
         }),
         _ => Err(ProcessError::Tag { field, value: tag }),
     }

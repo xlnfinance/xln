@@ -3,6 +3,7 @@ import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { createDefaultDelta } from '../../../../account/state/delta';
 import { computeAccountStateRoot } from '../../../../account/commitment/state-root';
 import { handleOrderbookSweepCrossJurisdictionEntityTx } from '../../../../entity/tx/handlers/cross-j/sweep';
+import { initCrontab } from '../../../../entity/scheduler';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
 import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
 import {
@@ -78,6 +79,7 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
     [target, targetUser, 'target'],
   ] as const) {
     state.timestamp = expiresAt;
+    state.crontabState = initCrontab();
     state.crossJurisdictionSwaps?.set(route.orderId, route);
     const account = getTestAccountForWrite(state, peer);
     const pull = leg === 'source' ? route.sourcePull! : route.targetPull!;
@@ -113,15 +115,15 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
   env.state.timestamp = expiresAt - 1;
   const beforeExpiry = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
     type: 'orderbookSweepCrossJurisdiction',
-    data: { reason: 'expiry-regression' },
+    data: { orderId: route.orderId },
   });
-  expect(beforeExpiry.accountTxs).toHaveLength(0);
+  expect(beforeExpiry.accountTxs).toBeUndefined();
   expect(beforeExpiry.outputs).toHaveLength(0);
   source.timestamp = expiresAt;
   env.state.timestamp = expiresAt;
   const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
     type: 'orderbookSweepCrossJurisdiction',
-    data: { reason: 'expiry-regression' },
+    data: { orderId: route.orderId },
   });
   expect(swept.accountTxs).toHaveLength(1);
   const sourceClose = swept.accountTxs![0]!;
@@ -158,13 +160,13 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);
   }
   expect(getTestAccountForWrite(swept.newState, sourceUser).state.swapOffers.size).toBe(0);
-  expect(
-    readEntityFrameEventMessages(swept.newState).some(message => message.includes('expired=1 closedOffers=1')),
-  ).toBe(true);
+  expect(readEntityFrameEventMessages(swept.newState)).toContain(
+    `🌉 Cross-j clear ${route.orderId} queued atomic Hub pure-cancel close`,
+  );
   const repeated = handleOrderbookSweepCrossJurisdictionEntityTx(env, swept.newState, {
     type: 'orderbookSweepCrossJurisdiction',
-    data: { reason: 'repeat' },
+    data: { orderId: route.orderId },
   });
-  expect(repeated.accountTxs).toHaveLength(0);
+  expect(repeated.accountTxs).toBeUndefined();
   expect(repeated.outputs).toHaveLength(0);
 });

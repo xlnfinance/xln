@@ -5,7 +5,6 @@ import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/ord
 import {
   buildCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
-  isCrossJurisdictionRouteExpired,
   isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../../extensions/cross-j/index';
@@ -26,6 +25,9 @@ import {
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
+import { crossJExpiryError, crossJRouteEnd } from '../../../../extensions/cross-j/deadlines';
+import { LIMITS } from '../../../../config/constants';
+import { storeCrossJurisdictionRoute } from './route-lifetime';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
 import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
@@ -103,9 +105,8 @@ const authorizeCrossJurisdictionIntent = (
   if (route.status !== 'intent' || route.sourcePull || route.targetPull) {
     throw haltRuntimeFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
   }
-  if (isCrossJurisdictionRouteExpired(route, deterministicEntityTimestamp(state, env))) {
-    throw rejectFailure("CROSS_J_USER_AUTH_EXPIRED", `CROSS_J_USER_AUTH_EXPIRED:${route.orderId}`);
-  }
+  const expiryError = crossJExpiryError(route.expiresAt, deterministicEntityTimestamp(state, env));
+  if (expiryError) throw rejectFailure('CROSS_J_USER_AUTH_EXPIRY', `CROSS_J_USER_AUTH_EXPIRY:${route.orderId}:${expiryError}`);
   if (role === 'source') committedCrossJSourceResponseWindowMs(state, route);
   // Sibling-dispute fanout needs every participant's signer. Admitting a route
   // with a blank targetSignerId (or hub signer) lets DisputeStarted throw inside
@@ -151,6 +152,20 @@ const authorizeCrossJurisdictionIntent = (
   return { newState: state, outputs };
 };
 
+/** Why this user's Account may not leave one more intent waiting for its Pulls, or null. */
+const waitingIntentPlaceError = (state: EntityState, route: CrossJurisdictionSwapRoute): string | null => {
+  const user = normalizeEntityRef(route.source.entityId);
+  const accountId = findAccountKey(state, user);
+  if (!accountId || state.accounts.get(accountId)?.status !== 'active') return 'source Account is not active';
+  let waiting = 0;
+  for (const stored of state.crossJurisdictionSwaps?.values() ?? []) {
+    if (stored.status === 'intent' && normalizeEntityRef(stored.source.entityId) === user) waiting += 1;
+  }
+  return waiting >= LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS
+    ? `too many waiting orders: max ${LIMITS.MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}`
+    : null;
+};
+
 /** The sender (the user's Runtime) controls the route: refusals are typed rejects. */
 const prepareRawCrossJurisdictionIntent = (
   env: EntityRuntimeContext,
@@ -164,8 +179,9 @@ const prepareRawCrossJurisdictionIntent = (
   assertCrossJurisdictionRouteTokensKnown(route);
   const refusal = permanentOfferRefusal(route);
   if (refusal) throw rejectFailure('CROSS_J_RAW_PREPARE_OFFER_INVALID', `CROSS_J_RAW_PREPARE_OFFER_INVALID:${refusal}`);
-  if (isCrossJurisdictionRouteExpired(route, deterministicEntityTimestamp(state, env))) {
-    addMessage(state, `❌ Cross-j prepare ${route.orderId} expired`);
+  const expiryError = crossJExpiryError(route.expiresAt, deterministicEntityTimestamp(state, env));
+  if (expiryError) {
+    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${expiryError}`);
     return { newState: state, outputs };
   }
   try {
@@ -180,11 +196,7 @@ const prepareRawCrossJurisdictionIntent = (
     );
     return { newState: state, outputs };
   }
-  state.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-    state.crossJurisdictionSwaps,
-    cloneCrossJurisdictionRoute,
-  );
-  const existing = state.crossJurisdictionSwaps.get(route.orderId);
+  const existing = state.crossJurisdictionSwaps?.get(route.orderId);
   if (
     existing
     && isCrossJurisdictionTerminalStatus(existing.status)
@@ -239,7 +251,12 @@ const prepareRawCrossJurisdictionIntent = (
     }
     return { newState: state, outputs };
   }
-  state.crossJurisdictionSwaps.set(route.orderId, cloneCrossJurisdictionRoute(route));
+  const placeError = waitingIntentPlaceError(state, route);
+  if (placeError) {
+    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${placeError}`);
+    return { newState: state, outputs };
+  }
+  storeCrossJurisdictionRoute(state, cloneCrossJurisdictionRoute(route));
   const firstValidator = state.config.validators[0];
   if (!firstValidator) throw haltRuntimeFailure("CROSS_J_SOURCE_HUB_PROPOSER_MISSING", `CROSS_J_SOURCE_HUB_PROPOSER_MISSING:${route.orderId}`);
   outputs.push({ entityId: state.entityId, signerId: firstValidator, entityTxs: [] });
@@ -253,21 +270,14 @@ const prepareMaterializedCrossJurisdictionRoute = (
   outputs: EntityInput[],
 ): CrossJSetupResult => {
   const preparedRoute = validatePreparedCrossJurisdictionRoute(state, route);
-  state.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-    state.crossJurisdictionSwaps,
-    cloneCrossJurisdictionRoute,
-  );
-  const existing = state.crossJurisdictionSwaps.get(preparedRoute.orderId);
+  const existing = state.crossJurisdictionSwaps?.get(preparedRoute.orderId);
   const transitionError = validateCrossJurisdictionRouteTransition(existing, preparedRoute);
   if (transitionError) {
     addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${transitionError}`);
     return { newState: state, outputs };
   }
   const publicPreparedRoute = cloneCrossJurisdictionRoute(preparedRoute);
-  state.crossJurisdictionSwaps.set(
-    publicPreparedRoute.orderId,
-    mergeCrossJurisdictionRoute(existing, publicPreparedRoute),
-  );
+  storeCrossJurisdictionRoute(state, mergeCrossJurisdictionRoute(existing, publicPreparedRoute));
   const readyRoute = { ...cloneCrossJurisdictionRoute(publicPreparedRoute), status: 'resting' as const };
   // Both Account legs originate in one committed Entity frame. Routing them
   // together prevents one sibling from observing a half-created swap.
@@ -392,7 +402,11 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
     }
     return { newState: stateForEntityTx(entityState, options), outputs: [] };
   }
-  if (!existing || existing.sourcePull || existing.targetPull || existing.status !== 'intent') {
+  if (!existing) {
+    // The order expired and was forgotten while this command waited for its frame.
+    throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', `CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:${entityTx.data.route.orderId}`);
+  }
+  if (existing.sourcePull || existing.targetPull || existing.status !== 'intent') {
     throw haltRuntimeFailure("CROSS_J_MATERIALIZE_INTENT_MISSING", `CROSS_J_MATERIALIZE_INTENT_MISSING:${entityTx.data.route.orderId}`);
   }
   if (materializedIntentBytes(entityTx.data.route, existing) !== exactRouteBytes(existing)) {
@@ -549,7 +563,10 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
   const sourceHubEntityId = normalizeEntityRef(route.source.counterpartyEntityId);
   const targetHubEntityId = normalizeEntityRef(route.target.entityId);
   const existing = newState.crossJurisdictionSwaps?.get(route.orderId);
-  const transitionError = validateCrossJurisdictionRouteTransition(existing, route);
+  // A route hash opens once: after its end the Entity may already have forgotten it.
+  const transitionError = !existing && newState.timestamp >= crossJRouteEnd(route)
+    ? 'the order is over'
+    : validateCrossJurisdictionRouteTransition(existing, route);
   if (transitionError) {
     addMessage(newState, `❌ Cross-j swap ${route.orderId} register blocked: ${transitionError}`);
     return { newState, outputs: [] };
@@ -593,11 +610,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
       return { newState, outputs: [] };
     }
   }
-  newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-    newState.crossJurisdictionSwaps,
-    cloneCrossJurisdictionRoute,
-  );
-  newState.crossJurisdictionSwaps.set(route.orderId, mergeCrossJurisdictionRoute(existing, route));
+  storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
   addMessage(newState, `🌉 Cross-j swap ${route.orderId} registered`);
 
   if (localEntityId === sourceHubEntityId) {

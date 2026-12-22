@@ -68,10 +68,7 @@ export const admitDisputeFinalize = (
     );
     return null;
   }
-  const readinessIssues = collectDisputeEvidenceReadinessIssues(
-    account,
-    Number(state.timestamp ?? 0),
-  );
+  const readinessIssues = collectDisputeEvidenceReadinessIssues(state, account);
   if (readinessIssues.length > 0) {
     const nowMs = toUnixMs(Number(state.timestamp ?? 0));
     const timeoutSec = Number(account.activeDispute?.disputeTimeout ?? 0);
