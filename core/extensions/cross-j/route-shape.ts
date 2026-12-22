@@ -38,7 +38,7 @@ const bigintFields = [
 
 // An intent states opening terms only. The route hash does not cover these
 // fields, and a stored claim of progress stopped the hub at its expiry sweep.
-const PROGRESS = [
+export const CROSS_J_ROUTE_PROGRESS_FIELDS = [
   'fillSeq', 'cumulativeFillRatio', 'executionSourceAmount', 'executionTargetAmount',
   'sourceCloseProof', 'targetCloseProof',
   'sourceRegistryRecord', 'targetRegistryRecord', 'pendingSourceRegistryReveal',
@@ -188,6 +188,6 @@ export function assertCrossJurisdictionSwapRoute(
     'clearing', 'settled', 'cancelled', 'expired',
   ], `${code}_STATUS`);
   if (route['status'] === 'intent') {
-    for (const field of PROGRESS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
+    for (const field of CROSS_J_ROUTE_PROGRESS_FIELDS) if (route[field] !== undefined) throw new Error(`${code}_INTENT_${field}`);
   }
 }

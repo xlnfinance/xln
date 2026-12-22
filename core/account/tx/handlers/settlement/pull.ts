@@ -29,7 +29,10 @@ import {
   accountTxValidationRejected,
 } from '../../apply-result';
 import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
-import { assertCrossJurisdictionSwapRoute } from '../../../../extensions/cross-j/route-shape';
+import {
+  assertCrossJurisdictionSwapRoute,
+  CROSS_J_ROUTE_PROGRESS_FIELDS,
+} from '../../../../extensions/cross-j/route-shape';
 
 type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
 type CrossPullCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
@@ -130,12 +133,7 @@ const validateCrossJurisdictionPullRoute = (account: AccountState, tx: PullLockT
   if (
     route.status !== 'resting' ||
     binding.status !== 'resting' ||
-    route.sourceCloseProof !== undefined ||
-    route.targetCloseProof !== undefined ||
-    route.fillSeq !== undefined ||
-    route.cumulativeFillRatio !== undefined ||
-    route.executionSourceAmount !== undefined ||
-    route.executionTargetAmount !== undefined
+    CROSS_J_ROUTE_PROGRESS_FIELDS.some(field => route[field] !== undefined)
   ) {
     return 'Cross-j pull opening must be a zero-progress resting route';
   }

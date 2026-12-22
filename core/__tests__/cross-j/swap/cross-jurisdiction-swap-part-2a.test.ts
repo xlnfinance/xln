@@ -323,24 +323,33 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(result.ok ? undefined : result.rejection.message).toContain('chain-proportional');
     expect(account.state.deltas.get(route.source.tokenId)!.offdelta).toBe(before);
 
-    const forgedOpeningRoute = { ...route, cumulativeFillRatio: 1 };
     const forgedOpeningBinding = buildCrossJurisdictionPullBinding(route, 'source');
-    const openingAccount = makeAccount(sourceHub, sourceUser);
-    const opening = await applyAccountTx(openingAccount, {
-      type: 'cross_pull_lock',
-      data: {
-        pullId: route.sourcePull!.pullId,
-        tokenId: route.sourcePull!.tokenId,
-        amount: route.sourcePull!.signedAmount,
-        fullHash: route.sourcePull!.fullHash,
-        partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
-        crossJurisdiction: forgedOpeningBinding,
-        crossJurisdictionRoute: forgedOpeningRoute,
-      },
-    }, route.sourcePull!.signedAmount > 0n, 2_000, 1);
-    expect(opening.ok).toBe(false);
-    expect(opening.ok ? undefined : opening.rejection.message).toBe('Cross-j pull opening must be a zero-progress resting route');
-    expect(openingAccount.state.pulls?.has(route.sourcePull!.pullId) ?? false).toBe(false);
+    const revealed = { fillRatio: 1, fullSecret: `0x${'00'.repeat(32)}`, reveals: ['0x', '0x', '0x', '0x'] as [string, string, string, string] };
+    // Only this side's own chain events may write registry results: a peer's opening carries none.
+    for (const progress of [
+      { cumulativeFillRatio: 1 },
+      { sourceRegistryRecord: { fillRatio: 1, revealedAt: 1 } },
+      { targetRegistryRecord: { fillRatio: 1, revealedAt: 1 } },
+      { pendingSourceRegistryReveal: revealed },
+      { pendingTargetRegistryReveal: revealed },
+    ]) {
+      const openingAccount = makeAccount(sourceHub, sourceUser);
+      const opening = await applyAccountTx(openingAccount, {
+        type: 'cross_pull_lock',
+        data: {
+          pullId: route.sourcePull!.pullId,
+          tokenId: route.sourcePull!.tokenId,
+          amount: route.sourcePull!.signedAmount,
+          fullHash: route.sourcePull!.fullHash,
+          partialRoot: route.sourcePull!.partialRoot, deadline: route.sourcePull!.deadline,
+          crossJurisdiction: forgedOpeningBinding,
+          crossJurisdictionRoute: { ...route, ...progress },
+        },
+      }, route.sourcePull!.signedAmount > 0n, 2_000, 1);
+      expect(opening.ok).toBe(false);
+      expect(opening.ok ? undefined : opening.rejection.message).toBe('Cross-j pull opening must be a zero-progress resting route');
+      expect(openingAccount.state.pulls?.has(route.sourcePull!.pullId) ?? false).toBe(false);
+    }
   });
 
   test('canonical route hash binds cross-j economic terms and terminal states reject overwrite', async () => {

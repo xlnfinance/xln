@@ -377,20 +377,13 @@ fn validate_pull_route(
         return Err("Cross-j pull route is not canonical".into());
     }
     crate::cross_j_route::validate_pull_binding(&canonical)?;
-    if string(route, "status")? != "resting" || string(binding, "status")? != "resting" {
+    if string(route, "status")? != "resting"
+        || string(binding, "status")? != "resting"
+        || super::cross_j_route_shape::PROGRESS
+            .iter()
+            .any(|key| get(route, key).is_some())
+    {
         return Err("Cross-j pull opening must be a zero-progress resting route".into());
-    }
-    for key in [
-        "sourceCloseProof",
-        "targetCloseProof",
-        "fillSeq",
-        "cumulativeFillRatio",
-        "executionSourceAmount",
-        "executionTargetAmount",
-    ] {
-        if get(route, key).is_some() {
-            return Err("Cross-j pull opening must be a zero-progress resting route".into());
-        }
     }
     let leg = string(binding, "leg")?;
     if leg != "source" && leg != "target" {
@@ -1191,6 +1184,59 @@ mod tests {
             result.committed().is_none(),
             "case-changing storage would diverge from TS"
         );
+    }
+
+    #[test]
+    fn a_pull_opening_carries_no_progress() {
+        let secret = || {
+            object(vec![
+                ("fillRatio", number(1).expect("ratio")),
+                ("fullSecret", text("0x")),
+                ("reveals", CanonicalValue::Array(vec![text("0x"); 4])),
+            ])
+        };
+        let record = || {
+            object(vec![
+                ("fillRatio", number(1).expect("ratio")),
+                ("revealedAt", number(1).expect("time")),
+            ])
+        };
+        for (field, value) in [
+            ("cumulativeFillRatio", number(1).expect("ratio")),
+            ("sourceRegistryRecord", record()),
+            ("targetRegistryRecord", record()),
+            ("pendingSourceRegistryReveal", secret()),
+            ("pendingTargetRegistryReveal", secret()),
+        ] {
+            let AccountTx::CrossPullLock {
+                data: CanonicalValue::Object(mut data),
+            } = lock_tx()
+            else {
+                unreachable!()
+            };
+            let (_, CanonicalValue::Object(route)) = data
+                .iter_mut()
+                .find(|(key, _)| key == "crossJurisdictionRoute")
+                .expect("route")
+            else {
+                unreachable!()
+            };
+            route.push((field.into(), value));
+            let result = SequentialAccountEngine::apply_with_context(
+                &replica(),
+                Side::Left,
+                &AccountTx::CrossPullLock {
+                    data: CanonicalValue::Object(data),
+                },
+                &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
+            )
+            .unwrap();
+            assert!(
+                format!("{:?}", result.verdict()).contains("zero-progress"),
+                "{field}: {:?}",
+                result.verdict()
+            );
+        }
     }
 
     fn lock_tx_with_amount(amount: BigInt) -> AccountTx {

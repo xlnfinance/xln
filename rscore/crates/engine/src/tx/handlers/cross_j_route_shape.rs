@@ -61,7 +61,7 @@ const IDENTITIES: &[&str] = &[
 ];
 /// An intent states opening terms only. The route hash does not cover these
 /// fields, and a stored claim of progress stopped the hub at its expiry sweep.
-const PROGRESS: &[&str] = &[
+pub(crate) const PROGRESS: &[&str] = &[
     "fillSeq",
     "cumulativeFillRatio",
     "executionSourceAmount",
