@@ -447,12 +447,15 @@ fn a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command() {
     Case::new(1_000).peer_signed(1, false).prepare(last);
 }
 
-/// The peer's board seats another registered Entity, which signs through its own board.
+/// The peer's board needs its signer and another registered Entity, which signs through its
+/// own board.
 /// Parity: `verifyHankoForHash` with `observerState`.
 #[test]
 fn a_proof_signed_through_a_registered_member_entity_verifies() {
     use xln_rscore_hanko::abi::word_from_usize as word;
-    use xln_rscore_hanko::codec::{WireClaim, pack_hanko_signatures, unpack_hanko_signatures};
+    use xln_rscore_hanko::codec::{
+        WireClaim, pack_hanko_signatures, recover_hanko_signatures, unpack_hanko_signatures,
+    };
     use xln_rscore_hanko::{
         BoardMember, HankoEnvelope, SemanticClaim, decode_hanko_envelope, encode_hanko_envelope,
         hash_hanko_board_claim,
@@ -463,17 +466,11 @@ fn a_proof_signed_through_a_registered_member_entity_verifies() {
         entity_id,
         weight: 1,
     };
-    let parent_board = hash_hanko_board_claim(&SemanticClaim {
-        entity_id: [2; 32],
-        members: vec![seat(CHILD)],
-        threshold: 1,
-        delays,
-    });
-    let claim = |entity_id, member| WireClaim {
+    let claim = |entity_id, members: &[usize]| WireClaim {
         entity_id,
-        entity_indexes: vec![word(member)],
-        weights: vec![word(1)],
-        threshold: word(1),
+        entity_indexes: members.iter().copied().map(word).collect(),
+        weights: vec![word(1); members.len()],
+        threshold: word(members.len()),
         board_change_delay: delays.board_change_delay,
         control_change_delay: delays.control_change_delay,
         dividend_change_delay: delays.dividend_change_delay,
@@ -484,12 +481,21 @@ fn a_proof_signed_through_a_registered_member_entity_verifies() {
         // The same key signs; only the claims around its signature differ.
         let single = decode_hanko_envelope(proof.hanko.as_ref().expect("Hanko")).expect("envelope");
         let signatures = unpack_hanko_signatures(&single.packed_signatures).expect("signature");
+        let signer = recover_hanko_signatures(&proof.hash, &single.packed_signatures)
+            .expect("signer")[0]
+            .signer_entity_id;
+        let parent_board = hash_hanko_board_claim(&SemanticClaim {
+            entity_id: [2; 32],
+            members: vec![seat(signer), seat(CHILD)],
+            threshold: 2,
+            delays,
+        });
         proof.hanko = Some(
             encode_hanko_envelope(&HankoEnvelope {
                 placeholders: vec![],
                 packed_signatures: pack_hanko_signatures(&signatures).expect("packed"),
                 // Index 0 is the signer, 1 the first claim.
-                claims: vec![claim(CHILD, 0), claim([2; 32], 1)],
+                claims: vec![claim(CHILD, &[0]), claim([2; 32], &[0, 1])],
                 member_signatures: vec![],
             })
             .expect("nested envelope"),
