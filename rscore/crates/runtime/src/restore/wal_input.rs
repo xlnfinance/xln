@@ -534,7 +534,6 @@ pub fn decode_concrete_runtime_wal_frame(
                 failed_entity_proposals,
             },
         },
-        expected_accounts_root: None,
         expected_entity_roots: expected_entity_roots(frame)?,
         expected_previous_frame_hash: validated.prev_frame_hash,
         expected_frame_hash: validated.frame_hash,
