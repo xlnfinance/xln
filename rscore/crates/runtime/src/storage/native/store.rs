@@ -538,13 +538,25 @@ impl NativeRuntimeStore {
     }
 }
 
-fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, NativeStorageError> {
+fn check_frame_sizes(frame: &RuntimeFrameCommit) -> Result<(), NativeStorageError> {
     if frame.frame_bytes.len() > MAX_FRAME_BYTES {
         return Err(NativeStorageError::FrameBytes(frame.frame_bytes.len()));
     }
     if frame.outputs.len() > MAX_OUTPUT_ROWS {
         return Err(NativeStorageError::OutputCount(frame.outputs.len()));
     }
+    match frame
+        .outputs
+        .iter()
+        .find(|row| row.len() > MAX_OUTPUT_BYTES)
+    {
+        Some(row) => Err(NativeStorageError::OutputBytes(row.len())),
+        None => Ok(()),
+    }
+}
+
+fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, NativeStorageError> {
+    check_frame_sizes(frame)?;
     let validated = validate_runtime_frame(&frame.frame_bytes)?;
     if frame_entity_context_refs(&frame.frame_bytes)? != frame.entity_contexts.frame_refs() {
         return Err(NativeStorageError::EntityContext(
@@ -564,9 +576,6 @@ fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, N
         });
     }
     for output in &frame.outputs {
-        if output.len() > MAX_OUTPUT_BYTES {
-            return Err(NativeStorageError::OutputBytes(output.len()));
-        }
         validate_storage_row(output)?;
     }
     let digest = output_digest(&frame.outputs)?;
@@ -603,9 +612,11 @@ impl EncodedRuntimeFrame {
 fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeStorageError> {
     let frame = &encoded.commit;
     let validated = &encoded.validated;
-    if frame.frame_bytes.len() > MAX_FRAME_BYTES {
-        return Err(NativeStorageError::FrameBytes(frame.frame_bytes.len()));
-    }
+    // Rows were built by this process's own frame builder and are bound by the
+    // validated output digest checked below; size is the only durable-side
+    // constraint left. Decoding each row again re-parsed bytes this process
+    // just constructed (the import path keeps full validation).
+    check_frame_sizes(frame)?;
     if frame.height != validated.height {
         return Err(NativeStorageError::FrameHeight {
             key: frame.height,
@@ -618,21 +629,7 @@ fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeSto
     {
         return Err(NativeStorageError::DurableToken(frame.height));
     }
-    encoded.validate_resident_values()?;
-    if frame.outputs.len() > MAX_OUTPUT_ROWS {
-        return Err(NativeStorageError::OutputCount(frame.outputs.len()));
-    }
-    // Rows were built by this process's own frame builder and are already
-    // bound by the validated output digest checked above; size is the only
-    // durable-side constraint left. Decoding each row again here re-parsed
-    // bytes this process just constructed (the import path keeps full
-    // validation in validate_frame).
-    for output in &frame.outputs {
-        if output.len() > MAX_OUTPUT_BYTES {
-            return Err(NativeStorageError::OutputBytes(output.len()));
-        }
-    }
-    Ok(())
+    encoded.validate_resident_values()
 }
 
 /// Frame and Entity-context bytes. `put_frame_rows` reports the outbox rows,
