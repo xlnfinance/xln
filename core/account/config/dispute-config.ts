@@ -114,9 +114,10 @@ export const defaultAccountDisputeConfigForRoleEvidence = (
   second: AccountRoleEvidence,
   committedRoles?: ReadonlyMap<string, boolean>,
 ): AccountDisputeConfig => {
-  for (const evidence of [first, second]) {
+  const validate = (evidence: AccountRoleEvidence) => {
     const entityId = String(evidence?.entityId || '').trim().toLowerCase();
-    canonicalAccountRoleEvidence(evidence, entityId, committedRoles?.get(entityId));
-  }
+    return canonicalAccountRoleEvidence(evidence, entityId, committedRoles?.get(entityId)).entityId;
+  };
+  if (validate(first) === validate(second)) throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
   return defaultAccountDisputeConfig();
 };

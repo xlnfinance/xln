@@ -23,6 +23,13 @@ test('account clocks bind one explicit role authority per party', () => {
   )).toEqual({ leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 });
 });
 
+test('the two account parties must differ after normalization', () => {
+  const party = { entityId: HUB, isHub: true, source: 'operator-config' } as const;
+  expect(() => defaultAccountDisputeConfigForRoleEvidence(
+    party, { ...party, entityId: ` ${HUB.toUpperCase()} ` },
+  )).toThrow('ACCOUNT_DISPUTE_PARTIES_INVALID');
+});
+
 test('available committed role vetoes conflicting gossip authority', () => {
   expect(() => canonicalAccountRoleEvidence(
     { entityId: HUB, isHub: true, source: 'verified-gossip-profile' },
