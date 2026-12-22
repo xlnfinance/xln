@@ -93,7 +93,7 @@ describe('release gate ordering', () => {
         'e2e-cross-swap.spec.ts',
         'e2e-cross-swap-partial.spec.ts',
         'e2e-dispute-finality.spec.ts',
-        'e2e-dispute-protection.spec.ts',
+        'e2e-dispute-protection.spec.ts,e2e-cross-swap-cover.spec.ts',
         'e2e-file-restore.spec.ts',
         'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts',
         'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',
@@ -101,7 +101,7 @@ describe('release gate ordering', () => {
         'e2e-home-faucet.spec.ts,e2e-move.spec.ts',
         'e2e-tour.spec.ts',
         'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
-        'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
+        'e2e-svelte-cross-tutorial.spec.ts,e2e-svelte-cross-swap-cover.spec.ts,lending/e2e-svelte-principal.spec.ts',
         'e2e-svelte-dispute-finality.spec.ts,e2e-svelte-tower-restore.spec.ts',
       ]);
       const svelteCommands = browserCommands.filter(command => command.includes('XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte'));
