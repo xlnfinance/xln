@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { aggregateMarketSnapshots } from '../../../node/network/relay/market/aggregate';
-import { decodeMarketSnapshotPayload } from '../../../node/network/relay/market/wire';
+import { decodeMarketSnapshotPayload, decodeMarketWireResponse } from '../../../node/network/relay/market/wire';
 import type { MarketSnapshotPayload } from '../../../node/network/relay/market/snapshot';
 
 const hubId = (hex: string): string => `0x${hex.repeat(64)}`;
@@ -96,9 +96,16 @@ test('market limits survive aggregation per hub and malformed limits are rejecte
   }
 });
 
-test('a hub snapshot whose best bid exceeds its best ask is refused', () => {
-  const book = (bid: string, ask: string) => snapshot(hubId('1'), { bid, ask, lastTradePrice: null, tradeCount: 0 });
-  expect(() => decodeMarketSnapshotPayload(book('105', '100'))).toThrow('MARKET_WIRE_SNAPSHOT_CROSSED');
-  expect(decodeMarketSnapshotPayload(book('100', '100')).bids[0]?.price).toBe('100');
-  expect(decodeMarketSnapshotPayload({ ...book('105', '100'), asks: [] }).asks).toEqual([]);
+test('a crossed book, of one hub or of two, aggregates without a spread', () => {
+  const book = (id: string, bid: string, ask: string) =>
+    decodeMarketSnapshotPayload(snapshot(hubId(id), { bid, ask, lastTradePrice: null, tradeCount: 0 }));
+  const aggregate = (...books: MarketSnapshotPayload[]) => {
+    const payload = aggregateMarketSnapshots(books, 20, 1_000, new Map());
+    expect(decodeMarketWireResponse({ type: 'market_snapshot', id: '1', timestamp: 1, payload })).toMatchObject({ payload });
+    return payload;
+  };
+  // A matched maker stays in the book until its Account answers, so a hub can publish this.
+  expect(aggregate(book('1', '105', '100'))).toMatchObject({ spread: null, spreadPercent: '-' });
+  expect(aggregate(book('1', '90', '100'), book('2', '105', '110'))).toMatchObject({ spread: null, spreadPercent: '-' });
+  expect(aggregate(book('1', '100', '100'))).toMatchObject({ spread: '0', spreadPercent: '0.000' });
 });
