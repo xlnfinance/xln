@@ -385,3 +385,35 @@ fn a_dispute_names_an_order_only_while_the_account_holds_its_pull() {
     view.pull_ids = vec!["source-pull".into()];
     named(Some(&view)).expect("the Pull is in the signed proof");
 }
+
+#[test]
+fn a_user_disputes_without_waiting_for_the_book_of_a_hub() {
+    let kind = EntityTxKind::RemoveCrossJurisdictionBookOrder;
+    let plan = |local, peer, owner| {
+        let mut resting =
+            prepared_route(&route("intent", false), "runtime-seed", 1_000).expect("pulls");
+        set(&mut resting, "bookOwnerEntityId", string(owner)).expect("route");
+        remove(&mut resting, "routeHash").expect("route");
+        let resting = canonical_route(&resting, kind).expect("route");
+        plan_dispute_book_removal(local, peer, &resting).expect("plan")
+    };
+    for owner in [SOURCE_HUB, TARGET_HUB] {
+        assert!(plan(SOURCE_USER, SOURCE_HUB, owner).is_none(), "{owner}");
+    }
+    assert!(matches!(
+        plan(SOURCE_HUB, SOURCE_USER, SOURCE_HUB),
+        Some(DisputeBookRemovalPlan::Local { source_entity_id }) if source_entity_id == SOURCE_USER
+    ));
+    let Some(DisputeBookRemovalPlan::Remote { output }) = plan(SOURCE_HUB, SOURCE_USER, TARGET_HUB)
+    else {
+        panic!("the source hub must request removal on the remote book");
+    };
+    assert_eq!(output.entity_id, TARGET_HUB);
+    let [LocalEntityOutputTx::Projected(tx)] = output.entity_txs.as_slice() else {
+        panic!("expected one removal request");
+    };
+    assert_eq!(tx.kind, kind);
+    let data = tx.frame_data().expect("removal");
+    assert_eq!(text(data, "sourceAccountId"), Some(SOURCE_USER));
+    assert_eq!(text(data, "reason"), Some("account_dispute_prepare"));
+}

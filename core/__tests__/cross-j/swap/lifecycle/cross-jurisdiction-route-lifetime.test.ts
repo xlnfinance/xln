@@ -470,4 +470,33 @@ describe('the life of a cross-chain order in Entity state', () => {
     }, { mutableFrameState: true });
     expect(source.crossJurisdictionSwaps?.has('one-too-many')).toBe(false);
   });
+
+  test('a user can prepare a dispute without waiting for either hub to remove the order', async () => {
+    const fixture = setup('route-lifetime-user-dispute');
+    const { env, sourceUser } = fixture;
+    const sourceHub = fixture.source.entityId;
+    for (const bookOwnerEntityId of [sourceHub, fixture.target.entityId]) {
+      const order: CrossJurisdictionSwapRoute = {
+        ...buildPreparedCrossJurisdictionRoute(
+          { ...fixture.intent('resting'), bookOwnerEntityId }, { runtimeSeed: env.runtimeSeed!, now: CREATED_AT }),
+        status: 'resting',
+      };
+      const user = makeState(sourceUser, order.sourceSignerId!, fixture.sourceJ, sourceHub);
+      user.crontabState = initCrontab();
+      user.timestamp = CREATED_AT;
+      storeCrossJurisdictionRoute(user, order);
+      const account = getTestAccountForWrite(user, sourceHub);
+      putTestCrossPull(account, order);
+      const { newState, outputs, skippedError } = await applyEntityTx(env, user, {
+        type: 'prepareDispute', data: { counterpartyEntityId: sourceHub, minCooldownMs: 1 },
+      });
+      expect(skippedError).toBeUndefined();
+      expect(newState.accounts.get(sourceHub)?.status).toBe('dispute_preparing');
+      expect(outputs).toEqual([]);
+      const prepared = newState.accounts.get(sourceHub)!;
+      expect(collectDisputeEvidenceReadinessIssues(newState, prepared)).toEqual(['cooldown:1ms']);
+      newState.timestamp += 1;
+      expect(collectDisputeEvidenceReadinessIssues(newState, prepared)).toEqual([]);
+    }
+  });
 });

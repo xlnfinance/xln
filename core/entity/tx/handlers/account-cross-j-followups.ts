@@ -53,10 +53,6 @@ import type { SwapOfferEvent } from './account';
 
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
 
-
-const committedCrossJurisdictionRatio = (route: CrossJurisdictionSwapRoute): number =>
-  getCrossJurisdictionCommittedProofRatio(route);
-
 const assertTerminalPullReplay = (
   route: CrossJurisdictionSwapRoute,
   fillRatio: number,
@@ -120,16 +116,13 @@ const assertCrossPullCloseAllowed = (
   // ONE economics rule (TS = Rust): both cumulative amounts are the proof
   // ratio projected onto the route totals, and the ratio never rolls back
   // below what this mirror already recorded.
-  const ratio = BigInt(fillRatio);
-  const max = BigInt(CROSS_J_MAX_FILL_RATIO);
-  const project = (total: bigint): bigint => (ratio >= max ? total : (total * ratio) / max);
-  if (
-    proof.cumulativeSourceAmount !== project(BigInt(route.source.amount)) ||
-    proof.cumulativeTargetAmount !== project(BigInt(route.target.amount))
-  ) {
+  const { filledSourceAmount, filledTargetAmount } = getCrossJurisdictionCommittedFillAmounts({
+    ...route, cumulativeFillRatio: fillRatio,
+  });
+  if (proof.cumulativeSourceAmount !== filledSourceAmount || proof.cumulativeTargetAmount !== filledTargetAmount) {
     throw refuse('CROSS_J_PULL_CLOSE_ECONOMICS_MISMATCH', `route=${route.orderId} ratio=${fillRatio}`);
   }
-  const committedRatio = committedCrossJurisdictionRatio(route);
+  const committedRatio = getCrossJurisdictionCommittedProofRatio(route);
   if (fillRatio < committedRatio) {
     throw refuse('CROSS_J_PULL_CLOSE_ROLLBACK', `route=${route.orderId} ratio=${fillRatio} informed=${committedRatio}`);
   }
@@ -482,7 +475,7 @@ export const applySourceHubCrossJurisdictionFillProgress = (
     Object.assign(route, next);
   }
   if (fill.cancelRemainder) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
-  const ratio = committedCrossJurisdictionRatio(route);
+  const ratio = getCrossJurisdictionCommittedProofRatio(route);
   crossJFollowupLog.debug('fill.applied', {
     entity: shortId(newState.entityId),
     offer: shortOrder(fill.orderId, 12),

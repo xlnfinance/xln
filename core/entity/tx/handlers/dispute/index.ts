@@ -63,7 +63,8 @@ export const removeDisputedAccountOrdersFromBook = (
       // The order never trades again, so nothing keeps its admission open.
       markCrossJurisdictionBookAdmissionClosed(state, route.source.entityId, orderId, state.timestamp);
       removeLocalRow(route.source.entityId, orderId);
-    } else {
+    } else if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
+      // Only the source hub receives the removal receipt. A user can dispute without it.
       outputs.push(buildCrossJurisdictionBookRemovalOutput(route, 'account_dispute_prepare', counterpartyEntityId));
       remoteOrderIds.push(orderId);
     }
