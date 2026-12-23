@@ -239,7 +239,10 @@ fn ladder_route(
             ("pullId".into(), text(&format!("{order_id}:{leg}"))),
             ("signedAmount".into(), CanonicalValue::BigInt(100.into())),
             ("fullHash".into(), text(&prefixed_hex(&full_hash))),
-            ("partialRoot".into(), text(&prefixed_hex(&[ladder_root; 32]))),
+            (
+                "partialRoot".into(),
+                text(&prefixed_hex(&[ladder_root; 32])),
+            ),
         ])
     };
     let leg = |chain: u64, [entity, counterparty]: [&EntityId; 2]| {

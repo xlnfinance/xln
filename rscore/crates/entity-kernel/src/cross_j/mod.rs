@@ -3562,13 +3562,12 @@ fn apply_clear_request(
                 "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
             )));
         };
-        let can_register_on_chain_reveal = view.dispute.as_ref().is_some_and(|dispute| {
-            dispute.status == "disputed"
-                && dispute.active_dispute.is_some()
-                && !is_source_reveal_late(dispute_start(dispute), state.timestamp / 1_000)
-        }) && !is_source_reveal_underway(
-            state, &route, tx.kind,
-        )?;
+        let can_register_on_chain_reveal =
+            view.dispute.as_ref().is_some_and(|dispute| {
+                dispute.status == "disputed"
+                    && dispute.active_dispute.is_some()
+                    && !is_source_reveal_late(dispute_start(dispute), state.timestamp / 1_000)
+            }) && !is_source_reveal_underway(state, &route, tx.kind)?;
         if !view.active && !can_register_on_chain_reveal {
             // Never disclose the hash-ladder binary through cross_pull_close while
             // the source Account is frozen/disputed; the on-chain dispute owns it.
@@ -4273,17 +4272,13 @@ mod tests {
             set(
                 &mut route,
                 "sourcePull",
-                obj(vec![
-                    ("pullId", string("source-pull")),
-                ]),
+                obj(vec![("pullId", string("source-pull"))]),
             )
             .expect("source pull");
             set(
                 &mut route,
                 "targetPull",
-                obj(vec![
-                    ("pullId", string("target-pull")),
-                ]),
+                obj(vec![("pullId", string("target-pull"))]),
             )
             .expect("target pull");
         }

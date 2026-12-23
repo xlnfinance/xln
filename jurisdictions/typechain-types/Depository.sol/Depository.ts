@@ -162,19 +162,16 @@ export type HashLadderWitnessStructOutput = [
 export type HashLadderRegistrationStruct = {
   fullHash: BytesLike;
   partialRoot: BytesLike;
-  deadline: BigNumberish;
   witness: HashLadderWitnessStruct;
 };
 
 export type HashLadderRegistrationStructOutput = [
   fullHash: string,
   partialRoot: string,
-  deadline: bigint,
   witness: HashLadderWitnessStructOutput
 ] & {
   fullHash: string;
   partialRoot: string;
-  deadline: bigint;
   witness: HashLadderWitnessStructOutput;
 };
 
@@ -276,7 +273,6 @@ export interface DepositoryInterface extends Interface {
     nameOrSignature:
       | "DOMAIN_SEPARATOR"
       | "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
-      | "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR"
       | "_accounts"
       | "_collaterals"
       | "_debtIndex"
@@ -307,7 +303,6 @@ export interface DepositoryInterface extends Interface {
       | "revealSecret"
       | "secretReveals"
       | "watchtowerCounterDispute"
-      | "watchtowerStartDispute"
   ): FunctionFragment;
 
   getEvent(
@@ -326,7 +321,6 @@ export interface DepositoryInterface extends Interface {
       | "SecretRevealed"
       | "TokenRegistered"
       | "TransformerDeltaClamped"
-      | "WatchtowerBoardExpiryDisputeStarted"
       | "WatchtowerCounterDisputeExecuted"
   ): EventFragment;
 
@@ -336,10 +330,6 @@ export interface DepositoryInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR",
-    values?: undefined
-  ): string;
-  encodeFunctionData(
-    functionFragment: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -414,7 +404,7 @@ export interface DepositoryInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "hashLadderRevealBlock",
-    values: [BytesLike, BigNumberish]
+    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "hashLadderReveals",
@@ -470,17 +460,6 @@ export interface DepositoryInterface extends Interface {
       BytesLike
     ]
   ): string;
-  encodeFunctionData(
-    functionFragment: "watchtowerStartDispute",
-    values: [
-      BytesLike,
-      BytesLike,
-      BytesLike,
-      BigNumberish,
-      BigNumberish,
-      BytesLike
-    ]
-  ): string;
 
   decodeFunctionResult(
     functionFragment: "DOMAIN_SEPARATOR",
@@ -488,10 +467,6 @@ export interface DepositoryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "_accounts", data: BytesLike): Result;
@@ -591,10 +566,6 @@ export interface DepositoryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "watchtowerCounterDispute",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "watchtowerStartDispute",
     data: BytesLike
   ): Result;
 }
@@ -868,21 +839,21 @@ export namespace HankoBatchProcessedEvent {
 export namespace HashLadderRevealRegisteredEvent {
   export type InputTuple = [
     ladderHash: BytesLike,
-    deadline: BigNumberish,
+    raisedAt: BigNumberish,
     fillRatio: BigNumberish,
     fullSecret: BytesLike,
     reveals: [BytesLike, BytesLike, BytesLike, BytesLike]
   ];
   export type OutputTuple = [
     ladderHash: string,
-    deadline: bigint,
+    raisedAt: bigint,
     fillRatio: bigint,
     fullSecret: string,
     reveals: [string, string, string, string]
   ];
   export interface OutputObject {
     ladderHash: string;
-    deadline: bigint;
+    raisedAt: bigint;
     fillRatio: bigint;
     fullSecret: string;
     reveals: [string, string, string, string];
@@ -993,37 +964,6 @@ export namespace TransformerDeltaClampedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
-export namespace WatchtowerBoardExpiryDisputeStartedEvent {
-  export type InputTuple = [
-    tower: AddressLike,
-    entityId: BytesLike,
-    counterentity: BytesLike,
-    nonce: BigNumberish,
-    retiredBoardHash: BytesLike,
-    appointmentSequence: BigNumberish
-  ];
-  export type OutputTuple = [
-    tower: string,
-    entityId: string,
-    counterentity: string,
-    nonce: bigint,
-    retiredBoardHash: string,
-    appointmentSequence: bigint
-  ];
-  export interface OutputObject {
-    tower: string;
-    entityId: string;
-    counterentity: string;
-    nonce: bigint;
-    retiredBoardHash: string;
-    appointmentSequence: bigint;
-  }
-  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
-  export type Filter = TypedDeferredTopicFilter<Event>;
-  export type Log = TypedEventLog<Event>;
-  export type LogDescription = TypedLogDescription<Event>;
-}
-
 export namespace WatchtowerCounterDisputeExecutedEvent {
   export type InputTuple = [
     tower: AddressLike,
@@ -1098,12 +1038,6 @@ export interface Depository extends BaseContract {
   DOMAIN_SEPARATOR: TypedContractMethod<[], [string], "view">;
 
   WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR: TypedContractMethod<
-    [],
-    [string],
-    "view"
-  >;
-
-  WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR: TypedContractMethod<
     [],
     [string],
     "view"
@@ -1244,13 +1178,13 @@ export interface Depository extends BaseContract {
   getTokensLength: TypedContractMethod<[], [bigint], "view">;
 
   hashLadderRevealBlock: TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
+    [ladderHash: BytesLike],
     [bigint],
     "view"
   >;
 
   hashLadderReveals: TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;
@@ -1330,19 +1264,6 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
 
-  watchtowerStartDispute: TypedContractMethod<
-    [
-      entityId: BytesLike,
-      encodedInitialProof: BytesLike,
-      retiredBoardHash: BytesLike,
-      expiryWindowSeconds: BigNumberish,
-      appointmentSequence: BigNumberish,
-      ownerAuthorizationHanko: BytesLike
-    ],
-    [boolean],
-    "nonpayable"
-  >;
-
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -1352,9 +1273,6 @@ export interface Depository extends BaseContract {
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
-  ): TypedContractMethod<[], [string], "view">;
-  getFunction(
-    nameOrSignature: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "_accounts"
@@ -1509,15 +1427,11 @@ export interface Depository extends BaseContract {
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
     nameOrSignature: "hashLadderRevealBlock"
-  ): TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
-    [bigint],
-    "view"
-  >;
+  ): TypedContractMethod<[ladderHash: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;
@@ -1597,20 +1511,6 @@ export interface Depository extends BaseContract {
       entityId: BytesLike,
       params: FinalDisputeProofStruct,
       lastResortWindowSeconds: BigNumberish,
-      appointmentSequence: BigNumberish,
-      ownerAuthorizationHanko: BytesLike
-    ],
-    [boolean],
-    "nonpayable"
-  >;
-  getFunction(
-    nameOrSignature: "watchtowerStartDispute"
-  ): TypedContractMethod<
-    [
-      entityId: BytesLike,
-      encodedInitialProof: BytesLike,
-      retiredBoardHash: BytesLike,
-      expiryWindowSeconds: BigNumberish,
       appointmentSequence: BigNumberish,
       ownerAuthorizationHanko: BytesLike
     ],
@@ -1715,13 +1615,6 @@ export interface Depository extends BaseContract {
     TransformerDeltaClampedEvent.InputTuple,
     TransformerDeltaClampedEvent.OutputTuple,
     TransformerDeltaClampedEvent.OutputObject
-  >;
-  getEvent(
-    key: "WatchtowerBoardExpiryDisputeStarted"
-  ): TypedContractEvent<
-    WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
-    WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
-    WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
   >;
   getEvent(
     key: "WatchtowerCounterDisputeExecuted"
@@ -1884,17 +1777,6 @@ export interface Depository extends BaseContract {
       TransformerDeltaClampedEvent.InputTuple,
       TransformerDeltaClampedEvent.OutputTuple,
       TransformerDeltaClampedEvent.OutputObject
-    >;
-
-    "WatchtowerBoardExpiryDisputeStarted(address,bytes32,bytes32,uint256,bytes32,uint256)": TypedContractEvent<
-      WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
-      WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
-      WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
-    >;
-    WatchtowerBoardExpiryDisputeStarted: TypedContractEvent<
-      WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
-      WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
-      WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
     >;
 
     "WatchtowerCounterDisputeExecuted(address,bytes32,bytes32,uint256,uint256)": TypedContractEvent<

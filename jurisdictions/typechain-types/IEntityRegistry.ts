@@ -27,10 +27,8 @@ export interface IEntityRegistryInterface extends Interface {
       | "TOTAL_CONTROL_SUPPLY"
       | "depositoryControlBalanceAt"
       | "hasExternalCirculatingControl"
-      | "retiredBoardValidUntil"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
-      | "verifyHankoWithExpiry"
       | "watchtowerMinSequence"
       | "watchtowerPairMinSequence"
   ): FunctionFragment;
@@ -48,19 +46,11 @@ export interface IEntityRegistryInterface extends Interface {
     values: [BigNumberish]
   ): string;
   encodeFunctionData(
-    functionFragment: "retiredBoardValidUntil",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
     values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "verifyHankoSignature",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "verifyHankoWithExpiry",
     values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
@@ -85,19 +75,11 @@ export interface IEntityRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "retiredBoardValidUntil",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "verifyCurrentHankoSignature",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
     functionFragment: "verifyHankoSignature",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "verifyHankoWithExpiry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -171,12 +153,6 @@ export interface IEntityRegistry extends BaseContract {
     "view"
   >;
 
-  retiredBoardValidUntil: TypedContractMethod<
-    [entityId: BytesLike, boardHash: BytesLike],
-    [bigint],
-    "view"
-  >;
-
   verifyCurrentHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
@@ -186,19 +162,6 @@ export interface IEntityRegistry extends BaseContract {
   verifyHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
-    "view"
-  >;
-
-  verifyHankoWithExpiry: TypedContractMethod<
-    [hankoData: BytesLike, hash: BytesLike],
-    [
-      [string, boolean, string, bigint] & {
-        entityId: string;
-        success: boolean;
-        expiringBoardHash: string;
-        minValidUntil: bigint;
-      }
-    ],
     "view"
   >;
 
@@ -236,13 +199,6 @@ export interface IEntityRegistry extends BaseContract {
     nameOrSignature: "hasExternalCirculatingControl"
   ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
   getFunction(
-    nameOrSignature: "retiredBoardValidUntil"
-  ): TypedContractMethod<
-    [entityId: BytesLike, boardHash: BytesLike],
-    [bigint],
-    "view"
-  >;
-  getFunction(
     nameOrSignature: "verifyCurrentHankoSignature"
   ): TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
@@ -254,20 +210,6 @@ export interface IEntityRegistry extends BaseContract {
   ): TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "verifyHankoWithExpiry"
-  ): TypedContractMethod<
-    [hankoData: BytesLike, hash: BytesLike],
-    [
-      [string, boolean, string, bigint] & {
-        entityId: string;
-        success: boolean;
-        expiringBoardHash: string;
-        minValidUntil: bigint;
-      }
-    ],
     "view"
   >;
   getFunction(

@@ -129,7 +129,9 @@ impl RevealCarrier {
 
     /// Whether five seconds went by since the last pass.
     pub(crate) fn starts_scan(&mut self, now_ms: u64) -> bool {
-        let waits = self.scanned_at.is_some_and(|at| now_ms.abs_diff(at) < SCAN_MS);
+        let waits = self
+            .scanned_at
+            .is_some_and(|at| now_ms.abs_diff(at) < SCAN_MS);
         if !waits {
             self.scanned_at = Some(now_ms);
         }

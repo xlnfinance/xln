@@ -3632,9 +3632,7 @@ fn apply_j_ingress(
     let mut revealed_account_ids = Vec::new();
     for event in events() {
         if let xln_rscore_engine::JurisdictionEvent::HashLadderRevealRegistered(reveal) = event {
-            revealed_account_ids.extend(crate::cross_j::revealed_accounts(
-                state, reveal, &stack,
-            )?);
+            revealed_account_ids.extend(crate::cross_j::revealed_accounts(state, reveal, &stack)?);
         }
     }
     let dispute_account_ids = events()

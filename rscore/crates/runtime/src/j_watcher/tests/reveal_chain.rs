@@ -137,7 +137,10 @@ fn execute(chain: &mut FakeChain, transaction: Word, registrations: &[HashLadder
         if ratio <= slot_of(chain, ladder_hash).0 {
             continue;
         }
-        chain.reveals.slots.insert(ladder_hash, (witness.clone(), block));
+        chain
+            .reveals
+            .slots
+            .insert(ladder_hash, (witness.clone(), block));
         let event = depository().event("HashLadderRevealRegistered");
         let topic = event.expect("compiled event").signature();
         let topics = [topic.as_bytes(), &ladder_hash[..]].map(hex_text);

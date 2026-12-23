@@ -278,10 +278,7 @@ pub fn incoming_deadline_violation(
     for tx in &frame.txs {
         if is_late_opening(tx, clock.entity_timestamp) {
             return Some(IncomingDeadlineViolation::Stale {
-                reason: format!(
-                    "CROSS_J_OPENING_LATE: receiver={}",
-                    clock.entity_timestamp
-                ),
+                reason: format!("CROSS_J_OPENING_LATE: receiver={}", clock.entity_timestamp),
             });
         }
         if let Some(violation) = inspect_clock_priced(tx, frame, clock, previous_frame_timestamp)

@@ -159,7 +159,7 @@ export interface MockRevealRegistry extends BaseContract {
   >;
 
   hashLadderReveals: TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;
@@ -169,7 +169,7 @@ export interface MockRevealRegistry extends BaseContract {
   secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
   setReveal: TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish, fillRatio: BigNumberish],
+    [ladderHash: BytesLike, raisedAt: BigNumberish, fillRatio: BigNumberish],
     [void],
     "nonpayable"
   >;
@@ -201,7 +201,7 @@ export interface MockRevealRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [arg0: BytesLike, arg1: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;
@@ -214,7 +214,7 @@ export interface MockRevealRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "setReveal"
   ): TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish, fillRatio: BigNumberish],
+    [ladderHash: BytesLike, raisedAt: BigNumberish, fillRatio: BigNumberish],
     [void],
     "nonpayable"
   >;

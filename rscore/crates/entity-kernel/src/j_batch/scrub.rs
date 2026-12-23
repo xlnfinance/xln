@@ -4,9 +4,7 @@ use ethabi::ethereum_types::U256;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::recovery::{AccountViews, Latches, release_submitted};
-use super::{
-    JBatch, JBatchState, batch_is_empty, proof_body_hash, supersede_sent_batch,
-};
+use super::{JBatch, JBatchState, batch_is_empty, proof_body_hash, supersede_sent_batch};
 use crate::local_control::fixed_hex;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
 

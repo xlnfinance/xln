@@ -419,19 +419,16 @@ export type HashLadderWitnessStructOutput = [
 export type HashLadderRegistrationStruct = {
   fullHash: BytesLike;
   partialRoot: BytesLike;
-  deadline: BigNumberish;
   witness: HashLadderWitnessStruct;
 };
 
 export type HashLadderRegistrationStructOutput = [
   fullHash: string,
   partialRoot: string,
-  deadline: bigint,
   witness: HashLadderWitnessStructOutput
 ] & {
   fullHash: string;
   partialRoot: string;
-  deadline: bigint;
   witness: HashLadderWitnessStructOutput;
 };
 
@@ -482,7 +479,6 @@ export interface DepositoryOpsInterface extends Interface {
       | "computeBatchHankoHash"
       | "govReserveBalanceAt"
       | "isValidExternalToken"
-      | "verifyWatchtowerStartDispute"
   ): FunctionFragment;
 
   getEvent(
@@ -508,20 +504,6 @@ export interface DepositoryOpsInterface extends Interface {
     functionFragment: "isValidExternalToken",
     values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
   ): string;
-  encodeFunctionData(
-    functionFragment: "verifyWatchtowerStartDispute",
-    values: [
-      BytesLike,
-      AddressLike,
-      BytesLike,
-      BytesLike,
-      BytesLike,
-      BigNumberish,
-      BigNumberish,
-      BytesLike,
-      AddressLike
-    ]
-  ): string;
 
   decodeFunctionResult(
     functionFragment: "assertBatch",
@@ -537,10 +519,6 @@ export interface DepositoryOpsInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "isValidExternalToken",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "verifyWatchtowerStartDispute",
     data: BytesLike
   ): Result;
 }
@@ -705,22 +683,6 @@ export interface DepositoryOps extends BaseContract {
     "view"
   >;
 
-  verifyWatchtowerStartDispute: TypedContractMethod<
-    [
-      domainSep: BytesLike,
-      tower: AddressLike,
-      entityId: BytesLike,
-      encodedInitialProof: BytesLike,
-      retiredBoardHash: BytesLike,
-      expiryWindowSeconds: BigNumberish,
-      appointmentSequence: BigNumberish,
-      ownerAuthorizationHanko: BytesLike,
-      entityRegistry: AddressLike
-    ],
-    [[string, bigint] & { counterentity: string; nonce: bigint }],
-    "view"
-  >;
-
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -757,23 +719,6 @@ export interface DepositoryOps extends BaseContract {
       entityRegistry: AddressLike
     ],
     [boolean],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "verifyWatchtowerStartDispute"
-  ): TypedContractMethod<
-    [
-      domainSep: BytesLike,
-      tower: AddressLike,
-      entityId: BytesLike,
-      encodedInitialProof: BytesLike,
-      retiredBoardHash: BytesLike,
-      expiryWindowSeconds: BigNumberish,
-      appointmentSequence: BigNumberish,
-      ownerAuthorizationHanko: BytesLike,
-      entityRegistry: AddressLike
-    ],
-    [[string, bigint] & { counterentity: string; nonce: bigint }],
     "view"
   >;
 

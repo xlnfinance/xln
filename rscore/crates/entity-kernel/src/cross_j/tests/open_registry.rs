@@ -61,12 +61,7 @@ fn witness(fill_ratio: u16) -> HashLadderWitness {
 }
 
 /// One finalized chain event. The Runtime cannot tell who paid for it.
-fn observe(
-    state: &mut EntityStateSlice,
-    stack: &str,
-    pull: &CanonicalValue,
-    fill_ratio: u16,
-) {
+fn observe(state: &mut EntityStateSlice, stack: &str, pull: &CanonicalValue, fill_ratio: u16) {
     observe_at(state, stack, pull, fill_ratio, 1, None);
 }
 
@@ -215,13 +210,21 @@ fn only_the_target_user_carries_and_one_ladder_is_one_carry() {
         [SOURCE_STACK, TARGET_STACK]
     );
     for entity_id in [SOURCE_USER, SOURCE_HUB, TARGET_HUB] {
-        assert!(open_target_swaps(&party(entity_id, &route)).unwrap().is_empty());
+        assert!(
+            open_target_swaps(&party(entity_id, &route))
+                .unwrap()
+                .is_empty()
+        );
     }
     let mut unagreed = route.clone();
     remove(&mut unagreed, "targetPull").unwrap();
     let over = with(&route, "status", string("settled"));
     for closed in [unagreed, over] {
-        assert!(open_target_swaps(&party(TARGET_USER, &closed)).unwrap().is_empty());
+        assert!(
+            open_target_swaps(&party(TARGET_USER, &closed))
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 

@@ -30,7 +30,9 @@ pub fn open_target_swaps(
         let of_leg = |leg, name| {
             nested_text(route, leg, name)
                 .map(str::to_ascii_lowercase)
-                .ok_or_else(|| cross_j_event_invalid(format!("CROSS_J_LEG_FIELD_MISSING:{leg}:{name}")))
+                .ok_or_else(|| {
+                    cross_j_event_invalid(format!("CROSS_J_LEG_FIELD_MISSING:{leg}:{name}"))
+                })
         };
         let carry = RevealCarry {
             full_hash,

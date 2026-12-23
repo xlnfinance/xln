@@ -27,21 +27,21 @@ export interface HashLadderRegistryInterface extends Interface {
 export namespace HashLadderRevealRegisteredEvent {
   export type InputTuple = [
     ladderHash: BytesLike,
-    deadline: BigNumberish,
+    raisedAt: BigNumberish,
     fillRatio: BigNumberish,
     fullSecret: BytesLike,
     reveals: [BytesLike, BytesLike, BytesLike, BytesLike]
   ];
   export type OutputTuple = [
     ladderHash: string,
-    deadline: bigint,
+    raisedAt: bigint,
     fillRatio: bigint,
     fullSecret: string,
     reveals: [string, string, string, string]
   ];
   export interface OutputObject {
     ladderHash: string;
-    deadline: bigint;
+    raisedAt: bigint;
     fillRatio: bigint;
     fullSecret: string;
     reveals: [string, string, string, string];

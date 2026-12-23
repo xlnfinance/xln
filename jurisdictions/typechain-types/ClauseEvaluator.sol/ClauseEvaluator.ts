@@ -84,8 +84,7 @@ export declare namespace ClauseEvaluator {
   export type PullStruct = {
     deltaIndex: BigNumberish;
     amount: SignedAmountStruct;
-    claimedRatio: BigNumberish;
-    deadline: BigNumberish;
+    isSource: boolean;
     fullHash: BytesLike;
     partialRoot: BytesLike;
   };
@@ -93,15 +92,13 @@ export declare namespace ClauseEvaluator {
   export type PullStructOutput = [
     deltaIndex: bigint,
     amount: SignedAmountStructOutput,
-    claimedRatio: bigint,
-    deadline: bigint,
+    isSource: boolean,
     fullHash: string,
     partialRoot: string
   ] & {
     deltaIndex: bigint;
     amount: SignedAmountStructOutput;
-    claimedRatio: bigint;
-    deadline: bigint;
+    isSource: boolean;
     fullHash: string;
     partialRoot: string;
   };
@@ -199,7 +196,7 @@ export interface ClauseEvaluatorInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "maxRevealDeadline",
-    values: [BytesLike]
+    values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "validateArgumentsStrict",
@@ -299,7 +296,7 @@ export interface ClauseEvaluator extends BaseContract {
   >;
 
   maxRevealDeadline: TypedContractMethod<
-    [encodedBatch: BytesLike],
+    [encodedBatch: BytesLike, disputeStartTimestamp: BigNumberish],
     [bigint],
     "view"
   >;
@@ -341,7 +338,11 @@ export interface ClauseEvaluator extends BaseContract {
   ): TypedContractMethod<[b: ClauseEvaluator.BatchStruct], [string], "view">;
   getFunction(
     nameOrSignature: "maxRevealDeadline"
-  ): TypedContractMethod<[encodedBatch: BytesLike], [bigint], "view">;
+  ): TypedContractMethod<
+    [encodedBatch: BytesLike, disputeStartTimestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "validateArgumentsStrict"
   ): TypedContractMethod<[encoded: BytesLike], [void], "view">;

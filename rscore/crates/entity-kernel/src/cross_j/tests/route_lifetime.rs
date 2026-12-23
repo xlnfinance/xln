@@ -67,7 +67,8 @@ fn one_wake_follows_the_order() {
     let mut state = owner(SOURCE_HUB, SOURCE_USER);
     super::super::route_lifetime::store(&mut state, route("resting", true)).expect("store");
     let mut view = account_view();
-    view.pulls.insert("source-pull".into(), CanonicalValue::Null);
+    view.pulls
+        .insert("source-pull".into(), CanonicalValue::Null);
     let swept = sweep(&mut state, 1_000 * DAY, &view);
     assert!(swept.events.is_empty() && swept.outputs.is_empty() && swept.proposal_work.is_empty());
     assert_eq!((holds(&state), wake(&state)), (true, Some(1_001 * DAY)));

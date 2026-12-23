@@ -855,12 +855,7 @@ fn band_anchor(
     has_explicit_policy: bool,
 ) -> Result<Option<BigInt>, EntityKernelError> {
     let (best_bid, best_ask) = super::book::best_eligible_top(book, &mut |order| {
-        classify_maker(
-            &state.offers,
-            &state.resolving_offers,
-            overrides,
-            order,
-        )
+        classify_maker(&state.offers, &state.resolving_offers, overrides, order)
     })?;
     Ok(
         match (
@@ -933,8 +928,7 @@ fn sweep_pair(
     let Some(book) = state.books.get(pair_id) else {
         return Ok(());
     };
-    let Some(anchor) = band_anchor(book, state, overrides, policy, has_explicit_policy)?
-    else {
+    let Some(anchor) = band_anchor(book, state, overrides, policy, has_explicit_policy)? else {
         return Ok(());
     };
     let (min, max) = band_bounds(&anchor);
@@ -960,12 +954,7 @@ fn sweep_pair(
         {
             cached
         } else {
-            classify_maker(
-                &state.offers,
-                &state.resolving_offers,
-                overrides,
-                &order,
-            )?
+            classify_maker(&state.offers, &state.resolving_offers, overrides, &order)?
         };
         if disposition == MakerDisposition::Suspended {
             continue;
@@ -1661,14 +1650,7 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| {
-                    classify_maker(
-                        offers,
-                        resolving,
-                        execution.overrides,
-                        maker,
-                    )
-                },
+                |maker| classify_maker(offers, resolving, execution.overrides, maker),
                 |maker, taker| {
                     // Source savings: execution is always at the ask, never
                     // generic maker price when a bid rests first.
@@ -1685,14 +1667,7 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| {
-                    classify_maker(
-                        offers,
-                        resolving,
-                        execution.overrides,
-                        maker,
-                    )
-                },
+                |maker| classify_maker(offers, resolving, execution.overrides, maker),
                 Some(&mut admit),
             )?
         };
@@ -3371,14 +3346,8 @@ mod tests {
             ("sourceHubSignerId", s("source-hub-signer")),
             ("targetHubSignerId", s("target-hub-signer")),
             ("targetSignerId", s("target-user-signer")),
-            (
-                "sourcePull",
-                obj(vec![("pullId", s("source-pull"))]),
-            ),
-            (
-                "targetPull",
-                obj(vec![("pullId", s("target-pull"))]),
-            ),
+            ("sourcePull", obj(vec![("pullId", s("source-pull"))])),
+            ("targetPull", obj(vec![("pullId", s("target-pull"))])),
         ]));
         offer
     }

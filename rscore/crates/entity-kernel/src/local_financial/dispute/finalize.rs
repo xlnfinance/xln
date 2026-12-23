@@ -310,8 +310,7 @@ pub(crate) fn submit_at(
     body: &ProofBody,
 ) -> Result<(u64, bool), EntityKernelError> {
     let evaluator = clause_evaluator(dispute, KIND)?;
-    let deadline =
-        crate::cross_j::proof_body_reveal_deadline(body, evaluator, active.start)?;
+    let deadline = crate::cross_j::proof_body_reveal_deadline(body, evaluator, active.start)?;
     let base = deadline.map_or(active.timeout, |deadline| active.timeout.max(deadline) + 1);
     let caller_is_starter = dispute.owner_is_left == active.started_by_left;
     let grace =

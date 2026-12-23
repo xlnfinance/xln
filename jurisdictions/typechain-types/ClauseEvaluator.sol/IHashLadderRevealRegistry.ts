@@ -78,7 +78,7 @@ export interface IHashLadderRevealRegistry extends BaseContract {
   ): Promise<this>;
 
   hashLadderReveals: TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;
@@ -90,7 +90,7 @@ export interface IHashLadderRevealRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "hashLadderReveals"
   ): TypedContractMethod<
-    [ladderHash: BytesLike, deadline: BigNumberish],
+    [ladderHash: BytesLike, latest: BigNumberish],
     [bigint],
     "view"
   >;

@@ -400,9 +400,7 @@ pub(super) fn build_block_batch_with_references(
 fn keep_last_reveals(events: &mut Vec<JurisdictionEvent>) {
     let mut seen = BTreeSet::new();
     let mut last = |event: &JurisdictionEvent| match event {
-        JurisdictionEvent::HashLadderRevealRegistered(reveal) => {
-            seen.insert(reveal.ladder_hash)
-        }
+        JurisdictionEvent::HashLadderRevealRegistered(reveal) => seen.insert(reveal.ladder_hash),
         _ => true,
     };
     events.reverse();

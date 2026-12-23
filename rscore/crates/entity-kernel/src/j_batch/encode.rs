@@ -360,8 +360,7 @@ fn hash_ladder_registration_token(value: &HashLadderRegistration) -> Token {
 
 /// Anyone may write a reveal outside a batch, so the call carries no Hanko.
 pub fn register_hash_ladder_reveal_calldata(value: &HashLadderRegistration) -> Vec<u8> {
-    let signature =
-        b"registerHashLadderReveal((bytes32,bytes32,(uint16,bytes32,bytes32[4])))";
+    let signature = b"registerHashLadderReveal((bytes32,bytes32,(uint16,bytes32,bytes32[4])))";
     let mut bytes = Keccak256::digest(signature)[..4].to_vec();
     bytes.extend(ethabi::encode(&[hash_ladder_registration_token(value)]));
     bytes

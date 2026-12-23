@@ -103,7 +103,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "registerNumberedEntityWithDelay"
       | "releaseControlShares"
       | "releaseControlSharesByControl"
-      | "retiredBoardValidUntil"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
@@ -116,7 +115,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "uri"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
-      | "verifyHankoWithExpiry"
       | "watchtowerMinSequence"
       | "watchtowerPairMinSequence"
   ): FunctionFragment;
@@ -451,10 +449,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "retiredBoardValidUntil",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "safeBatchTransferFrom",
     values: [
       AddressLike,
@@ -503,10 +497,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "verifyHankoSignature",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "verifyHankoWithExpiry",
     values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
@@ -770,10 +760,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "retiredBoardValidUntil",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "safeBatchTransferFrom",
     data: BytesLike
   ): Result;
@@ -816,10 +802,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "verifyHankoSignature",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "verifyHankoWithExpiry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1810,12 +1792,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
-  retiredBoardValidUntil: TypedContractMethod<
-    [entityId: BytesLike, boardHash: BytesLike],
-    [bigint],
-    "view"
-  >;
-
   safeBatchTransferFrom: TypedContractMethod<
     [
       from: AddressLike,
@@ -1894,19 +1870,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   verifyHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
-    "view"
-  >;
-
-  verifyHankoWithExpiry: TypedContractMethod<
-    [hankoData: BytesLike, hash: BytesLike],
-    [
-      [string, boolean, string, bigint] & {
-        entityId: string;
-        success: boolean;
-        expiringBoardHash: string;
-        minValidUntil: bigint;
-      }
-    ],
     "view"
   >;
 
@@ -2419,13 +2382,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
-    nameOrSignature: "retiredBoardValidUntil"
-  ): TypedContractMethod<
-    [entityId: BytesLike, boardHash: BytesLike],
-    [bigint],
-    "view"
-  >;
-  getFunction(
     nameOrSignature: "safeBatchTransferFrom"
   ): TypedContractMethod<
     [
@@ -2512,20 +2468,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   ): TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "verifyHankoWithExpiry"
-  ): TypedContractMethod<
-    [hankoData: BytesLike, hash: BytesLike],
-    [
-      [string, boolean, string, bigint] & {
-        entityId: string;
-        success: boolean;
-        expiringBoardHash: string;
-        minValidUntil: bigint;
-      }
-    ],
     "view"
   >;
   getFunction(

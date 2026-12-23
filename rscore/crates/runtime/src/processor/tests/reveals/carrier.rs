@@ -14,8 +14,8 @@ use serde_json::json;
 use sha3::{Digest, Keccak256};
 use std::path::PathBuf;
 use xln_rscore_engine::AccountEnvelope;
-use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealCarry};
 use xln_rscore_engine::cross_j_route::carry_after;
+use xln_rscore_entity_kernel::{EntityCanonicalCollection, RevealCarry};
 
 const SEED: &str = "reveal-carrier";
 const LABEL: &str = "runtime";
