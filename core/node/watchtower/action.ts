@@ -1357,15 +1357,7 @@ const readDepositoryAddress = async (
     const sender = provider as WatchtowerRpcSender;
     // The generated overloads accept individual names. Both getters use the same address ABI.
     const abi: ethers.Interface = DEPOSITORY_INTERFACE;
-    const tx = { to, data: abi.encodeFunctionData(method) };
-    let raw: unknown;
-    if (typeof sender.call === 'function') {
-      raw = await withWatchtowerRpcTimeout(sender.call(tx), label, rpcTimeoutMs);
-    } else if (method === 'clauseEvaluator' && typeof sender.send === 'function') {
-      raw = await withWatchtowerRpcTimeout(sender.send('eth_call', [tx, 'latest']), label, rpcTimeoutMs);
-    } else {
-      return null;
-    }
+    const raw = await callWatchtowerRead(sender, to, abi.encodeFunctionData(method), label, rpcTimeoutMs);
     if (!isHexLike(raw) || raw === '0x') return null;
     address = String(abi.decodeFunctionResult(method, raw)[0]);
   }
@@ -1388,16 +1380,16 @@ const resolveClauseEvaluatorAddress = async (
   return resolved;
 };
 
-const callEntityRegistryRead = async (
+const callWatchtowerRead = async (
   sender: WatchtowerRpcSender,
-  entityRegistryAddress: string,
+  to: string,
   callData: string,
   label: string,
   rpcTimeoutMs: number,
 ): Promise<string | null> => {
   if (typeof sender.call === 'function') {
     const raw = await withWatchtowerRpcTimeout(
-      sender.call({ to: entityRegistryAddress, data: callData }),
+      sender.call({ to, data: callData }),
       label,
       rpcTimeoutMs,
     );
@@ -1405,7 +1397,7 @@ const callEntityRegistryRead = async (
   }
   if (typeof sender.send === 'function') {
     const raw = await withWatchtowerRpcTimeout(
-      sender.send('eth_call', [{ to: entityRegistryAddress, data: callData }, 'latest']),
+      sender.send('eth_call', [{ to, data: callData }, 'latest']),
       label,
       rpcTimeoutMs,
     );
@@ -1432,7 +1424,7 @@ const readWatchtowerMinSequence = async (
   const unreadable = () => new Error('WATCHTOWER_REVOCATION_UNREADABLE');
   if (!entityRegistryAddress) throw unreadable();
   const sender = provider as WatchtowerRpcSender;
-  const rawGlobal = await callEntityRegistryRead(
+  const rawGlobal = await callWatchtowerRead(
     sender,
     entityRegistryAddress,
     ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerMinSequence', [watch.watchedEntityId]),
@@ -1441,7 +1433,7 @@ const readWatchtowerMinSequence = async (
   );
   if (rawGlobal === null) throw unreadable();
   const globalMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', rawGlobal)[0]);
-  const rawPair = await callEntityRegistryRead(
+  const rawPair = await callWatchtowerRead(
     sender,
     entityRegistryAddress,
     ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [watch.watchedEntityId, watch.counterentity]),
@@ -1655,7 +1647,7 @@ const processBoardExpiryDisputeStart = async (
   );
   if (!entityRegistryAddress) return 'skipped';
   const sender = provider as WatchtowerRpcSender;
-  const validUntilRaw = await callEntityRegistryRead(
+  const validUntilRaw = await callWatchtowerRead(
     sender,
     entityRegistryAddress,
     ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [retiredEntityId, retiredBoardHash]),

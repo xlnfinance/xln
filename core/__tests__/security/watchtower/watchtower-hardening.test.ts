@@ -273,7 +273,7 @@ describe('Watchtower hardening', () => {
     expect(Math.min(...queriedBlocks)).toBeGreaterThanOrEqual(80);
   });
 
-  test('pre-flight watchtowerMinSequence skips revoked appointments without sending a tx', async () => {
+  test.each([false, true])('pre-flight revocation prevents submission (send only %s)', async sendOnly => {
     const towerWallet = Wallet.createRandom();
     const fixture = await buildActiveDisputeSweepFixture({
       towerWallet,
@@ -281,10 +281,21 @@ describe('Watchtower hardening', () => {
       minSequenceOnChain: 5n,
     });
     try {
+      const { call, ...provider } = fixture.providerFactory();
+      const { entityRegistry, ...contract } = await fixture.contractFactory();
+      const send = async (method: string, [tx]: [{ to: string; data: string }]) => {
+        expect(method).toBe('eth_call');
+        if (tx.to === DEPOSITORY) {
+          expect(tx.data).toBe(DEPOSITORY_IFACE.encodeFunctionData('entityRegistry'));
+          return abiCoder.encode(['address'], [await entityRegistry()]);
+        }
+        expect(tx.to).toBe(REGISTRY);
+        return call(tx);
+      };
       const result = await runWatchtowerSweep(fixture.store, {
         towerPrivateKey: towerWallet.privateKey,
-        providerFactory: fixture.providerFactory as never,
-        contractFactory: fixture.contractFactory as never,
+        providerFactory: (sendOnly ? () => ({ ...provider, send }) : fixture.providerFactory) as never,
+        contractFactory: (sendOnly ? async () => contract : fixture.contractFactory) as never,
         now: () => 1_700_000_200_000,
       });
       expect(result).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
